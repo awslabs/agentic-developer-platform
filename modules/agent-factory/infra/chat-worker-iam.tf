@@ -46,7 +46,7 @@ resource "aws_iam_role_policy" "chat_worker_queue_depth" {
 }
 
 resource "aws_iam_role_policy" "chat_worker_deny_direct_authority" {
-  count = length(var.chat_legacy_upgrade_policies) == 0 ? 1 : 0
+  count = length(var.chat_legacy_upgrade_policies) == 0 || var.chat_legacy_upgrade_deny_ready ? 1 : 0
   name  = "deny-direct-chat-authority"
   role  = aws_iam_role.chat_worker.id
   policy = jsonencode({
@@ -83,6 +83,12 @@ variable "chat_legacy_upgrade_policies" {
     ], name)])
     error_message = "Only the known legacy chat inline policies may be retained."
   }
+}
+
+variable "chat_legacy_upgrade_deny_ready" {
+  type        = bool
+  default     = false
+  description = "Transient retirement stage: legacy jobs have drained and the broader denial may be attached before old policies are removed."
 }
 
 resource "aws_iam_role_policy" "chat_worker_runtime" {

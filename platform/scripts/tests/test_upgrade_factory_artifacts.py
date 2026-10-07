@@ -104,6 +104,7 @@ run_codebuild() {
                 "plan agent-factory",
                 "chat drain",
                 "plan agent-factory",
+                "plan agent-factory",
                 "chat verify",
                 f"build adp-dev-agent-gateway tag={SHA}",
                 f"build adp-dev-chat-agent tag={SHA}",
@@ -114,7 +115,7 @@ run_codebuild() {
     def test_inline_mode_runs_one_factory_plan(self):
         result, calls = self.run_stage(intake_managed=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls.count("plan agent-factory"), 2)
+        self.assertEqual(calls.count("plan agent-factory"), 3)
 
     def test_changed_pentest_client_restarts_gateway(self):
         result, calls = self.run_stage(current_pentest_client="old-value")

@@ -1716,6 +1716,15 @@ PY
     terraform apply -var-file=terraform.tfvars -var-file="$CHAT_RETAIN_VARS" -auto-approve
   fi
   python3 "$SCRIPT_DIR/upgrade-chat.py" drain "${CHAT_RETIREMENT_ARGS[@]}"
+  # Install the stronger denial while retaining all existing policies. The
+  # retirement gate requires it to be observed as a no-op in the removal plan.
+  if [ "$UPDATE_MODE" = true ]; then
+    terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var-file="$CHAT_RETAIN_VARS" \
+      -var=chat_legacy_upgrade_deny_ready=true
+  else
+    terraform apply -var-file=terraform.tfvars -var-file="$CHAT_RETAIN_VARS" \
+      -var=chat_legacy_upgrade_deny_ready=true -auto-approve
+  fi
   if [ "$UPDATE_MODE" = true ]; then
     terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var='chat_legacy_upgrade_policies={}'
   else

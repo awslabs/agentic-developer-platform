@@ -18,7 +18,9 @@ instead of acknowledging messages that no worker can process.
 The full deploy script preserves observed legacy chat grants while publishing
 that ingress, requires an empty queue, pauses legacy admission, and waits for
 running jobs to finish. It never purges messages or kills running jobs. Only then
-may the saved-plan gate remove the exact observed legacy inline policies; the
+does a saved-plan pass attach the broader authority denial while retaining the
+old grants. Only a subsequent plan that observes that denial already installed
+may remove the exact recorded legacy inline policies; the
 chat role, queues, stores and credentials remain. Unrelated IAM changes retain
 the ordinary destroy gate. The image cache is updated without launching the
 retired worker. Acceptance verifies no legacy ScaledJob, active legacy pods or

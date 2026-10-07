@@ -82,9 +82,9 @@ class RetirementTests(unittest.TestCase):
                 ),
                 change(
                     "aws_iam_role_policy.chat_worker_deny_direct_authority[0]",
-                    None,
                     denial,
-                    ["create"],
+                    denial,
+                    ["no-op"],
                 ),
             ],
         }
@@ -137,6 +137,12 @@ class RetirementTests(unittest.TestCase):
         self.assertFalse(chat.permitted_deletion(resource, plan, ACCOUNT, receipt))
         resource, plan, receipt = self.fixture()
         plan["resource_changes"][1]["change"]["actions"] = ["delete", "create"]
+        self.assertFalse(chat.permitted_deletion(resource, plan, ACCOUNT, receipt))
+
+    def test_replacement_denial_must_already_be_installed(self):
+        resource, plan, receipt = self.fixture()
+        plan["resource_changes"][-1]["change"]["before"] = None
+        plan["resource_changes"][-1]["change"]["actions"] = ["create"]
         self.assertFalse(chat.permitted_deletion(resource, plan, ACCOUNT, receipt))
 
     def test_retained_policies_cannot_authorize_deletions(self):
@@ -198,7 +204,10 @@ class RetirementTests(unittest.TestCase):
             )
             self.assertEqual(
                 variables,
-                {"chat_legacy_upgrade_policies": {"sqs": json.dumps(document)}},
+                {
+                    "chat_legacy_upgrade_policies": {"sqs": json.dumps(document)},
+                    "chat_legacy_upgrade_deny_ready": False,
+                },
             )
         iam.put_role_policy.assert_not_called()
         iam.delete_role_policy.assert_not_called()

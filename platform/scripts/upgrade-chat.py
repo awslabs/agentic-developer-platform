@@ -51,13 +51,27 @@ def digest(document):
     ).hexdigest()
 
 
+def retirement_denial(document):
+    statements = document.get("Statement", [])
+    return (
+        document.get("Version") == "2012-10-17"
+        and len(statements) == 1
+        and statements[0].get("Effect") == "Deny"
+        and statements[0].get("Resource") == "*"
+        and set(statements[0].get("Action", [])) == DENIED
+        and set(statements[0]) == {"Effect", "Resource", "Action"}
+    )
+
+
 def write(path, value):
     path.write_text(json.dumps(value, indent=2) + "\n")
     path.chmod(0o600)
 
 
 def kube(*args):
-    output = subprocess.check_output(["kubectl", *args, "--request-timeout=30s"], text=True)
+    output = subprocess.check_output(
+        ["kubectl", *args, "--request-timeout=30s"], text=True
+    )
     return json.loads(output) if output.strip() else None
 
 
@@ -74,7 +88,10 @@ def active_jobs(jobs):
     return [
         j["metadata"]["name"]
         for j in jobs["items"]
-        if j.get("spec", {}).get("template", {}).get("spec", {}).get("serviceAccountName")
+        if j.get("spec", {})
+        .get("template", {})
+        .get("spec", {})
+        .get("serviceAccountName")
         == "adp-agent"
         and not any(
             c.get("type") in ("Complete", "Failed") and c.get("status") == "True"
@@ -84,9 +101,9 @@ def active_jobs(jobs):
 
 
 def work_remaining():
-    return active_jobs(kube("get", "jobs", "-n", NAMESPACE, "-o", "json")) + active_pods(
-        kube("get", "pods", "-n", NAMESPACE, "-o", "json")
-    )
+    return active_jobs(
+        kube("get", "jobs", "-n", NAMESPACE, "-o", "json")
+    ) + active_pods(kube("get", "pods", "-n", NAMESPACE, "-o", "json"))
 
 
 def identity(account, region, environment):
@@ -102,7 +119,10 @@ def identity(account, region, environment):
     if session.client("sts").get_caller_identity()["Account"] != account:
         raise ValueError("Chat retirement account differs from caller")
     cluster = kube("config", "view", "--minify", "-o", "json")["clusters"][0]["name"]
-    if cluster != f"arn:aws:eks:{region}:{account}:cluster/adp-{environment}-eks-cluster":
+    if (
+        cluster
+        != f"arn:aws:eks:{region}:{account}:cluster/adp-{environment}-eks-cluster"
+    ):
         raise ValueError("Chat retirement kubeconfig differs from target")
     return session
 
@@ -135,18 +155,44 @@ def prepare(session, directory, account, region, environment):
             if statements != [
                 {
                     "Effect": "Deny",
-                    "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                    "Action": [
+                        "bedrock:InvokeModel",
+                        "bedrock:InvokeModelWithResponseStream",
+                    ],
                     "Resource": "*",
                 }
             ]:
                 raise ValueError("Legacy chat denial differs from reviewed policy")
-        elif any(statement.get("Effect") != "Allow" for statement in statements):
-            raise ValueError("Legacy chat runtime policy contains an unexpected denial")
-    if documents and "deny-direct-chat-authority" in names:
-        raise ValueError("Mixed chat authority state; do not restore retired grants")
+        else:
+            for statement in statements:
+                if statement.get("Effect") == "Allow":
+                    continue
+                if key != "secrets" or statement != {
+                    "Sid": "DenyTenantAwsAccess",
+                    "Effect": "Deny",
+                    "Action": ["secretsmanager:GetSecretValue"],
+                    "Resource": f"arn:aws:secretsmanager:*:{account}:secret:adp/*/tenants/*/aws-access-*",
+                }:
+                    raise ValueError(
+                        "Legacy chat runtime policy contains an unexpected denial"
+                    )
+    denial_installed = "deny-direct-chat-authority" in names
+    if denial_installed and not retirement_denial(
+        iam.get_role_policy(RoleName=role, PolicyName="deny-direct-chat-authority")[
+            "PolicyDocument"
+        ]
+    ):
+        raise ValueError(
+            "Installed chat retirement denial differs from the reviewed policy"
+        )
     write(
         directory / "chat-retirement.tfvars.json",
-        {"chat_legacy_upgrade_policies": {k: json.dumps(v) for k, v in documents.items()}},
+        {
+            "chat_legacy_upgrade_policies": {
+                k: json.dumps(v) for k, v in documents.items()
+            },
+            "chat_legacy_upgrade_deny_ready": denial_installed,
+        },
     )
     write(
         directory / "chat-retirement.json",
@@ -167,7 +213,8 @@ def require_ingress(session, environment, package=None):
     package = package or (
         Path(os.environ["ADP_RELEASE_DIR"]) / "lambda/ingest.zip"
         if os.environ.get("ADP_RELEASE_DIR")
-        else ROOT / "modules/agent-factory/infra/modules/lambda-gateway/.build/ingest.zip"
+        else ROOT
+        / "modules/agent-factory/infra/modules/lambda-gateway/.build/ingest.zip"
     )
     expected = base64.b64encode(hashlib.sha256(package.read_bytes()).digest()).decode()
     env = live.get("Environment", {}).get("Variables", {})
@@ -205,7 +252,9 @@ def queue_empty(session, account, region, environment):
 def drain(session, directory, account, region, environment):
     expected = require_ingress(session, environment)
     queue_empty(session, account, region, environment)
-    scaled = kube("get", "scaledjob", NAME, "-n", NAMESPACE, "--ignore-not-found", "-o", "json")
+    scaled = kube(
+        "get", "scaledjob", NAME, "-n", NAMESPACE, "--ignore-not-found", "-o", "json"
+    )
     if scaled:
         # Pause only admission; running jobs finish without deletion.
         patch = {
@@ -241,7 +290,9 @@ def drain(session, directory, account, region, environment):
     deadline = time.monotonic() + 960
     while work_remaining():
         if time.monotonic() >= deadline:
-            raise ValueError("Legacy chat jobs did not drain; no jobs or IAM grants were deleted")
+            raise ValueError(
+                "Legacy chat jobs did not drain; no jobs or IAM grants were deleted"
+            )
         print("Waiting for legacy chat jobs to finish", flush=True)
         time.sleep(15)
     # SQS counters are approximate. Require a second empty observation after
@@ -311,24 +362,18 @@ def permitted_deletion(resource, plan, account, receipt):
     after = denial.get("after") or {}
     try:
         deny = json.loads(after.get("policy", "null"))
-        document = json.loads((resource["change"].get("before") or {}).get("policy", "null"))
+        document = json.loads(
+            (resource["change"].get("before") or {}).get("policy", "null")
+        )
     except (TypeError, ValueError):
         return False
     if (
-        denial.get("actions") not in (["create"], ["update"], ["no-op"])
+        denial.get("actions") != ["no-op"]
+        or denial.get("before") != after
         or after.get("role") != role
         or after.get("name") != "deny-direct-chat-authority"
         or not isinstance(deny, dict)
-        or deny.get("Version") != "2012-10-17"
-        or len(deny.get("Statement", [])) != 1
-    ):
-        return False
-    statement = deny["Statement"][0]
-    if (
-        statement.get("Effect") != "Deny"
-        or statement.get("Resource") != "*"
-        or set(statement.get("Action", [])) != DENIED
-        or set(statement) != {"Effect", "Resource", "Action"}
+        or not retirement_denial(deny)
     ):
         return False
     before = resource["change"].get("before") or {}
@@ -337,7 +382,9 @@ def permitted_deletion(resource, plan, account, receipt):
         for k, v in LEGACY.items()
         if k != "deny-direct-bedrock"
     }
-    names["aws_iam_role_policy.chat_worker_deny_direct_bedrock[0]"] = "deny-direct-bedrock"
+    names["aws_iam_role_policy.chat_worker_deny_direct_bedrock[0]"] = (
+        "deny-direct-bedrock"
+    )
     name = names.get(resource.get("address"))
     return (
         name is not None
@@ -355,7 +402,9 @@ def permitted_deletion(resource, plan, account, receipt):
 
 def verify(session, account, region, environment, package=None):
     require_ingress(session, environment, package)
-    if kube("get", "scaledjob", NAME, "-n", NAMESPACE, "--ignore-not-found", "-o", "json"):
+    if kube(
+        "get", "scaledjob", NAME, "-n", NAMESPACE, "--ignore-not-found", "-o", "json"
+    ):
         raise ValueError("Retired chat ScaledJob still exists")
     if work_remaining():
         raise ValueError("Retired chat identity still has running pods")
@@ -366,16 +415,10 @@ def verify(session, account, region, environment, package=None):
         raise ValueError("Legacy chat inline grants remain")
     if iam.list_attached_role_policies(RoleName=role)["AttachedPolicies"]:
         raise ValueError("Unexpected managed grants on retired chat role")
-    document = iam.get_role_policy(RoleName=role, PolicyName="deny-direct-chat-authority")[
-        "PolicyDocument"
-    ]
-    statements = document.get("Statement", [])
-    if (
-        len(statements) != 1
-        or statements[0].get("Effect") != "Deny"
-        or statements[0].get("Resource") != "*"
-        or set(statements[0].get("Action", [])) != DENIED
-    ):
+    document = iam.get_role_policy(
+        RoleName=role, PolicyName="deny-direct-chat-authority"
+    )["PolicyDocument"]
+    if not retirement_denial(document):
         raise ValueError("Retired chat authority denial is incomplete")
     return {"status": "retired", "reason": "delegated_chat_pending_qualification_6937"}
 
@@ -392,4 +435,6 @@ if __name__ == "__main__":
     if args.phase == "verify":
         print(json.dumps(verify(session, args.account, args.region, args.environment)))
     else:
-        globals()[args.phase](session, args.directory, args.account, args.region, args.environment)
+        globals()[args.phase](
+            session, args.directory, args.account, args.region, args.environment
+        )
