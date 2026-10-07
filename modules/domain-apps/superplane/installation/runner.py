@@ -1622,10 +1622,14 @@ class Installer:
             ),
         ]
         if self.env.get("recovery_transport"):
-            mappings.append((
-                "superplane-recovery-tls", self.env["namespace"], "recovery_tls",
-                {key: key for key in ("tls.crt", "tls.key")},
-            ))
+            mappings.append(
+                (
+                    "superplane-recovery-tls",
+                    self.env["namespace"],
+                    "recovery_tls",
+                    {key: key for key in ("tls.crt", "tls.key")},
+                )
+            )
         if not self.control_plane_only:
             # workspace_access secret is only created when the workspace cluster
             # and its controller credential are both present and verified.
