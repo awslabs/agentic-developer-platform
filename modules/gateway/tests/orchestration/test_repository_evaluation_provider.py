@@ -185,6 +185,46 @@ async def test_owner_accepted_merge_still_requires_provider_review_and_checks(ev
         await observe(evidence)
 
 
+@pytest.mark.parametrize("state", ["changes_requested", "stale"])
+async def test_owner_acceptance_settles_only_older_reviews_and_preserves_provenance(evidence, state):
+    evidence.source.update(accepted_merge_decision_id="owner-acceptance", accepted_merge_at=(evidence.now - timedelta(hours=1)).isoformat())
+    evidence.review.review_approved = False
+    evidence.review.review_state = state
+    evidence.review.review_updated_at = (evidence.now - timedelta(hours=2)).isoformat()
+    receipt = await observe(evidence)
+    pull = receipt["pull_requests"][0]
+    assert pull["review_acceptance"] == "owner_acceptance"
+    assert pull["provider_review_state"] == state
+    assert pull["accepted_merge_decision_id"] == "owner-acceptance"
+    assert len(pull["checks"]) == 1
+
+
+@pytest.mark.parametrize(
+    "case", ["new_review", "unverified", "required", "missing", "missing_time", "future_acceptance", "before_merge", "head", "checks"]
+)
+async def test_owner_acceptance_cannot_hide_new_or_unverifiable_evidence(evidence, case):
+    evidence.source.update(accepted_merge_decision_id="owner-acceptance", accepted_merge_at=(evidence.now - timedelta(hours=1)).isoformat())
+    evidence.review.review_approved = False
+    evidence.review.review_state = "changes_requested"
+    evidence.review.review_updated_at = (evidence.now - timedelta(hours=2)).isoformat()
+    if case == "new_review":
+        evidence.review.review_updated_at = evidence.now.isoformat()
+    elif case in {"unverified", "required", "missing"}:
+        evidence.review.review_state = case
+    elif case == "missing_time":
+        evidence.review.review_updated_at = None
+    elif case == "future_acceptance":
+        evidence.source["accepted_merge_at"] = (evidence.now + timedelta(hours=1)).isoformat()
+    elif case == "before_merge":
+        evidence.source["accepted_merge_at"] = (evidence.now - timedelta(days=2)).isoformat()
+    elif case == "head":
+        evidence.review.head_sha = "f" * 40
+    else:
+        evidence.responses["/repos/o/r/commits/" + "a" * 40 + "/check-runs"]["check_runs"][0]["conclusion"] = "failure"
+    with pytest.raises(CycleBlockedError, match="review_missing_or_stale|required_check_not_successful"):
+        await observe(evidence)
+
+
 async def test_workflow_definition_requires_matching_content_even_when_blob_ids_match(evidence):
     provider = RepositoryEvidenceProvider()
     provider.definition_blob = AsyncMock(
@@ -442,7 +482,8 @@ async def test_bound_scan_artifact_must_match_actual_source_target_images_and_cl
             assert result["source_revision"] == "b" * 40 and result["run_id"] == 10
 
 
-async def test_shared_app_review_reuses_scoped_read_token_without_minting_broad_token(monkeypatch):
+@pytest.mark.parametrize("formal", [None, "older", "newer", "missing_time", "truncated"])
+async def test_shared_app_review_reuses_scoped_read_token_without_minting_broad_token(monkeypatch, formal):
     from src.orchestration.merge_evidence import GitHubEvidenceSource
 
     app = SimpleNamespace(get_installation_token=AsyncMock(side_effect=AssertionError("no broad token")), aclose=AsyncMock())
@@ -463,7 +504,25 @@ async def test_shared_app_review_reuses_scoped_read_token_without_minting_broad_
                                 "headRefOid": "a" * 40,
                                 "author": {"login": "shared-app[bot]"},
                                 "merged": True,
-                                "reviews": {"nodes": [], "pageInfo": {"hasPreviousPage": False}},
+                                "reviews": {
+                                    "nodes": (
+                                        [
+                                            {
+                                                "author": {"login": "independent-reviewer"},
+                                                "state": "CHANGES_REQUESTED",
+                                                "commit": {"oid": "a" * 40},
+                                                "submittedAt": None
+                                                if formal == "missing_time"
+                                                else "2026-09-22T00:00:00Z"
+                                                if formal == "newer"
+                                                else "2026-09-20T00:00:00Z",
+                                            }
+                                        ]
+                                        if formal
+                                        else []
+                                    ),
+                                    "pageInfo": {"hasPreviousPage": formal == "truncated"},
+                                },
                             },
                         }
                     }
@@ -488,7 +547,10 @@ async def test_shared_app_review_reuses_scoped_read_token_without_minting_broad_
     result = await GitHubEvidenceSource().bound_pull_request(
         org_id="org", installation_id=42, repo="o/r", pr_number=2, read_token="actual-scoped-read-token"
     )
-    assert result.review_approved and result.head_sha == "a" * 40
+    assert result.head_sha == "a" * 40
+    assert result.review_approved is (formal is None)
+    expected_time = None if formal in {"missing_time", "truncated"} else "2026-09-22T00:00:00Z" if formal == "newer" else "2026-09-21T00:00:00Z"
+    assert result.review_updated_at == expected_time
     app.get_installation_token.assert_not_awaited()
 
 

@@ -124,7 +124,21 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             pr_number=source["pr_number"],
             read_token=await self.token(binding),
         )
-        require(review is not None and review.review_approved and review.head_sha == source["head_sha"], "review_missing_or_stale")
+        require(review is not None and review.head_sha == source["head_sha"], "review_missing_or_stale")
+        # Only sources_for's verified, same-owner ledger decision can supply
+        # these fields; the external-PR contract cannot assert owner acceptance.
+        # It settles historical review objections, never later reviewer input.
+        owner_accepted = False
+        if source.get("accepted_merge_decision_id") and source.get("accepted_merge_at"):
+            accepted_at = timestamp(source["accepted_merge_at"])
+            reviewed_at = getattr(review, "review_updated_at", None)
+            owner_accepted = (
+                reviewed_at is not None
+                and getattr(review, "review_state", None) in {"changes_requested", "stale"}
+                and timestamp(pr["merged_at"]) <= accepted_at <= self.clock()
+                and timestamp(reviewed_at) <= accepted_at
+            )
+        require(review.review_approved or owner_accepted, "review_missing_or_stale")
         checks = await self.pages(binding, f"{prefix}/commits/{source['head_sha']}/check-runs", "check_runs", filter="latest")
         receipts = []
         for expected in source["required_checks"]:
@@ -144,6 +158,8 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             "provider_pr_node_id": pr["node_id"],
             "merged_at": pr["merged_at"],
             "checks": receipts,
+            "provider_review_state": getattr(review, "review_state", None),
+            "review_acceptance": "provider" if review.review_approved else "owner_acceptance",
         }
 
     async def definition_blob(self, binding, path, revision):

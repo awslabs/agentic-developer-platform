@@ -267,6 +267,7 @@ class MergeEvidence:
     # Diagnostic observations only; completion still uses the verified fields above.
     checks_state: str | None = None
     review_state: str | None = None
+    review_updated_at: str | None = None
     draft: bool = False
     mergeable: str | None = None
     merge_state: str | None = None

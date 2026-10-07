@@ -178,6 +178,9 @@ class PullReceipt(Contract):
     review_ref: Annotated[str, Field(min_length=1, max_length=512)] | None = None
     merge_operation_key: Name | None = None
     accepted_merge_decision_id: str | None = Field(default=None, min_length=1, max_length=36)
+    accepted_merge_at: datetime | None = None
+    provider_review_state: Name | None = None
+    review_acceptance: Literal["provider", "owner_acceptance"] | None = None
 
 
 class JobReceipt(Contract):

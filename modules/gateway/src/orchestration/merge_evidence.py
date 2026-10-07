@@ -29,7 +29,7 @@ from .review_evidence import ReviewEvidence
 
 async def _app_review_opinion(
     client: httpx.AsyncClient, *, token: str, repo: str, pr_number: int, app_id: int, head: str
-) -> tuple[bool | None, str | None]:
+) -> tuple[bool | None, str | None, str | None]:
     """Latest Codex verdict published by the tenant's App, including a shared author.
 
     GitHub disallows formal self-approval. Authenticate the existing reviewer
@@ -82,7 +82,7 @@ async def _app_review_opinion(
                 else "unverified"
             )
         if "next" not in response.links:
-            return latest, latest_state
+            return latest, latest_state, latest_key[0] or None
     raise RuntimeError("GitHub reviewer comment pagination exceeded the evidence bound")
 
 
@@ -162,8 +162,9 @@ class GitHubEvidenceSource:
                 record = (payload.get("data", {}).get("repository") or {}).get("pullRequest") or {}
                 app_approval = None
                 app_review_state = None
+                app_review_updated_at = None
                 if record and not payload.get("errors"):
-                    app_approval, app_review_state = await _app_review_opinion(
+                    app_approval, app_review_state, app_review_updated_at = await _app_review_opinion(
                         client, token=token, repo=repo, pr_number=pr_number, app_id=app_id, head=record.get("headRefOid") or ""
                     )
             if payload.get("errors"):
@@ -177,10 +178,16 @@ class GitHubEvidenceSource:
             pr_author = ((record.get("author") or {}).get("login") or "").lower()
             reviews = record.get("reviews") or {}
             latest: dict[str, str] = {}
+            review_times = [app_review_updated_at] if app_review_updated_at else []
+            review_times_complete = True
             for review in sorted(reviews.get("nodes", []), key=lambda item: item.get("submittedAt") or ""):
                 author = ((review.get("author") or {}).get("login") or "").lower()
                 state = review.get("state")
                 if author not in {"", pr_author} and state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
+                    if review.get("submittedAt"):
+                        review_times.append(review["submittedAt"])
+                    else:
+                        review_times_complete = False
                     # A later contrary opinion withdraws an earlier approval,
                     # including when the later review describes another head.
                     latest[author] = state if ((review.get("commit") or {}).get("oid") or "") == head else "STALE"
@@ -221,6 +228,11 @@ class GitHubEvidenceSource:
                 provider_pr_node_id=record.get("id"),
                 checks_state=rollup.get("state") or "MISSING",
                 review_state=review_state,
+                review_updated_at=(
+                    max(review_times, default=None)
+                    if review_times_complete and not (reviews.get("pageInfo") or {}).get("hasPreviousPage", False)
+                    else None
+                ),
                 draft=bool(record.get("isDraft")),
                 mergeable=record.get("mergeable"),
                 merge_state=record.get("mergeStateStatus"),
