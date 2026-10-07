@@ -50,7 +50,7 @@ def test_all_action_jobs_run_on_arc():
         workflow = yaml.safe_load(path.read_text())
         for name, job in workflow["jobs"].items():
             if path.name == "automation-trust-ci.yml" and name == "public-workflow-contracts":
-                assert job["runs-on"] == "ubuntu-latest"
+                assert job["runs-on"] == "${{ github.repository == 'aws-e/adp' && 'arc-runner-org' || 'ubuntu-latest' }}"
                 assert job["permissions"] == {"contents": "read"}
                 assert "environment" not in job
                 assert "secrets." not in yaml.safe_dump(job)

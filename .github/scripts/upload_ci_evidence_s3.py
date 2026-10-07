@@ -140,6 +140,7 @@ def main():
     if output:
         with open(output, 'a') as stream:
             stream.write(f'manifest-uri={uri}\nmanifest-version={receipt["version_id"]}\n')
+    return receipt
 
 
 if __name__ == '__main__':
