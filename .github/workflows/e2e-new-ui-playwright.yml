@@ -69,6 +69,7 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/.github/scripts:${{ github.workspace }}
       REGRESSION_MODULES: ${{ inputs.modules }}
       REGRESSION_KIND: ${{ inputs.modules != '' && 'E2E' || 'all' }}
+      E2E_SCREENSHOT_DIR: ${{ github.workspace }}/test-results/screenshots
       REGRESSION_INVENTORY: ${{ github.workspace }}/test-results/new-ui-inventory.json
 
     steps:
@@ -248,7 +249,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: e2e-new-ui-results
           path: test-results/
@@ -258,9 +259,9 @@ jobs:
       # suite writes them 0600 locally; review before sharing.
       - name: Upload failure screenshots
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: e2e-new-ui-screenshots
-          path: /tmp/e2e-chat-*.png
+          path: test-results/screenshots/
           retention-days: 14
           if-no-files-found: ignore

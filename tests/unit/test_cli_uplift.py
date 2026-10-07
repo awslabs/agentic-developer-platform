@@ -7826,9 +7826,14 @@ def test_durable_state_is_never_uploaded_as_an_ordinary_artifact():
         for job in document["jobs"].values()
         for step in job["steps"]
         if "upload-artifact" in (step.get("uses") or "")
+        or "CI_EVIDENCE_PATH" in step.get("env", {})
     ]
     for step in uploads:
-        paths = str(step.get("with", {}).get("path", ""))
+        paths = str(
+            step.get("with", {}).get(
+                "path", step.get("env", {}).get("CI_EVIDENCE_PATH", "")
+            )
+        )
         assert "state.json" not in paths
         assert "manifest.json" not in paths
         assert "run-config.json" not in paths
@@ -8366,12 +8371,14 @@ def test_workflow_uploads_only_sanitized_artifacts():
     upload = next(
         step
         for step in document["jobs"]["evaluate"]["steps"]
-        if step.get("name") == "Upload sanitized evidence"
+        if step.get("name") == "Retain sanitized evidence in S3"
     )
-    paths = upload["with"]["path"]
-    assert "report.json" in paths and "results.xml" in paths
-    assert "state.json" not in paths
-    assert "manifest.json" not in paths
+    assert upload["env"]["CI_EVIDENCE_PATH"].splitlines() == [
+        "${{ runner.temp }}/cli-uplift-evidence/report.json",
+        "${{ runner.temp }}/cli-uplift-evidence/results.xml",
+    ]
+    assert upload["env"]["CI_EVIDENCE_IF_NO_FILES_FOUND"] == "error"
+    assert 'git show "$GITHUB_WORKFLOW_SHA:' in upload["run"]
 
 
 def test_workflow_configures_durable_state_so_a_run_is_recoverable_by_id():

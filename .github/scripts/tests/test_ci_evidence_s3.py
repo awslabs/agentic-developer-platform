@@ -3,6 +3,7 @@ import base64
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -94,8 +95,10 @@ def test_real_main_manifest_binds_source_and_separates_attempts(tmp_path, monkey
     workspace, temp = tmp_path / 'workspace', tmp_path / 'temp'
     workspace.mkdir()
     temp.mkdir()
+    (workspace / 'source').mkdir()
     (workspace / 'report.xml').write_text('<testsuite/>')
-    env = {'CI_EVIDENCE_NAME': 'tests', 'CI_EVIDENCE_PATH': 'report.xml', 'GITHUB_REPOSITORY': 'aws-e/adp',
+    env = {'CI_EVIDENCE_NAME': 'tests', 'CI_EVIDENCE_PATH': 'report.xml\noptional/', 'GITHUB_REPOSITORY': 'aws-e/adp',
+           'CI_EVIDENCE_SOURCE_DIRECTORY': 'source', 'CI_EVIDENCE_IF_NO_FILES_FOUND': 'warn',
            'GITHUB_RUN_ID': '123', 'GITHUB_RUN_ATTEMPT': '1', 'GITHUB_JOB': 'tests',
            'GITHUB_WORKSPACE': str(workspace), 'RUNNER_TEMP': str(temp), 'GITHUB_WORKFLOW_SHA': 'b' * 40}
     for key, value in env.items():
@@ -106,14 +109,20 @@ def test_real_main_manifest_binds_source_and_separates_attempts(tmp_path, monkey
         if file.name == 'manifest.json':
             manifests.append(json.loads(file.read_text()))
         return {'bucket': bucket, 'key': key, 'version_id': 'v1', 'sha256': hashlib.sha256(file.read_bytes()).hexdigest(), 'size': file.stat().st_size}
-    with patch.object(uploader, 'aws', return_value={'Account': '123456789012'}), patch.object(uploader, 'upload', side_effect=upload), patch.object(uploader.subprocess, 'check_output', return_value='a' * 40):
+    with patch.object(uploader, 'aws', return_value={'Account': '123456789012'}), patch.object(uploader, 'upload', side_effect=upload), patch.object(uploader.subprocess, 'check_output', return_value='a' * 40) as git:
         uploader.main()
+        assert git.call_args.args[0] == ['git', '-C', str(workspace / 'source'), 'rev-parse', 'HEAD']
+        monkeypatch.setenv('CI_EVIDENCE_SOURCE_DIRECTORY', str(temp))
+        with pytest.raises(ValueError, match='Source checkout'):
+            uploader.main()
+        monkeypatch.setenv('CI_EVIDENCE_SOURCE_DIRECTORY', 'source')
         monkeypatch.setenv('GITHUB_RUN_ATTEMPT', '2')
         uploader.main()
     assert manifests[0]['checked_out_revision'] == 'a' * 40
     assert manifests[0]['workflow_revision'] == 'b' * 40
     assert '/123/1/tests/' in keys[0] and '/123/2/tests/' in keys[2]
     assert manifests[0]['files'][0]['path'] == 'report.xml'
+    assert manifests[0]['missing_path_count'] == 1
 
 
 def test_policy_changes_only_the_reviewed_object_resource():
@@ -126,6 +135,126 @@ def test_policy_changes_only_the_reviewed_object_resource():
     before['Statement'][0]['Action'].append('s3:DeleteObject')
     with pytest.raises(ValueError, match='ceiling'):
         policy.updated(before, 'OwnSmokeSource', 'Resource', 'source', 'evidence')
+
+
+def test_multiple_inputs_globs_and_exact_file_allowlist(tmp_path):
+    workspace, temp = tmp_path / 'workspace', tmp_path / 'temp'
+    workspace.mkdir()
+    temp.mkdir()
+    (workspace / 'reports').mkdir()
+    (workspace / 'reports' / 'junit.xml').write_text('<testsuite/>')
+    (workspace / 'state.json').write_text('private state must not be collected')
+    (temp / 'latency.json').write_text('{}')
+    files, missing = uploader.collect_paths(f'reports/\n{temp}/*.json\nreports/', workspace, temp)
+    assert [(p.name, name) for p, name in files] == [('junit.xml', 'junit.xml'), ('latency.json', 'latency.json')]
+    assert missing == 0
+
+
+@pytest.mark.parametrize('policy', ['error', 'warn', 'ignore'])
+def test_missing_and_recursively_empty_paths(tmp_path, policy, capsys):
+    (tmp_path / 'empty' / 'nested').mkdir(parents=True)
+    value = 'absent*.xml\nempty/'
+    if policy == 'error':
+        with pytest.raises(ValueError, match='no files'):
+            uploader.collect_paths(value, tmp_path, tmp_path, policy)
+    else:
+        assert uploader.collect_paths(value, tmp_path, tmp_path, policy) == ([], 2)
+        assert ('::warning::' in capsys.readouterr().out) == (policy == 'warn')
+
+
+def test_partial_upload_records_missing_paths(tmp_path):
+    (tmp_path / 'junit.xml').write_text('<testsuite/>')
+    files, missing = uploader.collect_paths('junit.xml\nscreenshots/', tmp_path, tmp_path, 'warn')
+    assert len(files) == 1 and missing == 1
+
+
+@pytest.mark.parametrize('value', ['../secret', '/etc/passwd', '!*.json'])
+def test_input_cannot_escape_allowed_roots(tmp_path, value):
+    with pytest.raises(ValueError):
+        uploader.collect_paths(value, tmp_path, tmp_path, 'ignore')
+
+
+def test_glob_cannot_follow_symlink_even_inside_workspace(tmp_path):
+    (tmp_path / 'real').mkdir()
+    (tmp_path / 'real' / 'secret.json').write_text('private')
+    (tmp_path / 'link').symlink_to(tmp_path / 'real', target_is_directory=True)
+    with pytest.raises(ValueError, match='symbolic link'):
+        uploader.collect_paths('link/*.json', tmp_path, tmp_path)
+
+
+def test_archive_conflicts_and_combined_size_bound(tmp_path, monkeypatch):
+    for directory in ['one', 'two']:
+        (tmp_path / directory).mkdir()
+        (tmp_path / directory / 'result.json').write_text('123')
+    with pytest.raises(ValueError, match='conflicting'):
+        uploader.collect_paths('one/\ntwo/', tmp_path, tmp_path)
+    (tmp_path / 'two' / 'result.json').rename(tmp_path / 'two' / 'other.json')
+    monkeypatch.setattr(uploader, 'MAX_BYTES', 5)
+    with pytest.raises(ValueError, match='bound'):
+        uploader.collect_paths('one/\ntwo/', tmp_path, tmp_path)
+
+
+def test_uploader_uses_runner_irsa_without_changing_parent_credentials(tmp_path):
+    env = dict(os.environ, AWS_ACCESS_KEY_ID='deployment-key', AWS_SECRET_ACCESS_KEY='deployment-secret',
+               AWS_SESSION_TOKEN='deployment-session', AWS_PROFILE='deployment',
+               AWS_CONFIG_FILE='/deployment/config', AWS_SHARED_CREDENTIALS_FILE='/deployment/credentials',
+               AWS_CONTAINER_CREDENTIALS_FULL_URI='http://credential-provider.invalid',
+               AWS_ROLE_ARN='runner-role', AWS_WEB_IDENTITY_TOKEN_FILE=str(tmp_path / 'token'))
+    code = '''import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from upload_ci_evidence_s3 import runner_credentials
+runner_credentials()
+assert not any(k in os.environ for k in ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY',
+    'AWS_SESSION_TOKEN', 'AWS_PROFILE', 'AWS_CONTAINER_CREDENTIALS_FULL_URI'])
+assert os.environ['AWS_ROLE_ARN'] == 'runner-role'
+assert os.environ['AWS_CONFIG_FILE'] == '/dev/null'
+assert os.environ['AWS_SHARED_CREDENTIALS_FILE'] == '/dev/null'
+'''
+    subprocess.run([os.sys.executable, '-c', code, str(ROOT / '.github/scripts')], env=env, check=True)
+    assert env['AWS_ACCESS_KEY_ID'] == 'deployment-key'
+
+
+def test_missing_irsa_never_falls_back_to_deployment_credentials(monkeypatch):
+    for key in ['AWS_ROLE_ARN', 'AWS_WEB_IDENTITY_TOKEN_FILE', 'CI_EVIDENCE_RUNNER_ROLE_ARN', 'CI_EVIDENCE_RUNNER_TOKEN_FILE']:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv('AWS_ACCESS_KEY_ID', 'deployment-key')
+    with pytest.raises(ValueError, match='IRSA'):
+        uploader.runner_credentials()
+
+
+def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
+    # These transports have authenticated runtime readers or restore consumers.
+    # Remove an exception only together with its reader migration and rollout.
+    handoffs = {
+        'eval-cli-uplift.yml': {
+            'adp-deployment-context-eval-cli-uplift.yml-${{ github.run_attempt }}',
+            'e32-qualification-result',
+        },
+        'security-scan.yml': {
+            'adp-deployment-context-security-scan.yml-${{ github.run_attempt }}',
+            'adp-repository-scan-cleanup-${{ github.run_attempt }}',
+            'adp-repository-scan-${{ github.run_attempt }}',
+            'security-reconciliation-${{ github.run_attempt }}',
+        },
+        'orchestration-live-tests.yml': {
+            'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',
+            'qualification-${{ github.event.inputs.mode }}-${{ github.run_id }}',
+        },
+    }
+    actual = {}
+    for path in (ROOT / '.github/workflows').glob('*.yml'):
+        for job in yaml.safe_load(path.read_text()).get('jobs', {}).values():
+            for step in job.get('steps', []):
+                uses = step.get('uses', '')
+                if uses.startswith('actions/upload-artifact@'):
+                    actual.setdefault(path.name, set()).add(step['with']['name'])
+                if uses.endswith('/upload-ci-evidence-s3'):
+                    assert job['runs-on'] == 'arc-runner-org'
+                    assert str(step['with'].get('retention-days', 90)) in {'7', '14', '90'}
+    assert actual == handoffs
+    action = yaml.safe_load((ROOT / '.github/actions/upload-ci-evidence-s3/action.yml').read_text())
+    # Composite's explicit shell retains IRSA while offline test shells scrub it.
+    assert action['runs']['steps'][0]['shell'] == 'bash'
 
 
 def test_required_workflows_keep_arc_and_mandatory_s3_evidence():

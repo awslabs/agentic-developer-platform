@@ -2,10 +2,11 @@
 
 Status: proposed capability architecture, reviewed 2026-10-07. This document is
 an implementation proposal, not evidence of an available API or a deployed
-service. The ADP regression catalog and selector exist on the regression
-coordinator branch; Insights onboarding, publishing, storage, ingestion and
-query APIs do not exist as a result of this document. Existing artifact uploads
-have not been switched.
+service. The ADP regression catalog and selector exist; Insights onboarding,
+publishing, ingestion and query APIs do not exist as a result of this document.
+ADP CI uses the existing private S3 evidence bucket for reports and diagnostics;
+see [implemented CI artifact storage and remaining handoffs](ci-artifact-storage.md).
+That bucket is not yet the generic Insights service or an S3 Tables data layer.
 
 Engineering Insights is an ADP capability that other projects can use to retain
 engineering evidence, analyze outcomes and understand coverage. A consuming

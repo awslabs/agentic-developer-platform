@@ -140,12 +140,12 @@ jobs:
           node scripts/generate-native-probe-manifest.mjs --check
       - name: Preserve synthetic probe mismatch diagnostics
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: native-probe-diagnostics
           path: ${{ runner.temp }}/adp-native-probe-diagnostics/*.json
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 7
 
   task-investigator-tests:
     name: Task API Investigator Unit Tests
