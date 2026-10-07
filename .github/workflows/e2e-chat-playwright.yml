@@ -53,6 +53,7 @@ jobs:
       PYTHONPATH: ${{ github.workspace }}/.github/scripts:${{ github.workspace }}
       REGRESSION_MODULES: ${{ inputs.modules }}
       REGRESSION_KIND: ${{ inputs.modules != '' && 'E2E' || 'all' }}
+      E2E_SCREENSHOT_DIR: ${{ github.workspace }}/test-results/screenshots
       REGRESSION_INVENTORY: ${{ github.workspace }}/test-results/chat-inventory.json
 
     if: github.ref == 'refs/heads/main'
@@ -140,18 +141,17 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: e2e-chat-results
-          path: |
-            test-results/
-            /tmp/e2e-chat-*.png
+          path: test-results/
           retention-days: 14
 
       - name: Upload failure screenshots
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: e2e-chat-screenshots
-          path: /tmp/e2e-chat-*.png
+          path: test-results/screenshots/
+          if-no-files-found: ignore
           retention-days: 14

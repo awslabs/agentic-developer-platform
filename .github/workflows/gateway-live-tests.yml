@@ -68,7 +68,7 @@ jobs:
           --suite gateway --junit test-results/gateway.xml
           --inventory test-results/gateway-inventory.json
           --output test-results/gateway-result.json
-      - uses: actions/upload-artifact@v7
+      - uses: ./.github/actions/upload-ci-evidence-s3
         if: always()
         with:
           name: gateway-live-results

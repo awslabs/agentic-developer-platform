@@ -275,7 +275,6 @@ jobs:
       AWS_REGION: us-east-1
       ENVIRONMENT: ${{ inputs.environment || 'dev' }}
       EVAL_STATE_DIR: /tmp/cli-uplift-eval/state
-      EVAL_OUT_DIR: /tmp/cli-uplift-eval/out
       EVAL_RUN_CONFIG: /tmp/cli-uplift-eval/run-config.json
       # The config overlay, read by `config.from_environment()`. Repository
       # Target identities come from protected secrets below. Existing VARIABLES
@@ -337,6 +336,9 @@ jobs:
 
       - name: Verify checked-out source is reviewed main history
         run: git merge-base --is-ancestor HEAD "$GITHUB_SHA"
+
+      - name: Select private evidence directory
+        run: echo "EVAL_OUT_DIR=$RUNNER_TEMP/cli-uplift-evidence" >> "$GITHUB_ENV"
 
       # Must precede the harness-pin fetch below: that step parses the pin with
       # `python`, and the ARC runner image provides only `python3` until
@@ -587,27 +589,30 @@ jobs:
           fi
           echo "No evaluation instances outstanding."
 
-      - name: Upload sanitized evidence
-        # report.json and results.xml only. The run state and the cleanup
-        # manifest are NEVER uploaded: they hold disposable passwords, tokens and
-        # ExternalIds until cleanup completes, and they live 0600 in a 0700
-        # directory precisely so they cannot end up in an artifact.
+      - name: Retain sanitized evidence in S3
+        # Use the workflow's publisher even when testing an older application source.
+        # Only these two files are eligible; private state and credentials stay out.
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-uplift-eval-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            /tmp/cli-uplift-eval/out/report.json
-            /tmp/cli-uplift-eval/out/results.xml
-          if-no-files-found: warn
-          retention-days: 30
+        env:
+          CI_EVIDENCE_NAME: cli-uplift-eval-${{ github.run_id }}-${{ github.run_attempt }}
+          CI_EVIDENCE_PATH: |
+            ${{ runner.temp }}/cli-uplift-evidence/report.json
+            ${{ runner.temp }}/cli-uplift-evidence/results.xml
+          CI_EVIDENCE_RETENTION_DAYS: '90'
+          CI_EVIDENCE_IF_NO_FILES_FOUND: error
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags --depth=1 origin "$GITHUB_WORKFLOW_SHA"
+          git show "$GITHUB_WORKFLOW_SHA:.github/scripts/upload_ci_evidence_s3.py" > "$RUNNER_TEMP/upload_ci_evidence_s3.py"
+          python3 "$RUNNER_TEMP/upload_ci_evidence_s3.py"
 
       - name: Publish engine qualification result
         if: always() && inputs.adp_correlation != ''
         uses: actions/upload-artifact@v4
         with:
           name: e32-qualification-result
-          path: /tmp/cli-uplift-eval/out/report.json
+          path: ${{ runner.temp }}/cli-uplift-evidence/report.json
           if-no-files-found: error
           retention-days: 30
 

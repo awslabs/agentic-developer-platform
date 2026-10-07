@@ -62,4 +62,5 @@ evaluations test the deployed release; they do not upgrade the platform.
 - [Destination-account roles](cli-uplift-destination-roles.md): cross-account routing/provisioning fixtures.
 - [GitHub fixtures](cli-uplift-github-fixtures.md): isolated App and repository setup for GitHub scenarios.
 - [Role lifecycle evaluation](cli-uplift-role-lifecycle.md): recorded findings and remaining acceptance work.
+- [CI artifact storage](../engineering-insights/ci-artifact-storage.md): S3 reports, logs and screenshots, retrieval, retention and remaining authenticated GitHub handoffs.
 - [IAM artifacts and evaluation evidence](cli-uplift/README.md): reviewed policy examples, deployment receipts, and historical run records. Account-specific examples require review before reuse.

@@ -2,8 +2,9 @@ name: Orchestration Harness CI
 
 # Network-free unit tests for the qualification harness (tests/e2e/orchestration/,
 # issue #5156). This is the ONLY orchestration job that runs on a pull request,
-# and it deliberately runs nothing that costs money or touches an account:
-# no AWS call, no browser, no deployed environment, no fixture provisioning.
+# and its tests make no AWS calls and use no browser, deployed environment or
+# fixture provisioning. The final evidence step alone writes reports to S3
+# with the existing runner identity.
 #
 # Paid qualification lives in orchestration-live-tests.yml, which is
 # workflow_dispatch-only. That split is the point: the harness enforces spend and
@@ -170,7 +171,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: orchestration-harness-results
           path: test-results/
