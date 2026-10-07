@@ -12,6 +12,10 @@ from .runner import Installer, local_lock
 
 def main(argv=None):
     selected_args = list(sys.argv[1:] if argv is None else argv)
+    if "--prepare-recovery-transport" in selected_args:
+        from .recovery_preparation import main as recovery_main
+
+        return recovery_main(selected_args)
     if "--prepare-domain-runtime" in selected_args:
         from .runtime_cli import main as runtime_main
 

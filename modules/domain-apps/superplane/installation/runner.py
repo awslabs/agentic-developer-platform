@@ -833,6 +833,9 @@ class Installer:
                 and not selected_kube.get("insecure-skip-tls-verify"),
                 "Workspace credential target/TLS does not match the selected EKS cluster",
             )
+        from .recovery_transport import load_material
+
+        load_material(self)
         self.receipt["secret_versions"] = self.secret_versions
         for doc in self.docs:
             if doc["kind"] == "Deployment":
@@ -1618,6 +1621,11 @@ class Installer:
                 {key: key for key in self.secret_values["observation"]},
             ),
         ]
+        if self.env.get("recovery_transport"):
+            mappings.append((
+                "superplane-recovery-tls", self.env["namespace"], "recovery_tls",
+                {key: key for key in ("tls.crt", "tls.key")},
+            ))
         if not self.control_plane_only:
             # workspace_access secret is only created when the workspace cluster
             # and its controller credential are both present and verified.
