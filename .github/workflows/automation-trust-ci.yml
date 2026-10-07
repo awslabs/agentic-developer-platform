@@ -30,9 +30,9 @@ permissions:
   contents: read
 jobs:
   public-workflow-contracts:
-    # Public mirrors do not inherit the upstream ARC runner pool. This gate
-    # requires no cloud access, protected environment, or repository secrets.
-    runs-on: ubuntu-latest
+    # Upstream jobs stay on ARC; public mirrors have no upstream runner pool.
+    # This gate uses read-only GitHub access and no deployment role.
+    runs-on: ${{ github.repository == 'aws-e/adp' && 'arc-runner-org' || 'ubuntu-latest' }}
     permissions:
       contents: read
     timeout-minutes: 5
