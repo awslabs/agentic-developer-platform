@@ -50,6 +50,20 @@ not evidence of deployed-image vulnerability coverage.
 Configure the existing protected environments and main-branch restrictions. Do
 not put real target identifiers or credentials in public examples.
 
+Manual runs accept `target_environment=dev` (the scheduled default) or
+`target_environment=integration-test`. This selects the protected GitHub
+environments and account bindings for every live lane; AWS resource names and
+SSM paths remain in the `dev` resource environment. For the alternate target,
+configure `integration-test`, `adp-checks-integration-test`,
+`adp-browser-checks-integration-test`, and `adp-deploy-integration-test` with
+the corresponding scoped roles and private configuration in the table below.
+Each OIDC role must trust its exact protected environment. Selecting a target
+does not create roles, copy credentials, or provision fixtures.
+
+Set `expected_revision` to a full deployed release SHA to pin the initial
+snapshot. A failed initial snapshot blocks every live lane; the final snapshot
+must match the initial revision.
+
 | Environment | Required configuration |
 | --- | --- |
 | `dev` | Existing CLI evaluator OIDC role secret, `CLI_UPLIFT_EVAL_BINDINGS_JSON`, `CLI_UPLIFT_EVAL_GATEWAY_CATALOG`, and the fixture references required by the selected CLI scope. Initial/final revision snapshots use the same private bindings. |
@@ -85,7 +99,8 @@ onboarding temporarily changes the shared organization-assignment enforcement
 flag and must restore it before budget tests proceed. Preflight failures
 are actionable configuration failures, not passing coverage. A dedicated enabled
 regression target and a separate approved disabled-feature target are still
-needed to establish both feature modes. This initial coordinator targets dev.
+needed to establish both feature modes. Choosing a disabled-chat target does not
+relax the enabled-conversation gate.
 
 ## Results and cleanup
 
@@ -106,7 +121,7 @@ CLI lane separately checks its initial and EC2 revisions. These are gateway
 revision checks, not proof that every frontend/worker/domain digest is identical;
 release qualification still needs its component-specific deployment receipts.
 
-Live leaves share the existing `cli-live-eval-dev` lock. The coordinator has a
+Live leaves share a `cli-live-eval-<target>` lock. The coordinator has a
 different lock so it does not deadlock reusable children. Deploy checks and
 scheduled coordinators serialize with each other. Independent offline chains
 continue after failures. Later mutating live lanes require a successful prior

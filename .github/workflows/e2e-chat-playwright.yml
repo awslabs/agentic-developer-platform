@@ -3,6 +3,11 @@ name: E2E Chat Playwright Regression Suite
 on:
   workflow_call:
     inputs:
+      target_environment:
+        description: Protected regression target; resource environment remains unchanged
+        type: string
+        required: false
+        default: ''
       modules:
         type: string
         required: false
@@ -40,13 +45,13 @@ env:
   E2E_CLOUDFRONT_URL: ''
 
 concurrency:
-  group: cli-live-eval-dev
+  group: cli-live-eval-${{ inputs.target_environment || 'dev' }}
   cancel-in-progress: false
 
 jobs:
   e2e-chat:
     name: Playwright Chat E2E
-    environment: adp-browser-checks-dev
+    environment: adp-browser-checks-${{ inputs.target_environment || 'dev' }}
     runs-on: arc-runner-org
     timeout-minutes: 30
     env:

@@ -32,7 +32,7 @@ jobs:
     name: GitLab Live Fleet
     runs-on: arc-runner-org
     timeout-minutes: 20
-    environment: adp-checks-dev
+    environment: adp-checks-${{ inputs.target_environment || 'dev' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -139,7 +139,7 @@ jobs:
     name: GitLab Deployed Webhook Contract
     runs-on: arc-runner-org
     timeout-minutes: 10
-    environment: adp-checks-dev
+    environment: adp-checks-${{ inputs.target_environment || 'dev' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -250,6 +250,12 @@ jobs:
       - modules/agent-factory/**
       - modules/source-control/gitlab/**
   workflow_call:
+    inputs:
+      target_environment:
+        description: Protected regression target; resource environment remains unchanged
+        type: string
+        required: false
+        default: ''
     outputs:
       cleanup_ok:
         description: Integration fixtures completed or no live tests started

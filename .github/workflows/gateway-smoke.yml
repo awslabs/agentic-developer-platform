@@ -18,6 +18,11 @@ name: Gateway Smoke Test
 on:
   workflow_call:
     inputs:
+      target_environment:
+        description: Protected regression target; resource environment remains unchanged
+        type: string
+        required: false
+        default: ''
       require_token:
         description: 'Fail if smoke credentials are unavailable; required by regression coordinators.'
         required: false
@@ -85,13 +90,13 @@ env:
   AWS_REGION: us-east-1
 
 concurrency:
-  group: cli-live-eval-${{ inputs.environment || 'dev' }}
+  group: cli-live-eval-${{ inputs.target_environment || inputs.environment || 'dev' }}
   cancel-in-progress: false
 
 jobs:
   smoke:
     if: github.ref == 'refs/heads/main'
-    environment: adp-checks-${{ inputs.environment || 'dev' }}
+    environment: adp-checks-${{ inputs.target_environment || inputs.environment || 'dev' }}
     name: Post-deploy smoke (real token)
     runs-on: arc-runner-org
     permissions:
@@ -352,7 +357,7 @@ jobs:
   stage1_diagnostics:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.stage1_readback || inputs.stage1_authority_plan)
     runs-on: arc-runner-org
-    environment: adp-deploy-${{ inputs.environment || 'dev' }}
+    environment: adp-deploy-${{ inputs.target_environment || inputs.environment || 'dev' }}
     permissions:
       contents: read
       id-token: write

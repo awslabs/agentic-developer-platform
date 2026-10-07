@@ -3,6 +3,12 @@ name: Gateway Live Tests
 # The scheduled coordinator owns cron; manual calls remain diagnostic.
 on:
   workflow_call:
+    inputs:
+      target_environment:
+        description: Protected regression target; resource environment remains unchanged
+        type: string
+        required: false
+        default: ''
     outputs:
       cleanup_ok:
         description: No test mutation started, or the live test teardown succeeded
@@ -13,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cli-live-eval-dev
+  group: cli-live-eval-${{ inputs.target_environment || 'dev' }}
   cancel-in-progress: false
 
 jobs:
@@ -21,7 +27,7 @@ jobs:
     outputs:
       cleanup_ok: ${{ steps.boundary.outputs.cleanup_ok }}
     if: github.ref == 'refs/heads/main'
-    environment: adp-checks-dev
+    environment: adp-checks-${{ inputs.target_environment || 'dev' }}
     runs-on: arc-runner-org
     timeout-minutes: 45
     permissions:
