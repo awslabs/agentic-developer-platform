@@ -20,6 +20,8 @@ import { NextLoading } from './components/next/NextLoading';
 import { NewUiGate } from './components/next/NewUiGate';
 
 const DomainMRI = lazy(() => import('./pages/DomainMRI'));
+const AssistantActivityChat = lazy(() => import('./pages/AssistantActivityChat'));
+const AssistantInstallationChat = lazy(() => import('./pages/AssistantInstallationChat'));
 
 // Lazy load pages for code splitting
 const Login = lazy(() => import('./pages/Login'));
@@ -121,6 +123,8 @@ function App() {
               <Route path="/ratelimits" element={<RateLimitManagement />} /> {/* Issue #185 */}
               <Route path="/my-chats" element={<FeatureGate feature="chat"><MyChats /></FeatureGate>} /> {/* Issue #179 */}
               <Route path="/chat" element={<FeatureGate feature="chat"><AgentChat /></FeatureGate>} /> {/* Issue #97 */}
+              <Route path="/assistant/activity/:invocationId" element={<AssistantActivityChat />} />
+              <Route path="/assistant/installation/:installationId" element={<AssistantInstallationChat />} />
               <Route path="/settings/connections" element={<FeatureGate feature="connections"><Connections /></FeatureGate>} /> {/* Issue #465 */}
               <Route path="/settings/credentials" element={<FeatureGate feature="credentials"><SettingsCredentials /></FeatureGate>} /> {/* Issue #562 */}
               <Route path="/settings/credentials/aws/connect" element={<FeatureGate feature="credentials"><ConnectAws /></FeatureGate>} /> {/* Issue #562 */}

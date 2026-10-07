@@ -6,6 +6,7 @@ export type ChatSessionState = {
   health: 'idle' | 'active' | 'ending' | 'ended' | 'recovering' | 'cleanup_delayed';
   sequence: number;
   cleanup_elapsed_seconds?: number;
+  idle_timeout_seconds?: number;
   pending_mode?: ChatSessionMode;
 };
 

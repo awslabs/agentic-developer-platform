@@ -1067,6 +1067,27 @@ jobs:
           git fetch --no-tags origin "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
 
+      - name: Load maintained frontend deployment guard
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ADP_WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags origin "$ADP_WORKFLOW_REVISION"
+          git merge-base --is-ancestor "$ADP_WORKFLOW_REVISION" "$GITHUB_SHA"
+          git show "$ADP_WORKFLOW_REVISION:scripts/check-assistant-deploy-boundary.sh" > "$RUNNER_TEMP/adp-frontend-assistant-guard.sh"
+
+      - name: Guard assistant frontend deployment
+        env:
+          ADP_ASSISTANT_DEPLOY_COMPONENT: frontend
+          ADP_ASSISTANT_DEPLOY_TARGET: adp-frontend-deploy-${{ inputs.environment || 'dev' }}
+          ADP_ASSISTANT_DEPLOY_CANDIDATE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          ADP_ASSISTANT_APPROVED_TARGET: ${{ vars.ADP_ASSISTANT_APPROVED_TARGET }}
+          ADP_ASSISTANT_APPROVED_REVISION: ${{ vars.ADP_ASSISTANT_APPROVED_REVISION }}
+          ADP_ASSISTANT_DISPATCH_APPROVED_REVISION: ${{ inputs.adp_approved_revision }}
+          ADP_DEPLOYED_BASELINE: ''
+        run: bash "$RUNNER_TEMP/adp-frontend-assistant-guard.sh"
+
       - name: Establish trusted deployment identity
         uses: ./.github/actions/trusted-deployment
         with:

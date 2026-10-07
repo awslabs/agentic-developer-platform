@@ -24,11 +24,11 @@ checks use `on.push.paths`; manual apply has no merge-triggered execution.
 
 | Workflow | Trigger paths (component-relevant) | Mutates | Guard decision |
 |---|---|---|---|
-| `gateway-deploy.yml` | `modules/gateway/src/**` | `deploy-backend`: builds `adp-gateway` via CodeBuild, runs Alembic, rolls the image onto EKS namespace `adp-gateway`; `deploy-frontend` runs on `workflow_dispatch` only | Guarded, component `gateway`, target `adp-gateway-deploy-<env>` |
+| `gateway-deploy.yml` | `modules/gateway/src/**` | `deploy-backend`: builds `adp-gateway` via CodeBuild, runs Alembic, rolls the image onto EKS namespace `adp-gateway`; `deploy-frontend` runs on `workflow_dispatch` only | Guarded, component `gateway`, target `adp-gateway-deploy-<env>`; manual frontend publication also guarded, component `frontend`, target `adp-frontend-deploy-<env>` |
 | `chat-agent-deploy.yml` | `modules/agent-factory/agent/**` | `build-and-deploy`: builds `adp-chat-agent` via CodeBuild and updates the `chat-agent-worker` ScaledJob in `adp-gateway-agents` | Guarded, component `chat-worker`, target `adp-chat-deploy-dev` |
 | `agent-factory-infra-apply.yml` | Manual dispatch only; chat IAM/runtime Terraform files | `apply`: applies Terraform in the protected target environment | Guarded, component `chat-infra`, target `adp-deploy-<env>`; requires recorded target approval or one-run approved revision before credentials |
 | `agent-worker-image.yml` | `modules/agent-factory/agent/**`, `modules/agent-factory/agent-worker-image/**`, `modules/agent-factory/codex-reviewer/**`, `modules/agent-factory/codex-harness/**` | `build`: builds `adp-agent-runtime` via CodeBuild (build only); `deploy`: `rollout-worker-image.py` pins the digest in SSM and patches `agent-scaledjob` in `adp-agents` | Guarded on the `deploy` job only, component `agent-worker`, target `adp-worker-deploy-<env>`; build and test jobs stay unguarded |
-| `gateway-frontend-deploy.yml` | `modules/gateway/frontend/**` | `publish`: builds the SPA, syncs S3, invalidates CloudFront | Out of scope for #6932: no protected assistant paths exist under `modules/gateway/frontend` yet; #6936 must add a `frontend` component and guard this job before assistant UI merges |
+| `gateway-frontend-deploy.yml` | `modules/gateway/frontend/**` | `publish`: builds the SPA, syncs S3, invalidates CloudFront | Guarded for push and manual dispatch, component `frontend`, target `adp-frontend-deploy-<env>`; requires target approval or a one-run approved revision before credentials |
 | `gateway-ci.yml` | `modules/gateway/src/**`, `modules/agent-factory/agent/src/complex-task-chat/**`, `modules/agent-factory/agent/package*.json`, `modules/agent-factory/codex-reviewer/package.json` | Lint and tests; `build` runs the smoke buildspec under the non-publishing PR CodeBuild role (no image is published, nothing deployed) | Build-only / test-only, no guard |
 | `e2e-chat-playwright.yml` | `modules/gateway/frontend/**`, `modules/agent-factory/agent/**` | Runs Playwright against the already-deployed environment with read-only `trusted-checks` identity | No mutation, no guard |
 | `gitlab-integration-tests.yml` | `modules/agent-factory/**` | Contract and live-fleet tests with read-only `trusted-checks` identity | No mutation, no guard |
@@ -44,13 +44,26 @@ one of the roots is missing from this table.
 
 `scripts/check-assistant-deploy-boundary.sh` runs in each guarded job after
 checkout (`fetch-depth: 0`) and before any AWS credential or kubeconfig step. It
-receives the component (`gateway`, `chat-worker`, `agent-worker`, `chat-infra`), the exact
+receives the component (`gateway`, `chat-worker`, `agent-worker`, `chat-infra`, `frontend`), the exact
 deployment environment name as `ADP_ASSISTANT_DEPLOY_TARGET`, the candidate
 commit, and the approval inputs below. Each component has its own protected path
 list in the script; `agent-worker` protects
 `modules/agent-factory/agent/src/complex-task-chat` and
 `modules/agent-factory/agent/k8s/chat-*`, the assistant surfaces that ship inside
 the shared worker image.
+
+The frontend component protects all of `modules/gateway/frontend`, including
+shared routing, dependencies and build configuration that can change the shipped
+assistant. Both frontend publishers load the guard from the workflow revision,
+not a manually selected historical source. They require target-specific approval
+or the `adp_approved_revision` manual input before obtaining AWS credentials.
+Neither publisher currently resolves a verified frontend deployment baseline, so
+both explicitly leave that input empty and fail closed without approval, even
+for unrelated frontend updates. After approval, later commits may publish only
+when the protected frontend files still match the approved revision. A held
+change remains held when carried by a later commit. This boundary is independent
+of `FEATURE_ASSISTANT_UI_ENABLED`: keep that flag off until security/data
+qualification, and do not treat a code merge as permission to record approval.
 
 Approval is granted per target by setting two variables on the protected GitHub
 deployment environment after the source has been approved for that target:

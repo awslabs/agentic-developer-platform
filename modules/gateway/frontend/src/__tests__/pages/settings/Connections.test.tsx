@@ -12,6 +12,8 @@ import { MemoryRouter } from 'react-router-dom';
 import Connections from '@/pages/settings/Connections';
 import { ToastProvider } from '@/contexts/ToastContext';
 
+vi.mock('@/hooks/useFeatures', () => ({ useRevalidatingFeaturesQuery: () => ({ data: { assistant_ui: false } }) }));
+
 // Mock the connections service
 vi.mock('@/services/connections', () => ({
   startGitHubInstall: vi.fn(),

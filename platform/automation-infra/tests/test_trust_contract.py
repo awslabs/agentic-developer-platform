@@ -209,6 +209,39 @@ def test_webhook_code_workflow_uses_dedicated_identity_and_main_guard():
         assert not re.search(r"\b(terraform|kubectl)\s", step.get("run", "")), "Webhook-code workflow must not use Terraform or kubectl"
 
 
+def assert_frontend_guards_precede_identity(steps):
+    identity = next(index for index, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
+    source = [index for index, step in enumerate(steps) if step.get("name") == "Verify reviewed main source"]
+    approval = [index for index, step in enumerate(steps) if step.get("name") == "Guard assistant frontend deployment"]
+    assert len(source) == len(approval) == 1
+    assert source[0] < approval[0] < identity
+    assert "git merge-base --is-ancestor HEAD FETCH_HEAD" in steps[source[0]]["run"]
+    assert "set -euo pipefail" in steps[source[0]]["run"]
+    assert steps[approval[0]]["run"].strip() == 'bash "$RUNNER_TEMP/adp-frontend-assistant-guard.sh"'
+    for index in (source[0], approval[0]):
+        assert "if" not in steps[index]
+        assert not steps[index].get("continue-on-error", False)
+
+
+@pytest.mark.parametrize("guard_name", ["Verify reviewed main source", "Guard assistant frontend deployment"])
+@pytest.mark.parametrize("mutation", ["missing", "after-identity", "conditional", "ignore-failure"])
+def test_frontend_guards_cannot_be_removed_delayed_or_bypassed(guard_name, mutation):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-frontend-deploy.yml").read_text())
+    steps = workflow["jobs"]["publish"]["steps"]
+    guard = next(step for step in steps if step.get("name") == guard_name)
+    if mutation == "missing":
+        steps.remove(guard)
+    elif mutation == "after-identity":
+        steps.remove(guard)
+        steps.append(guard)
+    elif mutation == "conditional":
+        guard["if"] = "false"
+    else:
+        guard["continue-on-error"] = True
+    with pytest.raises(AssertionError):
+        assert_frontend_guards_precede_identity(steps)
+
+
 def test_frontend_publisher_has_separate_main_only_authority():
     workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-frontend-deploy.yml").read_text())
     triggers = workflow.get("on", workflow.get(True))
@@ -221,7 +254,7 @@ def test_frontend_publisher_has_separate_main_only_authority():
     steps = job["steps"]
     identity = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
     assert steps[identity]["with"]["role_arn"] == "${{ vars.ADP_FRONTEND_DEPLOY_ROLE_ARN }}"
-    assert "git merge-base --is-ancestor HEAD FETCH_HEAD" in steps[identity - 1]["run"]
+    assert_frontend_guards_precede_identity(steps)
     assert not any(re.search(r"\baws\s", step.get("run", "")) for step in steps[:identity])
     assert not any(re.search(r"\b(terraform|kubectl)\s", step.get("run", "")) for step in steps)
     gateway = yaml.safe_load((ROOT / ".github/workflows/gateway-deploy.yml").read_text())

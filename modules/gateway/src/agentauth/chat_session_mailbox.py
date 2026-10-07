@@ -14,6 +14,8 @@ from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAut
 from src.chat_logging.scrubber import RegexScrubber
 from src.orchestration.chat_data_migration import _owner_fields, _owns_context_row
 
+IDLE_SECONDS = 300
+
 
 class AcceptedTurn(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -64,6 +66,8 @@ class ChatSessionMailbox:
         if health == "active" and (isinstance(lease_expiry, bool) or not isinstance(lease_expiry, int | Decimal) or lease_expiry <= now):
             health = "recovering"
         state = {"mode": self._mode(header), "sequence": self._sequence(header), "health": health}
+        if state["mode"] == "persistent" and health == "active":
+            state["idle_timeout_seconds"] = IDLE_SECONDS
         started = header.get("sessionCleanupStartedAt") if header else None
         if health == "ending" and isinstance(started, int | Decimal) and not isinstance(started, bool):
             state["cleanup_elapsed_seconds"] = max(0, now - int(started))

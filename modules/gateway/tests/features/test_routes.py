@@ -42,6 +42,7 @@ class TestFeaturesDefaults:
         # Clear any existing feature flags
         for var in [
             "FEATURE_CHAT_ENABLED",
+            "FEATURE_ASSISTANT_UI_ENABLED",
             "FEATURE_KNOWLEDGE_ENABLED",
             "FEATURE_INDEXING_ENABLED",
             "FEATURE_TENANT_ORG_LINKS_ENABLED",
@@ -67,6 +68,7 @@ class TestFeaturesDefaults:
         assert data == {
             "features": {
                 "chat": True,
+                "assistant_ui": False,
                 "knowledge": True,
                 "indexing": True,
                 "tenant_org_links": False,

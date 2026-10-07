@@ -388,6 +388,7 @@ export default function AgentActivity() {
   // Issue #3770: Responsive layout — card view below lg breakpoint
   const explanationFlags = useRevalidatingFeaturesQuery();
   const liveStreamEnabled = !explanationFlags.isPending && !explanationFlags.isError && explanationFlags.data?.agent_explanations === true;
+  const assistantEnabled = !explanationFlags.isPending && !explanationFlags.isError && explanationFlags.data?.assistant_ui === true;
   const isNarrowViewport = useMediaQuery('(max-width: 1023px)');
 
   // Issue #3632: URL query-param deep-linking
@@ -1027,6 +1028,7 @@ export default function AgentActivity() {
         item={detailItem}
         isOpen={detailItem !== null}
         onClose={() => setDetailItem(null)}
+        assistantHref={assistantEnabled && viewMode === 'mine' && detailItem ? `/assistant/activity/${encodeURIComponent(detailItem.invocation_id)}` : undefined}
         isAdmin={viewMode === 'all' && isAdmin}
         /*
           Issue #3966: re-read the open run after a live control command.

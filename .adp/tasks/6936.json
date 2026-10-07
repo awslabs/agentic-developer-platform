@@ -1,0 +1,625 @@
+{
+  "version": 1,
+  "issue": 6936,
+  "updated_at": "2026-10-07T09:43:40.962Z",
+  "plan": [
+    {
+      "id": "entry",
+      "title": "Open chat from authorized work without exposing unavailable capabilities",
+      "status": "done",
+      "taskIds": [
+        "UI01-c1",
+        "UI01-c-wire",
+        "UI01-t1",
+        "UI01-t2",
+        "UI01-t3",
+        "UI01-c2",
+        "UI01-t4",
+        "UI01-t5",
+        "UI01-c3",
+        "UI01-t6",
+        "UI01-t7",
+        "UI01-t8",
+        "UI01-t9",
+        "UI01-t10"
+      ],
+      "completed": 14,
+      "total": 14
+    },
+    {
+      "id": "turns",
+      "title": "Show real turn progress and recover safely after interruptions",
+      "status": "in_progress",
+      "taskIds": [
+        "UI02-c1",
+        "UI02-c-wire",
+        "UI02-t1",
+        "UI02-t2",
+        "UI02-t3",
+        "UI02-t4",
+        "UI02-c2",
+        "UI02-t5"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "evidence",
+      "title": "Make answer evidence, gaps and accessibility clear",
+      "status": "blocked",
+      "taskIds": [
+        "UI03-c1",
+        "UI03-t1",
+        "UI03-t2",
+        "UI03-t3",
+        "UI03-t4",
+        "UI03-c2",
+        "UI03-t5"
+      ],
+      "completed": 6,
+      "total": 7
+    }
+  ],
+  "tasks": [
+    {
+      "id": "UI01-c1",
+      "kind": "code",
+      "criterion": "UI01",
+      "title": "Gate contextual chat entry and authorized references using backend capabilities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/AgentChat.tsx"
+      ],
+      "note": "Preserved completion at 4545402, covered by UI01-t1 and UI01-t2. Deployment-status entry is covered separately under UI01-c3.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      },
+      "commits": [
+        "4545402"
+      ]
+    },
+    {
+      "id": "UI01-c-wire",
+      "kind": "code",
+      "criterion": "UI01",
+      "title": "Bind session mode, idle and end controls to server-reported lifecycle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/AgentChat.tsx"
+      ],
+      "note": "Preserved completion at 84d9816, covered by UI01-t1 and UI01-t3. Backend enforces five minutes of idle time; design proposes fifteen.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      },
+      "commits": [
+        "84d9816"
+      ]
+    },
+    {
+      "id": "UI01-t1",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Run component tests for entitled contextual entry, server lifecycle and feature-off fixture",
+      "status": "done",
+      "covers": [
+        "UI01-c1",
+        "UI01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx"
+      ],
+      "note": "Preserved passing entry/lifecycle fixtures from the 3,115-test frontend run. Frontend content remains unchanged since tested publication 067b9eb. Prior gateway mailbox, lease and cleanup evidence is preserved.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI01-t2",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Run component test for denied direct navigation and non-admin data fixture",
+      "status": "done",
+      "covers": [
+        "UI01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx"
+      ],
+      "note": "Preserved denied-navigation evidence from 4545402 and the deployment-context milestone. Fixtures pass in the full frontend run whose patch is published at 067b9eb.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI01-t3",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Run component test for stale or unavailable backend capability fixture",
+      "status": "done",
+      "covers": [
+        "UI01-c1",
+        "UI01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx"
+      ],
+      "note": "Preserved evidence at 2a37919: pending, withdrawn and failed-refresh fixtures close the route. Related fixtures pass in the previously completed full frontend suite.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      },
+      "commits": [
+        "2a37919"
+      ]
+    },
+    {
+      "id": "UI02-c1",
+      "kind": "code",
+      "criterion": "UI02",
+      "title": "Render ordered acknowledgements, real tool events, streamed text and terminal outcomes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/hooks/useAgUiEvents.ts",
+        "modules/gateway/frontend/src/pages/AgentChat.tsx",
+        "modules/gateway/frontend/src/components/chat/TypingIndicator.tsx",
+        "modules/gateway/frontend/src/types/chat.ts"
+      ],
+      "note": "Preserved completion at 34f1bed, covered by UI02-t1. Production queued/starting/running emission remains unverified.",
+      "planStep": {
+        "id": "turns",
+        "title": "Show real turn progress and recover safely after interruptions"
+      },
+      "commits": [
+        "34f1bed"
+      ]
+    },
+    {
+      "id": "UI02-c-wire",
+      "kind": "code",
+      "criterion": "UI02",
+      "title": "Connect replay and lifecycle errors to one actionable recovery path while preserving drafts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/hooks/useAgUiEvents.ts",
+        "modules/gateway/frontend/src/pages/AgentChat.tsx"
+      ],
+      "note": "Preserved completion at 0ae9f18 and isolated recovery evidence. The combined warning/disconnection repair is published in 067b9eb under UI02-c2.",
+      "planStep": {
+        "id": "turns",
+        "title": "Show real turn progress and recover safely after interruptions"
+      },
+      "commits": [
+        "0ae9f18"
+      ]
+    },
+    {
+      "id": "UI02-t1",
+      "kind": "test",
+      "criterion": "UI02",
+      "title": "Run hook and page tests for ordered stream and tool-event fixture",
+      "status": "done",
+      "covers": [
+        "UI02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/hooks/useAgUiEvents.test.ts",
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx"
+      ],
+      "note": "Preserved full-suite evidence for unchanged frontend content, including all 48 page tests and 56 hook tests.",
+      "planStep": {
+        "id": "turns",
+        "title": "Show real turn progress and recover safely after interruptions"
+      }
+    },
+    {
+      "id": "UI02-t2",
+      "kind": "test",
+      "criterion": "UI02",
+      "title": "Run hook and page tests for dropped transport and replay-gap fixtures",
+      "status": "done",
+      "covers": [
+        "UI02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/hooks/useAgUiEvents.test.ts",
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx"
+      ],
+      "note": "Preserved passing replay-review and transport fixtures. Connected review is tested separately from exhausted-retry recovery; UI02-t5 covers their combined failure state.",
+      "planStep": {
+        "id": "turns",
+        "title": "Show real turn progress and recover safely after interruptions"
+      }
+    },
+    {
+      "id": "UI02-t3",
+      "kind": "test",
+      "criterion": "UI02",
+      "title": "Run page tests for worker crash and expired-session recovery fixtures",
+      "status": "done",
+      "covers": [
+        "UI02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/hooks/useAgUiEvents.test.ts",
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx"
+      ],
+      "note": "Preserved passing worker-error and refused-session fixtures. Expired sessions retain their replacement action rather than transport retry; drafts are not automatically resent.",
+      "planStep": {
+        "id": "turns",
+        "title": "Show real turn progress and recover safely after interruptions"
+      },
+      "commits": [
+        "5afa9b0"
+      ]
+    },
+    {
+      "id": "UI03-c1",
+      "kind": "code",
+      "criterion": "UI03",
+      "title": "Render source links, selected time context, freshness and distinct coverage states",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/types/chat.ts",
+        "modules/gateway/frontend/src/hooks/useAgUiEvents.ts",
+        "modules/gateway/frontend/src/components/chat/ChatMessageRenderer.tsx"
+      ],
+      "note": "Preserved completion at 430c9e3, covered by UI03-t1, UI03-t2 and UI03-t3. Backend evidence emission remains unverified.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make answer evidence, gaps and accessibility clear"
+      },
+      "commits": [
+        "430c9e3"
+      ]
+    },
+    {
+      "id": "UI03-t1",
+      "kind": "test",
+      "criterion": "UI03",
+      "title": "Run renderer tests for sourced answers and explicit time-window fixture",
+      "status": "done",
+      "covers": [
+        "UI03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/hooks/useAgUiEvents.test.ts",
+        "modules/gateway/frontend/src/__tests__/components/chat/ChatMessageRenderer.test.tsx"
+      ],
+      "note": "Preserved full-suite evidence for sourced answers, scoped links and time windows. Synthetic fixtures do not establish live source emission.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make answer evidence, gaps and accessibility clear"
+      }
+    },
+    {
+      "id": "UI03-t2",
+      "kind": "test",
+      "criterion": "UI03",
+      "title": "Run renderer tests for empty, denied, unavailable and partial-source fixtures",
+      "status": "done",
+      "covers": [
+        "UI03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/chat/ChatMessageRenderer.test.tsx",
+        "modules/gateway/frontend/src/__tests__/hooks/useAgUiEvents.test.ts"
+      ],
+      "note": "Preserved passing coverage-state, absent-metadata and unsafe-link fixtures from the full frontend suite.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make answer evidence, gaps and accessibility clear"
+      },
+      "commits": [
+        "47ad9ab"
+      ]
+    },
+    {
+      "id": "UI03-t3",
+      "kind": "test",
+      "criterion": "UI03",
+      "title": "Run page and renderer accessibility tests for long content, keyboard and reconnect focus fixtures",
+      "status": "done",
+      "covers": [
+        "UI03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx",
+        "modules/gateway/frontend/src/__tests__/components/chat/ChatMessageRenderer.test.tsx",
+        "modules/gateway/frontend/src/pages/AgentChat.tsx"
+      ],
+      "note": "Preserved full-suite evidence for long content, keyboard flow, status announcements and reconnect focus. Browser and assistive-technology qualification remain separate.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make answer evidence, gaps and accessibility clear"
+      },
+      "commits": [
+        "8b5a286"
+      ]
+    },
+    {
+      "id": "UI03-t4",
+      "kind": "test",
+      "criterion": "UI03",
+      "title": "Record live browser, representative-answer and latency qualification evidence",
+      "status": "blocked",
+      "covers": [
+        "UI03-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: #6937 qualification owner; requires an authorized target, security/data qualification, deployed source/image and cleanup. Local fixtures do not establish representative answers, latency or production evidence emission. Separately deferred live qualification, not a pre-merge validation gap.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make answer evidence, gaps and accessibility clear"
+      }
+    },
+    {
+      "id": "UI02-t4",
+      "kind": "test",
+      "criterion": "UI02",
+      "title": "Determine whether the failed Agent control CI job affects worker-recovery behavior",
+      "status": "open",
+      "covers": [
+        "UI02-c-wire"
+      ],
+      "files": [],
+      "note": "Latest supplied observation at 32d81ae confirms Lint passed, while Agent control, Worker control, frontend tests, chat integration and gateway shards remain pending. The policies-and-workflows failure is reproduced and repaired locally under UI01-t10. Await controller publication, final-head evidence and reconciliation of the historical Agent control failure.",
+      "planStep": {
+        "id": "turns",
+        "title": "Show real turn progress and recover safely after interruptions"
+      }
+    },
+    {
+      "id": "UI01-c2",
+      "kind": "code",
+      "criterion": "UI01",
+      "title": "Require revision-bound approval before frontend publication",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "scripts/check-assistant-deploy-boundary.sh",
+        ".github/workflows/gateway-frontend-deploy.yml",
+        ".github/workflows/gateway-deploy.yml",
+        "docs/architecture/assistant-deploy-boundary.md"
+      ],
+      "note": "R1 repair preserved in ab34c3e. Both publishers run the maintained revision-bound guard before credentials. No approval or verified baseline means refusal. UI01-t10 updates the adjacent trust test without changing these controls.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI01-t4",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Run offline deployment-guard fixtures for push, manual publication and held revisions",
+      "status": "done",
+      "covers": [
+        "UI01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_assistant_deploy_boundary.py"
+      ],
+      "note": "Preserved evidence for unchanged guard content: 102 boundary tests and 53 adjacent deployment tests passed, including approval scope, carried held changes and credential ordering. Shell syntax and public-docs checks passed.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI01-t5",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Repair and run default-feature contract fixtures with assistant UI disabled",
+      "status": "done",
+      "covers": [
+        "UI01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/features/test_routes.py"
+      ],
+      "note": "R3 repair preserved in ab34c3e. Both feature suites passed 34 tests with an inherited true assistant flag and AWS credential sources disabled. Production defaults remain unchanged; historical CI failure attribution remains unverified.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI01-c3",
+      "kind": "code",
+      "criterion": "UI01",
+      "title": "Open contextual chat from deployment status only for entitled users",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/installation_ui.py",
+        "modules/gateway/src/app.py",
+        "modules/gateway/frontend/src/services/installationStatus.ts",
+        "modules/gateway/frontend/src/hooks/useInstallationStatus.ts",
+        "modules/gateway/frontend/src/pages/settings/components/InstallationDeploymentStatus.tsx",
+        "modules/gateway/frontend/src/pages/settings/components/InstallationCard.tsx",
+        "modules/gateway/frontend/src/pages/AssistantInstallationChat.tsx",
+        "modules/gateway/frontend/src/App.tsx",
+        "modules/gateway/frontend/src/pages/AgentChat.tsx"
+      ],
+      "note": "R5 repair preserved in ab34c3e: authenticated status projection reuses installer/tenant authorization, gates card entry, rechecks contextual navigation and scopes revalidation by principal. Initial and follow-up turns carry verified installation references.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI01-t6",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Run component fixtures for entitled deployment-status contextual entry",
+      "status": "done",
+      "covers": [
+        "UI01-c3"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/AssistantInstallationChat.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/installationStatus.test.ts",
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/settings/GitHubTile.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx",
+        "modules/gateway/tests/agentauth/test_installation_ui.py"
+      ],
+      "note": "Frontend suite/build evidence is preserved. All 17 installation UI tests passed after the formatting correction published in 32d81ae. Prior 49-test gateway UI/reader/status evidence remains applicable.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI01-t7",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Run component fixtures denying ordinary-user and unavailable deployment context",
+      "status": "done",
+      "covers": [
+        "UI01-c3"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/AssistantInstallationChat.test.tsx",
+        "modules/gateway/tests/agentauth/test_installation_ui.py"
+      ],
+      "note": "Preserved passing denial fixtures for ordinary members, unrelated admins, cross-installation callers, revoked installers, invalid references and non-browser identities. No live qualification claimed.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI02-c2",
+      "kind": "code",
+      "criterion": "UI02",
+      "title": "Keep transport recovery actionable alongside incomplete-output warnings",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/AgentChat.tsx"
+      ],
+      "note": "R2 repair is published in 067b9eb and matches the tested patch. Disconnected sessions offer Retry connection while preserving incomplete-output warnings and drafts; connected sessions retain Review conversation.",
+      "planStep": {
+        "id": "turns",
+        "title": "Show real turn progress and recover safely after interruptions"
+      }
+    },
+    {
+      "id": "UI02-t5",
+      "kind": "test",
+      "criterion": "UI02",
+      "title": "Run component fixtures combining exhausted retries with replay gaps and failed turns",
+      "status": "done",
+      "covers": [
+        "UI02-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx",
+        "modules/gateway/frontend/src/__tests__/hooks/useAgUiEvents.test.ts"
+      ],
+      "note": "Published in 067b9eb. Passing regressions cover replay gaps, failed turns and interrupted turns at ten exhausted retries, retaining warnings/drafts without resend or replacement. Real-hook reconnection uses WebSocket events and sends no outgoing messages.",
+      "planStep": {
+        "id": "turns",
+        "title": "Show real turn progress and recover safely after interruptions"
+      }
+    },
+    {
+      "id": "UI03-c2",
+      "kind": "code",
+      "criterion": "UI03",
+      "title": "Respect deliberate focus changes while reconnecting",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/AgentChat.tsx"
+      ],
+      "note": "R4 repair is published in 067b9eb and matches the tested patch. The document focus listener cancels composer restoration when another control receives focus; default body/document focus preserves restoration after involuntary focus loss.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make answer evidence, gaps and accessibility clear"
+      }
+    },
+    {
+      "id": "UI03-t5",
+      "kind": "test",
+      "criterion": "UI03",
+      "title": "Run reconnect focus fixtures for intentional navigation and disabled-composer recovery",
+      "status": "done",
+      "covers": [
+        "UI03-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx"
+      ],
+      "note": "Published in 067b9eb. Four regressions reproduced R4 and now pass: sidebar navigation, navigation after simulated involuntary blur, keyboard navigation and outside-chat focus. Positive restoration retains drafts without sending. JSDOM simulation is not live-browser evidence.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make answer evidence, gaps and accessibility clear"
+      }
+    },
+    {
+      "id": "UI01-t8",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Run onboarding verification fixtures with the assistant feature disabled",
+      "status": "done",
+      "covers": [
+        "UI01-c3"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/OnboardingVerification.test.tsx"
+      ],
+      "note": "Published in 067b9eb. The disabled-feature fixture repairs six missing-query-provider failures without weakening verification assertions. All 11 onboarding tests and the full 3,115-test frontend suite passed; focused ESLint passed.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI01-t9",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Verify deployment-status authorization fixtures against the gateway lint gate",
+      "status": "done",
+      "covers": [
+        "UI01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_installation_ui.py"
+      ],
+      "note": "Correction is published in 32d81aec5e288fe75b7e598d23223a45745d616d. Supplied CI confirms Lint success, check 112728148029. Preserved local evidence: unchanged AST, 17 passing installation UI tests, gateway-wide Ruff checks across 1,761 files, persona synchronization and proposal-fixture checks.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    },
+    {
+      "id": "UI01-t10",
+      "kind": "test",
+      "criterion": "UI01",
+      "title": "Verify source and approval guards precede frontend publishing credentials",
+      "status": "done",
+      "covers": [
+        "UI01-c2"
+      ],
+      "files": [
+        "platform/automation-infra/tests/test_trust_contract.py"
+      ],
+      "note": "Added for policies-and-workflows failure at 32d81ae. Reproduced one failing adjacency assertion with 154 passing tests. Updated the contract to require source verification and approval before credentials, with eight negative cases rejecting removal, late execution, conditional bypass and ignored failures. Focused suite: 55 passed. Full Python job command: python -m pytest -q platform/automation-infra/tests platform/infra/modules/codebuild/tests, 163 passed using pytest 8.3.5 and PyYAML 6.0.2 on local Python 3.13. Terraform stage remains for CI. Test-only repair is unpublished; diff check passes.",
+      "planStep": {
+        "id": "entry",
+        "title": "Open chat from authorized work without exposing unavailable capabilities"
+      }
+    }
+  ]
+}

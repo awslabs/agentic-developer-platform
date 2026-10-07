@@ -32,6 +32,11 @@ GUARDED_WORKFLOWS = [
     ("agent-worker-image.yml", "deploy", "agent-worker", "adp-worker-deploy-${{ inputs.environment || 'dev' }}"),
 ]
 
+FRONTEND_PUBLISHERS = [
+    ("gateway-frontend-deploy.yml", "publish", "${{ github.sha }}"),
+    ("gateway-deploy.yml", "deploy-frontend", "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"),
+]
+
 
 def git(repo, *args):
     return subprocess.check_output(["git", "-c", "commit.gpgsign=false", "-C", str(repo), *args], text=True).strip()
@@ -93,6 +98,14 @@ def repository(tmp_path, monkeypatch):
         ("gateway", "modules/gateway/src/chat_data/routes.py", False),
         ("gateway", "modules/gateway/src/main.py", False),
         ("gateway", "modules/gateway/src/app.py", False),
+        ("frontend", "modules/gateway/frontend/src/pages/AgentChat.tsx", False),
+        ("frontend", "modules/gateway/frontend/src/pages/AssistantActivityChat.tsx", False),
+        ("frontend", "modules/gateway/frontend/src/App.tsx", False),
+        ("frontend", "modules/gateway/frontend/src/hooks/useAgUiEvents.ts", False),
+        ("frontend", "modules/gateway/frontend/src/services/features.ts", False),
+        ("frontend", "modules/gateway/frontend/package-lock.json", False),
+        ("frontend", "modules/gateway/frontend/vite.config.ts", False),
+        ("frontend", "modules/gateway/src/tasks/unrelated.py", True),
         ("chat-worker", "modules/agent-factory/agent/src/complex-task-chat/context/store/port.ts", False),
         ("chat-worker", "modules/agent-factory/agent/k8s/chat-scaledjob.yaml", False),
         ("chat-worker", "modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh", False),
@@ -363,6 +376,36 @@ def test_push_without_approval_needs_a_known_ancestor_deployed_baseline(reposito
     assert guard(repository, None, ADP_DEPLOYED_BASELINE=deployed).returncode == 0
 
 
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_frontend_publication_requires_approval_covering_held_changes(repository, event):
+    approved = git(repository, "rev-parse", "HEAD")
+    assert guard(repository, None, event=event, component="frontend").returncode == 1
+    assert guard(repository, approved, event=event, component="frontend").returncode == 0
+    held = commit(repository, "modules/gateway/frontend/src/pages/AgentChat.tsx")
+    assert guard(repository, approved, event=event, component="frontend").returncode == 1
+    commit(repository, "unrelated.txt")
+    assert guard(repository, approved, event=event, component="frontend").returncode == 1
+    assert guard(repository, None, event=event, component="frontend").returncode == 1
+    assert guard(repository, held, event=event, component="frontend").returncode == 0
+    wrong_target = guard(repository, held, event=event, component="frontend", ADP_ASSISTANT_APPROVED_TARGET="another-target")
+    assert wrong_target.returncode == 1
+    dispatch = guard(repository, None, event=event, component="frontend", ADP_ASSISTANT_DISPATCH_APPROVED_REVISION=held)
+    assert dispatch.returncode == (0 if event == "workflow_dispatch" else 1)
+    assert guard(repository, approved, event=event, component="frontend", ADP_DEPLOYED_BASELINE=held).returncode == 1
+
+
+@pytest.mark.parametrize("change", ["delete", "rename"])
+def test_frontend_approval_detects_removed_protected_files(repository, change):
+    source = "modules/gateway/frontend/src/pages/AgentChat.tsx"
+    approved = commit(repository, source)
+    if change == "delete":
+        git(repository, "rm", source)
+    else:
+        git(repository, "mv", source, "unrelated.tsx")
+    git(repository, "commit", "-qm", change)
+    assert guard(repository, approved, component="frontend").returncode == 1
+
+
 def test_approval_for_another_target_does_not_apply_but_does_not_block_unrelated_pushes(repository):
     deployed = git(repository, "rev-parse", "HEAD")
     commit(repository, "modules/gateway/src/tasks/hotfix.py")
@@ -443,10 +486,52 @@ def test_workflows_bind_guard_to_protected_target_before_credentials(workflow, j
     assert dispatch_input["required"] is False
 
 
+@pytest.mark.parametrize("workflow,job,candidate", FRONTEND_PUBLISHERS)
+def test_frontend_publishers_guard_both_events_before_credentials(workflow, job, candidate):
+    config, triggers = load_workflow(workflow)
+    assert "push" in triggers and "workflow_dispatch" in triggers
+    approval_input = triggers["workflow_dispatch"]["inputs"]["adp_approved_revision"]
+    assert approval_input["type"] == "string"
+    assert approval_input["required"] is False
+    assert approval_input["default"] == ""
+    job_config = config["jobs"][job]
+    target = "adp-frontend-deploy-${{ inputs.environment || 'dev' }}"
+    assert job_config["environment"] == target
+    assert "github.ref == 'refs/heads/main'" in job_config["if"]
+    steps = job_config["steps"]
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["fetch-depth"] == 0
+    assert checkout["with"]["ref"] == candidate
+    loader = next(step for step in steps if step.get("name") == "Load maintained frontend deployment guard")
+    assert loader["env"] == {"ADP_WORKFLOW_REVISION": "${{ github.workflow_sha }}"}
+    assert 'git show "$ADP_WORKFLOW_REVISION:scripts/check-assistant-deploy-boundary.sh"' in loader["run"]
+    assert 'git merge-base --is-ancestor "$ADP_WORKFLOW_REVISION" "$GITHUB_SHA"' in loader["run"]
+    guard_step = next(step for step in steps if step.get("name") == "Guard assistant frontend deployment")
+    assert guard_step["env"] == {
+        "ADP_ASSISTANT_DEPLOY_COMPONENT": "frontend",
+        "ADP_ASSISTANT_DEPLOY_TARGET": target,
+        "ADP_ASSISTANT_DEPLOY_CANDIDATE": candidate,
+        "ADP_ASSISTANT_APPROVED_TARGET": "${{ vars.ADP_ASSISTANT_APPROVED_TARGET }}",
+        "ADP_ASSISTANT_APPROVED_REVISION": "${{ vars.ADP_ASSISTANT_APPROVED_REVISION }}",
+        "ADP_ASSISTANT_DISPATCH_APPROVED_REVISION": "${{ inputs.adp_approved_revision }}",
+        "ADP_DEPLOYED_BASELINE": "",
+    }
+    assert guard_step["run"] == 'bash "$RUNNER_TEMP/adp-frontend-assistant-guard.sh"'
+    credentials = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
+    assert steps.index(checkout) < steps.index(loader) < steps.index(guard_step) < steps.index(credentials)
+    assert not guard_step.get("if") and not loader.get("if")
+    assert not guard_step.get("continue-on-error") and not loader.get("continue-on-error")
+    for step in steps[: steps.index(guard_step)]:
+        assert "aws " not in step.get("run", "")
+    row = next(line for line in INVENTORY.read_text().splitlines() if line.startswith(f"| `{workflow}` |"))
+    assert "Guarded" in row and "`frontend`" in row
+
+
 def test_previous_push_revision_is_no_longer_a_baseline_anywhere():
     retired = ("ADP_PUSH_" + "BEFORE", "event." + "before")
     sources = [GUARD, Path(__file__), REPO / "docs/architecture/adp-assistant-6929.md", INVENTORY]
     sources += [WORKFLOWS / workflow for workflow, _, _, _ in GUARDED_WORKFLOWS]
+    sources += [WORKFLOWS / workflow for workflow, _, _ in FRONTEND_PUBLISHERS]
     for source in sources:
         text = source.read_text()
         for token in retired:

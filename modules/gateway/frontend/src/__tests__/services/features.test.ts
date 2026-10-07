@@ -44,6 +44,7 @@ describe('features service', () => {
       // Fail-closed applies to opt-in add-ons only. If this flipped, the whole
       // dashboard would disappear on a slow load.
       expect(ALL_FEATURES_ENABLED.chat).toBe(true);
+      expect(ALL_FEATURES_ENABLED.assistant_ui).toBe(false);
       expect(ALL_FEATURES_ENABLED.knowledge).toBe(true);
       expect(ALL_FEATURES_ENABLED.indexing).toBe(true);
       expect(ALL_FEATURES_ENABLED.connections).toBe(true);
@@ -67,6 +68,7 @@ describe('features service', () => {
       const required: Record<keyof FeatureFlags, true> = {
         chat: true,
         knowledge: true,
+        assistant_ui: true,
         indexing: true,
         connections: true,
         credentials: true,

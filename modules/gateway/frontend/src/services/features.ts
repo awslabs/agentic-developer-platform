@@ -8,6 +8,7 @@ import { apiClient } from './api';
 
 export interface FeatureFlags {
   chat: boolean;
+  assistant_ui: boolean;
   knowledge: boolean;
   indexing: boolean;
   /** Legacy GitHub-to-ADP organization links menu. */
@@ -45,6 +46,7 @@ export const ALL_FEATURES_ENABLED: FeatureFlags = {
   chat: true,
   knowledge: true,
   indexing: true,
+  assistant_ui: false,
   tenant_org_links: false,
   connections: true,
   credentials: true,

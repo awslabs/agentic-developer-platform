@@ -7,7 +7,7 @@
 # named deployment target.
 #
 # Inputs (environment):
-#   ADP_ASSISTANT_DEPLOY_COMPONENT   gateway | chat-worker | agent-worker | chat-infra
+#   ADP_ASSISTANT_DEPLOY_COMPONENT   gateway | chat-worker | agent-worker | chat-infra | frontend
 #   ADP_ASSISTANT_DEPLOY_TARGET      exact protected deployment environment name
 #   GITHUB_EVENT_NAME                push | workflow_dispatch (anything else refuses)
 #   GITHUB_SHA                       candidate commit (override: ADP_ASSISTANT_DEPLOY_CANDIDATE)
@@ -39,6 +39,9 @@ refuse() {
 }
 
 case "${ADP_ASSISTANT_DEPLOY_COMPONENT:-}" in
+  frontend)
+    protected_paths=(modules/gateway/frontend)
+    ;;
   gateway)
     protected_paths=(
       modules/gateway/src/agentauth

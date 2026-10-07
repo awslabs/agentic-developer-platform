@@ -66,6 +66,7 @@ async def get_features(_current_user=Depends(get_current_user)):
     return {
         "features": {
             "chat": _is_enabled("FEATURE_CHAT_ENABLED"),
+            "assistant_ui": _is_enabled_strict("FEATURE_ASSISTANT_UI_ENABLED") and _is_enabled("FEATURE_CHAT_ENABLED"),
             "knowledge": _is_enabled("FEATURE_KNOWLEDGE_ENABLED", "AGENT_CONTEXT_ENABLED"),
             "indexing": _is_enabled("FEATURE_INDEXING_ENABLED", "AGENT_CONTEXT_ENABLED"),
             "tenant_org_links": _is_enabled_strict("FEATURE_TENANT_ORG_LINKS_ENABLED"),

@@ -9,11 +9,10 @@ from botocore.exceptions import BotoCoreError, ClientError
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError
 from src.agentauth.chat_delivery import load_registered_delivery
 from src.agentauth.chat_pending_handoff import input_transport
-from src.agentauth.chat_session_mailbox import ChatSessionMailbox
+from src.agentauth.chat_session_mailbox import IDLE_SECONDS, ChatSessionMailbox
 from src.agentauth.chat_session_recovery import fence_expired_session
 from src.orchestration.chat_data_migration import _owns_context_row
 
-IDLE_SECONDS = 300
 RETRY_SECONDS = 30
 
 

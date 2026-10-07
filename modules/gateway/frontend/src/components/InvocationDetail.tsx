@@ -13,6 +13,7 @@ import { useEffect, useState } from 'react';
 import { Modal } from '@/components/ui';
 import { TranscriptContent } from '@/components/TranscriptViewer';
 import { formatDateTime, formatRelativeTime } from '@/utils/format';
+import { Link } from 'react-router-dom';
 // Issue #4207: was a local formatCost with the same sub-cent convention.
 import { formatCost } from '@/utils/cost';
 import { describeSkipReason, isNonRunStatus } from '@/utils/skipReason';
@@ -104,6 +105,7 @@ export interface InvocationDetailProps {
   item: InvocationItem | null;
   isOpen: boolean;
   onClose: () => void;
+  assistantHref?: string;
   /** Use admin transcript endpoint. */
   isAdmin?: boolean;
   /**
@@ -121,6 +123,7 @@ export function InvocationDetail({
   isOpen,
   onClose,
   isAdmin = false,
+  assistantHref,
   onRefreshItem,
 }: InvocationDetailProps) {
   const [showTranscript, setShowTranscript] = useState(false);
@@ -432,6 +435,7 @@ export function InvocationDetail({
 
   if (item.source_type !== 'task') return (
     <Modal isOpen={isOpen} onClose={onClose} title="Run workspace" size="workspace">
+      {assistantHref && <Link to={assistantHref}>Ask about this activity</Link>}
       <header className="run-identity">
         <div><strong>{item.repo ?? 'Agent run'}{item.issue_number ? ` #${item.issue_number}` : ''}</strong>
           <span className="ml-3 text-sm">{item.persona ?? item.channel}</span>
@@ -473,6 +477,7 @@ export function InvocationDetail({
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} title={showTranscript ? (item.source_type === 'task' ? 'Retained Task report' : 'Run Transcript') : 'Invocation Detail'} size="lg">
+      {assistantHref && <Link to={assistantHref}>Ask about this activity</Link>}
       {showTranscript ? (
         /* Issue #3767: Inline transcript content swap (replaces nested modal) */
         <div>
