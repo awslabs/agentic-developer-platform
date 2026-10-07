@@ -216,6 +216,12 @@ def harness(tmp_path):
         root / "modules/gateway/scripts/sync-gateway-engine.py",
         '#!/usr/bin/env python3\nprint("STUB-ENGINE-ALIGNMENT")\n',
     )
+    # This suite exercises deploy phase selection without cloud calls. The
+    # retirement helper's queue, identity and drain guards have their own tests.
+    _write_exec(
+        root / "platform/scripts/upgrade-chat.py",
+        '#!/usr/bin/env python3\nimport sys\nprint("STUB-CHAT-RETIREMENT-" + sys.argv[1])\n',
+    )
 
     signing_helper = Path("modules/gateway/scripts/ensure-signing-secret.py")
     _write_exec(root / signing_helper, (_REPO_ROOT / signing_helper).read_text())
