@@ -108,9 +108,7 @@ def test_long_context_widgets_do_not_supply_or_replace_flat_rates(snapshot):
     for page in (flat_page + long_context, long_context + flat_page):
         actual = parse(snapshot, page=page)
         assert len(actual) == len(expected)
-        assert tuple(replace(row, source_content_sha256="") for row in actual) == tuple(
-            replace(row, source_content_sha256="") for row in expected
-        )
+        assert tuple(replace(row, source_content_sha256="") for row in actual) == tuple(replace(row, source_content_sha256="") for row in expected)
     with pytest.raises(SourceValidationError, match="both Claude regional and global pricing widgets are required"):
         parse(snapshot, page=long_context)
 
