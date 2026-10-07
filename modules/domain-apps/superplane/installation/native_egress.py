@@ -107,5 +107,34 @@ def rules(env, *, database=True):
                 "ports": [{"protocol": "TCP", "port": peer["port"]}],
             }
         )
-    result.append(dns_rule())
+    if env.get("recovery_transport"):
+        from .config import LABEL, identity
+
+        result.append(
+            {
+                "to": [
+                    {
+                        "namespaceSelector": {
+                            "matchLabels": {
+                                "kubernetes.io/metadata.name": env["namespace"]
+                            }
+                        },
+                        "podSelector": {
+                            "matchLabels": {
+                                "app.kubernetes.io/name": "superplane-api",
+                                LABEL: identity(env),
+                            }
+                        },
+                    }
+                ],
+                "ports": [{"protocol": "TCP", "port": 8443}],
+            }
+        )
+    dns = dns_rule()
+    from .config import cluster_dns_address
+
+    resolver = cluster_dns_address(env)
+    if resolver is not None:
+        dns["to"].append({"ipBlock": {"cidr": f"{resolver}/{resolver.max_prefixlen}"}})
+    result.append(dns)
     return result

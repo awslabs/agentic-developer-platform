@@ -13,6 +13,9 @@ from fastapi import HTTPException
 from installation.config import MODULE, Refusal, validate
 from installation.manifests import render
 from installation.recovery_transport import generate, validate_material
+from .test_paid_worker import native, lifecycle_config
+
+__all__ = ["native"]
 
 
 def module_at(name, path):
@@ -270,3 +273,96 @@ def test_preparation_refuses_conflicting_credential(selected, material, monkeypa
         preparation.prepare(installer)
     assert selected["secrets"] == original
     assert installer.receipt == {}
+
+
+def test_bootstrap_listener_and_native_egress_match(native):
+    from installation import native_egress
+    from installation.config import LABEL, identity
+
+    env, lock = native
+    lifecycle_config(env)
+    env["api_adapters"]["dispatcher"]["operation_database_secret_ref"] = {
+        "name": "superplane-operation-api-db",
+        "key": "dsn",
+    }
+    env["recovery_transport"] = {
+        "tls_secret": "adp/dev/superplane/recovery-tls",
+        "credential_secret": "adp/dev/superplane/recovery-credential",
+    }
+    env["cluster_dns_ip"] = "172.20.0.10"
+    env["paid_worker"]["egress"] = {
+        "mode": "public-https",
+        "database": {"cidr": "10.0.1.2/32", "port": 5432},
+    }
+    docs = render(env, lock)
+    ingress = next(
+        d["spec"]["ingress"]
+        for d in docs
+        if d["kind"] == "NetworkPolicy"
+        and d["metadata"]["name"] == "superplane-recovery"
+    )
+    assert ingress[0]["from"][1]["podSelector"]["matchLabels"] == {
+        "app.kubernetes.io/name": "superplane-paid-worker",
+        LABEL: identity(env),
+    }
+    rules = native_egress.rules(env)
+    selected = [r for r in rules if r["ports"] == [{"protocol": "TCP", "port": 8443}]]
+    assert len(selected) == 1
+    assert selected[0]["to"][0]["podSelector"]["matchLabels"] == {
+        "app.kubernetes.io/name": "superplane-api",
+        LABEL: identity(env),
+    }
+    assert {"ipBlock": {"cidr": "172.20.0.10/32"}} in rules[-1]["to"]
+
+
+@pytest.mark.parametrize("status", [200, 403, 302])
+def test_scoped_bootstrap_forwarding_preserves_auth_and_refuses_redirect(
+    monkeypatch, status
+):
+    proxy = module_at(
+        "recovery_proxy", MODULE / "src/superplane-api/app/recovery_transport.py"
+    )
+    real_client = httpx.AsyncClient
+    path = (
+        "/api/v1/workspaces/00000000-0000-4000-8000-000000000001/bootstrap-observation"
+    )
+    calls = []
+
+    def backend(request):
+        calls.append(request)
+        return httpx.Response(
+            status,
+            json={"detail": "scoped result"},
+            headers={"Location": "https://wrong.invalid", "Set-Cookie": "forbidden=1"},
+        )
+
+    def factory(**kwargs):
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        return real_client(transport=httpx.MockTransport(backend), **kwargs)
+
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", factory)
+
+    async def exercise():
+        async with real_client(
+            transport=httpx.ASGITransport(app=proxy.app), base_url="https://private"
+        ) as client:
+            denied = await client.get(path)
+            assert denied.status_code == 401 and not calls
+            response = await client.get(
+                path,
+                headers={
+                    "Authorization": "sp-bootstrap-read-test",
+                    "Cookie": "must-not-forward",
+                },
+            )
+            assert response.status_code == (503 if status == 302 else status)
+            assert (
+                "location" not in response.headers
+                and "set-cookie" not in response.headers
+            )
+
+    asyncio.run(exercise())
+    assert len(calls) == 1 and calls[0].method == "GET"
+    assert str(calls[0].url) == "http://127.0.0.1:8000" + path
+    assert calls[0].headers["Authorization"] == "sp-bootstrap-read-test"
+    assert "cookie" not in calls[0].headers

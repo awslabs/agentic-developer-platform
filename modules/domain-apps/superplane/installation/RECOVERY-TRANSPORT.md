@@ -59,10 +59,11 @@ verifies the hostname and chain, and retains normal TLS verification for
 existing raw-credential bindings. Global trust settings are unchanged.
 
 The Service is ClusterIP-only. Network policy admits port 8443 only from the
-Gateway pods in the selected namespace. The sidecar has only TLS mounts and is
-excluded from IRSA injection. It forwards six fixed recovery actions to its
-colocated API over loopback, bounds request/response bodies, and refuses redirects
-and other paths. The API still enforces credential scope, original admission and
+Gateway pods in the selected namespace and the installation-owned native worker. The sidecar has only TLS mounts and is
+excluded from IRSA injection. It forwards six fixed recovery actions and the operation-scoped bootstrap
+observation GET to its colocated API over loopback, bounds request/response
+bodies, and refuses redirects and other paths. The bootstrap route retains its
+separate operation-bound read-token authentication. The API still enforces credential scope, original admission and
 current recovery claim. Management-only mode continues refusing recovery until
 runtime activation. This transport does not establish runtime readiness,
 approve a workspace, or replace the independent saved-runtime-plan review.
@@ -72,3 +73,16 @@ wrong-hostname/untrusted-certificate rejection, denied unauthenticated requests,
 and a non-admitted claim that cannot cause recovery. Verify that public Gateway
 routes still deny internal recovery paths. A successful credential-preparation
 receipt alone does not claim those live checks passed.
+
+For native bootstrap, set the reviewed lifecycle runtime's `management_api_origin`
+to the same private HTTPS origin, and `management_ca_pem` to the prepared public
+CA certificate. Both values enter the lifecycle policy digest and therefore the
+operation approval. Managed lifecycle foundations refuse another origin or CA
+during credential preflight. Native public-HTTPS egress adds only the exact
+owned API peer on TCP8443, plus the independently verified Auto Mode DNS resolver
+when applicable. No private key or bearer credential belongs in the policy.
+
+Both API and worker images must include this bootstrap trust support. An older
+worker's policy parser correctly rejects the new optional trust field. Preparing
+the two secrets can precede those builds; it does not install an image or assert
+that the endpoint is already reachable.

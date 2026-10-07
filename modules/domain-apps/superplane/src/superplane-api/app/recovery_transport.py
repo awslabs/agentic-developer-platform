@@ -1,10 +1,11 @@
-"""Private TLS listener forwarding only recovery calls to the colocated API.
+"""Private TLS for recovery calls and operation-scoped bootstrap observations.
 
 The API retains credential, scope, admission, and claim checks. This process has
 no AWS or database client and does not start another application reconciler.
 """
 
 import httpx
+from uuid import UUID
 from fastapi import FastAPI, HTTPException, Request, Response
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -23,6 +24,19 @@ async def health():
 async def forward(action: str, request: Request):
     if action not in ACTIONS or request.url.query:
         raise HTTPException(404)
+    return await relay(request, "POST", "/internal/controller/recovery/" + action)
+
+
+@app.get("/api/v1/workspaces/{workspace_id}/bootstrap-observation")
+async def bootstrap_observation(workspace_id: UUID, request: Request):
+    if request.url.query:
+        raise HTTPException(404)
+    return await relay(
+        request, "GET", f"/api/v1/workspaces/{workspace_id}/bootstrap-observation"
+    )
+
+
+async def relay(request: Request, method: str, path: str):
     authorization = request.headers.get("authorization", "")
     if not authorization or len(authorization) > 4096:
         raise HTTPException(401)
@@ -36,8 +50,8 @@ async def forward(action: str, request: Request):
             timeout=25, follow_redirects=False, trust_env=False
         ) as client:
             async with client.stream(
-                "POST",
-                "http://127.0.0.1:8000/internal/controller/recovery/" + action,
+                method,
+                "http://127.0.0.1:8000" + path,
                 headers={
                     "Authorization": authorization,
                     "Content-Type": "application/json",

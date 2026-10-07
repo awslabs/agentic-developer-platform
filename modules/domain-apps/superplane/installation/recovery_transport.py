@@ -234,6 +234,16 @@ def load_material(installer):
     grant = validate_material(
         installer.env, values["tls_secret"], values["credential_secret"]
     )
+    foundations = installer.env.get("lifecycle_foundations")
+    if foundations is not None:
+        runtime = json.loads(foundations["policy_json"])["tenants"][
+            installer.env["org_id"]
+        ]["runtime"]
+        require(
+            runtime.get("management_api_origin") == endpoint(installer.env)
+            and runtime.get("management_ca_pem") == values["tls_secret"]["ca.pem"],
+            "Lifecycle bootstrap must pin the selected private listener and its CA",
+        )
     observation = installer.secret_values["observation"]
     existing = json.loads(observation["submitters"])
     require(
@@ -364,3 +374,17 @@ def render(env, lock, docs):
             },
         }
     )
+    if env.get("paid_worker", {}).get("mode") == "native-lifecycle":
+        docs[-1]["spec"]["ingress"][0]["from"].append(
+            {
+                "namespaceSelector": {
+                    "matchLabels": {"kubernetes.io/metadata.name": ns}
+                },
+                "podSelector": {
+                    "matchLabels": {
+                        "app.kubernetes.io/name": "superplane-paid-worker",
+                        LABEL: owner,
+                    }
+                },
+            }
+        )
