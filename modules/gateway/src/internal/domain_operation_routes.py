@@ -436,8 +436,10 @@ async def recovery_authority(body: ClaimRequest, request: Request):
 
 
 async def domain_request(binding, action, payload):
-    credential = (await secret(binding.observation_credential_secret_id)).strip()
-    async with httpx.AsyncClient(timeout=25, follow_redirects=False, trust_env=False) as client:
+    from .domain_observation_transport import transport
+
+    credential, context = transport(await secret(binding.observation_credential_secret_id))
+    async with httpx.AsyncClient(timeout=25, follow_redirects=False, trust_env=False, verify=context) as client:
         response = await client.post(
             binding.observation_url.rstrip("/") + "/internal/controller/recovery/" + action, headers={"Authorization": credential}, json=payload
         )

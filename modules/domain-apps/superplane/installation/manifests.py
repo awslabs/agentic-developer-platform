@@ -686,6 +686,9 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
     from .paid_worker import project as project_paid_worker
 
     project_paid_worker(env, lock, docs)
+    from .recovery_transport import render as render_recovery_transport
+
+    render_recovery_transport(env, lock, docs)
     return docs
 
 

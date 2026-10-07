@@ -156,3 +156,20 @@ def test_inspector_uses_selected_commands_and_refuses_mutations():
     with pytest.raises(Refusal):
         inspector.aws("iam", "create-role")
     assert len(calls) == 1
+
+
+def test_empty_sqs_inventory_remains_json_without_masking_other_responses():
+    import jmespath
+
+    calls = []
+    inspector = runtime_cli.RuntimeInspector(
+        "us-east-1", SimpleNamespace(call=lambda args, **kw: calls.append(args))
+    )
+    inspector.aws("sqs", "list-queues", "--queue-name-prefix", "selected-queue")
+    query = calls[0][calls[0].index("--query") + 1]
+    assert jmespath.search(query, {}) == {"QueueUrls": []}
+    assert jmespath.search(query, {"QueueUrls": ["existing"]}) == {
+        "QueueUrls": ["existing"]
+    }
+    with pytest.raises(Refusal, match="response is invalid"):
+        inspector.json(SimpleNamespace(stdout=""))

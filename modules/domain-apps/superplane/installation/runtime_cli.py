@@ -37,6 +37,14 @@ class RuntimeInspector:
                 service,
                 operation,
                 *args,
+                # AWS CLI otherwise emits no bytes when SQS omits QueueUrls
+                # for an empty inventory. Preserve an explicit JSON response;
+                # all other malformed/empty service responses still refuse.
+                *(
+                    ["--query", "{QueueUrls: QueueUrls || `[]`}"]
+                    if (service, operation) == ("sqs", "list-queues")
+                    else []
+                ),
                 "--output",
                 "json",
             ],
