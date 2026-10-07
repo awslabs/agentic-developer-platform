@@ -28,23 +28,13 @@ class ChatWorkerIamTests(unittest.TestCase):
 
     def test_chat_has_no_bedrock_allow_and_explicit_deny(self):
         runtime = resource(self.chat, "aws_iam_role_policy", "chat_worker_runtime")
-        inherited = re.findall(r'aws_iam_role_policy\.(\w+)\.policy', runtime)
-        self.assertEqual(set(inherited), {
-            "gateway_agent_execute_api", "gateway_agent_chat_dynamodb",
-            "gateway_agent_chat_s3", "gateway_agent_chat_sqs_fifo",
-        })
-        self.assertNotIn("gateway_agent_sqs", inherited)
-        self.assertNotIn("gateway_agent_bootstrap_logs", inherited)
-        sources = self.gateway + (INFRA / "chat-agent-infra.tf").read_text()
-        fifo = resource(sources, "aws_iam_role_policy", "gateway_agent_chat_sqs_fifo")
-        self.assertIn("sqs:ReceiveMessage", fifo)
-        self.assertIn("sqs:SendMessage", fifo)
-        for name in inherited:
-            self.assertNotIn('bedrock:', resource(sources, "aws_iam_role_policy", name))
-        deny = resource(self.chat, "aws_iam_role_policy", "chat_worker_deny_direct_bedrock")
+        self.assertNotRegex(runtime, r'aws_iam_role_policy\.(\w+)\.policy')
+        self.assertIn('var.chat_legacy_upgrade_policies', runtime)
+        self.assertRegex(self.chat, r'variable "chat_legacy_upgrade_policies"[^}]+default\s*=\s*\{\}')
+        deny = resource(self.chat, "aws_iam_role_policy", "chat_worker_deny_direct_authority")
+        for action in ('"bedrock:*"', '"sqs:ReceiveMessage"', '"dynamodb:*"'):
+            self.assertIn(action, deny)
         self.assertIn('"Deny"', deny)
-        self.assertIn('"bedrock:InvokeModel"', deny)
-        self.assertIn('"bedrock:InvokeModelWithResponseStream"', deny)
         self.assertIn('aws_iam_role.chat_worker.id', deny)
 
     def test_workloads_use_separate_roles_and_keda_can_poll_both(self):

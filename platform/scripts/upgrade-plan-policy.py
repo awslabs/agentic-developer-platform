@@ -10,6 +10,9 @@ import sys
 spec = importlib.util.spec_from_file_location("actions", Path(__file__).with_name("plan-delete-actions.py"))
 actions = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(actions)
+chat_spec = importlib.util.spec_from_file_location("chat_retirement", Path(__file__).with_name("upgrade-chat.py"))
+chat = importlib.util.module_from_spec(chat_spec)
+chat_spec.loader.exec_module(chat)
 
 # The reviewed gateway rollout change in #6729 only extends its bounded wait.
 # Keep this migration explicit: another script change must review the gate again.
@@ -538,7 +541,7 @@ def migration_rollout(resource, authorized):
             and bool(re.fullmatch('[0-9a-f]{64}', after.get('configuration', ''))))
 
 
-def evaluate(plan, module, account, migration=None):
+def evaluate(plan, module, account, migration=None, chat_retirement=None):
     actions.deletions(plan)
     allowed, blocked, protected = [], [], []
     cutover = worker_migration_plan(plan, module, account, migration)
@@ -561,6 +564,7 @@ def evaluate(plan, module, account, migration=None):
             protected.append(resource["address"])
         if set(resource["change"]["actions"]) & {"delete", "forget"}:
             (allowed if retained_version or migration_rollout(resource, cutover)
+             or (module == 'agent-factory' and chat.permitted_deletion(resource, plan, account, chat_retirement))
              or routine(resource, module, account, plan) else blocked).append(resource["address"])
     return {"routine": allowed, "blocked": blocked, "protected": protected}
 
@@ -568,9 +572,12 @@ def evaluate(plan, module, account, migration=None):
 if __name__ == "__main__":
     try:
         migration = None
+        chat_retirement = None
+        if os.environ.get('ADP_CHAT_RETIREMENT_DIR'):
+            chat_retirement = json.loads((Path(os.environ['ADP_CHAT_RETIREMENT_DIR']) / 'chat-retirement.json').read_text())
         if os.environ.get('ADP_WORKER_MIGRATION_EVIDENCE') and os.environ.get('UPGRADE_RUN_DIR'):
             migration = json.loads((Path(os.environ['UPGRADE_RUN_DIR']) / 'worker-migration.json').read_text())
-        result = evaluate(json.loads(Path(sys.argv[1]).read_text()), sys.argv[2], sys.argv[3], migration)
+        result = evaluate(json.loads(Path(sys.argv[1]).read_text()), sys.argv[2], sys.argv[3], migration, chat_retirement)
         if result["protected"]:
             sys.exit("Upgrade would change protected infrastructure, account settings, credentials, worker admission or installation mappings: " + ", ".join(result["protected"]))
         for address in result["routine"]:

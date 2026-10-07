@@ -1417,6 +1417,17 @@ def handle_long_running(session_id, task_id, connection_id, message, classificat
                         now, session_generation):
     """Per-thread serialization for long_running tasks."""
 
+    if (os.environ.get("ADP_CHAT_LEGACY_RETIRED") == "true"
+            and os.environ.get("ADP_CHAT_MODEL_POLICY_ENABLED", "false").lower() != "true"):
+        # Do not acknowledge or queue work for the deliberately retired worker.
+        # Delegated chat remains gated until its separate runtime qualification.
+        text = "Chat is currently unavailable. Please try again after it has been enabled."
+        failure = {"type": "response", "status": "failed", "session_id": session_id,
+                   "error": text, "content": text}
+        if connection_id:
+            _send_ws_response(connection_id, "", failure)
+        return {"statusCode": 503, "body": json.dumps(failure)}
+
     is_follow_up = (
         classification.thread_action == "follow_up"
         and classification.follow_up_thread_id

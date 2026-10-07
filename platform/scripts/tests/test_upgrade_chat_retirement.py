@@ -1,0 +1,292 @@
+"""Retirement may remove only observed grants after ingress and jobs quiesce."""
+
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+spec = importlib.util.spec_from_file_location(
+    "chat", Path(__file__).resolve().parents[1] / "upgrade-chat.py"
+)
+chat = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(chat)
+ACCOUNT = "123456789012"
+ROLE = "adp-dev-chat-worker-role"
+
+
+def change(address, before, after, actions, kind="aws_iam_role_policy"):
+    return {
+        "address": address,
+        "type": kind,
+        "change": {"before": before, "after": after, "actions": actions},
+    }
+
+
+class RetirementTests(unittest.TestCase):
+    def fixture(self):
+        document = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["sqs:ReceiveMessage"],
+                    "Resource": "queue",
+                }
+            ],
+        }
+        old = {
+            "role": ROLE,
+            "name": "chat-sqs",
+            "id": ROLE + ":chat-sqs",
+            "policy": json.dumps(document),
+        }
+        removed = change(
+            'aws_iam_role_policy.chat_worker_runtime["sqs"]', old, None, ["delete"]
+        )
+        role = {
+            "name": ROLE,
+            "arn": f"arn:aws:iam::{ACCOUNT}:role/{ROLE}",
+            "permissions_boundary": None,
+        }
+        denial = {
+            "role": ROLE,
+            "name": "deny-direct-chat-authority",
+            "policy": json.dumps(
+                {
+                    "Version": "2012-10-17",
+                    "Statement": [
+                        {
+                            "Effect": "Deny",
+                            "Action": sorted(chat.DENIED),
+                            "Resource": "*",
+                        }
+                    ],
+                }
+            ),
+        }
+        plan = {
+            "variables": {
+                k: {"value": v}
+                for k, v in {
+                    "environment": "dev",
+                    "aws_region": "us-east-1",
+                    "chat_legacy_upgrade_policies": {},
+                }.items()
+            },
+            "resource_changes": [
+                removed,
+                change(
+                    "aws_iam_role.chat_worker", role, role, ["no-op"], "aws_iam_role"
+                ),
+                change(
+                    "aws_iam_role_policy.chat_worker_deny_direct_authority[0]",
+                    None,
+                    denial,
+                    ["create"],
+                ),
+            ],
+        }
+        receipt = {
+            "account": ACCOUNT,
+            "region": "us-east-1",
+            "environment": "dev",
+            "phase": "drained",
+            "policies": {"chat-sqs": chat.digest(document)},
+        }
+        return removed, plan, receipt
+
+    def test_exact_observed_policy_removal_after_drain(self):
+        resource, plan, receipt = self.fixture()
+        self.assertTrue(chat.permitted_deletion(resource, plan, ACCOUNT, receipt))
+
+    def test_other_account_phase_policy_or_role_is_not_authorized(self):
+        for field, value in [
+            ("account", "999999999999"),
+            ("region", "eu-west-1"),
+            ("phase", "prepared"),
+            ("policies", {}),
+        ]:
+            resource, plan, receipt = self.fixture()
+            receipt[field] = value
+            self.assertFalse(
+                chat.permitted_deletion(resource, plan, ACCOUNT, receipt), field
+            )
+        for field, value in [
+            ("role", "other"),
+            ("name", "other"),
+            ("id", "other"),
+            ("policy", "{}"),
+        ]:
+            resource, plan, receipt = self.fixture()
+            resource["change"]["before"][field] = value
+            self.assertFalse(
+                chat.permitted_deletion(resource, plan, ACCOUNT, receipt), field
+            )
+
+    def test_missing_or_weaker_denial_and_role_replacement_stay_blocked(self):
+        resource, plan, receipt = self.fixture()
+        plan["resource_changes"][-1]["change"]["after"]["policy"] = json.dumps(
+            {
+                "Statement": [
+                    {"Effect": "Allow", "Action": sorted(chat.DENIED), "Resource": "*"}
+                ]
+            }
+        )
+        self.assertFalse(chat.permitted_deletion(resource, plan, ACCOUNT, receipt))
+        resource, plan, receipt = self.fixture()
+        plan["resource_changes"][1]["change"]["actions"] = ["delete", "create"]
+        self.assertFalse(chat.permitted_deletion(resource, plan, ACCOUNT, receipt))
+
+    def test_retained_policies_cannot_authorize_deletions(self):
+        resource, plan, receipt = self.fixture()
+        plan["variables"]["chat_legacy_upgrade_policies"]["value"] = {"sqs": "{}"}
+        self.assertFalse(chat.permitted_deletion(resource, plan, ACCOUNT, receipt))
+
+    def test_active_pods_include_pending_and_terminating_not_other_workers(self):
+        pods = {
+            "items": [
+                {
+                    "metadata": {"name": phase},
+                    "spec": {"serviceAccountName": "adp-agent"},
+                    "status": {"phase": phase},
+                }
+                for phase in ["Pending", "Running", "Succeeded", "Failed"]
+            ]
+        }
+        pods["items"].append(
+            {
+                "metadata": {"name": "python"},
+                "spec": {"serviceAccountName": "adp-gateway-worker"},
+                "status": {"phase": "Running"},
+            }
+        )
+        self.assertEqual(chat.active_pods(pods), ["Pending", "Running"])
+
+    def test_jobs_without_pods_are_still_work_that_must_drain(self):
+        pending = {
+            "metadata": {"name": "waiting"},
+            "spec": {"template": {"spec": {"serviceAccountName": "adp-agent"}}},
+        }
+        finished = {
+            **pending,
+            "status": {"conditions": [{"type": "Complete", "status": "True"}]},
+        }
+        self.assertEqual(chat.active_jobs({"items": [pending, finished]}), ["waiting"])
+
+    def test_prepare_preserves_only_the_observed_policy_bytes(self):
+        session = Mock()
+        iam = session.client.return_value
+        document = {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["sqs:ReceiveMessage"],
+                    "Resource": "queue",
+                }
+            ],
+        }
+        iam.list_role_policies.return_value = {"PolicyNames": ["chat-sqs"]}
+        iam.list_attached_role_policies.return_value = {"AttachedPolicies": []}
+        iam.get_role_policy.return_value = {"PolicyDocument": document}
+        with tempfile.TemporaryDirectory() as tmp:
+            chat.prepare(session, Path(tmp), ACCOUNT, "us-east-1", "dev")
+            variables = json.loads(
+                (Path(tmp) / "chat-retirement.tfvars.json").read_text()
+            )
+            self.assertEqual(
+                variables,
+                {"chat_legacy_upgrade_policies": {"sqs": json.dumps(document)}},
+            )
+        iam.put_role_policy.assert_not_called()
+        iam.delete_role_policy.assert_not_called()
+
+    def test_nonempty_or_incomplete_queue_does_not_get_consumed(self):
+        for attrs in [
+            {},
+            {
+                "ApproximateNumberOfMessages": "1",
+                "ApproximateNumberOfMessagesNotVisible": "0",
+                "ApproximateNumberOfMessagesDelayed": "0",
+            },
+        ]:
+            session = Mock()
+            sqs = session.client.return_value
+            sqs.get_queue_url.return_value = {"QueueUrl": "url"}
+            sqs.get_queue_attributes.return_value = {"Attributes": attrs}
+            with self.assertRaises(ValueError):
+                chat.queue_empty(session, ACCOUNT, "us-east-1", "dev")
+            sqs.receive_message.assert_not_called()
+            sqs.purge_queue.assert_not_called()
+
+    def test_ingress_must_match_package_and_be_unavailable_before_any_mutation(self):
+        with (
+            patch.object(
+                chat, "require_ingress", side_effect=ValueError("wrong image")
+            ),
+            patch.object(chat, "kube") as kube,
+        ):
+            with self.assertRaises(ValueError):
+                chat.drain(Mock(), Path("/unused"), ACCOUNT, "us-east-1", "dev")
+            kube.assert_not_called()
+
+    def test_queued_work_prevents_pausing_and_deletion(self):
+        with (
+            patch.object(chat, "require_ingress", return_value="hash"),
+            patch.object(chat, "queue_empty", side_effect=ValueError("work")),
+            patch.object(chat, "kube") as kube,
+        ):
+            with self.assertRaises(ValueError):
+                chat.drain(Mock(), Path("/unused"), ACCOUNT, "us-east-1", "dev")
+            kube.assert_not_called()
+
+    def test_empty_idle_retirement_pauses_before_deleting_without_deleting_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            chat.write(
+                p / "chat-retirement.json",
+                {
+                    "account": ACCOUNT,
+                    "region": "us-east-1",
+                    "environment": "dev",
+                    "phase": "prepared",
+                    "policies": {},
+                },
+            )
+            with (
+                patch.object(chat, "require_ingress", return_value="hash"),
+                patch.object(chat, "queue_empty") as empty,
+                patch.object(chat.time, "sleep"),
+                patch.object(chat, "kube") as kube,
+                patch.object(chat.subprocess, "run") as run,
+            ):
+                kube.side_effect = [{"metadata": {"resourceVersion": "5"}}, {}] + [
+                    {"items": []}
+                ] * 6
+                chat.drain(Mock(), p, ACCOUNT, "us-east-1", "dev")
+                self.assertEqual(
+                    kube.call_args_list[1].args[:2], ("patch", "scaledjob")
+                )
+                self.assertIn("--cascade=orphan", run.call_args.args[0])
+                self.assertEqual(run.call_args.args[0][2], "scaledjob")
+                self.assertEqual(empty.call_count, 2)
+                self.assertEqual(
+                    json.loads((p / "chat-retirement.json").read_text())["phase"],
+                    "drained",
+                )
+
+    def test_prepare_refuses_unknown_or_mixed_policies(self):
+        for names in [["unknown"], ["chat-sqs", "deny-direct-chat-authority"]]:
+            session = Mock()
+            iam = session.client.return_value
+            iam.list_role_policies.return_value = {"PolicyNames": names}
+            iam.list_attached_role_policies.return_value = {"AttachedPolicies": []}
+            iam.get_role_policy.return_value = {"PolicyDocument": {}}
+            with tempfile.TemporaryDirectory() as tmp, self.assertRaises(ValueError):
+                chat.prepare(session, Path(tmp), ACCOUNT, "us-east-1", "dev")
+
+
+if __name__ == "__main__":
+    unittest.main()
