@@ -46,8 +46,9 @@ resource "aws_iam_role_policy" "chat_worker_queue_depth" {
 }
 
 resource "aws_iam_role_policy" "chat_worker_deny_direct_authority" {
-  name = "deny-direct-chat-authority"
-  role = aws_iam_role.chat_worker.id
+  count = length(var.chat_legacy_upgrade_policies) == 0 || var.chat_legacy_upgrade_deny_ready ? 1 : 0
+  name  = "deny-direct-chat-authority"
+  role  = aws_iam_role.chat_worker.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -60,6 +61,53 @@ resource "aws_iam_role_policy" "chat_worker_deny_direct_authority" {
       Resource = "*"
     }]
   })
+}
+
+moved {
+  from = aws_iam_role_policy.chat_worker_deny_direct_authority
+  to   = aws_iam_role_policy.chat_worker_deny_direct_authority[0]
+}
+
+# The full upgrade first publishes the unavailable-chat ingress response while
+# preserving the observed legacy grants. After the script has drained jobs it
+# removes this temporary input and applies the normal retired identity above.
+# Never populate this from defaults or use it to activate the legacy runtime.
+variable "chat_legacy_upgrade_policies" {
+  type        = map(string)
+  default     = {}
+  description = "Transient, observed inline policies for the ordered legacy chat retirement."
+  validation {
+    condition = alltrue([for name in keys(var.chat_legacy_upgrade_policies) : contains([
+      "sqs", "sessions", "secrets", "bootstrap_logs", "gateway_invoke",
+      "chat_data", "chat_artifacts", "chat_queue", "deny-direct-bedrock"
+    ], name)])
+    error_message = "Only the known legacy chat inline policies may be retained."
+  }
+}
+
+variable "chat_legacy_upgrade_deny_ready" {
+  type        = bool
+  default     = false
+  description = "Transient retirement stage: legacy jobs have drained and the broader denial may be attached before old policies are removed."
+}
+
+resource "aws_iam_role_policy" "chat_worker_runtime" {
+  for_each = { for name, document in var.chat_legacy_upgrade_policies : name => document if name != "deny-direct-bedrock" }
+  name     = "chat-${each.key}"
+  role     = aws_iam_role.chat_worker.id
+  policy   = each.value
+}
+
+moved {
+  from = aws_iam_role_policy.chat_worker_deny_direct_bedrock
+  to   = aws_iam_role_policy.chat_worker_deny_direct_bedrock[0]
+}
+
+resource "aws_iam_role_policy" "chat_worker_deny_direct_bedrock" {
+  count  = contains(keys(var.chat_legacy_upgrade_policies), "deny-direct-bedrock") ? 1 : 0
+  name   = "deny-direct-bedrock"
+  role   = aws_iam_role.chat_worker.id
+  policy = var.chat_legacy_upgrade_policies["deny-direct-bedrock"]
 }
 
 # A separate trusted queue supervisor may read the registered dispatch and ask

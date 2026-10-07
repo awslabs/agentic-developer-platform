@@ -1659,6 +1659,13 @@ EOF
     FACTORY_VAR_FILE="$UPGRADE_RUN_DIR/agent-factory.tfvars.json"
   fi
   terraform init -backend-config="$BACKEND_FILE" -input=false
+  # Publish the unavailable-chat ingress before retiring the old identity. The
+  # helper preserves only observed grants, and never starts delegated chat.
+  export ADP_CHAT_RETIREMENT_DIR="${UPGRADE_RUN_DIR:-$(mktemp -d)}"
+  CHAT_RETIREMENT_ARGS=(--directory "$ADP_CHAT_RETIREMENT_DIR" --account "$ACCOUNT_ID"
+    --region "$AWS_REGION" --environment "$ENVIRONMENT")
+  python3 "$SCRIPT_DIR/upgrade-chat.py" prepare "${CHAT_RETIREMENT_ARGS[@]}"
+  CHAT_RETAIN_VARS="$ADP_CHAT_RETIREMENT_DIR/chat-retirement.tfvars.json"
   if [ "$UPDATE_MODE" = true ]; then
     # Terraform may load managed mode from terraform.tfvars as well as the
     # recovered JSON. Ask Terraform for the effective value before the first
@@ -1698,17 +1705,32 @@ Path(sys.argv[2]).write_text(json.dumps({
 }))
 PY
           terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" \
-            -var-file="$INTAKE_CUTOVER"
+            -var-file="$INTAKE_CUTOVER" -var-file="$CHAT_RETAIN_VARS"
         fi
         ;;
       false) ;;
       *) fail "Invalid effective agent-factory intake policy mode: $INTAKE_MANAGED" ;;
     esac
-    terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE"
+    terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var-file="$CHAT_RETAIN_VARS"
   else
-    terraform apply -var-file=terraform.tfvars -auto-approve
-    ok "Agent-factory deployed"
+    terraform apply -var-file=terraform.tfvars -var-file="$CHAT_RETAIN_VARS" -auto-approve
   fi
+  python3 "$SCRIPT_DIR/upgrade-chat.py" drain "${CHAT_RETIREMENT_ARGS[@]}"
+  # Install the stronger denial while retaining all existing policies. The
+  # retirement gate requires it to be observed as a no-op in the removal plan.
+  if [ "$UPDATE_MODE" = true ]; then
+    terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var-file="$CHAT_RETAIN_VARS" \
+      -var=chat_legacy_upgrade_deny_ready=true
+  else
+    terraform apply -var-file=terraform.tfvars -var-file="$CHAT_RETAIN_VARS" \
+      -var=chat_legacy_upgrade_deny_ready=true -auto-approve
+  fi
+  if [ "$UPDATE_MODE" = true ]; then
+    terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var='chat_legacy_upgrade_policies={}'
+  else
+    terraform apply -var-file=terraform.tfvars -var='chat_legacy_upgrade_policies={}' -auto-approve
+  fi
+  python3 "$SCRIPT_DIR/upgrade-chat.py" verify "${CHAT_RETIREMENT_ARGS[@]}"
 
   if [ "$DEPLOY_GATEWAY" = true ] && [ "$ENVIRONMENT" = "dev" ]; then
     COGNITO_PENTEST_CLIENT_ID=$(terraform output -raw pentest_actor_client_id 2>/dev/null || echo "")
@@ -1770,10 +1792,9 @@ PY
     warn "Store GitHub App creds in Secrets Manager (see modules/agent-factory/SETUP-GUIDE.md)"
   fi
 
-  # The WebSocket ingest Lambda sends to the chat FIFO queue. Its TypeScript
-  # consumer has its own repository, so both images use the full source SHA
-  # without a suffix that would violate the shared publication contract.
-  step "Step 10c/11: Build and deploy chat agent"
+  # Cache the release image without launching the retired credentialed worker.
+  # Delegated chat activation requires its separate qualification (#6937).
+  step "Step 10c/11: Cache chat release image (chat disabled pending qualification)"
   if [ "$LOCAL_MODE" = true ] && docker info &>/dev/null 2>&1; then
     SOURCE_SHA="$SOURCE_SHA" REGISTRY="$REGISTRY" AWS_REGION="$AWS_REGION" \
       bash "$ROOT_DIR/platform/scripts/publish-local-image.sh" adp-chat-agent
@@ -1783,10 +1804,10 @@ PY
   CHAT_IMAGE=$(python3 "$ROOT_DIR/platform/scripts/resolve-ecr-image.py" \
     "${ADP_RELEASE_CHAT_AGENT_IMAGE:-$REGISTRY/adp-chat-agent:$IMAGE_TAG}") \
     || fail "Chat agent release digest could not be verified"
-  ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" STATE_BUCKET="$STATE_BUCKET" \
-    AGENT_IMAGE="$CHAT_IMAGE" \
-    bash "$ROOT_DIR/modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh"
-  ok "Chat agent deployed (SHA: $IMAGE_TAG)"
+  sed -e "s|REPLACE_WITH_AGENT_IMAGE|${CHAT_IMAGE}|g" \
+    "$ROOT_DIR/modules/agent-factory/agent/k8s/image-prepull-daemonset.yaml" | kubectl apply -f -
+  kubectl rollout status daemonset/chat-agent-image-prepull -n adp-gateway-agents --timeout=600s
+  ok "Chat image cached; legacy worker retired and delegated chat remains disabled"
 else
   step "Step 10/11: Skipping agent-factory"
 fi

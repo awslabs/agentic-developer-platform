@@ -8,6 +8,25 @@ For customer installs using `./deploy.sh --release <tag>`, use the
 [quickstart](deploy-quickstart.md). That path builds from a published GitHub
 Release's source; this guide covers the separate internal artifact pipeline.
 
+## Chat retirement in the current candidate
+
+The credentialed chat worker was retired in #7042. Its replacement remains gated
+pending delegated-runtime qualification (#6937). A platform release does not
+claim that qualification or enable chat. Ingress reports chat as unavailable
+instead of acknowledging messages that no worker can process.
+
+The full deploy script preserves observed legacy chat grants while publishing
+that ingress, requires an empty queue, pauses legacy admission, and waits for
+running jobs to finish. It never purges messages or kills running jobs. Only then
+does a saved-plan pass attach the broader authority denial while retaining the
+old grants. Only a subsequent plan that observes that denial already installed
+may remove the exact recorded legacy inline policies; the
+chat role, queues, stores and credentials remain. Unrelated IAM changes retain
+the ordinary destroy gate. The image cache is updated without launching the
+retired worker. Acceptance verifies no legacy ScaledJob, active legacy pods or
+legacy grants and reports `chat.status=retired` explicitly. Normal GitHub and
+Python gateway workers must still be ready and unpaused.
+
 ## What this pipeline calls a release
 
 An ADP release is an immutable, verified set of deployable artifacts built from

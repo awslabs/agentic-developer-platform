@@ -28,6 +28,10 @@ bash() {
   echo "script $(basename "$1") image=${AGENT_IMAGE:-}" >> "$CALLS"
   if [[ "$1" == */build-agent-factory-lambdas.sh ]]; then return "$PACKAGE_EXIT"; fi
 }
+python3() {
+  if [[ "$1" == */upgrade-chat.py ]]; then echo "chat $2" >> "$CALLS"; return 0; fi
+  command python3 "$@"
+}
 terraform_update_apply() { echo "plan $1" >> "$CALLS"; }
 terraform() {
   if [ "$1" = console ]; then echo "$INTAKE_MANAGED_TEST"; fi
@@ -64,6 +68,7 @@ run_codebuild() {
                 SCRIPT_DIR=str(ROOT / "platform/scripts"),
                 ENVIRONMENT="dev",
                 AWS_REGION="us-east-1",
+                ACCOUNT_ID="111122223333",
                 DEPLOY_FACTORY="true",
                 DEPLOY_GATEWAY="true",
                 UPDATE_MODE="true",
@@ -94,11 +99,15 @@ run_codebuild() {
             calls,
             [
                 "script build-agent-factory-lambdas.sh image=",
+                "chat prepare",
                 "plan agent-factory",
                 "plan agent-factory",
+                "chat drain",
+                "plan agent-factory",
+                "plan agent-factory",
+                "chat verify",
                 f"build adp-dev-agent-gateway tag={SHA}",
                 f"build adp-dev-chat-agent tag={SHA}",
-                f"script deploy-chat-scaledjob.sh image={REGISTRY}/adp-chat-agent@{DIGEST}",
             ],
         )
         self.assertIn("tag=" + SHA, result.stdout)
@@ -106,7 +115,7 @@ run_codebuild() {
     def test_inline_mode_runs_one_factory_plan(self):
         result, calls = self.run_stage(intake_managed=False)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls.count("plan agent-factory"), 1)
+        self.assertEqual(calls.count("plan agent-factory"), 3)
 
     def test_changed_pentest_client_restarts_gateway(self):
         result, calls = self.run_stage(current_pentest_client="old-value")
