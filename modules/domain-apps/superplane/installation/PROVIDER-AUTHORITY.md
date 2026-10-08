@@ -102,8 +102,9 @@ document; differing records are refused rather than adopted.
 generation change. It remains usable when the provider or installation has
 broken, because withdrawal requires the protected owner and existing record,
 not healthy runtime dependencies. Revocation is idempotent and irreversible
-through this command. Rotation/re-enrollment of an existing handle is deliberately
-unsupported; it requires a separate reviewed lifecycle design.
+through this command. General rotation/re-enrollment of an existing handle remains unsupported. The
+restricted owner binding-update procedure below supports reviewed runtime upgrades
+without changing the beneficiary, provider scope or lifetime.
 
 Tests use fake transports and Terraform mocks. They cover real API account-schema
 and credential-evidence consumers, exact workspace delegation, current identity
@@ -159,3 +160,42 @@ steps needed by this lifecycle path.
    **Create this workspace**, follow its durable operation and lifecycle proposal
    approvals, and verify live readiness. Enrollment, registration, successful
    preview and validation alone do not prove workspace creation or demo success.
+
+
+## Restricted owner binding update
+
+A reviewed runtime upgrade can change the installed binding digest, including its
+qualified worker image allowlist. The protected owner may advance an existing
+active authority using `--rotate-binding-from PREVIOUS_DOCUMENT` with the exact
+new `--document`. Default invocation is read-only; `--write` is the final step
+following review of both documents and the separate shared-owner deployment plan.
+
+The new authority must preserve every field except `binding_sha256` and a
+single-step `generation` increment. Both documents must select the same operator,
+cluster, registry and namespace. Identity selectors, original request/workspace,
+role and policy generations, secret version, validation profile and expiry cannot
+change. Expired, revoked, absent or mismatched predecessors are refused. This is
+not account re-enrollment, restoration, expiry extension or workspace approval.
+
+Use the maintained installation flow to quiesce execution, deploy and verify the
+reviewed runtime before this command. The owner command independently repeats its
+normal live role/policy/secret, enabled installation route, exact current binding
+and protected registry checks. It does not claim worker readiness or quiescence.
+Gateway still establishes those runtime and human facts at consumption.
+
+The write condition pins the complete previous authority revision. Concurrent
+revocation or rotation fails instead of overwriting another record. If a response
+is lost, replay the same old/new document pair; an exact committed successor is a
+verified no-op. Preserve both private documents and review/readback evidence in
+the existing versioned artifact store. Use the successor document for subsequent
+revocation; revocation advances that actual generation and remains irreversible.
+Generation changes invalidate prior provider validation evidence; the genuine
+beneficiary must refresh it. Already-issued STS sessions retain their existing
+maximum 900-second lifetime; the update does not revoke those credentials.
+
+```bash
+PYTHONPATH=modules/domain-apps/superplane python -m installation.provider_authority \
+  --document "$NEW_PROVIDER_AUTHORITY_DOCUMENT" \
+  --rotate-binding-from "$PREVIOUS_PROVIDER_AUTHORITY_DOCUMENT"
+# After review, repeat the exact command with --write.
+```

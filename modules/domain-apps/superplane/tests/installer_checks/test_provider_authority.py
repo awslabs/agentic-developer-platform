@@ -339,3 +339,117 @@ def test_owner_kubernetes_context_must_match_selected_eks_identity(monkeypatch):
     assert (
         len(calls) == 1
     )  # No request to the unverified cluster, no user/token projection.
+
+
+def binding_rotation(setup):
+    setup.run(check_only=False)
+    previous = copy.deepcopy(setup.doc)
+    binding = json.loads(setup.config["ADP_DOMAIN_OPERATION_BINDINGS"])[0]
+    binding["worker_image_digests"] = ["sha256:" + "e" * 64]
+    setup.config["ADP_DOMAIN_OPERATION_BINDINGS"] = json.dumps([binding])
+    setup.doc["authority"]["binding_sha256"] = owner.contract().digest(binding)
+    setup.doc["authority"]["generation"] += 1
+    return previous
+
+
+def test_binding_rotation_is_reviewed_conditional_and_idempotent(setup):
+    previous = binding_rotation(setup)
+    assert setup.run(previous_document=previous)["state"] == "rotation-reviewed"
+    assert setup.state.writes == 1
+    assert (
+        setup.run(previous_document=previous, check_only=False)["state"] == "configured"
+    )
+    assert setup.state.writes == 2
+    assert (
+        setup.run(previous_document=previous, check_only=False)["state"] == "configured"
+    )
+    assert setup.state.writes == 2
+    answer = setup.run(previous_document=previous)
+    assert not answer["human_admitted"] and not answer["worker_ready"]
+    assert setup.run(revoke=True, check_only=False)["state"] == "revoked"
+    stored = json.loads(
+        setup.state.items[previous["authority"]["credential_id"]]["document"]["S"]
+    )
+    assert stored["generation"] == 3
+    with pytest.raises(ValueError):
+        setup.run(previous_document=previous, check_only=False)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("subject", "another-human"),
+        ("membership_id", "another-membership"),
+        ("label", "another-scope"),
+        ("policy_sha256", "f" * 64),
+        ("secret_version", "f" * 32),
+        ("child_boundary_sha256", "f" * 64),
+        ("expires_at", "2099-01-01T00:00:00+00:00"),
+        ("generation", 3),
+    ],
+)
+def test_binding_rotation_cannot_change_authority_or_extend_expiry(setup, field, value):
+    previous = binding_rotation(setup)
+    setup.doc["authority"][field] = value
+    with pytest.raises(ValueError):
+        setup.run(previous_document=previous, check_only=False)
+    assert setup.state.writes == 1
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "absent",
+        "revoked",
+        "expired",
+        "wrong-binding",
+        "policy-drift",
+        "no-explicit-rotation",
+        "same-binding",
+    ],
+)
+def test_binding_rotation_refuses_invalid_predecessor_or_live_state(setup, problem):
+    if problem == "expired":
+        setup.doc["authority"]["expires_at"] = "2000-01-01T00:00:00+00:00"
+    previous = binding_rotation(setup)
+    key = previous["authority"]["credential_id"]
+    if problem == "absent":
+        del setup.state.items[key]
+    elif problem == "revoked":
+        revoked = {**previous["authority"], "status": "revoked", "generation": 2}
+        setup.state.items[key]["document"]["S"] = owner.contract().canonical(revoked)
+        setup.state.items[key]["revision"]["S"] = owner.contract().digest(revoked)
+    elif problem == "wrong-binding":
+        setup.doc["authority"]["binding_sha256"] = "f" * 64
+    elif problem == "policy-drift":
+        setup.state.policy_version = "v2"
+    elif problem == "same-binding":
+        setup.doc["authority"]["binding_sha256"] = previous["authority"][
+            "binding_sha256"
+        ]
+    with pytest.raises(ValueError):
+        setup.run(
+            previous_document=None if problem == "no-explicit-rotation" else previous,
+            check_only=False,
+        )
+    assert setup.state.writes == 1
+
+
+def test_binding_rotation_lost_reply_reconciles_exact_committed_generation(setup):
+    previous = binding_rotation(setup)
+    setup.state.lose_reply = True
+    with pytest.raises(RuntimeError):
+        setup.run(previous_document=previous, check_only=False)
+    assert setup.state.writes == 2
+    assert (
+        setup.run(previous_document=previous, check_only=False)["state"] == "configured"
+    )
+    assert setup.state.writes == 2
+
+
+def test_binding_rotation_concurrent_change_does_not_write(setup):
+    previous = binding_rotation(setup)
+    setup.state.conflict = True
+    with pytest.raises(RuntimeError):
+        setup.run(previous_document=previous, check_only=False)
+    assert setup.state.writes == 1

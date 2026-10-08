@@ -6,6 +6,7 @@ Input contains references/selectors, never SecretString or session credentials.
 """
 
 import argparse
+from datetime import datetime, timezone
 import importlib.util
 import json
 import os
@@ -80,7 +81,13 @@ def installed_config(namespace, cluster):
 
 
 def enroll(
-    document, session, *, config_reader=installed_config, check_only=True, revoke=False
+    document,
+    session,
+    *,
+    config_reader=installed_config,
+    check_only=True,
+    revoke=False,
+    previous_document=None,
 ):
     require(
         isinstance(document, dict)
@@ -101,7 +108,36 @@ def enroll(
     require(re.fullmatch(r"[a-z][a-z0-9-]{0,19}", environment))
     schema = contract()
     value = schema.validate(document["authority"])
-    require(value["status"] == "active" and value["generation"] == 1)
+    require(value["status"] == "active")
+    require(not (revoke and previous_document is not None))
+    previous = None
+    if previous_document is not None:
+        require(isinstance(previous_document, dict))
+        require(
+            {k: v for k, v in previous_document.items() if k != "authority"}
+            == {k: v for k, v in document.items() if k != "authority"}
+        )
+        previous = schema.validate(previous_document["authority"])
+        require(previous["status"] == "active")
+        require(value["generation"] == previous["generation"] + 1)
+        require(value["binding_sha256"] != previous["binding_sha256"])
+        require(
+            {
+                k: v
+                for k, v in value.items()
+                if k not in {"binding_sha256", "generation"}
+            }
+            == {
+                k: v
+                for k, v in previous.items()
+                if k not in {"binding_sha256", "generation"}
+            }
+        )
+        require(
+            datetime.fromisoformat(value["expires_at"]) > datetime.now(timezone.utc)
+        )
+    elif not revoke:
+        require(value["generation"] == 1)
     account, region = value["account_id"], value["region"]
     caller = session.client("sts", region_name=region).get_caller_identity()
     operator = document["operator_role_arn"]
@@ -129,7 +165,7 @@ def enroll(
         "revision": {"S": schema.digest(value)},
     }
     old = ddb.get_item(TableName=table, Key=key, ConsistentRead=True).get("Item")
-    revoked = {**value, "status": "revoked", "generation": 2}
+    revoked = {**value, "status": "revoked", "generation": value["generation"] + 1}
     revoked_item = {
         **key,
         "document": {"S": schema.canonical(revoked)},
@@ -154,7 +190,16 @@ def enroll(
             "state": "revoke-reviewed" if check_only else "revoked",
             "credential_id": value["credential_id"],
         }
-    require(old is None or old == expected)
+    predecessor = None
+    if previous is not None:
+        predecessor = {
+            **key,
+            "document": {"S": schema.canonical(previous)},
+            "revision": {"S": schema.digest(previous)},
+        }
+        require(old in (predecessor, expected))
+    else:
+        require(old is None or old == expected)
     require(
         schema.policy_identity(iam, value["role_arn"], value["managed_policy_arns"])
         == (value["role_id"], value["policy_sha256"])
@@ -264,8 +309,30 @@ def enroll(
             ddb.get_item(TableName=table, Key=key, ConsistentRead=True).get("Item")
             == expected
         )
+    if predecessor is not None and old == predecessor and not check_only:
+        # Only this exact active generation may advance. Revocation, concurrent
+        # rotation and lost replies cannot restore or overwrite another record.
+        require(
+            datetime.fromisoformat(value["expires_at"]) > datetime.now(timezone.utc)
+        )
+        ddb.put_item(
+            TableName=table,
+            Item=expected,
+            ConditionExpression="revision = :expected",
+            ExpressionAttributeValues={":expected": predecessor["revision"]},
+        )
+        require(
+            ddb.get_item(TableName=table, Key=key, ConsistentRead=True).get("Item")
+            == expected
+        )
     return {
-        "state": "configured" if old is not None or not check_only else "absent",
+        "state": (
+            "rotation-reviewed"
+            if predecessor is not None and old == predecessor and check_only
+            else "configured"
+            if old is not None or not check_only
+            else "absent"
+        ),
         "credential_id": value["credential_id"],
         "revision": schema.digest(value),
         "human_admitted": False,
@@ -273,17 +340,8 @@ def enroll(
     }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--document", required=True)
-    parser.add_argument(
-        "--write",
-        action="store_true",
-        help="Apply the already-reviewed exact conditional enrollment/revocation",
-    )
-    parser.add_argument("--revoke", action="store_true")
-    args = parser.parse_args()
-    path = Path(args.document)
+def private_document(filename):
+    path = Path(filename)
     info = path.lstat()
     require(
         stat.S_ISREG(info.st_mode)
@@ -292,12 +350,34 @@ def main():
         and info.st_uid == os.getuid()
     )
     require(info.st_size <= 65536)
+    return json.loads(path.read_text())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--document", required=True)
+    parser.add_argument(
+        "--write",
+        action="store_true",
+        help="Apply the reviewed exact conditional enrollment, binding rotation or revocation",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--revoke", action="store_true")
+    mode.add_argument(
+        "--rotate-binding-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Rotate only the installed binding digest from this exact active owner document",
+    )
+    args = parser.parse_args()
     try:
         result = enroll(
-            json.loads(path.read_text()),
+            private_document(args.document),
             boto3.Session(),
             check_only=not args.write,
             revoke=args.revoke,
+            previous_document=private_document(args.rotate_binding_from)
+            if args.rotate_binding_from
+            else None,
         )
     except Exception:
         # No remote text, path, manifest or secret reference is printed on failure.
