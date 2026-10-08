@@ -862,6 +862,18 @@ that operator path. The selected account/immutable role and saved plans must
 still be verified. Runtime provider credentials and workspace delegation are
 separate from installation authority.
 
+The five-resource domain runtime plan accepts an authenticated approval review
+or a merge of its exact plan PR by a current repository maintainer/admin. The
+maintainer may also author the PR; same-author approval uses GitHub's normal merge
+flow. Approval remains bound to the saved binary, source, target and selected
+AWS identity. Merged approval checks the exact manifest at both the PR head and
+merge commit and records the merger. This installation policy does not change
+workspace-operation approvals or image qualification. See the
+[runtime plan approval contract](installation/RUNTIME-PLAN-APPROVAL.md).
+The PR contains only a digest commitment to the private manifest; target
+identities, saved plans and detailed evidence stay in the selected private
+artifact store.
+
 Moving source or introducing a child module must preserve existing resource
 identities and backend keys, with reviewed Terraform address migrations where
 needed. Do not recreate resources, expand permissions, or silently transfer
