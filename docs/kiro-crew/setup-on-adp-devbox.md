@@ -150,6 +150,7 @@ installed) and `claude-acp … stderr: [session/create] phase=…` timing.
 | `claude --print` hangs for ~3 minutes | model alias not valid in Bedrock mode — use a `us.anthropic.…` id |
 | HTTP 429 `rate_limited`, `limit_type=concurrent` | your ADP user/org concurrent cap (default 10); an ADP admin raises it under Rate Limits |
 | `sudo kirocrew: command not found` | use the full launcher path as in step 5 |
+| `service install`: `AppArmor profile not installed: the directory ~/.kiro is group- or world-writable (mode 0775)` | the service still starts, but without the sandbox profile — `chmod g-w ~/.kiro ~/.kiro/crew-venv ~/.kiro/crew-venv/bin` and re-run `service install` (idempotent); it then reports the profile as installed and enforcing |
 | `kirocrew doctor`: `kiro-cli not found (the default agent backend)` | expected — the claude harness replaces it |
 | `cgroup v2 scope enforcement unavailable` at service start | the host does not delegate controllers to the user slice; the sandbox still applies, only fork-bomb/memory ceilings are not enforced |
 | The reply names a model you did not pick | `agent.model` was `auto`; pin it (step 4) or use `--model` |
