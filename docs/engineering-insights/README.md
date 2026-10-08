@@ -39,6 +39,10 @@ metric.
 The overview also provides [recommended systems of record for each ID](agentic-engineering-insights-overview.md#55-recommended-systems-of-record-for-a-typical-enterprise),
 with enterprise examples and ownership rules.
 
+The [checkout modernisation walkthrough](agentic-engineering-insights-overview.md#14-worked-scenario-business-case-to-roi-scorecard)
+follows an approved business case through the five ROI modules and enterprise
+systems to an illustrative scorecard and investment decision.
+
 ## Module location and integration
 
 The implementation home is [`modules/engineering-insights/`](../../modules/engineering-insights/README.md),

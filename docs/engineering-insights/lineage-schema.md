@@ -369,6 +369,8 @@ Unfinished, abandoned and corrective work remains in the EI-05/EI-06 numerators.
 
 ## 9. Worked example: one story traced end to end (illustrative)
 
+This example shows the record-level evidence for a single story. For the complete business-case approval, enterprise-system handoffs and pilot-team scorecard, see the overview's [checkout modernisation scenario](agentic-engineering-insights-overview.md#14-worked-scenario-business-case-to-roi-scorecard). The scope labels below are illustrative; a real deployment must preserve the same qualified project and source references throughout its own trace.
+
 ```
 Scope: tenant-example / INS-PROJ-01 (Insights evidence project)
 

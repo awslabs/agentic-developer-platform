@@ -4,6 +4,8 @@
 
 **Lineage detail:** [Agentic Engineering Insights — Lineage Schema](lineage-schema.md) describes the proposed record fields, identifier sources, relationships and validation checks. Section 5.3 below gives the high-level lineage. This overview owns the six scorecard metric definitions and evidence rules; the schema maps them to the supporting records. The schema is a design reference, with implementation decisions still open.
 
+**Worked scenario:** [section 14](#14-worked-scenario-business-case-to-roi-scorecard) follows a retailer's checkout modernisation investment through the five ROI modules, enterprise systems, lineage evidence and final scorecard decision.
+
 ---
 
 ## 1. In one paragraph
@@ -466,3 +468,136 @@ Developer insight platforms such as Jellyfish and Faros AI, and the open-source 
 6. **Existing tools:** for each customer, decide whether Engineering Insights replaces or sits beside their current developer insights platform.
 7. **Human effort coverage:** agree the active-time method, idle and overlap rules, treatment of planning and validation, and calibration sample. Record missing activity and use the same method before and after rollout.
 8. **Scorecard contract:** approve the six targets and review dates, stable story classification, cost allocation, evidence thresholds, minimum samples and quality limits for each eligible risk class. Stage 1 measures story cost; work-level budget enforcement starts in Stage 2.
+
+---
+
+## 14. Worked scenario: business case to ROI scorecard
+
+This scenario follows **checkout modernisation at a retailer**, tracing one story from investment approval to production evidence, then showing the pilot team's aggregate ROI scorecard. It uses one representative system for each role: ServiceNow, SAP, Jira/Xray, ADP, GitHub, GitHub Actions, Argo CD and product analytics. Equivalent enterprise tools can fill the same roles under the ownership rules in section 5.5.
+
+**All IDs and results are illustrative.** The integrations describe the proposed architecture. They do not establish that these connectors or end-to-end capabilities are deployed. The example reuses the Story-stage targets and results in section 6.1.4.
+
+### 14.1 The business approves the investment
+
+The product owner proposes:
+
+> Modernise checkout to improve customer completion rates. Use AI-assisted engineering to deliver the changes faster and with less human effort, while maintaining production quality.
+
+The enterprise systems establish the business context:
+
+| System | Record it owns | Example |
+|---|---|---|
+| ServiceNow product catalog | Product | `PRD-CHECKOUT` |
+| ServiceNow SPM | Delivery initiative | `INIT-2026-014` — Checkout modernisation |
+| ServiceNow investment approval workflow | Approved business case | `BC-2026-014` |
+| SAP | Funding/WBS reference and posted financial actuals | `WBS-CHECKOUT-2026` |
+| ADP tenant authority | Tenant, with approved enterprise identity mapping | `TENANT-RETAILER` |
+| Engineering Insights control plane | Evidence and access boundary | `INS-PROJ-COMMERCE` |
+
+Microsoft Entra ID supplies authenticated identities through the configured enterprise identity integration. ADP resolves their authorized tenant and project access. An Entra tenant or group identifier is mapped explicitly to ADP authority.
+
+**ROI module: AI Business Case Registry.** The Registry references the approved business case and records the product, initiative, funding reference and accountable owner. It registers the delivery baseline, all six outcome targets, pilot cohort, comparison method, review date and evidence thresholds before evaluation. It also records the seven-day change-failure and thirty-day rework windows.
+
+The business case has two evaluation questions: whether AI improves delivery economics and quality, and whether the resulting feature improves checkout completion. The Registry records the separate feature hypothesis and product experiment design. Both contribute evidence to the investment decision, with distinct attribution requirements.
+
+### 14.2 The investment becomes engineering work
+
+**Jira** holds the epic and stories:
+
+```text
+Scope: TENANT-RETAILER / INS-PROJ-COMMERCE
+
+Product: PRD-CHECKOUT
+  Initiative: INIT-2026-014
+    Epic: CHK-12 — Checkout redesign
+      Story: PROJ-123 — Add saved cards
+
+Business case BC-2026-014 funds the initiative.
+SAP WBS-CHECKOUT-2026 identifies its financial allocation.
+```
+
+**Xray** holds acceptance scenarios, including saving a card after a successful transaction, rejecting an expired card and preventing access to another customer's saved card. The story references those scenarios, and versioned mappings connect them to executable tests.
+
+The lineage service resolves the story's product, initiative and funding context from the authoritative dated relationships. Jira remains the owner of the backlog relationships even when branch names and PRs carry copies. See [schema section 4](lineage-schema.md#4-relationships) for relationship and attribution rules.
+
+### 14.3 Agents execute within approved spending limits
+
+A developer starts an **ADP session** for `PROJ-123`. ADP records an execution task, such as `TSK-01`, and maps it to the source session or agent-run identity. The agent calls models through the **ADP gateway**, using **Amazon Bedrock**. If the deployment also uses models hosted on **SageMaker HyperPod**, each call records that serving path and its applicable usage/cost evidence.
+
+**ROI module: AI Budget Controller.** The Controller:
+
+1. Applies the approved team/user spending policy through supported gateway controls.
+2. Attributes calls and runtime usage to the task and story where evidence supports the link.
+3. Includes retries and abandoned attempts in the in-scope cost totals.
+4. Reconciles usage with AWS billing and approved SAP/invoice allocations, counting each cost once.
+
+At the **Story stage**, this supports spending controls and story-level attribution. Later **Epic-stage** orchestration can apply work-level budgets where enforcement is implemented. SAP owns posted financial actuals. The Controller owns the reconciled delivery-cost attribution, including the distinction between estimated usage cost and reconciled cost. Missing story links remain visible and do not remove spend from the team's totals.
+
+### 14.4 Code becomes testable evidence
+
+The task creates a **GitHub PR** referencing `PROJ-123`. Commit provenance links the code to the ADP task. **GitHub Actions** executes the build, automated tests, coverage and security checks.
+
+| Evidence | Authoritative source | Lineage connection |
+|---|---|---|
+| Commit and PR | GitHub | Task ↔ Commit ↔ PR ↔ Story |
+| Acceptance scenario | Xray | Story ↔ Scenario |
+| Executable test | Version-controlled test code | Scenario ↔ Test |
+| Build and test attempts | GitHub Actions and test reports | Build + Commit + Test → Test run, preserving job/attempt identity |
+| Review decision | GitHub | Review → PR |
+| Scan findings and gate results | Scanner and configured gate evaluator | Finding/result → Commit, PR or deployment |
+
+Failed attempts and retries remain visible. Human effort includes approved estimates for planning, prompting, implementation, supervision, review, validation and correction. Session duration alone cannot establish that effort. The evidence records its estimation method, coverage and overlap removal as described in [schema section 3.10](lineage-schema.md#310-evidence-for-human-effort-and-allocated-cost).
+
+### 14.5 Accepted work reaches production
+
+For this example, a **governed GitHub Release record** owns `REL-2026.11.2` and its manifest. **Argo CD**, through the configured deployment recorder, supplies distinct deployment records for staging, canary and production. The manifest and acceptance evidence identify which successful production deployment first completes `PROJ-123`.
+
+**ServiceNow change management** records the required approval. The deployment record establishes what actually ran. If a production problem occurs, **PagerDuty** supplies the alert and **ServiceNow ITSM** owns the incident record. Incident review confirms any causal link to the deployment; temporal proximity alone is insufficient.
+
+**Product analytics**, such as Amplitude, measures checkout completion for the released feature or experiment. Its results reach the scorecard through a scoped release/feature reference. The analytics system owns that business-outcome measurement.
+
+### 14.6 Engineering Insights joins cost to outcomes
+
+**ROI module: AI Outcome Tracker.** Engineering Insights connects the business case and product/initiative to the epic, story and task. From the task it traces calls and commits, quality evidence, the release, deployments and linked incidents. This is the lineage described in section 5.3, with the detailed records in the [lineage schema](lineage-schema.md).
+
+The tracker combines those records with reconciled cost and approved human-effort evidence. It calculates the six delivery metrics using the definitions in section 6.1.1, checking evidence coverage, unresolved links, cost reconciliation, complete quality-observation windows and consistent cohorts. Each scorecard value retains its period, denominator, definition version and supporting evidence references.
+
+**ROI module: AI ROI Lake.** The Lake retains versioned metric history, mappings and evidence references so the result can be reproduced and compared across initiatives. It receives evidence and metric updates throughout the workflow. Raw reports remain in the governed evidence store under their access and retention policies.
+
+The proposed AWS implementation uses **Lambda/EventBridge** for collection, **DynamoDB** for current mappings, **S3/S3 Tables** for evidence and history, **Athena/Glue** for calculation and **Lake Formation** for governed analytical access. It retains the shared service's tenant/project authorization requirements. These services implement the measurement flow; the execution systems and gates continue to enforce approved actions.
+
+### 14.7 The investment owner sees the ROI scorecard
+
+**ROI module: AI ROI Scorecard.** The scorecard, surfaced through **Amazon QuickSight**, compares registered targets with the pilot's outcomes. The story above demonstrates traceability; the table below describes the eligible pilot-team populations rather than one story. Quality rows use mature cohorts with the observation lags specified in section 6.1.1.
+
+**Illustrative Story-stage results, assuming sufficient evidence:**
+
+| Outcome | Baseline | Target | Pilot | Assessment |
+|---|---:|---:|---:|---|
+| Lead time per story | 4.0 days | ≤2.8 days | 2.8 days | Meets target |
+| Stories shipped per team per week | 6 | ≥9 | 8 | Below target |
+| Change failure rate | 15% | ≤15% | 15% | At quality limit |
+| Rework rate | 8% | ≤8% | 9% | Guardrail breached |
+| Total cost per shipped story | $1,080 | ≤$810 | $820 | Lower, but below savings target |
+| Human effort per shipped story | 10 hours | ≤7 hours | 7 hours | Meets target |
+
+The cost calculation reconciles: **7 hours × $100 loaded rate + $120 AI/platform allocation = $820 per shipped story**. This is a team-period unit cost. Its numerator includes unfinished, abandoned and corrective work, so it need not equal the lifetime cost directly attributed to `PROJ-123`. Compared with the $1,080 baseline, the unit-cost reduction is approximately 24.1%.
+
+Actual use of this scorecard requires cohort dates, sample counts, attribution and effort coverage, source freshness, cost-reconciliation status and uncertainty alongside the values. The example assumes those checks pass to illustrate the numerical verdicts; it supplies no observed customer dataset. If evidence falls short, apply the Provisional / Not enough data rules in section 6.4 before assigning success verdicts.
+
+The investment summary shows:
+
+| Investment question | Current conclusion in this example |
+|---|---|
+| Has delivery become more efficient? | Lead time and human effort improved; unit cost fell about 24%. |
+| Is greater autonomy justified? | Hold promotion while rework exceeds the approved limit. |
+| Has the feature improved checkout completion? | Await the product experiment's result. |
+| Has AI produced a verified financial return? | Pending finance validation of realized benefits and full incremental program costs. |
+
+Released capacity is reported separately from cash savings. The cost and effort improvements are related views of the same system and must not be added together as independent benefits. A feature's conversion uplift requires additional evidence before attributing it to AI. Any financial return calculation includes setup, training, integration and ongoing incremental costs once, and values supported sales benefits using attributable contribution margin. The scorecard therefore leaves financial ROI pending in this example.
+
+### 14.8 The scorecard changes the next decision
+
+The investment owner continues the controlled pilot, addresses rework and postpones increased autonomy. The Registry records the decision and review date. Approved policy changes flow to the Budget Controller and execution gates, and the next scorecard uses the same outcome definitions to assess the result.
+
+An approved investment has become identifiable work, the work has generated cost and outcome evidence, and the scorecard now supports the enterprise's next funding and delegation decision.
