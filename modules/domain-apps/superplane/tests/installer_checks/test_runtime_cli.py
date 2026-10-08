@@ -10,6 +10,7 @@ from installation.config import Refusal
 from installation.runner import atomic
 
 from .test_runtime_approval import save_plan, review_setup
+from installation.runtime_approval import review_document
 
 __all__ = ["review_setup"]
 
@@ -65,6 +66,15 @@ def test_default_runtime_mode_plans_and_exports_reviewable_manifest(
             "target"
         ]["cluster"]
         == environment["cluster"]
+    )
+    private_manifest = json.loads(
+        (arguments.output / "runtime-plan-manifest.json").read_text()
+    )
+    assert json.loads(
+        (arguments.output / "runtime-plan-review.json").read_text()
+    ) == review_document(private_manifest)
+    assert result["review_document"] == str(
+        arguments.output / "runtime-plan-review.json"
     )
 
 

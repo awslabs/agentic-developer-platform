@@ -66,7 +66,7 @@ bodies, and refuses redirects and other paths. The bootstrap route retains its
 separate operation-bound read-token authentication. The API still enforces credential scope, original admission and
 current recovery claim. Management-only mode continues refusing recovery until
 runtime activation. This transport does not establish runtime readiness,
-approve a workspace, or replace the independent saved-runtime-plan review.
+approve a workspace, or replace the authenticated saved-runtime-plan approval.
 
 Verify the listener from a permitted Gateway pod with the binding's CA, including
 wrong-hostname/untrusted-certificate rejection, denied unauthenticated requests,

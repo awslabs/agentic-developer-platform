@@ -1160,7 +1160,7 @@ def prepare(
         if receipt:
             require(
                 binary_plan_digest(saved_plan) == receipt["binary_plan_sha256"],
-                "Saved binary runtime plan changed; obtain a fresh independent review",
+                "Saved binary runtime plan changed; obtain a fresh authenticated approval",
             )
         prefix = ["terraform", f"-chdir={terraform_dir}"]
 
@@ -1218,7 +1218,7 @@ def prepare(
         if receipt:
             require(
                 receipt.get("plan_sha256") == plan_hash,
-                "Saved runtime plan changed; obtain a fresh independent review",
+                "Saved runtime plan changed; obtain a fresh authenticated approval",
             )
         else:
             receipt = {
@@ -1239,11 +1239,11 @@ def prepare(
             return receipt
         require(
             approved_plan_digest == plan_hash,
-            "Exact saved runtime plan digest has not been independently approved",
+            "Exact saved runtime plan digest has not been approved",
         )
         require(
             approval_check is not None,
-            "A separate authenticated plan approver is required before runtime apply",
+            "An authenticated plan approver is required before runtime apply",
         )
         try:
             approval = approval_check.verify_plan(
@@ -1252,7 +1252,7 @@ def prepare(
                 review_id=operator["review_id"],
             )
         except (AttributeError, OSError, RuntimeError, TypeError, ValueError):
-            raise Refusal("Separate authenticated plan approver unavailable") from None
+            raise Refusal("Authenticated plan approver unavailable") from None
         require(
             isinstance(approval, dict)
             and set(approval)
@@ -1264,7 +1264,7 @@ def prepare(
             and isinstance(approval["approver"], str)
             and approval["approver"]
             and approval["approver"] != request["operator_role_arn"],
-            "Separate authenticated plan approver refused this exact runtime plan",
+            "Authenticated plan approver refused this exact runtime plan",
         )
         require(
             review(request, inspector) == reviewed,
