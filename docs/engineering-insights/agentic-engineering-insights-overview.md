@@ -2,7 +2,7 @@
 
 **Purpose of this document:** a single reference for what Agentic Engineering Insights is, how it works, and which metrics it should capture so that AI spend in software delivery can be tied to results. It's written for the AIM319 speakers, for anyone building it, and as a basis for the take-home resource. Section 6.1 defines the six outcome metrics for this use case's AI ROI Scorecard, including their calculation, customer benefit and progression up the autonomy ladder.
 
-**Companion document:** `AIM319_lineage_schema.md` holds the full record schema (every ID, field and relationship). This document explains the platform; the schema document is the build detail.
+**Lineage detail:** [Agentic Engineering Insights — Lineage Schema](lineage-schema.md) describes the proposed record fields, identifier sources, relationships and validation checks. Section 5.3 below gives the high-level lineage. This overview owns the six scorecard metric definitions and evidence rules; the schema maps them to the supporting records. The schema is a design reference, with implementation decisions still open.
 
 ---
 
@@ -99,19 +99,25 @@ Every event goes through the same five steps. The audience-facing version is on 
 | 7 | Baselines and comparisons | Measure | The "before" picture; cohorts (rollout waves, agent vs human) |
 | 8 | Publishing | Share | Dashboards, Scorecard feed, Lake feed, and the feeds back into Control |
 
-### 5.3 The IDs that make it work
+### 5.3 Lineage at a glance
 
-| For work | For quality |
-|---|---|
-| Business case ID → Epic ID → Story ID → Task ID | Story ID ↔ Scenario ID → Test ID → Test run ID |
-| A story is linked to the **release** it shipped in (a release is a total of stories, not a parent of epics) | Test runs, coverage and scans link to the **commit** |
+Lineage is the connection between the business case, the work performed, its cost and the evidence of what shipped. The **story** joins the work to its intended outcome. The **commit** joins the work to the exact code that was tested and released.
 
-The two sides meet **at the story and at the commit**. A task (one session or agent run) produces commits; those commits have test runs, scans and reviews; the same task has call costs. That's how a test failure, a security finding and a dollar of spend all end up on the same story.
+| Evidence path | IDs that connect it | What the connection explains |
+|---|---|---|
+| Business intent and work | Business case → Epic → Story → Task | Which investment the work supports and which session or agent run performed it |
+| Spend and human effort | Call → Task → Story; effort records link to the relevant work | What the work consumed, using reconciled cost from the Budget Controller and approved human-effort estimates |
+| Acceptance and quality | Story ↔ Scenario ↔ Test → Test run; test runs, scans and reviews link to the Commit or PR | Whether the code satisfies the requested behavior and quality checks |
+| Production delivery | Story ↔ Release → Deployment → linked Incident | When the complete story reached production and whether its deployment caused a failure |
+| Later business results | Release or feature reference shared with product analytics | Which delivered changes can be associated with externally measured adoption, conversion or revenue |
 
-Rules that keep the IDs reliable:
-- Use the IDs the tools already create (Jira keys, Git SHAs, Git tags, full test names).
-- Never change or reuse an ID.
-- Store parents as dated links, not inside the ID, because stories move between epics.
+**Example:** a call belongs to a task for `PROJ-123`. The task produces a commit, CI tests that commit, and a deployment manifest records the release containing it. The Scorecard can trace the story's cost and delivery result back to that evidence. A release can contain stories from several epics; it is not a parent of the epics.
+
+Reuse the tools' identifiers within their source and tenant/project scope. Preserve aliases when source labels change, and keep dated parent links when stories move between epics. Missing links remain visible as evidence gaps. A shared release ID supports a business-outcome comparison; it does not by itself prove causation.
+
+Story lineage supports the drill-down. The scorecard still uses the distinct story, deployment and team-period denominators defined in section 6.1.1, including spend and effort on unfinished work.
+
+For the proposed fields and ID sources, see [schema section 3](lineage-schema.md#3-entities-and-fields). See [section 4](lineage-schema.md#4-relationships) for relationships, [section 6](lineage-schema.md#6-data-checks) for validation and [section 7](lineage-schema.md#7-evidence-for-the-six-scorecard-metrics) for the metric-to-evidence mapping.
 
 ### 5.4 How the IDs get attached at each stage
 

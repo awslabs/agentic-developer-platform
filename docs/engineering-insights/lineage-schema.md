@@ -1,0 +1,323 @@
+# Agentic Engineering Insights — Lineage Schema
+
+**Purpose:** the detailed lineage design supporting the [Agentic Engineering Insights overview](agentic-engineering-insights-overview.md). Start with the overview's [high-level lineage](agentic-engineering-insights-overview.md#53-lineage-at-a-glance), then use this document for proposed record fields, identifier sources, relationships and validation checks.
+
+**Status:** proposed record design, not a deployed API or a final machine-readable contract. The overview owns the [six scorecard metric definitions](agentic-engineering-insights-overview.md#611-exact-definitions-and-collection-methods) and [data-trust rules](agentic-engineering-insights-overview.md#64-layer-4-data-trust-shown-next-to-every-number). Section 7 here maps those metrics to evidence. Identifier encoding, adapter contracts and the implementation questions in section 10 require confirmation. The shared service's [tenant/project authority and initial scope](README.md#product-boundary-and-ownership) also apply; these outcome extensions do not establish that the service implements them today.
+
+**Scope:** software delivery only. Cost comes from the AI Budget Controller. Business results such as checkout conversion stay in product analytics and arrive only as a read-only feed linked by Release ID.
+
+---
+
+## 1. Design principles
+
+1. **Use the IDs your tools already create.** Jira keys, Git SHAs, Git tags and full test names go in unchanged. Our system only generates an ID where no tool does, for example Task IDs for desktop sessions.
+2. **Identity is stable and scoped.** Preserve source-native identifiers and qualify them by tenant, project, source connection and entity type. Identical Jira keys, PR numbers or test names in separate sources must not collide. When a human-readable key changes, retain the stable source identity and an alias history.
+3. **Parents are links, not parts of the ID.** `PROJ-123` does not contain its epic. Stories move between epics, so the link is stored with the dates it applied.
+4. **The Story joins work and outcomes.** Metric denominators remain distinct: lead time and rework use story cohorts, change failure rate uses deployments, and throughput, unit cost and human effort use team-period totals. Recompute aggregates from their underlying populations; do not sum rates or medians.
+5. **Records are append-only.** Corrections are new records. Nothing is edited in place, so any number can be traced back and recalculated.
+6. **Every record carries its source and arrival time.** This lets the data trust panel show how complete and how fresh the data is.
+
+---
+
+## 2. The model at a glance
+
+```text
+BUSINESS INTENT AND EXECUTION
+Business Case → Epic → Story → Task → Call record (cost, tokens)
+                                Task ↔ Commit SHA ↔ Pull Request
+Human effort records → Task / Story / Team reporting period
+
+ACCEPTANCE AND QUALITY
+Story ↔ Scenario ↔ Test → Test Run (each attempt retained)
+Commit SHA + Build → Test Run, Coverage, Scan finding
+Pull Request → Review, Quality gate result
+
+PRODUCTION AND LATER OUTCOMES
+Story ↔ Release → Deployment (per environment) → causally linked Incident
+Release / feature reference → Product analytics outcome feed
+
+MODEL EVALUATION
+Eval ID → Eval Run → Model version + dataset/prompt versions
+```
+
+**The two joins that matter:**
+- **Story ↔ Scenario:** links what was asked for to what was tested.
+- **Commit SHA:** links the work that produced the code (Task) to the quality results on that code (Test Run, scans, reviews).
+
+---
+
+## 3. Entities and fields
+
+Every record also includes the standard fields in section 3.0.
+
+### 3.0 Standard fields (on every record)
+
+| Field | Type | Notes |
+|---|---|---|
+| `tenant_id`, `project_id` | string | Resolved by the shared service from current authority; values supplied in a report cannot grant access |
+| `source_connection_id` | string | Registered source namespace within the authorized project |
+| `source_system` | string | e.g. `jira`, `github`, `gateway`, `ci`, `pipeline` |
+| `source_event_id` | string | Source delivery/event ID. For snapshot APIs, include an immutable source revision or change marker so later updates are not discarded as duplicates |
+| `event_time` | timestamp (UTC) | When it happened in the source |
+| `ingested_at` | timestamp (UTC) | When it arrived |
+| `schema_version` | string | Version of this schema |
+| `team_id` | string or unknown | Dated ownership mapping at event time; missing ownership remains a coverage gap |
+| `cohort` | string or unknown | Registered rollout assignment, e.g. `baseline`, `wave-1`, `not-onboarded`; missing assignment is not inferred as baseline |
+
+Identifiers in the following tables are source-native examples. Canonical lookup and join keys include `(tenant_id, project_id, source_connection_id, entity_type, source-native ID)`. Cross-source relationships store both qualified endpoints. Source IDs and shared-service run IDs remain distinct and are mapped explicitly. Exact serialized key formats and per-entity required fields remain adapter-contract decisions.
+
+### 3.1 Business Case
+
+| Field | Example | Source |
+|---|---|---|
+| `business_case_id` | `BC-2026-014` | AI Business Case Registry |
+| `name` | Checkout and payments | Registry |
+| `funding_code` | SAP WBS element | Finance (SAP) |
+| `unit_of_work` | `story` | Registry |
+| `metric_pack` | `software_delivery_v1` | Registry |
+| `targets` | per core metric | Registry |
+| `boundary` | `release`; business results from product analytics | Registry |
+
+### 3.2 Epic
+
+| Field | Example | Source |
+|---|---|---|
+| `epic_id` | `CHK-12` | Jira / Linear / GitHub |
+| `title` | Checkout redesign | Tracker |
+| `business_case_id` | `BC-2026-014` | Tracker field or project mapping |
+| `status`, `owner` | | Tracker |
+
+### 3.3 Story
+
+| Field | Example | Source |
+|---|---|---|
+| `story_id` | `PROJ-123` | Tracker |
+| `title` | Add saved cards | Tracker |
+| `size` | `M` or story points | Tracker |
+| `assignee` | developer or agent identity | Tracker |
+| `status` | `in_progress`, `done` | Tracker |
+| `risk_class` | `payments-core`, `ui`, `tests` | Tracker label; used by autonomy rules |
+| `type` | `feature`, `bug`, `cve-fix`, `fix-of` | Tracker |
+| `fixes_story_id` | optional | Tracker link; used for rework |
+
+### 3.4 Task (the unit of work that runs)
+
+A Task is **one developer session on the desktop, or one agent run in the cloud**. Directly attributed call cost links through tasks to a story. That story-lifetime drill-down is distinct from EI-05, which includes all in-scope team-period cost, shared allocations and unfinished work. A Jira sub-task is a planning item; it can link to several execution tasks and must not serve as the ID for repeated runs.
+
+| Field | Example | Source |
+|---|---|---|
+| `task_id` | `TSK-7f3a…` | Stable execution identity generated by the gateway or agent platform; mapped to the source session/run ID |
+| `story_id` | `PROJ-123` | Branch name (Stage 1); dispatch (Stage 2+) |
+| `executor_type` | `human_session`, `cloud_agent`, `workflow_step`, `nightly_agent` | Gateway / platform |
+| `executor_id` | developer or agent identity | Identity provider / platform |
+| `session_id` / `agent_run_id` | | Coding tool / ADP Task API |
+| `model_ids` | models used | Gateway |
+| `started_at`, `ended_at`, `active_minutes` | | Gateway / platform |
+| `outcome` | `pr_opened`, `abandoned`, `killed_by_limit` | Platform |
+| `transcript_ref` | pointer only | Separate restricted store |
+
+Session duration and `active_minutes` alone do not establish complete human delivery effort. Use the effort evidence in section 3.10, with an approved estimation method and overlap removal.
+
+### 3.5 Call record (cost)
+
+| Field | Example | Source |
+|---|---|---|
+| `call_id` | | Gateway |
+| `task_id`, `story_id` | | Gateway |
+| `model_id`, `serving_path` | `bedrock` or `hyperpod` | Gateway / router |
+| `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | | Gateway |
+| `estimated_cost_usd` | | Gateway price table |
+| `reconciled_cost_usd` | | AI Budget Controller, after the daily CUR check |
+| `budget_scope` | `story` or `personal_allowance` | Budget Controller |
+| `decision` | `allow`, `alert`, `stop` | Budget Controller |
+
+### 3.6 Commit and Pull Request
+
+| Field | Example | Source |
+|---|---|---|
+| `commit_sha` | | GitHub |
+| `task_id`, `session_id` | from commit trailer | Coding tool adds the trailer |
+| `story_id` | from branch or PR title | GitHub |
+| `authored_by_type` | `human`, `agent`, `mixed` | Trailer / platform |
+| `pr_id`, `merged_at`, `reverted_by_pr` | | GitHub |
+| `lines_added`, `lines_removed`, `files` | | GitHub |
+
+### 3.7 Release, Deployment, Incident
+
+| Field | Example | Source |
+|---|---|---|
+| `release_id` | `REL-2026.11.2` | Release pipeline or Git tag |
+| `story_ids` | stories shipped | Calculated from commits in the release |
+| `deployment_id` | | Pipeline |
+| `environment` | `test`, `staging`, `canary`, `prod` | Pipeline |
+| `result` | `success`, `failed`, `rolled_back` | Pipeline |
+| `incident_id`, `caused_by_deployment_id`, `opened_at`, `resolved_at` | | Incident tool |
+
+A release does not sit above an epic. A story can appear in several releases; record which successful production deployment first satisfies its complete acceptance criteria. Release views aggregate the relevant evidence using each metric's denominator, not by summing story-level rates.
+
+### 3.8 Scenario, Test, Test Run
+
+| Entity | Field | Example | Source |
+|---|---|---|---|
+| Scenario | `scenario_id` | `SCN-0042` | Stable Gherkin tag or test management identity; story membership is a separate link |
+| | `story_ids` | many-to-many | Tag on the scenario |
+| | `type` | `acceptance`, `regression` | |
+| Test | `test_id` | `checkout/saved_cards_test.py::test_expired_card` | Test framework full name |
+| | `scenario_ids` | many-to-many | Versioned test annotations or mapping records |
+| | `layer` | `unit`, `integration`, `e2e` | |
+| Test Run | `test_run_id` | opaque run/attempt record ID | CI/adapter identity qualified by build attempt, job, full test instance and retry; build + short test name alone is insufficient |
+| | `test_id`, `commit_sha`, `build_id`, `environment` | | CI report (JUnit XML) |
+| | `result`, `duration_ms`, `retry_index`, `initial_result` | Preserve every attempt; a pass after a failure is a retry recovery signal, with flakiness classification recorded separately | CI |
+| | `report_ref` | raw file in S3 | CI upload |
+
+### 3.9 Other quality records
+
+| Entity | Key fields | Linked by |
+|---|---|---|
+| Coverage | `build_id`, `commit_sha`, `line_coverage`, `delta_vs_base` | Commit SHA, PR |
+| Scan finding | `finding_id`, `tool`, `severity`, `opened_at`, `closed_at` | Commit SHA, PR |
+| Review | `review_id`, `pr_id`, `reviewer_type` (human / agent), `decision`, `review_minutes` | PR |
+| Quality gate result | `gate_id`, `pr_id` or `deployment_id`, `result`, `reason` | PR or Deployment |
+| Eval | `eval_id`, `dataset_version`; per run: `model_version`, `prompt_version`, `score` | Model version, Story (where relevant) |
+
+### 3.10 Evidence for human effort and allocated cost
+
+These proposed records support EI-05 and EI-06 in the overview. Their adapter schemas remain to be implemented.
+
+| Record | Required evidence | Purpose |
+|---|---|---|
+| Human effort estimate | `effort_record_id`, restricted actor reference, `team_id`, work links where available, activity type, interval or sampled period, estimated active minutes, `method_version`, coverage and uncertainty | Cover planning, implementation, prompting, supervision, review, validation and correction; deduplicate concurrent intervals and allocate effort only once |
+| Non-call cost allocation | `cost_allocation_id`, period, `team_id`, amount, currency, cost category, invoice/ledger reference, `allocation_policy_version`, reconciliation status | Include licences, desktop/runtime and shared platform costs once, without adding invoices to the same metered usage again |
+
+Retain unlinked in-scope cost and effort in team-period totals, expose their missing work links, and withhold conclusions requiring attribution until the coverage checks pass. EI-06 supplies the labor component of EI-05.
+
+---
+
+## 4. Relationships
+
+| From | To | Cardinality | Stored as | Changes over time? |
+|---|---|---|---|---|
+| Business Case | Epic | 1 → n | link table | Yes, with valid-from / valid-to dates |
+| Epic | Story | 1 → n | link table | Yes, with dates (stories move) |
+| Story | Task | 1 → n | `story_id` on Task | No |
+| Task | Call record | 1 → n | `task_id` on Call | No |
+| Task | Commit | n → n | Provenance links from trailers and PR/platform metadata; preserve mixed contributions | Corrections appended |
+| Commit | PR | n → n | Provider-qualified commit/PR links, including squash or cherry-pick provenance where available | Corrections appended |
+| Story | Release | n → n | calculated from commits in the release | No, once released |
+| Release | Deployment | 1 → n | `release_id` on Deployment | No |
+| Deployment | Incident | 1 → n | `caused_by_deployment_id` | Set during the incident review |
+| Story | Scenario | n → n | tags | Yes (regression scenarios added later) |
+| Scenario | Test | n → n | versioned annotation/mapping | Yes |
+| Test | Test Run | 1 → n | `test_id` on Test Run | No |
+| Commit | Test Run, Coverage, Scan finding | 1 → n | `commit_sha` | No |
+
+---
+
+## 5. How each ID gets attached, by stage
+
+| ID | Stage 1: Story level (desktop) | Stage 2: Epic level (cloud agents) | Stage 3: Release level |
+|---|---|---|---|
+| Story ID | Branch name (`PROJ-123-…`), enforced by a branch rule and PR template | The story starts the agent run, so it's always present | Inherited from commits |
+| Task ID | Gateway generates one per session | ADP Task API generates one per agent run | Nightly runs get one per run |
+| Session / run ID → commit | Coding tool adds a trailer | Platform adds it automatically | Platform adds it automatically |
+| Epic ID | From the tracker link | From the tracker link; the planner agent creates stories under the epic | Unchanged |
+| Release ID | Pipeline or Git tag | Pipeline or Git tag | Pipeline adds it at promotion |
+| Scenario / Test ID | Developers tag tests | Agents are asked to tag tests from acceptance criteria | Regression suites tagged |
+| Typical link rate (illustrative) | 85% → 95% | ~99% | ~100% |
+
+---
+
+## 6. Data checks
+
+### 6.1 On arrival (each event)
+- **Required fields present:** standard fields plus the record's own key and its parent key. If anything is missing, the event goes to a quarantine table with a reason. It is never silently dropped.
+- **No duplicates:** deduplicate within tenant, project and source connection using the immutable source event identity. If one event yields several records, include record type and source-native entity ID. Preserve revisions and retries as distinct evidence.
+- **Known IDs:** the parent must exist in the registry, for example a Task's story must exist in the tracker copy. If not, the event is held and retried after the next tracker sync.
+- **Sensible values:** no negative cost, no end before start, timestamps not in the future.
+
+### 6.2 Daily
+- **Orphan check:** Tasks with no Story, Stories with no Epic, Epics with no Business Case.
+- **Cost check:** reconcile AWS cost against the relevant AWS bill and non-AWS subscriptions against their own invoices. Include shared allocations once and disclose unlinked spend.
+- **Deployment check:** deployments recorded vs the pipeline's own history.
+- **Status check:** merged PRs vs story status in the tracker.
+- **Freshness:** time since the latest successful source sync or heartbeat, with billing lag disclosed separately. A quiet source is not automatically stale.
+
+### 6.3 Data trust panel (shown next to every number)
+
+| Check | Definition | Threshold (example) |
+|---|---|---|
+| Linked | Events with a valid Story ID ÷ all events | ≥ 95% |
+| Spend captured | Reconciled ledger cost ÷ independently billed cost for the same scope and period; check AWS and non-AWS separately | ≥ 98%, with variance explained |
+| Tests reported | Merged PRs with test runs attached ÷ merged PRs | ≥ 95% |
+| Orphans | Tasks or Stories without a parent | ≤ 2% |
+| Human effort covered | Share of in-scope activity represented by the approved estimate, checked against a calibration sample | Coverage and uncertainty approved before a cost/capacity verdict |
+| Fresh | Time since the latest successful source sync or heartbeat, excluding disclosed billing lag | < 1 hour for operational sources |
+
+**Rule:** follow the overview's [data-trust rules](agentic-engineering-insights-overview.md#64-layer-4-data-trust-shown-next-to-every-number). Apply each check to the inputs the metric requires. Show **Provisional** estimates with coverage when evidence is incomplete, and withhold firm success verdicts or autonomy promotion based on them. Show **Not enough data** when essential sources, denominators or complete observation windows are unavailable. Missing records never imply zero incidents or zero human effort.
+
+---
+
+## 7. Evidence for the six scorecard metrics
+
+The overview's [section 6.1.1](agentic-engineering-insights-overview.md#611-exact-definitions-and-collection-methods) owns the exact formulas, eligible populations, reporting windows and allocation rules. This table defines which lineage records support each metric. Version the metric pack and rebuild comparisons from retained evidence when definitions change.
+
+| Metric ID | Scorecard metric | Evidence path and measurement level |
+|---|---|---|
+| EI-01 | Lead time per story | Story → linked commits → release manifest → first successful production deployment completing the story; median over the eligible shipped-story cohort |
+| EI-02 | Stories shipped per team per week | Story completion evidence plus dated team ownership; distinct first shipments divided by weeks in the team's reporting period |
+| EI-03 | Change failure rate | Production deployments plus confirmed causal rollback, emergency-fix and incident links; distinct deployment denominator with a complete 7-day observation window |
+| EI-04 | Rework rate | First-shipped story → corrective PR/revert or `fixes_story_id` record, with reason; distinct story denominator with a complete 30-day observation window |
+| EI-05 | Total cost per story | Reconciled calls + non-call cost allocations + EI-06 effort × approved loaded rate; all in-scope team-period cost divided by distinct stories first shipped in that period |
+| EI-06 | Human effort per shipped story | Approved effort estimates covering all delivery activities, calibrated and deduplicated; all in-scope team-period human hours divided by the same distinct first-shipped-story count |
+
+Unfinished, abandoned and corrective work remains in the EI-05/EI-06 numerators. Directly attributed lifetime cost for one story is a supporting drill-down and need not equal the team-period unit cost. Record human, agent and mixed contributions without forcing mixed work into a binary category. Report team aggregates and restrict individual evidence under the organization's privacy and employee-representation requirements.
+
+---
+
+## 8. Storage on AWS
+
+| Layer | What | Service |
+|---|---|---|
+| Raw files | JUnit XML, SARIF, coverage reports, webhook payloads | Amazon S3 (lifecycle to cheaper tiers; longer retention for payments code) |
+| Evidence tables | One table per entity in section 3, append-only | Amazon S3 Tables (Apache Iceberg) with time travel |
+| Live lookups | Story → epic, task → story, ID registry for the linker | Amazon DynamoDB |
+| Quarantine | Events that failed a check, with the reason | S3 Tables |
+| Metrics | Versioned views for the six scorecard metrics and stage detail | Amazon Athena views, AWS Glue jobs |
+| Access | Team-level by default; restricted individual and transcript access | AWS Lake Formation |
+| Dashboards | Story, epic and release cards; data trust panel | Amazon Quick Sight |
+| Transcripts | Agent prompts and outputs | Separate S3 bucket, tighter access; linked by `transcript_ref` |
+
+---
+
+## 9. Worked example: one story traced end to end (illustrative)
+
+```
+BC-2026-014 Checkout and payments
+ └─ CHK-12 Checkout redesign
+     └─ PROJ-123 Add saved cards            shipped in REL-2026.11.2
+         ├─ TSK-01 human_session  (developer-01, 52 min)    $4.10   commits a1f…, b7c…
+         ├─ TSK-02 cloud_agent    (agent run 9f2)     $7.80   commit c3d…
+         │
+         ├─ SCN-0041  store card on success
+         │    └─ test_save_card ─ 6 runs, all pass on c3d…
+         ├─ SCN-0042  reject expired card
+         │    └─ test_expired_card ─ 8 runs, 1 flaky retry, pass on c3d…
+         ├─ Coverage +3% · 0 new findings · review 4h (human)
+         └─ REL-2026.11.2 → staging ✓ → canary ✓ → prod ✓ · no incident in 7 days
+
+Lead time 2.1 days · linked AI call cost $11.90
+```
+
+All IDs and values above are fictional. The 52-minute session and four-hour review do not establish complete, non-overlapping human effort. Total delivery cost and EI-06 remain pending until planning, supervision, validation, shared-cost allocation and effort coverage are established. No incident in seven days is evidence for this deployment only when the incident source is complete. The 30-day rework result is still pending. A single story illustrates traceability; it is not the full team scorecard.
+
+---
+
+## 10. Open questions
+
+1. **Task in Jira or not:** should desktop sessions appear as Jira sub-tasks, or only in our system? Recommendation: only in our system, so developers don't have to create sub-tasks.
+2. **ADP fit:** confirm that ADP's Task API can carry `story_id` and return a run ID usable as `task_id`.
+3. **Scenario tooling:** Gherkin tags, a test management tool, or test annotations only. Pick one per organization.
+4. **Commit trailers:** they can be removed by squash merges. Fall back to PR-level metadata, and count trailer loss in the Linked check.
+5. **Loaded rate:** agree one rate with finance for metric 5, and keep it fixed across stages so the comparison stays fair.
+6. **Identifier and adapter contracts:** approve scoped key serialization, source-alias rules, run/job/test-attempt identities, required fields and correction semantics against the shared service design before implementation.
+7. **Effort and allocation contracts:** define the estimation method, overlap removal, calibration, coverage and finance-approved allocation rules supporting EI-05 and EI-06. Use the overview's six metric definitions and evidence thresholds throughout.
