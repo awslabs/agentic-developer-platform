@@ -144,10 +144,38 @@ For the proposed fields and ID sources, see [schema section 3](lineage-schema.md
 | Product / Initiative IDs | Resolve from the product catalog and dated tracker mappings; initiative is optional | Carry the mapped context into dispatch and retain the mapping version | Resolve release contents back to the dated story/product links |
 | Story ID | Branch name, enforced by a branch rule and PR template | The story starts the agent run, so it's always there | Carried from the commits |
 | Task ID | One per ADP session (laptop or cloud desktop) | One per agent run (ADP Task API) | One per nightly or pipeline run |
-| Release ID | Pipeline or Git tag | Pipeline or Git tag | Added by the pipeline at promotion |
+| Release ID | Read from the designated release registry or governed repository release record | Same authority; included in the release manifest | Propagated by the pipeline at promotion; each execution also has its own Deployment ID |
 | Typical linked rate (illustrative) | 85–95% | ~99% | ~100% |
 
 This is one of the main messages of the talk: **the more of the work the system starts, the better the data gets**, without anyone filling in anything.
+
+### 5.5 Recommended systems of record for a typical enterprise
+
+These are recommended ownership choices for onboarding, not a claim about a customer's current configuration or the availability of connectors. Select one authoritative owner for each ID type within the relevant scope. Different business units can use different tools when their namespaces and ownership are explicit.
+
+| ID | Recommended system of record | Typical enterprise examples / rule |
+|---|---|---|
+| **Product ID** | Enterprise product or service catalog | ServiceNow product/service portfolio or an established product catalog. Map application and service IDs to the product where they represent different entities. |
+| **Initiative / delivery project ID** | Portfolio and project management system | ServiceNow SPM, Planview, SAP EPPM or Jira Align. Owns the initiative's objective, dates and status. |
+| **Business Case ID** | Investment approval system | Existing portfolio/finance approval system. The AI Business Case Registry references its ID and maintains AI-specific baselines and targets. It can own the ID where no existing system does. |
+| **Funding code / WBS ID** | Finance ERP | SAP or Oracle. Owns financial allocation and posted actuals. |
+| **Epic ID** | Engineering work tracker | Jira, Azure Boards or the selected equivalent. |
+| **Story ID** | Engineering work tracker | Same authoritative backlog as the epic. Branch names and PRs carry references to this ID. |
+| **Task / agent run ID** | Execution platform | ADP Task API or another agent orchestrator. Instrumented desktop sessions receive an execution ID. A Jira sub-task remains a separate planning record. |
+| **Model call ID** | AI gateway or invocation recorder | ADP gateway or equivalent. Retain the model provider's request ID as a linked identifier. |
+| **Commit SHA / PR ID** | Source-code platform | GitHub, GitLab or Azure Repos, qualified by repository. |
+| **Scenario ID** | Acceptance/test-management system | Xray, Zephyr or an explicitly maintained acceptance catalog in Git. |
+| **Test ID** | Test-definition source | Version-controlled test code or a test-management catalog, with mappings between automated tests and managed test cases. |
+| **Build / test-run ID** | CI and test execution system | GitHub Actions, Jenkins, Azure Pipelines or equivalent. Preserve jobs, attempts and retries. |
+| **Release ID** | Designated release registry | Enterprise release management or a governed repository release record. Owns the release identity and manifest. |
+| **Deployment ID** | Deployment execution system | Argo CD, AWS CodeDeploy or the delivery pipeline. A release can have multiple deployments. |
+| **Incident ID** | Designated incident-management system | ServiceNow ITSM or Jira Service Management; link PagerDuty alerts where applicable. |
+| **Insights Project ID** | Engineering Insights control plane | Owns the evidence and access boundary. |
+| **Tenant ID** | ADP tenant/organization authority | Mapped to enterprise identity providers through approved onboarding. |
+
+**Ownership rule:** source systems own their native records and IDs. Engineering Insights owns the cross-system mappings, provenance and derived measurements. If Insights creates an internal record ID for ingestion, retain the source-native ID alongside it.
+
+Record the business owner and conflict-resolution rule for each mapping. For example, if a branch name and Jira disagree about a story's epic, the work tracker's dated relationship takes precedence and the discrepancy remains visible. The AI Business Case Registry owns AI measurement targets; ERP owns posted financial actuals. A release approval or change ticket references the actual deployment record. See [schema section 3.11](lineage-schema.md#311-system-of-record-configuration) for the configuration and ownership checks.
 
 ---
 

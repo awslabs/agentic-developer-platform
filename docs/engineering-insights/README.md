@@ -36,6 +36,9 @@ Project evidence scope. Use the [detailed lineage schema](lineage-schema.md) for
 proposed record fields, relationships and the evidence required by each scorecard
 metric.
 
+The overview also provides [recommended systems of record for each ID](agentic-engineering-insights-overview.md#55-recommended-systems-of-record-for-a-typical-enterprise),
+with enterprise examples and ownership rules.
+
 ## Module location and integration
 
 The implementation home is [`modules/engineering-insights/`](../../modules/engineering-insights/README.md),

@@ -57,7 +57,7 @@ The business path is a simplified reading view. Product/initiative and funding r
 
 ## 3. Entities and fields
 
-Every record also includes the standard fields in section 3.0.
+Every record also includes the standard fields in section 3.0. The [overview's system-of-record table](agentic-engineering-insights-overview.md#55-recommended-systems-of-record-for-a-typical-enterprise) identifies the recommended authority for each ID. Source columns below describe where the proposed fields originate or how adapters obtain them; branch names, tags and copied fields must resolve to the configured authority. Section 3.11 records the onboarding choices.
 
 ### 3.0 Standard fields (on every record)
 
@@ -103,9 +103,9 @@ An initiative groups work for a defined delivery objective and can span products
 
 | Field | Example | Source |
 |---|---|---|
-| `business_case_id` | `BC-2026-014` | AI Business Case Registry |
-| `name` | Checkout and payments | Registry |
-| `funding_code` | SAP WBS element | Finance (SAP) |
+| `business_case_id` | `BC-2026-014` | Existing investment approval system; retained by the AI Business Case Registry. The Registry owns it only when no existing authority is designated |
+| `name` | Checkout and payments | Authoritative investment record, referenced by the Registry |
+| `funding_code` | SAP WBS element | Finance ERP, e.g. SAP or Oracle; referenced by the Registry |
 | `unit_of_work` | `story` | Registry |
 | `metric_pack` | `software_delivery_v1` | Registry |
 | `targets` | per core metric | Registry |
@@ -158,6 +158,7 @@ Session duration and `active_minutes` alone do not establish complete human deli
 | Field | Example | Source |
 |---|---|---|
 | `call_id` | | Gateway |
+| `provider_request_id` | optional source-native reference | Model provider response or invocation evidence; retained separately from the gateway's call ID |
 | `task_id`, `story_id` | | Gateway |
 | `model_id`, `serving_path` | `bedrock` or `hyperpod` | Gateway / router |
 | `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` | | Gateway |
@@ -181,7 +182,7 @@ Session duration and `active_minutes` alone do not establish complete human deli
 
 | Field | Example | Source |
 |---|---|---|
-| `release_id` | `REL-2026.11.2` | Release pipeline or Git tag |
+| `release_id` | `REL-2026.11.2` | Designated release registry or governed repository release record; a tag or pipeline propagates that identity under the configured authority |
 | `story_ids` | stories shipped | Calculated from commits in the release |
 | `deployment_id` | | Pipeline |
 | `environment` | `test`, `staging`, `canary`, `prod` | Pipeline |
@@ -225,6 +226,30 @@ These proposed records support EI-05 and EI-06 in the overview. Their adapter sc
 | Non-call cost allocation | `cost_allocation_id`, period, `team_id`, amount, currency, cost category, invoice/ledger reference, `allocation_policy_version`, reconciliation status | Include licences, desktop/runtime and shared platform costs once, without adding invoices to the same metered usage again |
 
 Retain unlinked in-scope cost and effort in team-period totals, expose their missing work links, and withhold conclusions requiring attribution until the coverage checks pass. EI-06 supplies the labor component of EI-05.
+
+### 3.11 System-of-record configuration
+
+Use the [approved enterprise mapping in overview section 5.5](agentic-engineering-insights-overview.md#55-recommended-systems-of-record-for-a-typical-enterprise) as the onboarding default. Store the customer's actual choices as versioned configuration. The following fields describe the proposed authority configuration; they are not additional required fields on every raw event.
+
+| Configuration field | Purpose |
+|---|---|
+| `authority_mapping_id`, `mapping_version`, `valid_from`, `valid_to` | Stable identity and effective history of the ownership decision |
+| `tenant_id`, `project_id`, `entity_type`, `source_namespace` | Scope of the decision, including provider instance, repository or catalog namespace where relevant |
+| `authoritative_source_connection_id`, `native_id_field` | Registered connection that owns the ID and the source field that carries it |
+| `business_owner`, `technical_owner` | Accountable business function and connector/data steward, recorded as approved role or team references |
+| `authoritative_fields`, `relationship_authorities` | Which attributes and relationships the system controls; ID ownership does not imply ownership of every associated fact |
+| `conflict_resolution_rule`, `exception_owner` | Precedence and review responsibility for conflicting values, stale copies or ambiguous mappings |
+| `alias_mapping_ref`, `migration_rule` | Retain renamed keys and mappings during source-system migrations without silently merging unrelated records |
+
+#### Ownership and conflict rules
+
+- **One authority per scoped ID type:** require a single effective authority for the same entity/namespace and interval. Multi-tool enterprises can register separate namespaces. Do not choose a winner merely because its event arrived most recently.
+- **Work ownership:** the selected tracker owns Epic/Story identity and dated backlog relationships. Branch names, commit trailers and PR fields carry references. Preserve discrepancies and route unresolved conflicts to the configured owner.
+- **Investment and financial ownership:** the investment approval system owns its Business Case ID and approval state. The AI Business Case Registry retains that reference and owns the registered AI baselines and targets. Finance ERP owns funding/WBS references and posted actuals. The Budget Controller owns reconciled delivery-cost attribution derived from usage, invoices and approved allocation rules, with provenance to each source.
+- **Execution ownership:** the session/run platform owns the source execution ID and runtime state; the gateway owns its call ID. Keep provider request IDs and normalized Insights record IDs distinct. The mapping connects them without turning a planning sub-task into an execution run.
+- **Release and deployment ownership:** the designated release registry owns release identity and manifest. The deployment system owns the executed deployment ID and result. Approval/change records link to deployments; approval alone does not establish that production changed.
+- **Incident and test ownership:** resolve alerts to the designated incident record and managed test cases to versioned executable tests. Preserve each native identity, attempt and retry. Similar titles or a common short test name are insufficient to merge records.
+- **Scope and source availability:** ADP tenant authority and the Insights control plane retain ownership of authorization scope. A copied product, project or tenant ID cannot grant access. If the authoritative source is unavailable, retain the latest known version with freshness status and withhold conclusions requiring a fresh value; do not silently promote a downstream copy to authority.
 
 ---
 
@@ -272,7 +297,7 @@ Each product, initiative or funding link carries `relationship_id`, qualified `f
 | Task ID | Gateway generates one per session | ADP Task API generates one per agent run | Nightly runs get one per run |
 | Session / run ID → commit | Coding tool adds a trailer | Platform adds it automatically | Platform adds it automatically |
 | Epic ID | From the tracker link | From the tracker link; the planner agent creates stories under the epic | Unchanged |
-| Release ID | Pipeline or Git tag | Pipeline or Git tag | Pipeline adds it at promotion |
+| Release ID | Designated release registry or governed repository release record | Same authority; included in the manifest | Pipeline propagates the release identity at promotion and records a separate Deployment ID |
 | Scenario / Test ID | Developers tag tests | Agents are asked to tag tests from acceptance criteria | Regression suites tagged |
 | Typical link rate (illustrative) | 85% → 95% | ~99% | ~100% |
 
@@ -284,6 +309,7 @@ Each product, initiative or funding link carries `relationship_id`, qualified `f
 - **Required fields present:** required scope, source and entity keys for that record type, plus its required relationship keys. Quarantine missing required evidence with a reason. Optional initiative membership is not a required event key; unresolved product attribution is a visible context gap and does not erase valid raw evidence.
 - **No duplicates:** deduplicate within tenant, project and source connection using the immutable source event identity. If one event yields several records, include record type and source-native entity ID. Preserve revisions and retries as distinct evidence.
 - **Known IDs:** the parent must exist in the registry, for example a Task's story must exist in the tracker copy. If not, the event is held and retried after the next tracker sync.
+- **Authoritative source:** resolve the scoped ID through the effective authority mapping in section 3.11. Preserve source-native identity and conflicting references; quarantine ambiguous joins without treating a downstream copy as the owner.
 - **Sensible values:** no negative cost, no end before start, timestamps not in the future.
 
 ### 6.2 Daily
@@ -378,3 +404,4 @@ All IDs and values above are fictional. The 52-minute session and four-hour revi
 6. **Identifier and adapter contracts:** approve scoped key serialization, source-alias rules, run/job/test-attempt identities, required fields and correction semantics against the shared service design before implementation.
 7. **Effort and allocation contracts:** define the estimation method, overlap removal, calibration, coverage and finance-approved allocation rules supporting EI-05 and EI-06. Use the overview's six metric definitions and evidence thresholds throughout.
 8. **Product and initiative mappings:** select the authoritative catalog/tracker and mapping owners. Approve primary attribution, story-exception precedence, shared funding/cost allocation and the expected coverage for product/initiative verdicts before publishing portfolio totals.
+9. **Systems of record:** confirm the section 3.11 authority configuration, business/technical owners and conflict rules for each customer's namespaces. The overview's vendor examples are recommended choices, not assertions about an existing customer deployment.
