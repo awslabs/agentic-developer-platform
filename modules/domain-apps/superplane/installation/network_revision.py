@@ -10,6 +10,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 
@@ -137,7 +138,7 @@ def review_inputs(environment, release, previous):
         "prior_environment_sha256": digest(prior_env),
         "environment_sha256": digest(environment),
         "release_sha256": digest(release),
-        "approved_plan_sha256": previous["plan_sha256"],
+        "prior_plan_sha256": previous["plan_sha256"],
         "interface_endpoints": endpoints,
         "source": source_proof(release["source_revision"]),
     }
@@ -165,6 +166,11 @@ def main():
     parser.add_argument("--prior-output", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--prepare",
+        action="store_true",
+        help="Write an offline revision receipt before provisioning its exact preflight namespace",
+    )
     mode.add_argument("--execute", action="store_true")
     mode.add_argument("--recover-lock", action="store_true")
     parser.add_argument("--resume", action="store_true")
@@ -187,7 +193,7 @@ def main():
             previous = load(args.prior_output / "receipt.json")
             review = review_inputs(environment, release, previous)
             review_sha256 = digest(review)
-            if not args.execute and not args.recover_lock:
+            if not args.execute and not args.recover_lock and not args.prepare:
                 print(
                     json.dumps(
                         {"review": review, "review_sha256": review_sha256},
@@ -197,12 +203,13 @@ def main():
                 return 0
             require(
                 args.approved_review_sha256 == review_sha256
-                and args.approved_plan_sha256 == review["approved_plan_sha256"],
+                and re.fullmatch(r"[a-f0-9]{64}", args.approved_plan_sha256 or ""),
                 "Exact operator review and saved-plan approvals required",
             )
             token = os.environ.get("SUPERPLANE_VERIFICATION_TOKEN", "")
             require(
-                args.recover_lock or bool(token), "Current verification token required"
+                args.recover_lock or args.prepare or bool(token),
+                "Current verification token required",
             )
             installer = NetworkRevisionInstaller(
                 environment, release, args.output.resolve()
@@ -224,7 +231,9 @@ def main():
                 require(not args.recover_lock, "Lock recovery requires resume")
                 installer.receipt["network_configuration_revision"] = record
                 installer.plan()
-            if args.recover_lock:
+            if args.prepare:
+                require(not args.resume, "Prepare requires a new output directory")
+            elif args.recover_lock:
                 installer.recover_lock(args.confirm_stopped)
             else:
                 require(

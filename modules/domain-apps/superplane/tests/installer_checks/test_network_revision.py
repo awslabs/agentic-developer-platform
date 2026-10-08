@@ -44,6 +44,8 @@ def test_new_review_links_unchanged_prior_receipt_and_workload(native, monkeypat
     assert review["prior_run_id"] == previous["run_id"]
     assert review["prior_receipt_sha256"] == digest(previous)
     assert review["release_sha256"] == previous["release_id"]
+    assert review["prior_plan_sha256"] == previous["plan_sha256"]
+    assert "approved_plan_sha256" not in review
     assert review["environment_sha256"] != review["prior_environment_sha256"]
     assert (env, release, previous) == originals
 
@@ -121,3 +123,60 @@ def test_changed_operator_source_is_refused_before_target_access(monkeypatch):
     with pytest.raises(Refusal, match="source changed"):
         installer.target()
     target.assert_not_called()
+
+
+def test_cli_passes_independently_reviewed_new_plan_to_normal_execution(
+    monkeypatch, tmp_path
+):
+    """Environment-bound plans necessarily change; old plan must not be forced."""
+    import json
+    import sys
+
+    env_path, release_path = tmp_path / "env.json", tmp_path / "release.json"
+    env_path.write_text("{}")
+    release_path.write_text("{}")
+    prior = tmp_path / "prior"
+    prior.mkdir()
+    (prior / "receipt.json").write_text("{}")
+    output = tmp_path / "new"
+    review = {"source": {}, "prior_plan_sha256": "a" * 64}
+    monkeypatch.setattr(network_revision, "validate", lambda *args, **kw: None)
+    monkeypatch.setattr(network_revision, "review_inputs", lambda *args: review)
+    execute = Mock()
+
+    class FakeInstaller:
+        def __init__(self, env, release, path):
+            self.receipt = {"status": "planned"}
+            self.run_id = "new-run"
+
+        def plan(self):
+            (output / "receipt.json").write_text(json.dumps(self.receipt))
+
+        def execute(self, plan, token):
+            execute(plan, token)
+            self.receipt["status"] = "installed-and-verified"
+
+    monkeypatch.setattr(network_revision, "NetworkRevisionInstaller", FakeInstaller)
+    monkeypatch.setenv("SUPERPLANE_VERIFICATION_TOKEN", "authenticated")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "network_revision",
+            "--environment",
+            str(env_path),
+            "--release-lock",
+            str(release_path),
+            "--prior-output",
+            str(prior),
+            "--output",
+            str(output),
+            "--execute",
+            "--approved-review-sha256",
+            digest(review),
+            "--approved-plan-sha256",
+            "b" * 64,
+        ],
+    )
+    assert network_revision.main() == 0
+    execute.assert_called_once_with("b" * 64, "authenticated")
