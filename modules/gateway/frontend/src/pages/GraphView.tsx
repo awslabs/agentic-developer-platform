@@ -15,6 +15,7 @@ import { NodeChip } from '@/components/orchestration/NodeChip';
 import { WaveCard } from '@/components/orchestration/WaveCard';
 import { CostFigureDisplay } from '@/components/orchestration/CostFigureDisplay';
 import { ExecutionProgress } from '@/components/orchestration/ExecutionProgress';
+import { AmendmentReviewPanel } from '@/components/orchestration/AmendmentReviewPanel';
 import { executionForNode } from '@/utils/executionProgress';
 import { LastUpdated } from '@/components/LastUpdated';
 import { Alert, Spinner } from '@/components/ui';
@@ -231,6 +232,7 @@ export function GraphView() {
           </ul>
         </details>
       )}
+      <AmendmentReviewPanel flow={data} />
     </div>
   );
 }

@@ -141,6 +141,13 @@ def test_entries_are_unique(commands) -> None:
     assert len(names) == len(set(names))
 
 
+def test_amendment_preview_declares_its_read_only_post(commands):
+    preview = next(command for command in commands if command["command"] == "adp flow amendment preview")
+    assert preview["mutates"] is False
+    assert preview["operation"] == "flows.read"
+    assert set(preview["request"]["methods"]) == {"GET", "POST"}
+
+
 def test_python_manifest_is_one_row_per_real_parser_leaf(shipped) -> None:
     helper_prefixes = [
         ("adp-aws.py", ["adp", "aws"]),

@@ -47,6 +47,7 @@ INSTALLED_FILES = [
     "adp-aws.py",
     "adp-github.py",
     "adp-github-admin.py",
+    "adp-flow.py",
     "command-manifest.json",
 ]
 
@@ -193,6 +194,29 @@ class TestGatewayUrlIsNeverGuessed:
 
 
 class TestInstall:
+    def test_installed_amendment_help_exposes_every_verb_and_approval_binding(self, run_install, prefix, install_home):
+        result = run_install(["--prefix", str(prefix), "--gateway-url", GATEWAY_URL])
+        assert result.returncode == 0, result.stderr
+        env = {**os.environ, "HOME": str(install_home)}
+
+        for arguments in (["help"], ["flow", "amendment", "--help"], ["flow", "amendment", "accept", "--help"]):
+            help_result = subprocess.run(["bash", str(prefix / "adp"), *arguments], env=env, capture_output=True, text=True, timeout=60)
+            assert help_result.returncode == 0, help_result.stderr
+            if arguments == ["help"]:
+                assert "flow amendment" in help_result.stdout
+            elif arguments[-2] == "accept":
+                for flag in ("--expect-revision", "--expect-base-version", "--expect-base-hash"):
+                    assert flag in help_result.stdout
+            else:
+                for verb in ("propose", "list", "show", "preview", "edit", "reject", "accept"):
+                    assert verb in help_result.stdout
+
+        for arguments in (["list", "flow-example", "--json"], ["list", "--json", "--", "--help"]):
+            command = ["bash", str(prefix / "adp"), "flow", "amendment", *arguments]
+            denied = subprocess.run(command, env=env, capture_output=True, text=True, timeout=60)
+            assert denied.returncode == 2
+            assert json.loads(denied.stdout)["error"]["code"] == "authentication_required"
+
     def test_installs_the_three_files_side_by_side(self, run_install, prefix: Path) -> None:
         """`adp` resolves the core helper and proxy as siblings, so all three
         must land in one directory."""

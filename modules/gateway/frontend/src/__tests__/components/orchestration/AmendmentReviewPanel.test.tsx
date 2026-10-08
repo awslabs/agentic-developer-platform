@@ -1,0 +1,324 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AmendmentReviewPanel } from '@/components/orchestration/AmendmentReviewPanel';
+import type { AmendmentDraft, AmendmentImpact, FlowGraph } from '@/types/orchestration';
+
+vi.mock('@/hooks/usePermissions', () => ({ usePermissions: () => ({ hasPermission: () => true }) }));
+vi.mock('@/services/orchestration', () => ({
+  listAmendments: vi.fn(),
+  getAmendment: vi.fn(),
+  previewAmendment: vi.fn(),
+  proposeAmendment: vi.fn(),
+  editAmendment: vi.fn(),
+  rejectAmendment: vi.fn(),
+  acceptAmendment: vi.fn(),
+}));
+
+import * as service from '@/services/orchestration';
+
+const flow: FlowGraph = {
+  flow_id: 'flow-1', slug: 'delivery', title: 'Delivery', intent_ref: '1', state: 'running', edges: [],
+  cost: { status: 'unknown', amount_usd: null, reason: 'none', partial: true, scope: 'test' },
+  nodes: [{
+    id: 'node-1', epic_ref: 'epic-1', wave_ref: 'wave-1', node_ref: 'story-1', kind: 'story', title: 'Story',
+    state: 'passed', stalled: false, issue_ref: '1', attempts: 1,
+    cost: { status: 'unknown', amount_usd: null, reason: 'none', scope: 'test' },
+  }],
+};
+
+const impact: AmendmentImpact = {
+  flow_id: 'flow-1', base_plan_version: 2, base_plan_hash: 'a'.repeat(64), acceptable: true, is_noop: false,
+  nodes: [
+    { address: 'delivery/epic-1/wave-1/story-1', change: 'unchanged', kind: 'story', title: 'Story', attempts: 1 },
+    { address: 'delivery/epic-1/wave-1/new', change: 'added', kind: 'story', title: 'New', attempts: 0 },
+  ],
+  edges: [{ from_address: 'delivery/epic-1/wave-1/story-1', to_address: 'delivery/epic-1/wave-1/new', change: 'added' }],
+  before_nodes: [{ address: 'delivery/epic-1/wave-1/story-1', kind: 'story', title: 'Story' }],
+  after_nodes: [
+    { address: 'delivery/epic-1/wave-1/story-1', kind: 'story', title: 'Story' },
+    { address: 'delivery/epic-1/wave-1/new', kind: 'story', title: 'New' },
+  ],
+  before_edges: [],
+  after_edges: [{ from_address: 'delivery/epic-1/wave-1/story-1', to_address: 'delivery/epic-1/wave-1/new' }],
+  wave_changes: [], execution_order: [{ stage: 1, waves: ['epic-1/wave-1'] }], downstream: [],
+  gates_added: [], gates_removed: [], policy_before: null, policy_after: null, policy_changed: false, blocking: [],
+};
+
+const reviewedDraft: AmendmentDraft = {
+  draft_id: 'draft-1', flow_id: 'flow-1', state: 'pending', proposal_hash: 'b'.repeat(64),
+  base_plan_version: 2, base_plan_hash: 'a'.repeat(64), base_is_current: true,
+  proposal_document: { flow_slug: 'delivery', nodes: impact.after_nodes, edges: impact.after_edges },
+};
+
+function renderPanel(client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
+  return render(<QueryClientProvider client={client}><AmendmentReviewPanel flow={flow} /></QueryClientProvider>);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(service.listAmendments).mockResolvedValue([]);
+});
+
+describe('AmendmentReviewPanel', () => {
+  it('saves edits and loads the new preview before accepting that exact revision', async () => {
+    const gate = { address: 'delivery/epic-1/wave-2/acceptance', kind: 'gate', title: 'Review cleanup validation' };
+    const edge = { from_address: 'delivery/epic-1/wave-1/new', to_address: gate.address };
+    const revisedImpact: AmendmentImpact = {
+      ...impact, after_nodes: [...impact.after_nodes ?? [], gate], after_edges: [...impact.after_edges ?? [], edge],
+      nodes: [...impact.nodes, { ...gate, change: 'added', attempts: 0 }],
+      edges: [...impact.edges, { ...edge, change: 'added' }], gates_added: [gate.address],
+    };
+    const revisedDocument = { ...reviewedDraft.proposal_document, nodes: revisedImpact.after_nodes, edges: revisedImpact.after_edges };
+    const revisedDraft = { ...reviewedDraft, draft_id: 'draft-2', proposal_hash: 'c'.repeat(64), proposal_document: revisedDocument };
+    let resolvePreview: (value: AmendmentImpact) => void = () => undefined;
+    const pendingPreview = new Promise<AmendmentImpact>((resolve) => { resolvePreview = resolve; });
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft, revisedDraft]);
+    vi.mocked(service.getAmendment).mockImplementation(async (_flowId, draftId) => draftId === 'draft-2' ? revisedDraft : reviewedDraft);
+    vi.mocked(service.previewAmendment).mockImplementation(async (_flowId, draftId) => draftId === 'draft-2' ? pendingPreview : impact);
+    vi.mocked(service.editAmendment).mockResolvedValue({ draft_id: 'draft-2', flow_id: flow.flow_id, proposal_hash: revisedDraft.proposal_hash, impact: revisedImpact });
+    vi.mocked(service.acceptAmendment).mockResolvedValue({ draft_id: 'draft-2', flow_id: flow.flow_id, plan_version: 3, decision_id: 'decision-1', already_accepted: false });
+    renderPanel();
+    await screen.findByRole('option', { name: /draft-1/ });
+    fireEvent.change(screen.getByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeEnabled());
+
+    fireEvent.change(screen.getByLabelText('Proposal document'), { target: { value: JSON.stringify(revisedDocument) } });
+    fireEvent.change(screen.getByLabelText('Decision reason'), { target: { value: 'Require validation first' } });
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
+    expect(screen.getByText(/Save your edits/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save new revision' }));
+    await waitFor(() => expect(service.editAmendment).toHaveBeenCalledWith(flow.flow_id, 'draft-1', revisedDocument, 'Require validation first'));
+    await waitFor(() => expect(service.previewAmendment).toHaveBeenCalledWith(flow.flow_id, 'draft-2'));
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
+    expect(service.acceptAmendment).not.toHaveBeenCalled();
+
+    await act(async () => { resolvePreview(revisedImpact); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeEnabled());
+    expect(screen.getByTestId('amendment-graph-after')).toHaveTextContent(gate.title);
+    expect(screen.getByTestId('amendment-graph-after')).toHaveTextContent(`${edge.from_address} → ${edge.to_address}`);
+    fireEvent.click(screen.getByRole('button', { name: 'Accept exact revision' }));
+    await waitFor(() => expect(service.acceptAmendment).toHaveBeenCalledWith(flow.flow_id, revisedDraft, 'Require validation first'));
+  });
+
+  it('preserves unsaved edits when revision metadata refreshes', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(reviewedDraft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(impact);
+    renderPanel(client);
+    await screen.findByRole('option', { name: /draft-1/ });
+    fireEvent.change(screen.getByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    const editor = await screen.findByLabelText('Proposal document');
+    const editedText = JSON.stringify({ ...reviewedDraft.proposal_document, description: 'Unsaved work' });
+    fireEvent.change(editor, { target: { value: editedText } });
+    vi.mocked(service.getAmendment).mockResolvedValue({ ...reviewedDraft, request_text: 'Refreshed metadata' });
+
+    await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'amendment', flow.flow_id] }); });
+    await waitFor(() => expect(client.getQueryData<AmendmentDraft>(['orchestration', 'amendment', flow.flow_id, 'draft-1'])?.request_text).toBe('Refreshed metadata'));
+    expect(editor).toHaveValue(editedText);
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
+  });
+
+  it.each(['amendment', 'amendment-preview'])('does not approve cached data after %s readback fails', async (queryName) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(reviewedDraft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(impact);
+    renderPanel(client);
+    await screen.findByRole('option', { name: /draft-1/ });
+    fireEvent.change(screen.getByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeEnabled());
+    vi.mocked(queryName === 'amendment' ? service.getAmendment : service.previewAmendment).mockRejectedValue(new Error('Readback unavailable'));
+
+    await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', queryName, flow.flow_id] }); });
+    expect(await screen.findByText('Readback unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
+    expect(service.acceptAmendment).not.toHaveBeenCalled();
+  });
+
+  it('clears a formatting-only edit after the server keeps the same revision', async () => {
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(reviewedDraft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(impact);
+    vi.mocked(service.editAmendment).mockResolvedValue({ draft_id: 'draft-1', flow_id: flow.flow_id, proposal_hash: reviewedDraft.proposal_hash, impact });
+    renderPanel();
+    await screen.findByRole('option', { name: /draft-1/ });
+    fireEvent.change(screen.getByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    const editor = await screen.findByLabelText('Proposal document');
+    fireEvent.change(editor, { target: { value: JSON.stringify(reviewedDraft.proposal_document) } });
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save new revision' }));
+
+    await waitFor(() => expect(editor).toHaveValue(JSON.stringify(reviewedDraft.proposal_document, null, 2)));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeEnabled());
+    expect(service.acceptAmendment).not.toHaveBeenCalled();
+  });
+
+  it.each([{ base_plan_version: 3 }, { base_plan_hash: 'd'.repeat(64) }])('does not accept a preview for a different base: %j', async (changedBase) => {
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(reviewedDraft);
+    vi.mocked(service.previewAmendment).mockResolvedValue({ ...impact, ...changedBase });
+    renderPanel();
+    await screen.findByRole('option', { name: /draft-1/ });
+    fireEvent.change(screen.getByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+
+    await screen.findByTestId('amendment-impact');
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
+    expect(service.acceptAmendment).not.toHaveBeenCalled();
+  });
+
+  it('rejects the selected revision without accepting or saving unsaved edits', async () => {
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(reviewedDraft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(impact);
+    vi.mocked(service.rejectAmendment).mockImplementation(async () => {
+      const rejected = { ...reviewedDraft, state: 'rejected' };
+      vi.mocked(service.getAmendment).mockResolvedValue(rejected);
+      return rejected;
+    });
+    renderPanel();
+    await screen.findByRole('option', { name: /draft-1/ });
+    fireEvent.change(screen.getByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    fireEvent.change(await screen.findByLabelText('Proposal document'), { target: { value: 'unsaved edits' } });
+    fireEvent.change(screen.getByLabelText('Decision reason'), { target: { value: 'Use a different placement' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+
+    await waitFor(() => expect(service.rejectAmendment).toHaveBeenCalledWith(flow.flow_id, 'draft-1', 'Use a different placement'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled());
+    expect(service.acceptAmendment).not.toHaveBeenCalled();
+    expect(service.editAmendment).not.toHaveBeenCalled();
+  });
+
+  it.each(['insert_before', 'insert_after', 'parallel_branch', 'existing_wave', 'new_wave'])('submits explicit %s placement without applying it', async (placement) => {
+    vi.mocked(service.proposeAmendment).mockResolvedValue({ draft_id: 'draft-1', flow_id: 'flow-1', proposal_hash: 'b'.repeat(64), base_plan_version: 2, impact });
+    renderPanel();
+    fireEvent.change(screen.getByLabelText('Request'), { target: { value: 'Add discovered work' } });
+    fireEvent.change(screen.getByLabelText('Work title'), { target: { value: 'New work' } });
+    fireEvent.change(screen.getByLabelText('Work reference'), { target: { value: 'new-work' } });
+    fireEvent.change(screen.getByLabelText('Existing issue'), { target: { value: '5329' } });
+    fireEvent.change(screen.getByLabelText('Repository identity'), { target: { value: 'aws-e/adp' } });
+    fireEvent.change(screen.getByLabelText('Criteria'), { target: { value: 'cleanup-complete' } });
+    fireEvent.change(screen.getByLabelText('Required inputs'), { target: { value: 'live-account=environment:prod' } });
+    fireEvent.change(screen.getByLabelText('Evidence expectations'), { target: { value: 'trusted-live-observation' } });
+    fireEvent.change(screen.getByLabelText('Prerequisite addresses'), { target: { value: ' delivery/epic-1/wave-1/story-1, , delivery/epic-1/wave-1/inputs, ' } });
+    fireEvent.change(screen.getByLabelText('Successor addresses'), { target: { value: ' delivery/epic-1/wave-3/acceptance, ' } });
+    fireEvent.change(screen.getByLabelText('Placement'), { target: { value: placement } });
+    if (placement === 'parallel_branch') fireEvent.change(screen.getByLabelText('Rejoin addresses'), { target: { value: 'delivery/epic-1/wave-1/story-1' } });
+    if (placement === 'new_wave') fireEvent.change(screen.getByLabelText('Wave reference'), { target: { value: 'wave-2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Propose without applying' }));
+    await waitFor(() => expect(service.proposeAmendment).toHaveBeenCalled());
+    expect(vi.mocked(service.proposeAmendment).mock.calls[0][1]).toMatchObject({ placement: { placement: { kind: placement } } });
+    expect(vi.mocked(service.proposeAmendment).mock.calls[0][1]).toMatchObject({ placement: { work: [{ issue_ref: '5329', repository_identity: 'aws-e/adp', criteria: ['cleanup-complete'], required_inputs: [{ name: 'live-account', source: 'environment:prod' }], evidence_expectations: ['trusted-live-observation'] }] } });
+    expect(vi.mocked(service.proposeAmendment).mock.calls[0][1]).toMatchObject({ placement: { work: [{
+      requires: ['delivery/epic-1/wave-1/story-1', 'delivery/epic-1/wave-1/inputs'],
+      precedes: ['delivery/epic-1/wave-3/acceptance'],
+    }] } });
+    expect(service.acceptAmendment).not.toHaveBeenCalled();
+  });
+
+  it('leaves optional dependencies empty rather than inventing placement edges', async () => {
+    vi.mocked(service.proposeAmendment).mockResolvedValue({ draft_id: 'draft-1', flow_id: 'flow-1', proposal_hash: 'b'.repeat(64), base_plan_version: 2, impact });
+    renderPanel();
+    fireEvent.change(screen.getByLabelText('Request'), { target: { value: 'Add discovered work' } });
+    fireEvent.change(screen.getByLabelText('Work title'), { target: { value: 'New work' } });
+    fireEvent.change(screen.getByLabelText('Work reference'), { target: { value: 'new-work' } });
+    fireEvent.change(screen.getByLabelText('Existing issue'), { target: { value: '5329' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Propose without applying' }));
+
+    await waitFor(() => expect(service.proposeAmendment).toHaveBeenCalled());
+    expect(vi.mocked(service.proposeAmendment).mock.calls[0][1]).toMatchObject({ placement: {
+      work: [{ requires: [], precedes: [] }],
+      placement: { kind: 'insert_after', anchor: 'delivery/epic-1/wave-1/story-1' },
+    } });
+    expect(service.acceptAmendment).not.toHaveBeenCalled();
+  });
+
+  it('shows server dependency conflicts without applying the proposed work', async () => {
+    vi.mocked(service.proposeAmendment).mockRejectedValue(new Error('placement_prerequisite_unknown: Choose an existing prerequisite address.'));
+    renderPanel();
+    fireEvent.change(screen.getByLabelText('Request'), { target: { value: 'Add validation' } });
+    fireEvent.change(screen.getByLabelText('Work title'), { target: { value: 'Cleanup validation' } });
+    fireEvent.change(screen.getByLabelText('Work reference'), { target: { value: 'cleanup-validation' } });
+    fireEvent.change(screen.getByLabelText('Existing issue'), { target: { value: '5330' } });
+    fireEvent.change(screen.getByLabelText('Work kind'), { target: { value: 'eval' } });
+    fireEvent.change(screen.getByLabelText('Placement'), { target: { value: 'new_wave' } });
+    fireEvent.change(screen.getByLabelText('Wave reference'), { target: { value: 'validation' } });
+    fireEvent.change(screen.getByLabelText('Prerequisite addresses'), { target: { value: 'delivery/epic-1/wave-1/missing' } });
+    fireEvent.change(screen.getByLabelText('Successor addresses'), { target: { value: 'delivery/epic-1/wave-3/acceptance' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Propose without applying' }));
+
+    expect(await screen.findByText(/placement_prerequisite_unknown/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Prerequisite addresses')).toHaveValue('delivery/epic-1/wave-1/missing');
+    expect(service.acceptAmendment).not.toHaveBeenCalled();
+  });
+
+  it('renders complete before and after topology including unchanged context', async () => {
+    const draft = { draft_id: 'draft-1', flow_id: 'flow-1', state: 'pending', proposal_hash: 'b'.repeat(64), base_plan_version: 2, base_plan_hash: 'a'.repeat(64), base_is_current: true, proposal_document: { flow_slug: 'delivery' } };
+    vi.mocked(service.listAmendments).mockResolvedValue([draft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(draft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(impact);
+    renderPanel();
+    fireEvent.change(await screen.findByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+
+    expect(await screen.findByTestId('amendment-graph-before')).toHaveTextContent('Story · unchanged');
+    expect(screen.getByTestId('amendment-graph-after')).toHaveTextContent('Story · unchanged');
+    expect(screen.getByTestId('amendment-graph-after')).toHaveTextContent('story-1 → delivery/epic-1/wave-1/new');
+  });
+
+  it('shows blockers and authority changes and disables acceptance of a stale revision', async () => {
+    const blocked = { ...impact, acceptable: false, policy_changed: true, policy_after: { autonomous_actions: ['develop'] }, blocking: [{ rule: 'stale_base', message: 'Refresh the proposal.' }] } as AmendmentImpact;
+    const draft = { draft_id: 'draft-1', flow_id: 'flow-1', state: 'pending', proposal_hash: 'b'.repeat(64), base_plan_version: 2, base_plan_hash: 'a'.repeat(64), base_is_current: false, proposal_document: { flow_slug: 'delivery' } };
+    vi.mocked(service.listAmendments).mockResolvedValue([draft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(draft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(blocked);
+    renderPanel();
+    await screen.findByRole('option', { name: /draft-1/ });
+    fireEvent.change(screen.getByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    expect(await screen.findByText(/stale_base/)).toBeInTheDocument();
+    expect(screen.getByText('Execution authority changes')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
+  });
+
+  it('shows effective limits before and after acceptance', async () => {
+    const limits = { max_attempts_per_node: 3, max_concurrent_actions: 2, max_wall_clock_seconds: 3600, expires_at: '2026-10-08T00:00:00+00:00' };
+    const lowering = {
+      ...impact, acceptable: false,
+      effective_limits_before: { ...limits, max_spend_usd: '500.00' },
+      effective_limits_after: { ...limits, max_spend_usd: '200.00' },
+      blocking: [{ rule: 'effective_limit_decrease', message: 'State the limits explicitly.', where: 'execution_policy.limits.max_spend_usd' }],
+    } as AmendmentImpact;
+    const draft = { draft_id: 'draft-1', flow_id: 'flow-1', state: 'pending', proposal_hash: 'b'.repeat(64), base_plan_version: 2, base_plan_hash: 'a'.repeat(64), base_is_current: true, proposal_document: { flow_slug: 'delivery' } };
+    vi.mocked(service.listAmendments).mockResolvedValue([draft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(draft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(lowering);
+    renderPanel();
+    fireEvent.change(await screen.findByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+
+    const section = await screen.findByTestId('amendment-effective-limits');
+    expect(section).toHaveTextContent('max_spend_usd: 500.00 → 200.00 (changed)');
+    expect(section).toHaveTextContent('max_attempts_per_node: 3 → 3');
+    expect(screen.getByText(/effective_limit_decrease/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeDisabled();
+  });
+
+  it('names the issues acceptance will create and the repository for each', async () => {
+    const publishing = {
+      ...impact,
+      issue_publications: [
+        { address: 'delivery/epic-1/wave-1/new', proposal_identity: 'p:new', repository: 'aws-e/adp', action: 'create', creates_issue: true },
+        { address: 'delivery/epic-1/wave-1/old', proposal_identity: 'p:old', repository: 'aws-e/adp', action: 'reuse', creates_issue: false, issue_number: 41 },
+      ],
+    } as AmendmentImpact;
+    const draft = { draft_id: 'draft-1', flow_id: 'flow-1', state: 'pending', proposal_hash: 'b'.repeat(64), base_plan_version: 2, base_plan_hash: 'a'.repeat(64), base_is_current: true, proposal_document: { flow_slug: 'delivery' } };
+    vi.mocked(service.listAmendments).mockResolvedValue([draft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(draft);
+    vi.mocked(service.previewAmendment).mockResolvedValue(publishing);
+    renderPanel();
+    fireEvent.change(await screen.findByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+
+    const section = await screen.findByTestId('amendment-issue-publications');
+    expect(section).toHaveTextContent('delivery/epic-1/wave-1/new → aws-e/adp: creates a new issue');
+    expect(section).toHaveTextContent('delivery/epic-1/wave-1/old → aws-e/adp: uses issue #41');
+  });
+});

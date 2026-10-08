@@ -173,3 +173,41 @@ async def test_flows_list_orders_waves_by_declared_plan_order_not_creation_or_na
         assert [w["wave_ref"] for w in body["waves"]] == order
         assert body["current_wave_ref"] == "runtime"
         assert [w["title"] for w in body["waves"]] == [f"Wave {ref}" for ref in order]
+
+
+async def test_reviewed_amendment_updates_wave_order_only_after_exact_acceptance(session, app_with_router):
+    from src.orchestration.proposal import ProposedEdge, ProposedNode
+    from tests.orchestration import test_amendment_review_routes as review
+
+    flow_id = await review.accepted_flow(session)
+    draft = await review.pending_draft(session, flow_id, extra_gate=False)
+    proposal = review.amended_proposal(extra_gate=False)
+    input_address = review.address("inputs", wave="wave-0")
+    proposal.nodes.append(ProposedNode(address=input_address, kind="gate", title="Authorize inputs"))
+    proposal.edges.append(ProposedEdge(from_address=input_address, to_address=review.address("story-b")))
+    order = ["wave-0", "wave-1", "wave-2"]
+    proposal.wave_metadata = [display(title=f"Reviewed {wave_ref}").model_copy(update={"wave_ref": wave_ref}) for wave_ref in order]
+
+    with listing.client_for(app_with_router) as reader, review.client_for(app_with_router) as reviewer:
+        before = reader.get("/orchestration/flows").json()["flows"][0]
+        reviewed_before_edit = review.exact_accept_body(reviewer, flow_id, draft.draft_id)
+        edited = reviewer.post(review.draft_route(flow_id, draft.draft_id, "edit"), json={"proposal": proposal.model_dump(mode="json")})
+        assert edited.status_code == 200, edited.text
+        revision_id = edited.json()["draft_id"]
+        preview = reviewer.post(review.draft_route(flow_id, revision_id, "preview"))
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["acceptable"] is True
+        pending = reader.get("/orchestration/flows").json()["flows"][0]
+        assert pending["waves"] == before["waves"]
+        assert pending["current_wave_ref"] == before["current_wave_ref"]
+
+        stale = reviewer.post(review.draft_route(flow_id, draft.draft_id, "accept"), json=reviewed_before_edit)
+        assert stale.status_code == 409, stale.text
+        assert reader.get("/orchestration/flows").json()["flows"][0]["waves"] == before["waves"]
+
+        accepted = reviewer.post(review.draft_route(flow_id, revision_id, "accept"), json=review.exact_accept_body(reviewer, flow_id, revision_id))
+        assert accepted.status_code == 200, accepted.text
+        after = reader.get("/orchestration/flows").json()["flows"][0]
+        assert [wave["wave_ref"] for wave in after["waves"]] == order
+        assert [wave["title"] for wave in after["waves"]] == [f"Reviewed {wave_ref}" for wave_ref in order]
+        assert after["current_wave_ref"] == "wave-0"

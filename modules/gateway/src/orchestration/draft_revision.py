@@ -214,7 +214,7 @@ async def save_draft_revision(session: AsyncSession, flow_id: str, request: Save
         if replay or draft_hash(context.proposal) == digest:
             return {**summary, "plan_version": context.plan.version, "plan_hash": context.plan.plan_hash, "already_revised": True}
         repo = OrchestrationRepository(session)
-        _reconcile_definitions(context.nodes, effective)
+        _reconcile_definitions(context.nodes, effective, base_document=context.plan.plan_document)
         _supersede_absent_nodes(
             context.nodes,
             proposed_addresses={n.address for n in effective.nodes},

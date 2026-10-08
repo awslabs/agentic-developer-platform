@@ -921,6 +921,99 @@ class TestDispatchScope:
         publish_pending(report, _config(), client=sqs)
         assert sqs.envelope()["source_ref"]["issue"] == 4196
 
+
+async def test_accepted_edited_amendment_preserves_completed_work_and_dispatches_new_work(session):
+    from src.orchestration.compile import compile_proposal
+    from src.orchestration.pending_amendments import (
+        accept_amendment,
+        assign_author_run,
+        record_replan_request,
+        register_amendment_draft,
+        resolve_authoring_request,
+        revise_amendment,
+    )
+    from src.orchestration.tick import run_tick
+    from tests.orchestration.test_pending_amendments import amended_proposal, amender, approval, base_proposal
+
+    await _make_org(session)
+    for user_id in ("cognito-sub-owner", "cognito-sub-accepter"):
+        session.add(User(id=user_id, org_id=ORG_A, team_id="team-test", email=f"{user_id}@example.com", cognito_sub=f"sub:{user_id}"))
+    compiled = await compile_proposal(session, base_proposal(), approval())
+    # Flows compile paused and dispatch skips paused flows; resume it as a human would.
+    (await session.get(OrchestrationFlow, compiled.flow_id)).execution_paused = False
+    completed = await session.scalar(
+        select(OrchestrationNode).where(
+            OrchestrationNode.flow_id == compiled.flow_id,
+            OrchestrationNode.node_ref == "story-a",
+        )
+    )
+    completed.state = NodeState.PASSED.value
+    completed.attempts = 3
+
+    request = await record_replan_request(
+        session,
+        org_id=ORG_A,
+        flow_id=compiled.flow_id,
+        replan_decision_id="integrated-amendment-request",
+        requested_by="cognito-sub-owner",
+        request_text="add the adopted cleanup follow-up",
+    )
+    await assign_author_run(session, org_id=ORG_A, request_id=request.id, author_run_id="author:integrated")
+    assignment = await resolve_authoring_request(
+        session,
+        org_id=ORG_A,
+        request_id=request.id,
+        author_run_id="author:integrated",
+    )
+    draft = await register_amendment_draft(
+        session,
+        org_id=ORG_A,
+        request=assignment,
+        author_run_id="author:integrated",
+        proposal=amended_proposal(extra_gate=False),
+    )
+    edited = amended_proposal(extra_gate=False, description="reviewed cleanup placement")
+    next(node for node in edited.nodes if node.address.endswith("/story-b")).repository_identity = "alternate/repo"
+    revision = await revise_amendment(
+        session,
+        org_id=ORG_A,
+        draft_id=draft.draft_id,
+        proposal=edited,
+        revised_by="cognito-sub-owner",
+        flow_id=compiled.flow_id,
+    )
+    accepted = await accept_amendment(
+        session,
+        draft_id=revision.draft_id,
+        actor=amender(),
+        flow_id=compiled.flow_id,
+        expected_proposal_hash=revision.proposal_hash,
+        expected_base_plan_version=request.base_plan_version,
+        expected_base_plan_hash=request.base_plan_hash,
+    )
+    await session.commit()
+
+    tick = await run_tick(session)
+    report = await run_dispatch_pass(session, _config())
+
+    await session.refresh(completed)
+    assert accepted.plan_version == 2
+    assert completed.state == NodeState.PASSED.value
+    assert completed.attempts == 3
+    assert tick.transitions_effected == 1
+    assert report.dispatched == 1
+    assert report.pending[0].envelope["source_ref"]["issue"] == 5329
+    assert report.pending[0].envelope["source_ref"]["repo"] == "alternate/repo"
+    added = await session.scalar(
+        select(OrchestrationNode).where(
+            OrchestrationNode.flow_id == compiled.flow_id,
+            OrchestrationNode.node_ref == "story-b",
+        )
+    )
+    assert added.state == NodeState.RUNNING.value
+
+
+class TestDispatchScopeContinued:
     @pytest.mark.parametrize("installations", [[], [INSTALLATION_A, INSTALLATION_B]])
     async def test_an_ambiguous_installation_is_undispatchable(self, session, installations):
         # Fail closed on both zero and many. Guessing would dispatch into a

@@ -85,12 +85,13 @@ from dataclasses import dataclass, replace
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from src.shared.models.base import utcnow
 
-from .models import AmendmentRequestState
+from .models import AmendmentRequestState, OrchestrationPendingAmendment
 from .pending_amendments import AmendmentRequest, assign_author_run, mark_request_dispatched, owed_authoring_requests
 
 logger = logging.getLogger("bedrockgateway.orchestration.authoring_dispatch")
@@ -293,13 +294,13 @@ async def build_authoring_assignment(
     Call inside the same transaction that recorded the request, so the run binding and
     the request row land together or not at all.
 
-    Returns None only when the request has already been **published** (`DISPATCHED`):
-    one author is already answering, so nothing is owed and the caller reports the same
-    success it reported the first time.
+    Returns None when the request has already been **published** (`DISPATCHED`) or
+    a draft has been registered: an author is already answering or has answered, so
+    nothing is owed and the caller reports the same success it reported the first time.
 
-    A request that is still `QUEUED` yields an assignment even if a run is already
-    bound, because `QUEUED` means the envelope did not provably reach the queue — a
-    duplicated delivery and a lost publish ack look identical from here, and both are
+    A request that is still `QUEUED` and has no draft yields an assignment even if a
+    run is already bound, because `QUEUED` means the envelope did not provably reach
+    the queue — a duplicated delivery and a lost publish ack look identical, and both are
     answered by re-publishing. That reconciles to *one* authoring job rather than two,
     because the run id is derived and the deduplication id is derived: SQS collapses the
     duplicate, and even past the dedup window the pod binding in
@@ -324,6 +325,18 @@ async def build_authoring_assignment(
             request.author_run_id,
             org_id,
         )
+        return None
+
+    draft_id = await session.scalar(
+        select(OrchestrationPendingAmendment.id)
+        .where(
+            OrchestrationPendingAmendment.org_id == org_id,
+            OrchestrationPendingAmendment.flow_id == request.flow_id,
+            OrchestrationPendingAmendment.request_id == request.id,
+        )
+        .limit(1)
+    )
+    if draft_id is not None:
         return None
 
     # The stored id wins when one is already bound: it is what `resolve_authoring_request`

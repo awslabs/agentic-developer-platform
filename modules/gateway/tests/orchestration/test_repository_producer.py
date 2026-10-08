@@ -126,6 +126,75 @@ async def tick(ctx):
     )
 
 
+@pytest.mark.parametrize("entry_point", ["observer", "producer"])
+async def test_required_inputs_block_producer_before_credentials_claim_or_execution(scan, monkeypatch, entry_point):
+    from src.orchestration.repository_producer import admit_producer
+    from tests.orchestration.test_amendment_ready_evaluation import input_gate
+
+    preflight = AsyncMock()
+    monkeypatch.setattr(RepositoryScanProvider, "preflight", preflight)
+    async with scan.factory() as session:
+        gate = await input_gate(scan, session)
+        gate.state = "pending"
+        await session.commit()
+        await accept(scan, session)
+        await session.commit()
+    scan.provider.token.reset_mock()
+    for _ in range(3):
+        async with scan.factory() as session:
+            node = await session.get(OrchestrationNode, scan.eval_id)
+            operation = observe_repository_evaluation if entry_point == "observer" else admit_producer
+            assert await operation(session, node, provider=scan.provider)
+            await session.commit()
+            assert node.state == "ready" and node.attempts == 0
+            assert await session.scalar(select(OrchestrationExecution.id).where(OrchestrationExecution.node_id == node.id)) is None
+            assert await session.scalar(select(OrchestrationWorkClaim.id).where(OrchestrationWorkClaim.issue_number == 999)) is None
+            reasons = list(await session.scalars(select(OrchestrationDecision.reason).where(OrchestrationDecision.node_id == node.id)))
+            assert any("node:cycle/E1/inputs/target" in reason and "Authorized target" in reason for reason in reasons)
+    preflight.assert_not_awaited()
+    scan.provider.token.assert_not_awaited()
+    scan.provider.observe.assert_not_awaited()
+    async with scan.factory() as session:
+        available = await session.get(OrchestrationNode, gate.id)
+        available.state = "passed"
+        await session.commit()
+        node = await session.get(OrchestrationNode, scan.eval_id)
+        assert await operation(session, node, provider=scan.provider)
+        await session.commit()
+        assert node.state == "running" and node.attempts == 1
+        assert await session.scalar(select(OrchestrationExecution.id).where(OrchestrationExecution.node_id == node.id)) is not None
+        assert await session.scalar(select(OrchestrationWorkClaim.id).where(OrchestrationWorkClaim.issue_number == 999)) is not None
+    preflight.assert_awaited_once()
+
+
+@pytest.mark.parametrize("withdraw_at", ["preflight", "authorization"])
+async def test_producer_rechecks_input_after_provider_preflight(scan, monkeypatch, withdraw_at):
+    from tests.orchestration.test_amendment_ready_evaluation import input_gate, withdraw_input, withdraw_on_reauthorization
+
+    async with scan.factory() as session:
+        gate = await input_gate(scan, session)
+        await accept(scan, session)
+        await session.commit()
+        preflight = RepositoryScanProvider.preflight
+
+        async def revoke_during_preflight(*args):
+            await withdraw_input(scan, gate.id)
+            return await preflight(*args)
+
+        if withdraw_at == "preflight":
+            monkeypatch.setattr(RepositoryScanProvider, "preflight", revoke_during_preflight)
+        else:
+            withdraw_on_reauthorization(scan, gate.id)
+        node = await session.get(OrchestrationNode, scan.eval_id)
+        assert await observe_repository_evaluation(session, node, provider=scan.provider)
+        await session.commit()
+        assert node.state == "ready" and node.attempts == 0
+        assert await session.scalar(select(OrchestrationExecution.id).where(OrchestrationExecution.node_id == node.id)) is None
+        assert await session.scalar(select(OrchestrationWorkClaim.id).where(OrchestrationWorkClaim.issue_number == 999)) is None
+        reasons = list(await session.scalars(select(OrchestrationDecision.reason).where(OrchestrationDecision.node_id == node.id)))
+        assert any("node:cycle/E1/inputs/target" in reason for reason in reasons)
+
+
 async def test_scan_dispatch_requires_separate_explicit_authorization(scan):
     async with scan.factory() as db:
         with pytest.raises(EvaluationAcceptanceError, match="explicit_producer_authorization_required"):

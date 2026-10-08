@@ -207,6 +207,30 @@ class TestUpdate:
         assert 'ADP_VERSION="1.0.0"' in (bin_dir / "adp").read_text()
         assert _run_adp(bin_dir, home, ["version"]).returncode == 0, "rolled-back CLI must run"
 
+    def test_amendment_helper_updates_and_rolls_back_as_an_executable_command(self, installed, upstream):
+        bin_dir, home = installed
+        original = (bin_dir / "adp-flow.py").read_bytes()
+        helper = upstream.source_dir / "adp-flow.py"
+        help_text = "Propose work with an explicit graph placement"
+        helper.write_text(helper.read_text().replace(help_text, help_text + " (updated)"))
+
+        updated = _run_adp(bin_dir, home, ["update"])
+        assert updated.returncode == 0, updated.stderr
+        assert "/api/cli/adp-flow.py" in upstream.requested
+        assert (bin_dir / "adp-flow.py").read_bytes() == helper.read_bytes()
+        assert (bin_dir / "adp-flow.py.prev").read_bytes() == original
+        help_result = _run_adp(bin_dir, home, ["flow", "amendment", "--help"])
+        assert help_result.returncode == 0, help_result.stderr
+        assert "(updated)" in help_result.stdout
+
+        rolled_back = _run_adp(bin_dir, home, ["update", "--rollback"])
+        assert rolled_back.returncode == 0, rolled_back.stderr
+        assert (bin_dir / "adp-flow.py").read_bytes() == original
+        help_result = _run_adp(bin_dir, home, ["flow", "amendment", "--help"])
+        assert help_result.returncode == 0, help_result.stderr
+        assert "(updated)" not in help_result.stdout
+        assert "preview" in help_result.stdout
+
     def test_keeps_the_session_config(self, installed, upstream) -> None:
         """Updating must not log the user out."""
         bin_dir, home = installed

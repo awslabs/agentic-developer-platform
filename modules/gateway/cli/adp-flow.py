@@ -1920,6 +1920,799 @@ def start_flow(args, api):
     return accepted
 
 
+# --- amendments (#5329) -----------------------------------------------------
+#
+# propose -> preview the graph change -> edit -> approve -> a new plan version.
+#
+# Every rule lives on the server and is reported, never re-derived here. That is
+# not deference for its own sake: a client that decided locally whether a
+# placement is ambiguous, whether a revision is stale, or whether an eval may join
+# a wave would be a second implementation of authority rules, and the weaker copy
+# would be the one on the newer path. So this layer resolves nothing, validates
+# nothing beyond "is this argument shaped like an argument", and renders what came
+# back.
+
+AMENDMENTS = "/orchestration/flows/{flow_id}/amendments"
+AUTHORING_REQUESTS = AMENDMENTS + "/requests"
+PROPOSALS = AMENDMENTS + "/proposals"
+DRAFT_LIST = AMENDMENTS + "/drafts"
+DRAFT_ONE = DRAFT_LIST + "/{draft_id}"
+
+# Placement kinds, from `amendment_placement.PlacementKind`'s VALUES. Underscored,
+# matching the wire form: `insert-after` is refused by the server's enum, and
+# accepting it here then sending it through would turn a typo into a 422 the user
+# cannot connect to what they typed. Validated locally for the same reason
+# FLOW_STATUSES is — a typo is a usage error, reported before a gateway is even
+# resolved.
+PLACEMENT_KINDS = ("insert_before", "insert_after", "parallel_branch", "existing_wave", "new_wave")
+
+# Draft states, from `PendingAmendmentState`. Used to validate `--state` locally.
+DRAFT_STATES = ("pending", "accepted", "rejected", "superseded")
+
+# Which kinds require an anchor, and which refuse one. Mirrored from
+# `ProposedPlacement`'s docstring so the error arrives before a request is sent;
+# the server remains the authority and will refuse either way.
+ANCHORED_KINDS = ("insert_before", "insert_after", "parallel_branch")
+WAVE_KINDS = ("existing_wave", "new_wave")
+
+# Stated wherever an acceptance is refused for naming a revision that moved. The
+# point being made is that this is NOT a lost race the caller should paper over
+# with a retry loop: re-reading and re-approving is a human act, because the thing
+# that changed is what they would be approving.
+STALE_AMENDMENT_GUIDANCE = (
+    "This was refused because the amendment or the plan it was written against moved after you read it. "
+    "Nothing was applied. Re-read it with 'adp flow amendment show', preview it again, and approve the revision "
+    "you actually reviewed — do NOT retry with the same hash, and do not script around this by omitting the hash, "
+    "which would approve whatever is live."
+)
+
+# The capability message for a deployment whose gateway predates these routes.
+# Worth stating explicitly what it must NOT do: fall back to `adp flow create` or
+# to a plan apply. An amendment is a change to a plan already in force, with
+# started work, evidence and gates under it; applying a fresh plan instead is not
+# a degraded version of that, it is a different and destructive act.
+AMENDMENT_UNSUPPORTED = (
+    "This deployment's gateway does not serve the amendment review API, so nothing was proposed, previewed, "
+    "edited, declined or approved. Ask an ADP administrator to upgrade it. There is deliberately no fallback: "
+    "applying a plan is NOT a substitute for amending one, because the plan in force has started work, recorded "
+    "evidence and answered gates beneath it."
+)
+
+
+def amendment_unsupported(command, detail=None):
+    return common.envelope("unavailable", command, {**(detail or {}), "supported": False, "applied": False}, AMENDMENT_UNSUPPORTED)
+
+
+#: Conflict codes that mean "what you reviewed is not what you would be applying".
+#: From `pending_amendments`' own vocabulary — verified against its raise sites, not
+#: guessed: it emits exactly `draft_not_pending`, `revision_mismatch`,
+#: `base_version_mismatch` and `stale_base`. Grouped because they need one answer from
+#: the caller — read it again — and a different exit code from a usage error.
+#:
+#: `draft_not_pending` is in this set, and it is the one that matters most: `accept`
+#: checks the draft's STATE before it compares the revision hash, so the flagship
+#: scenario — review revision 1, someone edits it, accept the id you read — comes back
+#: as `draft_not_pending` (state `superseded`), NOT as `revision_mismatch`. Omitting it
+#: left the headline case falling through to a generic exit 5 with no staleness named.
+#: `draft_already_accepted` is deliberately absent: it is terminal for this draft, and
+#: "preview it again" is the wrong advice for a plan already in force.
+STALE_CODES = ("stale_base", "revision_mismatch", "base_version_mismatch", "base_hash_mismatch", "draft_not_pending")
+
+
+def amendment_call(api, method, path, *, body=None, applied=False):
+    """One amendment request, translating the refusals a caller must distinguish.
+
+    Four classes, and conflating any two of them is a real misreport:
+
+    * **404 on the route itself** — the gateway predates this API. Reported as a
+      capability gap that applied nothing, NEVER as a missing draft and never by
+      falling through to a plan apply. `engine_available` cannot answer this: the
+      engine flag is on for deployments whose build simply lacks these routes, so the
+      flag says "engine present" while these seven paths are absent.
+    * **409 stale / superseded / already-decided** — the server's own conflict. Its
+      code is preserved so a script can branch, and its message is shown rather than
+      rewritten because `pending_amendments` composes the specific ids and versions
+      into it and, for a superseded draft, decides whether to name a successor to
+      read or to route the human to a fresh replan.
+    * **422 unresolved placement or rejected proposal** — the proposal is not
+      approvable. The named violations are the answer, not an error string.
+    * **anything else** — passed through unchanged.
+
+    `applied=True` marks the ONE call that changes a plan (the accept itself). Every
+    refusal message it raises states that nothing was applied, because that is the
+    question a reader of a failed approval has and leaving it to inference is how
+    someone re-approves work that already landed — or walks away from work that did
+    not. The reads pass `applied=False` and say nothing about it, since "nothing was
+    applied" on a `show` is noise that trains people to skip the line.
+    """
+    try:
+        return api.request(method, path, body)
+    except CliError as exc:
+        status = getattr(exc, "status_code", None)
+        # Stated on the refusals raised below, and only when it is both true and
+        # non-obvious: the accept is the only call here with anything to disclaim.
+        untouched = " The plan in force was NOT changed." if applied else ""
+        if status == 404 and exc.code not in ("flow_not_found", "draft_not_found"):
+            # A 404 with no code of its own: FastAPI's routing answered, not a handler.
+            # Every real 404 these routes raise carries `flow_not_found` or
+            # `draft_not_found` (`amendment_review_routes._not_found`), so a codeless
+            # one means the path is not served — an old gateway. Keyed on the code's
+            # ABSENCE rather than on a version probe because there is no version
+            # endpoint to ask, and `engine_available` cannot answer it: the engine flag
+            # is on for a deployment whose build simply lacks these seven paths.
+            raise CliError(AMENDMENT_UNSUPPORTED, "amendment_api_unsupported", 4) from None
+        if exc.code in STALE_CODES:
+            # Exit 4, not 5: this is "your input is out of date", which a caller
+            # handles differently from a failure, and #5329 requires a nonzero exit
+            # that names the staleness rather than a generic error.
+            #
+            # The server's own sentence is included because the generic transport
+            # replaces it with "read its current status before retrying" — throwing away
+            # the successor revision id `pending_amendments` composed into it, which is
+            # the operator's actual next step. Guidance follows it rather than leading,
+            # so the specific answer is read before the general one.
+            served = f" {exc.server_message}" if getattr(exc, "server_message", None) else ""
+            raise CliError(f"{exc}{served}{untouched}\n{STALE_AMENDMENT_GUIDANCE}", exc.code, 4) from None
+        if untouched:
+            raise CliError(f"{exc}{untouched}", exc.code, exc.exit_code, status_code=status) from None
+        raise
+
+
+def amendment_path(template, flow_id, draft_id=None, **params):
+    path = template.format(flow_id=segment(flow_id), draft_id=segment(draft_id) if draft_id else "")
+    return query(path, params) if params else path
+
+
+def impact_text(impact):
+    """Render the whole proposed graph change, in the order a reviewer needs it.
+
+    Blockers FIRST, and unconditionally, because the one thing this output must never
+    do is let a reader skim added nodes and conclude the amendment is approvable.
+    Then the graph change, then what it does to work that already exists.
+
+    `newly_blocked` downstream nodes and `state` on each disposition are the parts
+    that distinguish this from a diff of two documents: they say what the change does
+    to a plan that is already running.
+    """
+    if not isinstance(impact, dict):
+        return "The impact of this amendment could not be read, so it must not be approved."
+
+    lines = []
+    blocking = impact.get("blocking") or []
+    if blocking:
+        lines.append(f"NOT APPROVABLE — {len(blocking)} blocking diagnostic(s):")
+        for violation in blocking:
+            where = f" [{violation.get('where')}]" if violation.get("where") else ""
+            lines.append(f"  * {violation.get('rule')}: {violation.get('message')}{where}")
+    elif impact.get("is_noop"):
+        lines.append("This amendment changes nothing in the plan in force.")
+    else:
+        lines.append("No blocking diagnostics.")
+
+    base = impact.get("base_plan_version")
+    if base is not None:
+        lines.append(f"Against plan version {base} ({(impact.get('base_plan_hash') or '')[:12] or 'unknown'}).")
+
+    if impact.get("policy_changed"):
+        lines.append("EXECUTION POLICY CHANGES:")
+        lines.append(f"  before: {json.dumps(impact.get('policy_before'), sort_keys=True)}")
+        lines.append(f"  after:  {json.dumps(impact.get('policy_after'), sort_keys=True)}")
+
+    limits_before = impact.get("effective_limits_before")
+    limits_after = impact.get("effective_limits_after")
+    if limits_before or limits_after:
+        # Effective, not documented: approved increases apply to the plan in force only,
+        # so an ordinary amendment can silently fall back to the document's limits.
+        lines.append("EFFECTIVE LIMITS (before -> after accept):")
+        for key in ("max_spend_usd", "max_attempts_per_node", "max_concurrent_actions", "max_wall_clock_seconds", "expires_at"):
+            was = (limits_before or {}).get(key, "none")
+            now = (limits_after or {}).get(key, "none")
+            mark = "" if was == now else "  (changed)"
+            lines.append(f"  {key}: {was} -> {now}{mark}")
+
+    publications = impact.get("issue_publications") or []
+    if publications:
+        # Creating a public issue is an effect of accepting, so it is named before the
+        # graph: which work gets a NEW issue, and in which repository.
+        lines.append(f"ISSUES TO PUBLISH ON ACCEPT ({len(publications)}):")
+        for item in publications:
+            if item.get("creates_issue"):
+                effect = "NEW issue" if item.get("action") == "create" else "reconcile an interrupted publication (no second issue)"
+            else:
+                effect = f"existing issue #{item.get('issue_number')}" + (" (content refreshed)" if item.get("action") == "update" else "")
+            lines.append(f"  {item.get('address')} -> {item.get('repository')}: {effect}")
+
+    by_change = {}
+    for node in impact.get("nodes") or []:
+        by_change.setdefault(node.get("change"), []).append(node)
+    for change in ("added", "removed", "modified", "unchanged"):
+        nodes = by_change.get(change) or []
+        # `unchanged` is counted, not listed: on a real plan it is most of the graph,
+        # and printing it would bury the three lines that matter.
+        if not nodes:
+            continue
+        if change == "unchanged":
+            lines.append(f"{len(nodes)} node(s) unchanged.")
+            continue
+        lines.append(f"{change.upper()} ({len(nodes)}):")
+        for node in nodes:
+            state = f" state={node.get('state')}" if node.get("state") else ""
+            attempts = f" attempts={node['attempts']}" if node.get("attempts") else ""
+            lines.append(f"  {node.get('address')} [{node.get('kind')}] {node.get('title')}{state}{attempts}")
+            if change == "modified":
+                lines.append(f"    before: {json.dumps(node.get('before'), sort_keys=True)}")
+                lines.append(f"    after:  {json.dumps(node.get('after'), sort_keys=True)}")
+
+    for label in ("before", "after"):
+        graph_nodes = impact.get(f"{label}_nodes") or []
+        graph_edges = impact.get(f"{label}_edges") or []
+        if graph_nodes or graph_edges:
+            lines.append(f"{label.upper()} GRAPH: {len(graph_nodes)} node(s), {len(graph_edges)} edge(s)")
+            for edge in graph_edges:
+                lines.append(f"  {edge.get('from_address')} -> {edge.get('to_address')}")
+
+    edges = impact.get("edges") or []
+    if edges:
+        lines.append(f"EDGES ({len(edges)}):")
+        for edge in edges:
+            arrow = "+" if edge.get("change") == "added" else "-" if edge.get("change") == "removed" else "="
+            lines.append(f"  {arrow} {edge.get('from_address')} -> {edge.get('to_address')}")
+
+    for wave in impact.get("wave_changes") or []:
+        marks = []
+        if wave.get("is_new"):
+            marks.append("NEW WAVE")
+        if wave.get("is_emptied"):
+            marks.append("EMPTIED")
+        added = ", ".join(wave.get("added_addresses") or [])
+        removed = ", ".join(wave.get("removed_addresses") or [])
+        detail = "; ".join(filter(None, [f"+{added}" if added else "", f"-{removed}" if removed else ""]))
+        lines.append(f"WAVE {wave.get('wave')}{' (' + ', '.join(marks) + ')' if marks else ''}: {detail or 'membership unchanged'}")
+
+    stages = impact.get("execution_order") or []
+    if stages:
+        lines.append("PROPOSED EXECUTION ORDER:")
+        for stage in stages:
+            waves = stage.get("waves") or []
+            concurrent = " (concurrent)" if len(waves) > 1 else ""
+            lines.append(f"  stage {stage.get('stage')}: {', '.join(waves)}{concurrent}")
+
+    downstream = impact.get("downstream") or []
+    blocked = [node for node in downstream if node.get("newly_blocked")]
+    if blocked:
+        # The consequence a reviewer is most likely to have not intended: work that
+        # could run before this amendment, and cannot after it.
+        lines.append(f"NEWLY BLOCKED ({len(blocked)}) — these wait on new prerequisites:")
+        for node in blocked:
+            lines.append(f"  {node.get('address')} (state={node.get('state')}) now waits on: {', '.join(node.get('added_prerequisites') or [])}")
+    elif downstream:
+        lines.append(f"{len(downstream)} downstream node(s) affected, none newly blocked.")
+
+    gates_added = impact.get("gates_added") or []
+    gates_removed = impact.get("gates_removed") or []
+    if gates_added or gates_removed:
+        # Called out separately from nodes: a gate is where a human is required, so
+        # adding or removing one changes who must act, not merely what runs.
+        lines.append(f"GATES: +{len(gates_added)} -{len(gates_removed)}")
+        for address in gates_added:
+            lines.append(f"  + requires a human answer: {address}")
+        for address in gates_removed:
+            lines.append(f"  - NO LONGER requires a human answer: {address}")
+
+    return "\n".join(lines)
+
+
+def draft_rows(payload):
+    return [
+        {
+            "draft_id": draft.get("draft_id"),
+            "state": draft.get("state"),
+            "proposal_hash": (draft.get("proposal_hash") or "")[:12],
+            "base_plan_version": draft.get("base_plan_version"),
+            # The field that decides whether this is approvable at all, so it is in
+            # the table rather than only in `show`.
+            "base_is_current": draft.get("base_is_current"),
+            "requested_by": draft.get("requested_by"),
+            "request_text": draft.get("request_text"),
+            "changes_gating": (draft.get("gate_diff") or {}).get("changes_gating"),
+            "revision_of": draft.get("revision_of_draft_id"),
+        }
+        for draft in payload.get("drafts") or []
+    ]
+
+
+def read_json_object(path):
+    source = Path(path)
+    try:
+        if source.stat().st_size > 4_000_000:
+            raise CliError(f"{path} is too large to be an amendment request. Nothing was proposed.", "usage_error", 1)
+        document = json.loads(source.read_text())
+    except OSError as exc:
+        raise CliError(f"Could not read {path}. Nothing was proposed.", "usage_error", 1) from exc
+    except ValueError as exc:
+        raise CliError(f"{path} is not valid JSON. Nothing was proposed.", "usage_error", 1) from exc
+    if not isinstance(document, dict):
+        raise CliError(f"{path} must contain a JSON object. Nothing was proposed.", "usage_error", 1)
+    return document
+
+
+def propose_amendment(args, api):
+    """Ask the server to resolve a placement into explicit edges and file it as a draft.
+
+    The placement is sent as the caller described it and resolved server-side. This
+    command deliberately cannot say where work "should" go: `resolve_placement` returns
+    named blockers for an ambiguous placement and the server refuses to file one, which
+    is the requirement that ambiguity must surface BEFORE acceptance rather than be
+    guessed one way and approved.
+
+    Nothing is applied. A proposal is an inert draft; the new plan version comes only
+    from `accept`.
+    """
+    command = "flow amendment propose"
+    unavailable = require_engine(api, command)
+    if unavailable:
+        return unavailable
+
+    explicit_values = (args.ref, args.kind, args.title, args.placement, args.anchor, args.epic_ref, args.wave_ref)
+    text_only = not args.file and not any(explicit_values) and not args.rejoin_at and not args.requires and not args.precedes and args.issue is None
+    if text_only:
+        request = amendment_call(
+            api,
+            "POST",
+            amendment_path(AUTHORING_REQUESTS, args.flow_id),
+            body={"request_text": args.request_text},
+        )
+        detail = {**request, "applied": False, "proposal_pending": True}
+        return common.envelope(
+            "pending",
+            command,
+            detail,
+            f"Recorded amendment request {request.get('request_id')} against plan version "
+            f"{request.get('base_plan_version')}. The bounded authoring path will file a reviewable draft; "
+            f"nothing was applied. Use 'adp flow amendment list {args.flow_id}' to read it when ready.",
+        )
+
+    if args.file:
+        body = read_json_object(args.file)
+        if "placement" not in body:
+            body = {"placement": body, "request_text": args.request_text}
+        elif "request_text" not in body:
+            body["request_text"] = args.request_text
+    else:
+        work = {"ref": args.ref, "kind": args.kind, "title": args.title}
+        if args.issue:
+            work["issue_ref"] = str(args.issue)
+        if args.requires:
+            work["requires"] = args.requires
+        if args.precedes:
+            work["precedes"] = args.precedes
+
+        placement = {"kind": args.placement}
+        if args.anchor:
+            placement["anchor"] = args.anchor
+        if args.rejoin_at:
+            placement["rejoin_at"] = args.rejoin_at
+        if args.epic_ref:
+            placement["epic_ref"] = args.epic_ref
+        if args.wave_ref:
+            placement["wave_ref"] = args.wave_ref
+
+        body = {"placement": {"work": [work], "placement": placement}, "request_text": args.request_text}
+        if args.purpose:
+            body["placement"]["purpose"] = args.purpose
+
+    created = amendment_call(api, "POST", amendment_path(PROPOSALS, args.flow_id), body=body)
+    impact = created.get("impact") or {}
+    detail = {
+        "draft_id": created.get("draft_id"),
+        "flow_id": created.get("flow_id"),
+        "proposal_hash": created.get("proposal_hash"),
+        "base_plan_version": created.get("base_plan_version"),
+        "added_nodes": created.get("added_nodes"),
+        # The explicit edges. This, not wave membership, is what makes the placement
+        # reviewable — see #5329's "Wave membership or visual order alone is insufficient".
+        "resolved_edges": created.get("resolved_edges"),
+        "impact": impact,
+        "applied": False,
+        "acceptable": impact.get("acceptable"),
+    }
+    progress(impact_text(impact))
+    if not impact.get("acceptable"):
+        return common.envelope(
+            "pending",
+            command,
+            detail,
+            f"Proposal {created.get('draft_id')} was filed but is NOT approvable as it stands — see the blocking "
+            f"diagnostics above. Nothing was applied. Revise it with 'adp flow amendment edit' or decline it with "
+            f"'adp flow amendment reject'.",
+        )
+    return common.envelope(
+        "ok",
+        command,
+        detail,
+        f"Filed proposal {created.get('draft_id')} on flow {created.get('flow_id')} as an inert draft — nothing is applied yet.\n"
+        f"Review it, then approve that exact revision:\n"
+        f"  adp flow amendment accept {args.flow_id} {created.get('draft_id')} "
+        f"--expect-revision {created.get('proposal_hash')} --expect-base-version {created.get('base_plan_version')} "
+        f"--expect-base-hash {impact.get('base_plan_hash')} --yes",
+    )
+
+
+def list_amendments(args, api):
+    """List what is waiting on this flow, newest first."""
+    command = "flow amendment list"
+    unavailable = require_engine(api, command)
+    if unavailable:
+        return unavailable
+
+    params = {"state": args.state} if args.state else {}
+    payload = amendment_call(api, "GET", amendment_path(DRAFT_LIST, args.flow_id, **params))
+    rows = draft_rows(payload)
+    stale = [row for row in rows if row["state"] == "pending" and row["base_is_current"] is False]
+    detail = {"flow_id": args.flow_id, "drafts": rows, "count": len(rows), "stale_pending": len(stale)}
+    if not rows:
+        return common.envelope("ok", command, detail, "No amendment drafts on this flow.")
+    return common.envelope(
+        "ok",
+        command,
+        detail,
+        f"{len(rows)} draft(s)."
+        + (
+            f" {len(stale)} pending draft(s) were written against a plan version that is no longer in force and cannot be "
+            f"approved as they stand; each needs re-authoring against the current plan."
+            if stale
+            else ""
+        ),
+    )
+
+
+def show_amendment(args, api):
+    """Read one draft, including the proposal document it would apply."""
+    command = "flow amendment show"
+    unavailable = require_engine(api, command)
+    if unavailable:
+        return unavailable
+
+    draft = amendment_call(api, "GET", amendment_path(DRAFT_ONE, args.flow_id, args.draft_id))
+    detail = {key: draft.get(key) for key in draft}
+    detail["applied"] = False
+    return common.envelope(
+        "ok",
+        command,
+        detail,
+        f"Draft {draft.get('draft_id')} is {draft.get('state')}, revision {(draft.get('proposal_hash') or '')[:12]}, "
+        f"written against plan version {draft.get('base_plan_version')}"
+        + ("" if draft.get("base_is_current") else " which is NO LONGER in force — it cannot be approved as it stands")
+        + f".\nPreview what it would do: adp flow amendment preview {args.flow_id} {draft.get('draft_id')}",
+    )
+
+
+def preview_amendment(args, api):
+    """Show the whole proposed graph change before anyone approves it.
+
+    Read-only on the server and applies nothing. This is the call whose output the
+    acceptance is meant to be bound to, which is why it reports the revision hash and
+    base version to pass back to `accept`.
+    """
+    command = "flow amendment preview"
+    unavailable = require_engine(api, command)
+    if unavailable:
+        return unavailable
+
+    draft = amendment_call(api, "GET", amendment_path(DRAFT_ONE, args.flow_id, args.draft_id))
+    impact = amendment_call(api, "POST", amendment_path(DRAFT_ONE + "/preview", args.flow_id, args.draft_id))
+    revision = draft.get("proposal_hash")
+    base_version = draft.get("base_plan_version")
+    base_hash = draft.get("base_plan_hash")
+    detail = {
+        "draft_id": args.draft_id,
+        "flow_id": args.flow_id,
+        "state": draft.get("state"),
+        "proposal_hash": revision,
+        "base_plan_version": base_version,
+        "base_plan_hash": base_hash,
+        "base_is_current": draft.get("base_is_current"),
+        "gate_diff": draft.get("gate_diff"),
+        "impact": impact,
+        "acceptable": impact.get("acceptable"),
+        "applied": False,
+    }
+    progress(impact_text(impact))
+    if not impact.get("acceptable"):
+        return common.envelope(
+            "pending",
+            command,
+            detail,
+            "This amendment is NOT approvable as it stands — see the blocking diagnostics above. Nothing was applied.",
+        )
+    return common.envelope(
+        "ok",
+        command,
+        detail,
+        f"Nothing was applied. To approve exactly this revision:\n"
+        f"  adp flow amendment accept {args.flow_id} {args.draft_id} --expect-revision {revision} "
+        f"--expect-base-version {base_version} --expect-base-hash {base_hash} --yes",
+    )
+
+
+def edit_amendment(args, api):
+    """Replace a pending draft's proposal with a revised document.
+
+    Produces a NEW revision and supersedes the one being edited, which is what
+    invalidates any approval of the earlier text: an accept naming the old hash is
+    refused rather than quietly applying the new one.
+    """
+    command = "flow amendment edit"
+    unavailable = require_engine(api, command)
+    if unavailable:
+        return unavailable
+
+    document = read_plan_file(args.file)
+    revision = amendment_call(
+        api,
+        "POST",
+        amendment_path(DRAFT_ONE + "/edit", args.flow_id, args.draft_id),
+        body={"proposal": document, "reason": args.reason},
+    )
+    impact = revision.get("impact") or {}
+    detail = {
+        "draft_id": revision.get("draft_id"),
+        "flow_id": revision.get("flow_id"),
+        "proposal_hash": revision.get("proposal_hash"),
+        "superseded_draft_id": revision.get("superseded_draft_id"),
+        "unchanged": revision.get("unchanged"),
+        "gate_diff": revision.get("gate_diff"),
+        "impact": impact,
+        "acceptable": impact.get("acceptable"),
+        "applied": False,
+    }
+    if revision.get("unchanged"):
+        return common.envelope(
+            "ok",
+            command,
+            detail,
+            f"That document is identical to the draft's current revision, so no new revision was created and "
+            f"draft {revision.get('draft_id')} still stands. Nothing was applied.",
+        )
+    progress(impact_text(impact))
+    return common.envelope(
+        "ok" if impact.get("acceptable") else "pending",
+        command,
+        detail,
+        f"Revision {(revision.get('proposal_hash') or '')[:12]} is now draft {revision.get('draft_id')}; "
+        f"draft {revision.get('superseded_draft_id') or args.draft_id} is superseded and any approval of it is void. "
+        f"Nothing was applied."
+        + ("" if impact.get("acceptable") else " This revision is NOT approvable as it stands — see the blocking diagnostics above."),
+    )
+
+
+def reject_amendment_draft(args, api):
+    """Decline a pending draft. Records who declined it and why; applies nothing."""
+    command = "flow amendment reject"
+    unavailable = require_engine(api, command)
+    if unavailable:
+        return unavailable
+
+    draft = amendment_call(api, "GET", amendment_path(DRAFT_ONE, args.flow_id, args.draft_id))
+    confirm(
+        f"Declining amendment {args.draft_id} on flow {args.flow_id}: {draft.get('request_text') or '(no stated request)'}\n"
+        "This records your decision against your identity. It does not change the plan in force.",
+        args.yes,
+    )
+    rejected = amendment_call(
+        api,
+        "POST",
+        amendment_path(DRAFT_ONE + "/reject", args.flow_id, args.draft_id),
+        body={"reason": args.reason},
+    )
+    return common.envelope(
+        "ok",
+        command,
+        {**rejected, "applied": False},
+        "Declined. The plan in force is unchanged, and no work was added or removed.",
+    )
+
+
+def accept_amendment_draft(args, api):
+    """Apply one reviewed amendment as a new plan version, bound to the exact revision.
+
+    The binding is the point of the command. `--expect-revision` and
+    `--expect-base-version` are sent as server-side preconditions and compared inside
+    the same transaction that writes the new version, so an amendment that was edited,
+    superseded, or written against a plan that has since moved is refused with the plan
+    untouched. Under `--yes` they are REQUIRED: a script that accepts whatever is live
+    is exactly the hole this interaction exists to close.
+
+    Retry-safe. Re-accepting the same draft with the same revision replays the original
+    decision — same plan version, `already_accepted: true` — rather than creating a
+    second version, so a caller whose response was lost can learn the outcome it
+    already has.
+    """
+    command = "flow amendment accept"
+    unavailable = require_engine(api, command)
+    if unavailable:
+        return unavailable
+
+    draft = amendment_call(api, "GET", amendment_path(DRAFT_ONE, args.flow_id, args.draft_id))
+    impact = amendment_call(api, "POST", amendment_path(DRAFT_ONE + "/preview", args.flow_id, args.draft_id))
+    revision = args.expect_revision or draft.get("proposal_hash")
+    base_version = args.expect_base_version if args.expect_base_version is not None else draft.get("base_plan_version")
+    base_hash = args.expect_base_hash or draft.get("base_plan_hash")
+    detail = {
+        "draft_id": args.draft_id,
+        "flow_id": args.flow_id,
+        "expected_revision": revision,
+        "expected_base_plan_version": base_version,
+        "expected_base_plan_hash": base_hash,
+        "impact": impact,
+        "applied": False,
+    }
+
+    progress(impact_text(impact))
+    if not impact.get("acceptable"):
+        # Fail closed, before asking for consent. The server would refuse this too;
+        # stopping here means the human is not asked to approve something unapprovable.
+        return common.envelope(
+            "pending",
+            command,
+            detail,
+            "This amendment is NOT approvable as it stands, so nothing was applied and no approval was recorded. See the blocking diagnostics above.",
+        )
+
+    confirm(
+        f"Approving amendment {args.draft_id} on flow {args.flow_id}, revision {(revision or '')[:12]}, "
+        f"against plan version {base_version}.\n"
+        "This applies the graph change shown above as a new plan version and authorizes the engine to schedule the "
+        "eligible work in it. The approval is recorded against your identity.",
+        args.yes,
+    )
+    applied = amendment_call(
+        api,
+        "POST",
+        amendment_path(DRAFT_ONE + "/accept", args.flow_id, args.draft_id),
+        body={
+            "expected_proposal_hash": revision,
+            "expected_base_plan_version": base_version,
+            "expected_base_plan_hash": base_hash,
+            "reason": args.reason,
+        },
+        applied=True,
+    )
+    detail.update(
+        plan_version=applied.get("plan_version"),
+        superseded_version=applied.get("superseded_version"),
+        decision_id=applied.get("decision_id"),
+        gate_diff=applied.get("gate_diff"),
+        superseded_draft_ids=applied.get("superseded_draft_ids"),
+        # Surfaced rather than hidden: a retry whose first response was lost must be
+        # able to tell it re-read its own result instead of applying a second version.
+        already_accepted=applied.get("already_accepted"),
+        applied=True,
+    )
+
+    # The engine schedules eligible work itself; confirm that against its own ledger
+    # rather than against the acceptance response, which says nothing about dispatch.
+    confirmed, dispatch = dispatch_confirmation(api, args.flow_id)
+    detail["dispatch"] = dispatch
+    detail["dispatch_confirmed"] = confirmed
+    replayed = " This was a replay of the approval already recorded, not a second one." if applied.get("already_accepted") else ""
+    return common.envelope(
+        "ok",
+        command,
+        detail,
+        f"Applied as plan version {applied.get('plan_version')} (was {applied.get('superseded_version')}).{replayed}\n"
+        f"{dispatch_text(args.flow_id, confirmed, dispatch)}",
+    )
+
+
+def validate_amendment_arguments(args):
+    """Reject the caller's own arguments before a gateway is resolved.
+
+    Local checks only where the answer cannot depend on server state, for the reason
+    stated on `flow_id_argument`: a typo must read as the usage error it is rather than
+    as a complaint about gateway configuration. The server remains the authority on
+    every one of these — it refuses an anchored placement with no anchor too.
+
+    The `--yes` rule is the one that carries weight rather than convenience. An
+    unattended approval that names no revision is an approval of whatever is live,
+    which is precisely the concurrent-edit hole this interaction closes, so it is
+    refused here instead of being sent as an unbound accept.
+    """
+    if getattr(args, "command", None) != "amendment":
+        return
+    action = getattr(args, "amendment_action", None)
+
+    if action == "accept":
+        missing = [
+            name
+            for name, value in (
+                ("--expect-revision", args.expect_revision),
+                ("--expect-base-version", args.expect_base_version),
+                ("--expect-base-hash", args.expect_base_hash),
+            )
+            if value is None
+        ]
+        if args.yes and missing:
+            raise CliError(
+                f"--yes needs {' and '.join(missing)} so the approval is bound to the revision you reviewed. "
+                f"Nothing was applied. Read the current values with 'adp flow amendment preview "
+                f"{args.flow_id} {args.draft_id}' and pass them, or drop --yes to be asked.",
+                "usage_error",
+                1,
+            )
+        # Presence, not truthiness — same reasoning as `answer_gate`'s empty-hash
+        # guard. `--expect-revision ""` is typically a command substitution that
+        # produced nothing, and treating it as "no precondition" would approve
+        # unconditionally while the operator had asked to be guarded. Fail closed.
+        if args.expect_revision is not None and not args.expect_revision.strip():
+            raise CliError(
+                "--expect-revision was given an empty value, so the revision could not be checked and nothing was "
+                "applied. Pass the hash from 'adp flow amendment preview', or omit the flag to be asked instead.",
+                "usage_error",
+                1,
+            )
+        if args.expect_base_version is not None and args.expect_base_version < 1:
+            raise CliError("Use --expect-base-version 1 or greater.", "usage_error", 1)
+        if args.expect_base_hash is not None and not args.expect_base_hash.strip():
+            raise CliError("Use a nonempty --expect-base-hash from the preview.", "usage_error", 1)
+
+    if action == "propose":
+        if args.file:
+            return
+        explicit_values = (args.ref, args.kind, args.title, args.placement, args.anchor, args.epic_ref, args.wave_ref)
+        if not any(explicit_values) and not args.rejoin_at and not args.requires and not args.precedes and args.issue is None:
+            return
+        missing = [
+            name
+            for name, value in (("--ref", args.ref), ("--kind", args.kind), ("--title", args.title), ("--placement", args.placement))
+            if not value
+        ]
+        if missing:
+            raise CliError(
+                f"Use {' ,'.join(missing)} for flag mode, or use --file for a structured multi-node proposal. Nothing was proposed.",
+                "usage_error",
+                1,
+            )
+        if args.placement in ANCHORED_KINDS and not args.anchor:
+            raise CliError(f"--placement {args.placement} needs --anchor ADDRESS. Nothing was proposed.", "usage_error", 1)
+        if args.placement in WAVE_KINDS and args.anchor:
+            raise CliError(
+                f"--placement {args.placement} takes no --anchor: it would be ignored, and an ignored anchor means "
+                f"believing something about the result that is not true. Use --epic-ref and --wave-ref. Nothing was proposed.",
+                "usage_error",
+                1,
+            )
+        if args.placement == "parallel_branch" and not args.rejoin_at:
+            # The one placement that cannot be resolved without it: a branch with no
+            # rejoin is work whose result nothing waits for.
+            raise CliError(
+                "--placement parallel_branch needs --rejoin-at ADDRESS (repeatable): a branch that rejoins nothing "
+                "produces work no later step waits for. Nothing was proposed.",
+                "usage_error",
+                1,
+            )
+        if args.placement == "new_wave" and not args.wave_ref:
+            raise CliError("--placement new_wave needs --wave-ref REF. Nothing was proposed.", "usage_error", 1)
+
+    if action in ("show", "preview", "edit", "reject", "accept") and not getattr(args, "draft_id", "").strip():
+        raise CliError("Use a draft id as ADP issued it. Run 'adp flow amendment list FLOW_ID' to see them.", "usage_error", 1)
+
+
+def amendment(args, api):
+    return AMENDMENT_HANDLERS[args.amendment_action](args, api)
+
+
+AMENDMENT_HANDLERS = {
+    "propose": propose_amendment,
+    "list": list_amendments,
+    "show": show_amendment,
+    "preview": preview_amendment,
+    "edit": edit_amendment,
+    "reject": reject_amendment_draft,
+    "accept": accept_amendment_draft,
+}
+
+
 # --- dispatch --------------------------------------------------------------
 
 
@@ -2173,6 +2966,100 @@ def parser():
         recovery.add_argument("--dry-run", action="store_true")
         recovery.add_argument("--yes", action="store_true")
         recovery.add_argument("--json", action="store_true")
+
+    # --- amendments (#5329) -------------------------------------------------
+    amend = commands.add_parser("amendment", help="Propose, preview, revise, decline or approve a change to a plan in force")
+    amend_actions = amend.add_subparsers(dest="amendment_action", required=True)
+
+    propose = amend_actions.add_parser("propose", help="Propose work with an explicit graph placement")
+    propose.add_argument("flow_id", metavar="FLOW_ID")
+    propose.add_argument("--file", metavar="PATH", help="Structured placement/work request JSON; supports multiple nodes and dependencies")
+    propose.add_argument("--ref", metavar="REF", help="Final address segment for the new node, e.g. 'migration-check'")
+    propose.add_argument("--kind", metavar="KIND", help="Node kind: story, eval or gate")
+    propose.add_argument("--title", help="What the work is")
+    # Named --placement rather than --kind to keep it distinct from the NODE kind
+    # above; two arguments called kind on one command is a mistake waiting to happen.
+    propose.add_argument(
+        "--placement",
+        required=False,
+        choices=PLACEMENT_KINDS,
+        help="Where it goes: insert_before, insert_after, parallel_branch (needs --rejoin-at), existing_wave or new_wave",
+    )
+    propose.add_argument("--anchor", metavar="ADDRESS", help="Existing node address the placement is relative to (the three anchored kinds)")
+    propose.add_argument(
+        "--rejoin-at",
+        action="append",
+        default=[],
+        metavar="ADDRESS",
+        help="Where a parallel branch rejoins; repeatable, required for parallel_branch",
+    )
+    propose.add_argument("--epic-ref", metavar="REF", help="Epic segment (the two wave kinds)")
+    propose.add_argument("--wave-ref", metavar="REF", help="Wave segment (the two wave kinds)")
+    propose.add_argument("--requires", action="append", default=[], metavar="ADDRESS", help="Additional prerequisite address; repeatable")
+    propose.add_argument("--precedes", action="append", default=[], metavar="ADDRESS", help="Additional address this must precede; repeatable")
+    propose.add_argument("--issue", type=int, metavar="NUMBER", help="Existing issue this node adopts (nothing is created)")
+    propose.add_argument("--purpose", help="Why this addition is proposed, shown next to the graph it produces")
+    propose.add_argument(
+        "--request-text",
+        required=True,
+        help="Text-only authored suggestion when no placement flags/file are given; otherwise the request this explicit proposal answers",
+    )
+    propose.add_argument("--json", action="store_true", help="Print machine-readable output")
+
+    amendment_list = amend_actions.add_parser("list", help="List amendment drafts on a flow, newest first")
+    amendment_list.add_argument("flow_id", metavar="FLOW_ID")
+    amendment_list.add_argument("--state", action="append", default=[], choices=DRAFT_STATES, help="Only drafts in this state; repeatable")
+    amendment_list.add_argument("--json", action="store_true", help="Print machine-readable output")
+
+    for action, help_text in (
+        ("show", "Read one draft, including the proposal document it would apply"),
+        ("preview", "Show the whole proposed graph change without applying it"),
+    ):
+        read = amend_actions.add_parser(action, help=help_text)
+        read.add_argument("flow_id", metavar="FLOW_ID")
+        read.add_argument("draft_id", metavar="DRAFT_ID")
+        read.add_argument("--json", action="store_true", help="Print machine-readable output")
+
+    edit = amend_actions.add_parser("edit", help="Replace a pending draft's proposal, creating a new revision")
+    edit.add_argument("flow_id", metavar="FLOW_ID")
+    edit.add_argument("draft_id", metavar="DRAFT_ID")
+    edit.add_argument("--file", required=True, metavar="PATH", help="The revised proposal document (JSON)")
+    edit.add_argument("--reason", help="Why it was revised (recorded on the decision)")
+    edit.add_argument("--json", action="store_true", help="Print machine-readable output")
+
+    decline = amend_actions.add_parser("reject", help="Decline a pending draft; the plan in force is unchanged")
+    decline.add_argument("flow_id", metavar="FLOW_ID")
+    decline.add_argument("draft_id", metavar="DRAFT_ID")
+    decline.add_argument("--reason", help="Why it was declined (recorded on the decision)")
+    decline.add_argument("--yes", action="store_true", help="State the decision without a prompt, for scripts")
+    decline.add_argument("--json", action="store_true", help="Print machine-readable output")
+
+    approve = amend_actions.add_parser("accept", help="Apply a reviewed amendment as a new plan version")
+    approve.add_argument("flow_id", metavar="FLOW_ID")
+    approve.add_argument("draft_id", metavar="DRAFT_ID")
+    # Both preconditions are separate arguments rather than one combined token
+    # because they answer different questions — "is this the text I read?" and "is it
+    # still written against the plan I read it against?" — and a draft can fail either
+    # independently.
+    approve.add_argument(
+        "--expect-revision",
+        metavar="HASH",
+        help="Refuse unless the draft is still this exact revision. Required with --yes",
+    )
+    approve.add_argument(
+        "--expect-base-version",
+        type=int,
+        metavar="N",
+        help="Refuse unless the draft is still written against this plan version. Required with --yes",
+    )
+    approve.add_argument(
+        "--expect-base-hash",
+        metavar="HASH",
+        help="Refuse unless the draft is still based on this exact accepted-plan hash. Required with --yes",
+    )
+    approve.add_argument("--reason", help="Why it is being approved (recorded on the decision)")
+    approve.add_argument("--yes", action="store_true", help="With all --expect-* values, approve that exact revision without a prompt")
+    approve.add_argument("--json", action="store_true", help="Print machine-readable output")
     return root
 
 
@@ -2189,6 +3076,7 @@ HANDLERS = {
     "decisions": list_decisions,
     "cost": flow_cost,
     "gate": answer_gate,
+    "amendment": amendment,
 }
 
 
@@ -2231,6 +3119,7 @@ def main(argv=None):
         # sent a request to the collection path instead.
         if hasattr(args, "flow_id"):
             args.flow_id = flow_id_argument(args.flow_id)
+        validate_amendment_arguments(args)
         if getattr(args, "limit", None) is not None and not 1 <= args.limit <= 100:
             raise CliError("Use --limit between 1 and 100.", "usage_error", 1)
         if getattr(args, "offset", None) is not None and args.offset < 0:

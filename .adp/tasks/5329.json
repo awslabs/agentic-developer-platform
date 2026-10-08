@@ -1,0 +1,699 @@
+{
+  "version": 1,
+  "issue": 5329,
+  "updated_at": "2026-10-08T20:18:59.347Z",
+  "plan": [
+    {
+      "id": "pending-proposals",
+      "title": "Keep proposed work separate from the accepted plan",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "placement-review",
+      "title": "Make exact graph placement reviewable before approval",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-c2",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "scheduled-validation",
+      "title": "Schedule added work without losing progress or bypassing evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-c2",
+        "AC-04-t3",
+        "AC-04-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "live-qualification",
+      "title": "Qualify deployed behavior under existing authorization gates",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-t2",
+        "AC-08-t3"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "graph-safety",
+      "title": "Prevent changes that release work early or invalidate existing progress",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "approval-safety",
+      "title": "Keep approval authorized, revision-bound and safe to retry",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-t1",
+        "AC-06-t2",
+        "AC-06-c2",
+        "AC-06-t3",
+        "AC-06-c3",
+        "AC-06-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "cli-delivery",
+      "title": "Support the complete approval workflow without opening the dashboard",
+      "status": "done",
+      "taskIds": [
+        "AC-07-c1",
+        "AC-07-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "final-verification",
+      "title": "Verify compatibility and the final integrated revision",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-08-c1",
+        "AC-08-t1",
+        "AC-08-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Preserve inert, attributed proposals from humans and bound agents",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/pending_amendments.py",
+        "modules/gateway/src/orchestration/authoring_dispatch.py"
+      ],
+      "note": "Prior completed implementation retained unchanged. F1 does not alter proposal persistence or authority.",
+      "planStep": {
+        "id": "pending-proposals",
+        "title": "Keep proposed work separate from the accepted plan"
+      }
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify proposal attribution, persistence and unchanged execution state with gateway database fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_proposals_postgres.py",
+        "modules/gateway/tests/orchestration/test_pending_amendments.py",
+        "modules/gateway/tests/orchestration/test_amendment_draft_route.py",
+        "modules/gateway/tests/orchestration/test_amendment_review_routes.py",
+        "modules/gateway/tests/orchestration/test_authoring_recovery.py",
+        "modules/gateway/tests/orchestration/test_replan_authoring_dispatch.py"
+      ],
+      "note": "Prior persistence, attribution, recovery and review-route evidence retained. Unchanged suites were not repeated.",
+      "planStep": {
+        "id": "pending-proposals",
+        "title": "Keep proposed work separate from the accepted plan"
+      }
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Let dashboard users enter incoming and outgoing dependencies for every placement mode",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/orchestration/AmendmentReviewPanel.tsx"
+      ],
+      "note": "Prior implementation retained unchanged.",
+      "planStep": {
+        "id": "placement-review",
+        "title": "Make exact graph placement reviewable before approval"
+      }
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify explicit dependency submission and conflict display with panel component fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/orchestration/AmendmentReviewPanel.test.tsx"
+      ],
+      "note": "Prior 49-test frontend run and broader frontend evidence retained. Supplied pre-repair CI reports frontend success; frontend code is unchanged by F1.",
+      "planStep": {
+        "id": "placement-review",
+        "title": "Make exact graph placement reviewable before approval"
+      }
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve complete graph previews and exact reviewed revisions across API, CLI and UI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/orchestration/AmendmentReviewPanel.tsx",
+        "modules/gateway/frontend/src/services/orchestration.ts",
+        "modules/gateway/src/orchestration/amendment_impact.py",
+        "modules/gateway/src/orchestration/amendment_review_routes.py",
+        "modules/gateway/cli/adp-flow.py"
+      ],
+      "note": "Prior preview and exact-revision safeguards retained unchanged.",
+      "planStep": {
+        "id": "placement-review",
+        "title": "Make exact graph placement reviewable before approval"
+      }
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify placement edges, whole-graph impact and edited-revision acceptance with gateway and client fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_placement.py",
+        "modules/gateway/tests/orchestration/test_amendment_impact.py",
+        "modules/gateway/tests/orchestration/test_amendment_review_routes.py",
+        "modules/gateway/tests/cli/test_adp_flow.py",
+        "modules/gateway/frontend/src/__tests__/components/orchestration/AmendmentReviewPanel.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/orchestration.test.ts",
+        "modules/gateway/tests/orchestration/test_wave_metadata.py"
+      ],
+      "note": "Prior placement, client and accepted-wave-readback evidence retained. New AC-04 regressions additionally exercise exact hash/base-bound amendment approval.",
+      "planStep": {
+        "id": "placement-review",
+        "title": "Make exact graph placement reviewable before approval"
+      }
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Adopt follow-up issues while preserving completed history and scheduling eligible work",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/amend.py",
+        "modules/gateway/src/orchestration/amendment_issue_publisher.py",
+        "modules/gateway/src/orchestration/dispatch_pass.py",
+        "modules/gateway/tests/orchestration/test_amendment_scheduling.py"
+      ],
+      "note": "Adoption and preserved-history behavior retained. The dispatch repair prevents blocked evaluations from consuming the pass's machine-observation slot.",
+      "planStep": {
+        "id": "scheduled-validation",
+        "title": "Schedule added work without losing progress or bypassing evidence"
+      }
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify adoption, preserved history and automatic dispatch with a Superplane-shaped integration fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_scheduling.py",
+        "modules/gateway/tests/orchestration/test_dispatch_pass.py"
+      ],
+      "note": "Amendment scheduling and dispatch suites pass again within the current 238-test affected run. Prior integration evidence retained.",
+      "planStep": {
+        "id": "scheduled-validation",
+        "title": "Schedule added work without losing progress or bypassing evidence"
+      }
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Keep input-dependent validation blocked until trusted evidence can satisfy acceptance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/tick.py",
+        "modules/gateway/src/orchestration/dispatch_pass.py",
+        "modules/gateway/src/orchestration/repository_evaluation.py",
+        "modules/gateway/src/orchestration/repository_evaluation_provider.py",
+        "modules/gateway/tests/orchestration/amendment_evidence.py"
+      ],
+      "note": "Prior pending-node and trusted-evidence behavior retained. The demonstrated ready-node bypass is addressed explicitly by added task AC-04-c2 rather than hidden in earlier completion evidence.",
+      "planStep": {
+        "id": "scheduled-validation",
+        "title": "Schedule added work without losing progress or bypassing evidence"
+      }
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify withheld inputs and evidence-result gating with integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_scheduling.py",
+        "modules/gateway/tests/orchestration/amendment_evidence.py"
+      ],
+      "note": "Existing integrated input/evidence journey passes again within the 238-test run. Earlier coverage did not establish ready-machine-evaluation safety; new tests cover that gap. Provider evidence remains synthetic.",
+      "planStep": {
+        "id": "scheduled-validation",
+        "title": "Schedule added work without losing progress or bypassing evidence"
+      }
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify authorized live inputs and observed validation evidence on a deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: authorized operator, individual not named in supplied scope. Requires compatible deployment and existing authorization gates. Separate from code-stage approval; not attempted.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Qualify deployed behavior under existing authorization gates"
+      }
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Reject ambiguous or unsafe graph changes with actionable diagnostics",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/proposal.py",
+        "modules/gateway/src/orchestration/amend.py",
+        "modules/gateway/src/orchestration/amendment_impact.py"
+      ],
+      "note": "Prior graph-validation and amendment guards retained unchanged. F1 does not relax accepted graph or evidence contracts.",
+      "planStep": {
+        "id": "graph-safety",
+        "title": "Prevent changes that release work early or invalidate existing progress"
+      }
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify ambiguity, cycles, missing producers and eval cardinality with gateway unit fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_graph_safety.py",
+        "modules/gateway/tests/orchestration/test_amendment_placement.py",
+        "modules/gateway/tests/orchestration/test_amendment_impact.py",
+        "modules/gateway/tests/orchestration/test_proposal.py",
+        "modules/gateway/tests/orchestration/test_evaluation_proposal.py"
+      ],
+      "note": "Prior negative-path graph-safety evidence retained; unchanged validation suites were not repeated.",
+      "planStep": {
+        "id": "graph-safety",
+        "title": "Prevent changes that release work early or invalidate existing progress"
+      }
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify evidence-producer deadlock and running, completed or held-node dependency rejection",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_graph_safety.py",
+        "modules/gateway/tests/orchestration/test_amendment_impact.py",
+        "modules/gateway/tests/orchestration/test_amendment_review.py",
+        "modules/gateway/tests/orchestration/test_amend.py"
+      ],
+      "note": "Prior running, passed and awaiting-gate regression evidence retained. No state-reset or amendment-guard changes were introduced.",
+      "planStep": {
+        "id": "graph-safety",
+        "title": "Prevent changes that release work early or invalidate existing progress"
+      }
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Bind approval and retries to authorized actors, exact revisions and current execution state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/pending_amendments.py",
+        "modules/gateway/src/orchestration/amendment_review_routes.py",
+        "modules/gateway/src/orchestration/amendment_issue_publisher.py"
+      ],
+      "note": "Human identity, PLAN_APPROVE and exact-revision/base checks remain unchanged. F1 enforces accepted prerequisites during execution rather than changing approval authority.",
+      "planStep": {
+        "id": "approval-safety",
+        "title": "Keep approval authorized, revision-bound and safe to retry"
+      }
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Verify tenant, flow, run, permission and stale-approval denial with gateway fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_draft_route.py",
+        "modules/gateway/tests/orchestration/test_amendment_review_routes.py",
+        "modules/gateway/tests/orchestration/test_amendment_review.py",
+        "modules/gateway/tests/orchestration/test_amendment_publication_acceptance.py"
+      ],
+      "note": "Prior authorization and stale-approval evidence retained. Evaluation-acceptance tests pass in the current affected run; prerequisite state queries retain explicit tenant and flow filters.",
+      "planStep": {
+        "id": "approval-safety",
+        "title": "Keep approval authorized, revision-bound and safe to retry"
+      }
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Verify concurrent acceptance, publication retries and restart recovery with database/provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_pending_amendments_postgres.py",
+        "modules/gateway/tests/orchestration/test_amendment_issue_publisher.py",
+        "modules/gateway/tests/orchestration/test_amendment_proposals_postgres.py",
+        "modules/gateway/tests/orchestration/test_amendment_scheduling.py",
+        "modules/gateway/tests/orchestration/test_amendment_publication_acceptance.py"
+      ],
+      "note": "Prior acceptance-race and publication-recovery evidence retained. Scheduling/restart integration passes again; publication code is unchanged.",
+      "planStep": {
+        "id": "approval-safety",
+        "title": "Keep approval authorized, revision-bound and safe to retry"
+      }
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Deliver the complete amendment interaction through the installed CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp",
+        "modules/gateway/cli/adp-flow.py",
+        "modules/gateway/cli/adp_common.py",
+        "modules/gateway/cli/command-manifest.json",
+        "modules/gateway/cli/flow.md"
+      ],
+      "note": "Prior CLI workflow and distribution implementation retained unchanged.",
+      "planStep": {
+        "id": "cli-delivery",
+        "title": "Support the complete approval workflow without opening the dashboard"
+      }
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Verify real CLI command paths, exact approval, errors and installer/update availability with fixtures",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_flow.py",
+        "modules/gateway/tests/cli/test_adp_install.py",
+        "modules/gateway/tests/cli/test_adp_update.py",
+        "modules/gateway/tests/cli/test_command_manifest.py",
+        "modules/gateway/tests/test_cli_download.py"
+      ],
+      "note": "Prior 140 focused CLI/distribution passes and broader evidence retained. CLI content is unchanged and was not rerun locally.",
+      "planStep": {
+        "id": "cli-delivery",
+        "title": "Support the complete approval workflow without opening the dashboard"
+      }
+    },
+    {
+      "id": "AC-08-c1",
+      "kind": "code",
+      "criterion": "AC-08",
+      "title": "Preserve legacy consumers and integrate the amendment journey with the prepared base",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py",
+        "modules/gateway/src/orchestration/shared_amendment.py",
+        "modules/gateway/src/orchestration/draft_revision.py",
+        "modules/gateway/frontend/src/pages/GraphView.tsx",
+        "docs/design-notes/5329-amendment-review-loop.md"
+      ],
+      "note": "Earlier compatibility work retained. Prepared merge of base 2d0b4db4 is preserved with no unresolved conflicts. F1 changes only prerequisite enforcement and its tests.",
+      "planStep": {
+        "id": "final-verification",
+        "title": "Verify compatibility and the final integrated revision"
+      }
+    },
+    {
+      "id": "AC-08-t1",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Run integrated amendment fixtures, relevant gateway/frontend suites and security inspection",
+      "status": "done",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration",
+        "modules/gateway/tests/cli/test_adp_flow.py",
+        "modules/gateway/tests/cli/test_adp_common_deployment.py",
+        "modules/gateway/tests/cli/test_adp_launch.py",
+        "modules/gateway/tests/cli/test_adp_three_gateways.py",
+        "modules/gateway/tests/migrations/test_085_amendment_issue_bindings.py",
+        "modules/gateway/frontend/src/__tests__"
+      ],
+      "note": "Current F1 verification: 238 affected tests pass across ready-evaluation amendments, repository observation/production, evaluation acceptance, dispatch, tick and integrated amendment scheduling. Evidence: /tmp/adp-5329-f1-affected.log and /tmp/adp-5329-f1-affected.xml. Changed-file lint, format and whitespace checks pass. Focused security inspection covers tenant/flow isolation, credential-call ordering and unchanged approval authority; dedicated security-review tooling unavailable. Prior frontend/build and unchanged-area evidence retained.",
+      "planStep": {
+        "id": "final-verification",
+        "title": "Verify compatibility and the final integrated revision"
+      }
+    },
+    {
+      "id": "AC-08-t2",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Verify controller-published revision and applicable CI evidence before approval",
+      "status": "open",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_wave_metadata.py",
+        "modules/gateway/tests/orchestration/test_amendment_ready_evaluation.py",
+        "modules/gateway/tests/orchestration/test_repository_producer.py"
+      ],
+      "note": "Supplied canonical CI passes at aa2ec749daeaf2d3583ffab677f534070d79b586, including shard 8; this supersedes the earlier unexplained-shard note. It does not validate the local F1 repair. Await controller publication of the repair/prepared base merge, the resulting SHA, and applicable final-head checks. No approval or merge claimed.",
+      "planStep": {
+        "id": "final-verification",
+        "title": "Verify compatibility and the final integrated revision"
+      }
+    },
+    {
+      "id": "AC-08-t3",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Record deployed end-to-end qualification separately from code completion",
+      "status": "blocked",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: authorized operator, individual not named in supplied scope. Requires compatible deployment and authorized live execution. Separate from code-stage approval; no deployment or live run performed.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Qualify deployed behavior under existing authorization gates"
+      }
+    },
+    {
+      "id": "AC-06-c2",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Serialize published issue updates and bind approval to synchronized content",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/amendment_issue_publisher.py",
+        "modules/gateway/src/orchestration/pending_amendments.py",
+        "modules/gateway/src/orchestration/amendment_impact.py",
+        "modules/gateway/src/orchestration/amendment_review_routes.py",
+        "modules/gateway/src/orchestration/models.py",
+        "docs/design-notes/5329-amendment-review-loop.md"
+      ],
+      "note": "Prior durable write-intent fencing and synchronized-content acceptance repair retained unchanged.",
+      "planStep": {
+        "id": "approval-safety",
+        "title": "Keep approval authorized, revision-bound and safe to retry"
+      }
+    },
+    {
+      "id": "AC-06-t3",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Verify concurrent issue updates and edit/accept interleavings with SQLite and PostgreSQL fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_issue_publisher.py",
+        "modules/gateway/tests/orchestration/test_amendment_publication_acceptance.py",
+        "modules/gateway/tests/orchestration/test_amendment_review_routes.py"
+      ],
+      "note": "Prior SQLite/PostgreSQL concurrency, fencing, lost-response and replay evidence retained. These paths are unchanged.",
+      "planStep": {
+        "id": "approval-safety",
+        "title": "Keep approval authorized, revision-bound and safe to retry"
+      }
+    },
+    {
+      "id": "AC-06-c3",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Recover definitive issue-write rejections without releasing uncertain attempts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/amendment_issue_publisher.py",
+        "docs/design-notes/5329-amendment-review-loop.md"
+      ],
+      "note": "Previously verified repair at 936e0a2c8 retained unchanged. F1 does not affect publication rejection recovery.",
+      "planStep": {
+        "id": "approval-safety",
+        "title": "Keep approval authorized, revision-bound and safe to retry"
+      }
+    },
+    {
+      "id": "AC-06-t4",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Verify rejected create/update recovery and exact acceptance with SQLite and PostgreSQL fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_issue_publisher.py",
+        "modules/gateway/tests/orchestration/test_amendment_publication_acceptance.py"
+      ],
+      "note": "Prior 270-test affected run, including 56 rejection/recovery cases, retained as evidence for unchanged publication code.",
+      "planStep": {
+        "id": "approval-safety",
+        "title": "Keep approval authorized, revision-bound and safe to retry"
+      }
+    },
+    {
+      "id": "AC-04-c2",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Enforce current required inputs at every ready machine-evaluation entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/accepted_node.py",
+        "modules/gateway/src/orchestration/dispatch_pass.py",
+        "modules/gateway/src/orchestration/repository_evaluation.py",
+        "modules/gateway/src/orchestration/repository_producer.py"
+      ],
+      "note": "Added for demonstrated F1. Dispatch, direct observation and producer admission now refuse unmet accepted inputs with a deduplicated named blocker. Rechecks occur after provider reads/authorization and before success or execution creation. Node-input state reads bypass stale ORM values. No state reset, permission expansion or evidence-contract change.",
+      "planStep": {
+        "id": "scheduled-validation",
+        "title": "Schedule added work without losing progress or bypassing evidence"
+      }
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify exact-revision input amendments and repeated dispatch with PostgreSQL fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_ready_evaluation.py"
+      ],
+      "note": "Two regressions use real draft registration and exact hash/base-bound acceptance on an untouched ready evaluation. Repeated dispatch/direct observation stays blocked with zero attempts and no provider calls; a subsequent authorized-input amendment permits trusted synthetic evidence to pass the node. Failed before repair; pass in the 238-test run. Evidence: /tmp/adp-5329-f1-amendment-before.log and /tmp/adp-5329-f1-affected.xml.",
+      "planStep": {
+        "id": "scheduled-validation",
+        "title": "Schedule added work without losing progress or bypassing evidence"
+      }
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify direct producer blocking and input changes during provider reads with PostgreSQL fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_amendment_ready_evaluation.py",
+        "modules/gateway/tests/orchestration/test_repository_producer.py"
+      ],
+      "note": "Six regressions cover direct observer/producer admission, repeated blocking without credentials/claims/executions, resumption when a prerequisite passes, and changes during observation, preflight or final authorization. Boundary tests exposed stale ORM reads and premature rechecks before correction. All pass in the 238-test run. Real PostgreSQL; synthetic provider responses. Evidence: /tmp/adp-5329-f1-before.log, /tmp/adp-5329-f1-boundary-before.log, /tmp/adp-5329-f1-authorization-before.log and /tmp/adp-5329-f1-affected.xml.",
+      "planStep": {
+        "id": "scheduled-validation",
+        "title": "Schedule added work without losing progress or bypassing evidence"
+      }
+    }
+  ]
+}

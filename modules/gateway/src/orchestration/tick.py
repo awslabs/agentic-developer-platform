@@ -343,6 +343,15 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
         report.blocked[candidate.node_id] = blocking
         return
 
+    node = await session.get(OrchestrationNode, candidate.node_id)
+    if node is not None and node.org_id == candidate.org_id:
+        from .accepted_node import unresolved_required_inputs
+
+        unresolved = await unresolved_required_inputs(session, node)
+        if unresolved:
+            report.blocked[candidate.node_id] = [f"required_input:{item.name}:{item.source}" for item in unresolved]
+            return
+
     if candidate.kind == NodeKind.EVAL.value:
         from datetime import UTC, datetime
 

@@ -148,7 +148,7 @@ def amended_proposal(*, org_id: str = ORG_A, flow: str = FLOW, extra_gate: bool 
     """
     nodes = [
         ProposedNode(address=address("story-a", flow=flow), kind="story", title="Story A"),
-        ProposedNode(address=address("story-b", flow=flow), kind="story", title="Story B"),
+        ProposedNode(address=address("story-b", flow=flow), kind="story", title="Story B", issue_ref="5329"),
         ProposedNode(address=address("eval", flow=flow), kind="eval", title="Wave 1 eval"),
         ProposedNode(address=address("deploy-gate", flow=flow, wave="wave-2"), kind="gate", title="Deploy?"),
     ]

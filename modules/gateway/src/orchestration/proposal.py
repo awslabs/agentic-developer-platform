@@ -64,6 +64,7 @@ from .state import NodeState
 __all__ = [
     "ADDRESS_PATTERN",
     "LoopProposal",
+    "NamedInputPrerequisite",
     "ProposedEdge",
     "ProposedNode",
     "Violation",
@@ -112,6 +113,16 @@ class Violation:
         return f"{self.rule}: {self.message}{location}"
 
 
+class NamedInputPrerequisite(BaseModel):
+    """A named prerequisite, never credential material."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    source: str = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=500)
+
+
 class ProposedNode(BaseModel):
     """One executable node in a proposed plan.
 
@@ -135,6 +146,14 @@ class ProposedNode(BaseModel):
     issue_ref: str | None = None
     # Stored in the accepted plan document; absence retains human mode.
     evaluation: dict | None = None
+    proposal_identity: str | None = Field(default=None, min_length=1, max_length=255)
+    repository_identity: str | None = Field(default=None, min_length=1, max_length=255)
+    provider_repository_id: int | None = Field(default=None, gt=0)
+    execution_owner: str | None = Field(default=None, min_length=1, max_length=255)
+    execution_adapter: str | None = Field(default=None, min_length=1, max_length=128)
+    criteria: list[str] = Field(default_factory=list, max_length=64)
+    required_inputs: list[NamedInputPrerequisite] = Field(default_factory=list, max_length=32)
+    evidence_expectations: list[str] = Field(default_factory=list, max_length=64)
 
     # Executor identity is covered by the plan hash, separately from authority.
     executor: ExecutorAssignment | None = None
@@ -601,7 +620,7 @@ def _work_identity(issue_ref: str | None) -> str | None:
 
 
 def _resolvable_adjacency(proposal: LoopProposal) -> dict[str, list[str]]:
-    """The dependency graph over edges that can actually be followed.
+    """The dependency graph over edges and resolvable node input prerequisites.
 
     Declared once and shared by rule 3 (cycles) and rule 6 (same-issue ordering)
     so the two rules cannot disagree about what the graph is. Only *resolvable*
@@ -621,6 +640,12 @@ def _resolvable_adjacency(proposal: LoopProposal) -> dict[str, list[str]]:
             continue  # A self-edge is rule 3's one-node cycle, not an ordering.
         if edge.from_address in declared and edge.to_address in declared:
             adjacency[edge.from_address].append(edge.to_address)
+
+    for node in proposal.nodes:
+        for prerequisite in node.required_inputs:
+            source = prerequisite.source.strip()
+            if source.startswith("node:") and source[5:] in declared:
+                adjacency[source[5:]].append(node.address)
 
     return adjacency
 
@@ -961,6 +986,129 @@ def _check_evaluation_specs(proposal: LoopProposal) -> list[Violation]:
     return violations
 
 
+def _check_criterion_coverage(proposal: LoopProposal) -> list[Violation]:
+    """Require declared criteria to have one executable evidence producer."""
+    from .evaluation_contract import specification
+
+    violations: list[Violation] = []
+    producers: dict[str, list[ProposedNode]] = {}
+    by_address = {node.address: node for node in proposal.nodes}
+    parents: dict[str, set[str]] = {address: set() for address in by_address}
+    for source, successors in _resolvable_adjacency(proposal).items():
+        for target in successors:
+            parents[target].add(source)
+
+    for node in proposal.nodes:
+        for criterion in node.criteria:
+            producers.setdefault(criterion, []).append(node)
+        if node.required_inputs:
+            for item in node.required_inputs:
+                if not item.source.startswith(("environment:", "environment_connection:", "repository:", "node:")):
+                    violations.append(
+                        Violation(
+                            "required_input_source_unsupported",
+                            "Required input sources must use environment:, environment_connection:, repository:, "
+                            "or node: so readiness can resolve them",
+                            node.address,
+                        )
+                    )
+        if node.kind == NodeKind.EVAL.value and (node.criteria or node.evidence_expectations) and node.evaluation is None:
+            violations.append(
+                Violation(
+                    "criterion_producer_missing",
+                    "Validation criteria and evidence expectations require an executable evaluation specification; "
+                    "an issue or worker result alone is not trusted evidence",
+                    node.address,
+                )
+            )
+        if node.kind == NodeKind.GATE.value and node.criteria:
+            violations.append(Violation("criterion_producer_missing", "A human gate cannot produce validation evidence for criteria", node.address))
+
+        if node.kind == NodeKind.EVAL.value and node.evaluation is not None:
+            try:
+                spec = specification(node.evaluation)
+            except ValueError:
+                spec = None
+            if spec is not None:
+                required = {item.criterion_id for item in getattr(spec, "criteria", []) if item.required}
+                required.update(item.criterion_id for item in getattr(spec, "external_pull_requests", []))
+                required.update(item.address for item in getattr(spec, "predecessors", []))
+                for workflow in getattr(spec, "workflows", []):
+                    required.add(workflow.criterion_id)
+                    required.update(predicate.criterion_id for artifact in workflow.artifacts for predicate in artifact.predicates)
+                qualification = getattr(spec, "qualification", None)
+                if qualification is not None:
+                    required.update(item.criterion_id for item in qualification.criteria)
+                missing = sorted(set(node.criteria) - required)
+                if missing:
+                    violations.append(
+                        Violation(
+                            "criterion_producer_missing",
+                            f"Declared criteria {missing} have no mandatory check in this evaluation; "
+                            "add required evidence checks or a separate producer",
+                            node.address,
+                        )
+                    )
+                if "trusted-live-observation" in node.evidence_expectations and spec.evidence_schema in {
+                    "repository-evaluation/v1",
+                    "workflow-evaluation/v1",
+                }:
+                    violations.append(
+                        Violation(
+                            "evidence_expectation_unsupported",
+                            "This evidence contract does not attest live qualification; use a live evaluation contract or declare trusted-evaluation",
+                            node.address,
+                        )
+                    )
+
+        allowed_expectations = {
+            NodeKind.STORY.value: {"verified-merge"},
+            NodeKind.EVAL.value: {"trusted-evaluation", "trusted-live-observation"},
+            NodeKind.GATE.value: {"human-approval"},
+        }.get(node.kind, set())
+        for expectation in node.evidence_expectations:
+            if expectation not in allowed_expectations:
+                violations.append(
+                    Violation(
+                        "evidence_expectation_unsupported",
+                        f"Evidence expectation {expectation!r} is not enforced for {node.kind!r} nodes",
+                        node.address,
+                    )
+                )
+
+        if node.kind == NodeKind.EVAL.value and (node.criteria or node.evidence_expectations):
+            wave = "/".join(node.address.split("/")[:3])
+            pending = list(parents.get(node.address, set()))
+            seen: set[str] = set()
+            while pending:
+                address = pending.pop()
+                if address in seen:
+                    continue
+                seen.add(address)
+                parent = by_address.get(address)
+                if parent is not None and parent.kind == NodeKind.GATE.value and address.startswith(wave + "/"):
+                    violations.append(
+                        Violation(
+                            "validation_behind_result_gate",
+                            f"Validation {node.address!r} is downstream of same-wave gate {address!r}; place the evidence producer before the gate",
+                            node.address,
+                        )
+                    )
+                    break
+                pending.extend(parents.get(address, set()))
+
+    for criterion, nodes in sorted(producers.items()):
+        if len(nodes) > 1:
+            violations.append(
+                Violation(
+                    "criterion_producer_ambiguous",
+                    f"Criterion {criterion!r} has multiple producers: {[node.address for node in nodes]}",
+                    criterion,
+                )
+            )
+    return violations
+
+
 def _check_display_metadata(proposal: LoopProposal) -> list[Violation]:
     waves = set()
     for node in proposal.nodes:
@@ -1017,6 +1165,7 @@ def validate_proposal(proposal: LoopProposal) -> list[Violation]:
         *_check_edges(proposal),
         *_check_wave_evals(proposal),
         *_check_same_issue_ordering(proposal),
+        *_check_criterion_coverage(proposal),
     ]
 
 

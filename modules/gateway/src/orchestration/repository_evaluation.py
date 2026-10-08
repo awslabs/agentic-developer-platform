@@ -312,6 +312,27 @@ async def observe_repository_evaluation(session, node, *, provider=None):
         return True
 
 
+async def block_on_required_inputs(session, node):
+    from .accepted_node import unresolved_required_inputs
+
+    unresolved = await unresolved_required_inputs(session, node)
+    if not unresolved:
+        return False
+    await record(
+        session,
+        node,
+        dict(
+            action="repository_evaluation_blocked",
+            block_code="required_inputs_unavailable",
+            owner="flow-owner",
+            required_input="; ".join(f"{item.name}: {item.source}" for item in unresolved),
+            next_action="Satisfy the named prerequisites under the accepted plan before retrying this evaluation.",
+        ),
+        rejection=True,
+    )
+    return True
+
+
 async def _observe_repository_evaluation(session, node, *, provider=None):
     accepted = await accepted_evaluation(session, node)
     if accepted is None or accepted[1].evidence_schema not in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
@@ -325,6 +346,8 @@ async def _observe_repository_evaluation(session, node, *, provider=None):
         require(node.state == "ready", "node_not_ready")
         flow = await session.get(OrchestrationFlow, node.flow_id)
         require(flow is not None and flow.org_id == node.org_id and flow.state in {"pending", "running"}, "flow_not_running")
+        if await block_on_required_inputs(session, node):
+            return True
         if spec.producer is not None:
             from .repository_producer import admit_producer
 
@@ -374,6 +397,9 @@ async def _observe_repository_evaluation(session, node, *, provider=None):
         require(fresh is not None and fresh[1] == spec and node.state == "ready" and flow.state in {"pending", "running"}, "scope_changed")
         require(await sources_for(session, node, current, spec, lock=True) == sources, "source_changed")
         require(await authorize(session, node, current, spec, binding, provider) == authority, "evaluation_authority_changed")
+        if await block_on_required_inputs(session, node):
+            await settlement.commit()
+            return True
         receipt = receipt_model(spec)(
             org_id=node.org_id,
             flow_id=node.flow_id,

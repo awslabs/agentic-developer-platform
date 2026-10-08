@@ -255,6 +255,27 @@ engine plan. Noninteractive acceptance requires both `--yes` and
 `--expect-plan-hash HASH`. See the [delivery flow guide](flow.md) for supported
 commands, deployment prerequisites and the remaining full-inception limitations.
 
+To add work to a plan that is already running, amend it rather than submitting a
+new one:
+
+```bash
+adp flow amendment propose FLOW_ID --request-text "add cleanup validation"
+adp flow amendment propose FLOW_ID --ref REF --kind eval --title T \
+    --placement insert_before --anchor FLOW/EPIC/WAVE/NODE \
+    --request-text "why this needs adding"
+adp flow amendment list FLOW_ID                   # what is waiting
+adp flow amendment preview FLOW_ID DRAFT_ID       # the whole graph change; applies nothing
+adp flow amendment accept FLOW_ID DRAFT_ID \
+    --expect-revision HASH --expect-base-version N --expect-base-hash HASH --yes
+```
+
+Placement resolves to explicit node addresses and edges — a wave number is not a
+placement — and never silently drops an existing dependency. Editing a draft makes
+a new revision and voids approval of the earlier one, so acceptance binds the
+revision and exact base plan version/hash you reviewed and exits nonzero, having
+changed nothing, when any has moved. Where the amendment API is not served, the commands
+report the capability gap; they never fall back to applying a plan.
+
 ## Using the scripts directly (no `adp`)
 
 The rest of this document covers the underlying scripts directly. Everything below

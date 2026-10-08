@@ -8858,6 +8858,278 @@
       ]
     },
     {
+      "command": "adp flow amendment accept",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "flows.approve.write",
+      "flags": [
+        "--expect-base-hash",
+        "--expect-base-version",
+        "--expect-revision",
+        "--json",
+        "--reason",
+        "--yes"
+      ],
+      "arguments": [
+        "flow_id",
+        "draft_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/orchestration/**"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "flows.approve.write"
+      ]
+    },
+    {
+      "command": "adp flow amendment edit",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "flows.approve.write",
+      "flags": [
+        "--file",
+        "--json",
+        "--reason"
+      ],
+      "arguments": [
+        "flow_id",
+        "draft_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/orchestration/**"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "flows.approve.write"
+      ]
+    },
+    {
+      "command": "adp flow amendment list",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "flows.read",
+      "flags": [
+        "--json",
+        "--state"
+      ],
+      "arguments": [
+        "flow_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/orchestration/**"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "flows.read"
+      ]
+    },
+    {
+      "command": "adp flow amendment preview",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "flows.read",
+      "flags": [
+        "--json"
+      ],
+      "arguments": [
+        "flow_id",
+        "draft_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/orchestration/**"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "flows.read"
+      ]
+    },
+    {
+      "command": "adp flow amendment propose",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "flows.approve.write",
+      "flags": [
+        "--anchor",
+        "--epic-ref",
+        "--file",
+        "--issue",
+        "--json",
+        "--kind",
+        "--placement",
+        "--precedes",
+        "--purpose",
+        "--ref",
+        "--rejoin-at",
+        "--request-text",
+        "--requires",
+        "--title",
+        "--wave-ref"
+      ],
+      "arguments": [
+        "flow_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/orchestration/**"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "flows.approve.write"
+      ]
+    },
+    {
+      "command": "adp flow amendment reject",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "flows.approve.write",
+      "flags": [
+        "--json",
+        "--reason",
+        "--yes"
+      ],
+      "arguments": [
+        "flow_id",
+        "draft_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/orchestration/**"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "flows.approve.write"
+      ]
+    },
+    {
+      "command": "adp flow amendment show",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "flows.read",
+      "flags": [
+        "--json"
+      ],
+      "arguments": [
+        "flow_id",
+        "draft_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/orchestration/**"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "flows.read"
+      ]
+    },
+    {
       "command": "adp admin gitlab configure",
       "helper": "adp-gitlab.py",
       "status": "shipped",

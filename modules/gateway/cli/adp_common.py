@@ -47,11 +47,20 @@ def normalize_error_code(code):
 
 
 class CliError(Exception):
-    def __init__(self, message, code="operation_failed", exit_code=5, *, status_code=None):
+    def __init__(self, message, code="operation_failed", exit_code=5, *, status_code=None, server_message=None):
         super().__init__(message)
         self.code = normalize_error_code(code)
         self.exit_code = ERROR_EXIT_CODES.get(self.code, exit_code)
         self.status_code = status_code
+        #: The server's own `detail["message"]`, when it sent one, kept separate from
+        #: the assembled human message above. A caller that knows the operation can
+        #: show it; the generic path does not, so no existing output changes.
+        #:
+        #: Worth having because some refusals compose advice this layer cannot
+        #: re-derive — an amendment refused as `draft_not_pending` names the successor
+        #: revision to read, and a generic "read its current status before retrying"
+        #: throws that away and leaves the operator to find it by hand.
+        self.server_message = server_message
 
 
 class Parser(argparse.ArgumentParser):
@@ -219,6 +228,7 @@ class Api:
                 return json.loads(payload)
         except urllib.error.HTTPError as exc:
             code = "http_error"
+            served = None
             try:
                 payload = json.load(exc)
                 detail = payload.get("detail", {}) if isinstance(payload, dict) else {}
@@ -227,6 +237,11 @@ class Api:
                     reason = detail.get("error", detail.get("reason", ""))
                 if isinstance(reason, str) and re.fullmatch(r"[a-z_]{1,80}", reason):
                     code = normalize_error_code(reason)
+                if isinstance(detail, dict) and isinstance(detail.get("message"), str):
+                    # Bounded: this is remote text that may reach a terminal, so it is
+                    # carried at a length that cannot flood one, and only ever as a
+                    # separate attribute a caller opts into.
+                    served = detail["message"][:2000]
             except (ValueError, AttributeError):
                 pass
             hints = {
@@ -245,7 +260,13 @@ class Api:
                 hints.get(exc.code, "Check status before retrying; an interrupted request may have changed configuration."),
             )
             exit_code = ERROR_EXIT_CODES.get(code, {401: 2, 403: 3}.get(exc.code, 5))
-            raise CliError(f"ADP returned HTTP {exc.code} ({code}). {hint}", code, exit_code, status_code=exc.code) from None
+            raise CliError(
+                f"ADP returned HTTP {exc.code} ({code}). {hint}",
+                code,
+                exit_code,
+                status_code=exc.code,
+                server_message=served,
+            ) from None
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
             if method.upper() in {"POST", "PUT", "PATCH", "DELETE"}:
                 raise CliError(

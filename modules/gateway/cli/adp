@@ -1786,6 +1786,11 @@ Follow autonomous delivery (AI-DLC flows):
                           Submit a prepared plan for approval
     flow draft preview|save FLOW_ID --file plan.json
                           Revise an unapproved draft using explicit version/hash bindings
+    flow amendment propose|list|show|preview|edit|reject FLOW_ID [DRAFT_ID]
+                          Propose and review changes without applying them; see --help
+    flow amendment accept FLOW_ID DRAFT_ID --expect-revision HASH
+                          --expect-base-version N --expect-base-hash HASH --yes
+                          Approve that exact revision and schedule eligible work
 
 Check what works here, and why something failed:
     capabilities [--json] [--operation ID]
@@ -2085,6 +2090,11 @@ main() {
                 exit 1
             fi
         fi
+    fi
+    if [ "${command}" = "flow" ] && [ "${1:-}" = "amendment" ] && [ "$#" -le 3 ]; then
+        case "${!#}" in
+            --help|-h) local_tool_setup=true ;;
+        esac
     fi
     case "${command}" in
         deployment|help|--help|-h|version|--version|-v|login|logout|import|refresh|update|status|tenant|access|platform|daemon|"")

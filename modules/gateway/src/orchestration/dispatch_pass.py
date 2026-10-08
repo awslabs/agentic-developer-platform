@@ -719,16 +719,27 @@ async def _dispatch_one_unclaimed(
     reject the message after the node had already committed to running, which is
     the invisible-dispatch failure by another route.
     """
-    # READY may predate an amendment that added a prerequisite. Recheck under
-    # the candidate row lock before dispatching against the current topology.
+    # READY may predate an amendment that added a prerequisite or input. Recheck
+    # both under the candidate row lock before dispatching.
+    from .accepted_node import accepted_node_contract, unresolved_required_inputs
     from .tick import _predecessor_states, _unsatisfied
 
     if _unsatisfied(await _predecessor_states(session, org_id=node.org_id, node_id=node.id)):
         return
+    unresolved = await unresolved_required_inputs(session, node)
+    if unresolved:
+        report.record(node.org_id, "undispatchable")
+        return
+    contract = await accepted_node_contract(session, node)
+    if contract is not None:
+        expected_owner = EVALUATION_PERSONA if node.kind == NodeKind.EVAL.value else config.persona
+        if contract.node.execution_owner not in {None, expected_owner} or contract.node.execution_adapter not in {None, "engine_dispatch"}:
+            report.record(node.org_id, "undispatchable")
+            return
+        if contract.node.repository_identity and "/" in contract.node.repository_identity:
+            config = replace(config, repo=contract.node.repository_identity)
     org_id = node.org_id
     observed_attempts = node.attempts
-
-    from dataclasses import replace
 
     from .executor_assignment import accepted_executor_persona
 
@@ -799,6 +810,10 @@ async def _dispatch_one_unclaimed(
             repository_id = await resolve_repository_id(org_id=org_id, installation_id=installation_id, repo=config.repo)
         except Exception:
             logger.warning("orchestration PR binding: repository identity unavailable node=%s", node.id)
+            report.record(org_id, "undispatchable")
+            return
+        if contract is not None and contract.node.provider_repository_id not in {None, repository_id}:
+            logger.warning("orchestration PR binding: accepted repository identity changed node=%s", node.id)
             report.record(org_id, "undispatchable")
             return
 
@@ -1419,13 +1434,21 @@ async def _shared_continuation(session, node) -> bool:
 
 
 async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None:
+    from .accepted_node import accepted_node_contract
     from .evaluation_plan import accepted_evaluation, managed_evaluation
     from .work_admission import admit, enabled, require_authority, resolve_repository_id
     from .work_claims import ClaimOwner, OwnerKind, WorkClaimError
 
-    if await managed_evaluation(session, node):
-        from .repository_evaluation import observe_repository_evaluation
+    contract = await accepted_node_contract(session, node)
+    if contract is not None and contract.node.repository_identity and "/" in contract.node.repository_identity:
+        config = replace(config, repo=contract.node.repository_identity)
 
+    if await managed_evaluation(session, node):
+        from .repository_evaluation import block_on_required_inputs, observe_repository_evaluation
+
+        if await block_on_required_inputs(session, node):
+            report.record(node.org_id, "undispatchable")
+            return
         accepted = await accepted_evaluation(session, node)
         if accepted is not None and accepted[1].evidence_schema in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
             if not report._repository_evaluation_attempted:
@@ -1483,6 +1506,8 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
     if installation is None:
         raise WorkClaimError("installation_unresolved", "Ownership requires a tenant installation.")
     repository_id = await resolve_repository_id(org_id=node.org_id, installation_id=installation, repo=config.repo)
+    if contract is not None and contract.node.provider_repository_id not in {None, repository_id}:
+        raise WorkClaimError("repository_changed", "The accepted immutable repository identity no longer matches the routed repository.")
     issue = int(str(node.issue_ref).lstrip("#"))
     async with session.begin_nested():
         claim = await admit(

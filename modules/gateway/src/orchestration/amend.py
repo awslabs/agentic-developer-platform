@@ -82,7 +82,89 @@ __all__ = [
     "AmendmentContext",
     "FlowNotFoundError",
     "amend_plan",
+    "definition_change_refusal",
+    "prerequisites_change_refused",
 ]
+
+
+def prerequisites_change_refused(*, state: NodeState | str, before: set, after: set) -> bool:
+    """Whether changing this node's prerequisites is refused, given its state.
+
+    The rule: a node past `pending`/`ready` has begun, and its *incoming* edge set is
+    what the engine used to decide it could begin. Changing that set after the fact
+    either retroactively adds a prerequisite to work already in flight, or removes one
+    the node was allowed to start on — neither is representable, so the amendment is
+    refused and the author is told to use a new address instead.
+
+    Only the incoming set matters. A started node may gain *successors* freely: that
+    delays other work, which is the normal shape of an insertion, and it changes nothing
+    about the decision to start this node.
+
+    Pure, takes opaque hashables, and lives here beside the refusal it describes so the
+    preview can import it rather than restate it (R-N2a). `amend_plan` compares node-id
+    sets because that is what its edge rows hold; `amendment_impact` compares graph
+    addresses because it has no ids for nodes that do not exist yet. Both are asking one
+    question, and a second copy of it is how a preview comes to promise an acceptance
+    that then refuses.
+    """
+    return NodeState(state) not in {NodeState.PENDING, NodeState.READY} and before != after
+
+
+def definition_change_refusal(
+    *,
+    address: str,
+    state: NodeState | str,
+    attempts: int,
+    current_kind: str,
+    current_issue_ref: str | None,
+    proposed_kind: str,
+    proposed_issue_ref: str | None,
+    current_document: dict | None = None,
+    proposed_document: dict | None = None,
+) -> str | None:
+    """Why reusing this address is refused, or None if the change is allowed.
+
+    Returns the refusal message rather than a boolean so the preview reports the same
+    sentence acceptance will raise, instead of a paraphrase a reader has to match up.
+
+    Refusals, in the order `_reconcile_definitions` applies them:
+
+    * A **superseded** address is spent. Reusing it would resurrect an execution
+      identity that a prior amendment retired, and `SUPERSEDED` has no outgoing
+      transition, so there is no state the row could legally move to.
+    * **Kind** is execution identity. A story that becomes an eval keeps the row's
+      attempts and evidence while changing what that evidence was supposed to prove.
+    * **`issue_ref`** may be corrected only while the node is untouched. Re-pointing a
+      started node at another issue re-homes work already attributed to the first.
+    * Execution requirements cannot reinterpret a started node's retained history.
+      New evidence criteria, input prerequisites or execution bindings need a new address.
+
+    `title` is deliberately not here: it is prose, it changes nothing about execution,
+    and `_reconcile_definitions` updates it unconditionally.
+    """
+    if NodeState(state) is NodeState.SUPERSEDED:
+        return f"cannot reuse superseded node {address!r}; use a new node address"
+    if current_kind != proposed_kind:
+        return f"cannot change kind of node {address!r}; use a new node address"
+    if current_issue_ref != proposed_issue_ref and (attempts or NodeState(state) not in {NodeState.PENDING, NodeState.READY}):
+        return f"cannot change issue_ref of started node {address!r}; use a new node address"
+    if proposed_document is not None and (attempts or NodeState(state) not in {NodeState.PENDING, NodeState.READY}):
+        before = _execution_definition(current_document or {})
+        after = _execution_definition(proposed_document)
+        changed = sorted(key for key in before if before[key] != after[key])
+        if changed:
+            return f"cannot change execution requirements {changed} of started node {address!r} (state {state}); use a new node address"
+    return None
+
+
+def _execution_definition(document: dict) -> dict:
+    definition = {
+        key: document.get(key)
+        for key in ("repository_identity", "provider_repository_id", "execution_owner", "execution_adapter", "executor", "evaluation")
+    }
+    definition.update({key: sorted(set(document.get(key) or [])) for key in ("criteria", "evidence_expectations")})
+    definition["required_inputs"] = sorted({item["source"].strip() for item in document.get("required_inputs") or []})
+    return definition
 
 
 class FlowNotFoundError(LookupError):
@@ -309,7 +391,7 @@ async def amend_plan(
             .scalars()
             .all()
         )
-        _reconcile_definitions(existing_nodes, proposal)
+        _reconcile_definitions(existing_nodes, proposal, base_document=in_force.plan_document if in_force is not None else {})
         nodes_superseded = _supersede_absent_nodes(
             existing_nodes,
             proposed_addresses=proposed_addresses,
@@ -335,13 +417,12 @@ async def amend_plan(
         for node in existing_nodes:
             if address_of(flow.slug, node) not in proposed_addresses:
                 continue
-            if NodeState(node.state) not in {NodeState.PENDING, NodeState.READY}:
-                old_inputs = {source for source, target in before if target == node.id}
-                new_inputs = {source for source, target in desired if target == node.id}
-                if old_inputs != new_inputs:
-                    raise ProposalRejectedError(
-                        f"cannot change prerequisites of started node {address_of(flow.slug, node)!r}; use a new node address"
-                    )
+            if prerequisites_change_refused(
+                state=node.state,
+                before={source for source, target in before if target == node.id},
+                after={source for source, target in desired if target == node.id},
+            ):
+                raise ProposalRejectedError(f"cannot change prerequisites of started node {address_of(flow.slug, node)!r}; use a new node address")
         for edge in existing_edges:
             if (edge.from_node_id, edge.to_node_id) not in desired:
                 await session.delete(edge)
@@ -409,22 +490,29 @@ async def amend_plan(
         )
 
 
-def _reconcile_definitions(existing_nodes: list[OrchestrationNode], proposal: LoopProposal) -> None:
+def _reconcile_definitions(existing_nodes: list[OrchestrationNode], proposal: LoopProposal, *, base_document: dict) -> None:
     """Update unstarted routing without changing execution identity or history."""
     proposed_by_address = {node.address: node for node in proposal.nodes}
+    previous = {node["address"]: node for node in base_document.get("nodes", [])}
     for node in existing_nodes:
         address = address_of(proposal.flow_slug, node)
         proposed = proposed_by_address.get(address)
         if proposed is None:
             continue
-        if node.state == NodeState.SUPERSEDED.value:
-            raise ProposalRejectedError(f"cannot reuse superseded node {address!r}; use a new node address")
-        if node.kind != proposed.kind:
-            raise ProposalRejectedError(f"cannot change kind of node {address!r}; use a new node address")
-        if node.issue_ref != proposed.issue_ref:
-            if node.attempts or NodeState(node.state) not in {NodeState.PENDING, NodeState.READY}:
-                raise ProposalRejectedError(f"cannot change issue_ref of started node {address!r}; use a new node address")
-            node.issue_ref = proposed.issue_ref
+        refusal = definition_change_refusal(
+            address=address,
+            state=node.state,
+            attempts=node.attempts,
+            current_kind=node.kind,
+            current_issue_ref=node.issue_ref,
+            proposed_kind=proposed.kind,
+            proposed_issue_ref=proposed.issue_ref,
+            current_document=previous.get(address),
+            proposed_document=proposed.model_dump(mode="json"),
+        )
+        if refusal is not None:
+            raise ProposalRejectedError(refusal)
+        node.issue_ref = proposed.issue_ref
         node.title = proposed.title
 
 

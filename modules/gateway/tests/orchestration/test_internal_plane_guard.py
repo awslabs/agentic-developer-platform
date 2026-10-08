@@ -532,6 +532,46 @@ class TestOrchestrationRouterIsOperatorPlane:
             # the run credential, which is strictly narrower. See
             # `src/agentauth/pr_binding_routes.py`.
             ("/orchestration/flows/{flow_id}/nodes/{node_id}/pull-request-recovery", "POST"): "Permission.PLAN_APPROVE",
+            # Issue #5329: the amendment review loop — propose, preview the graph change,
+            # edit, reject, accept. `PLAN_APPROVE` on all seven, including the two GETs,
+            # and each is worth stating for its own reason rather than by a blanket rule.
+            #
+            # `proposals` files an INERT pending draft, which is the one entry here that
+            # could plausibly argue for PLAN_DRAFT by analogy with #4528/#4529. It does not
+            # get it: those routes exist so an *agent* can publish what it authored, and
+            # their justification rests on the author having no say in what happens next.
+            # This route is the operator surface — the same human then previews and accepts
+            # — so putting it behind approval authority keeps "who may propose against a
+            # plan of record" and "who may approve" as one deliberate grant instead of two
+            # that drift.
+            #
+            # `edit` is the load-bearing one. It writes no plan, so a weaker permission
+            # looks defensible; it is PLAN_APPROVE because an edit chooses *what a human
+            # will be asked to approve*. An agent that could edit a pending draft could
+            # rewrite it after a reviewer read it and before they accepted it, which
+            # defeats review without ever touching promotion state.
+            #
+            # `preview` reads live execution state and therefore requires PLAN_APPROVE
+            # for ordinary callers. #5329 also permits the assignment-bound author to
+            # read only its own proposal under PLAN_DRAFT; route tests pin tenant, flow,
+            # request and run filtering for that narrow exception.
+            #
+            # The two GETs have the same split: PLAN_APPROVE for operator readback, or
+            # assignment-bound PLAN_DRAFT readback limited to that author's own rows.
+            #
+            # `accept` writes the record of what a human approved and is the reason this
+            # feature's routes live on THIS router at all: `draft_routes.py`'s allowlist
+            # states that no acceptance endpoint may ever be added to the PLAN_DRAFT
+            # router, because an agent-reachable accept — even one limited to drafts that
+            # agent authored — is the self-approval the EPIC exists to prevent.
+            ("/orchestration/flows/{flow_id}/amendments/requests", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/amendments/proposals", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/amendments/drafts", "GET"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/amendments/drafts/{draft_id}", "GET"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/amendments/drafts/{draft_id}/preview", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/amendments/drafts/{draft_id}/edit", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/amendments/drafts/{draft_id}/reject", "POST"): "Permission.PLAN_APPROVE",
+            ("/orchestration/flows/{flow_id}/amendments/drafts/{draft_id}/accept", "POST"): "Permission.PLAN_APPROVE",
         }
 
         actual_routes = set()

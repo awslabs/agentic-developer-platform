@@ -18,6 +18,7 @@ from src.orchestration.proposal import (
     ADDRESS_PATTERN,
     INITIAL_NODE_STATE,
     LoopProposal,
+    NamedInputPrerequisite,
     ProposedEdge,
     ProposedNode,
     Violation,
@@ -702,6 +703,33 @@ class TestValidationCollectsEverything:
             "dangling_edge",
             "wave_eval_cardinality",
         } <= found
+
+
+class TestCriterionCoverage:
+    def test_validation_criteria_require_an_executable_evidence_producer(self):
+        proposal = make_proposal()
+        evaluation = next(node for node in proposal.nodes if node.kind == "eval")
+        evaluation.criteria = ["live-cleanup"]
+        evaluation.evidence_expectations = ["trusted-live-observation"]
+
+        assert "criterion_producer_missing" in rules(validate_proposal(proposal))
+
+    def test_validation_cannot_be_placed_behind_its_same_wave_result_gate(self):
+        proposal = make_proposal()
+        evaluation = next(node for node in proposal.nodes if node.kind == "eval")
+        evaluation.criteria = ["live-cleanup"]
+        evaluation.evidence_expectations = ["trusted-live-observation"]
+        gate = ProposedNode(address=address("acceptance"), kind="gate", title="Acceptance")
+        proposal.nodes.append(gate)
+        proposal.edges.append(ProposedEdge(from_address=gate.address, to_address=evaluation.address))
+
+        assert "validation_behind_result_gate" in rules(validate_proposal(proposal))
+
+    def test_unresolvable_named_input_sources_are_rejected(self):
+        proposal = make_proposal()
+        proposal.nodes[0].required_inputs = [NamedInputPrerequisite(name="live account", source="secret-value")]
+
+        assert "required_input_source_unsupported" in rules(validate_proposal(proposal))
 
 
 class TestVocabularyReuse:

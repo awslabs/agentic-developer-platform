@@ -724,6 +724,8 @@ async def register_amendment(
             },
         )
 
+    # An agent publishes nothing. New work stays unbound in the draft; a human's
+    # revision-bound acceptance is the only path that creates issues for it.
     try:
         draft = await register_amendment_draft(
             db,

@@ -10,7 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
 
-import { getFlowGraph, getGatePlanPreview, approveGate, rejectGate } from '@/services/orchestration';
+import { getFlowGraph, getGatePlanPreview, approveGate, rejectGate, acceptAmendment, editAmendment, previewAmendment } from '@/services/orchestration';
 import { apiClient } from '@/services/api';
 
 const mockGet = apiClient.get as ReturnType<typeof vi.fn>;
@@ -63,4 +63,43 @@ describe('gate revision contract', () => {
       mockGet.mockResolvedValue(plans);
       await expect(getGatePlanPreview('flow-1')).rejects.toThrow('could not be verified');
     });
+});
+
+describe('amendment revision contract', () => {
+  it('approves only the supplied draft hash and base without fetching an implicit latest revision', async () => {
+    const draft = { draft_id: 'draft-1', proposal_hash: 'b'.repeat(64), base_plan_version: 2, base_plan_hash: 'a'.repeat(64) };
+    await acceptAmendment('flow-1', draft, 'Reviewed dependencies');
+
+    expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/orchestration/flows/flow-1/amendments/drafts/draft-1/accept', {
+      expected_proposal_hash: draft.proposal_hash,
+      expected_base_plan_version: 2,
+      expected_base_plan_hash: draft.base_plan_hash,
+      reason: 'Reviewed dependencies',
+    });
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+
+  it('sends the edited graph intact and returns the server-issued revision without applying it', async () => {
+    const document = { nodes: [{ address: 'flow/epic/wave/new', kind: 'eval' }], edges: [{ from_address: 'flow/epic/wave/checker', to_address: 'flow/epic/wave/new' }] };
+    const revision = { draft_id: 'draft-2', proposal_hash: 'c'.repeat(64), superseded_draft_id: 'draft-1', unchanged: false };
+    vi.mocked(apiClient.post).mockResolvedValue(revision);
+
+    await expect(editAmendment('flow/1', 'draft/1', document, 'Add validation')).resolves.toBe(revision);
+    expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/orchestration/flows/flow%2F1/amendments/drafts/draft%2F1/edit', {
+      proposal: document, reason: 'Add validation',
+    });
+  });
+
+  it('returns complete preview topology and blockers unchanged without accepting', async () => {
+    const preview = {
+      before_nodes: [{ address: 'flow/epic/wave/old' }], after_nodes: [{ address: 'flow/epic/wave/new' }],
+      before_edges: [], after_edges: [], wave_changes: [{ wave: 'epic/wave' }],
+      downstream: [{ address: 'flow/epic/wave/gate', newly_blocked: true }], gates_removed: ['flow/epic/wave/gate'],
+      blocking: [{ rule: 'incoming_edges_changed', message: 'Keep completed work unchanged' }], acceptable: false,
+    };
+    vi.mocked(apiClient.post).mockResolvedValue(preview);
+
+    await expect(previewAmendment('flow-1', 'draft-1')).resolves.toBe(preview);
+    expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/orchestration/flows/flow-1/amendments/drafts/draft-1/preview', {});
+  });
 });

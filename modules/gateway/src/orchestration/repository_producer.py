@@ -18,7 +18,7 @@ from .execution_runner import OperationIdentity, RunnerContext
 from .execution_state import ActionIntent, ExecutionIdentity, ExecutionPhase, Observation, ObservedOutcome, OutcomeKind
 from .execution_store import create_execution, load_execution, prepare_action, record_observation
 from .models import OrchestrationAcceptedPlan, OrchestrationAction, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
-from .repository_evaluation import authorize, record, sources_for
+from .repository_evaluation import authorize, block_on_required_inputs, record, sources_for
 from .repository_evaluation_contract import canonical, harness_digest
 from .repository_evaluation_provider import RepositoryEvidenceProvider, require
 from .runtime_policy import flow_started_at
@@ -234,6 +234,8 @@ async def admit_producer(session, node, *, provider=None):
     attached = await accepted_contract(session, node=node, plan=plan)
     require(attached is not None, "producer_explicit_acceptance_required")
     require(node.state == "ready", "producer_node_not_ready")
+    if await block_on_required_inputs(session, node):
+        return True
     binding = await binding_for(session, node, spec)
     authority = await authorize(session, node, plan, spec, binding, evidence)
     sources = await sources_for(session, node, plan, spec)
@@ -269,6 +271,8 @@ async def admit_producer(session, node, *, provider=None):
         "producer_admission_changed",
     )
     require(await authorize(session, node, current, spec, binding, evidence) == authority, "producer_authority_changed")
+    if await block_on_required_inputs(session, node):
+        return True
     previous = await session.scalar(
         select(OrchestrationAction.id)
         .where(

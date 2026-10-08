@@ -23,6 +23,111 @@
 
 import type { CostFigure } from '@/utils/cost';
 
+export interface AmendmentViolation {
+  rule: string;
+  message: string;
+  where?: string | null;
+}
+
+/** Limits dispatch actually enforces: receipts applied before, the new policy alone after. */
+export interface AmendmentEffectiveLimits {
+  max_spend_usd: string;
+  max_attempts_per_node: number;
+  max_concurrent_actions: number;
+  max_wall_clock_seconds: number;
+  expires_at: string;
+}
+
+/** New work accepting will bind to an issue; `creates_issue` means a NEW issue is opened. */
+export interface AmendmentIssuePublication {
+  address: string;
+  proposal_identity: string;
+  repository: string;
+  action: 'create' | 'pending' | 'reuse' | 'update' | string;
+  creates_issue: boolean;
+  issue_number?: number | null;
+  url?: string | null;
+}
+
+export interface AmendmentImpact {
+  flow_id: string;
+  base_plan_version?: number | null;
+  base_plan_hash?: string | null;
+  nodes: Array<{
+    address: string;
+    change: string;
+    kind: string;
+    title: string;
+    state?: string | null;
+    attempts: number;
+    issue_ref?: string | null;
+    proposal_identity?: string | null;
+    repository_identity?: string | null;
+    provider_repository_id?: number | null;
+    execution_owner?: string | null;
+    execution_adapter?: string | null;
+    criteria?: string[];
+    required_inputs?: Array<{ name: string; source: string; description?: string | null }>;
+    evidence_expectations?: string[];
+    before?: Record<string, unknown> | null;
+    after?: Record<string, unknown> | null;
+  }>;
+  edges: Array<{ from_address: string; to_address: string; change: string }>;
+  before_nodes?: Array<Record<string, unknown>>;
+  after_nodes?: Array<Record<string, unknown>>;
+  before_edges?: Array<{ from_address: string; to_address: string }>;
+  after_edges?: Array<{ from_address: string; to_address: string }>;
+  wave_changes: Array<{ wave: string; added_addresses: string[]; removed_addresses: string[]; is_new: boolean; is_emptied: boolean }>;
+  execution_order: Array<{ stage?: number | null; waves: string[] }>;
+  downstream: Array<{ address: string; state: string; added_prerequisites: string[]; removed_prerequisites: string[]; newly_blocked: boolean }>;
+  gates_added: string[];
+  gates_removed: string[];
+  policy_before?: PolicySummary | null;
+  policy_after?: PolicySummary | null;
+  policy_changed: boolean;
+  effective_limits_before?: AmendmentEffectiveLimits | null;
+  effective_limits_after?: AmendmentEffectiveLimits | null;
+  issue_publications?: AmendmentIssuePublication[];
+  blocking: AmendmentViolation[];
+  acceptable: boolean;
+  is_noop: boolean;
+}
+
+export interface AmendmentDraft {
+  draft_id: string;
+  flow_id: string;
+  state: string;
+  proposal_hash: string;
+  base_plan_version?: number | null;
+  base_plan_hash?: string | null;
+  base_is_current: boolean;
+  requested_by?: string | null;
+  request_text?: string | null;
+  revision_of_draft_id?: string | null;
+  proposal_document?: Record<string, unknown> | null;
+  decision_actor?: string | null;
+  decision_id?: string | null;
+  decision_reason?: string | null;
+  accepted_plan_version?: number | null;
+  approved_diff?: Record<string, unknown> | null;
+}
+
+export interface AmendmentProposalResult {
+  draft_id: string;
+  flow_id: string;
+  proposal_hash: string;
+  base_plan_version?: number | null;
+  impact: AmendmentImpact;
+}
+
+export interface AmendmentAcceptance {
+  draft_id: string;
+  flow_id: string;
+  plan_version: number;
+  decision_id: string;
+  already_accepted: boolean;
+}
+
 /**
  * The engine's nine states, verbatim from `state.py`.
  *

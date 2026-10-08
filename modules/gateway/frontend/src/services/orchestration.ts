@@ -18,7 +18,54 @@ import type {
   FlowListParams,
   GateDecisionResult,
   ResumeResult,
+  AmendmentAcceptance,
+  AmendmentDraft,
+  AmendmentImpact,
+  AmendmentProposalResult,
 } from '@/types/orchestration';
+
+const amendmentBase = (flowId: string) =>
+  `/orchestration/flows/${encodeURIComponent(flowId)}/amendments`;
+
+export async function listAmendments(flowId: string): Promise<AmendmentDraft[]> {
+  return apiClient.get<AmendmentDraft[]>(`${amendmentBase(flowId)}/drafts`);
+}
+
+export async function getAmendment(flowId: string, draftId: string): Promise<AmendmentDraft> {
+  return apiClient.get<AmendmentDraft>(`${amendmentBase(flowId)}/drafts/${encodeURIComponent(draftId)}`);
+}
+
+export async function previewAmendment(flowId: string, draftId: string): Promise<AmendmentImpact> {
+  return apiClient.post<AmendmentImpact>(`${amendmentBase(flowId)}/drafts/${encodeURIComponent(draftId)}/preview`, {});
+}
+
+export async function proposeAmendment(flowId: string, body: Record<string, unknown>): Promise<AmendmentProposalResult> {
+  return apiClient.post<AmendmentProposalResult>(`${amendmentBase(flowId)}/proposals`, body);
+}
+
+export async function editAmendment(flowId: string, draftId: string, proposal: Record<string, unknown>, reason?: string) {
+  return apiClient.post<AmendmentProposalResult>(`${amendmentBase(flowId)}/drafts/${encodeURIComponent(draftId)}/edit`, {
+    proposal,
+    reason: reason ?? null,
+  });
+}
+
+export async function rejectAmendment(flowId: string, draftId: string, reason?: string): Promise<AmendmentDraft> {
+  return apiClient.post<AmendmentDraft>(`${amendmentBase(flowId)}/drafts/${encodeURIComponent(draftId)}/reject`, { reason: reason ?? null });
+}
+
+export async function acceptAmendment(
+  flowId: string,
+  draft: Pick<AmendmentDraft, 'draft_id' | 'proposal_hash' | 'base_plan_version' | 'base_plan_hash'>,
+  reason?: string
+): Promise<AmendmentAcceptance> {
+  return apiClient.post<AmendmentAcceptance>(`${amendmentBase(flowId)}/drafts/${encodeURIComponent(draft.draft_id)}/accept`, {
+    expected_proposal_hash: draft.proposal_hash,
+    expected_base_plan_version: draft.base_plan_version,
+    expected_base_plan_hash: draft.base_plan_hash,
+    reason: reason ?? null,
+  });
+}
 
 /**
  * Fetch a whole flow for the graph view: every node including ones that have

@@ -166,6 +166,7 @@ class DecisionKind(StrEnum):
     # a graph a human can *see* without landing an approval nobody made. `kind` is
     # String(32), so this needs no DDL.
     PLAN_DRAFTED = "plan_drafted"
+    AMENDMENT_REJECTED = "amendment_rejected"
     AGENT_DISPATCHED = "agent_dispatched"  # Committed delegated dispatch receipt, never human approval
     WAVE_MATERIALIZED = "wave_materialized"  # Bound delivery issue references; never an approval
     WAVE_COORDINATOR_DISPATCHED = "wave_coordinator_dispatched"
@@ -1385,15 +1386,13 @@ class OrchestrationPendingAmendment(Base, TenantMixin):
 
     state: Mapped[str] = mapped_column(String(16), nullable=False, default=PendingAmendmentState.PENDING.value)
 
-    # --- Acceptance provenance. Server-written, never author-supplied. ---
-    # The human whose command applied this draft, and the `PLAN_AMENDED` decision
-    # `amend_plan` wrote. Both NULL while the draft is pending, and both remain NULL
-    # on a rejected or superseded draft — a terminal draft that was never applied
-    # must not carry an acceptance actor.
+    # --- Decision provenance. Server-written, never author-supplied. ---
+    # The human who accepted or rejected this draft and the append-only decision row.
+    # Historical column names are retained for schema compatibility; read APIs expose
+    # them as generic decision attribution. Both remain NULL while pending/superseded.
     accepted_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     accepted_by_decision_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
-    # The plan version this draft became. Read back by a repeated accept so the
-    # replay reports the original result rather than re-amending.
+    # The plan version this draft became. NULL for rejection.
     accepted_plan_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     # The draft that displaced this one, when a different amendment landed first.
@@ -1404,3 +1403,55 @@ class OrchestrationPendingAmendment(Base, TenantMixin):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     # When the draft reached a terminal state, whichever one. NULL while pending.
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AmendmentIssueBindingState(StrEnum):
+    """Publication progress: leased reservation, one-shot write intent, observed result."""
+
+    #: Reserved before the provider write boundary. An expired reservation is replaceable;
+    #: its old owner must fail the boundary's compare-and-swap before sending.
+    PENDING = "pending"
+    WRITING = "writing"
+    #: The provider issue is known and recorded. Every later publish reuses it.
+    CREATED = "created"
+
+
+class OrchestrationAmendmentIssueBinding(Base, TenantMixin):
+    """Durable binding from proposed amendment work to the one issue published for it.
+
+    Keyed by `(org_id, repository, proposal_identity)` with a unique index, so the
+    database — not a time window or a provider listing — decides whether an issue for
+    this work already exists. The row is written and committed in `pending` before the
+    provider is asked to create anything. At the external mutation boundary, that claim
+    becomes a non-reassignable `writing` intent. Only an observed attempt marker on the
+    app-owned issue permits completion to `created`, including after an uncertain write.
+    Updates use the same sequence, retaining the issue number for recovery. Two racing
+    publishers cannot both insert, and the `claim_token` compare-and-swap means only the
+    current attempt may enter the write phase or record a result.
+
+    Not referenced by any graph query: an issue binding grants nothing. Acceptance
+    reads it to bind unbound new work deterministically after a human approves.
+    """
+
+    __tablename__ = "orchestration_amendment_issue_bindings"
+    __table_args__ = (Index("uq_orchestration_amendment_issue_bindings_identity", "org_id", "repository", "proposal_identity", unique=True),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    #: Repository full name, lower-cased (`owner/name`). GitHub names are
+    #: case-insensitive, so two spellings must not yield two issues.
+    repository: Mapped[str] = mapped_column(String(255), nullable=False)
+    proposal_identity: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider_repository_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default=AmendmentIssueBindingState.PENDING.value)
+    #: Who owns the publication attempt, and since when. Only a pending reservation can
+    #: be replaced on expiry; writing requires observation of that exact attempt.
+    claim_token: Mapped[str] = mapped_column(String(36), nullable=False)
+    claimed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    #: Logical content hash: intended while writing, observed when created. The opaque
+    #: write-attempt marker is excluded; unfinished content is never trusted.
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    issue_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    issue_node_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    issue_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
