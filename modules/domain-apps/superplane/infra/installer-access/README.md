@@ -128,6 +128,54 @@ Do not keep cluster administration enabled to work around a failed bounded grant
 Creating another installer receipt requires reviewing its temporary name and
 updating the app-owned RBAC/admission plan through its owner.
 
+## Optional native lifecycle storage
+
+The same app-owned `namespace-rbac` root can provision a retained StorageClass
+and its exact installer read. Omit `lifecycle_storage` for existing behavior:
+no class or storage permission is added. Core ADP does not call this root.
+
+Select the management cluster's verified EBS driver in private Terraform inputs:
+
+```hcl
+lifecycle_storage = { provisioner = "ebs.csi.eks.amazonaws.com" }
+```
+
+Use `ebs.csi.aws.com` for a cluster with the standard EBS CSI driver. The root
+creates `superplane-lifecycle-<installation_id>` with encrypted gp3 volumes,
+`Retain`, `WaitForFirstConsumer`, no default-class annotation and destruction
+protection. Auto Mode classes select Auto Mode nodes. Existing resources must
+remain in the original namespace-RBAC backend; do not copy the root into another
+state or adopt an existing foreign class.
+
+Apply a reviewed plan through the namespace bootstrap owner described above,
+then remove temporary bootstrap access before running the installer. The steady
+grant is only `get` on this exact StorageClass. No cluster-wide class/PV listing
+or volume mutation is granted.
+
+Native installation uses two explicit stages because the CSI volume name exists
+only after the owned claim binds:
+
+1. Select the class output in `lifecycle_foundations.state.storage_class`. Run
+   normal installer planning/preflight and the reviewed execute command with
+   `--prepare-lifecycle-state`. The installer performs its normal identity,
+   image, saved-plan and shared-quiescence checks, prepares owned policy/state,
+   and runs the credential-free write probe. It stops before migration, rollout
+   and activation with `status: awaiting-volume-read`.
+2. Read `lifecycle_foundations.volume_read_request` from that private receipt.
+   Add its actual `namespace`, `name` and `uid` as `lifecycle_storage.claim`,
+   keeping the selected provisioner. Review/apply the namespace-RBAC update.
+   Terraform re-reads the PVC and requires its exact UID, installation owner,
+   retained class and Bound status. It grants only `get` on the actual bound PV.
+   Remove temporary bootstrap access again if that bootstrap path was used.
+3. Resume the same installer receipt without `--prepare-lifecycle-state`. Run
+   preflight and review its current plan digest before executing. Normal
+   preparation must now verify actual PV ownership, retention and identities
+   before rollout/admission; the binding-stage receipt is not readiness proof.
+
+Preserve both saved plans, receipts and state identities in the private artifact
+store. Retry the same receipt and original environment/release after interruption;
+never invent a PVC UID or grant reads on a guessed CSI volume name.
+
 Use the actual Terraform output plus fresh STS and IAM `GetRole` checks for the
 installer's `deployment_identity`. Its connection label is an honest local
 operator label, not a claim that a broker credential exists. Use a legitimate

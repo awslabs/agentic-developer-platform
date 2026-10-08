@@ -361,7 +361,33 @@ def probe_account(installer, *, create):
     return {"uid": account["metadata"]["uid"]}
 
 
-def prepare(installer):
+def volume_read_request(installer):
+    """Record the bound namespace-owned claim before its exact PV read is granted."""
+    desired = next(
+        doc
+        for doc in documents(installer.env)
+        if doc["kind"] == "PersistentVolumeClaim"
+    )
+    actual = installer.existing(desired)
+    require(actual is not None, "Lifecycle state claim is missing")
+    same(installer, actual, desired)
+    volume = actual.get("spec", {}).get("volumeName")
+    require(
+        actual.get("status", {}).get("phase") == "Bound"
+        and isinstance(volume, str)
+        and re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", volume),
+        "Lifecycle state must be bound before selecting its exact PV read",
+    )
+    return {
+        "namespace": installer.env["namespace"],
+        "name": desired["metadata"]["name"],
+        "uid": actual["metadata"]["uid"],
+        "volume_name": volume,
+        "storage_class": installer.env[KEY]["state"]["storage_class"],
+    }
+
+
+def prepare(installer, *, verify_volume=True):
     if KEY not in installer.env:
         return
     desired = documents(installer.env)
@@ -409,9 +435,16 @@ def prepare(installer):
             "Existing state probe differs from the owned recipe",
         )
     installer.wait_job(job)
-    evidence.update(snapshot(installer))
+    if verify_volume:
+        evidence.update(snapshot(installer))
+        evidence["retained"] = True
+    else:
+        evidence.update(snapshot(installer, bound=False))
+        evidence["volume_read_request"] = volume_read_request(installer)
+        # A successful write probe and retained class do not prove the actual
+        # PV's ownership/retention. Normal execution must still read that PV.
+        evidence.pop("retained", None)
     evidence["writable_probe"] = job["metadata"]["name"]
-    evidence["retained"] = True
     installer.save()
 
 

@@ -107,6 +107,15 @@ policy and state are retained outside workload-cleanup inventory; normal cleanup
 cannot delete them. A changed policy needs a separately reviewed replacement
 procedure rather than silently rewriting the fixed immutable ConfigMap.
 
+For an app-owned retained StorageClass and bounded installer storage reads, use
+the optional [installer storage setup](../infra/installer-access/README.md#optional-native-lifecycle-storage).
+The `--execute --prepare-lifecycle-state` stage performs normal preflight,
+saved-plan approval and shared quiescence, binds the state claim and records its
+actual volume read request. It returns `awaiting-volume-read` before rollout or
+activation. After the infrastructure owner grants `get` on that exact PV, resume
+the original receipt through ordinary preflight/execute. Full volume verification
+remains mandatory; staged binding alone does not establish retention or readiness.
+
 The installer does not invent a lifecycle policy, organization ID, workspace
 Terraform backend, actor roles, bootstrap credential reference, management network
 inputs or image digests. It does not create a StorageClass or authorize a provider

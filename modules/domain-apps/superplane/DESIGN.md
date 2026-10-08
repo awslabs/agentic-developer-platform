@@ -849,6 +849,15 @@ resources, IAM roles/policies and EKS access mappings use app-owned Terraform.
 Kubernetes installation and temporary workspace/bootstrap grants use maintained
 app entrypoints with recorded ownership, verification and cleanup.
 
+Native lifecycle storage is an explicit optional installer dependency. The
+app-owned namespace bootstrap root provisions a non-default encrypted retained
+EBS class and its exact read permission. A bounded installation stage binds the
+owned state claim without activating a worker, then the infrastructure owner
+grants a read of the actual PV after rechecking the claim UID, installation and
+class. Normal installation resumes with full live PV verification. Neither the
+class nor storage reads are added when this option is absent; installation state
+and namespace bootstrap authority remain separate from workspace authority.
+
 Existing ADP management infrastructure remains platform-owned. App modules
 consume explicit references to shared clusters, database instances, state
 storage, identity providers and automation roles. They do not acquire ownership
