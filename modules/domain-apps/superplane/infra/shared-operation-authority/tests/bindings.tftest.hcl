@@ -6,6 +6,7 @@ variables {
   environment                 = "dev"
   aws_region                  = "us-east-1"
   gateway_namespace           = "adp-gateway"
+  agent_authority_table_arn   = "arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-agent-authority"
   agent_authority_provisioned = false
 }
 override_data {
@@ -77,6 +78,11 @@ run "explicit_binding_uses_exact_resources_and_separate_schemas" {
     condition     = jsondecode(aws_iam_role_policy.gateway_domain_operations[0].policy).Statement[2].Action == ["iam:GetRole"] && jsondecode(aws_iam_role_policy.gateway_domain_operations[0].policy).Statement[2].Resource == ["arn:aws:iam::123456789012:role/adp-dev-superplane-api-producer", "arn:aws:iam::123456789012:role/adp-dev-superplane-domain-worker"]
     error_message = "Runtime immutable identity verification may read only the exact producer and worker IAM roles."
   }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.gateway_domain_operations[0].policy).Statement[3].Action == ["dynamodb:DescribeTable"] && jsondecode(aws_iam_role_policy.gateway_domain_operations[0].policy).Statement[3].Resource == [var.agent_authority_table_arn]
+    error_message = "Producer readiness may describe only the existing shared authority table; it must not gain data access or table mutation."
+  }
+
 }
 
 run "shared_schema_is_refused" {

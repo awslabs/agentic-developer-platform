@@ -21,6 +21,10 @@ variable "aws_region" {
 variable "gateway_namespace" {
   type = string
 }
+variable "agent_authority_table_arn" {
+  description = "Existing shared authority table used by producer readiness; the shared owner retains its lifecycle."
+  type        = string
+}
 variable "agent_authority_provisioned" {
   type = bool
 }
@@ -114,7 +118,8 @@ locals {
     Statement = concat([
       { Sid = "GovernedDomainQueue", Effect = "Allow", Action = ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:ChangeMessageVisibility", "sqs:DeleteMessage", "sqs:GetQueueAttributes"], Resource = local.domain_operation_queue_arns },
       { Sid = "ExactDomainServiceSecrets", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = local.domain_operation_secrets },
-      { Sid = "VerifyDomainRoleIdentity", Effect = "Allow", Action = ["iam:GetRole"], Resource = flatten([for value in values(var.domain_operation_bindings) : [value.producer_role_arn, value.worker_role_arn]]) }
+      { Sid = "VerifyDomainRoleIdentity", Effect = "Allow", Action = ["iam:GetRole"], Resource = flatten([for value in values(var.domain_operation_bindings) : [value.producer_role_arn, value.worker_role_arn]]) },
+      { Sid = "VerifyDomainAuthorityAvailability", Effect = "Allow", Action = ["dynamodb:DescribeTable"], Resource = [var.agent_authority_table_arn] }
       ], length(local.domain_operation_kms_keys) > 0 ? [{
         Sid       = "DecryptExactDomainSecrets", Effect = "Allow", Action = ["kms:Decrypt"], Resource = local.domain_operation_kms_keys,
         Condition = { StringEquals = { "kms:ViaService" = "secretsmanager.${var.aws_region}.amazonaws.com", "kms:EncryptionContext:SecretARN" = local.domain_operation_secrets } }
