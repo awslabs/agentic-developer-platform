@@ -27,14 +27,65 @@ python3 modules/domain-apps/superplane/scripts/plan-installer-access.py \
   --output /private/installer-access-plan
 ```
 
-The private JSON contains exactly the variables declared by this root. Its
+The private JSON contains the required variables declared by this root, with
+optional `native_runtime_state_access` (default `false`). Its
 `namespace_bootstrap` value defaults operationally to `false` and must be explicit
 in the JSON. The planner saves the source pins, exact plan digest and five-resource
 inventory. It applies nothing. Planning disables remote locking to remain
 read-only; approved apply must use normal state locking. The separate app state
 is `<environment>/modules/superplane-installer-access/<installation>/terraform.tfstate`.
 The initial planner refuses an existing target role rather than importing it by
-name. Reconcile a retained state before any later update.
+name. The `--update` path below verifies retained ownership before an update.
+
+## Native runtime state access
+
+For a Superplane installation that will prepare the native lifecycle runtime,
+set `"native_runtime_state_access": true` in the installer access configuration.
+This app-owned module derives the permissions from the selected account, region
+and environment, using the same backend convention as the runtime preparer:
+
+- Get/Put on the exact S3 object
+  `adp-terraform-state-<account>/<environment>/modules/superplane-domain-runtime/terraform.tfstate`.
+- ListBucket only for that runtime prefix.
+- Get/Put/Delete on only the state lock and `-md5` checksum keys in
+  `adp-terraform-locks`.
+
+It adds these statements to the dedicated installer policy. It does not change
+role trust, Kubernetes access, shared ADP roles or workspace runtime permissions.
+The access is a declared installation dependency, retained for subsequent plans
+and updates; it is not a temporary manual grant. The module grants no S3 state
+deletion. Runtime infrastructure apply still requires its separate saved-plan
+approval.
+
+Omitting the option preserves the supplied policy unchanged. Core ADP setup does
+not invoke this app-owned root, so installations without Superplane acquire no
+new resources or permissions. Management-only Superplane can also omit it.
+
+For an existing installation, run the same planner against a new output directory:
+
+```bash
+python3 modules/domain-apps/superplane/scripts/plan-installer-access.py \
+  --configuration /private/installer-access.json \
+  --output /private/installer-access-update --update
+```
+
+The update must find all five resources in the existing app-owned backend and
+match the retained installer role's ARN and immutable RoleId to AWS. It refuses
+missing state, role adoption, creation, replacement, deletion, trust changes and
+Kubernetes access changes. Only an in-place installer policy update or a no-op
+is accepted. Repeating it after apply produces a reviewable no-op when neither
+inputs nor infrastructure have changed. Both modes save the generated Terraform
+inputs, source hashes and exact plan digest; neither applies anything.
+
+Review the saved policy diff, then apply that exact saved plan through the
+authorized state owner with normal Terraform locking. Keep the configuration and
+versioned evidence for future runs. Updating the option requires a fresh plan;
+an older approved plan does not approve changed bytes. If migrating a private
+configuration containing manually assembled `NativeRuntimeState`,
+`NativeRuntimeStateList` or `NativeRuntimeStateLocks` statements, remove those
+three statements and select the option instead. Duplicate statements are refused,
+so the module remains their single source. Existing unrelated policy statements
+are preserved and still require review.
 
 ## Kubernetes Namespace bootstrap
 
