@@ -66,6 +66,10 @@ run "explicit_binding_uses_exact_resources_and_separate_schemas" {
     error_message = "The actual Gateway payload must retain exact separate credentials/schemas and worker identity."
   }
   assert {
+    condition     = output.gateway_bindings[0].current_identity_enforced == true && output.domain_operation_binding_revisions.superplane == sha256(jsonencode(output.gateway_bindings[0]))
+    error_message = "Native bindings must enforce current human identity, and the published revision must cover that effective setting."
+  }
+  assert {
     condition     = jsondecode(aws_iam_role_policy.gateway_domain_operations[0].policy).Statement[0].Resource == ["arn:aws:sqs:us-east-1:123456789012:adp-dev-superplane-domain-operations"] && !strcontains(aws_iam_role_policy.gateway_domain_operations[0].policy, "*") && alltrue([for rule in kubernetes_role.gateway_domain_operation_read["superplane"].rule : toset(rule.verbs) == toset(["get"]) && !contains(rule.resources, "secrets")])
     error_message = "Shared owner permissions must be exact, read-only Kubernetes metadata and no worker grants."
   }
