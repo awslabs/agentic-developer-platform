@@ -34,7 +34,9 @@ locals {
     { Effect = "Allow", Action = ["s3:GetBucketLocation"], Resource = aws_s3_bucket.state.arn },
     { Effect = "Allow", Action = ["s3:ListBucket"], Resource = aws_s3_bucket.state.arn,
     Condition = { StringLike = { "s3:prefix" = ["cli-uplift-eval", "cli-uplift-eval/*"] } } },
-    { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = "${aws_s3_bucket.state.arn}/cli-uplift-eval/*" }
+    { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:PutObjectAcl", "s3:DeleteObject"], Resource = "${aws_s3_bucket.state.arn}/cli-uplift-eval/*" },
+    { Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"], Resource = aws_kms_key.state.arn,
+    Condition = { StringEquals = { "kms:ViaService" = "s3.${local.c.region}.amazonaws.com", "kms:CallerAccount" = local.c.account } } }
   ]
   fixture_kms = local.c.fixture_kms_arn == "" ? [] : [{
     Effect    = "Allow", Action = ["kms:Decrypt"], Resource = local.c.fixture_kms_arn,
@@ -119,10 +121,23 @@ resource "aws_iam_role_policy" "evaluator" {
     { Effect = "Allow", Action = ["sts:AssumeRole"], Resource = local.c.destination_roles }
   ]) })
 }
+resource "aws_kms_key" "state" {
+  description         = "Evaluator recovery and bundle encryption for ${local.c.prefix}"
+  enable_key_rotation = true
+  lifecycle { prevent_destroy = true }
+}
+resource "aws_kms_alias" "state" {
+  name          = "alias/${local.c.prefix}-state"
+  target_key_id = aws_kms_key.state.key_id
+}
 resource "aws_s3_bucket" "state" {
   bucket        = local.c.bucket
   force_destroy = false
   lifecycle { prevent_destroy = true }
+}
+resource "aws_s3_bucket_ownership_controls" "state" {
+  bucket = aws_s3_bucket.state.id
+  rule { object_ownership = "BucketOwnerEnforced" }
 }
 resource "aws_s3_bucket_public_access_block" "state" {
   bucket                  = aws_s3_bucket.state.id
@@ -134,7 +149,11 @@ resource "aws_s3_bucket_public_access_block" "state" {
 resource "aws_s3_bucket_server_side_encryption_configuration" "state" {
   bucket = aws_s3_bucket.state.id
   rule {
-    apply_server_side_encryption_by_default { sse_algorithm = "AES256" }
+    apply_server_side_encryption_by_default {
+      sse_algorithm     = "aws:kms"
+      kms_master_key_id = aws_kms_key.state.arn
+    }
+    bucket_key_enabled = true
   }
 }
 resource "aws_s3_bucket_versioning" "state" {
@@ -158,3 +177,5 @@ resource "aws_eks_access_entry" "evaluator" {
 output "role_arn" { value = aws_iam_role.evaluator.arn }
 output "instance_profile" { value = aws_iam_instance_profile.instance.name }
 output "state_bucket" { value = aws_s3_bucket.state.id }
+
+output "state_kms_key_id" { value = aws_kms_alias.state.name }

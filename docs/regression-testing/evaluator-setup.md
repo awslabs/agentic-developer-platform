@@ -57,7 +57,8 @@ account even for the login checkpoint; destination roles are optional for login.
 Add `gateway_deployment`, `credential_secret_name`, and
 `instance_security_group_id`. Omit `instance_profile`, `state_bucket`, and
 `state_kms_key_id` on first setup: the script generates the profile and a private,
-versioned SSE-S3 evaluation bucket. A customer-managed key on the fixture secret
+versioned evaluation bucket and a dedicated KMS key for bundles and recovery
+state. A customer-managed key on the fixture secret
 is supported through a narrowly scoped decrypt grant. Keep any required KMS key
 policy permission under the operator's existing management.
 

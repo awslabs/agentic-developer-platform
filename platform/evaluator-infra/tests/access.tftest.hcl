@@ -5,6 +5,9 @@ mock_provider "aws" {
   mock_resource "aws_iam_instance_profile" {
     defaults = { arn = "arn:aws:iam::000000000101:instance-profile/adp-eval-staging-test" }
   }
+  mock_resource "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:us-east-1:000000000101:key/00000000-0000-0000-0000-000000000001", key_id = "00000000-0000-0000-0000-000000000001" }
+  }
   mock_resource "aws_s3_bucket" {
     defaults = { arn = "arn:aws:s3:::adp-eval-staging-test-000000000101" }
   }
@@ -48,6 +51,18 @@ run "scoped_identity_and_lifecycle" {
   assert {
     condition     = aws_eks_access_entry.evaluator.kubernetes_groups == toset(["adp:evaluator:${var.config.prefix}"])
     error_message = "Gateway access must use the dedicated observer group."
+  }
+  assert {
+    condition     = length([for s in jsondecode(aws_iam_role_policy.evaluator.policy).Statement : s if contains(s.Action, "kms:GenerateDataKey") && s.Resource == aws_kms_key.state.arn]) == 1 && length([for s in jsondecode(aws_iam_role_policy.instance.policy).Statement : s if contains(s.Action, "kms:Decrypt") && s.Resource == aws_kms_key.state.arn]) == 1
+    error_message = "Both evaluator and worker need narrowly scoped KMS access for the recovery/bundle contract."
+  }
+  assert {
+    condition     = alltrue([for policy in [aws_iam_role_policy.evaluator.policy, aws_iam_role_policy.instance.policy] : length([for s in jsondecode(policy).Statement : s if contains(s.Action, "s3:PutObjectAcl")]) == 1]) && one(aws_s3_bucket_ownership_controls.state.rule).object_ownership == "BucketOwnerEnforced"
+    error_message = "Recovery writes send the bucket-owner-full-control header; allow the scoped request while enforcing bucket ownership."
+  }
+  assert {
+    condition     = one(aws_s3_bucket_server_side_encryption_configuration.state.rule).apply_server_side_encryption_by_default[0].sse_algorithm == "aws:kms"
+    error_message = "The bucket must match the evaluator's mandatory KMS encryption contract."
   }
   assert {
     condition     = aws_s3_bucket_public_access_block.state.block_public_acls && aws_s3_bucket_public_access_block.state.block_public_policy && aws_s3_bucket_public_access_block.state.ignore_public_acls && aws_s3_bucket_public_access_block.state.restrict_public_buckets

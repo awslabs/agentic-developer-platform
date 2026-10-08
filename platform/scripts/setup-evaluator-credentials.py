@@ -197,10 +197,6 @@ def validate_inputs(args, bindings, catalog):
         cfg.get("credential_secret_name") and cfg.get("instance_security_group_id"),
         "Supply a dedicated credential secret name and evaluator security group",
     )
-    require(
-        not cfg.get("state_kms_key_id"),
-        "This setup creates an SSE-S3 evaluation bucket; remove state_kms_key_id",
-    )
     selected = catalog[cfg["gateway_deployment"]]
     require(
         isinstance(selected, dict)
@@ -260,6 +256,7 @@ def validate_inputs(args, bindings, catalog):
     for key, expected in (
         ("instance_profile", name + "-instance"),
         ("state_bucket", bucket),
+        ("state_kms_key_id", "alias/" + name + "-state"),
     ):
         require(
             not bindings.get(key) or bindings[key] == expected,
@@ -598,7 +595,8 @@ def main(argv=None):
     require(
         outputs["role_arn"]["value"] == expected_arn
         and outputs["instance_profile"]["value"] == cfg["instance_profile"]
-        and outputs["state_bucket"]["value"] == cfg["state_bucket"],
+        and outputs["state_bucket"]["value"] == cfg["state_bucket"]
+        and outputs["state_kms_key_id"]["value"] == cfg["state_kms_key_id"],
         "Terraform outputs do not match the selected target",
     )
     publish(args.repository, args.environment, cfg, catalog, expected_arn)

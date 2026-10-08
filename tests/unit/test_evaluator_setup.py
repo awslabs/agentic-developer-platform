@@ -411,6 +411,7 @@ def test_complete_setup_orders_access_before_secret_publication(
                     },
                     "instance_profile": {"value": cfg["instance_profile"]},
                     "state_bucket": {"value": cfg["state_bucket"]},
+                    "state_kms_key_id": {"value": cfg["state_kms_key_id"]},
                 }
             )
         return ""
@@ -616,3 +617,20 @@ def test_manual_login_can_select_new_target_without_a_new_binding_file():
         job = workflow["jobs"][name]
         assert "inputs.target_environment || inputs.environment" in job["environment"]
         assert "inputs.environment || 'dev'" in job["env"]["CLI_UPLIFT_EVAL_BINDINGS"]
+
+
+def test_generated_bindings_satisfy_the_existing_encrypted_recovery_write_contract(
+    inputs,
+):
+    from tests.e2e.cli_uplift.statestore import S3StateStore
+
+    args, bindings, catalog = inputs
+    cfg, _, name, _ = setup.validate_inputs(args, bindings, catalog)
+    aws = Mock()
+    store = S3StateStore(aws, cfg["state_bucket"], kms_key_id=cfg["state_kms_key_id"])
+    store.save("adp-e2e-20261008-000000-abcdef", {"status": "starting"})
+    write = aws.call.call_args
+    assert write.args == ("s3", "put_object")
+    assert write.kwargs["ServerSideEncryption"] == "aws:kms"
+    assert write.kwargs["SSEKMSKeyId"] == "alias/" + name + "-state"
+    assert write.kwargs["ACL"] == "bucket-owner-full-control"
