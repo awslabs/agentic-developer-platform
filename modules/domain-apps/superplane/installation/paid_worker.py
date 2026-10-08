@@ -250,7 +250,9 @@ def project(env, lock, docs):
         "adp.aws-e.io/preparation-only": UNAVAILABLE,
     }
     spec = scaled["spec"]
-    spec["maxReplicaCount"] = 0
+    # KEDA requires a positive maximum even while paused. The pause annotation
+    # and preparation deny-all policy prevent execution until live activation.
+    spec["maxReplicaCount"] = config["max_replica_count"]
     spec["jobTargetRef"]["activeDeadlineSeconds"] = config["active_deadline_seconds"]
     template = spec["jobTargetRef"]["template"]
     template["metadata"]["labels"] = dict(labels)

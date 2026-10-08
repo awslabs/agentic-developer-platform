@@ -130,7 +130,7 @@ def test_native_source_projection_is_paused_without_lifecycle_mounts(native):
     }
     scaled = by_kind["ScaledJob"]
     assert scaled["metadata"]["annotations"]["autoscaling.keda.sh/paused"] == "true"
-    assert scaled["spec"]["maxReplicaCount"] == 0
+    assert scaled["spec"]["maxReplicaCount"] == env["paid_worker"]["max_replica_count"]
     pod = scaled["spec"]["jobTargetRef"]["template"]["spec"]
     worker = pod["containers"][0]
     assert "command" not in worker and "args" not in worker
@@ -153,7 +153,7 @@ def test_valid_native_installer_plan_remains_preparation_only(native, tmp_path):
     installer = Installer(env, lock, tmp_path, commands)
     scaled = next(doc for doc in installer.docs if doc["kind"] == "ScaledJob")
     assert scaled["metadata"]["annotations"]["autoscaling.keda.sh/paused"] == "true"
-    assert scaled["spec"]["maxReplicaCount"] == 0
+    assert scaled["spec"]["maxReplicaCount"] == env["paid_worker"]["max_replica_count"]
     report = paid_worker.preparation_report(installer.env, lock)
     assert report["paid_worker_image"].endswith(
         "@" + lock["images"][paid_worker.COMPONENT]
@@ -226,7 +226,7 @@ def test_lifecycle_projection_preserves_reviewed_mounts_and_separates_schemas(na
         if doc["metadata"]["name"] != "superplane-paid-worker-binding"
     }
     job = by_kind["ScaledJob"]
-    assert job["spec"]["maxReplicaCount"] == 0
+    assert job["spec"]["maxReplicaCount"] == env["paid_worker"]["max_replica_count"]
     assert job["metadata"]["annotations"]["autoscaling.keda.sh/paused"] == "true"
     pod = job["spec"]["jobTargetRef"]["template"]["spec"]
     volumes = {v["name"]: v for v in pod["volumes"]}
@@ -405,8 +405,10 @@ def test_activation_keeps_exact_network_endpoints_and_inert_source(native):
     }
     assert (
         next(d for d in docs if d["kind"] == "ScaledJob")["spec"]["maxReplicaCount"]
-        == 0
+        == env["paid_worker"]["max_replica_count"]
     )
+    original = next(d for d in docs if d["kind"] == "ScaledJob")
+    assert original["metadata"]["annotations"]["autoscaling.keda.sh/paused"] == "true"
 
 
 @pytest.mark.parametrize("worker_ready", [False, True])
