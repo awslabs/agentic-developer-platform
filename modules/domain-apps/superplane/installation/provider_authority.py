@@ -6,6 +6,7 @@ Input contains references/selectors, never SecretString or session credentials.
 """
 
 import argparse
+import copy
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -80,6 +81,67 @@ def installed_config(namespace, cluster):
     return value["data"]
 
 
+def repaired_session_tag_policy(snapshot, previous, schema):
+    """Only split the original trust; never change principal, tags or IAM grants.
+
+    The old complete policy snapshot is authenticated by the enrolled digest.
+    It contains the ExternalId and must remain an owner-private document.
+    """
+    require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
+    require(schema.digest(snapshot) == previous["policy_sha256"])
+    require(set(snapshot["managed"]) == set(previous["managed_policy_arns"]))
+    trust = snapshot["trust"]
+    require(set(trust) == {"Version", "Statement"} and trust["Version"] == "2012-10-17")
+    require(len(trust["Statement"]) == 1)
+    statement = trust["Statement"][0]
+    require(set(statement) == {"Effect", "Principal", "Action", "Condition"})
+    require(statement["Effect"] == "Allow")
+    require(statement["Action"] == ["sts:AssumeRole", "sts:TagSession"])
+    require(set(statement["Principal"]) == {"AWS"})
+    require(
+        re.fullmatch(
+            rf"arn:aws:iam::{previous['account_id']}:role/[A-Za-z0-9+=,.@_-]+",
+            statement["Principal"]["AWS"],
+        )
+    )
+    condition = statement["Condition"]
+    external_id = condition.get("StringEquals", {}).get("sts:ExternalId")
+    require(isinstance(external_id, str) and 16 <= len(external_id) <= 255)
+    require(
+        condition
+        == {
+            "StringEquals": {
+                "sts:ExternalId": external_id,
+                "aws:RequestTag/adp:user_id": previous["user_id"],
+                "aws:RequestTag/adp:agent_id": [
+                    "superplane-operation",
+                    "superplane-provider-validation",
+                ],
+                "aws:RequestTag/adp:persona": [
+                    "superplane-operation",
+                    "superplane-provider-validation",
+                ],
+            },
+            "StringLike": {"aws:RequestTag/adp:task_id": "?*"},
+            "ForAllValues:StringEquals": {
+                "aws:TagKeys": [
+                    "adp:user_id",
+                    "adp:agent_id",
+                    "adp:task_id",
+                    "adp:persona",
+                ]
+            },
+        }
+    )
+    result = copy.deepcopy(snapshot)
+    assume, tagging = copy.deepcopy(statement), copy.deepcopy(statement)
+    assume["Action"] = ["sts:AssumeRole"]
+    tagging["Action"] = ["sts:TagSession"]
+    del tagging["Condition"]["StringEquals"]["sts:ExternalId"]
+    result["trust"]["Statement"] = [assume, tagging]
+    return result
+
+
 def enroll(
     document,
     session,
@@ -88,6 +150,7 @@ def enroll(
     check_only=True,
     revoke=False,
     previous_document=None,
+    previous_tag_policy=None,
 ):
     require(
         isinstance(document, dict)
@@ -110,6 +173,7 @@ def enroll(
     value = schema.validate(document["authority"])
     require(value["status"] == "active")
     require(not (revoke and previous_document is not None))
+    require(previous_tag_policy is None or previous_document is not None)
     previous = None
     if previous_document is not None:
         require(isinstance(previous_document, dict))
@@ -120,17 +184,21 @@ def enroll(
         previous = schema.validate(previous_document["authority"])
         require(previous["status"] == "active")
         require(value["generation"] == previous["generation"] + 1)
-        require(value["binding_sha256"] != previous["binding_sha256"])
+        changed_field = (
+            "binding_sha256" if previous_tag_policy is None else "policy_sha256"
+        )
+        require(value[changed_field] != previous[changed_field])
+        if previous_tag_policy is not None:
+            repaired = repaired_session_tag_policy(
+                previous_tag_policy, previous, schema
+            )
+            require(schema.digest(repaired) == value["policy_sha256"])
         require(
-            {
-                k: v
-                for k, v in value.items()
-                if k not in {"binding_sha256", "generation"}
-            }
+            {k: v for k, v in value.items() if k not in {changed_field, "generation"}}
             == {
                 k: v
                 for k, v in previous.items()
-                if k not in {"binding_sha256", "generation"}
+                if k not in {changed_field, "generation"}
             }
         )
         require(
@@ -368,15 +436,31 @@ def main():
         metavar="PREVIOUS_DOCUMENT",
         help="Rotate only the installed binding digest from this exact active owner document",
     )
+    mode.add_argument(
+        "--repair-session-tag-trust-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Advance only the exact original provider trust split, preserving all scope and expiry",
+    )
+    parser.add_argument(
+        "--previous-policy-document",
+        metavar="PRIVATE_SNAPSHOT",
+        help="Original trust/managed policy snapshot authenticated by the predecessor digest",
+    )
     args = parser.parse_args()
     try:
+        require(
+            bool(args.repair_session_tag_trust_from)
+            == bool(args.previous_policy_document)
+        )
+        prior_path = args.rotate_binding_from or args.repair_session_tag_trust_from
         result = enroll(
             private_document(args.document),
             boto3.Session(),
             check_only=not args.write,
             revoke=args.revoke,
-            previous_document=private_document(args.rotate_binding_from)
-            if args.rotate_binding_from
+            previous_document=private_document(prior_path) if prior_path else None,
+            previous_tag_policy=private_document(args.previous_policy_document)
+            if args.previous_policy_document
             else None,
         )
     except Exception:

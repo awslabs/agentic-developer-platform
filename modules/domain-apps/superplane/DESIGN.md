@@ -74,6 +74,11 @@ identity and releases only operation-bound short-lived sessions. See
 [provider authority](installation/PROVIDER-AUTHORITY.md) for the storage, evidence,
 revocation and delivery contract. Provider policies, mandatory child-role
 boundaries, qualified API/worker images and live acceptance remain separate gates.
+The provider owner supports a bounded repair of the original combined STS trust:
+ExternalId remains mandatory for AssumeRole, while TagSession retains the exact
+principal and required tags using AWS-supported condition keys. A conditional
+policy-generation advancement preserves scope and expiry; it is not general
+policy rotation or human approval.
 
 ## 2. Logical design
 

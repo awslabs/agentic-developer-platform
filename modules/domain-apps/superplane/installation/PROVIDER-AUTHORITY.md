@@ -140,7 +140,7 @@ steps needed by this lifecycle path.
    and conditionally enroll the authority using the original draft operation ID
    and its derived workspace ID. Complete the owner checks described above.
 4. In the beneficiary's genuine authenticated session, call
-   `POST /superplane/v1/accounts` with `name`, `account_id` and
+   `POST /superplane/v1/accounts` with `name`, `provider: "aws"`, `account_id` and
    `adp_credential_id` equal to the enrolled opaque handle. The Gateway establishes
    current Cognito and organization membership against the enrolled beneficiary,
    checks the installation and provider generations, and constructs the domain
@@ -199,3 +199,47 @@ PYTHONPATH=modules/domain-apps/superplane python -m installation.provider_author
   --rotate-binding-from "$PREVIOUS_PROVIDER_AUTHORITY_DOCUMENT"
 # After review, repeat the exact command with --write.
 ```
+
+
+## Restricted session-tag trust repair
+
+AWS supports `sts:ExternalId` for `sts:AssumeRole`, but not `sts:TagSession`
+([AWS STS authorization reference](https://servicereference.us-east-1.amazonaws.com/v1/sts/sts.json)).
+The provider Terraform root uses separate statements. Both keep the same exact
+Gateway principal, beneficiary and required operation/validator session tags;
+only AssumeRole carries the unchanged ExternalId requirement.
+
+For an already enrolled provider with the original combined statement, capture
+the original private policy identity snapshot before applying a separately
+reviewed saved plan through the existing app-owned provider state. The snapshot
+has exactly `trust` (the role trust document) and `managed` (each of the four
+policy ARNs mapped to its `version` and `document`), as hashed by `policy_identity`.
+**It contains the ExternalId: mode 0600, never commit, print or archive it.**
+Preserve all existing authority documents and immutable deployment inputs.
+
+Prepare a successor authority changing only `policy_sha256` and incrementing
+`generation` once. The reviewed plan must only split the original trust, with no
+role replacement, grant/attachment/boundary/secret changes. During the gap between
+trust apply and enrollment advancement, Gateway rejects the old policy digest.
+This procedure does not claim to revoke already-issued sessions (maximum 900s).
+
+After Terraform apply, run the maintained owner command read-only:
+
+```bash
+PYTHONPATH=modules/domain-apps/superplane python -m installation.provider_authority \
+  --document "$SUCCESSOR_AUTHORITY_DOCUMENT" \
+  --repair-session-tag-trust-from "$PREVIOUS_AUTHORITY_DOCUMENT" \
+  --previous-policy-document "$PRIVATE_ORIGINAL_POLICY_SNAPSHOT"
+# Following review, repeat the exact command with --write.
+```
+
+The predecessor's enrolled hash authenticates the full original snapshot. The
+command only accepts the original closed trust recipe and computes its exact
+split, preserving all tag restrictions, principal and managed policy versions.
+Its successor digest must match the live provider. All ordinary operator,
+installation, registry, secret, binding and boundary checks still apply. The
+conditional write refuses absent, revoked, expired or concurrently changed
+predecessors; lost responses reconcile only the exact successor. General policy
+rotation, re-enrollment and expiry extension remain unsupported. The genuine
+beneficiary must refresh provider validation after advancement. This repair
+creates no human approval, workspace or operation authority.

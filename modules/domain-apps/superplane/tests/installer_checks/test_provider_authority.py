@@ -453,3 +453,175 @@ def test_binding_rotation_concurrent_change_does_not_write(setup):
     with pytest.raises(RuntimeError):
         setup.run(previous_document=previous, check_only=False)
     assert setup.state.writes == 1
+
+
+def tag_trust_rotation(setup):
+    schema = owner.contract()
+    authority = setup.doc["authority"]
+    statement = {
+        "Effect": "Allow",
+        "Principal": {"AWS": f"arn:aws:iam::{authority['account_id']}:role/gateway"},
+        "Action": ["sts:AssumeRole", "sts:TagSession"],
+        "Condition": {
+            "StringEquals": {
+                "sts:ExternalId": "fixture-only-external-id",
+                "aws:RequestTag/adp:user_id": authority["user_id"],
+                "aws:RequestTag/adp:agent_id": [
+                    "superplane-operation",
+                    "superplane-provider-validation",
+                ],
+                "aws:RequestTag/adp:persona": [
+                    "superplane-operation",
+                    "superplane-provider-validation",
+                ],
+            },
+            "StringLike": {"aws:RequestTag/adp:task_id": "?*"},
+            "ForAllValues:StringEquals": {
+                "aws:TagKeys": [
+                    "adp:user_id",
+                    "adp:agent_id",
+                    "adp:task_id",
+                    "adp:persona",
+                ]
+            },
+        },
+    }
+    snapshot = {
+        "trust": {"Version": "2012-10-17", "Statement": [statement]},
+        "managed": {
+            arn: {
+                "version": "v1",
+                "document": {"Version": "2012-10-17", "Statement": []},
+            }
+            for arn in authority["managed_policy_arns"]
+        },
+    }
+    setup.state.trust = snapshot["trust"]
+    original_get_role = setup.iam.get_role
+
+    def get_role(**kwargs):
+        result = original_get_role(**kwargs)
+        result["Role"]["AssumeRolePolicyDocument"] = setup.state.trust
+        return result
+
+    setup.iam.get_role = get_role
+    authority["policy_sha256"] = schema.digest(snapshot)
+    setup.run(check_only=False)
+    previous = copy.deepcopy(setup.doc)
+    repaired = owner.repaired_session_tag_policy(snapshot, authority, schema)
+    setup.state.trust = repaired["trust"]
+    authority["policy_sha256"] = schema.digest(repaired)
+    authority["generation"] += 1
+    return previous, snapshot
+
+
+def test_tag_trust_repair_preserves_assume_external_id_and_all_tags(setup):
+    previous, snapshot = tag_trust_rotation(setup)
+    assume, tagging = setup.state.trust["Statement"]
+    assert assume["Condition"] == snapshot["trust"]["Statement"][0]["Condition"]
+    assert assume["Principal"] == tagging["Principal"]
+    assert assume["Action"] == ["sts:AssumeRole"]
+    assert tagging["Action"] == ["sts:TagSession"]
+    condition = copy.deepcopy(assume["Condition"])
+    del condition["StringEquals"]["sts:ExternalId"]
+    assert tagging["Condition"] == condition
+    args = dict(previous_document=previous, previous_tag_policy=snapshot)
+    assert setup.run(**args)["state"] == "rotation-reviewed"
+    assert setup.state.writes == 1
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.state.writes == 2
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "snapshot-tamper",
+        "new-grants",
+        "new-trust-principal",
+        "no-external-id",
+        "tag-value",
+        "extra-statement",
+        "role-id",
+        "policy-version",
+        "binding",
+        "secret",
+        "expiry-extension",
+        "beneficiary",
+        "generation-skip",
+        "absent",
+        "revoked",
+        "concurrent",
+        "expired",
+        "no-previous",
+        "ordinary-binding-mode",
+    ],
+)
+def test_tag_trust_repair_cannot_change_scope_or_restore_authority(setup, problem):
+    if problem == "expired":
+        setup.doc["authority"]["expires_at"] = "2000-01-01T00:00:00+00:00"
+    previous, snapshot = tag_trust_rotation(setup)
+    authority = setup.doc["authority"]
+    if problem == "snapshot-tamper":
+        snapshot["trust"]["Statement"][0]["Principal"]["AWS"] += "other"
+    elif problem == "new-grants":
+        setup.state.extra_policy = True
+    elif problem == "new-trust-principal":
+        setup.state.trust["Statement"][1]["Principal"]["AWS"] += "other"
+    elif problem == "no-external-id":
+        del setup.state.trust["Statement"][0]["Condition"]["StringEquals"][
+            "sts:ExternalId"
+        ]
+    elif problem == "tag-value":
+        setup.state.trust["Statement"][1]["Condition"]["StringEquals"][
+            "aws:RequestTag/adp:user_id"
+        ] = "other"
+    elif problem == "extra-statement":
+        setup.state.trust["Statement"].append(
+            {"Effect": "Allow", "Action": "*", "Principal": "*"}
+        )
+    elif problem == "role-id":
+        authority["role_id"] = "AROA" + "B" * 17
+    elif problem == "policy-version":
+        setup.state.policy_version = "v2"
+    elif problem == "binding":
+        authority["binding_sha256"] = "f" * 64
+    elif problem == "secret":
+        authority["secret_version"] = "f" * 32
+    elif problem == "expiry-extension":
+        authority["expires_at"] = "2099-01-01T00:00:00+00:00"
+    elif problem == "beneficiary":
+        authority["user_id"] = "another"
+    elif problem == "generation-skip":
+        authority["generation"] += 1
+    elif problem == "absent":
+        del setup.state.items[authority["credential_id"]]
+    elif problem == "revoked":
+        setup.state.items[authority["credential_id"]]["document"]["S"] = "{}"
+    elif problem == "concurrent":
+        setup.state.conflict = True
+    elif problem == "no-previous":
+        previous = None
+    elif problem == "ordinary-binding-mode":
+        snapshot = None
+    with pytest.raises((ValueError, RuntimeError)):
+        setup.run(
+            previous_document=previous, previous_tag_policy=snapshot, check_only=False
+        )
+    assert setup.state.writes == 1
+
+
+def test_tag_trust_repair_lost_write_response_and_revocation(setup):
+    previous, snapshot = tag_trust_rotation(setup)
+    args = dict(
+        previous_document=previous, previous_tag_policy=snapshot, check_only=False
+    )
+    setup.state.lose_reply = True
+    with pytest.raises(RuntimeError):
+        setup.run(**args)
+    assert setup.run(**args)["state"] == "configured"
+    assert setup.state.writes == 2
+    assert setup.run(revoke=True, check_only=False)["state"] == "revoked"
+    with pytest.raises(ValueError):
+        setup.run(**args)
+    assert setup.state.writes == 3

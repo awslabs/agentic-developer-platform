@@ -25,10 +25,13 @@ references, never resources this state may delete.
    determine whether any human or paid operation is authorized.
 
 An execution-policy output is configuration evidence, never runtime readiness.
-Policy changes require separately reviewed revocation/re-enrollment; do not change
+General policy changes require separately reviewed revocation/re-enrollment; do not change
 an active child boundary in place. Existing STS sessions can last up to 900 seconds.
 The deployment owner must verify service-linked prerequisites before execution;
 this role cannot create or change account-wide service-linked roles.
+The exact original combined AssumeRole/TagSession trust has a restricted owner
+repair in [provider authority](../../installation/PROVIDER-AUTHORITY.md#restricted-session-tag-trust-repair);
+it preserves ExternalId on AssumeRole and every session-tag restriction.
 
 ## Action/resource/condition matrix
 

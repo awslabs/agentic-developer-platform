@@ -59,3 +59,24 @@ run "gateway_recreation_is_refused" {
   variables { gateway_role_id = "AROAOTHERROLEIDENTITY" }
   expect_failures = [terraform_data.verified_gateway]
 }
+run "session_tag_trust_uses_supported_conditions" {
+  command = plan
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_role.provider.assume_role_policy).Statement) == 2 &&
+      jsondecode(aws_iam_role.provider.assume_role_policy).Statement[0].Action == ["sts:AssumeRole"] &&
+      jsondecode(aws_iam_role.provider.assume_role_policy).Statement[1].Action == ["sts:TagSession"] &&
+      jsondecode(aws_iam_role.provider.assume_role_policy).Statement[0].Condition.StringEquals["sts:ExternalId"] == var.external_id &&
+      !contains(keys(jsondecode(aws_iam_role.provider.assume_role_policy).Statement[1].Condition.StringEquals), "sts:ExternalId") &&
+      alltrue([for statement in jsondecode(aws_iam_role.provider.assume_role_policy).Statement :
+        statement.Principal.AWS == var.gateway_role_arn &&
+        statement.Condition.StringEquals["aws:RequestTag/adp:user_id"] == var.beneficiary_user_id &&
+        statement.Condition.StringEquals["aws:RequestTag/adp:agent_id"] == ["superplane-operation", "superplane-provider-validation"] &&
+        statement.Condition.StringEquals["aws:RequestTag/adp:persona"] == ["superplane-operation", "superplane-provider-validation"] &&
+        statement.Condition.StringLike["aws:RequestTag/adp:task_id"] == "?*" &&
+        statement.Condition["ForAllValues:StringEquals"]["aws:TagKeys"] == ["adp:user_id", "adp:agent_id", "adp:task_id", "adp:persona"]
+      ])
+    )
+    error_message = "ExternalId must protect AssumeRole while both actions retain exact principal and session-tag restrictions."
+  }
+}
