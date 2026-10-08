@@ -38,7 +38,7 @@ grant, rechecks both after probing adapters, and explicitly reports that credent
 metadata has not been verified. It grants no workspace authority. Real creation
 continues through its normal credential and approval checks.
 
-The maintained installer installs a paused zero-capacity ScaledJob and deny-all
+The maintained installer installs a paused ScaledJob with a schema-valid positive maximum and deny-all
 worker network policy. Live protected Gateway proofs have three explicit states:
 
 - `quiescent`: reads shared execution state, without claiming an installed worker;
