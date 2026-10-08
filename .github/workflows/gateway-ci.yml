@@ -40,6 +40,13 @@ on:
       - 'modules/gateway/scripts/build-budget-lambda-archives.py'
       - '.github/workflows/pricing-finalize.yml'
       - '.github/workflows/run-gateway-migrations.yml'
+      # The evaluation preflight reads these live-lane definitions verbatim
+      # (tests/orchestration/test_workflow_evaluation_contract.py): a new dispatch
+      # input must be pinned by the accepted contract, so an input change here has to
+      # run this suite or main goes red unobserved (#7187 added target_environment).
+      - '.github/workflows/eval-cli-uplift.yml'
+      - '.github/workflows/gateway-live-tests.yml'
+      - '.github/workflows/gateway-smoke.yml'
       - 'modules/gateway/tests/**'
       # Issue #4145: tests/cli/ exercises the shell helpers in cli/, but a CLI-only
       # edit used to trigger no workflow at all — so bg-cognito-auth.sh changes

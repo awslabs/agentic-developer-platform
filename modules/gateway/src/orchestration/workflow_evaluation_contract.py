@@ -32,6 +32,11 @@ class WorkflowProducer(Contract):
             raise ValueError("qualification uses the protected environment fixtures and a fresh evaluation identity")
         if any(name.startswith("adp_") for name in self.inputs):
             raise ValueError("workflow correlation is engine-owned")
+        # #7187 added a protected-target selector to the live lanes. An accepted
+        # qualification may pin it only to the lane default (empty) or to the
+        # accepted environment itself; anything else re-points the evaluation.
+        if self.inputs.get("target_environment", "") not in ("", self.target.resource_id):
+            raise ValueError("qualification target must be the accepted environment")
         return self
 
 
@@ -49,7 +54,11 @@ class WorkflowEvaluationSpecification(RepositoryEvaluationSpecification):
             raise ValueError("qualification requires one immutable source and workflow revision")
         if self.producer.inputs.get("expected_revision") != workflow.source.revision:
             raise ValueError("deployed revision must match the accepted source")
-        if set(self.producer.inputs) != {"environment", "expected_revision", "mode", "fixtures_json", "suites", "evaluation_id", "inject_fault"}:
+        required = {"environment", "expected_revision", "mode", "fixtures_json", "suites", "evaluation_id", "inject_fault"}
+        # `target_environment` (#7187) is accepted but not yet required, so specifications
+        # written before the lane grew the input still validate; preflight refuses to
+        # dispatch them until they pin it, which is the visible, amendable failure.
+        if set(self.producer.inputs) not in (required, required | {"target_environment"}):
             raise ValueError("qualification inputs must be fully specified")
         if set(workflow.required_jobs) != {"Live evaluation (dev)", "Recovery sweep (this run, plus anything expired)"}:
             raise ValueError("qualification requires live evaluation and independent cleanup evidence")

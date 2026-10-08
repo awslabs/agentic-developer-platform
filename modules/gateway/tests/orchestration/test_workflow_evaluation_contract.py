@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from src.orchestration.deployment_workflow_provider import WorkflowDefinition
 from src.orchestration.repository_producer import RepositoryScanProvider
@@ -51,6 +52,10 @@ def contract():
                     suites="knowledge",
                     evaluation_id="",
                     inject_fault="none",
+                    # #7187 added a protected-target selector to the live lanes; an accepted
+                    # contract must pin it (empty = the lane's own default) or preflight
+                    # refuses with producer_unaccepted_default_inputs, by design.
+                    target_environment="",
                 ),
                 receipt_artifact="e32-qualification-result",
                 receipt_path="report.json",
@@ -94,3 +99,22 @@ def test_contract_refuses_wider_or_unverifiable_qualification(contract, change):
         raw["producer"]["inputs"]["extra"] = "ignored"
     with pytest.raises(ValueError):
         WorkflowEvaluationSpecification.model_validate(raw)
+
+
+@pytest.mark.parametrize("value, accepted", [("", True), ("dev", True), ("prod", False), ("staging", False)])
+def test_target_environment_input_must_stay_on_the_accepted_environment(contract, value, accepted):
+    """#7187 added a protected-target selector; a contract may pin only the lane default or its own environment."""
+    raw = contract.model_dump(mode="json")
+    raw["producer"]["inputs"]["target_environment"] = value
+    if accepted:
+        assert WorkflowEvaluationSpecification.model_validate(raw).producer.inputs["target_environment"] == value
+    else:
+        with pytest.raises(ValidationError, match="accepted environment"):
+            WorkflowEvaluationSpecification.model_validate(raw)
+
+
+def test_specification_without_target_environment_still_validates(contract):
+    """Pre-#7187 specifications load; preflight (not the model) refuses to dispatch them until amended."""
+    raw = contract.model_dump(mode="json")
+    raw["producer"]["inputs"].pop("target_environment")
+    assert "target_environment" not in WorkflowEvaluationSpecification.model_validate(raw).producer.inputs
