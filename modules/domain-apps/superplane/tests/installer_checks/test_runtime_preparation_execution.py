@@ -212,6 +212,10 @@ class FakeInspector:
             if operation == "list-queues":
                 return {"QueueUrls": [queue["url"]] if self.applied else []}
             if operation == "get-queue-attributes":
+                # Real standard SQS queues refuse this FIFO-only request even
+                # though All responses legitimately omit the FifoQueue field.
+                if "FifoQueue" in args:
+                    raise Refusal("InvalidAttributeName: Unknown Attribute FifoQueue")
                 return {"Attributes": self.queue_attributes}
             if operation == "list-queue-tags":
                 return {"Tags": queue["tags"]}
