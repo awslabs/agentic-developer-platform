@@ -456,6 +456,16 @@ def ec2_stage(cfg, ports):
                 {
                     "ResourceType": "instance",
                     "Tags": [
+                        *(
+                            [
+                                {
+                                    "Key": "adp:evaluator-target",
+                                    "Value": cfg["evaluation_target"],
+                                }
+                            ]
+                            if cfg.get("evaluation_target")
+                            else []
+                        ),
                         {"Key": cleanup.OWNER_TAG, "Value": ctx["evaluation_id"]},
                         {
                             "Key": "Name",

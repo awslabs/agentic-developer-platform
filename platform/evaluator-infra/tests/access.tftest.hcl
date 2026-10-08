@@ -1,0 +1,56 @@
+mock_provider "aws" {
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::000000000101:role/adp-eval-staging-test" }
+  }
+  mock_resource "aws_iam_instance_profile" {
+    defaults = { arn = "arn:aws:iam::000000000101:instance-profile/adp-eval-staging-test" }
+  }
+  mock_resource "aws_s3_bucket" {
+    defaults = { arn = "arn:aws:s3:::adp-eval-staging-test-000000000101" }
+  }
+}
+variables {
+  config = {
+    account         = "000000000101", region = "us-east-1", repository = "example/adp", target = "staging",
+    prefix          = "adp-eval-staging-test", bucket = "adp-eval-staging-test-000000000101",
+    cluster         = "adp-dev-eks-cluster", namespace = "adp-gateway", image_repository = "adp-gateway",
+    subnet          = "subnet-00000000000000001", security_group = "sg-00000000000000001",
+    user_pool       = "us-east-1_Example001", fixture_arn = "arn:aws:secretsmanager:us-east-1:000000000101:secret:adp/dev/gateway/test-admin-credentials-AbCdEf",
+    fixture_kms_arn = "", instance_type = "t3.small", destination_roles = [], create_oidc = true
+  }
+}
+run "scoped_identity_and_lifecycle" {
+  command = apply
+  assert {
+    condition     = jsondecode(aws_iam_role.evaluator.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example/adp:environment:staging" && length(jsondecode(aws_iam_role.evaluator.assume_role_policy).Statement) == 1
+    error_message = "Only the selected protected GitHub environment may assume the evaluator."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role.evaluator.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
+    error_message = "OIDC audience must remain exact."
+  }
+  assert {
+    condition     = [for s in jsondecode(aws_iam_role_policy.evaluator.policy).Statement : s if try(s.Sid, "") == "LaunchOwnedInstances"][0].Condition.StringEquals["aws:RequestTag/adp:evaluator-target"] == var.config.prefix
+    error_message = "EC2 launches must carry environment ownership."
+  }
+  assert {
+    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.evaluator.policy).Statement : s.Condition.StringEquals["ec2:ResourceTag/adp:evaluator-target"] == var.config.prefix if contains(s.Action, "ec2:TerminateInstances")])
+    error_message = "Cleanup must not terminate another environment's instances."
+  }
+  assert {
+    condition     = length([for s in jsondecode(aws_iam_role_policy.evaluator.policy).Statement : s if contains(s.Action, "secretsmanager:GetSecretValue")]) == 0
+    error_message = "The orchestrator must not receive fixture passwords."
+  }
+  assert {
+    condition     = [for s in jsondecode(aws_iam_role_policy.instance.policy).Statement : s.Resource if contains(s.Action, "secretsmanager:GetSecretValue")] == [var.config.fixture_arn]
+    error_message = "The instance may read only its designated fixture secret."
+  }
+  assert {
+    condition     = aws_eks_access_entry.evaluator.kubernetes_groups == toset(["adp:evaluator:${var.config.prefix}"])
+    error_message = "Gateway access must use the dedicated observer group."
+  }
+  assert {
+    condition     = aws_s3_bucket_public_access_block.state.block_public_acls && aws_s3_bucket_public_access_block.state.block_public_policy && aws_s3_bucket_public_access_block.state.ignore_public_acls && aws_s3_bucket_public_access_block.state.restrict_public_buckets
+    error_message = "Evaluation evidence must remain private."
+  }
+}

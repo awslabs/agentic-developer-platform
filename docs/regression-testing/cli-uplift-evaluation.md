@@ -19,6 +19,9 @@ The login checkpoint does not run admin setup, Bedrock, GitHub, or model calls.
 
 ## Private target configuration
 
+For a new target, use the [evaluator credential setup script](evaluator-setup.md)
+to provision its base OIDC identity, EC2 profile and gateway-observer access.
+
 Public examples contain fictional identifiers. They do not identify an approved
 or deployed environment. Keep real account IDs, gateway URLs, network resources,
 Cognito pool IDs, and fixture references in private configuration.

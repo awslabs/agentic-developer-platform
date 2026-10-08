@@ -1,0 +1,146 @@
+# Set up evaluator credentials for a new environment
+
+Run `platform/scripts/setup-evaluator-credentials.py` after deploying the target,
+using an infrastructure operator identity. This installs the base identity needed
+by deployment snapshots and the CLI login checkpoint. It uses GitHub OIDC, with
+no long-lived AWS keys in GitHub.
+
+The script prepares private files by default. With `--apply`, it provisions a
+separate Terraform state, applies named gateway-observer RBAC, and configures
+three secrets in the selected GitHub environment:
+
+- `AWS_CLI_UPLIFT_EVAL_ROLE_ARN`
+- `CLI_UPLIFT_EVAL_BINDINGS_JSON`
+- `CLI_UPLIFT_EVAL_GATEWAY_CATALOG`
+
+New and unrestricted GitHub environments are restricted to `main` only. Setup
+preserves existing reviewers, wait timers and self-review restrictions. Existing
+branch policies must already allow exactly `main`; other policies are refused
+rather than overwritten. Conflicting repository or
+environment variable overrides fail before provisioning.
+
+## Prerequisites
+
+Install Python 3.10+ with boto3, Terraform 1.10+, AWS CLI, `gh`, and `kubectl`.
+Authenticate `gh` with permission to manage repository environments and secrets.
+The AWS operator needs permission to manage the resources in
+[`platform/evaluator-infra/main.tf`](../../platform/evaluator-infra/main.tf).
+Never bootstrap with the evaluator role or from a pull-request job.
+
+Provide:
+
+- The expected AWS account and operator profile, repository, and target environment.
+- An existing private Terraform backend bucket owned by the target account, in
+  the target region. Setup uses a separate repository/environment-specific key
+  and S3 state locking; it does not reuse platform deployment state.
+- A private subnet and security group in the target VPC. They must reach SSM,
+  S3, Secrets Manager and the gateway; the security group must meet the existing
+  evaluator preflight's no-ingress requirement.
+- A dedicated native Cognito test identity with its initial password challenge
+  completed, and its existing Secrets Manager fixture reference. See
+  [fixture requirements](cli-uplift-evaluation.md#configure-the-first-run).
+  Setup reads secret metadata, never its password. It does not create users,
+  generate fixture credentials, or copy a real user's identity.
+- An active EKS cluster with access entries enabled, an immutable gateway ECR
+  repository, and, for apply, an operator kubeconfig authorized to install the
+  namespace-scoped observer Role and RoleBinding. Setup checks the kubeconfig's
+  server against the selected EKS endpoint.
+
+## Private configuration
+
+Start with `tests/e2e/cli_uplift/config.example.json`, outside the checkout.
+Replace **every** target identifier with reviewed private configuration. The
+script requires all evaluator target fields explicitly; public example values
+are not a fallback. The evaluator currently requires a distinct destination
+account even for the login checkpoint; destination roles are optional for login.
+
+Add `gateway_deployment`, `credential_secret_name`, and
+`instance_security_group_id`. Omit `instance_profile`, `state_bucket`, and
+`state_kms_key_id` on first setup: the script generates the profile and a private,
+versioned SSE-S3 evaluation bucket. A customer-managed key on the fixture secret
+is supported through a narrowly scoped decrypt grant. Keep any required KMS key
+policy permission under the operator's existing management.
+
+Supply a separate gateway catalog JSON object. This fictional structure shows the
+shape; the values must be replaced privately:
+
+```json
+{
+  "staging": {
+    "account": "000000000101",
+    "region": "us-east-1",
+    "gateway_url": "https://gateway.example.com/api",
+    "cluster": "adp-dev-eks-cluster",
+    "cluster_arn": "arn:aws:eks:us-east-1:000000000101:cluster/adp-dev-eks-cluster",
+    "namespace": "adp-gateway",
+    "deployment": "bedrockgateway",
+    "service": "bedrockgateway",
+    "container": "bedrockgateway",
+    "selector": {"app": "bedrockgateway"},
+    "image_repository": "000000000101.dkr.ecr.us-east-1.amazonaws.com/adp-gateway",
+    "images": {}
+  }
+}
+```
+
+The catalog key must match `gateway_deployment` in the private bindings. Setup
+uses immutable ECR source tags; it refuses historical image-receipt catalogs that
+would need additional source-bucket permissions. Gateway, region, account and
+cluster identities must agree. The GitHub target name is independent of AWS
+resource naming: the coordinated regression still uses its existing `dev`
+resource convention.
+
+## Preview and apply
+
+Set these shell variables from private operator configuration:
+
+```bash
+python3 platform/scripts/setup-evaluator-credentials.py \
+  --profile "$AWS_PROFILE" --account "$TARGET_ACCOUNT" \
+  --repository "$GITHUB_REPOSITORY" --environment "$TARGET_ENVIRONMENT" \
+  --bindings "$PRIVATE_BINDINGS" --catalog "$PRIVATE_CATALOG" \
+  --state-bucket "$TERRAFORM_STATE_BUCKET" --output-dir "$PRIVATE_SETUP_DIR"
+```
+
+Preview performs read-only metadata checks and writes files with private
+permissions. Review the rendered Terraform inputs, module and `observer.json`.
+Repeat the same command with `--apply --kubeconfig "$OPERATOR_KUBECONFIG"` to
+install. Use a new, empty output directory for each target. Reusing it for a
+different account, repository, region, environment or backend is refused.
+
+Apply creates a saved Terraform plan, rejects deletion/replacement, and applies
+that exact plan. It then installs observer RBAC and publishes bindings/catalog
+before publishing the role ARN. Partial failures are nonzero; rerun the same
+command and output directory to complete an interrupted setup. Private plan
+output remains in `plan.txt`. Do setup while evaluations for this target are idle.
+
+The evaluator can observe only the named gateway Deployment and Service; it
+cannot list pods, exec, read Kubernetes secrets or deploy workloads. Its EC2
+launch, SSM and termination permissions are limited to the evaluator profile,
+selected network and environment-owned instances. Bundle/recovery storage has
+its own bucket and prefix. Only the disposable instance can read the designated
+fixture password. Optional destination access is restricted to explicitly supplied
+role ARNs; those roles must already trust the relevant evaluator identities.
+
+## Verify and complete regression prerequisites
+
+After merging the setup/harness changes, dispatch a snapshot and the CLI `login`
+checkpoint from `main`, using the selected protected target and verified deployed
+revision. For the standalone checkpoint:
+
+```bash
+gh workflow run eval-cli-uplift.yml --repo "$GITHUB_REPOSITORY" --ref main \
+  -f environment=dev -f target_environment="$TARGET_ENVIRONMENT" \
+  -f expected_revision="$DEPLOYED_REVISION" -f mode=start -f suites=login
+```
+ A successful setup command confirms installation, **not** successful
+OIDC assumption, network connectivity, login, cleanup or release acceptance.
+Review the checkpoint's results and cleanup evidence.
+
+The full daily pack also needs the distinct checks, browser-checks and deploy
+identities and owned scenario fixtures listed in
+[platform regression configuration](platform-regression.md#configuration-before-activation).
+This script does not repurpose the evaluator as a deployment role or grant all
+scenario permissions. Additional fixtures, enabled-chat qualification, destination
+trust and other known workflow defects remain explicit prerequisites. Self-hosted
+runners and S3 evidence remain the execution path; setup changes no Actions billing.
