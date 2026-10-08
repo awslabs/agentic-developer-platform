@@ -1,4 +1,4 @@
-# Set up evaluator credentials for a new environment
+# Set up and delete evaluator credentials
 
 Run `platform/scripts/setup-evaluator-credentials.py` after deploying the target,
 using an infrastructure operator identity. This installs the base identity needed
@@ -122,6 +122,60 @@ selected network and environment-owned instances. Bundle/recovery storage has
 its own bucket and prefix. Only the disposable instance can read the designated
 fixture password. Optional destination access is restricted to explicitly supplied
 role ARNs; those roles must already trust the relevant evaluator identities.
+
+## Delete credentials and retain evidence
+
+Use the same script with `--delete`. Stop dispatching evaluations for the target,
+pause its scheduled evaluations, and let active jobs finish cleanup first. The
+script refuses deletion if any non-terminated EC2 instance carries the evaluator
+target tag or uses its instance profile, including stopped instances. It never
+terminates instances itself. Keep evaluations idle until deletion completes.
+
+Keep the original private setup directory: its target marker, Terraform inputs,
+observer manifest and `published-secrets.json` receipt establish the resources
+this setup owns. The receipt contains secret names and publication timestamps,
+not secret values. If a GitHub secret was replaced since setup, deletion refuses
+to remove it. Missing secrets and already-removed credentials are safe on retry.
+For an older setup without receipts, rerun setup to publish the reviewed target
+configuration and record ownership before using delete.
+
+Preview with the same private arguments used for setup:
+
+```bash
+python3 platform/scripts/setup-evaluator-credentials.py \
+  --profile "$AWS_PROFILE" --account "$TARGET_ACCOUNT" \
+  --repository "$GITHUB_REPOSITORY" --environment "$TARGET_ENVIRONMENT" \
+  --bindings "$PRIVATE_BINDINGS" --catalog "$PRIVATE_CATALOG" \
+  --state-bucket "$TERRAFORM_STATE_BUCKET" --output-dir "$PRIVATE_SETUP_DIR" \
+  --kubeconfig "$OPERATOR_KUBECONFIG" --delete
+```
+
+Delete preview requires access to the existing Terraform state, GitHub secret
+metadata and the target cluster. It reads live metadata and writes a private
+`delete-plan.txt` and saved plan, without changing remote resources. Review the
+plan, then repeat with `--delete --apply` to execute. Apply regenerates and checks
+the plan, rejects changes outside the owned credential resources, and applies
+that exact saved plan. No blanket `terraform destroy` is used.
+
+| Removed | Retained |
+| --- | --- |
+| Evaluator OIDC role and inline policy | Shared account GitHub OIDC provider |
+| Evaluator EC2 role, policy, SSM attachment and instance profile | Cluster, network, ECR repository and platform deployment |
+| Evaluator EKS access entry and named observer Role/RoleBinding | Other Kubernetes access and workloads |
+| The three setup-owned GitHub environment secrets | GitHub environment, reviewers, protections and other secrets |
+| | Versioned evidence bucket, all objects, KMS key/alias and bucket protections |
+| | Terraform backend/state, Cognito test identity, fixture secret and destination roles |
+
+The role ARN secret is removed first, followed by Terraform-managed credentials,
+observer RBAC and the remaining two secrets. Failures return nonzero; rerun the
+same delete command and directory to finish an interrupted deletion. The cluster
+must remain accessible until observer cleanup completes; delete evaluator access
+before tearing down the platform.
+
+This removes evaluator access, not retained data. Storage and KMS charges may
+continue. There is no evidence-purge option. Keep the private directory and
+backend state for recovery and audit. To reinstall credentials, rerun the normal
+setup command with `--apply`; it reuses the retained bucket and key.
 
 ## Verify and complete regression prerequisites
 

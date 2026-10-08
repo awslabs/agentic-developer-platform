@@ -25,39 +25,39 @@ variables {
 run "scoped_identity_and_lifecycle" {
   command = apply
   assert {
-    condition     = jsondecode(aws_iam_role.evaluator.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example/adp:environment:staging" && length(jsondecode(aws_iam_role.evaluator.assume_role_policy).Statement) == 1
+    condition     = jsondecode(aws_iam_role.evaluator[0].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example/adp:environment:staging" && length(jsondecode(aws_iam_role.evaluator[0].assume_role_policy).Statement) == 1
     error_message = "Only the selected protected GitHub environment may assume the evaluator."
   }
   assert {
-    condition     = jsondecode(aws_iam_role.evaluator.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
+    condition     = jsondecode(aws_iam_role.evaluator[0].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:aud"] == "sts.amazonaws.com"
     error_message = "OIDC audience must remain exact."
   }
   assert {
-    condition     = [for s in jsondecode(aws_iam_role_policy.evaluator.policy).Statement : s if try(s.Sid, "") == "LaunchOwnedInstances"][0].Condition.StringEquals["aws:RequestTag/adp:evaluator-target"] == var.config.prefix
+    condition     = [for s in jsondecode(aws_iam_role_policy.evaluator[0].policy).Statement : s if try(s.Sid, "") == "LaunchOwnedInstances"][0].Condition.StringEquals["aws:RequestTag/adp:evaluator-target"] == var.config.prefix
     error_message = "EC2 launches must carry environment ownership."
   }
   assert {
-    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.evaluator.policy).Statement : s.Condition.StringEquals["ec2:ResourceTag/adp:evaluator-target"] == var.config.prefix if contains(s.Action, "ec2:TerminateInstances")])
+    condition     = alltrue([for s in jsondecode(aws_iam_role_policy.evaluator[0].policy).Statement : s.Condition.StringEquals["ec2:ResourceTag/adp:evaluator-target"] == var.config.prefix if contains(s.Action, "ec2:TerminateInstances")])
     error_message = "Cleanup must not terminate another environment's instances."
   }
   assert {
-    condition     = length([for s in jsondecode(aws_iam_role_policy.evaluator.policy).Statement : s if contains(s.Action, "secretsmanager:GetSecretValue")]) == 0
+    condition     = length([for s in jsondecode(aws_iam_role_policy.evaluator[0].policy).Statement : s if contains(s.Action, "secretsmanager:GetSecretValue")]) == 0
     error_message = "The orchestrator must not receive fixture passwords."
   }
   assert {
-    condition     = [for s in jsondecode(aws_iam_role_policy.instance.policy).Statement : s.Resource if contains(s.Action, "secretsmanager:GetSecretValue")] == [var.config.fixture_arn]
+    condition     = [for s in jsondecode(aws_iam_role_policy.instance[0].policy).Statement : s.Resource if contains(s.Action, "secretsmanager:GetSecretValue")] == [var.config.fixture_arn]
     error_message = "The instance may read only its designated fixture secret."
   }
   assert {
-    condition     = aws_eks_access_entry.evaluator.kubernetes_groups == toset(["adp:evaluator:${var.config.prefix}"])
+    condition     = aws_eks_access_entry.evaluator[0].kubernetes_groups == toset(["adp:evaluator:${var.config.prefix}"])
     error_message = "Gateway access must use the dedicated observer group."
   }
   assert {
-    condition     = length([for s in jsondecode(aws_iam_role_policy.evaluator.policy).Statement : s if contains(s.Action, "kms:GenerateDataKey") && s.Resource == aws_kms_key.state.arn]) == 1 && length([for s in jsondecode(aws_iam_role_policy.instance.policy).Statement : s if contains(s.Action, "kms:Decrypt") && s.Resource == aws_kms_key.state.arn]) == 1
+    condition     = length([for s in jsondecode(aws_iam_role_policy.evaluator[0].policy).Statement : s if contains(s.Action, "kms:GenerateDataKey") && s.Resource == aws_kms_key.state.arn]) == 1 && length([for s in jsondecode(aws_iam_role_policy.instance[0].policy).Statement : s if contains(s.Action, "kms:Decrypt") && s.Resource == aws_kms_key.state.arn]) == 1
     error_message = "Both evaluator and worker need narrowly scoped KMS access for the recovery/bundle contract."
   }
   assert {
-    condition     = alltrue([for policy in [aws_iam_role_policy.evaluator.policy, aws_iam_role_policy.instance.policy] : length([for s in jsondecode(policy).Statement : s if contains(s.Action, "s3:PutObjectAcl")]) == 1]) && one(aws_s3_bucket_ownership_controls.state.rule).object_ownership == "BucketOwnerEnforced"
+    condition     = alltrue([for policy in [aws_iam_role_policy.evaluator[0].policy, aws_iam_role_policy.instance[0].policy] : length([for s in jsondecode(policy).Statement : s if contains(s.Action, "s3:PutObjectAcl")]) == 1]) && one(aws_s3_bucket_ownership_controls.state.rule).object_ownership == "BucketOwnerEnforced"
     error_message = "Recovery writes send the bucket-owner-full-control header; allow the scoped request while enforcing bucket ownership."
   }
   assert {
@@ -67,5 +67,25 @@ run "scoped_identity_and_lifecycle" {
   assert {
     condition     = aws_s3_bucket_public_access_block.state.block_public_acls && aws_s3_bucket_public_access_block.state.block_public_policy && aws_s3_bucket_public_access_block.state.ignore_public_acls && aws_s3_bucket_public_access_block.state.restrict_public_buckets
     error_message = "Evaluation evidence must remain private."
+  }
+}
+
+run "remove_credentials_retain_evidence_and_shared_provider" {
+  command = apply
+  variables { credentials_enabled = false }
+  assert {
+    condition     = length(aws_iam_role.evaluator) == 0 && length(aws_iam_role.instance) == 0 && length(aws_iam_instance_profile.instance) == 0 && length(aws_eks_access_entry.evaluator) == 0 && length(aws_iam_role_policy.evaluator) == 0 && length(aws_iam_role_policy.instance) == 0 && length(aws_iam_role_policy_attachment.ssm) == 0
+    error_message = "Deletion must remove all evaluator credentials and EKS access."
+  }
+  assert {
+    condition     = aws_s3_bucket.state.id != "" && aws_kms_key.state.id != "" && aws_kms_alias.state.name != "" && length(aws_iam_openid_connect_provider.github) == 1 && aws_s3_bucket_public_access_block.state.block_public_policy
+    error_message = "Evidence, encryption, bucket protection and shared OIDC must survive deletion."
+  }
+}
+run "restore_credentials" {
+  command = apply
+  assert {
+    condition     = length(aws_iam_role.evaluator) == 1 && length(aws_eks_access_entry.evaluator) == 1
+    error_message = "Setup must support reinstalling credentials over retained evidence."
   }
 }

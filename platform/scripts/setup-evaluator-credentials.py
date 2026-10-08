@@ -3,7 +3,8 @@
 
 Default mode only reads metadata and renders private files. --apply consumes a
 saved Terraform plan, installs two-object observer RBAC, then publishes GitHub
-secrets. Run with an infrastructure operator identity, never the evaluator.
+secrets. --delete previews credential removal with evidence retained; add --apply
+to execute. Run with an infrastructure operator identity, never the evaluator.
 """
 
 from __future__ import annotations
@@ -445,7 +446,7 @@ def reject_destructive_plan(plan):
     )
 
 
-def publish(repository, target, cfg, catalog, arn):
+def publish(repository, target, cfg, catalog, arn, out=None):
     # Publish the role last, after all access and bindings are in place. No values in argv/logs.
     for key, value in (
         ("CLI_UPLIFT_EVAL_BINDINGS_JSON", json.dumps(cfg)),
@@ -456,6 +457,15 @@ def publish(repository, target, cfg, catalog, arn):
             ["gh", "secret", "set", key, "--repo", repository, "--env", target],
             data=value,
         )
+        if out is not None:
+            receipt = out / "published-secrets.json"
+            owned = read_json(receipt) if receipt.exists() else {}
+            owned[key] = gh_api(
+                f"repos/{repository}/environments/{target}/secrets/{key}"
+            )
+            temporary = out / "published-secrets.tmp"
+            temporary.write_text(json.dumps(owned, indent=2) + "\n")
+            temporary.replace(receipt)
 
 
 def validate_output_directory(out, target):
@@ -473,6 +483,286 @@ def validate_output_directory(out, target):
                 path.name in {"main.tf", "terraform.tfvars.json"},
                 "Output directory contains unrelated Terraform configuration",
             )
+
+
+SECRET_NAMES = (
+    "AWS_CLI_UPLIFT_EVAL_ROLE_ARN",
+    "CLI_UPLIFT_EVAL_BINDINGS_JSON",
+    "CLI_UPLIFT_EVAL_GATEWAY_CATALOG",
+)
+
+
+def owned_secrets(repository, target, out):
+    receipt = out / "published-secrets.json"
+    owned = read_json(receipt) if receipt.exists() else {}
+    found = {}
+    page = 1
+    while True:
+        rows = gh_api(
+            f"repos/{repository}/environments/{target}/secrets?per_page=100&page={page}"
+        )["secrets"]
+        found.update({s["name"]: s for s in rows})
+        if len(rows) < 100:
+            break
+        page += 1
+    result = []
+    for key in SECRET_NAMES:
+        if key not in found:
+            continue  # An interrupted delete is safe to repeat.
+        require(
+            all(
+                found[key].get(field)
+                and found[key][field] == owned.get(key, {}).get(field)
+                for field in ("name", "created_at", "updated_at")
+            ),
+            "Evaluator secret has no matching publication receipt or was replaced; refusing deletion",
+        )
+        result.append(key)
+    return result
+
+
+def check_idle(session, account, name):
+    ec2 = session.client("ec2")
+    # Check both ownership tags and profile use, including stopped instances.
+    for field, value in (
+        ("tag:adp:evaluator-target", name),
+        (
+            "iam-instance-profile.arn",
+            f"arn:aws:iam::{account}:instance-profile/{name}-instance",
+        ),
+    ):
+        pages = ec2.get_paginator("describe_instances").paginate(
+            Filters=[
+                {"Name": field, "Values": [value]},
+                {
+                    "Name": "instance-state-name",
+                    "Values": [
+                        "pending",
+                        "running",
+                        "stopping",
+                        "stopped",
+                        "shutting-down",
+                    ],
+                },
+            ]
+        )
+        require(
+            not any(r.get("Instances") for p in pages for r in p["Reservations"]),
+            "Evaluator instances remain; finish evaluation cleanup before deleting credentials",
+        )
+
+
+def check_delete_plan(plan, account, name, selected):
+    role = f"{name}-oidc"
+    worker = f"{name}-instance"
+    allowed = {
+        "aws_iam_role.evaluator[0]": {
+            "name": role,
+            "arn": f"arn:aws:iam::{account}:role/{role}",
+        },
+        "aws_iam_role.instance[0]": {
+            "name": worker,
+            "arn": f"arn:aws:iam::{account}:role/{worker}",
+        },
+        "aws_iam_instance_profile.instance[0]": {
+            "name": worker,
+            "arn": f"arn:aws:iam::{account}:instance-profile/{worker}",
+        },
+        "aws_iam_role_policy.evaluator[0]": {
+            "role": role,
+            "name": "bounded-evaluation-and-gateway-observer",
+        },
+        "aws_iam_role_policy.instance[0]": {
+            "role": worker,
+            "name": "evaluation-bundle-and-fixture",
+        },
+        "aws_iam_role_policy_attachment.ssm[0]": {
+            "role": worker,
+            "policy_arn": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
+        },
+        "aws_eks_access_entry.evaluator[0]": {
+            "cluster_name": selected["cluster"],
+            "principal_arn": f"arn:aws:iam::{account}:role/{role}",
+        },
+    }
+    for resource in plan.get("resource_changes", []):
+        change = resource["change"]
+        if change["actions"] == ["no-op"]:
+            continue
+        expected = allowed.get(resource["address"])
+        before = change.get("before") or {}
+        require(
+            change["actions"] == ["delete"]
+            and expected
+            and all(before.get(k) == v for k, v in expected.items()),
+            "Delete plan includes changes outside the selected evaluator credentials; refusing apply",
+        )
+        if resource["type"] in {
+            "aws_iam_role",
+            "aws_iam_instance_profile",
+            "aws_eks_access_entry",
+        }:
+            require(
+                before.get("tags_all", {}).get("adp:evaluator-owner") == name
+                and before.get("tags_all", {}).get("adp:managed-by")
+                == "evaluator-setup",
+                "Delete plan contains credentials without matching ownership tags",
+            )
+
+
+def delete_observer_command(kubeconfig, cluster, selected, name):
+    command = ["kubectl", "--kubeconfig", str(kubeconfig), "--request-timeout=30s"]
+    context = json.loads(run(command + ["config", "view", "--minify", "-o", "json"]))
+    require(
+        context["clusters"][0]["cluster"]["server"] == cluster["endpoint"],
+        "Kubeconfig server does not match the selected EKS cluster",
+    )
+    command += ["-n", selected["namespace"]]
+    for expected in observer_objects(selected, name)["items"]:
+        kind = expected["kind"]
+        current = json.loads(
+            run(command + ["get", kind, name, "--ignore-not-found", "-o", "json"])
+            or "{}"
+        )
+        if not current:
+            continue
+        require(
+            current.get("metadata", {})
+            .get("labels", {})
+            .get("app.kubernetes.io/managed-by")
+            == "adp-evaluator-setup"
+            and all(
+                current.get(k) == v
+                for k, v in expected.items()
+                if k not in {"metadata", "apiVersion", "kind"}
+            ),
+            "Observer object ownership or access has changed; refusing deletion",
+        )
+        require(
+            run(command + ["auth", "can-i", "delete", kind]).strip() == "yes",
+            "Operator lacks Kubernetes RBAC deletion access",
+        )
+    return command
+
+
+def delete_credentials(args, session, cfg, selected, name, out, target):
+    require(
+        (out / "setup-target.json").is_file(),
+        "Delete requires the original private setup directory and ownership records",
+    )
+    require(
+        args.kubeconfig,
+        "--delete requires an operator --kubeconfig for preview and apply",
+    )
+    require(
+        session.client("sts").get_caller_identity()["Account"] == args.account,
+        "Active AWS identity does not match --account; no changes made",
+    )
+    variables = read_json(out / "terraform.tfvars.json")
+    original = variables.get("config", {})
+    require(
+        all(
+            original.get(k) == v
+            for k, v in {
+                "account": args.account,
+                "repository": args.repository,
+                "target": args.environment,
+                "region": cfg["region"],
+                "prefix": name,
+                "bucket": cfg["state_bucket"],
+                "cluster": selected["cluster"],
+                "namespace": selected["namespace"],
+            }.items()
+        )
+        and read_json(out / "observer.json") == observer_objects(selected, name),
+        "Saved setup does not match the selected evaluator target",
+    )
+    backend = {
+        "bucket": target["state_bucket"],
+        "key": f"evaluator-setup/{name}.tfstate",
+        "region": cfg["region"],
+        "encrypt": True,
+        "use_lockfile": True,
+        "allowed_account_ids": [args.account],
+    }
+    if args.profile:
+        backend["profile"] = args.profile
+        os.environ["AWS_PROFILE"] = args.profile
+    os.environ["AWS_REGION"] = cfg["region"]
+    os.environ["AWS_DEFAULT_REGION"] = cfg["region"]
+    # An existing state is mandatory; never treat a wrong/missing backend as empty.
+    session.client("s3").head_object(
+        Bucket=args.state_bucket, Key=backend["key"], ExpectedBucketOwner=args.account
+    )
+    check_idle(session, args.account, name)
+    secrets = owned_secrets(args.repository, args.environment, out)
+    cluster = session.client("eks").describe_cluster(name=selected["cluster"])[
+        "cluster"
+    ]
+    require(cluster["arn"] == selected["cluster_arn"], "EKS cluster identity mismatch")
+    kubectl = delete_observer_command(args.kubeconfig, cluster, selected, name)
+    for filename in ("main.tf", ".terraform.lock.hcl"):
+        shutil.copyfile(ROOT / "platform/evaluator-infra" / filename, out / filename)
+    (out / "backend.json").write_text(json.dumps(backend, indent=2) + "\n")
+    tf = ["terraform", f"-chdir={out}"]
+    run(tf + ["init", "-input=false", "-reconfigure", "-backend-config=backend.json"])
+    plan = run(
+        tf
+        + [
+            "plan",
+            "-input=false",
+            "-var=credentials_enabled=false",
+            f"-lock={'true' if args.apply else 'false'}",
+            "-out=delete.tfplan",
+        ]
+    )
+    (out / "delete-plan.txt").write_text(plan)
+    check_delete_plan(
+        json.loads(run(tf + ["show", "-json", "delete.tfplan"])),
+        args.account,
+        name,
+        selected,
+    )
+    print(
+        "Delete plan: remove evaluator roles/profile, EKS access, observer RBAC and setup-owned GitHub secrets."
+    )
+    print(
+        "Retain evidence bucket, KMS key/alias, shared OIDC, backend state, fixture credentials and GitHub environment."
+    )
+    if not args.apply:
+        print(
+            f"Preview only. Review {out / 'delete-plan.txt'}; repeat with --delete --apply to remove access."
+        )
+        return 0
+    # Recheck immediately before mutation. Role secret is removed first to stop new consumers.
+    check_idle(session, args.account, name)
+    require(
+        owned_secrets(args.repository, args.environment, out) == secrets,
+        "Secrets changed during planning; retry",
+    )
+    if SECRET_NAMES[0] in secrets:
+        gh_api(
+            f"repos/{args.repository}/environments/{args.environment}/secrets/{SECRET_NAMES[0]}",
+            method="DELETE",
+        )
+    run(tf + ["apply", "-input=false", "delete.tfplan"])
+    kubectl = delete_observer_command(args.kubeconfig, cluster, selected, name)
+    for kind in ("RoleBinding", "Role"):
+        run(kubectl + ["delete", kind, name, "--ignore-not-found=true", "--wait=true"])
+    for key in secrets:
+        if key != SECRET_NAMES[0]:
+            gh_api(
+                f"repos/{args.repository}/environments/{args.environment}/secrets/{key}",
+                method="DELETE",
+            )
+    require(
+        not owned_secrets(args.repository, args.environment, out),
+        "Evaluator secrets remain after deletion",
+    )
+    print(
+        "Evaluator credentials and observer access removed. Evidence and shared resources retained; storage charges may continue."
+    )
+    return 0
 
 
 def main(argv=None):
@@ -496,6 +786,11 @@ def main(argv=None):
         help="Operator access to the target cluster; required for --apply",
     )
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument(
+        "--delete",
+        action="store_true",
+        help="Remove evaluator credentials/access; retain evidence and shared resources",
+    )
     args = parser.parse_args(argv)
     os.umask(0o077)
     bindings, catalog = read_json(args.bindings), read_json(args.catalog)
@@ -519,6 +814,8 @@ def main(argv=None):
     import boto3
 
     session = boto3.Session(profile_name=args.profile, region_name=cfg["region"])
+    if args.delete:
+        return delete_credentials(args, session, cfg, selected, name, out, target)
     fixture, kms, create_oidc, cluster = discover(session, args, cfg, selected, name)
     exists = environment_status(args.repository, args.environment)
     check_variable_overrides(args.repository, args.environment, exists, cfg)
@@ -599,7 +896,7 @@ def main(argv=None):
         and outputs["state_kms_key_id"]["value"] == cfg["state_kms_key_id"],
         "Terraform outputs do not match the selected target",
     )
-    publish(args.repository, args.environment, cfg, catalog, expected_arn)
+    publish(args.repository, args.environment, cfg, catalog, expected_arn, out)
     print(
         "Evaluator identity and private bindings installed. Run the snapshot/login checkpoint to verify OIDC and connectivity."
     )

@@ -6,6 +6,10 @@ terraform {
   }
   backend "s3" {}
 }
+variable "credentials_enabled" {
+  type    = bool
+  default = true
+}
 variable "config" {
   type = object({
     account          = string, region = string, repository = string, target = string,
@@ -50,6 +54,7 @@ resource "aws_iam_openid_connect_provider" "github" {
   lifecycle { prevent_destroy = true }
 }
 resource "aws_iam_role" "evaluator" {
+  count                = var.credentials_enabled ? 1 : 0
   name                 = "${local.c.prefix}-oidc"
   max_session_duration = 10800
   depends_on           = [aws_iam_openid_connect_provider.github]
@@ -63,22 +68,26 @@ resource "aws_iam_role" "evaluator" {
   }] })
 }
 resource "aws_iam_role" "instance" {
-  name = "${local.c.prefix}-instance"
+  count = var.credentials_enabled ? 1 : 0
+  name  = "${local.c.prefix}-instance"
   assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "ec2.amazonaws.com" }
   }] })
 }
 resource "aws_iam_instance_profile" "instance" {
-  name = "${local.c.prefix}-instance"
-  role = aws_iam_role.instance.name
+  count = var.credentials_enabled ? 1 : 0
+  name  = "${local.c.prefix}-instance"
+  role  = aws_iam_role.instance[0].name
 }
 resource "aws_iam_role_policy_attachment" "ssm" {
-  role       = aws_iam_role.instance.name
+  count      = var.credentials_enabled ? 1 : 0
+  role       = aws_iam_role.instance[0].name
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
 }
 resource "aws_iam_role_policy" "instance" {
-  name = "evaluation-bundle-and-fixture"
-  role = aws_iam_role.instance.id
+  count = var.credentials_enabled ? 1 : 0
+  name  = "evaluation-bundle-and-fixture"
+  role  = aws_iam_role.instance[0].id
   policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.store, local.fixture_kms, [
     { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = local.c.fixture_arn }
     ], length(local.c.destination_roles) == 0 ? [] : [
@@ -86,8 +95,9 @@ resource "aws_iam_role_policy" "instance" {
   ]) })
 }
 resource "aws_iam_role_policy" "evaluator" {
-  name = "bounded-evaluation-and-gateway-observer"
-  role = aws_iam_role.evaluator.id
+  count = var.credentials_enabled ? 1 : 0
+  name  = "bounded-evaluation-and-gateway-observer"
+  role  = aws_iam_role.evaluator[0].id
   policy = jsonencode({ Version = "2012-10-17", Statement = concat(local.store, [
     { Sid = "Discovery", Effect = "Allow", Action = [
       "sts:GetCallerIdentity", "ec2:DescribeInstances", "ec2:DescribeInstanceStatus", "ec2:DescribeImages",
@@ -96,15 +106,15 @@ resource "aws_iam_role_policy" "evaluator" {
     ], Resource = "*" },
     { Effect = "Allow", Action = ["eks:DescribeCluster"], Resource = "arn:aws:eks:${local.c.region}:${local.c.account}:cluster/${local.c.cluster}" },
     { Effect = "Allow", Action = ["ecr:DescribeImages", "ecr:DescribeRepositories"], Resource = "arn:aws:ecr:${local.c.region}:${local.c.account}:repository/${local.c.image_repository}" },
-    { Effect = "Allow", Action = ["iam:GetInstanceProfile"], Resource = aws_iam_instance_profile.instance.arn },
-    { Effect = "Allow", Action = ["iam:GetRole"], Resource = aws_iam_role.instance.arn },
+    { Effect = "Allow", Action = ["iam:GetInstanceProfile"], Resource = aws_iam_instance_profile.instance[0].arn },
+    { Effect = "Allow", Action = ["iam:GetRole"], Resource = aws_iam_role.instance[0].arn },
     { Effect = "Allow", Action = ["cognito-idp:DescribeUserPool", "cognito-idp:DescribeUserPoolClient", "cognito-idp:ListUserPoolClients"], Resource = "arn:aws:cognito-idp:${local.c.region}:${local.c.account}:userpool/${local.c.user_pool}" },
     { Effect = "Allow", Action = ["secretsmanager:DescribeSecret"], Resource = local.c.fixture_arn },
     { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = "arn:aws:ssm:${local.c.region}::parameter/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64" },
     { Sid = "LaunchOwnedInstances", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.ec2}:instance/*",
       Condition = { StringLike = { "aws:RequestTag/adp:cli-uplift-eval" = "adp-e2e-*" },
         StringEquals = { "ec2:InstanceType" = local.c.instance_type, "aws:RequestTag/adp:evaluator-target" = local.c.prefix },
-    ArnEquals = { "ec2:InstanceProfile" = aws_iam_instance_profile.instance.arn } } },
+    ArnEquals = { "ec2:InstanceProfile" = aws_iam_instance_profile.instance[0].arn } } },
     { Sid = "LaunchDependencies", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = [
       "arn:aws:ec2:${local.c.region}::image/*", "${local.ec2}:subnet/${local.c.subnet}",
       "${local.ec2}:security-group/${local.c.security_group}", "${local.ec2}:network-interface/*", "${local.ec2}:volume/*"
@@ -113,7 +123,7 @@ resource "aws_iam_role_policy" "evaluator" {
     Condition = { StringEquals = { "ec2:CreateAction" = "RunInstances" } } },
     { Effect = "Allow", Action = ["ec2:TerminateInstances", "ec2:StopInstances"], Resource = "${local.ec2}:instance/*",
     Condition = { StringLike = { "ec2:ResourceTag/adp:cli-uplift-eval" = "adp-e2e-*" }, StringEquals = { "ec2:ResourceTag/adp:evaluator-target" = local.c.prefix } } },
-    { Effect = "Allow", Action = ["iam:PassRole"], Resource = aws_iam_role.instance.arn,
+    { Effect = "Allow", Action = ["iam:PassRole"], Resource = aws_iam_role.instance[0].arn,
     Condition = { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } } },
     { Effect = "Allow", Action = ["ssm:SendCommand"], Resource = "${local.ec2}:instance/*", Condition = local.owner },
     { Effect = "Allow", Action = ["ssm:SendCommand"], Resource = "arn:aws:ssm:${local.c.region}::document/AWS-RunShellScript" }
@@ -169,13 +179,49 @@ resource "aws_s3_bucket_policy" "state" {
   }] })
 }
 resource "aws_eks_access_entry" "evaluator" {
+  count             = var.credentials_enabled ? 1 : 0
   cluster_name      = local.c.cluster
-  principal_arn     = aws_iam_role.evaluator.arn
+  principal_arn     = aws_iam_role.evaluator[0].arn
   type              = "STANDARD"
   kubernetes_groups = [local.group]
 }
-output "role_arn" { value = aws_iam_role.evaluator.arn }
-output "instance_profile" { value = aws_iam_instance_profile.instance.name }
+output "role_arn" { value = var.credentials_enabled ? aws_iam_role.evaluator[0].arn : null }
+output "instance_profile" { value = var.credentials_enabled ? aws_iam_instance_profile.instance[0].name : null }
 output "state_bucket" { value = aws_s3_bucket.state.id }
 
 output "state_kms_key_id" { value = aws_kms_alias.state.name }
+
+moved {
+  from = aws_iam_role.evaluator
+  to   = aws_iam_role.evaluator[0]
+}
+
+moved {
+  from = aws_iam_role.instance
+  to   = aws_iam_role.instance[0]
+}
+
+moved {
+  from = aws_iam_instance_profile.instance
+  to   = aws_iam_instance_profile.instance[0]
+}
+
+moved {
+  from = aws_iam_role_policy_attachment.ssm
+  to   = aws_iam_role_policy_attachment.ssm[0]
+}
+
+moved {
+  from = aws_iam_role_policy.instance
+  to   = aws_iam_role_policy.instance[0]
+}
+
+moved {
+  from = aws_iam_role_policy.evaluator
+  to   = aws_iam_role_policy.evaluator[0]
+}
+
+moved {
+  from = aws_eks_access_entry.evaluator
+  to   = aws_eks_access_entry.evaluator[0]
+}

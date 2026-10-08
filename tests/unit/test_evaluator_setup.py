@@ -382,6 +382,9 @@ def test_complete_setup_orders_access_before_secret_publication(
     )
     monkeypatch.setattr(setup, "environment_status", Mock(return_value=True))
     monkeypatch.setattr(setup, "check_variable_overrides", Mock())
+    monkeypatch.setattr(
+        setup, "gh_api", Mock(return_value={"name": "receipt", "updated_at": "now"})
+    )
     monkeypatch.setattr(setup, "check_kubernetes", Mock(return_value=["kubectl"]))
     monkeypatch.setattr(
         setup, "protect_environment", lambda *_: commands.append(["protect"])
@@ -634,3 +637,359 @@ def test_generated_bindings_satisfy_the_existing_encrypted_recovery_write_contra
     assert write.kwargs["ServerSideEncryption"] == "aws:kms"
     assert write.kwargs["SSEKMSKeyId"] == "alias/" + name + "-state"
     assert write.kwargs["ACL"] == "bucket-owner-full-control"
+
+
+def secret_metadata(name, updated="2026-01-01T00:00:00Z"):
+    return {"name": name, "created_at": "2026-01-01T00:00:00Z", "updated_at": updated}
+
+
+def test_publish_records_each_secret_for_partial_failure_recovery(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(setup, "run", Mock(return_value=""))
+    monkeypatch.setattr(
+        setup, "gh_api", lambda path: secret_metadata(path.rsplit("/", 1)[-1])
+    )
+    setup.publish("example/adp", "staging", {}, {}, "role", tmp_path)
+    receipt = setup.read_json(tmp_path / "published-secrets.json")
+    assert set(receipt) == set(setup.SECRET_NAMES)
+    assert all(receipt[key] == secret_metadata(key) for key in setup.SECRET_NAMES)
+
+
+@pytest.mark.parametrize("changed", [False, True, "missing"])
+def test_secret_delete_requires_unmodified_publication_receipt(
+    tmp_path, monkeypatch, changed
+):
+    name = setup.SECRET_NAMES[0]
+    if changed != "missing":
+        (tmp_path / "published-secrets.json").write_text(
+            json.dumps({name: secret_metadata(name)})
+        )
+    monkeypatch.setattr(
+        setup,
+        "gh_api",
+        Mock(
+            return_value={
+                "secrets": [
+                    secret_metadata(
+                        name, "later" if changed is True else "2026-01-01T00:00:00Z"
+                    )
+                ]
+            }
+        ),
+    )
+    if changed:
+        with pytest.raises(setup.SetupError, match="publication receipt"):
+            setup.owned_secrets("example/adp", "staging", tmp_path)
+    else:
+        assert setup.owned_secrets("example/adp", "staging", tmp_path) == [name]
+
+
+def test_missing_secrets_allow_repeated_delete(tmp_path, monkeypatch):
+    monkeypatch.setattr(setup, "gh_api", Mock(return_value={"secrets": []}))
+    assert setup.owned_secrets("example/adp", "staging", tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "busy_filter", [None, "tag:adp:evaluator-target", "iam-instance-profile.arn"]
+)
+def test_delete_refuses_instances_by_tag_or_profile_including_stopped(busy_filter):
+    session = Mock()
+    calls = []
+
+    def pages(*, Filters):
+        calls.append(Filters)
+        return (
+            [{"Reservations": [{"Instances": [{"State": {"Name": "stopped"}}]}]}]
+            if Filters[0]["Name"] == busy_filter
+            else [{"Reservations": []}]
+        )
+
+    session.client.return_value.get_paginator.return_value.paginate.side_effect = pages
+    if busy_filter:
+        with pytest.raises(setup.SetupError, match="instances remain"):
+            setup.check_idle(session, "111122223333", "adp-eval-staging-test")
+    else:
+        setup.check_idle(session, "111122223333", "adp-eval-staging-test")
+        assert len(calls) == 2
+    assert all("stopped" in filters[1]["Values"] for filters in calls)
+
+
+def deletion_resource(inputs):
+    args, bindings, catalog = inputs
+    _, selected, name, _ = setup.validate_inputs(args, bindings, catalog)
+    resource = {
+        "address": "aws_iam_role.evaluator[0]",
+        "type": "aws_iam_role",
+        "change": {
+            "actions": ["delete"],
+            "before": {
+                "name": name + "-oidc",
+                "arn": f"arn:aws:iam::{args.account}:role/{name}-oidc",
+                "tags_all": {
+                    "adp:evaluator-owner": name,
+                    "adp:managed-by": "evaluator-setup",
+                },
+            },
+        },
+    }
+    return resource, args.account, name, selected
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [None, "foreign_name", "foreign_owner", "replace", "bucket", "update", "create"],
+)
+def test_delete_plan_only_removes_owned_credentials(inputs, mutation):
+    resource, account, name, selected = deletion_resource(inputs)
+    if mutation == "foreign_name":
+        resource["change"]["before"]["name"] = "other"
+    elif mutation == "foreign_owner":
+        resource["change"]["before"]["tags_all"]["adp:evaluator-owner"] = "other"
+    elif mutation == "bucket":
+        resource["address"] = "aws_s3_bucket.state"
+    elif mutation:
+        resource["change"]["actions"] = (
+            ["delete", "create"] if mutation == "replace" else [mutation]
+        )
+    plan = {"resource_changes": [resource]}
+    if mutation:
+        with pytest.raises(setup.SetupError):
+            setup.check_delete_plan(plan, account, name, selected)
+    else:
+        setup.check_delete_plan(plan, account, name, selected)
+        setup.check_delete_plan({"resource_changes": []}, account, name, selected)
+
+
+@pytest.mark.parametrize("mutation", [None, "label", "rules", "subject", "endpoint"])
+def test_delete_observer_requires_matching_endpoint_ownership_and_access(
+    inputs, monkeypatch, mutation
+):
+    _, bindings, catalog = inputs
+    args = inputs[0]
+    _, selected, name, _ = setup.validate_inputs(args, bindings, catalog)
+    objects = setup.observer_objects(selected, name)["items"]
+    if mutation == "label":
+        objects[0]["metadata"]["labels"].clear()
+    if mutation == "rules":
+        objects[0]["rules"][0]["verbs"] = ["*"]
+    if mutation == "subject":
+        objects[1]["subjects"][0]["name"] = "another-group"
+    commands = []
+
+    def command(argv):
+        commands.append(argv)
+        if "config" in argv:
+            return json.dumps(
+                {
+                    "clusters": [
+                        {
+                            "cluster": {
+                                "server": "wrong"
+                                if mutation == "endpoint"
+                                else "https://cluster.example.com"
+                            }
+                        }
+                    ]
+                }
+            )
+        if "get" in argv:
+            return json.dumps(next(o for o in objects if o["kind"] in argv))
+        return "yes"
+
+    monkeypatch.setattr(setup, "run", command)
+    if mutation:
+        with pytest.raises(setup.SetupError):
+            setup.delete_observer_command(
+                "private-kubeconfig",
+                {"endpoint": "https://cluster.example.com"},
+                selected,
+                name,
+            )
+    else:
+        setup.delete_observer_command(
+            "private-kubeconfig",
+            {"endpoint": "https://cluster.example.com"},
+            selected,
+            name,
+        )
+    assert all("delete" not in c or "can-i" in c for c in commands)
+
+
+@pytest.mark.parametrize(
+    "apply,fail_apply", [(False, False), (True, False), (True, True)]
+)
+def test_delete_preview_apply_and_interrupted_retry(
+    inputs, tmp_path, monkeypatch, apply, fail_apply
+):
+    args, bindings, catalog = inputs
+    cfg, selected, name, _ = setup.validate_inputs(args, bindings, catalog)
+    args.apply, args.kubeconfig, args.profile = apply, "private-kubeconfig", None
+    target = {"state_bucket": args.state_bucket}
+    (tmp_path / "setup-target.json").write_text(json.dumps(target))
+    original = {
+        "account": args.account,
+        "repository": args.repository,
+        "target": args.environment,
+        "region": cfg["region"],
+        "prefix": name,
+        "bucket": cfg["state_bucket"],
+        "cluster": selected["cluster"],
+        "namespace": selected["namespace"],
+    }
+    (tmp_path / "terraform.tfvars.json").write_text(json.dumps({"config": original}))
+    (tmp_path / "observer.json").write_text(
+        json.dumps(setup.observer_objects(selected, name))
+    )
+    remaining = {k: secret_metadata(k) for k in setup.SECRET_NAMES}
+    (tmp_path / "published-secrets.json").write_text(json.dumps(remaining))
+    session = Mock()
+    session.client.return_value.get_caller_identity.return_value = {
+        "Account": args.account
+    }
+    session.client.return_value.describe_cluster.return_value = {
+        "cluster": {"arn": selected["cluster_arn"]}
+    }
+    idle = Mock()
+    monkeypatch.setattr(setup, "check_idle", idle)
+    monkeypatch.setattr(
+        setup, "delete_observer_command", Mock(return_value=["kubectl"])
+    )
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    operations = []
+
+    def api(path, *, method="GET"):
+        if method == "DELETE":
+            key = path.rsplit("/", 1)[-1]
+            operations.append(["secret-delete", key])
+            del remaining[key]
+            return {}
+        return {"secrets": list(remaining.values())}
+
+    def command(argv):
+        operations.append(argv)
+        if "show" in argv:
+            resource, *_ = deletion_resource(inputs)
+            return json.dumps({"resource_changes": [resource]})
+        if "apply" in argv and fail_apply:
+            raise setup.SetupError("interrupted apply")
+        return ""
+
+    monkeypatch.setattr(setup, "gh_api", api)
+    monkeypatch.setattr(setup, "run", command)
+    if fail_apply:
+        with pytest.raises(setup.SetupError, match="interrupted"):
+            setup.delete_credentials(
+                args, session, cfg, selected, name, tmp_path, target
+            )
+        assert setup.SECRET_NAMES[0] not in remaining
+        assert len(remaining) == 2
+        assert not any(c[0] == "kubectl" for c in operations)
+        fail_apply = False
+        operations.clear()
+    assert (
+        setup.delete_credentials(args, session, cfg, selected, name, tmp_path, target)
+        == 0
+    )
+    if not apply:
+        assert len(remaining) == 3
+        assert all(
+            "apply" not in c and c[0] not in {"kubectl", "secret-delete"}
+            for c in operations
+        )
+        assert any("-lock=false" in c for c in operations)
+    else:
+        assert remaining == {}
+        tf_apply = next(i for i, c in enumerate(operations) if "apply" in c)
+        assert "delete.tfplan" in operations[tf_apply]
+        assert all(i > tf_apply for i, c in enumerate(operations) if c[0] == "kubectl")
+        assert operations[-1] == ["secret-delete", setup.SECRET_NAMES[-1]]
+        operations.clear()
+        assert (
+            setup.delete_credentials(
+                args, session, cfg, selected, name, tmp_path, target
+            )
+            == 0
+        )
+        assert not any(c[0] == "secret-delete" for c in operations)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "missing_directory",
+        "wrong_account",
+        "wrong_saved_target",
+        "missing_state",
+        "unsafe_plan",
+    ],
+)
+def test_delete_failures_precede_every_remote_mutation(
+    inputs, tmp_path, monkeypatch, reason
+):
+    args, bindings, catalog = inputs
+    cfg, selected, name, _ = setup.validate_inputs(args, bindings, catalog)
+    args.apply, args.kubeconfig, args.profile = True, "private-kubeconfig", None
+    target = {"state_bucket": args.state_bucket}
+    if reason != "missing_directory":
+        (tmp_path / "setup-target.json").write_text(json.dumps(target))
+    original = {
+        "account": args.account,
+        "repository": args.repository,
+        "target": args.environment,
+        "region": cfg["region"],
+        "prefix": name,
+        "bucket": cfg["state_bucket"],
+        "cluster": selected["cluster"],
+        "namespace": selected["namespace"],
+    }
+    if reason == "wrong_saved_target":
+        original["cluster"] = "other"
+    (tmp_path / "terraform.tfvars.json").write_text(json.dumps({"config": original}))
+    (tmp_path / "observer.json").write_text(
+        json.dumps(setup.observer_objects(selected, name))
+    )
+    session = Mock()
+    session.client.return_value.get_caller_identity.return_value = {
+        "Account": "999900001111" if reason == "wrong_account" else args.account
+    }
+    session.client.return_value.describe_cluster.return_value = {
+        "cluster": {"arn": selected["cluster_arn"]}
+    }
+    if reason == "missing_state":
+        session.client.return_value.head_object.side_effect = setup.SetupError(
+            "missing backend state"
+        )
+    monkeypatch.setattr(setup, "check_idle", Mock())
+    api = Mock(return_value={"secrets": []})
+    monkeypatch.setattr(setup, "gh_api", api)
+    monkeypatch.setattr(
+        setup, "delete_observer_command", Mock(return_value=["kubectl"])
+    )
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    commands = []
+
+    def command(argv):
+        commands.append(argv)
+        if "show" in argv:
+            return json.dumps(
+                {
+                    "resource_changes": [
+                        {
+                            "address": "aws_kms_key.state",
+                            "change": {"actions": ["delete"]},
+                        }
+                    ]
+                }
+            )
+        return ""
+
+    monkeypatch.setattr(setup, "run", command)
+    with pytest.raises(setup.SetupError):
+        setup.delete_credentials(args, session, cfg, selected, name, tmp_path, target)
+    assert all("apply" not in c and "delete" not in c for c in commands)
+    assert all(c.kwargs.get("method", "GET") == "GET" for c in api.call_args_list)
+    if reason == "wrong_account":
+        session.client.assert_called_once_with("sts")
