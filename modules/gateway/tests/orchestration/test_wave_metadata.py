@@ -130,3 +130,46 @@ def test_epic_metadata_is_validated_and_excluded_from_execution_hash():
     assert "duplicate_epic_metadata" in [v.rule for v in validate_proposal(duplicate)]
     unknown = proposal.model_copy(update={"epic_metadata": [metadata.model_copy(update={"epic_ref": "missing"})]})
     assert "unknown_epic_metadata" in [v.rule for v in validate_proposal(unknown)]
+
+
+def test_declared_wave_order_sorts_rollups_and_keeps_undeclared_last():
+    from src.orchestration.repository import FlowDisplayCounts, WaveAggregate, _in_declared_wave_order
+
+    def rollup(wave: str) -> WaveAggregate:
+        return WaveAggregate(flow_id="f", epic_ref="epic-1", wave_ref=wave, display_counts=FlowDisplayCounts())
+
+    # Creation order (what the GROUP BY returns): dashboard first, then runtime, then a wave added by revision.
+    rollups = [rollup("dashboard"), rollup("runtime"), rollup("targets"), rollup("kirocrew")]
+    declared = [
+        {"epic_ref": "epic-1", "wave_ref": "runtime"},
+        {"epic_ref": "epic-1", "wave_ref": "kirocrew"},
+        {"epic_ref": "epic-1", "wave_ref": "dashboard"},
+    ]
+    assert [w.wave_ref for w in _in_declared_wave_order(rollups, declared)] == ["runtime", "kirocrew", "dashboard", "targets"]
+    # No metadata (legacy plan): creation order is preserved exactly.
+    assert [w.wave_ref for w in _in_declared_wave_order(rollups, [])] == ["dashboard", "runtime", "targets", "kirocrew"]
+
+
+async def test_flows_list_orders_waves_by_declared_plan_order_not_creation_or_name(session, app_with_router):
+    """#7226: `dashboard` was created first and sorts first by name; the plan declares it third."""
+    flow = await listing.seed_flow(session, slug="cos-runtime")
+    await listing.seed_node(session, flow, node_ref="crew-proxy", wave="dashboard", created_offset=0)
+    await listing.seed_node(session, flow, node_ref="crew-pod-class", wave="runtime", created_offset=1)
+    await listing.seed_node(session, flow, node_ref="kirocrew-image", wave="kirocrew", created_offset=2)
+    repo = OrchestrationRepository(session)
+    order = ["runtime", "kirocrew", "dashboard"]
+    await repo.record_accepted_plan(
+        org_id=listing.ORG_A,
+        flow_id=flow.id,
+        plan_document={"wave_metadata": [display().model_copy(update={"wave_ref": ref, "title": f"Wave {ref}"}).model_dump() for ref in order]},
+        plan_hash="declared",
+    )
+    await session.commit()
+    page = await repo.list_flows_page_with_aggregates(org_id=listing.ORG_A)
+    assert [w.wave_ref for w in page.flows[0].waves] == order
+    assert page.flows[0].current_wave_ref == "runtime"
+    with listing.client_for(app_with_router) as client:
+        body = client.get("/orchestration/flows").json()["flows"][0]
+        assert [w["wave_ref"] for w in body["waves"]] == order
+        assert body["current_wave_ref"] == "runtime"
+        assert [w["title"] for w in body["waves"]] == [f"Wave {ref}" for ref in order]

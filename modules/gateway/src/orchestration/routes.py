@@ -1230,7 +1230,8 @@ async def list_flows_route(
             continue
         measured[flow_slug].append(node_cost)
 
-    display_metadata = await repo.display_metadata_for_flows(org_id=current_user.org_id, flow_ids=[aggregate.flow.id for aggregate in page.flows])
+    # Read once by `list_flows` for wave ordering (#7226); reused here for display text.
+    display_metadata = page.display_metadata
     flows: list[FlowSummaryResponse] = []
     for aggregate in page.flows:
         wave_metadata = {(item["epic_ref"], item["wave_ref"]): item for item in display_metadata.get(aggregate.flow.id, {}).get("wave_metadata", [])}

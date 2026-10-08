@@ -72,7 +72,7 @@ class FlowDisplayCounts:
 
 @dataclass(frozen=True)
 class WaveAggregate:
-    """One `(epic_ref, wave_ref)` group, in first-appearance order."""
+    """One `(epic_ref, wave_ref)` group, in the plan's declared order (#7226)."""
 
     flow_id: str
     epic_ref: str
@@ -139,7 +139,7 @@ class FlowAggregate:
 
     @property
     def current_wave_ref(self) -> str | None:
-        """The first wave, in first-appearance order, with unfinished work.
+        """The first wave, in the plan's declared order, with unfinished work.
 
         None when every wave is finished (or there are no waves) — a flow with
         nothing in flight has no current wave, and naming its last one would read
@@ -159,6 +159,21 @@ class FlowPage:
     # Rows matching the filters across ALL pages, from `COUNT(*) OVER ()` in the
     # same statement — not the length of `flows`.
     total: int
+    # Current `wave_metadata` / `epic_metadata` per flow on this page, read once
+    # here so wave ordering (#7226) and the route's display text share one query.
+    display_metadata: dict[str, dict[str, list[dict]]] = field(default_factory=dict)
+
+
+def _in_declared_wave_order(rollups: list[WaveAggregate], wave_metadata: list[dict]) -> list[WaveAggregate]:
+    """Sort wave rollups by the plan's declared `(epic_ref, wave_ref)` order (#7226).
+
+    Waves the plan does not describe (legacy plans, or a revision that added a
+    wave without display text) keep their incoming order — `MIN(created_at)` —
+    and sort after the declared ones. The sort is stable, so ties never reorder.
+    """
+    declared = {(item.get("epic_ref"), item.get("wave_ref")): index for index, item in enumerate(wave_metadata) if isinstance(item, dict)}
+    undeclared = len(declared)
+    return sorted(rollups, key=lambda wave: declared.get((wave.epic_ref, wave.wave_ref), undeclared))
 
 
 class OrchestrationRepository:
@@ -428,10 +443,16 @@ class OrchestrationRepository:
         total = int(rows[0].total_matching) if rows else 0
         aggregates = [self._to_aggregate(row) for row in rows]
 
-        # One grouped query for every flow on the page — not one per flow.
-        waves_by_flow = await self.list_wave_aggregates(org_id=org_id, flow_ids=[agg.flow.id for agg in aggregates])
+        # One grouped query for every flow on the page — not one per flow — plus one
+        # read of the current plans' display metadata, which also fixes wave order (#7226).
+        page_ids = [agg.flow.id for agg in aggregates]
+        display_metadata = await self.display_metadata_for_flows(org_id=org_id, flow_ids=page_ids)
+        waves_by_flow = await self.list_wave_aggregates(
+            org_id=org_id, flow_ids=page_ids, wave_metadata={fid: meta.get("wave_metadata", []) for fid, meta in display_metadata.items()}
+        )
 
         return FlowPage(
+            display_metadata=display_metadata,
             flows=tuple(
                 FlowAggregate(
                     flow=agg.flow,
@@ -557,24 +578,34 @@ class OrchestrationRepository:
             counts[self._to_aggregate(row).status] += 1
         return counts
 
-    async def list_wave_aggregates(self, *, org_id: str, flow_ids: list[str]) -> dict[str, list[WaveAggregate]]:
-        """Wave rollups for the given flows, in **first-appearance order**.
+    async def list_wave_aggregates(
+        self, *, org_id: str, flow_ids: list[str], wave_metadata: dict[str, list[dict]] | None = None
+    ) -> dict[str, list[WaveAggregate]]:
+        """Wave rollups for the given flows, in **the plan's declared order**.
 
         One `GROUP BY flow_id, epic_ref, wave_ref` for the whole page, not one
-        query per flow.
+        query per flow. `wave_metadata` (flow id -> the current plan's declared
+        waves) is supplied by the caller — `list_flows` reads it once for the
+        page — so this method issues no extra statement; without it the rollups
+        keep creation order.
 
-        **Ordered by `MIN(node.created_at)` per group, and that is a correctness
-        requirement.** Two wrong ways to get an order here, both real:
+        **Ordered by the accepted plan's `wave_metadata` (declaration order),
+        falling back to `MIN(node.created_at)` per group** (#7226). Three wrong
+        ways to get an order here, all real:
 
-        - Sorting `wave_ref` lexicographically puts `wave-10` before `wave-2`.
-          `flowLayout.ts` warns about this verbatim for the same data.
+        - Sorting `wave_ref` lexicographically puts `wave-10` before `wave-2`
+          and `dashboard` before `runtime`. `flowLayout.ts` warns about this.
         - Parsing an integer out of `wave_ref` assumes a `wave-<n>` shape nothing
           enforces — `_SEGMENT` permits `wave-as`, which exists in the tests.
+        - `MIN(created_at)` alone is right for a plan registered once and wrong
+          after a draft revision adds a wave: the new wave is created last but
+          may be declared second. Flow `9a67bcca…` showed exactly that.
 
-        `MIN(created_at)` reproduces the first-appearance order the detail view
-        already uses. A `GROUP BY` guarantees no order at all, so leaving it
-        implicit is not "usually fine": the failure is invisible below 10 waves
-        and appears exactly at the 7–14 wave scale the rail is built for.
+        `wave_metadata` is the author's declared order and already drives the
+        graph page's titles; a plan without it (legacy) keeps creation order. A
+        `GROUP BY` guarantees no order at all, so leaving it implicit is not
+        "usually fine": the failure is invisible below 10 waves and appears
+        exactly at the 7–14 wave scale the rail is built for.
         """
         if not flow_ids:
             # No page, no query. Returning early keeps the statement count honest
@@ -603,6 +634,9 @@ class OrchestrationRepository:
                     **{name: int(getattr(row, name) or 0) for name in KIND_COUNTS},
                 )
             )
+        if wave_metadata:
+            for flow_id, rollups in waves.items():
+                waves[flow_id] = _in_declared_wave_order(rollups, wave_metadata.get(flow_id, []))
         return waves
 
     # -- nodes --------------------------------------------------------------

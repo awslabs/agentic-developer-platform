@@ -103,6 +103,48 @@ describe('groupIntoEpics', () => {
     expect(result[0].waves.map((w) => w.waveRef)).toEqual(['wave-2', 'wave-10']);
   });
 
+  // #7226: the server lists nodes by wave_ref, so first appearance is name order.
+  it('orders waves by the declared wave_metadata, not by name or appearance', () => {
+    const g = graph([
+      node({ node_ref: 'd1', wave_ref: 'dashboard' }),
+      node({ node_ref: 'k1', wave_ref: 'kirocrew' }),
+      node({ node_ref: 'r1', wave_ref: 'runtime' }),
+    ]);
+    g.wave_metadata = [
+      { epic_ref: 'epic-1', wave_ref: 'runtime', title: 'Wave 1' },
+      { epic_ref: 'epic-1', wave_ref: 'kirocrew', title: 'Wave 2' },
+      { epic_ref: 'epic-1', wave_ref: 'dashboard', title: 'Wave 3' },
+    ];
+    expect(groupIntoEpics(g)[0].waves.map((w) => w.waveRef)).toEqual(['runtime', 'kirocrew', 'dashboard']);
+  });
+
+  it('orders undeclared waves by dependency edges, then appearance', () => {
+    const y = node({ node_ref: 'y', wave_ref: 'wave-y' });
+    const x = node({ node_ref: 'x', wave_ref: 'wave-x' });
+    const z = node({ node_ref: 'z', wave_ref: 'wave-z' });
+    // Listed y, x, z; x must precede y because of the edge; z has no edges and keeps its place.
+    const result = groupIntoEpics(graph([y, x, z], [{ from_node_id: x.id, to_node_id: y.id }]));
+    expect(result[0].waves.map((w) => w.waveRef)).toEqual(['wave-x', 'wave-y', 'wave-z']);
+  });
+
+  it('lets dependencies win over a contradicting declaration and never drops a wave', () => {
+    const a = node({ node_ref: 'a', wave_ref: 'wave-a' });
+    const b = node({ node_ref: 'b', wave_ref: 'wave-b' });
+    const g = graph([a, b], [{ from_node_id: b.id, to_node_id: a.id }]);
+    g.wave_metadata = [
+      { epic_ref: 'epic-1', wave_ref: 'wave-a', title: 'A' },
+      { epic_ref: 'epic-1', wave_ref: 'wave-b', title: 'B' },
+    ];
+    expect(groupIntoEpics(g)[0].waves.map((w) => w.waveRef)).toEqual(['wave-b', 'wave-a']);
+  });
+
+  it('keeps waves in a wave-level cycle visible in fallback order', () => {
+    const a = node({ node_ref: 'a', wave_ref: 'wave-a' });
+    const b = node({ node_ref: 'b', wave_ref: 'wave-b' });
+    const result = groupIntoEpics(graph([a, b], [{ from_node_id: a.id, to_node_id: b.id }, { from_node_id: b.id, to_node_id: a.id }]));
+    expect(result[0].waves.map((w) => w.waveRef)).toEqual(['wave-a', 'wave-b']);
+  });
+
   it('returns no EPICs for an empty flow', () => { expect(groupIntoEpics(graph([]))).toEqual([]); });
 });
 
