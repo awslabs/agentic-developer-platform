@@ -11,7 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from installation.config import MODULE, Refusal, validate
-from installation.manifests import render
+from installation.manifests import bootstrap_job, migration_job, render
 from installation.recovery_transport import generate, validate_material
 from .test_paid_worker import native, lifecycle_config
 
@@ -366,3 +366,22 @@ def test_scoped_bootstrap_forwarding_preserves_auth_and_refuses_redirect(
     assert str(calls[0].url) == "http://127.0.0.1:8000" + path
     assert calls[0].headers["Authorization"] == "sp-bootstrap-read-test"
     assert "cookie" not in calls[0].headers
+
+
+@pytest.mark.parametrize("builder", [migration_job, bootstrap_job])
+def test_installation_jobs_exclude_long_running_listener(selected, release, builder):
+    job = builder(selected, release, "finite-job")
+    pod = job["spec"]["template"]
+    assert len(pod["spec"]["containers"]) == 1
+    assert "recovery-tls" not in {v["name"] for v in pod["spec"]["volumes"]}
+    assert "eks.amazonaws.com/skip-containers" not in pod["metadata"]["annotations"]
+    assert pod["spec"]["restartPolicy"] == "Never"
+    api = next(
+        d
+        for d in render(selected, release)
+        if d["kind"] == "Deployment" and d["metadata"]["name"] == "superplane-api"
+    )
+    assert (
+        api["spec"]["template"]["spec"]["containers"][-1]["name"]
+        == "recovery-transport"
+    )

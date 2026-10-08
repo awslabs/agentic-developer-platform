@@ -701,6 +701,17 @@ def migration_job(env: dict, lock: dict, run_id: str) -> dict:
     )
     pod = api["spec"]["template"]
     container = pod["spec"]["containers"][0]
+    # A finite Job must not inherit the Deployment's serving sidecars.
+    # In particular, recovery-transport otherwise outlives successful migration
+    # and bootstrap commands and prevents Kubernetes Job completion.
+    pod["spec"]["containers"] = [container]
+    mounts = {mount["name"] for mount in container.get("volumeMounts", [])}
+    pod["spec"]["volumes"] = [
+        volume for volume in pod["spec"].get("volumes", []) if volume["name"] in mounts
+    ]
+    pod["metadata"].get("annotations", {}).pop(
+        "eks.amazonaws.com/skip-containers", None
+    )
     container["name"] = "migrate"
     container["command"] = ["python", "-m", "app.installation", "migrate"]
     container.pop("ports")

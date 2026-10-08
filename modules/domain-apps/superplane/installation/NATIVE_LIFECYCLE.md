@@ -152,3 +152,64 @@ and database TCP reachability. A changed RDS address or a private DNS override o
 a public service refuses; it requires an updated reviewed recipe. This transport
 probe does not replace the existing live network-policy enforcement, worker
 identity, database, current human grant or protected binding checks.
+
+### Recover an inherited listener in an installation Job
+
+Migration and bootstrap Jobs contain only their finite command container. Older
+installer releases copied the API recovery listener into these Jobs, leaving a
+successful command's Job running until its deadline. The API Deployment retains
+its listener; it is not part of migration or authenticated bootstrap execution.
+
+For a still-running affected Job, the installation operator can use the bounded
+recovery command without replacing the release, Job, pod or receipt:
+
+```bash
+python -m installation.job_sidecar_recovery --receipt /secure/run/receipt.json \
+  --phase migrate
+# Review the exact observation, including the successful main exit and identities.
+python -m installation.job_sidecar_recovery --receipt /secure/run/receipt.json \
+  --phase migrate --approved-observation-sha256 REVIEWED_OBSERVATION_SHA256
+```
+
+Use the installation's selected AWS identity and its recorded kubeconfig. The
+read-only default verifies the account/RoleId, live EKS endpoint/CA, recorded Job
+UID, owning pod, exact image/commands, zero restarts and main exit code zero. An
+approved invocation repeats the observation and sends SIGTERM only to the
+inherited listener, after checking its actual PID 1 command. It refuses terminal
+Jobs and Jobs too close to their deadline. It does not fabricate completion,
+restart a failed command, delete a Job, alter grants or edit the installation
+receipt. Verify actual listener exit code zero and Kubernetes Job completion;
+the running installer then observes completion itself. The same checks apply to
+`--phase bootstrap` after its authenticated bootstrap command succeeds. An
+expired/failed Job needs separate reconciliation; this command refuses it.
+
+### Recover stale historical Deployment image fences
+
+A retained post-bootstrap rollout can refuse because its original
+`deployment_image_recovery` entries describe an older live image/spec. Do not edit
+the immutable environment, release or receipt to adopt the new state. The explicit
+operator command renders the receipt's exact clean source, checks the original
+completed migration/bootstrap Jobs and retained installation lock, and prepares a
+fresh review of only its originally declared Deployment targets:
+
+```bash
+python -m installation.deployment_owner_recovery --receipt /secure/run/receipt.json \
+  --source /clean/selected-release --confirm-stopped RECORDED_RUN_ID
+# Review the exact old/new specs, image identities and emitted digest.
+# Repeat with --approved-review-sha256 REVIEWED_SHA256 to apply.
+```
+
+The run must be stopped at rollout with its route disabled and bootstrap token
+removed. The command acquires the same local lock, verifies the selected installer
+RoleId and live cluster CA/endpoint, and checks the retained S3 lock before each
+write. Original Deployment UIDs and installation ownership cannot change. Only existing image fields exclusively owned by `superplane-installer` are
+accepted. The entire selected manifest, including changed images, must pass an
+ordinary server-side dry run; this command never forces field conflicts. New
+containers come from the exact selected release, not caller input. The review pins current spec digests and UID/resource
+versions; raced changes refuse. No Job, approval, environment, release, storage
+policy or installation receipt is changed by this command.
+
+After applied-image readback, use ordinary confirmed-stopped lock recovery and
+resume the same installation. Its full preflight, plan match, rollout, activation,
+public authentication and persistence checks remain required. This operator repair
+is not installation readiness and does not authorize workspace execution.
