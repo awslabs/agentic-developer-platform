@@ -21,6 +21,15 @@ extension domains. Do not claim delivery metrics such as deployment frequency
 or change-failure rate until the relevant source events and their semantics are
 implemented. The service does not execute tests or replace CI scheduling in v1.
 
+## Outcome measurement proposal
+
+The [Agentic Engineering Insights overview](agentic-engineering-insights-overview.md)
+contains the AIM319 outcome-measurement proposal, its connection to the AI ROI
+stack, six scorecard metric definitions and illustrative progression through
+Story, Epic and Release stages. It describes the broader proposed measurement
+scope; it does not change the initial service scope or establish that those
+integrations and metrics are implemented.
+
 ## Module location and integration
 
 The implementation home is [`modules/engineering-insights/`](../../modules/engineering-insights/README.md),
