@@ -866,11 +866,9 @@ def inspect_state(state, proposal, inspector):
             "--queue-url",
             expected_url,
             "--attribute-names",
-            "QueueArn",
-            "FifoQueue",
-            "SqsManagedSseEnabled",
-            "Policy",
-            "RedrivePolicy",
+            # Standard queues reject an explicit FifoQueue attribute request.
+            # All returns only applicable attributes; absence means standard.
+            "All",
         )
     )["Attributes"]
     tags = inspector.json(
