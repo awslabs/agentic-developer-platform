@@ -203,6 +203,68 @@ def test_one_scheduler_and_no_child_schedule():
         assert "schedule" not in triggers(workflow(name))
 
 
+def test_regression_target_reaches_every_live_lane_and_nested_cli_suite():
+    parent = workflow("adp-regression.yml")
+    inputs = triggers(parent)["workflow_dispatch"]["inputs"]
+    assert inputs["target_environment"]["default"] == "dev"
+    assert inputs["target_environment"]["type"] == "environment"
+    assert "options" not in inputs["target_environment"]
+    for name, job in parent["jobs"].items():
+        if "uses" not in job or name == "offline":
+            continue
+        assert (
+            job["with"]["target_environment"]
+            == "${{ inputs.target_environment || 'dev' }}"
+        )
+        child = workflow(Path(job["uses"]).name)
+        assert "target_environment" in triggers(child)["workflow_call"]["inputs"]
+        if name not in ("before", "after"):
+            assert "before" in job["needs"]
+            assert "needs.before.result == 'success'" in job["if"]
+    assert (
+        parent["jobs"]["before"]["with"]["expected_revision"]
+        == "${{ inputs.expected_revision }}"
+    )
+    assert (
+        parent["jobs"]["after"]["with"]["expected_revision"]
+        == "${{ needs.before.outputs.revision }}"
+    )
+    nested = workflow("nightly-cli-regression.yml")
+    for name in ("onboarding", "budgets", "ec2"):
+        assert (
+            nested["jobs"][name]["with"]["target_environment"]
+            == "${{ inputs.target_environment }}"
+        )
+        assert nested["jobs"][name]["with"]["environment"] == "dev"
+
+
+@pytest.mark.parametrize(
+    "target,revision,valid",
+    [
+        ("dev", "", True),
+        ("integration-test", "a" * 40, True),
+        ("staging", "a" * 40, True),
+        ("pre-production", "a" * 40, True),
+        ("customer-demo", "a" * 40, True),
+        ("", "a" * 40, False),
+        ("../dev", "a" * 40, False),
+        ("dev;exit 0", "a" * 40, False),
+        ("integration-test", "main", False),
+    ],
+)
+def test_regression_target_and_revision_guard(target, revision, valid):
+    steps = workflow("adp-regression.yml")["jobs"]["profile"]["steps"]
+    guard = next(
+        step for step in steps if step.get("name") == "Validate regression target"
+    )
+    result = subprocess.run(
+        ["bash", "-e", "-c", guard["run"]],
+        env={**os.environ, "TARGET": target, "EXPECTED_REVISION": revision},
+        capture_output=True,
+    )
+    assert (result.returncode == 0) is valid
+
+
 def test_daily_and_weekly_preserve_nightly_cases_and_full_gate():
     from tests.e2e.cli_uplift.cases import resolve_suites
 

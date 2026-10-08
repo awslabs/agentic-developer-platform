@@ -92,6 +92,11 @@ on:
         description: 'The exact deployed revision pinned immediately before EC2 evaluation'
         value: ${{ jobs.evaluate.outputs.revision }}
     inputs:
+      target_environment:
+        description: Protected regression target; resource environment remains unchanged
+        type: string
+        required: false
+        default: ''
       resolve_revision:
         description: 'Resolve the current deployment when this child starts (nightly only)'
         required: false
@@ -152,7 +157,7 @@ on:
 # cancel-in-progress stays false — cancelling mid-journey is exactly the case
 # where resources leak, so a run is always allowed to reach its cleanup.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('cli-eval-pr-{0}-{1}', github.workflow, github.event.number) || format('cli-live-eval-{0}', inputs.environment || 'dev') }}
+  group: ${{ github.event_name == 'pull_request' && format('cli-eval-pr-{0}-{1}', github.workflow, github.event.number) || format('cli-live-eval-{0}', inputs.target_environment || inputs.environment || 'dev') }}
   cancel-in-progress: false
 
 permissions:
@@ -263,7 +268,7 @@ jobs:
     timeout-minutes: 200
     # This environment must have main-only protection and an explicit OIDC
     # role binding before rollout; selecting a name alone is not protection.
-    environment: ${{ inputs.environment || 'dev' }}
+    environment: ${{ inputs.target_environment || inputs.environment || 'dev' }}
     permissions:
       id-token: write
       contents: read
@@ -634,7 +639,7 @@ jobs:
     needs: [evaluate]
     runs-on: arc-runner-org
     timeout-minutes: 20
-    environment: ${{ inputs.environment || 'dev' }}
+    environment: ${{ inputs.target_environment || inputs.environment || 'dev' }}
     permissions:
       id-token: write
       contents: read
