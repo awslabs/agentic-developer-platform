@@ -78,7 +78,7 @@ The agent budget does not by itself cap direct Bedrock, workflow or infrastructu
 Validation performed:
 
 ```text
-/tmp/adp-6196-test-venv/bin/python .github/scripts/validate_loop_proposal.py --authored docs/engine-plans/claude-desktop-6850/proposal.authored.json
+/tmp/adp-6196-test-venv/bin/python .github/scripts/validate_loop_proposal.py --authored docs/delivery-flow/plans/claude-desktop-6850/proposal.authored.json
 OK — 9 nodes, 19 edges; all proposal structural rules passed.
 ```
 

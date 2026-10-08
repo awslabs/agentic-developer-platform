@@ -1,0 +1,232 @@
+# Delivering an epic with the ADP delivery flow
+
+One page for the whole path: from a set of GitHub stories to an accepted, running
+engine flow, and what to do while it runs. It consolidates the CLI reference
+([`modules/gateway/cli/flow.md`](../../modules/gateway/cli/flow.md)), the engine's
+structural rules (`modules/gateway/src/orchestration/proposal.py`), the plan-document
+convention under [`docs/delivery-flow/plans/`](plans/), the issue rules in
+[`docs/orchestration-issue-guide.md`](../orchestration-issue-guide.md) and the AIDLC
+skill (`modules/agent-factory/skills/aidlc-emit-issues/SKILL.md`). Those remain the
+sources of truth; this page is the map. Worked example throughout: epic #7197, flow
+`cos-runtime-7197` ([`docs/delivery-flow/plans/cos-runtime-7197/`](plans/cos-runtime-7197/)).
+
+## 0. Two ways in
+
+| Route | Use when | Command |
+|---|---|---|
+| **Author a plan document** | The stories already exist and you know the dependency graph | `adp flow create --file plan.json` |
+| **Start from an outcome** | You have an intent or an epic issue and want the planning agent to refine it into a plan | `adp flow start --repo OWNER/NAME --issue N --plan` |
+
+Both end at the same place: an **inert draft** whose acceptance gate you answer. Nothing
+runs before that answer. The rest of this page follows the first route; the second
+reaches step 4 with the plan the agent derived.
+
+## 1. Stories first
+
+The engine delivers **issues**. Before any plan:
+
+- One epic as a lean index, children as native sub-issues
+  (`gh api graphql … addSubIssue`). Children follow the
+  [developer issue template](../../modules/agent-factory/rules/templates/developer-issue.md)
+  and [authoring guide](../../modules/agent-factory/rules/agents/issue-authoring.md):
+  six sections, one acceptance table with stable IDs, ≤ 8 KB, verified file:line
+  starting points, prerequisites separated into verified / decision / investigation.
+- **Medium or smaller.** A story that bundles two deliverables with different owners or
+  tests is two stories (the #1 failure in the issue guide). Example: #7200 was split into
+  #7200 (proxy + switch) and #7208 (turn runner).
+- Every story names its completion boundary (reviewed / merged / live-verified) and
+  uses `Refs #N`, not closing keywords, when live acceptance belongs to the issue.
+
+## 2. Author the plan document
+
+A JSON document (see `docs/delivery-flow/plans/cos-runtime-7197/proposal.authored.json`):
+
+```jsonc
+{
+  "flow_slug": "cos-runtime-7197",            // first address segment
+  "title": "…", "org_id": "aws-e", "intent_ref": "7197",
+  "spec_revision": "<git sha the plan was authored against>",
+  "description": "INERT DRAFT … proposed limits are not authorization …",
+  "nodes": [
+    { "address": "cos-runtime-7197/epic-7197/runtime/crew-pod-class",
+      "kind": "story", "title": "…", "issue_ref": "7198",
+      "executor": { "schema_version": 1, "kind": "agent", "role": "develop",
+                    "persona": "agent-codex-developer" } },
+    { "address": "cos-runtime-7197/epic-7197/runtime/runtime-evidence",
+      "kind": "eval", "title": "…",
+      "evaluation": { "schema_version": 1, "acceptance_mode": "human",
+                      "evidence_schema": "orchestration-evaluation/v1",
+                      "criteria": [{ "criterion_id": "EP-01", "required": true, "kind": "functional" }],
+                      "max_duration_seconds": 7200, "max_age_seconds": 3600 } },
+    { "address": "cos-runtime-7197/epic-7197/dashboard/live-acceptance",
+      "kind": "gate", "title": "…" }
+  ],
+  "edges": [ { "from_address": "…/crew-pod-class", "to_address": "…/run-binding" } ],
+  "epic_metadata": [ { "epic_ref": "epic-7197", "title": "…", "description": "…" } ],
+  "wave_metadata": [ { "epic_ref": "epic-7197", "wave_ref": "runtime", "title": "…", "description": "…" } ],
+  "proposed_execution_policy": {
+    "schema_version": 1, "org_id": "aws-e", "team_ids": [], "repository_ids": ["aws-e/adp"],
+    "environment_connection_ids": [], "allowed_actions": ["develop", "review", "repair", "merge"],
+    "human_gates": [], "evaluation_acceptance": { "…/runtime-evidence": "human" },
+    "expires_at": "2026-10-22T11:11:14Z",
+    "limits": { "max_spend_usd": "1500", "max_wall_clock_seconds": 604800,
+                "max_attempts_per_node": 3, "max_concurrent_actions": 2 }
+  }
+}
+```
+
+Rules the engine enforces (`proposal.py`; the CLI reports **all** violations at once):
+
+| Rule | Meaning |
+|---|---|
+| `address_form`, `duplicate_address`, `flow_segment_mismatch` | Every address is `flow/epic/wave/node`, unique, first segment = `flow_slug` |
+| `unknown_kind`, `container_as_node` | Node kinds are only `story`, `eval`, `gate`; epics and waves are address segments, not nodes |
+| `dangling_edge`, `self_edge`, `cycle` | Edges resolve to declared nodes and form a DAG |
+| `wave_eval_cardinality` | **Every wave that contains stories has exactly one `eval` node** |
+| `unordered_same_issue` | Two nodes on one issue must be ordered |
+| `missing_org_id`, `missing_spec_revision` | Both present and meaningful |
+| `unknown_*_metadata`, `duplicate_*_metadata` | Display metadata once per epic/wave actually present |
+| `evaluation_*` | Machine-accepted evals need an evidence specification bound to the installed verifier; human acceptance does not |
+
+Do **not** declare the plan-acceptance gate: the engine inserts it at
+`<flow>/<epic>/<first wave>/accept` during registration, and an explicit one collides
+(`duplicate_address` + `self_edge`). Declare only your own gates (e.g. live acceptance).
+
+Executors: stories may propose `agent-codex-developer` with role `develop`; review,
+repair and merge use the existing controller. Evaluations default to human acceptance;
+`machine` requires an accepted evidence specification. A plan **without** a policy is
+UNBOUNDED, not restricted — always include `proposed_execution_policy`.
+
+## 3. Validate locally
+
+```sh
+python -m venv /tmp/adp-plan-venv && /tmp/adp-plan-venv/bin/pip install pydantic 'sqlalchemy[asyncio]'
+/tmp/adp-plan-venv/bin/python .github/scripts/validate_loop_proposal.py docs/delivery-flow/plans/<slug>/proposal.authored.json
+# OK   … — 16 node(s), 31 edge(s), spec revision <sha>
+```
+
+This proves graph structure only; server readiness, personas and evaluation adapters
+are checked at registration.
+
+## 4. Register as an inert draft
+
+```sh
+adp flow create --file plan.json --reason "Owner-requested inert draft for epic #N; not execution approval" --json
+```
+
+Four steps, only the last arms anything: dry-run → **register inert** → read the
+effective graph back → accept. Without a terminal (or with `--json`) it stops after the
+read-back and exits **4** with the flow id, gate id and `plan_hash`. Re-running with the
+identical document registers no second flow. Read the preview carefully: it shows the
+gates ADP inserted, which waves run concurrently (same stage = concurrent), who may mark
+each node complete (human / merged PR / machine), and the bounds accepting would grant.
+
+Commit the document next to its precedents: `docs/delivery-flow/plans/<slug>/README.md`
+(sequence, bounds, unresolved bindings), `proposal.authored.json`, `policy-intent.json`,
+`submission.json` (flow id, hash, gate). Record the flow id on the epic.
+
+## 5. Revise before accepting (optional)
+
+```sh
+adp flow plans FLOW_ID                                   # current version + hash
+adp flow draft preview FLOW_ID --file proposal.json --expect-plan-version 1 --expect-plan-hash BASE --json
+adp flow draft save    FLOW_ID --file proposal.json --expect-plan-version 1 --expect-plan-hash BASE --expect-proposal-hash PREVIEW --json
+```
+
+Omit the server-inserted acceptance gate in revisions too. Drafts cannot be revised after
+any approval or execution; accepted plans use the amendment path.
+
+## 6. Accept — the owner's decision
+
+```sh
+adp flow plans FLOW_ID                                   # read what you are about to grant
+adp flow gate approve GATE_ID --expect-plan-hash HASH --yes --reason "…"
+```
+
+Accepting the gate **grants the proposed policy** (repositories, actions, limits, expiry)
+for that exact revision. "Accepted" and "running" are different claims: the CLI tells you
+whether the engine has taken the work up, is WAITING on you, or has not yet admitted it —
+do not re-approve, `watch` it. Needs a human account with `PLAN_APPROVE`.
+
+## 7. While it runs
+
+```sh
+adp flow show FLOW_ID        # progress, blockers, outstanding gates, next eligible work
+adp flow watch FLOW_ID       # follow; exiting detaches, hosted work continues
+adp flow decisions FLOW_ID   # attributed approvals and transitions
+adp flow cost FLOW_ID        # known / none_incurred / unknown — never a fake $0.00
+adp flow gate approve|reject GATE_ID --expect-plan-hash HASH
+```
+
+- Stories complete on an **observed merged PR**; evaluations on human acceptance (or a
+  machine specification); gates on a human answer. A merged PR is not live acceptance.
+- **Budget exhausted** shows as `budget_reservations_pending` / "no headroom for a further
+  action". Raise it through the budget revision path (platform admin); do not pour more
+  budget into one node without reading its decisions first.
+- **Deployment is not part of the flow.** Code-only policy does not suppress push-triggered
+  workflows; protected components are guarded by `scripts/check-assistant-deploy-boundary.sh`.
+  A live-acceptance gate records authorization and evidence; an authorized operator runs
+  the deploy workflow.
+
+## 7a. Thinking about evaluations
+
+An evaluation is how a wave *concludes*; without one the loop delivers work and never
+assesses it (hence the one-eval-per-wave rule). Guidance is spread across
+[`evaluation-template.md`](../../modules/agent-factory/rules/templates/delivery-loop/evaluation-template.md),
+[`issue-authoring.md`](../../modules/agent-factory/rules/agents/issue-authoring.md),
+[`evaluation-evidence.md`](../architecture/evaluation-evidence.md) and
+[`doc/ai-dlc-engine/README.md`](../../doc/ai-dlc-engine/README.md); the model they add up to:
+
+```
+Story AC rows  ──derive──▶  Wave evaluation issue (run-only, deterministic, one per wave)
+(review-phase + live-phase)      │  command + expected output per check; defect protocol
+                                 ▼
+                      eval node (acceptance: human | machine)
+                        human   = a person accepts recorded evidence
+                        machine = pinned harness + target + connection + evidence receipt
+                                 │
+                      gate (live acceptance) — records authorization, never deploys
+```
+
+1. **Deterministic and derived.** Every check traces to a story's acceptance row or an
+   intent invariant and is written as *command → expected output*. "Verify it works" is
+   not a check. Expected values come from an independent contract, never from the
+   observation itself; ask what plausible wrong result would still pass.
+2. **Separate repository evidence from live evidence.** Under a code-only policy nothing
+   is deployed while the flow runs, so a wave's eval can only accept *repository*
+   evidence (merged PRs, CI, container runs). Live outcomes belong to a later
+   qualification eval behind a readiness gate — the `adp-assistant-6929` shape, reused
+   by `cos-runtime-7197` (#7214–#7216 per wave, #7217 live).
+3. **Evidence is bound** to revision, target, run and attempt. A green workflow with a
+   missing mandatory case cannot pass; mocks never establish a live claim.
+4. **Merge ≠ deployed ≠ evaluated.** A story node passes at verified merge. The evaluation
+   controller reads direct predecessors only, so put explicit edges from every story the
+   eval accepts, and from the eval to the next wave's first story when the barrier matters.
+5. **Partial is partial.** Skipped, blocked or not-run required checks keep the evaluation
+   open; it closes only on a single all-pass run.
+6. **Failures take the defect protocol** — new defect issue, native child of the epic,
+   developer dispatched on the defect — never an edit to the evaluation.
+7. **Machine acceptance is earned.** It needs a supported producer/adapter (today: the
+   orchestration harness on EKS targets, repository scans, the knowledge CLI suite) and a
+   bound evidence specification; otherwise declare `human` honestly.
+8. **Give every eval node an `issue_ref`** to a run-only evaluation issue; the issue is
+   where the checks and the report live, the node is where acceptance is recorded.
+
+## 8. Checklist
+
+1. Stories: medium or smaller, template-conformant, ≤ 8 KB, native sub-issues, `Refs`.
+2. Plan: one `eval` per wave with stories, each with an `issue_ref` to a run-only evaluation
+   issue; live outcomes in a separate qualification eval behind a readiness gate; no explicit
+   accept gate; `spec_revision` set; `proposed_execution_policy` present with explicit `expires_at`.
+3. `validate_loop_proposal.py` → OK.
+4. `adp flow create --file … --json` → exit 4, flow id + hash; commit under `docs/delivery-flow/plans/<slug>/`.
+5. Read `adp flow plans`; approve the gate with `--expect-plan-hash`.
+6. Watch; answer gates; merge ≠ deploy.
+
+## See also
+
+- [`modules/gateway/cli/flow.md`](../../modules/gateway/cli/flow.md) — full CLI semantics, exit codes, cost model.
+- [`docs/orchestration/glossary.md`](../orchestration/glossary.md) — terms (flow, wave, node, gate, lease).
+- [`docs/orchestration-issue-guide.md`](../orchestration-issue-guide.md) — issue sizing and structure.
+- [`docs/delivery-flow/plans/`](plans/) — precedents: `adp-assistant-6929`, `claude-desktop-6850`, `cos-runtime-7197`.
+- `modules/agent-factory/skills/aidlc-emit-issues/SKILL.md` — the AIDLC-native, agent-authored route.

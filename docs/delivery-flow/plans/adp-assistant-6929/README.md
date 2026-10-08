@@ -6,7 +6,7 @@ consult the engine for current plan, authority and progress. Operational identif
 and receipt hashes in these public copies are illustrative, not usable provenance.
 
 Prepared from the
-[unified design](../../architecture/adp-assistant-6929.md) at revision
+[unified design](../../../architecture/adp-assistant-6929.md) at revision
 `6db1df61a63cf7ce36ca4e58d491956d12f474a7` and the current ten non-design children.
 Design acceptance is recorded by the merge of PR #6938. Use the merged repository
 document for implementation; this bundle preserves the earlier authoring snapshot.
@@ -214,7 +214,7 @@ Validation uses the repository's actual shared proposal validator:
 
 ```sh
 python .github/scripts/validate_loop_proposal.py --authored \
-  docs/engine-plans/adp-assistant-6929/proposal.authored.json
+  docs/delivery-flow/plans/adp-assistant-6929/proposal.authored.json
 ```
 
 Result: 12 nodes, 24 edges; structural validation passed. Additional authoring
