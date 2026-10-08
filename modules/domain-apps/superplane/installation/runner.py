@@ -2527,7 +2527,13 @@ class Installer:
                 "workspace_registration": "observed from the authenticated durable registry",
             }
 
-    def execute(self, approved_plan, token):
+    def execute(self, approved_plan, token, *, prepare_lifecycle_state=False):
+        require(
+            not prepare_lifecycle_state
+            or self.env.get("lifecycle_foundations")
+            and self.env.get("paid_worker", {}).get("mode") == "native-lifecycle",
+            "Lifecycle state preparation requires configured native lifecycle foundations",
+        )
         require(
             bool(token),
             "SUPERPLANE_VERIFICATION_TOKEN is required before any installation mutation",
@@ -2578,6 +2584,16 @@ class Installer:
                     prepare as prepare_lifecycle_foundations,
                 )
 
+                if prepare_lifecycle_state:
+                    self.phase(
+                        "lifecycle-state-binding",
+                        lambda: prepare_lifecycle_foundations(
+                            self, verify_volume=False
+                        ),
+                    )
+                    self.receipt["status"] = "awaiting-volume-read"
+                    self.save()
+                    return
                 if self.env.get("lifecycle_foundations"):
                     self.phase(
                         "lifecycle-foundations",
@@ -2743,7 +2759,13 @@ class Installer:
         )
         require(
             previous.get("status")
-            in {"failed", "preflight-passed", "planned", "recovery-required"}
+            in {
+                "failed",
+                "preflight-passed",
+                "planned",
+                "recovery-required",
+                "awaiting-volume-read",
+            }
             or (
                 previous.get("status") == "installed-and-verified"
                 and (previous.get("remote_lock") or previous.get("lock_attempt"))
