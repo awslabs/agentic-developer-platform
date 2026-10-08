@@ -503,3 +503,27 @@ async def test_signed_domain_reader_reaches_registered_gateway_identity(identity
     finally:
         await producer.aclose()
         await backend.aclose()
+
+
+async def test_org_local_membership_wins_over_legacy_home_membership(identity_client, db_session):
+    client, state, _, second, _ = identity_client
+    legacy = TenantMembership(user_id="member-one", tenant_id="O2", is_active=False)
+    db_session.add(legacy)
+    await db_session.commit()
+    state["selected"] = "O2"
+    endpoint = "/internal/v1/controller-execution/current-identity"
+    response = await client.post(endpoint, json=payload("O2"))
+    assert response.status_code == 200
+    assert response.json()["membership_id"] == second.id
+    second.revoked_at = datetime.now(UTC)
+    await db_session.commit()
+    assert (await client.post(endpoint, json=payload("O2"))).status_code == 403
+
+
+async def test_legacy_revocation_does_not_fall_back_to_local_membership(identity_client, db_session):
+    client, state, _, _, _ = identity_client
+    db_session.add(TenantMembership(user_id="member-one", tenant_id="O2", is_active=False, revoked_at=datetime.now(UTC)))
+    await db_session.commit()
+    state["selected"] = "O2"
+    response = await client.post("/internal/v1/controller-execution/current-identity", json=payload("O2"))
+    assert response.status_code == 403
