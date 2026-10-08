@@ -958,6 +958,8 @@ def _deleters(aws, cfg, http=None, ssm=None):
                 cleanup.OWNER_TAG: match[1],
                 "Name": "cli-uplift-eval-" + attempt,
             }
+            if cfg.get("evaluation_target"):
+                expected["adp:evaluator-target"] = cfg["evaluation_target"]
             request = {
                 "Filters": [
                     {"Name": "tag:" + key, "Values": [value]}

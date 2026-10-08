@@ -233,9 +233,15 @@ def validate(config):
 
     if result.get("gateway_deployment") is not None:
         require(
-            result["gateway_deployment"]
-            in ("dev", "pre-production", "customer-demo", "example-demo"),
-            "Unknown gateway_deployment binding",
+            isinstance(result["gateway_deployment"], str)
+            and re.fullmatch(r"[a-z][a-z0-9-]{0,62}", result["gateway_deployment"]),
+            "gateway_deployment must be a lowercase catalog name of 1–63 characters",
+        )
+    if result.get("evaluation_target") is not None:
+        require(
+            isinstance(result["evaluation_target"], str)
+            and re.fullmatch(r"[a-z][a-z0-9-]{0,62}", result["evaluation_target"]),
+            "evaluation_target must be a lowercase ownership tag",
         )
     url = str(result["gateway_url"]).rstrip("/")
     require(url.startswith("https://"), "gateway_url must be HTTPS")

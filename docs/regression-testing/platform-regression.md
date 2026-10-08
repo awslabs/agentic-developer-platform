@@ -47,6 +47,9 @@ not evidence of deployed-image vulnerability coverage.
 
 ## Configuration before activation
 
+For a new target, use the [evaluator credential setup script](evaluator-setup.md)
+to provision its base OIDC identity, EC2 profile and gateway-observer access.
+
 Configure the existing protected environments and main-branch restrictions. Do
 not put real target identifiers or credentials in public examples.
 

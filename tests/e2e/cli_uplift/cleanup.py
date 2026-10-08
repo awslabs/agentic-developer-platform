@@ -502,7 +502,7 @@ def owned_by_run(instances, prefix):
     return found
 
 
-def recoverable_instances(instances, *, now, ttl_minutes, prefix=None):
+def recoverable_instances(instances, *, now, ttl_minutes, prefix=None, target=None):
     """What a recovery sweep may terminate: this run's, plus anything expired.
 
     Two authorities, unioned, because they cover different failures:
@@ -515,6 +515,15 @@ def recoverable_instances(instances, *, now, ttl_minutes, prefix=None):
     Deduplicated by instance ID so a resource satisfying both is reported once.
     """
     candidates = {}
+    if target is not None:
+        instances = [
+            instance
+            for instance in instances
+            if {t["Key"]: t["Value"] for t in instance.get("Tags", [])}.get(
+                "adp:evaluator-target"
+            )
+            == target
+        ]
     if prefix:
         for item in owned_by_run(instances, prefix):
             candidates[item["id"]] = item
