@@ -207,7 +207,8 @@ def test_regression_target_reaches_every_live_lane_and_nested_cli_suite():
     parent = workflow("adp-regression.yml")
     inputs = triggers(parent)["workflow_dispatch"]["inputs"]
     assert inputs["target_environment"]["default"] == "dev"
-    assert inputs["target_environment"]["options"] == ["dev", "integration-test"]
+    assert inputs["target_environment"]["type"] == "environment"
+    assert "options" not in inputs["target_environment"]
     for name, job in parent["jobs"].items():
         if "uses" not in job or name == "offline":
             continue
@@ -242,7 +243,12 @@ def test_regression_target_reaches_every_live_lane_and_nested_cli_suite():
     [
         ("dev", "", True),
         ("integration-test", "a" * 40, True),
-        ("production", "a" * 40, False),
+        ("staging", "a" * 40, True),
+        ("pre-production", "a" * 40, True),
+        ("customer-demo", "a" * 40, True),
+        ("", "a" * 40, False),
+        ("../dev", "a" * 40, False),
+        ("dev;exit 0", "a" * 40, False),
         ("integration-test", "main", False),
     ],
 )

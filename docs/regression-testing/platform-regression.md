@@ -50,13 +50,15 @@ not evidence of deployed-image vulnerability coverage.
 Configure the existing protected environments and main-branch restrictions. Do
 not put real target identifiers or credentials in public examples.
 
-Manual runs accept `target_environment=dev` (the scheduled default) or
-`target_environment=integration-test`. This selects the protected GitHub
-environments and account bindings for every live lane; AWS resource names and
-SSM paths remain in the `dev` resource environment. For the alternate target,
-configure `integration-test`, `adp-checks-integration-test`,
-`adp-browser-checks-integration-test`, and `adp-deploy-integration-test` with
-the corresponding scoped roles and private configuration in the table below.
+Manual runs select `target_environment` from the repository's configured GitHub
+environments; `dev` remains the scheduled default. Target names must be lowercase
+slugs of up to 63 characters, starting with a letter and containing only letters,
+digits and hyphens. This selects the protected GitHub environments and account
+bindings for every live lane. AWS resource names and SSM paths remain in the
+`dev` resource environment; this selector does not change that naming convention.
+For a target named `staging`, configure `staging`, `adp-checks-staging`,
+`adp-browser-checks-staging`, and `adp-deploy-staging` with the corresponding
+scoped roles and private configuration in the table below.
 Each OIDC role must trust its exact protected environment. Selecting a target
 does not create roles, copy credentials, or provision fixtures.
 
