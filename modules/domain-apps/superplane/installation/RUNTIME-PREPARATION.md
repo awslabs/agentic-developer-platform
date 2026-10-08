@@ -20,6 +20,16 @@ The composer outputs `terraform_variables`, a paid-worker configuration accepted
 
 ## Plan, apply and recovery
 
+The pinned AWS provider computes some empty IAM/SQS attributes during creation.
+The Terraform root declares empty managed-policy attachments and queue/redrive
+policies explicitly. The plan inspector accepts those unknown CREATE values only
+when the saved configuration contains the matching literal empty value and no
+prior resource exists. Role-level inline policies must be absent from the saved
+configuration; the two separately inspected inline-policy resources remain their
+only owners. Existing-state unknowns, referenced policy values, nonempty values,
+changed trust, unknown policy bodies and additional resources still refuse. This
+is provider CREATE compatibility, not permission to accept unresolved authority.
+
 Before planning under the dedicated installer role, select
 `native_runtime_state_access: true` in its app-owned access configuration and
 apply that separately reviewed access plan. The maintained
