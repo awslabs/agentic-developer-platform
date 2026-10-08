@@ -31,8 +31,10 @@ scope; it does not change the initial service scope or establish that those
 integrations and metrics are implemented.
 
 Start with the overview's [high-level lineage](agentic-engineering-insights-overview.md#53-lineage-at-a-glance).
-Use the [detailed lineage schema](lineage-schema.md) for proposed record fields,
-relationships and the evidence required by each scorecard metric.
+It starts with Product and optional Initiative, within the Tenant + Insights
+Project evidence scope. Use the [detailed lineage schema](lineage-schema.md) for
+proposed record fields, relationships and the evidence required by each scorecard
+metric.
 
 ## Module location and integration
 

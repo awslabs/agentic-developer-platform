@@ -16,15 +16,22 @@
 4. **The Story joins work and outcomes.** Metric denominators remain distinct: lead time and rework use story cohorts, change failure rate uses deployments, and throughput, unit cost and human effort use team-period totals. Recompute aggregates from their underlying populations; do not sum rates or medians.
 5. **Records are append-only.** Corrections are new records. Nothing is edited in place, so any number can be traced back and recalculated.
 6. **Every record carries its source and arrival time.** This lets the data trust panel show how complete and how fresh the data is.
+7. **Product and initiative describe business context.** `product_id` identifies an enduring product or service. Optional `initiative_id` identifies a delivery project. `project_id` retains its existing meaning: the Insights evidence and access boundary. Product and initiative membership cannot grant access to another Insights project.
 
 ---
 
 ## 2. The model at a glance
 
 ```text
-BUSINESS INTENT AND EXECUTION
-Business Case → Epic → Story → Task → Call record (cost, tokens)
-                                Task ↔ Commit SHA ↔ Pull Request
+SCOPE AROUND EVERY RECORD
+Tenant + Insights Project
+
+BUSINESS CONTEXT AND EXECUTION
+Product → Initiative / delivery project (optional) → Epic → Story → Task
+Product → Epic                         (when no initiative is used)
+Business Case ── funds ──→ Initiative and/or Epic
+Task → Call record (cost, tokens)
+Task ↔ Commit SHA ↔ Pull Request
 Human effort records → Task / Story / Team reporting period
 
 ACCEPTANCE AND QUALITY
@@ -40,6 +47,8 @@ MODEL EVALUATION
 Eval ID → Eval Run → Model version + dataset/prompt versions
 ```
 
+The business path is a simplified reading view. Product/initiative and funding relationships can be many-to-many and are stored as dated links. See section 4 for cardinalities, attribution and aggregation rules. Tenant + Insights Project scopes every endpoint, including product and initiative records.
+
 **The two joins that matter:**
 - **Story ↔ Scenario:** links what was asked for to what was tested.
 - **Commit SHA:** links the work that produced the code (Task) to the quality results on that code (Test Run, scans, reviews).
@@ -54,7 +63,7 @@ Every record also includes the standard fields in section 3.0.
 
 | Field | Type | Notes |
 |---|---|---|
-| `tenant_id`, `project_id` | string | Resolved by the shared service from current authority; values supplied in a report cannot grant access |
+| `tenant_id`, `project_id` | string | Resolved by the shared service from current authority. `project_id` means the Insights evidence/access boundary; a delivery project uses `initiative_id`. Values supplied in a report cannot grant access |
 | `source_connection_id` | string | Registered source namespace within the authorized project |
 | `source_system` | string | e.g. `jira`, `github`, `gateway`, `ci`, `pipeline` |
 | `source_event_id` | string | Source delivery/event ID. For snapshot APIs, include an immutable source revision or change marker so later updates are not discarded as duplicates |
@@ -65,6 +74,30 @@ Every record also includes the standard fields in section 3.0.
 | `cohort` | string or unknown | Registered rollout assignment, e.g. `baseline`, `wave-1`, `not-onboarded`; missing assignment is not inferred as baseline |
 
 Identifiers in the following tables are source-native examples. Canonical lookup and join keys include `(tenant_id, project_id, source_connection_id, entity_type, source-native ID)`. Cross-source relationships store both qualified endpoints. Source IDs and shared-service run IDs remain distinct and are mapped explicitly. Exact serialized key formats and per-entity required fields remain adapter-contract decisions.
+
+Product and initiative context is resolved through versioned relationships, rather than requiring every raw test or call event to repeat it. Derived records can expose `product_ids`, optional `initiative_ids`, `business_case_ids`, `context_mapping_version` and `attribution_status`. Preserve the qualified references behind those display fields. Missing product mapping is `unknown`; an initiative deliberately not used is `not_applicable`. A source tracker project can be retained as `source_project_id`; it must not overwrite the Insights `project_id`.
+
+### 3.0.1 Product
+
+| Field | Example | Source |
+|---|---|---|
+| `product_id` | `PRD-CHECKOUT` | Stable product/service catalog identifier, or registered identity where no catalog exists |
+| `name` | Checkout | Product/service catalog |
+| `owner_team_id` | `TEAM-COMMERCE` | Dated ownership mapping |
+| `lifecycle_status` | `active`, `retired` | Product/service catalog; identity remains stable after retirement |
+
+Product represents the enduring customer or internal capability. Its links to initiatives and epics live in the relationship records in section 4. A product may span repositories, teams and separately authorized Insights projects; cross-project comparisons require explicit mappings and access to every included project. A shared product label never merges evidence or permissions automatically.
+
+### 3.0.2 Initiative (optional delivery project)
+
+| Field | Example | Source |
+|---|---|---|
+| `initiative_id` | `INIT-2026-014` | Portfolio/delivery tracker or a registered mapping |
+| `name`, `objective` | Checkout modernisation; improve saved-card checkout | Portfolio/delivery tracker |
+| `status`, `owner_team_id` | `in_progress`, `TEAM-COMMERCE` | Dated tracker/ownership records |
+| `planned_start_at`, `planned_end_at`, `completed_at` | Dates or unknown | Tracker; actual completion remains distinct from the plan |
+
+An initiative groups work for a defined delivery objective and can span products. Omit this grouping for routine product work and link Product directly to Epic. The Business Case Registry links funding and outcome targets to the initiative or to individual epics through scoped relationship records.
 
 ### 3.1 Business Case
 
@@ -78,13 +111,15 @@ Identifiers in the following tables are source-native examples. Canonical lookup
 | `targets` | per core metric | Registry |
 | `boundary` | `release`; business results from product analytics | Registry |
 
+Funding targets are recorded as qualified Business Case → Initiative/Epic relationships. One case can fund several targets, and a target can have several cases. Preserve direct and inherited funding provenance so the same allocation is not counted twice.
+
 ### 3.2 Epic
 
 | Field | Example | Source |
 |---|---|---|
 | `epic_id` | `CHK-12` | Jira / Linear / GitHub |
 | `title` | Checkout redesign | Tracker |
-| `business_case_id` | `BC-2026-014` | Tracker field or project mapping |
+| `product_ids`, `initiative_ids`, `business_case_ids` | Qualified references; initiative list may be empty | Derived view of dated product, initiative and funding links; inherited and direct sources retained |
 | `status`, `owner` | | Tracker |
 
 ### 3.3 Story
@@ -197,7 +232,12 @@ Retain unlinked in-scope cost and effort in team-period totals, expose their mis
 
 | From | To | Cardinality | Stored as | Changes over time? |
 |---|---|---|---|---|
-| Business Case | Epic | 1 → n | link table | Yes, with valid-from / valid-to dates |
+| Product | Initiative | n → n | Scoped relationship records | Yes, with valid-from / valid-to dates |
+| Product | Epic | n → n | Explicit product attribution links, including epics with no initiative | Yes, with dates |
+| Product | Story | n → n | Explicit attribution exceptions to the epic mapping, with precedence recorded | Yes, with dates |
+| Initiative | Epic | n → n | Delivery-grouping links; no link required when initiative is not applicable | Yes, with dates |
+| Business Case | Initiative | n → n | Funding/target links from the Registry | Yes, with dates and allocation policy |
+| Business Case | Epic | n → n | Direct funding/target links; retain provenance separately from inherited links | Yes, with dates and allocation policy |
 | Epic | Story | 1 → n | link table | Yes, with dates (stories move) |
 | Story | Task | 1 → n | `story_id` on Task | No |
 | Task | Call record | 1 → n | `task_id` on Call | No |
@@ -211,12 +251,23 @@ Retain unlinked in-scope cost and effort in team-period totals, expose their mis
 | Test | Test Run | 1 → n | `test_id` on Test Run | No |
 | Commit | Test Run, Coverage, Scan finding | 1 → n | `commit_sha` | No |
 
+### 4.1 Business-context links and rollups
+
+Each product, initiative or funding link carries `relationship_id`, qualified `from_ref` and `to_ref`, `relationship_type`, `valid_from`, `valid_to`, source provenance and `mapping_version`. Corrections append a superseding version. Any cost allocation also records its policy version and allocation basis.
+
+- **Product attribution:** resolve each epic's explicit product links, then its stories using dated Epic → Story membership. Initiative membership supplies delivery context; membership in an initiative spanning several products does not automatically attribute every story to every product. Record approved story-level exceptions as explicit scoped Product → Story links with the same dated fields.
+- **Optional initiative:** `not_applicable` is valid for routine work. Reserve `unknown` for an expected but unresolved mapping. Missing optional context must not quarantine otherwise valid execution evidence.
+- **Funding:** resolve direct epic funding and funding inherited through an initiative, retaining both paths. Deduplicate a case reached through several paths. A business-case relationship alone does not authorize charging the full cost to every case.
+- **Aggregation:** deduplicate facts by their canonical identities before computing metrics. Allocate shared cost and human effort once under an approved policy, with any unallocated remainder visible. Product/initiative views can overlap; label this and do not sum their counts, rates or benefits. For additive portfolio counts, choose a single primary product/initiative attribution for each story and retain secondary associations for filtering. Keep the overview's six metric definitions and denominators.
+- **History and access:** resolve context using the event's effective date and retain the mapping version. Publish restated history explicitly when mappings are corrected. Cross-project reporting checks access to every contributing Insights project; business links cannot widen access.
+
 ---
 
 ## 5. How each ID gets attached, by stage
 
 | ID | Stage 1: Story level (desktop) | Stage 2: Epic level (cloud agents) | Stage 3: Release level |
 |---|---|---|---|
+| Product / Initiative IDs | Resolve product catalog and dated tracker mappings; initiative can be not applicable | Carry the validated context into dispatch with its mapping version | Resolve release stories to their dated product/initiative links; a release can span products |
 | Story ID | Branch name (`PROJ-123-…`), enforced by a branch rule and PR template | The story starts the agent run, so it's always present | Inherited from commits |
 | Task ID | Gateway generates one per session | ADP Task API generates one per agent run | Nightly runs get one per run |
 | Session / run ID → commit | Coding tool adds a trailer | Platform adds it automatically | Platform adds it automatically |
@@ -230,13 +281,13 @@ Retain unlinked in-scope cost and effort in team-period totals, expose their mis
 ## 6. Data checks
 
 ### 6.1 On arrival (each event)
-- **Required fields present:** standard fields plus the record's own key and its parent key. If anything is missing, the event goes to a quarantine table with a reason. It is never silently dropped.
+- **Required fields present:** required scope, source and entity keys for that record type, plus its required relationship keys. Quarantine missing required evidence with a reason. Optional initiative membership is not a required event key; unresolved product attribution is a visible context gap and does not erase valid raw evidence.
 - **No duplicates:** deduplicate within tenant, project and source connection using the immutable source event identity. If one event yields several records, include record type and source-native entity ID. Preserve revisions and retries as distinct evidence.
 - **Known IDs:** the parent must exist in the registry, for example a Task's story must exist in the tracker copy. If not, the event is held and retried after the next tracker sync.
 - **Sensible values:** no negative cost, no end before start, timestamps not in the future.
 
 ### 6.2 Daily
-- **Orphan check:** Tasks with no Story, Stories with no Epic, Epics with no Business Case.
+- **Orphan and context checks:** Tasks with no Story, Stories with no Epic, epics without product attribution, and investment work with no direct or inherited Business Case. Distinguish a deliberately omitted initiative from an unresolved expected link. Show product, initiative and funding coverage separately from the story-linked rate.
 - **Cost check:** reconcile AWS cost against the relevant AWS bill and non-AWS subscriptions against their own invoices. Include shared allocations once and disclose unlinked spend.
 - **Deployment check:** deployments recorded vs the pipeline's own history.
 - **Status check:** merged PRs vs story status in the tracker.
@@ -247,6 +298,7 @@ Retain unlinked in-scope cost and effort in team-period totals, expose their mis
 | Check | Definition | Threshold (example) |
 |---|---|---|
 | Linked | Events with a valid Story ID ÷ all events | ≥ 95% |
+| Business context | Share of eligible work with resolved product attribution, expected initiative context and funding links, reported separately | Agree coverage before product/initiative ROI verdicts; omit not-applicable initiatives from the expected-link denominator |
 | Spend captured | Reconciled ledger cost ÷ independently billed cost for the same scope and period; check AWS and non-AWS separately | ≥ 98%, with variance explained |
 | Tests reported | Merged PRs with test runs attached ÷ merged PRs | ≥ 95% |
 | Orphans | Tasks or Stories without a parent | ≤ 2% |
@@ -280,7 +332,7 @@ Unfinished, abandoned and corrective work remains in the EI-05/EI-06 numerators.
 |---|---|---|
 | Raw files | JUnit XML, SARIF, coverage reports, webhook payloads | Amazon S3 (lifecycle to cheaper tiers; longer retention for payments code) |
 | Evidence tables | One table per entity in section 3, append-only | Amazon S3 Tables (Apache Iceberg) with time travel |
-| Live lookups | Story → epic, task → story, ID registry for the linker | Amazon DynamoDB |
+| Live lookups | Scoped product/initiative/funding mappings, story → epic, task → story and ID registry for the linker; dated history retained in evidence tables | Amazon DynamoDB |
 | Quarantine | Events that failed a check, with the reason | S3 Tables |
 | Metrics | Versioned views for the six scorecard metrics and stage detail | Amazon Athena views, AWS Glue jobs |
 | Access | Team-level by default; restricted individual and transcript access | AWS Lake Formation |
@@ -292,18 +344,22 @@ Unfinished, abandoned and corrective work remains in the EI-05/EI-06 numerators.
 ## 9. Worked example: one story traced end to end (illustrative)
 
 ```
-BC-2026-014 Checkout and payments
- └─ CHK-12 Checkout redesign
-     └─ PROJ-123 Add saved cards            shipped in REL-2026.11.2
-         ├─ TSK-01 human_session  (developer-01, 52 min)    $4.10   commits a1f…, b7c…
-         ├─ TSK-02 cloud_agent    (agent run 9f2)     $7.80   commit c3d…
-         │
-         ├─ SCN-0041  store card on success
-         │    └─ test_save_card ─ 6 runs, all pass on c3d…
-         ├─ SCN-0042  reject expired card
-         │    └─ test_expired_card ─ 8 runs, 1 flaky retry, pass on c3d…
-         ├─ Coverage +3% · 0 new findings · review 4h (human)
-         └─ REL-2026.11.2 → staging ✓ → canary ✓ → prod ✓ · no incident in 7 days
+Scope: tenant-example / INS-PROJ-01 (Insights evidence project)
+
+PRD-CHECKOUT Checkout
+ └─ INIT-2026-014 Checkout modernisation
+     funded by BC-2026-014 Checkout and payments
+     └─ CHK-12 Checkout redesign
+         └─ PROJ-123 Add saved cards            shipped in REL-2026.11.2
+             ├─ TSK-01 human_session  (developer-01, 52 min)    $4.10   commits a1f…, b7c…
+             ├─ TSK-02 cloud_agent    (agent run 9f2)     $7.80   commit c3d…
+             │
+             ├─ SCN-0041  store card on success
+             │    └─ test_save_card ─ 6 runs, all pass on c3d…
+             ├─ SCN-0042  reject expired card
+             │    └─ test_expired_card ─ 8 runs, 1 flaky retry, pass on c3d…
+             ├─ Coverage +3% · 0 new findings · review 4h (human)
+             └─ REL-2026.11.2 → staging ✓ → canary ✓ → prod ✓ · no incident in 7 days
 
 Lead time 2.1 days · linked AI call cost $11.90
 ```
@@ -321,3 +377,4 @@ All IDs and values above are fictional. The 52-minute session and four-hour revi
 5. **Loaded rate:** agree one rate with finance for metric 5, and keep it fixed across stages so the comparison stays fair.
 6. **Identifier and adapter contracts:** approve scoped key serialization, source-alias rules, run/job/test-attempt identities, required fields and correction semantics against the shared service design before implementation.
 7. **Effort and allocation contracts:** define the estimation method, overlap removal, calibration, coverage and finance-approved allocation rules supporting EI-05 and EI-06. Use the overview's six metric definitions and evidence thresholds throughout.
+8. **Product and initiative mappings:** select the authoritative catalog/tracker and mapping owners. Approve primary attribution, story-exception precedence, shared funding/cost allocation and the expected coverage for product/initiative verdicts before publishing portfolio totals.

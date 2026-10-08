@@ -81,7 +81,7 @@ Every event goes through the same five steps. The audience-facing version is on 
 | Step | What happens | Data check at this step |
 |---|---|---|
 | **1. Collect** | Events arrive as they happen through webhooks (GitHub, CI, Jira or Linear, deployment pipeline, incident tool) and from the ADP gateway and AI Budget Controller. A nightly job fills any gaps and loads history for the baseline. CI uploads test, coverage and scan reports directly. | Required fields present; duplicates removed using the source's delivery ID |
-| **2. Link** | Each event is stamped with the IDs that tie it to work: story ID (from the branch name, the PR, or the agent run that the story started), task ID (one ADP session or agent run), epic ID and release ID. Anything that can't be linked is set aside and counted. | Linked rate shown; orphans counted |
+| **2. Link** | Each event is stamped with the IDs that tie it to work: story ID (from the branch name, the PR, or the agent run that the story started), task ID (one ADP session or agent run), epic ID and release ID. Dated mappings connect that work to its product, optional initiative and business case within the authorized Insights project. Anything that can't be linked is set aside and counted. | Linked rate shown; missing business context and orphans counted separately |
 | **3. Keep** | Every raw record is stored and never edited: every test run, scan, review, gate result, agent run and call cost. Corrections are added as new records. | Append-only storage; any number can be traced to its records |
 | **4. Measure** | Metrics are calculated from the kept records using written, versioned definitions, and compared against the baseline and between groups (teams onboarded vs not yet, agent work vs human work). | One definition per metric, versioned; history recalculated if a definition changes |
 | **5. Share** | Results go to dashboards, the AI ROI Scorecard and the AI ROI Lake, and back into Control: cost history to the Budget Controller, quality results to the gates, release results to autonomy decisions. | Totals checked against the AWS bill and the pipeline's own records every day |
@@ -92,7 +92,7 @@ Every event goes through the same five steps. The audience-facing version is on 
 |---|---|---|---|
 | 1 | Sources | Collect | Cost: ADP gateway, AI Budget Controller (reconciled with CUR 2.0). Delivery: GitHub, CI, test and coverage reports, security scanners, Jira or Linear, deployments, incidents. Identity: developer → team. |
 | 2 | Collector | Collect | Receives webhooks, checks signatures, removes duplicates, runs the nightly catch-up, accepts CI uploads |
-| 3 | Linker | Link | Attaches story, task, epic and release IDs; quarantines what it can't link |
+| 3 | Linker | Link | Attaches story, task, epic and release IDs; resolves product, optional initiative and business-case links; quarantines unresolved required links |
 | 4 | Evidence store | Keep | Every raw record, append-only |
 | 5 | Work records | Keep | One current record per story, epic and release, built from the evidence |
 | 6 | Metric engine | Measure | The software delivery metric pack: core metrics plus stage detail |
@@ -101,21 +101,39 @@ Every event goes through the same five steps. The audience-facing version is on 
 
 ### 5.3 Lineage at a glance
 
-Lineage is the connection between the business case, the work performed, its cost and the evidence of what shipped. The **story** joins the work to its intended outcome. The **commit** joins the work to the exact code that was tested and released.
+Lineage starts with the **product or service** the work improves. It connects that product and its investment case to the work performed, its cost and the evidence of what shipped. The **story** joins the work to its intended outcome. The **commit** joins the work to the exact code that was tested and released.
+
+```text
+Scope around every record: Tenant + Insights Project
+
+Product → Initiative / delivery project (optional) → Epic → Story → Task
+Business Case ── funds ──→ Initiative and/or Epic
+
+Without an initiative: Product → Epic → Story → Task
+```
+
+| Identifier | Meaning | Example |
+|---|---|---|
+| `product_id` | The enduring product or service whose delivery investment and outcomes we track | `PRD-CHECKOUT` — Checkout |
+| `initiative_id` | An optional delivery project with an objective and a defined duration | `INIT-2026-014` — Checkout modernisation |
+| `project_id` | The Insights evidence and access boundary containing the records | `INS-PROJ-01` — Digital commerce evidence |
+
+The diagram is a reading path through relationships. An initiative can span products, and a product can have several initiatives and business cases. Routine product work can link directly to an epic. Product and initiative links support reporting; access remains governed by Tenant + Insights Project.
 
 | Evidence path | IDs that connect it | What the connection explains |
 |---|---|---|
-| Business intent and work | Business case → Epic → Story → Task | Which investment the work supports and which session or agent run performed it |
+| Product and delivery work | Product → optional Initiative → Epic → Story → Task | Which product benefits, which delivery project groups the work and which session or agent run performed it |
+| Investment rationale | Business case ↔ Initiative and/or Epic | Which investment funds the work and which targets apply |
 | Spend and human effort | Call → Task → Story; effort records link to the relevant work | What the work consumed, using reconciled cost from the Budget Controller and approved human-effort estimates |
 | Acceptance and quality | Story ↔ Scenario ↔ Test → Test run; test runs, scans and reviews link to the Commit or PR | Whether the code satisfies the requested behavior and quality checks |
 | Production delivery | Story ↔ Release → Deployment → linked Incident | When the complete story reached production and whether its deployment caused a failure |
 | Later business results | Release or feature reference shared with product analytics | Which delivered changes can be associated with externally measured adoption, conversion or revenue |
 
-**Example:** a call belongs to a task for `PROJ-123`. The task produces a commit, CI tests that commit, and a deployment manifest records the release containing it. The Scorecard can trace the story's cost and delivery result back to that evidence. A release can contain stories from several epics; it is not a parent of the epics.
+**Example:** Checkout (`PRD-CHECKOUT`) has a modernisation initiative (`INIT-2026-014`) funded by `BC-2026-014`. Its epic `CHK-12` contains story `PROJ-123`. A call belongs to a task for that story. The task produces a commit, CI tests it, and a deployment manifest records its release. The Scorecard can trace the product's investment down to story-level cost and delivery evidence. A release can contain stories from several epics; it is not a parent of the epics.
 
 Reuse the tools' identifiers within their source and tenant/project scope. Preserve aliases when source labels change, and keep dated parent links when stories move between epics. Missing links remain visible as evidence gaps. A shared release ID supports a business-outcome comparison; it does not by itself prove causation.
 
-Story lineage supports the drill-down. The scorecard still uses the distinct story, deployment and team-period denominators defined in section 6.1.1, including spend and effort on unfinished work.
+Product views show sustained delivery investment and outcomes; initiative views compare a funded change with its targets; story/task views expose the evidence. The scorecard still uses the distinct story, deployment and team-period denominators defined in section 6.1.1, including spend and effort on unfinished work. Product/initiative views must disclose their attribution coverage and allocation rules. Overlapping views cannot be added together as independent benefits.
 
 For the proposed fields and ID sources, see [schema section 3](lineage-schema.md#3-entities-and-fields). See [section 4](lineage-schema.md#4-relationships) for relationships, [section 6](lineage-schema.md#6-data-checks) for validation and [section 7](lineage-schema.md#7-evidence-for-the-six-scorecard-metrics) for the metric-to-evidence mapping.
 
@@ -123,6 +141,7 @@ For the proposed fields and ID sources, see [schema section 3](lineage-schema.md
 
 | | Stage 1: Story level (desktop) | Stage 2: Epic level (cloud agents) | Stage 3: Release level |
 |---|---|---|---|
+| Product / Initiative IDs | Resolve from the product catalog and dated tracker mappings; initiative is optional | Carry the mapped context into dispatch and retain the mapping version | Resolve release contents back to the dated story/product links |
 | Story ID | Branch name, enforced by a branch rule and PR template | The story starts the agent run, so it's always there | Carried from the commits |
 | Task ID | One per ADP session (laptop or cloud desktop) | One per agent run (ADP Task API) | One per nightly or pipeline run |
 | Release ID | Pipeline or Git tag | Pipeline or Git tag | Added by the pipeline at promotion |
