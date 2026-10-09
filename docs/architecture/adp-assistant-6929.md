@@ -347,6 +347,12 @@ Do not disable deployment workflows globally as an incidental implementation ste
 
 ### Persistent assistant rollout approval
 
+As of 9 October 2026, the named dev deployment targets use continuous delivery
+from reviewed main source without a separate assistant revision approval or
+deployed-baseline lookup. The exact target mapping and retained source/account/
+rollout checks are documented in `docs/architecture/assistant-deploy-boundary.md`.
+The approval policy below continues to apply to non-dev targets.
+
 The gateway backend, chat-worker and agent-worker rollout jobs run
 `scripts/check-assistant-deploy-boundary.sh` before establishing deployment
 credentials. When an approval applies to the target, this guard compares the

@@ -64,7 +64,7 @@ on:
         type: string
         default: ''
       adp_approved_revision:
-        description: 'Assistant rollout approval for this run only: full 40-hex commit whose protected assistant files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
+        description: 'Assistant rollout approval for non-dev targets only (dev needs none): full 40-hex commit whose protected assistant files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
         required: false
         type: string
         default: ''
@@ -231,10 +231,11 @@ jobs:
 
       - name: Resolve last successfully deployed revision
         id: deployed
-        # An explicit target approval is still validated by the unchanged guard;
-        # only the no-approval path needs a known previously deployed baseline.
+        # Dev does not require assistant approval or a deployment baseline.
+        # Non-dev approvals are validated by the guard; otherwise resolve evidence.
         if: >-
-          ${{ !(github.event_name == 'workflow_dispatch' && inputs.adp_approved_revision != '') &&
+          ${{ (inputs.environment || 'dev') != 'dev' &&
+          !(github.event_name == 'workflow_dispatch' && inputs.adp_approved_revision != '') &&
           !(vars.ADP_ASSISTANT_APPROVED_TARGET == format('adp-gateway-deploy-{0}', inputs.environment || 'dev') && vars.ADP_ASSISTANT_APPROVED_REVISION != '') }}
         env:
           GH_TOKEN: ${{ github.token }}
