@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { run } from "./process.js";
 import { runDeveloperStream, type DeveloperReporter } from "./developer-stream.js";
 import { ModelExecutionBudget } from "./model-budget.js";
-import { acceptanceIds, attributeCommits, boardComplete, breakdownWarnings, carryCommits, describeTask, isBoardCommit, kindMismatch,
+import { acceptanceIds, attributeCommits, boardComplete, breakdownWarnings, carryCommits, checkpointIdentity, describeTask, isBoardCommit, kindMismatch,
   newlyDone, nextTask, preserveTaskHistory, readTaskBoardFile, renderTaskBoard, sanitizeTasks, sizeSignal, taskBoardPath, taskListSchema, uncoveredCode,
   upsertTaskBoardSection, writeTaskBoardFile, type Task } from "./task-board.js";
 
@@ -198,8 +198,8 @@ export async function runDeveloperTurns(prompt: string, runTurn: DeveloperTurnRu
     nudged = false;
     const { outcome } = interpreted;
     const warnings = [...interpreted.warnings, ...(outcome.tasks.length ? options.checkBoard?.(outcome.tasks) ?? [] : [])];
-    previous = outcome.tasks.length ? outcome.tasks : previous;
     await options.onOutcome?.(outcome, turns, warnings);
+    previous = outcome.tasks.length ? outcome.tasks : previous;
     if (outcome.outcome !== "checkpoint") return { outcome, turns, exhausted: false, usage };
     if (turnLimitReached || options.budget.remainingMs < minTurnMs) return { outcome, turns, exhausted: true, usage };
     const notes = await options.beforeContinue?.(outcome) ?? "";
@@ -302,8 +302,10 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
   let lastHead = await git("rev-parse", "HEAD");
   // The controller owns the board file: it writes and commits it after each
   // validated turn, so the branch carries the task history alongside the code.
-  const recordBoard = async (tasks: Task[], turn: number) => {
-    const path = await writeTaskBoardFile(workspace, task.issue, tasks);
+  const recordBoard = async (tasks: Task[], turn: number, summary: string, previous = previousTasks) => {
+    const path = await writeTaskBoardFile(workspace, task.issue, tasks, new Date(), {
+      ...checkpointIdentity(process.env), previous: previous ?? undefined, summary,
+    });
     await git("add", "--", path);
     const staged = await run("git", ["diff", "--cached", "--quiet", "--", path], { cwd: workspace, allowFailure: true });
     if (staged.exitCode === 0) return;
@@ -321,15 +323,17 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
   if (previousTasks?.length) {
     const active = nextTask(previousTasks);
     if (active?.status === "open") {
+      const savedTasks = previousTasks.map(task => ({ ...task }));
       active.status = "in_progress";
-      await recordBoard(previousTasks, 0);
+      await recordBoard(previousTasks, 0, "Resumed this task", savedTasks);
+      previousTasks = (await readTaskBoardFile(workspace, task.issue)).tasks ?? savedTasks;
       lastHead = await git("rev-parse", "HEAD");
     }
     publishBoard(previousTasks, active?.id, stamp());
   }
   const loop = await runDeveloperTurns(initialPrompt, (turnPrompt, signal) => runDeveloperStream(thread, turnPrompt,
     { outputSchema: developerOutcomeSchema, signal: AbortSignal.any([signal, ...control]) }, sink, persona.verify, true), {
-    budget, maxTurns: task.maxTurns, previousTasks: existing.tasks,
+    budget, maxTurns: task.maxTurns, previousTasks,
     checkBoard: tasks => breakdownWarnings(tasks, criteria),
     onOutcome: async (outcome, turn, warnings) => {
       for (const warning of warnings) sink.activity(`Task board check: ${warning}.`);
@@ -359,9 +363,10 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
         .filter(file => file !== taskBoardPath(task.issue));
       const warning = kindMismatch(completed, changed);
       if (warning) sink.activity(`Task board check: ${warning}.`);
-      previousTasks = outcome.tasks;
-      try { await recordBoard(outcome.tasks, turn); }
+      try { await recordBoard(outcome.tasks, turn, outcome.summary); }
       catch (error) { sink.activity(`Task board file not committed: ${error instanceof Error ? error.message : String(error)}`); }
+      previousTasks = (await readTaskBoardFile(workspace, task.issue)).tasks ?? outcome.tasks;
+      outcome.tasks = previousTasks;
       lastHead = await git("rev-parse", "HEAD");
       const status = [outcome.outcome === "complete" ? "All tasks done and covered; full suites reported passing."
         : outcome.outcome === "blocked" ? `Blocked: ${outcome.summary}`

@@ -1181,6 +1181,16 @@ test("repair milestones carry a validated task board and reject a dishonest one"
 
 test("several repair tasks are finished before one inspection and one publication, named in the commit and PR board", async t => {
   const state = await fixture(t);
+  const identity = { ADP_MESSAGE_ID: state.envelope.message_id, ADP_RUN_ATTEMPT: "3",
+    ADP_BOARD_FLOW_ID: "fixture-flow", ADP_BOARD_NODE_ADDRESS: "fixture/wave/story" };
+  const previousEnv = Object.fromEntries(Object.keys(identity).map(key => [key, process.env[key]]));
+  Object.assign(process.env, identity);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
   state.envelope.cycle.reviewer_owned_delivery = true;
   const developerBoard = [boardTask("AC1-c1", "code", "done"), boardTask("AC1-t1", "test", "done", ["AC1-c1"]),
     boardTask("AC2-c1", "code", "open"), boardTask("AC2-t1", "test", "open", ["AC2-c1"])];
@@ -1230,6 +1240,15 @@ test("several repair tasks are finished before one inspection and one publicatio
   // The branch board rides in the batch commit; it cannot name that commit itself.
   const committed = JSON.parse(await state.git("show", "HEAD:.adp/tasks/42.json"));
   assert.deepEqual(committed.tasks.map((task: Task) => task.status), ["done", "done", "done", "done"]);
+  assert.equal(committed.flow_id, identity.ADP_BOARD_FLOW_ID);
+  assert.equal(committed.node_address, identity.ADP_BOARD_NODE_ADDRESS);
+  for (const repaired of committed.tasks.slice(2)) {
+    assert.equal(repaired.run_id, state.envelope.message_id);
+    assert.equal(repaired.attempt, 3);
+    assert.ok(repaired.started_at && repaired.finished_at);
+    assert.equal(repaired.checkpoint_note, "Covered");
+  }
+  assert.equal(committed.tasks[0].run_id, null, "unmodified legacy task provenance is not attributed to the reviewer");
   assert.equal(committed.issue, 42);
   assert.equal(await state.git("show", `HEAD:.adp/tasks/42.json`) !== "", true);
   assert.match(bodies[0]!, /Reviewer: all tasks done/);

@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { continuationPrompt, developerOutcomeSchema, developerPrompt, interpretDeveloperOutcome, parseDeveloperOutcome, resumeNote, runDeveloperTurns, validateTask,
   type DeveloperOutcome, type DeveloperTask } from "./developer.js";
 import { ModelExecutionBudget } from "./model-budget.js";
-import type { Task } from "./task-board.js";
+import { readTaskBoardFile, writeTaskBoardFile, type Task } from "./task-board.js";
 
 const task: DeveloperTask = { repository: "aws-e/adp", issue: 42, workspace: "/tmp/work", model: "openai.gpt-6-sol" };
 const usage = { input_tokens: 10, output_tokens: 5, cached_input_tokens: 0, cache_write_input_tokens: 0, reasoning_output_tokens: 0 };
@@ -221,6 +224,41 @@ test("breakdown checks join the controller notes on the next turn and never end 
     checkBoard: () => ["acceptance criterion AC2 has no tasks"] });
   assert.equal(result.outcome.outcome, "complete");
   assert.match(runs.prompts[1]!, /Controller notes on your last outcome.*acceptance criterion AC2 has no tasks/);
+});
+
+test("resumed developer turns retain refreshed checkpoint lineage through completion", async context => {
+  const workspace = await mkdtemp(join(tmpdir(), "adp-resumed-turns-"));
+  context.after(() => rm(workspace, { recursive: true, force: true }));
+  const tasks = [t("AC1-c1", "code", "in_progress"), t("AC1-t1", "test", "open", ["AC1-c1"])];
+  await writeTaskBoardFile(workspace, 42, tasks, new Date("2026-10-09T12:00:00Z"), { runId: "run-one", attempt: 1 });
+  const previousTasks = (await readTaskBoardFile(workspace, 42)).tasks!;
+  const runs = fakeRuns([
+    outcome({ outcome: "checkpoint", tasks, remainingWork: ["AC1-c1", "AC1-t1"] }),
+    outcome({ outcome: "complete", tasks: tasks.map(entry => ({ ...entry, status: "done" })) }),
+  ]);
+  let checkpointTasks = previousTasks;
+  const result = await runDeveloperTurns("resume", runs.runTurn, {
+    budget: new ModelExecutionBudget(3_600_000), maxTurns: 2, previousTasks,
+    onOutcome: async (reported, turn) => {
+      if (turn === 2) {
+        assert.equal(reported.tasks[0]!.run_id, "run-two", "the retained loop board must be refreshed before the next turn");
+        assert.equal(reported.tasks[0]!.attempt, 2);
+        assert.equal(reported.tasks[0]!.started_at, "2026-10-09T12:10:00.000Z");
+      }
+      await writeTaskBoardFile(workspace, 42, reported.tasks, new Date(`2026-10-09T12:${turn}0:00Z`),
+        { runId: "run-two", attempt: 2, previous: checkpointTasks, summary: reported.summary });
+      checkpointTasks = (await readTaskBoardFile(workspace, 42)).tasks!;
+      reported.tasks = checkpointTasks;
+    },
+  });
+  assert.equal(result.turns, 2);
+  assert.equal(result.outcome.outcome, "complete");
+  const completed = (await readTaskBoardFile(workspace, 42)).tasks![0]!;
+  assert.equal(completed.run_id, "run-two");
+  assert.equal(completed.attempt, 2);
+  assert.equal(completed.started_at, "2026-10-09T12:10:00.000Z");
+  assert.equal(completed.finished_at, "2026-10-09T12:20:00.000Z");
+  assert.deepEqual(result.outcome.tasks, checkpointTasks);
 });
 
 test("completion cannot drop an unfinished saved child or change its parent", () => {

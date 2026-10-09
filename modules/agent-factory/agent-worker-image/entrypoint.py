@@ -2351,6 +2351,13 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         env_vars["ADP_AGENT_ID"] = persona
         env_vars["ADP_TASK_ID"] = task_id
 
+    orchestration = envelope.get("orchestration")
+    if isinstance(orchestration, dict) and orchestration.get("node_id"):
+        env_vars["ADP_BOARD_FLOW_ID"] = str(orchestration.get("flow_id") or "").strip()
+        env_vars["ADP_BOARD_NODE_ADDRESS"] = str(orchestration.get("graph_address") or "").strip()
+    else:
+        env_vars["ADP_BOARD_FLOW_ID"] = ""
+        env_vars["ADP_BOARD_NODE_ADDRESS"] = ""
     os.environ.update(env_vars)
 
     bootstrap_log.step_success(4, "set_env")

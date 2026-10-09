@@ -19,7 +19,7 @@ import { runResumableTurn } from "./turn.js";
 import { ModelExecutionBudget } from "./model-budget.js";
 import { observeReviewerChecks, type ReviewerChecks } from "./reviewer-checks.js";
 import { deliverEngineReview, type ReviewerMerge } from "./engine-delivery.js";
-import { acceptanceIds, attributeCommits, boardComplete, breakdownWarnings, carryCommits, newlyDone, nextTask, parseTaskBoard, preserveTaskHistory,
+import { acceptanceIds, attributeCommits, boardComplete, breakdownWarnings, carryCommits, checkpointIdentity, newlyDone, nextTask, parseTaskBoard, preserveTaskHistory,
   readTaskBoardFile, renderTaskBoard, sanitizeTasks, taskBoardPath, taskListSchema, uncoveredCode, upsertTaskBoardSection,
   writeTaskBoardFile, type Task } from "./task-board.js";
 
@@ -440,7 +440,9 @@ async function runEngineReviewPass(
       // The branch board rides in the batch commit so the next process resumes
       // from it. This batch's own SHA is recorded at the next write (and in the
       // commit subject below); a file cannot name the commit that contains it.
-      if (board) await git(["add", "--", await writeTaskBoardFile(runtime.workspace, envelope.issue_number, board)]);
+      if (board) await git(["add", "--", await writeTaskBoardFile(runtime.workspace, envelope.issue_number, board, new Date(), {
+        ...checkpointIdentity(process.env), runId: envelope.message_id, summary: milestones.at(-1)?.summary ?? verdict.summary,
+      })]);
       // A deleted tracked file can now match .gitignore. Updating the index
       // handles that deletion without trying to add the ignored path anew.
       await git(["add", "--update", "--", "."]);
@@ -533,7 +535,9 @@ export async function runEngineReview(
       const attempt = async (name: string, work: () => unknown | Promise<unknown>) => {
         try { await work(); } catch { report.reporting_notes.push(`${name} could not be updated. The verified merge is unaffected.`); }
       };
-      await attempt('Saved task file', () => writeTaskBoardFile(runtime.workspace, envelope.issue_number, board));
+      await attempt('Saved task file', () => writeTaskBoardFile(runtime.workspace, envelope.issue_number, board, new Date(), {
+        ...checkpointIdentity(process.env), runId: envelope.message_id, summary: result.summary,
+      }));
       await attempt('Saved checklist', () => runtime.observer?.progress?.(renderTaskBoard(board, { heading: '' }),
         { id: 'adp-task-board', category: 'plan', state: 'completed', plan_scope: 'assignment' }));
       if (controller.github.updatePullRequestBody) await attempt('PR checklist', () => reviewOperation(runtime.observer, async () => {

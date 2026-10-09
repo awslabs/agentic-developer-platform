@@ -267,3 +267,14 @@ Story AC rows  ──derive──▶  Wave evaluation issue (run-only, determini
 - [Engineering Insights delivery architecture](../engineering-insights/architecture.md) — project identity, producer-to-scorecard lineage and policy-gated write-back.
 - [`docs/delivery-flow/plans/`](plans/) — precedents: `adp-assistant-6929`, `claude-desktop-6850`, `cos-runtime-7197`.
 - `modules/agent-factory/skills/aidlc-emit-issues/SKILL.md` — the AIDLC-native, agent-authored route.
+
+## Story checkpoint lineage
+
+For a dispatched story, the Codex controller commits
+`.adp/tasks/<issue-number>.json` to the story branch at each checkpoint. New
+version-2 boards track task start and finish, originating run and attempt, a
+bounded credential-masked note, and an optional pattern identifier. The header
+holds the flow ID and node's graph address from dispatch metadata; without a
+node dispatch those fields stay null. The reviewer can still read older
+version-1 boards without changing them. A committed board is checkpoint
+evidence, not proof that a PR was merged or live acceptance succeeded.

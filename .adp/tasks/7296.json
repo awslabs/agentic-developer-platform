@@ -1,0 +1,547 @@
+{
+  "version": 1,
+  "issue": 7296,
+  "updated_at": "2026-10-09T17:53:05.911Z",
+  "plan": [
+    {
+      "id": "lineage",
+      "title": "Record task history and lineage at each checkpoint",
+      "status": "done",
+      "taskIds": [
+        "EI-S01-AC01-c1",
+        "EI-S01-AC01-c-wire",
+        "EI-S01-AC01-t1",
+        "EI-S01-AC01-t2",
+        "EI-S01-AC01-t3",
+        "EI-S01-AC01-c2",
+        "EI-S01-AC01-t4",
+        "EI-S01-AC01-c3",
+        "EI-S01-AC01-t5",
+        "EI-S01-AC01-t6"
+      ],
+      "completed": 10,
+      "total": 10
+    },
+    {
+      "id": "compatibility",
+      "title": "Keep existing story boards readable without migration",
+      "status": "done",
+      "taskIds": [
+        "EI-S01-AC02-c1",
+        "EI-S01-AC02-t1",
+        "EI-S01-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "live",
+      "title": "Prepare complete lineage records for later live evaluation",
+      "status": "blocked",
+      "taskIds": [
+        "EI-S01-AC03-c1",
+        "EI-S01-AC03-t1",
+        "EI-S01-AC03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "safety",
+      "title": "Keep checkpoint notes short and free of secrets",
+      "status": "done",
+      "taskIds": [
+        "EI-S01-AC04-c1",
+        "EI-S01-AC04-t1",
+        "EI-S01-AC04-c2",
+        "EI-S01-AC04-t2",
+        "EI-S01-AC04-t3",
+        "EI-S01-AC04-c3",
+        "EI-S01-AC04-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "docs",
+      "title": "Document how enriched boards are produced and read",
+      "status": "in_progress",
+      "taskIds": [
+        "EI-S01-AC09-c1",
+        "EI-S01-AC09-t1",
+        "EI-S01-AC09-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "EI-S01-AC01-c1",
+      "kind": "code",
+      "criterion": "EI-S01-AC01",
+      "title": "Define version-2 board fields and preserve atomic checkpoint writes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.ts",
+        "modules/agent-factory/codex-reviewer/schemas/task-board-v2.schema.json"
+      ],
+      "note": "Schema and atomic-write behavior retained; retry-lineage defects are repaired under EI-S01-AC01-c3.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      },
+      "commits": [
+        "e3cece0"
+      ]
+    },
+    {
+      "id": "EI-S01-AC01-c-wire",
+      "kind": "code",
+      "criterion": "EI-S01-AC01",
+      "title": "Pass controller run, attempt, node, and flow metadata into board checkpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/developer.ts",
+        "modules/agent-factory/agent-worker-image/entrypoint.py"
+      ],
+      "note": "Dispatch wiring retained; developer-loop synchronization is repaired under EI-S01-AC01-c3.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      }
+    },
+    {
+      "id": "EI-S01-AC01-t1",
+      "kind": "test",
+      "criterion": "EI-S01-AC01",
+      "title": "Run unit and fixture checkpoint tests for version-2 lineage fields",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC01-c1",
+        "EI-S01-AC01-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts",
+        "modules/agent-factory/agent-worker-image/tests/test_entrypoint_authoring_assignment.py"
+      ],
+      "note": "Board fixtures pass in the final adapter run. Prior worker evidence retained because worker code is unchanged.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      }
+    },
+    {
+      "id": "EI-S01-AC01-t2",
+      "kind": "test",
+      "criterion": "EI-S01-AC01",
+      "title": "Run unit failure-path test for checkpoint persistence or missing metadata",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC01-c1",
+        "EI-S01-AC01-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "Concurrent persistence and absent-metadata tests pass.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      }
+    },
+    {
+      "id": "EI-S01-AC02-c1",
+      "kind": "code",
+      "criterion": "EI-S01-AC02",
+      "title": "Default absent lineage fields when reading version-1 boards without changing their files",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.ts"
+      ],
+      "note": "Legacy read-time defaults remain intact; compatibility fixture passes.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Keep existing story boards readable without migration"
+      }
+    },
+    {
+      "id": "EI-S01-AC02-t1",
+      "kind": "test",
+      "criterion": "EI-S01-AC02",
+      "title": "Run unit fixture read test for an unchanged version-1 board",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "Version-1 fixture parses successfully in the final adapter run.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Keep existing story boards readable without migration"
+      }
+    },
+    {
+      "id": "EI-S01-AC02-t2",
+      "kind": "test",
+      "criterion": "EI-S01-AC02",
+      "title": "Run unit failure-path test for absent version-1 fields and no rewrite",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "Fixture confirms defaults and a byte-for-byte unchanged source file.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Keep existing story boards readable without migration"
+      }
+    },
+    {
+      "id": "EI-S01-AC03-c1",
+      "kind": "code",
+      "criterion": "EI-S01-AC03",
+      "title": "Ensure new boards contain every required lineage field for later evaluation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.ts",
+        "modules/agent-factory/codex-reviewer/src/developer.ts"
+      ],
+      "note": "Complete-field fixture passes; live acceptance is not established.",
+      "planStep": {
+        "id": "live",
+        "title": "Prepare complete lineage records for later live evaluation"
+      }
+    },
+    {
+      "id": "EI-S01-AC03-t1",
+      "kind": "test",
+      "criterion": "EI-S01-AC03",
+      "title": "Inspect a merged board from a real story after rollout",
+      "status": "blocked",
+      "covers": [
+        "EI-S01-AC03-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: W1 evaluation owner after review, merge, worker-image rollout, and a real story delivery; unavailable from this pod and not a code-merge gate.",
+      "planStep": {
+        "id": "live",
+        "title": "Prepare complete lineage records for later live evaluation"
+      }
+    },
+    {
+      "id": "EI-S01-AC04-c1",
+      "kind": "code",
+      "criterion": "EI-S01-AC04",
+      "title": "Limit checkpoint notes and mask secret patterns before persistence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.ts"
+      ],
+      "note": "Bounded masking retained; additional confirmed format gaps are repaired under EI-S01-AC04-c2 and EI-S01-AC04-c3.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep checkpoint notes short and free of secrets"
+      }
+    },
+    {
+      "id": "EI-S01-AC04-t1",
+      "kind": "test",
+      "criterion": "EI-S01-AC04",
+      "title": "Run unit tests for 400-character truncation and secret masking",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "Truncation, masking, and persisted-note tests pass in the final adapter run.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep checkpoint notes short and free of secrets"
+      }
+    },
+    {
+      "id": "EI-S01-AC09-c1",
+      "kind": "code",
+      "criterion": "EI-S01-AC09",
+      "title": "Explain version-2 lineage, compatibility, and checkpoint behavior in rules and public docs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/rules/phases/construction/task-breakdown.md",
+        "docs/engineering-insights/lineage-schema.md",
+        "docs/delivery-flow/README.md"
+      ],
+      "note": "Existing documentation retained; prepared base documentation changes require combined accuracy verification.",
+      "planStep": {
+        "id": "docs",
+        "title": "Document how enriched boards are produced and read"
+      }
+    },
+    {
+      "id": "EI-S01-AC09-t1",
+      "kind": "test",
+      "criterion": "EI-S01-AC09",
+      "title": "Run public-doc checker and review documentation diff",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC09-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/lineage-schema.md",
+        "docs/delivery-flow/README.md"
+      ],
+      "note": "Prior evidence retained: 1,475 public documents checked with zero findings. New base integration has not yet been revalidated.",
+      "planStep": {
+        "id": "docs",
+        "title": "Document how enriched boards are produced and read"
+      }
+    },
+    {
+      "id": "EI-S01-AC03-t2",
+      "kind": "test",
+      "criterion": "EI-S01-AC03",
+      "title": "Run unit fixture test for complete version-2 fields before rollout",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "Complete version-2 fixture passes; no live acceptance inferred.",
+      "planStep": {
+        "id": "live",
+        "title": "Prepare complete lineage records for later live evaluation"
+      }
+    },
+    {
+      "id": "EI-S01-AC01-t3",
+      "kind": "test",
+      "criterion": "EI-S01-AC01",
+      "title": "Verify worker lineage fixtures against the merged base behavior",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC01-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent-worker-image/entrypoint.py",
+        "modules/agent-factory/agent-worker-image/tests/test_entrypoint_authoring_assignment.py",
+        "modules/agent-factory/agent-worker-image/tests/test_entrypoint.py"
+      ],
+      "note": "Prior five focused worker checks passed. Base comparison confirms the worker inputs remain unchanged; evidence is reused.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      }
+    },
+    {
+      "id": "EI-S01-AC04-c2",
+      "kind": "code",
+      "criterion": "EI-S01-AC04",
+      "title": "Mask quoted credentials and standard private-key blocks before saving notes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.ts"
+      ],
+      "note": "Prior repair is present in published head cdf25cff; quoted-value and private-key behavior remains intact.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep checkpoint notes short and free of secrets"
+      }
+    },
+    {
+      "id": "EI-S01-AC04-t2",
+      "kind": "test",
+      "criterion": "EI-S01-AC04",
+      "title": "Run unit persistence regressions for synthetic quoted credentials and private keys",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC04-c2"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "Ten-format synthetic credential regression passes in the final adapter run.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep checkpoint notes short and free of secrets"
+      }
+    },
+    {
+      "id": "EI-S01-AC04-t3",
+      "kind": "test",
+      "criterion": "EI-S01-AC04",
+      "title": "Verify repaired note handling with the full adapter suite and security inspection",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC04-c1",
+        "EI-S01-AC04-c2",
+        "EI-S01-AC04-c3"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.ts",
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "Final local adapter run: build passed, 237/239 tests passed; two identical frozen-skill failures are baseline-proven and unrelated. Relevant baseline inputs are unchanged through base 4cafbc3c. Manual security inspection found no additional concrete defect. Final-head CI remains controller-owned.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep checkpoint notes short and free of secrets"
+      }
+    },
+    {
+      "id": "EI-S01-AC09-t2",
+      "kind": "test",
+      "criterion": "EI-S01-AC09",
+      "title": "Verify merged documentation accuracy and public-documentation checks",
+      "status": "in_progress",
+      "covers": [
+        "EI-S01-AC09-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/lineage-schema.md",
+        "docs/delivery-flow/README.md",
+        "modules/agent-factory/rules/phases/construction/task-breakdown.md"
+      ],
+      "note": "Next local milestone: verify combined documentation accuracy and run the public-documentation checker after the prepared merge of base 4cafbc3c.",
+      "planStep": {
+        "id": "docs",
+        "title": "Document how enriched boards are produced and read"
+      }
+    },
+    {
+      "id": "EI-S01-AC01-c2",
+      "kind": "code",
+      "criterion": "EI-S01-AC01",
+      "title": "Attach reviewer run identity and checkpoint summaries to repaired tasks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/engine-review.ts"
+      ],
+      "note": "Reviewer write-path repair is present in published head cdf25cff; integration tests continue to pass.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      }
+    },
+    {
+      "id": "EI-S01-AC01-t4",
+      "kind": "test",
+      "criterion": "EI-S01-AC01",
+      "title": "Verify reviewer checkpoint lineage with a batched-repair integration fixture",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC01-c2"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/engine-review.test.ts"
+      ],
+      "note": "Batched-repair integration fixture passes in the final adapter run.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      }
+    },
+    {
+      "id": "EI-S01-AC01-c3",
+      "kind": "code",
+      "criterion": "EI-S01-AC01",
+      "title": "Preserve current execution lineage across resumed and retried checkpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.ts",
+        "modules/agent-factory/codex-reviewer/src/developer.ts"
+      ],
+      "note": "R1/R3 repaired locally: persisted lineage takes precedence, the loop retains refreshed tasks, and advanced harness attempts start a new execution attempt. Not yet published.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      }
+    },
+    {
+      "id": "EI-S01-AC01-t5",
+      "kind": "test",
+      "criterion": "EI-S01-AC01",
+      "title": "Verify resumed lineage survives two controller turns through completion",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC01-c3"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/developer.test.ts",
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "R1 regressions pass in the final adapter run: resumed completion retains refreshed lineage, and stale snapshots cannot restore older metadata.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      }
+    },
+    {
+      "id": "EI-S01-AC01-t6",
+      "kind": "test",
+      "criterion": "EI-S01-AC01",
+      "title": "Verify same-run harness retries advance once and repeated checkpoints remain stable",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC01-c3"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "R3 regression passes: attempt advancement refreshes the start once; repeated checkpoints remain stable and completed work is not relabeled.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record task history and lineage at each checkpoint"
+      }
+    },
+    {
+      "id": "EI-S01-AC04-c3",
+      "kind": "code",
+      "criterion": "EI-S01-AC04",
+      "title": "Mask complete authorization credentials and qualified token keys",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.ts"
+      ],
+      "note": "Local R2 repair verified: complete authorization values and qualified token keys are masked before truncation. Not yet published.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep checkpoint notes short and free of secrets"
+      }
+    },
+    {
+      "id": "EI-S01-AC04-t4",
+      "kind": "test",
+      "criterion": "EI-S01-AC04",
+      "title": "Verify authorization and qualified-token masking in persisted notes and summaries",
+      "status": "done",
+      "covers": [
+        "EI-S01-AC04-c3"
+      ],
+      "files": [
+        "modules/agent-factory/codex-reviewer/src/task-board.test.ts"
+      ],
+      "note": "Twelve-format persistence regression passes, covering both note fields and the summary fallback.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep checkpoint notes short and free of secrets"
+      }
+    }
+  ]
+}

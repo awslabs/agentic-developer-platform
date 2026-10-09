@@ -423,3 +423,17 @@ All IDs and values above are fictional. The 52-minute session and four-hour revi
 7. **Effort and allocation contracts:** define the estimation method, overlap removal, calibration, coverage and finance-approved allocation rules supporting EI-05 and EI-06. Use the overview's six metric definitions and evidence thresholds throughout.
 8. **Product and initiative mappings:** select the authoritative catalog/tracker and mapping owners. Approve primary attribution, story-exception precedence, shared funding/cost allocation and the expected coverage for product/initiative verdicts before publishing portfolio totals.
 9. **Systems of record:** confirm the section 3.11 authority configuration, business/technical owners and conflict rules for each customer's namespaces. The overview's vendor examples are recommended choices, not assertions about an existing customer deployment.
+
+## Stage-1 repository task-board producer
+
+At each checkpoint, the Codex controller writes `.adp/tasks/<issue>.json` on
+the story branch. Version-2 entries contain `started_at`, `finished_at`,
+`run_id`, `attempt`, and a credential-masked `checkpoint_note` limited to 400
+characters; `pattern_id` is optional. The header keeps `updated_at` and holds
+the dispatch `flow_id` and graph `node_address` when available. Null timestamps
+mean not started or not finished; null lineage means metadata was unavailable;
+zero attempts mean no observed attempt. The reviewer reads these fields
+without changing the existing UI read model. Version-1 boards remain readable
+with absent fields defaulted in memory and no file rewrite. This repository
+history is evidence for later ingestion, not a replacement for the platform's
+execution-run identity or a deployed Insights service.
