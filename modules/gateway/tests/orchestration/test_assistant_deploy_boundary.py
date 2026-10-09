@@ -661,26 +661,45 @@ def test_dev_deploys_changed_assistant_without_approval_or_baseline(repository, 
     previous = git(repository, "rev-parse", "HEAD")
     commit(repository, path)
     for approval in (None, previous, "obsolete-config"):
-        result = guard(repository, approval, event=event, component=component,
-                       GITHUB_REF="refs/heads/main", ADP_ASSISTANT_DEPLOY_TARGET=target,
-                       ADP_ASSISTANT_APPROVED_TARGET=target, ADP_DEPLOYED_BASELINE=None)
+        result = guard(
+            repository,
+            approval,
+            event=event,
+            component=component,
+            GITHUB_REF="refs/heads/main",
+            ADP_ASSISTANT_DEPLOY_TARGET=target,
+            ADP_ASSISTANT_APPROVED_TARGET=target,
+            ADP_DEPLOYED_BASELINE=None,
+        )
         assert result.returncode == 0, result.stdout
         assert "approval and deployed baseline are not required" in result.stdout
     # The same changed payload must still require approval outside dev.
-    assert guard(repository, None, event=event, component=component,
-                 GITHUB_REF="refs/heads/main", ADP_ASSISTANT_DEPLOY_TARGET=target.replace("-dev", "-prod")).returncode == 1
+    assert (
+        guard(
+            repository,
+            None,
+            event=event,
+            component=component,
+            GITHUB_REF="refs/heads/main",
+            ADP_ASSISTANT_DEPLOY_TARGET=target.replace("-dev", "-prod"),
+        ).returncode
+        == 1
+    )
 
 
-@pytest.mark.parametrize("overrides", [
-    {"GITHUB_REF": "refs/heads/feature"},
-    {"GITHUB_REF": "refs/tags/main"},
-    {"GITHUB_REF": None},
-    {"GITHUB_EVENT_NAME": "pull_request"},
-    {"GITHUB_SHA": "not-a-sha"},
-    {"GITHUB_SHA": "f" * 40},
-    {"ADP_ASSISTANT_DEPLOY_COMPONENT": "frontend"},
-    {"ADP_ASSISTANT_DEPLOY_TARGET": "other-gateway-deploy-dev"},
-])
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"GITHUB_REF": "refs/heads/feature"},
+        {"GITHUB_REF": "refs/tags/main"},
+        {"GITHUB_REF": None},
+        {"GITHUB_EVENT_NAME": "pull_request"},
+        {"GITHUB_SHA": "not-a-sha"},
+        {"GITHUB_SHA": "f" * 40},
+        {"ADP_ASSISTANT_DEPLOY_COMPONENT": "frontend"},
+        {"ADP_ASSISTANT_DEPLOY_TARGET": "other-gateway-deploy-dev"},
+    ],
+)
 def test_dev_policy_preserves_source_and_exact_target_checks(repository, overrides):
     options = {"GITHUB_REF": "refs/heads/main", "ADP_ASSISTANT_DEPLOY_TARGET": "adp-gateway-deploy-dev", **overrides}
     assert guard(repository, None, **options).returncode == 1
@@ -690,9 +709,12 @@ def test_dev_manual_source_must_be_in_main_history(repository):
     original = git(repository, "rev-parse", "HEAD")
     main = commit(repository, "main-change.txt")
     git(repository, "checkout", "--detach", original)
-    options = {"GITHUB_REF": "refs/heads/main", "GITHUB_SHA": main,
-               "ADP_ASSISTANT_DEPLOY_CANDIDATE": original,
-               "ADP_ASSISTANT_DEPLOY_TARGET": "adp-gateway-deploy-dev"}
+    options = {
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_SHA": main,
+        "ADP_ASSISTANT_DEPLOY_CANDIDATE": original,
+        "ADP_ASSISTANT_DEPLOY_TARGET": "adp-gateway-deploy-dev",
+    }
     assert guard(repository, None, event="workflow_dispatch", **options).returncode == 0
     divergent = commit(repository, "unreviewed.txt")
     options["ADP_ASSISTANT_DEPLOY_CANDIDATE"] = divergent
