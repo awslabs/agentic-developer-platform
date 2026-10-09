@@ -1,0 +1,346 @@
+{
+  "version": 1,
+  "issue": 7302,
+  "updated_at": "2026-10-09T17:46:27.114Z",
+  "plan": [
+    {
+      "id": "lineage-contract",
+      "title": "Give producers one versioned shape for each lineage record",
+      "status": "in_progress",
+      "taskIds": [
+        "EI-S00-AC01-c1",
+        "EI-S00-AC01-c2",
+        "EI-S00-AC01-t1",
+        "EI-S00-AC01-c-wire",
+        "EI-S00-AC01-t2",
+        "EI-S00-AC01-t3",
+        "EI-S00-AC01-c3",
+        "EI-S00-AC01-t4"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "reject-incomplete",
+      "title": "Reject records that lose their authorized project scope",
+      "status": "done",
+      "taskIds": [
+        "EI-S00-AC02-c1",
+        "EI-S00-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "producer-reuse",
+      "title": "Let later producers consume the contract without redefining fields",
+      "status": "done",
+      "taskIds": [
+        "EI-S00-AC03-c1",
+        "EI-S00-AC03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "document-contract",
+      "title": "Make the schema's provenance and ownership discoverable",
+      "status": "done",
+      "taskIds": [
+        "EI-S00-AC09-c1",
+        "EI-S00-AC09-t1",
+        "EI-S00-AC09-c2",
+        "EI-S00-AC09-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "EI-S00-AC01-c1",
+      "kind": "code",
+      "criterion": "EI-S00-AC01",
+      "title": "Define five versioned record schemas and quarantine envelope from lineage tables",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/schemas/lineage/v1/"
+      ],
+      "note": "Record schemas remain unchanged. Schema-loading, fixture and traceability tests pass with the updated base document.",
+      "planStep": {
+        "id": "lineage-contract",
+        "title": "Give producers one versioned shape for each lineage record"
+      },
+      "commits": [
+        "324625c"
+      ]
+    },
+    {
+      "id": "EI-S00-AC01-c2",
+      "kind": "code",
+      "criterion": "EI-S00-AC01",
+      "title": "Add five traceable closed-story fixtures and validator CLI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/schemas/fixtures/v1/",
+        "modules/insights/schemas/validate.py"
+      ],
+      "note": "Existing implementation preserved. All-fixture validation regression passes; deployment remains explicitly synthetic.",
+      "planStep": {
+        "id": "lineage-contract",
+        "title": "Give producers one versioned shape for each lineage record"
+      }
+    },
+    {
+      "id": "EI-S00-AC01-t1",
+      "kind": "test",
+      "criterion": "EI-S00-AC01",
+      "title": "Validate all five closed-story fixtures with unit tests and CLI",
+      "status": "done",
+      "covers": [
+        "EI-S00-AC01-c1",
+        "EI-S00-AC01-c2"
+      ],
+      "files": [
+        "modules/insights/schemas/test_validate.py"
+      ],
+      "note": "All seven existing tests pass within the 18-test suite on the combined tree, including validation of all five fixtures.",
+      "planStep": {
+        "id": "lineage-contract",
+        "title": "Give producers one versioned shape for each lineage record"
+      }
+    },
+    {
+      "id": "EI-S00-AC01-c-wire",
+      "kind": "code",
+      "criterion": "EI-S00-AC01",
+      "title": "Run fixture validation automatically in Insights CI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/insights-ci.yml"
+      ],
+      "note": "Workflow matches published repair 683b20d, including the traceability command and source-document trigger.",
+      "planStep": {
+        "id": "lineage-contract",
+        "title": "Give producers one versioned shape for each lineage record"
+      }
+    },
+    {
+      "id": "EI-S00-AC01-t2",
+      "kind": "test",
+      "criterion": "EI-S00-AC01",
+      "title": "Check CI invokes the validator on the complete fixture set",
+      "status": "done",
+      "covers": [
+        "EI-S00-AC01-c-wire"
+      ],
+      "files": [
+        "modules/insights/schemas/test_validate.py"
+      ],
+      "note": "Workflow invocation and missing-fixture failure regressions pass on the combined tree.",
+      "planStep": {
+        "id": "lineage-contract",
+        "title": "Give producers one versioned shape for each lineage record"
+      }
+    },
+    {
+      "id": "EI-S00-AC02-c1",
+      "kind": "code",
+      "criterion": "EI-S00-AC02",
+      "title": "Require shared scope and schema version on every record",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/schemas/lineage/v1/envelope.schema.json"
+      ],
+      "note": "Existing envelope is preserved; scope and version rejection tests pass.",
+      "planStep": {
+        "id": "reject-incomplete",
+        "title": "Reject records that lose their authorized project scope"
+      }
+    },
+    {
+      "id": "EI-S00-AC02-t1",
+      "kind": "test",
+      "criterion": "EI-S00-AC02",
+      "title": "Reject fixture missing project_id with a field-naming error",
+      "status": "done",
+      "covers": [
+        "EI-S00-AC02-c1"
+      ],
+      "files": [
+        "modules/insights/schemas/test_validate.py"
+      ],
+      "note": "CLI regression passes: removing project_id produces a nonzero exit and names the field.",
+      "planStep": {
+        "id": "reject-incomplete",
+        "title": "Reject records that lose their authorized project scope"
+      }
+    },
+    {
+      "id": "EI-S00-AC03-c1",
+      "kind": "code",
+      "criterion": "EI-S00-AC03",
+      "title": "Expose stable schema files for downstream emitter imports",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/schemas/lineage/v1/",
+        "modules/insights/schemas/validate.py"
+      ],
+      "note": "Reusable schemas and loader remain unchanged. Actual emitter integration belongs to its later story.",
+      "planStep": {
+        "id": "producer-reuse",
+        "title": "Let later producers consume the contract without redefining fields"
+      }
+    },
+    {
+      "id": "EI-S00-AC03-t1",
+      "kind": "test",
+      "criterion": "EI-S00-AC03",
+      "title": "Load all schemas as a downstream consumer without field copies",
+      "status": "done",
+      "covers": [
+        "EI-S00-AC03-c1"
+      ],
+      "files": [
+        "modules/insights/schemas/test_validate.py"
+      ],
+      "note": "Consumer schema-loading regression passes; actual emitter integration is not claimed.",
+      "planStep": {
+        "id": "producer-reuse",
+        "title": "Let later producers consume the contract without redefining fields"
+      }
+    },
+    {
+      "id": "EI-S00-AC09-c1",
+      "kind": "code",
+      "criterion": "EI-S00-AC09",
+      "title": "Document schema ownership and source-table traceability in architecture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "The full lineage-contract content from the published repair is retained as a subsection of the combined delivery architecture.",
+      "planStep": {
+        "id": "document-contract",
+        "title": "Make the schema's provenance and ownership discoverable"
+      }
+    },
+    {
+      "id": "EI-S00-AC09-t1",
+      "kind": "test",
+      "criterion": "EI-S00-AC09",
+      "title": "Check architecture cross-reference and scan public documentation",
+      "status": "done",
+      "covers": [
+        "EI-S00-AC09-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "Source references and qualifications are preserved. Public-documentation scan passes on the combined tree: 1,477 files, zero findings.",
+      "planStep": {
+        "id": "document-contract",
+        "title": "Make the schema's provenance and ownership discoverable"
+      }
+    },
+    {
+      "id": "EI-S00-AC01-t3",
+      "kind": "test",
+      "criterion": "EI-S00-AC01",
+      "title": "Verify the published combined revision with Insights CI",
+      "status": "open",
+      "covers": [
+        "EI-S00-AC01-c1",
+        "EI-S00-AC01-c2",
+        "EI-S00-AC01-c-wire",
+        "EI-S00-AC01-c3"
+      ],
+      "files": [
+        ".github/workflows/insights-ci.yml"
+      ],
+      "note": "Repair is published at 683b20d, but final-head CI evidence was not supplied. Base 4cafbc3 is now locally reconciled; controller must publish and verify this combined revision.",
+      "planStep": {
+        "id": "lineage-contract",
+        "title": "Give producers one versioned shape for each lineage record"
+      }
+    },
+    {
+      "id": "EI-S00-AC01-c3",
+      "kind": "code",
+      "criterion": "EI-S00-AC01",
+      "title": "Reject schema fields without designated lineage source rows in CI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/schemas/check_traceability.py",
+        ".github/workflows/insights-ci.yml",
+        "modules/insights/schemas/README.md",
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "Traceability repair published at 683b20d and preserved. Its checks pass against the updated source document from base 4cafbc3.",
+      "planStep": {
+        "id": "lineage-contract",
+        "title": "Give producers one versioned shape for each lineage record"
+      }
+    },
+    {
+      "id": "EI-S00-AC01-t4",
+      "kind": "test",
+      "criterion": "EI-S00-AC01",
+      "title": "Reject unmapped and wrong-entity fields with unit and CLI fixtures",
+      "status": "done",
+      "covers": [
+        "EI-S00-AC01-c3",
+        "EI-S00-AC01-c-wire"
+      ],
+      "files": [
+        "modules/insights/schemas/test_traceability.py"
+      ],
+      "note": "All eleven traceability regressions pass with the incoming identity section, including undocumented-property CLI rejection and field-source mapping.",
+      "planStep": {
+        "id": "lineage-contract",
+        "title": "Give producers one versioned shape for each lineage record"
+      }
+    },
+    {
+      "id": "EI-S00-AC09-c2",
+      "kind": "code",
+      "criterion": "EI-S00-AC09",
+      "title": "Reconcile the lineage contract with the current delivery architecture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "Added for the add/add conflict with base 4cafbc3. Retained the full base architecture and story contract, corrected schema target-status wording, and staged the resolution. No unmerged entries remain.",
+      "planStep": {
+        "id": "document-contract",
+        "title": "Make the schema's provenance and ownership discoverable"
+      }
+    },
+    {
+      "id": "EI-S00-AC09-t2",
+      "kind": "test",
+      "criterion": "EI-S00-AC09",
+      "title": "Verify both architecture contributions survive base integration",
+      "status": "done",
+      "covers": [
+        "EI-S00-AC09-c2"
+      ],
+      "files": [
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "Preservation assertion compared the resolution with both Git conflict stages: exact base content retained apart from the intended status correction, and the complete lineage section retained once. All 18 schema tests, public-docs scan and whitespace checks pass.",
+      "planStep": {
+        "id": "document-contract",
+        "title": "Make the schema's provenance and ownership discoverable"
+      }
+    }
+  ]
+}

@@ -14,9 +14,28 @@ ADP / tracker / CI producers → bounded export + emitter → project Evidence L
 
 **Current:** ADP already records engine decisions, PR bindings, deployment and evaluation receipts, task boards in Git, and model-call usage. Source trackers and CI systems hold their own events. These sources do not yet make a joined Insights feed. The [CI artifact bucket](ci-artifact-storage.md) holds diagnostic artifacts; it is not the generic Insights Evidence Lake or analytics store.
 
-**Target (EI-S00, EI-S01, EI-S02, EI-S02b, EI-S03, EI-S04, EI-S05; EI-C01):** Schemas define standard lineage records (EI-S00); enriched task boards bind acceptance criteria to commits (EI-S01); typed node lineage and labels replace issue-body lineage comments in the flow plan, with UI chips and prompt projection delivered separately (EI-S02 and EI-S02b). Flows bind to the registered `project_id` (EI-S03). A bounded read-only gateway export exposes engine-owned decisions and receipts; the `modules/insights` emitter combines those with boards at the merged revision, maps them to records, and publishes by cursor (EI-S04). The distiller makes delivery records from emitted evidence, not direct engine table reads (EI-S05). The module and its pipeline are EI-C01. Related producers #7269 (tool audit/cost), #7293 (deployment receipts) and #1461 (agent activity) provide evidence as their own work lands; they are not dependencies that imply an implemented Insights feed.
+**Target (EI-S01, EI-S02, EI-S02b, EI-S03, EI-S04, EI-S05; EI-C01):** Enriched task boards bind acceptance criteria to commits (EI-S01); typed node lineage and labels replace issue-body lineage comments in the flow plan, with UI chips and prompt projection delivered separately (EI-S02 and EI-S02b). Flows bind to the registered `project_id` (EI-S03). A bounded read-only gateway export exposes engine-owned decisions and receipts; the `modules/insights` emitter combines those with boards at the merged revision, maps them to records, and publishes by cursor (EI-S04). The distiller makes delivery records from emitted evidence, not direct engine table reads (EI-S05). The module and its pipeline are EI-C01. Related producers #7269 (tool audit/cost), #7293 (deployment receipts) and #1461 (agent activity) provide evidence as their own work lands; they are not dependencies that imply an implemented Insights feed.
 
 Emissions carry the lineage schema's standard scope, source, event identity and provenance. EI-S04 proposes idempotency on `source_event_id`, replay by cursor range, per-day manifests and quarantine with a reason and coverage count when the flow's project cannot be resolved. A record with missing or ambiguous identity is not silently assigned to a different project.
+
+### Lineage v1 contract
+
+The first producer wave shares [versioned JSON Schemas](../../modules/insights/schemas/README.md)
+for Story, Task, Commit/Pull Request, Deployment and Test Run records. Their
+standard project/sourcing envelope is defined by [lineage section 3.0](lineage-schema.md#30-standard-fields-on-every-record),
+and each record's own fields by sections 3.3, 3.4 and 3.6–3.8. Quarantined
+events retain the standard fields and a reason as required by section 6.1.
+The validator checks five example records in CI and reports a missing project
+scope as a validation failure. CI also checks each schema field against its
+designated source section, rejecting undocumented fields; changes to the source
+design document trigger the same check. `schema_version` is fixed to `1.0`; adding a
+different record shape requires a new schema version rather than changing the
+meaning of v1. Later emitters consume these files; this change adds no emitter
+or deployed service.
+
+The [worked fixtures](../../modules/insights/schemas/README.md) use a public
+closed story as context. Its deployment example is synthetic and must not be
+interpreted as observed rollout or live acceptance.
 
 ## 2. Resolve identity and bind the Evidence Lake
 
