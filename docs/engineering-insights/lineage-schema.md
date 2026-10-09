@@ -135,6 +135,31 @@ Funding targets are recorded as qualified Business Case → Initiative/Epic rela
 | `type` | `feature`, `bug`, `cve-fix`, `fix-of` | Tracker |
 | `fixes_story_id` | optional | Tracker link; used for rework |
 
+### Delivery-flow node metadata (EI-S02)
+
+The delivery-flow engine can now carry **optional context**, not a verified
+Insights story record: each executable node's typed `lineage` block may contain
+`story_id`, `size`, `type`, `risk_class`, `fixes_story_id`, `team_id`, and
+`cohort`. Each supplied value must be a non-blank string of at most 128
+characters; unknown fields are rejected. Optional `epic_id` belongs on the
+plan's `epic_metadata` entry, not on a derived epic node. Neither field
+establishes tracker identity, registry membership, or an Insights project
+permission boundary. In particular, a node's declared `risk_class` is not a
+verified policy classification: existing autonomy rules do not use node labels
+or this untrusted lineage block to grant authority.
+
+Nodes may also carry `labels`, a context map of at most 16 entries with keys
+from the checked-in [controlled vocabulary](../../modules/gateway/src/orchestration/lineage_vocabulary.yaml)
+(at most 32 characters) and non-blank string values (at most 128 characters).
+`lineage_invalid`, `labels_too_many`, `label_key_unknown`, and `labels_invalid`
+name invalid metadata in preview/revision validation; malformed lineage shapes
+receive a named HTTP 422 schema error. Accepted metadata is stored on the
+node row and appears in draft preview and the flow graph's node read model;
+metadata-only revisions change the plan hash, not the acceptance gate. Plans
+without metadata remain valid. UI chips, worker-prompt projection, and value
+registry lookups are separate increments; this block does not by itself make
+the later outcome metrics available.
+
 ### 3.4 Task (the unit of work that runs)
 
 A Task is **one developer session on the desktop, or one agent run in the cloud**. Directly attributed call cost links through tasks to a story. That story-lifetime drill-down is distinct from EI-05, which includes all in-scope team-period cost, shared allocations and unfinished work. A Jira sub-task is a planning item; it can link to several execution tasks and must not serve as the ID for repeated runs.

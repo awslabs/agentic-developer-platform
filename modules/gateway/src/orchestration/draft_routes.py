@@ -101,7 +101,7 @@ from src.orchestration.pending_amendments import (
     resolve_authoring_request,
 )
 from src.orchestration.preview import ConclusionAuthority, derive_nodes, derive_waves
-from src.orchestration.proposal import EpicMetadata, LoopProposal, validate_proposal
+from src.orchestration.proposal import EpicMetadata, LoopProposal, NodeLineage, validate_proposal
 from src.orchestration.registration import DraftFlowConflictError, register_draft_proposal, transform_for_registration
 from src.orchestration.state import ActorKind
 from src.shared.database import get_db
@@ -210,6 +210,8 @@ class PreviewNode(BaseModel):
     address: str
     kind: str
     title: str
+    lineage: NodeLineage | None = None
+    labels: dict[str, str] = Field(default_factory=dict)
     # True for a node the registration transforms ADD — the acceptance gate, and any
     # per-wave gate. Flagged explicitly because these are precisely the nodes absent
     # from the document the operator wrote, so a preview that did not distinguish
@@ -831,6 +833,8 @@ async def preview_draft(
             address=node.address,
             kind=node.kind,
             title=node.title,
+            lineage=node.lineage,
+            labels=node.labels,
             inserted_by_server=node.address not in authored_addresses,
             issue_ref=node.issue_ref or "",
             executor=node.executor,

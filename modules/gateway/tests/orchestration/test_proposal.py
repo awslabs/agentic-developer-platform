@@ -63,6 +63,81 @@ def rules(violations: list[Violation]) -> set[str]:
     return {violation.rule for violation in violations}
 
 
+class TestNodeMetadata:
+    def test_optional_lineage_and_labels_round_trip_without_changing_legacy_documents(self):
+        baseline = make_proposal()
+        assert "lineage" not in baseline.model_dump()["nodes"][0]
+        assert "labels" not in baseline.model_dump()["nodes"][0]
+
+        payload = baseline.model_dump(mode="json")
+        payload["nodes"][0]["lineage"] = {
+            "story_id": "EI-S02",
+            "size": "M",
+            "type": "feature",
+            "risk_class": "engineering-insights",
+            "fixes_story_id": "EI-S01",
+            "team_id": "delivery",
+            "cohort": "wave-1",
+        }
+        payload["nodes"][0]["labels"] = {"source": "issue"}
+        proposal = LoopProposal.model_validate(payload)
+        assert proposal.nodes[0].lineage.story_id == "EI-S02"
+        assert proposal.model_dump(mode="json")["nodes"][0]["labels"] == {"source": "issue"}
+        assert validate_proposal(proposal) == []
+
+    def test_sixteen_controlled_labels_are_accepted_but_seventeen_are_refused(self):
+        keys = (
+            "source",
+            "component",
+            "workstream",
+            "domain",
+            "priority",
+            "product",
+            "initiative",
+            "repository",
+            "stage",
+            "scope",
+            "tracking",
+            "experiment",
+            "team",
+            "cohort",
+            "risk",
+            "delivery",
+        )
+        story = ProposedNode(address=address("story-a"), kind="story", title="A", labels=dict.fromkeys(keys, "value"))
+        assert validate_proposal(make_proposal(nodes=[story, ProposedNode(address=address("eval"), kind="eval", title="Eval")])) == []
+        story = story.model_copy(update={"labels": {**story.labels, "extra": "value"}})
+        proposal = make_proposal(nodes=[story, ProposedNode(address=address("eval"), kind="eval", title="Eval")])
+        assert "labels_too_many" in rules(validate_proposal(proposal))
+
+    @pytest.mark.parametrize("key", ["not-controlled", "x" * 33])
+    def test_unknown_or_overlong_key_is_refused_on_its_own(self, key):
+        story = ProposedNode(address=address("story-a"), kind="story", title="A", labels={key: "value"})
+        proposal = make_proposal(nodes=[story, ProposedNode(address=address("eval"), kind="eval", title="Eval")])
+        assert "label_key_unknown" in rules(validate_proposal(proposal))
+
+    @pytest.mark.parametrize("lineage", [{"story_id": "  "}, {"cohort": "x" * 129}])
+    def test_blank_or_overlong_lineage_gets_named_violation(self, lineage):
+        proposal = make_proposal()
+        payload = proposal.model_dump(mode="json")
+        payload["nodes"][0]["lineage"] = lineage
+        assert "lineage_invalid" in rules(validate_proposal(LoopProposal.model_validate(payload)))
+
+    @pytest.mark.parametrize("lineage", [{"unknown": "x"}, ["story"], {"story_id": 42}])
+    def test_malformed_lineage_has_named_schema_error(self, lineage):
+        payload = make_proposal().model_dump(mode="json")
+        payload["nodes"][0]["lineage"] = lineage
+        with pytest.raises(ValidationError) as exc:
+            LoopProposal.model_validate(payload)
+        assert exc.value.errors()[0]["type"] == "lineage_invalid"
+
+    @pytest.mark.parametrize("labels", [{"source": "x" * 129}, {"source": ""}])
+    def test_invalid_label_values_are_refused(self, labels):
+        payload = make_proposal().model_dump(mode="json")
+        payload["nodes"][0]["labels"] = labels
+        assert "labels_invalid" in rules(validate_proposal(LoopProposal.model_validate(payload)))
+
+
 class TestWellFormed:
     def test_minimal_proposal_has_no_violations(self):
         """The baseline every other test perturbs — it must start clean."""

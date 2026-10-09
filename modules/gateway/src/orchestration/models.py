@@ -372,6 +372,8 @@ class OrchestrationNode(Base, TenantMixin):
     # The GitHub issue this node was materialised as. Nullable: eval and gate
     # nodes frequently have no issue of their own.
     issue_ref: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lineage: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
+    labels: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
     # Attempt counter — a resume/retry (R-O4b) increments it rather than
     # rewriting history.
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

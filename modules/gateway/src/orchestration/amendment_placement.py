@@ -74,10 +74,19 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .address import ADDRESS_PATTERN, split_address
-from .proposal import DESCRIPTION_MAX_LEN, LoopProposal, NamedInputPrerequisite, ProposedEdge, ProposedNode, Violation
+from .proposal import (
+    DESCRIPTION_MAX_LEN,
+    LoopProposal,
+    NamedInputPrerequisite,
+    NodeLineage,
+    ProposedEdge,
+    ProposedNode,
+    Violation,
+    parse_node_lineage,
+)
 
 __all__ = [
     "AddedEdge",
@@ -148,6 +157,9 @@ class ProposedWork(BaseModel):
     #: nodes sharing an issue are legitimate and `validate_proposal`'s rule 6 requires
     #: them to be ordered relative to each other.
     issue_ref: str | None = Field(default=None, max_length=128)
+    lineage: NodeLineage | None = None
+    labels: dict[str, str] = Field(default_factory=dict)
+    _parse_lineage = field_validator("lineage", mode="before")(parse_node_lineage)
     #: The evaluation contract for an eval node, passed through verbatim. Shaped and
     #: validated by `evaluation_contract`, never interpreted here.
     evaluation: dict | None = None
@@ -461,6 +473,8 @@ def resolve_placement(*, base: LoopProposal, request: PlacementRequest) -> Place
                         kind=item.kind,
                         title=item.title,
                         issue_ref=item.issue_ref,
+                        lineage=item.lineage,
+                        labels=item.labels,
                         evaluation=item.evaluation,
                         proposal_identity=item.proposal_identity or f"{base.flow_slug}:{address}",
                         repository_identity=item.repository_identity,

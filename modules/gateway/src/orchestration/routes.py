@@ -110,7 +110,7 @@ from src.orchestration.pr_bindings import (
     recover_binding,
 )
 from src.orchestration.pr_identity import PrIdentityError, resolve_pr_identity
-from src.orchestration.proposal import EpicMetadata, LoopProposal, WaveMetadata, split_address
+from src.orchestration.proposal import EpicMetadata, LoopProposal, NodeLineage, WaveMetadata, split_address
 from src.orchestration.repository import OrchestrationRepository, WaveAggregate
 from src.orchestration.run_report_read import MAX_REPORTS_PER_PAGE, FlowRunReportsResponse, load_flow_run_reports
 from src.orchestration.shared_amendment_routes import router as shared_amendment_router
@@ -1346,6 +1346,8 @@ class GraphNodeResponse(BaseModel):
     title: str
     executor: OperationsExecutorSummary | None = None
     issue_ref: str | None
+    lineage: NodeLineage | None = None
+    labels: dict[str, str] = Field(default_factory=dict)
     attempts: int
     run_id: str | None = None
     activity: NodeActivity | None = None
@@ -1618,6 +1620,8 @@ async def get_flow_graph(
                 title=node.title,
                 executor=executors.get(address) if node.kind == "story" else None,
                 issue_ref=node.issue_ref,
+                lineage=node.lineage,
+                labels=node.labels or {},
                 attempts=node.attempts,
                 run_id=dispatch.get("run_id"),
                 issue_url=issue_url,

@@ -1,0 +1,447 @@
+{
+  "version": 1,
+  "issue": 7297,
+  "updated_at": "2026-10-09T17:56:00.602Z",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Accept valid node metadata and explain invalid values before a plan is accepted",
+      "status": "done",
+      "taskIds": [
+        "EI-S02-AC01-c1",
+        "EI-S02-AC01-c-wire",
+        "EI-S02-AC01-t1",
+        "EI-S02-AC02-c1",
+        "EI-S02-AC02-t1",
+        "EI-S02-AC02-t2",
+        "EI-S02-AC02-t3"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P2",
+      "title": "Keep metadata intact through revision, storage and all node reads",
+      "status": "blocked",
+      "taskIds": [
+        "EI-S02-AC03-c1",
+        "EI-S02-AC03-t1",
+        "EI-S02-AC03-t2",
+        "EI-S02-AC04-c1",
+        "EI-S02-AC04-c-wire",
+        "EI-S02-AC04-t1",
+        "EI-S02-AC04-c2",
+        "EI-S02-AC04-t2",
+        "EI-S02-AC04-t3"
+      ],
+      "completed": 7,
+      "total": 9
+    },
+    {
+      "id": "P3",
+      "title": "Explain the metadata contract and publish a verified review-ready change",
+      "status": "done",
+      "taskIds": [
+        "EI-S02-AC09-c1",
+        "EI-S02-AC09-t1",
+        "EI-S02-AC09-c2",
+        "EI-S02-AC09-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "EI-S02-AC01-c1",
+      "kind": "code",
+      "criterion": "EI-S02-AC01",
+      "title": "Accept optional typed lineage and bounded labels on proposed nodes and amendment work",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/proposal.py",
+        "modules/gateway/src/orchestration/amendment_placement.py"
+      ],
+      "note": "Implementation retained; proposal and amendment tests passed in the combined-revision suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept valid node metadata and explain invalid values before a plan is accepted"
+      },
+      "commits": [
+        "015009b"
+      ]
+    },
+    {
+      "id": "EI-S02-AC01-c-wire",
+      "kind": "code",
+      "criterion": "EI-S02-AC01",
+      "title": "Carry accepted metadata into draft preview nodes and local proposal validation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/draft_routes.py",
+        ".github/scripts/validate_loop_proposal.py"
+      ],
+      "note": "Preview tests passed. Fresh-environment CLI checks accepted annotated metadata and rejected excessive/unknown labels.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept valid node metadata and explain invalid values before a plan is accepted"
+      }
+    },
+    {
+      "id": "EI-S02-AC01-t1",
+      "kind": "test",
+      "criterion": "EI-S02-AC01",
+      "title": "Run gateway unit and preview tests with valid lineage and labels fixtures",
+      "status": "done",
+      "covers": [
+        "EI-S02-AC01-c1",
+        "EI-S02-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_proposal.py",
+        "modules/gateway/tests/orchestration/test_draft_preview.py",
+        "modules/gateway/tests/orchestration/test_amendment_placement.py"
+      ],
+      "note": "Passed in the combined-revision orchestration and migration run: 6,705 passed, 1,046 skipped overall.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept valid node metadata and explain invalid values before a plan is accepted"
+      }
+    },
+    {
+      "id": "EI-S02-AC02-c1",
+      "kind": "code",
+      "criterion": "EI-S02-AC02",
+      "title": "Validate lineage and label limits against the controlled key vocabulary",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/proposal.py",
+        "modules/gateway/src/orchestration/amendment_placement.py",
+        "modules/gateway/src/orchestration/lineage_vocabulary.yaml",
+        "modules/gateway/pyproject.toml"
+      ],
+      "note": "Validation inspection and combined-revision tests passed; prior packaged-vocabulary evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept valid node metadata and explain invalid values before a plan is accepted"
+      },
+      "commits": [
+        "a783aaf"
+      ]
+    },
+    {
+      "id": "EI-S02-AC02-t1",
+      "kind": "test",
+      "criterion": "EI-S02-AC02",
+      "title": "Run gateway unit tests rejecting a proposal with 17 labels",
+      "status": "done",
+      "covers": [
+        "EI-S02-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_proposal.py",
+        "modules/gateway/tests/orchestration/test_draft_preview.py"
+      ],
+      "note": "Unit and preview tests passed; a fresh-environment CLI check also returned labels_too_many with exit 1.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept valid node metadata and explain invalid values before a plan is accepted"
+      }
+    },
+    {
+      "id": "EI-S02-AC02-t2",
+      "kind": "test",
+      "criterion": "EI-S02-AC02",
+      "title": "Run gateway unit tests rejecting unknown label keys",
+      "status": "done",
+      "covers": [
+        "EI-S02-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_proposal.py",
+        "modules/gateway/tests/orchestration/test_draft_preview.py"
+      ],
+      "note": "Unit and preview tests passed; a fresh-environment CLI check also returned label_key_unknown with exit 1.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept valid node metadata and explain invalid values before a plan is accepted"
+      }
+    },
+    {
+      "id": "EI-S02-AC02-t3",
+      "kind": "test",
+      "criterion": "EI-S02-AC02",
+      "title": "Run gateway unit tests rejecting malformed lineage and overlong label fields",
+      "status": "done",
+      "covers": [
+        "EI-S02-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_proposal.py",
+        "modules/gateway/tests/orchestration/test_draft_preview.py"
+      ],
+      "note": "Malformed lineage, blank/overlong values, and preview rejection tests passed in the combined-revision suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Accept valid node metadata and explain invalid values before a plan is accepted"
+      },
+      "commits": [
+        "656701b"
+      ]
+    },
+    {
+      "id": "EI-S02-AC03-c1",
+      "kind": "code",
+      "criterion": "EI-S02-AC03",
+      "title": "Preserve metadata across revision and include changes in the accepted plan hash",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/proposal.py",
+        "modules/gateway/src/orchestration/draft_revision.py"
+      ],
+      "note": "Revision tests passed. Inspection confirmed shared validation, tenant checks, locking and hash checks remain in the mutation path.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep metadata intact through revision, storage and all node reads"
+      }
+    },
+    {
+      "id": "EI-S02-AC03-t1",
+      "kind": "test",
+      "criterion": "EI-S02-AC03",
+      "title": "Run gateway revision unit tests for changed hash and unchanged gate",
+      "status": "done",
+      "covers": [
+        "EI-S02-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_draft_revision.py"
+      ],
+      "note": "Lineage-only, labels-only, combined metadata revisions and invalid-revision rejection passed in the full combined-revision run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep metadata intact through revision, storage and all node reads"
+      },
+      "commits": [
+        "f029878"
+      ]
+    },
+    {
+      "id": "EI-S02-AC03-t2",
+      "kind": "test",
+      "criterion": "EI-S02-AC03",
+      "title": "Verify TLS lineage on the deployed node API and UI in the W1 live evaluation",
+      "status": "blocked",
+      "covers": [
+        "EI-S02-AC03-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: W1 evaluation owner after merge and human-authorized deployment; intentionally deferred, not a code-merge blocker.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep metadata intact through revision, storage and all node reads"
+      }
+    },
+    {
+      "id": "EI-S02-AC04-c1",
+      "kind": "code",
+      "criterion": "EI-S02-AC04",
+      "title": "Persist lineage and labels in node rows with a single-head JSONB migration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/models.py",
+        "modules/gateway/src/orchestration/repository.py",
+        "modules/gateway/src/orchestration/compile.py",
+        "modules/gateway/alembic/versions/086_orchestration_node_metadata.py"
+      ],
+      "note": "Persistence and migration tests passed locally. One Alembic head confirmed; PostgreSQL execution is not claimed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep metadata intact through revision, storage and all node reads"
+      },
+      "commits": [
+        "097ce17"
+      ]
+    },
+    {
+      "id": "EI-S02-AC04-c-wire",
+      "kind": "code",
+      "criterion": "EI-S02-AC04",
+      "title": "Wire accepted metadata into flow and node read responses",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Read-model tests passed. Inspection confirmed permission checks and tenant-filtered flow/node reads still guard metadata responses.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep metadata intact through revision, storage and all node reads"
+      },
+      "commits": [
+        "ba26085"
+      ]
+    },
+    {
+      "id": "EI-S02-AC04-t1",
+      "kind": "test",
+      "criterion": "EI-S02-AC04",
+      "title": "Run gateway read-model and migration tests with stored metadata fixtures",
+      "status": "done",
+      "covers": [
+        "EI-S02-AC04-c1",
+        "EI-S02-AC04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_node_metadata_reads.py",
+        "modules/gateway/tests/orchestration/test_draft_revision.py",
+        "modules/gateway/tests/migrations/test_086_orchestration_node_metadata.py",
+        "modules/gateway/tests/migrations/test_029_orchestration_graph.py"
+      ],
+      "note": "Metadata round trips, tenant isolation, revision behavior, migration parity and migration rollback passed in the full combined-revision run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep metadata intact through revision, storage and all node reads"
+      },
+      "commits": [
+        "9291220",
+        "8d0d66f",
+        "cb154cf"
+      ]
+    },
+    {
+      "id": "EI-S02-AC09-c1",
+      "kind": "code",
+      "criterion": "EI-S02-AC09",
+      "title": "Document node metadata contract and local authoring workflow without private identities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/lineage-schema.md",
+        "docs/delivery-flow/README.md"
+      ],
+      "note": "Metadata contract documentation retained and inspected against implementation. Missing CLI dependency repaired separately under AC09-c2.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain the metadata contract and publish a verified review-ready change"
+      },
+      "commits": [
+        "be89bc5"
+      ]
+    },
+    {
+      "id": "EI-S02-AC09-t1",
+      "kind": "test",
+      "criterion": "EI-S02-AC09",
+      "title": "Check documentation delta and run public-doc safety scan",
+      "status": "done",
+      "covers": [
+        "EI-S02-AC09-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/lineage-schema.md",
+        "docs/delivery-flow/README.md"
+      ],
+      "note": "Documentation diff inspected; public-doc scan rerun after the repair: 1,475 files checked, zero findings.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain the metadata contract and publish a verified review-ready change"
+      }
+    },
+    {
+      "id": "EI-S02-AC04-c2",
+      "kind": "code",
+      "criterion": "EI-S02-AC04",
+      "title": "Keep the metadata migration compatible with the current base migration chain",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/086_orchestration_node_metadata.py"
+      ],
+      "note": "Local repair chains metadata after operations receipts, resolving the reproduced two-head conflict with base 0cb81bfe452005e3a28eee4bf0a2b68767121dee. Publication remains controller-owned.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep metadata intact through revision, storage and all node reads"
+      }
+    },
+    {
+      "id": "EI-S02-AC04-t2",
+      "kind": "test",
+      "criterion": "EI-S02-AC04",
+      "title": "Test migration ordering and preserve operations receipts through metadata rollback using SQLite fixtures",
+      "status": "done",
+      "covers": [
+        "EI-S02-AC04-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_086_orchestration_node_metadata.py"
+      ],
+      "note": "Regression passed both in the prior focused run and the full combined-revision suite. Real migration functions preserve operations receipts through metadata downgrade/re-upgrade on SQLite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep metadata intact through revision, storage and all node reads"
+      }
+    },
+    {
+      "id": "EI-S02-AC04-t3",
+      "kind": "test",
+      "criterion": "EI-S02-AC04",
+      "title": "Validate the combined revision with full gateway orchestration and migration suites and final-head CI",
+      "status": "open",
+      "covers": [
+        "EI-S02-AC04-c1",
+        "EI-S02-AC04-c-wire",
+        "EI-S02-AC04-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration",
+        "modules/gateway/tests/migrations"
+      ],
+      "note": "Local suites completed: 6,705 passed, 1,046 skipped, zero failures. Manual functional/security inspection completed. Only controller publication and final-head CI evidence remain, including Python 3.12/PostgreSQL checks skipped locally; this task is not yet complete.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep metadata intact through revision, storage and all node reads"
+      }
+    },
+    {
+      "id": "EI-S02-AC09-c2",
+      "kind": "code",
+      "criterion": "EI-S02-AC09",
+      "title": "Include the vocabulary loader dependency in the documented CLI setup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/delivery-flow/README.md"
+      ],
+      "note": "New finding from final inspection: the documented dependency set failed with No module named 'yaml'. Added PyYAML to the installation command; local repair is unpublished.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain the metadata contract and publish a verified review-ready change"
+      }
+    },
+    {
+      "id": "EI-S02-AC09-t2",
+      "kind": "test",
+      "criterion": "EI-S02-AC09",
+      "title": "Verify the documented CLI dependencies with existing and synthetic proposal fixtures in a fresh environment",
+      "status": "done",
+      "covers": [
+        "EI-S02-AC09-c2"
+      ],
+      "files": [
+        "docs/delivery-flow/README.md",
+        ".github/scripts/validate_loop_proposal.py"
+      ],
+      "note": "Fresh /tmp environment reproduced the missing-yaml failure. Adding PyYAML made the existing COS fixture pass; synthetic annotated metadata passed, while 17 labels and an unknown key returned the expected named violations and exit 1. Public-doc scan and whitespace checks passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain the metadata contract and publish a verified review-ready change"
+      }
+    }
+  ]
+}

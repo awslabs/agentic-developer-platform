@@ -36,7 +36,7 @@ from src.orchestration.amendment_placement import (
     ProposedWork,
     resolve_placement,
 )
-from src.orchestration.proposal import LoopProposal, ProposedEdge, ProposedNode, validate_proposal
+from src.orchestration.proposal import LoopProposal, NodeLineage, ProposedEdge, ProposedNode, validate_proposal
 
 FLOW = "superplane"
 SPEC = "issue-5329-r1"
@@ -101,6 +101,16 @@ def request_for(kind: PlacementKind, **placement) -> PlacementRequest:
 
 class TestAdditive:
     """No placement kind removes anything. The direction that matters for safety."""
+
+    def test_new_work_preserves_lineage_and_labels(self):
+        base = superplane_plan()
+        request = request_for(PlacementKind.INSERT_AFTER, anchor=at("u1"))
+        work = request.work[0].model_copy(update={"lineage": NodeLineage(story_id="EI-S02"), "labels": {"source": "issue"}})
+        request = request.model_copy(update={"work": [work, *request.work[1:]]})
+        resolution = resolve_placement(base=base, request=request)
+        added = next(node for node in resolution.document.nodes if node.address.endswith("/cleanup-checker"))
+        assert added.lineage.story_id == "EI-S02"
+        assert added.labels == {"source": "issue"}
 
     def test_every_in_force_node_and_edge_survives_every_placement_kind(self):
         """Carried through unchanged, so nothing is superseded by adding work.

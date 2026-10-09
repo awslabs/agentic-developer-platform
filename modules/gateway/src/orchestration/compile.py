@@ -702,6 +702,8 @@ async def upsert_nodes(
     for proposed in proposal.nodes:
         present = existing.get(proposed.address)
         if present is not None:
+            present.lineage = proposed.lineage.model_dump(mode="json") if proposed.lineage is not None else None
+            present.labels = proposed.labels
             node_ids[proposed.address] = present.id
             continue
 
@@ -716,6 +718,8 @@ async def upsert_nodes(
             kind=proposed.kind,
             title=proposed.title,
             issue_ref=proposed.issue_ref,
+            lineage=proposed.lineage.model_dump(mode="json") if proposed.lineage is not None else None,
+            labels=proposed.labels,
             state=override.value if override is not None else None,
         )
         node_ids[proposed.address] = node.id

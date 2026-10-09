@@ -165,6 +165,7 @@ pricing_policy = ["snapshots/*.json"]
 # omitted from a wheel, it raises at runtime while every test passes from a
 # source checkout.
 "src.orchestration.manifests" = ["*.yaml"]
+"src.orchestration" = ["lineage_vocabulary.yaml"]
 "src.domain_proxy" = ["*.json"]
 
 [tool.ruff.lint.per-file-ignores]

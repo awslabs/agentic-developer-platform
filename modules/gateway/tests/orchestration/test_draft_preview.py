@@ -61,6 +61,49 @@ def preview(app, proposal, *, permitted: bool = True):
 class TestEffectiveGraph:
     """The preview reports what would execute, not what was authored."""
 
+    def test_lineage_and_labels_are_echoed_without_annotating_inserted_gate(self, app_with_router, autonomy_default_unset):
+        proposal = gateless_proposal()
+        first = proposal.nodes[0]
+        annotated = type(first).model_validate(
+            {
+                **first.model_dump(mode="json"),
+                "lineage": {"story_id": "EI-S02", "size": "M"},
+                "labels": {"source": "issue"},
+            }
+        )
+        proposal = proposal.model_copy(update={"nodes": [annotated, *proposal.nodes[1:]]})
+        response = preview(app_with_router, proposal)
+        assert response.status_code == 200
+        body = response.json()
+        assert body["would_register"] is True
+        nodes = {node["address"]: node for node in body["nodes"]}
+        assert nodes[first.address]["lineage"]["story_id"] == "EI-S02"
+        assert nodes[first.address]["labels"] == {"source": "issue"}
+        assert nodes[body["acceptance_gate_address"]]["lineage"] is None
+        assert nodes[body["acceptance_gate_address"]]["labels"] == {}
+
+    @pytest.mark.parametrize(
+        ("labels", "expected_rule"),
+        [({f"key-{index}": "value" for index in range(17)}, "labels_too_many"), ({"unregistered": "value"}, "label_key_unknown")],
+    )
+    def test_invalid_labels_are_preview_violations(self, app_with_router, autonomy_default_unset, labels, expected_rule):
+        proposal = gateless_proposal()
+        story = proposal.nodes[0].model_copy(update={"labels": labels})
+        response = preview(app_with_router, proposal.model_copy(update={"nodes": [story, *proposal.nodes[1:]]}))
+        assert response.status_code == 200
+        assert response.json()["would_register"] is False
+        assert any(expected_rule in violation for violation in response.json()["violations"])
+
+    def test_invalid_lineage_is_a_preview_violation(self, app_with_router, autonomy_default_unset):
+        proposal = gateless_proposal()
+        payload = proposal.model_dump(mode="json")
+        payload["nodes"][0]["lineage"] = {"story_id": "  "}
+        with client_for(app_with_router, permitted=True) as client:
+            response = client.post(ROUTE, json=payload)
+        assert response.status_code == 200
+        assert response.json()["would_register"] is False
+        assert any("lineage_invalid" in violation for violation in response.json()["violations"])
+
     def test_the_server_inserted_acceptance_gate_is_shown_and_attributed(self, app_with_router, autonomy_default_unset):
         """The gate the author did not write is present, and marked as not theirs.
 

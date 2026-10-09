@@ -652,6 +652,8 @@ class OrchestrationRepository:
         kind: str,
         title: str,
         issue_ref: str | None = None,
+        lineage: dict | None = None,
+        labels: dict | None = None,
         state: str | None = None,
     ) -> OrchestrationNode:
         # `state=None` means "use the column default" (pending), which is what
@@ -669,6 +671,8 @@ class OrchestrationRepository:
             kind=kind,
             title=title,
             issue_ref=issue_ref,
+            lineage=lineage,
+            labels=labels,
             **({"state": state} if state is not None else {}),
         )
         self._session.add(node)

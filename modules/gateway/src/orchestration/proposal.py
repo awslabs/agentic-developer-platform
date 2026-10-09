@@ -47,10 +47,14 @@ but it does not copy them either.
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from functools import lru_cache
 from heapq import heapify, heappop, heappush
+from importlib.resources import files
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer, model_validator
+from pydantic_core import PydanticCustomError
 
 # Imported, never redefined — see module docstring (R-N2a). The address grammar
 # moved to `address.py` (#5128) so `execution_policy.py` can constrain its
@@ -124,6 +128,27 @@ class NamedInputPrerequisite(BaseModel):
     description: str | None = Field(default=None, max_length=500)
 
 
+class NodeLineage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    story_id: str | None = None
+    size: str | None = None
+    type: str | None = None
+    risk_class: str | None = None
+    fixes_story_id: str | None = None
+    team_id: str | None = None
+    cohort: str | None = None
+
+
+def parse_node_lineage(value):
+    if value is None or isinstance(value, NodeLineage):
+        return value
+    try:
+        return NodeLineage.model_validate(value)
+    except ValidationError as exc:
+        raise PydanticCustomError("lineage_invalid", "lineage must contain only typed lineage fields") from exc
+
+
 class ProposedNode(BaseModel):
     """One executable node in a proposed plan.
 
@@ -145,6 +170,10 @@ class ProposedNode(BaseModel):
     # The GitHub issue this node materialises as. Optional: eval and gate nodes
     # frequently have no issue of their own.
     issue_ref: str | None = None
+    lineage: NodeLineage | None = None
+    labels: dict[str, str] = Field(default_factory=dict)
+
+    _parse_lineage = field_validator("lineage", mode="before")(parse_node_lineage)
     # Stored in the accepted plan document; absence retains human mode.
     evaluation: dict | None = None
     proposal_identity: str | None = Field(default=None, min_length=1, max_length=255)
@@ -170,6 +199,10 @@ class ProposedNode(BaseModel):
         document = handler(self)
         if self.executor is None:
             document.pop("executor", None)
+        if self.lineage is None:
+            document.pop("lineage", None)
+        if not self.labels:
+            document.pop("labels", None)
         return document
 
 
@@ -295,6 +328,14 @@ class EpicDisplay(BaseModel):
 
 class EpicMetadata(EpicDisplay):
     epic_ref: str = Field(min_length=1, max_length=128)
+    epic_id: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _preserve_existing_epic_documents(self, handler):
+        document = handler(self)
+        if self.epic_id is None:
+            document.pop("epic_id", None)
+        return document
 
 
 class WaveDisplay(BaseModel):
@@ -1148,6 +1189,30 @@ def _check_display_metadata(proposal: LoopProposal) -> list[Violation]:
     return violations
 
 
+@lru_cache(maxsize=1)
+def _label_keys() -> frozenset[str]:
+    vocabulary = yaml.safe_load(files("src.orchestration").joinpath("lineage_vocabulary.yaml").read_text(encoding="utf-8"))
+    return frozenset(vocabulary["label_keys"])
+
+
+def _check_node_metadata(proposal: LoopProposal) -> list[Violation]:
+    violations: list[Violation] = []
+    allowed = _label_keys()
+    for node in proposal.nodes:
+        if node.lineage is not None and any(
+            value is not None and (not value.strip() or len(value) > 128) for value in node.lineage.model_dump().values()
+        ):
+            violations.append(Violation("lineage_invalid", "Lineage values must be non-blank strings of at most 128 characters.", node.address))
+        if len(node.labels) > 16:
+            violations.append(Violation("labels_too_many", "A node may have at most 16 labels.", node.address))
+        for key, value in node.labels.items():
+            if not key or len(key) > 32 or key not in allowed:
+                violations.append(Violation("label_key_unknown", f"Label key {key!r} is not in the controlled vocabulary.", node.address))
+            if not value.strip() or len(value) > 128:
+                violations.append(Violation("labels_invalid", f"Label {key!r} must have a value of 1 to 128 characters.", node.address))
+    return violations
+
+
 def validate_proposal(proposal: LoopProposal) -> list[Violation]:
     """Check a proposal against every rule and return **all** violations.
 
@@ -1168,6 +1233,7 @@ def validate_proposal(proposal: LoopProposal) -> list[Violation]:
     """
     return [
         *_check_declarations(proposal),
+        *_check_node_metadata(proposal),
         *_check_evaluation_specs(proposal),
         *_check_addresses(proposal),
         *_check_display_metadata(proposal),

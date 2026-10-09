@@ -60,6 +60,9 @@ A JSON document (see `docs/delivery-flow/plans/cos-runtime-7197/proposal.authore
   "nodes": [
     { "address": "cos-runtime-7197/epic-7197/runtime/crew-pod-class",
       "kind": "story", "title": "…", "issue_ref": "7198",
+      "lineage": { "story_id": "SAMPLE-42", "size": "M", "type": "feature",
+                   "risk_class": "low", "team_id": "sample-team", "cohort": "pilot" },
+      "labels": { "source": "tracker", "component": "runtime" },
       "executor": { "schema_version": 1, "kind": "agent", "role": "develop",
                     "persona": "agent-codex-developer" } },
     { "address": "cos-runtime-7197/epic-7197/runtime/runtime-evidence",
@@ -72,7 +75,7 @@ A JSON document (see `docs/delivery-flow/plans/cos-runtime-7197/proposal.authore
       "kind": "gate", "title": "…" }
   ],
   "edges": [ { "from_address": "…/crew-pod-class", "to_address": "…/run-binding" } ],
-  "epic_metadata": [ { "epic_ref": "epic-7197", "title": "…", "description": "…" } ],
+  "epic_metadata": [ { "epic_ref": "epic-7197", "epic_id": "SAMPLE-4", "title": "…", "description": "…" } ],
   "wave_metadata": [ { "epic_ref": "epic-7197", "wave_ref": "runtime", "title": "…", "description": "…" } ],
   "proposed_execution_policy": {
     "schema_version": 1, "org_id": "aws-e", "team_ids": [], "repository_ids": ["aws-e/adp"],
@@ -91,12 +94,29 @@ Rules the engine enforces (`proposal.py`; the CLI reports **all** violations at 
 |---|---|
 | `address_form`, `duplicate_address`, `flow_segment_mismatch` | Every address is `flow/epic/wave/node`, unique, first segment = `flow_slug` |
 | `unknown_kind`, `container_as_node` | Node kinds are only `story`, `eval`, `gate`; epics and waves are address segments, not nodes |
+| `lineage_invalid`, `labels_too_many`, `label_key_unknown`, `labels_invalid` | Optional metadata has typed, bounded lineage, at most 16 labels, and only controlled label keys |
 | `dangling_edge`, `self_edge`, `cycle` | Edges resolve to declared nodes and form a DAG |
 | `wave_eval_cardinality` | **Every wave that contains stories has exactly one `eval` node** |
 | `unordered_same_issue` | Two nodes on one issue must be ordered |
 | `missing_org_id`, `missing_spec_revision` | Both present and meaningful |
 | `unknown_*_metadata`, `duplicate_*_metadata` | Display metadata once per epic/wave actually present |
 | `evaluation_*` | Machine-accepted evals need an evidence specification bound to the installed verifier; human acceptance does not |
+
+`lineage` on a node may contain only `story_id`, `size`, `type`, `risk_class`,
+`fixes_story_id`, `team_id`, and `cohort`; each supplied value is a non-blank
+string of at most 128 characters. `epic_metadata` may also contain `epic_id`.
+`labels` is a map of up to 16 entries. Keys must come from
+[`lineage_vocabulary.yaml`](../../modules/gateway/src/orchestration/lineage_vocabulary.yaml)
+and be at most 32 characters; non-blank values are at most 128 characters.
+All these fields are optional. The initial preview reports invalid bounds or
+unknown keys as named violations; malformed lineage shapes instead produce a
+schema error (`lineage_invalid`, HTTP 422). Draft revision preview and revise
+use the same model and rules. Accepted values are stored on the node row and
+returned on preview and in the nodes of `GET /orchestration/flows/{flow_id}`;
+changing them changes the plan hash without replacing the acceptance gate.
+Labels carry context only: engine policy and authorization do not consult them.
+Node chips and worker-prompt projection are separate follow-up work, not part
+of this metadata contract.
 
 Do **not** declare the plan-acceptance gate: the engine inserts it at
 `<flow>/<epic>/<first wave>/accept` during registration, and an explicit one collides
@@ -124,7 +144,7 @@ A plan **without** a policy is UNBOUNDED, not restricted — always include
 ## 3. Validate locally
 
 ```sh
-python -m venv /tmp/adp-plan-venv && /tmp/adp-plan-venv/bin/pip install pydantic 'sqlalchemy[asyncio]'
+python -m venv /tmp/adp-plan-venv && /tmp/adp-plan-venv/bin/pip install pydantic 'sqlalchemy[asyncio]' PyYAML
 /tmp/adp-plan-venv/bin/python .github/scripts/validate_loop_proposal.py docs/delivery-flow/plans/<slug>/proposal.authored.json
 # OK   … — 16 node(s), 31 edge(s), spec revision <sha>
 ```

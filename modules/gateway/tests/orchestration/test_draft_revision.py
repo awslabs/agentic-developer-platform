@@ -14,7 +14,7 @@ from src.orchestration.compile import ApprovalContext
 from src.orchestration.draft_revision_routes import get_access_control, router
 from src.orchestration.genesis import APPROVAL_DECISION_KINDS
 from src.orchestration.models import OrchestrationFlow
-from src.orchestration.proposal import ProposedEdge
+from src.orchestration.proposal import NodeLineage, ProposedEdge
 from src.orchestration.registration import register_draft_proposal
 from src.orchestration.repository import OrchestrationRepository
 from src.orchestration.state import ActorKind, NodeState
@@ -133,6 +133,45 @@ async def test_metadata_only_edit_is_saved_and_bound_to_preview(session, draft, 
     result, _ = await save(session, draft, operator, request)
     assert result["plan_version"] == 2 and result["plan_hash"] == draft[0].plan_hash
     assert (await session.get(OrchestrationFlow, draft[0].flow_id)).description == "Clarified intent"
+
+
+@pytest.mark.parametrize(
+    ("lineage", "labels"),
+    [(NodeLineage(story_id="EI-S02", size="M"), {}), (None, {"source": "issue"}), (NodeLineage(story_id="EI-S02"), {"source": "issue"})],
+)
+async def test_lineage_and_labels_only_revision_changes_hash_and_preserves_gate(session, draft, operator, lineage, labels):
+    before = await reg.nodes_by_ref(session)
+    proposal = draft[1]
+    story = proposal.nodes[0].model_copy(update={"lineage": lineage, "labels": labels})
+    proposal = proposal.model_copy(update={"nodes": [story, *proposal.nodes[1:]]})
+    request = request_for(draft, proposal=proposal)
+    preview = await revision.preview_draft_revision(session, draft[0].flow_id, request, operator)
+    assert preview["proposal_hash"] != revision.draft_hash(draft[1])
+    assert preview["proposal"]["nodes"][1].get("lineage", {}).get("story_id") == (lineage.story_id if lineage else None)
+    assert preview["acceptance_gate_id"] == before["accept"].id
+    result, _ = await save(session, draft, operator, request)
+    await session.commit()
+    assert result["plan_version"] == 2
+    assert result["plan_hash"] != draft[0].plan_hash
+    assert (await reg.nodes_by_ref(session))["accept"].id == before["accept"].id
+    plans, _ = await records(session, draft[0].flow_id)
+    revised = next(plan for plan in plans if plan.version == 2)
+    saved = next(node for node in revised.plan_document["nodes"] if node["address"] == story.address)
+    assert saved.get("lineage", {}).get("story_id") == (lineage.story_id if lineage else None)
+    assert saved.get("labels", {}) == labels
+    stored = (await reg.nodes_by_ref(session))[story.address.rsplit("/", 1)[-1]]
+    assert stored.lineage == saved.get("lineage")
+    assert stored.labels == labels
+
+
+async def test_invalid_revision_lineage_and_labels_are_rejected_before_save(session, draft, operator):
+    proposal = draft[1]
+    story = proposal.nodes[0].model_copy(update={"lineage": NodeLineage(story_id="  "), "labels": {"unregistered": "value"}})
+    proposal = proposal.model_copy(update={"nodes": [story, *proposal.nodes[1:]]})
+    with pytest.raises(revision.ProposalRejectedError) as error:
+        await revision.preview_draft_revision(session, draft[0].flow_id, request_for(draft, proposal=proposal), operator)
+    assert {violation.rule for violation in error.value.violations} >= {"lineage_invalid", "label_key_unknown"}
+    assert len((await records(session, draft[0].flow_id))[0]) == 1
 
 
 async def test_retry_is_bound_to_actor_and_base_hash(session, draft, operator):
