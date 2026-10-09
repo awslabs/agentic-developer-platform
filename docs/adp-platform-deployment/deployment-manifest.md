@@ -110,6 +110,36 @@ Deploy: `modules/agent-factory/scripts/deploy-gateway.sh`
 | SQS consumer | ScaledJob | `kubectl get scaledjobs -n adp-gateway-agents` | ScaledJob listed |
 | Consumer image | ECR | `aws ecr describe-images --repository-name adp-agent-gateway --query 'imageDetails[0].imageTags'` | Image tagged |
 
+## Engineering Insights Module
+
+Module: `modules/insights/`. Terraform state key:
+`dev/modules/insights/terraform.tfstate` in the selected account's existing
+state bucket. This row describes the reviewed deployment shape, **not** a live
+inventory or evidence that the dev target has been provisioned.
+
+| Resource | Owner | Expected verification after authorized deploy |
+|----------|-------|-----------------------------------------------|
+| Versioned Evidence Lake bucket `adp-<env>-insights-evidence` and KMS key | Insights Terraform | Encryption, private access and versioning readback; only `assurance/v1/…/insights/` receives emitter writes |
+| Emitter and distiller ECR and IRSA roles | Insights Terraform | Repositories present; service-account trust bound to the `adp-insights` namespace and separate roles |
+| Namespace, quota and network policies | Insights Terraform | `kubectl get namespace,resourcequota,networkpolicy -n adp-insights`; deny-all plus scoped gateway/S3/GitHub egress |
+| Digest-pinned emitter/distiller Deployments | Owning Insights pipeline | Only created when real images exist; zero replicas until explicitly enabled, then D3 requires owned ready Pods |
+| `adp-release-insights` and D3 receipt | Insights pipeline and deployment engine | A run-bound release artifact followed by `insights-health-verification` on a verified target; a plan alone is not a receipt |
+
+The module is optional on a basic platform deploy. The authorized operator may
+run `platform/scripts/deploy-all.sh --insights-only`; the `--ci` variant plans
+without applying. `platform/scripts/undeploy.sh --insights-only` selects this
+module before shared dependencies. **After the required account confirmation,
+this command permanently deletes Insights evidence, including object versions
+and delete markers, then removes the bucket.** The teardown orchestrator empties
+the bucket explicitly; Terraform's `force_destroy = false` does not protect that
+data. Satisfy retention requirements and create and verify a backup outside the
+selected resources before confirming. Do not use teardown as a deployment retry
+or rollback when evidence must be retained.
+The platform administrator must review `modules/insights/deploy.sh
+--bootstrap-ci`, apply its runner policy, register the two ADP machine service
+accounts and configure the dev/prod protected environments before the first
+pipeline run. See [the module boundary and live handoff](../engineering-insights/architecture.md).
+
 ## Superplane Domain App
 
 Module: `modules/domain-apps/superplane/`

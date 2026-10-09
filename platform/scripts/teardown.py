@@ -22,8 +22,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-ORDER = ('superplane', 'agent_context', 'agent_factory', 'webhook_ingress', 'gateway', 'platform')
+ORDER = ('superplane', 'insights', 'agent_context', 'agent_factory', 'webhook_ingress', 'gateway', 'platform')
 MODULES = {
+    'insights': ('modules/insights/platform', 'modules/insights'),
     'superplane': ('modules/domain-apps/superplane/infra/control-plane', 'modules/superplane'),
     'agent_context': ('modules/agent-context/terraform', 'modules/agent-context'),
     'agent_factory': ('modules/agent-factory/infra', 'modules/agent-factory'),
@@ -883,6 +884,7 @@ def parser():
     result.add_argument('--skip', action='append', default=[], choices=ORDER)
     result.add_argument('--from', dest='from_phase', choices=ORDER)
     result.add_argument('--phase', choices=ORDER, help=argparse.SUPPRESS)
+    result.add_argument('--insights-only', action='store_true', help='Destroy only Insights after typed account confirmation')
     result.add_argument('--yes', action='store_true', help='Skip general prompt; typed account confirmation remains required')
     result.add_argument('--check-backend-empty', action='store_true', help=argparse.SUPPRESS)
     result.add_argument('--bootstrap', action='store_true', help='Delete backend after all module states are empty (separate confirmation)')
@@ -895,6 +897,8 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     os.umask(0o077)
+    if args.insights_only and (args.phase or args.from_phase or args.skip or args.bootstrap):
+        raise TeardownError('--insights-only cannot combine with another phase selection or backend deletion')
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', args.environment):
         raise TeardownError('Invalid environment')
     # Inherited Terraform flags could bypass refresh, add targets or change a plan.
@@ -910,6 +914,8 @@ def main(argv=None):
               (not args.from_phase or ORDER.index(p) >= ORDER.index(args.from_phase))]
     if args.phase:
         phases = [args.phase]
+    if args.insights_only:
+        phases = ['insights']
     print(f"Target: {account}, {args.region}, {args.environment}; caller: {identity['Arn']}", flush=True)
     if args.purge_deleted_secrets:
         print('Selected secrets will be permanently purged without recovery; retained credentials are excluded.', flush=True)

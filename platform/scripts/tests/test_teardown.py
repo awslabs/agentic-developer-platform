@@ -45,6 +45,36 @@ class TeardownTests(unittest.TestCase):
                 self.run.check_selection([phase])
         self.run.check_selection(list(t.ORDER))
 
+    def test_public_insights_only_teardown_keeps_confirmation_and_isolated_selection(self):
+        selected = []
+        with patch.object(t, 'Run', return_value=self.run), \
+             patch.object(self.run, 'load_states'), patch.object(self.run, 'setup_kube'), \
+             patch.object(self.run, 'check_selection', side_effect=lambda phases: selected.extend(phases)), \
+             patch.object(self.run, 'prepare', return_value=False), \
+             patch.object(self.run, 'quiesce'), patch.object(self.run, 'execute'), \
+             patch.object(t, 'aws', return_value={'Account': '123456789012', 'Arn': 'operator'}), \
+             patch.object(t, 'command', return_value='source-sha'), patch('builtins.input', return_value='123456789012') as prompt, \
+             patch.dict(t.os.environ, {}, clear=True):
+            t.main(['--insights-only', '--root', self.temp.name])
+        self.assertEqual(selected, ['insights'])
+        prompt.assert_called_once()
+
+    def test_insights_state_is_removed_before_platform_and_preserves_images(self):
+        self.run.states['insights'] = state(('aws_s3_bucket', 'evidence', {'id': 'insights'}))
+        with self.assertRaisesRegex(t.TeardownError, 'insights'):
+            self.run.check_selection(['platform'])
+        self.assertLess(t.ORDER.index('insights'), t.ORDER.index('platform'))
+        self.assertEqual(t.MODULES['insights'], ('modules/insights/platform', 'modules/insights'))
+        self.run.states['insights']['outputs'] = {'release_configuration': {'value': {
+            'emitter_image': 'image@sha256:' + 'a' * 64,
+            'distiller_image': '',
+            'github_api_cidrs': [],
+            'aws_account_id': '123456789012',
+        }}}
+        args = self.run.inputs('insights', self.run.states['insights'])
+        self.assertTrue(args[0].startswith('-var-file='))
+        self.assertIn('-var=environment=dev', args)
+
     def test_superplane_inputs_use_only_the_app_environment(self):
         app = self.run.root / 'modules/domain-apps/superplane/environments/dev/superplane.tfvars'
         app.parent.mkdir(parents=True)
@@ -202,8 +232,8 @@ class TeardownTests(unittest.TestCase):
              patch.dict(t.os.environ, {}, clear=True):
             with self.assertRaisesRegex(t.TeardownError, 'KEDA unavailable'):
                 t.main(['--root', self.temp.name])
-        self.assertEqual(events[:6], [('prepare', p) for p in t.ORDER])
-        self.assertEqual(events[6:], [('execute', p) for p in t.ORDER[:3]])
+        self.assertEqual(events[:len(t.ORDER)], [('prepare', p) for p in t.ORDER])
+        self.assertEqual(events[len(t.ORDER):], [('execute', p) for p in t.ORDER[:t.ORDER.index('agent_factory') + 1]])
         journal = json.loads((self.run.directory / 'journal.json').read_text())
         self.assertEqual(journal['phases']['agent_factory'], 'failed')
         self.assertNotIn('platform', journal['phases'])

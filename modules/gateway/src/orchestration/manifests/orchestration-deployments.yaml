@@ -93,6 +93,36 @@
 schema_version: 1
 
 entries:
+  - entry_id: adp-dev-insights
+    status: unresolved
+    unresolved_reason: >-
+      Platform owner must verify the dev environment connection, cluster and
+      adp-insights namespace by readback, configure the protected deployment
+      environment and runner permissions, then approve an exact service image
+      and matching workflow revision. Until services run with ready pods, D3
+      deliberately refuses an infra-only release. Prod needs a separate approval.
+    connection_id: ~
+    component_selectors:
+      - insights
+    resource_kind: ~
+    resource_id: ~
+    workflow:
+      path: .github/workflows/insights-deploy.yml
+      definition_revision: 42904b64f819bc528bc5f81d3a02f3f1f9bf3953
+      allowed_inputs:
+        environment:
+          - dev
+        stage:
+          - emitter
+          - distiller
+        mode:
+          - apply
+        image: ~
+    artifact_revision: ~
+    verification_adapter: insights-health-verification
+    rollback_adapter: ~
+    docs_only: false
+
   # --------------------------------------------------------------------------
   # The existing pilot environment's gateway deployment.
   # --------------------------------------------------------------------------

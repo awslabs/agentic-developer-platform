@@ -100,7 +100,9 @@ def components_for_paths(paths):
     """Code-owned component mapping; issue prose never selects a workflow."""
     components = set()
     for path in paths:
-        if path.startswith("modules/gateway/frontend/"):
+        if path.startswith("modules/insights/") or path == ".github/workflows/insights-deploy.yml":
+            components.add("insights")
+        elif path.startswith("modules/gateway/frontend/"):
             components.add("gateway-frontend")
         elif path.startswith("modules/gateway/alembic/") or path == ".github/workflows/run-gateway-migrations.yml":
             components.add("gateway-migrations")

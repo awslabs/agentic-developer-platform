@@ -296,3 +296,312 @@ def test_runtime_http_reader_bounds_before_buffering():
     with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=b"x" * (MAX_RESPONSE + 1)))) as client:
         with pytest.raises(CycleBlockedError, match="response_limit"):
             read_bytes(client, "https://cluster.test")
+
+
+def test_insights_release_requires_readback_of_bucket_and_serving_pods():
+    digest = DIGEST
+    target = artifact("insights", assets={"platform/workloads.tf": "f" * 64}).model_copy(update={"resource_id": "cluster/adp-insights"})
+    s3 = SimpleNamespace(
+        head_bucket=Mock(return_value={}),
+        get_bucket_versioning=Mock(return_value={"Status": "Enabled"}),
+        get_bucket_encryption=Mock(
+            return_value={
+                "ServerSideEncryptionConfiguration": {
+                    "Rules": [
+                        {
+                            "ApplyServerSideEncryptionByDefault": {
+                                "SSEAlgorithm": "aws:kms",
+                                "KMSMasterKeyID": f"arn:aws:kms:{REGION}:{ACCOUNT}:key/key",
+                            }
+                        }
+                    ]
+                }
+            }
+        ),
+        get_public_access_block=Mock(
+            return_value={
+                "PublicAccessBlockConfiguration": {
+                    "BlockPublicAcls": True,
+                    "IgnorePublicAcls": True,
+                    "BlockPublicPolicy": True,
+                    "RestrictPublicBuckets": True,
+                }
+            }
+        ),
+    )
+    kube = SimpleNamespace(insights=Mock(return_value=["emitter-pod", "distiller-pod"]), close=Mock())
+    scoped = SimpleNamespace(region_name=REGION, client=lambda service, **kwargs: {"s3": s3}[service])
+    description = {"name": "cluster", "arn": f"arn:aws:eks:{REGION}:{ACCOUNT}:cluster/cluster"}
+    reader = PilotRuntimeReader(kubernetes=Mock(return_value=kube))
+    args = (scoped, description, "adp-insights")
+    kwargs = dict(artifact=target, artifact_hash="c" * 64, evidence_ref="github/actions/runs/42/artifacts/77", environment="dev")
+    result = reader.inspect(*args, **kwargs)
+    assert result.healthy and result.image_digest == digest and result.pod_uids == ["emitter-pod", "distiller-pod"]
+    s3.get_bucket_versioning.return_value = {"Status": "Suspended"}
+    with pytest.raises(CycleBlockedError, match="versioning_missing"):
+        reader.inspect(*args, **kwargs)
+    s3.get_bucket_versioning.return_value = {"Status": "Enabled"}
+    kube.insights.side_effect = CycleBlockedError("deployment_insights_release_not_serving")
+    with pytest.raises(CycleBlockedError, match="release_not_serving"):
+        reader.inspect(*args, **kwargs)
+    kube.insights.side_effect = None
+    with pytest.raises(CycleBlockedError, match="release_image_missing"):
+        reader.inspect(*args, **(kwargs | {"artifact": target.model_copy(update={"image_digest": None})}))
+
+
+@pytest.fixture
+def insights_runtime():
+    digest = DIGEST
+    registry = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-dev-insights-"
+    deployments = {
+        name: {
+            "metadata": {"uid": name + "-deployment", "generation": 1},
+            "spec": {
+                "replicas": 1,
+                "template": {
+                    "spec": {"serviceAccountName": "insights-" + name, "containers": [{"name": name, "image": registry + name + "@" + digest}]}
+                },
+            },
+            "status": {"observedGeneration": 1, "updatedReplicas": 1, "availableReplicas": 1},
+        }
+        for name in ("emitter", "distiller")
+    }
+
+    policies = [
+        {"metadata": {"name": "deny-all"}, "spec": {"policyTypes": ["Ingress", "Egress"], "podSelector": {}}},
+        {
+            "metadata": {"name": "gateway-s3-github-egress"},
+            "spec": {
+                "policyTypes": ["Egress"],
+                "podSelector": {},
+                "egress": [
+                    {
+                        "ports": [{"port": 53, "protocol": "UDP"}, {"port": 53, "protocol": "TCP"}],
+                        "to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}],
+                    },
+                    {
+                        "ports": [{"port": 8080, "protocol": "TCP"}],
+                        "to": [
+                            {
+                                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "adp-gateway"}},
+                                "podSelector": {"matchLabels": {"app": "bedrockgateway"}},
+                            }
+                        ],
+                    },
+                    {"ports": [{"port": 443, "protocol": "TCP"}], "to": [{"ipBlock": {"cidr": "10.0.1.7/32"}}]},
+                    {"ports": [{"port": 443, "protocol": "TCP"}], "to": [{"ipBlock": {"cidr": "192.0.2.0/24"}}]},
+                ],
+            },
+        },
+    ]
+
+    def get(path, **kwargs):
+        if path.endswith("/resourcequotas/insights-budget"):
+            return {"spec": {"hard": {"pods": "4"}}}
+        if path.endswith("/networkpolicies"):
+            return {"items": policies}
+        if "/serviceaccounts/insights-" in path:
+            name = path.rsplit("-", 1)[-1]
+            return {"metadata": {"annotations": {"eks.amazonaws.com/role-arn": f"arn:aws:iam::{ACCOUNT}:role/adp-dev-insights-{name}"}}}
+        if path.endswith("/replicasets"):
+            name = kwargs["labelSelector"].removeprefix("app=insights-")
+            return {"items": [{"metadata": {"uid": name + "-rs", "ownerReferences": [{"uid": name + "-deployment", "controller": True}]}}]}
+        if path.endswith("/deployments/insights-emitter"):
+            return deployments["emitter"]
+        if path.endswith("/deployments/insights-distiller"):
+            return deployments["distiller"]
+        if path.endswith("/pods"):
+            service = kwargs["labelSelector"].removeprefix("app=insights-")
+            return {
+                "items": [
+                    {
+                        "metadata": {"uid": service + "-pod", "ownerReferences": [{"uid": service + "-rs", "controller": True}]},
+                        "status": {
+                            "conditions": [{"type": "Ready", "status": "True"}],
+                            "containerStatuses": [
+                                {"name": service, "ready": True, "imageID": registry + service + "@" + digest, "state": {"running": {}}}
+                            ],
+                        },
+                    }
+                ]
+            }
+        return {"metadata": {"name": "adp-insights", "labels": {"pod-security.kubernetes.io/enforce": "restricted"}}}
+
+    kube = object.__new__(KubernetesRuntime)
+    kube.namespace = "adp-insights"
+    kube.get = Mock(side_effect=get)
+    kube.description = {"resourcesVpcConfig": {"vpcId": "vpc-target"}}
+    ec2 = SimpleNamespace(
+        describe_prefix_lists=Mock(return_value={"PrefixLists": [{"Cidrs": ["192.0.2.0/24"]}]}),
+        describe_vpc_endpoints=Mock(
+            return_value={
+                "VpcEndpoints": [
+                    {
+                        "VpcId": "vpc-target",
+                        "VpcEndpointType": "Interface",
+                        "PrivateDnsEnabled": True,
+                        "State": "available",
+                        "NetworkInterfaceIds": ["eni-sts"],
+                    }
+                ]
+            }
+        ),
+        describe_network_interfaces=Mock(
+            return_value={"NetworkInterfaces": [{"NetworkInterfaceId": "eni-sts", "VpcId": "vpc-target", "PrivateIpAddress": "10.0.1.7"}]}
+        ),
+    )
+    kube.scoped = SimpleNamespace(client=Mock(return_value=ec2))
+    github = SimpleNamespace(status=200, metadata={"api": ["203.0.113.0/24", "2001:db8::/48"]}, requests=[])
+
+    def metadata(request):
+        assert request.method == "GET" and str(request.url) == "https://api.github.com/meta"
+        assert "authorization" not in request.headers
+        github.requests.append(request)
+        return httpx.Response(github.status, json=github.metadata)
+
+    with httpx.Client(transport=httpx.MockTransport(metadata)) as public_client:
+        args = dict(digest=digest, account=ACCOUNT, region=REGION, environment="dev", public_client=public_client)
+        yield SimpleNamespace(kube=kube, deployments=deployments, policies=policies, ec2=ec2, args=args, github=github)
+
+
+def test_insights_kubernetes_readback_rejects_zero_replicas_and_other_images(insights_runtime):
+    kube, deployments, args = insights_runtime.kube, insights_runtime.deployments, insights_runtime.args
+    assert kube.insights(**args) == ["distiller-pod", "emitter-pod"]
+    assert insights_runtime.github.requests == []
+    insights_runtime.ec2.describe_prefix_lists.assert_called_once_with(
+        Filters=[{"Name": "prefix-list-name", "Values": [f"com.amazonaws.{REGION}.s3"]}]
+    )
+    insights_runtime.ec2.describe_vpc_endpoints.assert_called_once_with(
+        Filters=[{"Name": "vpc-id", "Values": ["vpc-target"]}, {"Name": "service-name", "Values": [f"com.amazonaws.{REGION}.sts"]}]
+    )
+    insights_runtime.ec2.describe_network_interfaces.assert_called_once_with(NetworkInterfaceIds=["eni-sts"])
+    deployments["emitter"]["spec"]["replicas"] = 0
+    with pytest.raises(CycleBlockedError, match="rollout_incomplete"):
+        kube.insights(**args)
+    deployments["emitter"]["spec"]["replicas"] = 1
+    deployments["emitter"]["spec"]["template"]["spec"]["containers"][0]["image"] = (
+        f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-dev-insights-emitter@sha256:" + "e" * 64
+    )
+    with pytest.raises(CycleBlockedError, match="pod_not_healthy"):
+        kube.insights(**args)
+
+
+@pytest.mark.parametrize(
+    "peers",
+    [
+        [{"namespaceSelector": {}}],
+        [{"ipBlock": {"cidr": "0.0.0.0/1"}}, {"ipBlock": {"cidr": "128.0.0.0/1"}}],
+        [{"podSelector": {}}],
+        [{}],
+        [{"ipBlock": {"cidr": "0.0.0.0/0"}}],
+        [{"ipBlock": {"cidr": "::/0"}}],
+        [{"ipBlock": {"cidr": "::/1"}}, {"ipBlock": {"cidr": "8000::/1"}}],
+        [{"ipBlock": {"cidr": "198.51.100.0/24"}}],
+        [{"ipBlock": {"cidr": "10.0.1.0/24"}}],
+        [{"ipBlock": {"cidr": "10.0.1.8/32"}}],
+        [{"ipBlock": {"cidr": "not-a-cidr"}}],
+        [{"ipBlock": {"cidr": "192.0.2.0/24"}, "namespaceSelector": {}}],
+    ],
+    ids=[
+        "all-namespaces",
+        "split-default-route",
+        "all-pods",
+        "all-peers",
+        "default-route",
+        "ipv6-default-route",
+        "ipv6-split-default-route",
+        "unknown-network",
+        "sts-subnet",
+        "wrong-sts-interface",
+        "malformed-cidr",
+        "mixed-peer",
+    ],
+)
+def test_insights_unrestricted_egress_cannot_issue_health(insights_runtime, peers):
+    insights_runtime.policies[1]["spec"]["egress"][3]["to"].extend(peers)
+    with pytest.raises(CycleBlockedError, match="deployment_insights_.*egress"):
+        insights_runtime.kube.insights(**insights_runtime.args)
+
+
+@pytest.mark.parametrize(
+    "rule_index,field,value",
+    [
+        (0, "to", [{"namespaceSelector": {}}]),
+        (0, "to", [{"namespaceSelector": {"matchLabels": {"name": "kube-system"}}}]),
+        (1, "to", [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "adp-gateway"}}}]),
+        (1, "to", [{"namespaceSelector": {}, "podSelector": {"matchLabels": {"app": "bedrockgateway"}}}]),
+        (2, "ports", [{"port": 443, "protocol": "UDP"}]),
+        (2, "ports", [{"protocol": "TCP"}]),
+        (2, "ports", [{"port": 443, "endPort": 65535, "protocol": "TCP"}]),
+        (2, "ports", [{"port": "https", "protocol": "TCP"}]),
+        (2, "ports", []),
+        (2, "to", []),
+    ],
+)
+def test_insights_selector_and_port_drift_cannot_issue_health(insights_runtime, rule_index, field, value):
+    insights_runtime.policies[1]["spec"]["egress"][rule_index][field] = value
+    with pytest.raises(CycleBlockedError, match="deployment_insights_.*egress"):
+        insights_runtime.kube.insights(**insights_runtime.args)
+
+
+@pytest.mark.parametrize("drift", ["extra-policy", "missing-deny", "deny-grants-traffic", "limited-deny", "missing-sts", "paginated"])
+def test_insights_policy_set_must_be_complete_and_restrictive(insights_runtime, drift):
+    policies = insights_runtime.policies
+    if drift == "extra-policy":
+        policies.append({"metadata": {"name": "allow-all"}, "spec": {"podSelector": {}, "policyTypes": ["Egress"], "egress": [{}]}})
+    elif drift == "missing-deny":
+        policies.pop(0)
+    elif drift == "deny-grants-traffic":
+        policies[0]["spec"]["egress"] = [{}]
+    elif drift == "limited-deny":
+        policies[0]["spec"]["podSelector"] = {"matchLabels": {"app": "insights-emitter"}}
+    elif drift == "missing-sts":
+        policies[1]["spec"]["egress"].pop(2)
+    else:
+        original_get = insights_runtime.kube.get.side_effect
+        insights_runtime.kube.get.side_effect = lambda path, **kwargs: (
+            {"items": policies, "metadata": {"continue": "more"}} if path.endswith("/networkpolicies") else original_get(path, **kwargs)
+        )
+    with pytest.raises(CycleBlockedError, match="deployment_insights_"):
+        insights_runtime.kube.insights(**insights_runtime.args)
+
+
+@pytest.mark.parametrize("cidr", ["203.0.113.0/24", "203.0.113.64/26", "2001:db8:0:1::/64"])
+def test_insights_github_api_destinations_are_verified_when_enabled(insights_runtime, cidr):
+    insights_runtime.policies[1]["spec"]["egress"][3]["to"].append({"ipBlock": {"cidr": cidr}})
+    assert insights_runtime.kube.insights(**insights_runtime.args) == ["distiller-pod", "emitter-pod"]
+    assert len(insights_runtime.github.requests) == 1
+
+
+@pytest.mark.parametrize("drift", ["missing-s3", "paginated-s3", "public-sts", "wrong-vpc", "missing-interface", "unreadable"])
+def test_insights_aws_destination_reads_fail_closed(insights_runtime, drift):
+    ec2 = insights_runtime.ec2
+    if drift == "missing-s3":
+        ec2.describe_prefix_lists.return_value = {"PrefixLists": []}
+    elif drift == "paginated-s3":
+        ec2.describe_prefix_lists.return_value["NextToken"] = "more"
+    elif drift == "public-sts":
+        ec2.describe_vpc_endpoints.return_value["VpcEndpoints"][0]["PrivateDnsEnabled"] = False
+    elif drift == "wrong-vpc":
+        ec2.describe_network_interfaces.return_value["NetworkInterfaces"][0]["VpcId"] = "vpc-other"
+    elif drift == "missing-interface":
+        ec2.describe_network_interfaces.return_value = {"NetworkInterfaces": []}
+    else:
+        ec2.describe_prefix_lists.side_effect = TimeoutError("EC2 unavailable")
+    with pytest.raises((CycleBlockedError, TimeoutError)):
+        insights_runtime.kube.insights(**insights_runtime.args)
+
+
+@pytest.mark.parametrize("metadata", [{}, {"api": []}, {"api": ["0.0.0.0/0"]}, {"api": ["invalid"]}, {"web": ["203.0.113.0/24"]}])
+def test_insights_github_metadata_must_supply_bounded_api_ranges(insights_runtime, metadata):
+    insights_runtime.policies[1]["spec"]["egress"][3]["to"].append({"ipBlock": {"cidr": "203.0.113.0/24"}})
+    insights_runtime.github.metadata = metadata
+    with pytest.raises(CycleBlockedError, match="deployment_insights_.*egress"):
+        insights_runtime.kube.insights(**insights_runtime.args)
+
+
+def test_insights_github_metadata_failure_blocks_health(insights_runtime):
+    insights_runtime.policies[1]["spec"]["egress"][3]["to"].append({"ipBlock": {"cidr": "203.0.113.0/24"}})
+    insights_runtime.github.status = 503
+    with pytest.raises(httpx.HTTPStatusError):
+        insights_runtime.kube.insights(**insights_runtime.args)

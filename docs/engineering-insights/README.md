@@ -50,11 +50,16 @@ systems to an illustrative scorecard and investment decision.
 
 ## Module location and integration
 
-The EI-E1 delivery target is `modules/insights/` (EI-C01), with its own CI,
-`deploy.sh` and engine-contract pipeline; it is not deployed by this proposal.
-The existing [`modules/engineering-insights/`](../../modules/engineering-insights/README.md)
-README describes an earlier shared-capability proposal, not the EI-E1 module
-location. Detailed design and review material stays in `docs/engineering-insights/`.
+The independently deployable W1 Insights module skeleton lives in
+[`modules/insights/`](../../modules/insights/README.md); its [deployment
+boundary](architecture.md#6-engineering-insights-deployment-boundary-ei-c01)
+records the implemented infrastructure, CI, release and verification integration,
+not a deployed service. The earlier
+[`modules/engineering-insights/`](../../modules/engineering-insights/README.md)
+is a shared-capability proposal, not the EI-E1 module location. Detailed design and
+review material remains in `docs/engineering-insights/`. Emitter, distiller,
+generic API, analytical store and client behavior are not delivered by the
+module skeleton.
 See the [architecture's module boundary](architecture.md#5-module-and-trust-boundary)
 for current and target ownership.
 

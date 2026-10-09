@@ -44,6 +44,7 @@ ENVIRONMENT="$ADP_ENVIRONMENT"
 GATEWAY_ONLY=false
 AGENT_FACTORY_ONLY=false
 AGENT_CONTEXT_ONLY=false
+INSIGHTS_ONLY=false
 SKIP_AGENT_CONTEXT=false
 AGENT_CONTEXT_ENABLED="${AGENT_CONTEXT_ENABLED:-false}"
 DESTROY=false
@@ -66,6 +67,7 @@ while [ "$#" -gt 0 ]; do
     --gateway-only) GATEWAY_ONLY=true ;;
     --agent-factory-only) AGENT_FACTORY_ONLY=true ;;
     --agent-context-only) AGENT_CONTEXT_ONLY=true ;;
+    --insights-only) INSIGHTS_ONLY=true ;;
     --skip-agent-context) SKIP_AGENT_CONTEXT=true ;;
     --superplane-only|--skip-superplane)
       echo "Superplane is deployed from modules/domain-apps/superplane/; use its deploy.sh or module workflows." >&2
@@ -104,6 +106,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --gateway-only         Platform + gateway only"
       echo "  --agent-factory-only   Platform + agent-factory only"
       echo "  --agent-context-only   Platform + agent-context only"
+      echo "  --insights-only        Deploy isolated Insights infrastructure only"
       echo ""
       echo "Skip:"
       echo "  --skip-frontend        Skip frontend build and deploy"
@@ -146,10 +149,16 @@ if [ "$UPDATE_MODE" = true ] && [ "$CI_MODE" = true ]; then
   fail "--update and --ci are mutually exclusive"
 fi
 _SCOPE_COUNT=0
-for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY"; do
+for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$INSIGHTS_ONLY"; do
   [ "$_scope" != true ] || _SCOPE_COUNT=$((_SCOPE_COUNT + 1))
 done
 [ "$_SCOPE_COUNT" -le 1 ] || fail "Choose only one scope flag"
+if [ "$INSIGHTS_ONLY" = true ]; then
+  [ "$DESTROY" = false ] && [ "$UPDATE_MODE" = false ] && [ "$RESUME" = false ] && [ "$LOCAL_MODE" = false ] || fail "--insights-only cannot combine with destroy, update, resume, or local modes"
+  args=(--infra --env "$ENVIRONMENT" --region "$AWS_REGION")
+  if [ "$CI_MODE" = true ]; then args+=(--plan); fi
+  exec bash "$ROOT_DIR/modules/insights/deploy.sh" "${args[@]}"
+fi
 WORKER_MIGRATION=false
 if [ -n "${ADP_WORKER_MIGRATION_EVIDENCE:-}" ]; then
   [ "$UPDATE_MODE" = true ] && [ "$_SCOPE_COUNT" -eq 0 ] && [ "$SKIP_WEBHOOK_INGRESS" = false ] \

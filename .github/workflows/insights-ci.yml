@@ -1,5 +1,4 @@
-name: Engineering Insights schemas
-
+name: Insights CI
 on:
   pull_request:
     paths:
@@ -8,11 +7,32 @@ on:
       - 'docs/engineering-insights/lineage-schema.md'
       - '.github/workflows/insights-ci.yml'
   workflow_dispatch:
-
 permissions:
   contents: read
-
+concurrency:
+  group: ${{ github.workflow }}-insights-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
+  verify:
+    runs-on: arc-runner-org
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run isolated Insights contract tests
+        run: python3 -m unittest discover -s modules/insights/tests -p 'test_*.py'
+      - name: Check deploy entrypoint when present
+        run: |
+          if [ -f modules/insights/deploy.sh ]; then bash -n modules/insights/deploy.sh; fi
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.9.8'
+      - name: Validate Insights infrastructure without backend or AWS access
+        working-directory: modules/insights/platform
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+          terraform test
   validate-lineage:
     runs-on: arc-runner-org
     timeout-minutes: 10

@@ -11,7 +11,7 @@ Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Name = Annotated[str, Field(min_length=1, max_length=512)]
-Component = Literal["gateway-backend", "gateway-frontend", "gateway-migrations", "tools-facade"]
+Component = Literal["gateway-backend", "gateway-frontend", "gateway-migrations", "tools-facade", "insights"]
 
 
 class StrictEvidence(BaseModel):
@@ -46,6 +46,13 @@ class ReleaseArtifact(StrictEvidence):
             for path in self.assets:
                 if path.startswith("/") or ".." in path.split("/") or "\\" in path or any(ord(c) < 32 for c in path):
                     raise ValueError("unsafe build artifact path")
+        elif self.component == "insights":
+            if (
+                not self.assets
+                or len(self.assets) > 16
+                or any(not path.startswith("platform/") or not path.endswith(".tf") or ".." in path.split("/") for path in self.assets)
+            ):
+                raise ValueError("insights release requires bounded infrastructure hashes")
         elif self.image_digest is None or self.assets:
             raise ValueError("backend and migration releases require a container digest")
         return self
@@ -72,6 +79,9 @@ class RuntimeComponent(StrictEvidence):
         if self.component == "gateway-frontend":
             if self.asset_count == 0 or self.image_digest is not None:
                 raise ValueError("frontend runtime must verify published build bytes")
+        elif self.component == "insights":
+            if self.image_digest is None or not self.pod_uids or self.migration_head is not None or self.asset_count == 0:
+                raise ValueError("insights runtime requires serving pods and infrastructure evidence")
         elif self.image_digest is None or not self.pod_uids or (self.component != "tools-facade" and not self.migration_head):
             raise ValueError("runtime requires serving pods and actual schema evidence")
         if self.component == "gateway-backend" and self.tick_digest != self.image_digest:

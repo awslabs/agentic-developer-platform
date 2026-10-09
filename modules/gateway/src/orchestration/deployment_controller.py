@@ -29,6 +29,7 @@ DEPLOYMENT_KIND = "deployment_verification"
 PHASES = (ExecutionPhase.AWAITING_RUNTIME_VERIFICATION,)
 ADAPTERS = {
     "gateway-health-verification": frozenset({"gateway-backend", "gateway-frontend"}),
+    "insights-health-verification": frozenset({"insights"}),
     "alembic-single-head-verification": frozenset({"gateway-migrations"}),
 }
 # No rollback adapter is registered. A manifest name alone cannot authorize a

@@ -9,6 +9,7 @@ import re
 import ssl
 import time
 from datetime import UTC, datetime
+from ipaddress import ip_network
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -42,6 +43,16 @@ asyncio.run(asyncio.wait_for(probe(), timeout=12))
 def require(condition, reason):
     if not condition:
         raise CycleBlockedError(reason)
+
+
+def insights_networks(cidrs):
+    require(isinstance(cidrs, list) and cidrs and all(isinstance(cidr, str) for cidr in cidrs), "deployment_insights_egress_cidrs_invalid")
+    try:
+        networks = {ip_network(cidr) for cidr in cidrs}
+    except ValueError as exc:
+        raise CycleBlockedError("deployment_insights_egress_cidrs_invalid") from exc
+    require(all(network.prefixlen > 0 for network in networks), "deployment_insights_open_egress")
+    return networks
 
 
 def read_bytes(client, url, **kwargs):
@@ -105,6 +116,164 @@ class KubernetesRuntime:
             if not cursor:
                 return values
         raise CycleBlockedError("deployment_runtime_list_limit")
+
+    def insights_aws_networks(self, region):
+        vpc = self.description.get("resourcesVpcConfig", {}).get("vpcId")
+        require(vpc, "deployment_insights_egress_vpc_missing")
+        ec2 = self.scoped.client("ec2", config=AWS_BOUNDS)
+        prefixes = ec2.describe_prefix_lists(Filters=[{"Name": "prefix-list-name", "Values": [f"com.amazonaws.{region}.s3"]}])
+        require(not prefixes.get("NextToken") and len(prefixes.get("PrefixLists", [])) == 1, "deployment_insights_egress_s3_missing")
+        networks = insights_networks(prefixes["PrefixLists"][0].get("Cidrs"))
+        endpoints = ec2.describe_vpc_endpoints(
+            Filters=[{"Name": "vpc-id", "Values": [vpc]}, {"Name": "service-name", "Values": [f"com.amazonaws.{region}.sts"]}]
+        )
+        require(not endpoints.get("NextToken") and len(endpoints.get("VpcEndpoints", [])) == 1, "deployment_insights_egress_sts_missing")
+        endpoint = endpoints["VpcEndpoints"][0]
+        require(
+            endpoint.get("VpcId") == vpc
+            and endpoint.get("VpcEndpointType") == "Interface"
+            and endpoint.get("PrivateDnsEnabled") is True
+            and endpoint.get("State") == "available"
+            and endpoint.get("NetworkInterfaceIds"),
+            "deployment_insights_egress_sts_invalid",
+        )
+        interfaces = ec2.describe_network_interfaces(NetworkInterfaceIds=endpoint["NetworkInterfaceIds"])
+        rows = interfaces.get("NetworkInterfaces", [])
+        require(
+            not interfaces.get("NextToken")
+            and {row.get("NetworkInterfaceId") for row in rows} == set(endpoint["NetworkInterfaceIds"])
+            and all(row.get("VpcId") == vpc for row in rows),
+            "deployment_insights_egress_sts_invalid",
+        )
+        return networks | insights_networks([f"{row.get('PrivateIpAddress')}/32" for row in rows])
+
+    def insights_egress(self, region, public_client):
+        namespace = quote(self.namespace, safe="")
+        response = self.get(f"/apis/networking.k8s.io/v1/namespaces/{namespace}/networkpolicies", limit=10)
+        policies = response.get("items", [])
+        require(
+            not response.get("metadata", {}).get("continue")
+            and len(policies) == 2
+            and {policy.get("metadata", {}).get("name") for policy in policies} == {"deny-all", "gateway-s3-github-egress"},
+            "deployment_insights_egress_policy_set_invalid",
+        )
+        specs = {policy["metadata"]["name"]: policy.get("spec", {}) for policy in policies}
+        deny, allowed = specs["deny-all"], specs["gateway-s3-github-egress"]
+        require(
+            set(deny.get("policyTypes", [])) == {"Ingress", "Egress"}
+            and deny.get("podSelector") == {}
+            and not deny.get("egress")
+            and not deny.get("ingress"),
+            "deployment_insights_default_deny_missing",
+        )
+        require(
+            allowed.get("policyTypes") == ["Egress"] and allowed.get("podSelector") == {} and not allowed.get("ingress"),
+            "deployment_insights_egress_policy_missing",
+        )
+        dns = [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}}}]
+        gateway = [
+            {
+                "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "adp-gateway"}},
+                "podSelector": {"matchLabels": {"app": "bedrockgateway"}},
+            }
+        ]
+        seen, cidrs = set(), []
+        for rule in allowed.get("egress", []):
+            require(set(rule) == {"ports", "to"} and rule["ports"] and rule["to"], "deployment_insights_open_egress")
+            require(all(set(port) <= {"port", "protocol"} for port in rule["ports"]), "deployment_insights_egress_ports_invalid")
+            ports = {(port.get("port"), port.get("protocol", "TCP")) for port in rule["ports"]}
+            if ports == {(53, "UDP"), (53, "TCP")}:
+                require(rule["to"] == dns, "deployment_insights_egress_dns_invalid")
+                seen.add("dns")
+            elif ports == {(8080, "TCP")}:
+                require(rule["to"] == gateway, "deployment_insights_egress_gateway_invalid")
+                seen.add("gateway")
+            else:
+                require(ports == {(443, "TCP")}, "deployment_insights_egress_ports_invalid")
+                for peer in rule["to"]:
+                    require(set(peer) == {"ipBlock"} and set(peer["ipBlock"]) == {"cidr"}, "deployment_insights_egress_peer_invalid")
+                    cidrs.append(peer["ipBlock"]["cidr"])
+        require(seen == {"dns", "gateway"}, "deployment_insights_egress_policy_missing")
+        observed, aws_networks = insights_networks(cidrs), self.insights_aws_networks(region)
+        require(aws_networks <= observed, "deployment_insights_egress_aws_missing")
+        extra = observed - aws_networks
+        if extra:
+            client = public_client or httpx.Client(timeout=10, trust_env=False, follow_redirects=False)
+            try:
+                metadata = json.loads(read_bytes(client, "https://api.github.com/meta"))
+            finally:
+                if public_client is None:
+                    client.close()
+            github_networks = insights_networks(metadata.get("api"))
+            require(
+                all(any(network.version == approved.version and network.subnet_of(approved) for approved in github_networks) for network in extra),
+                "deployment_insights_egress_destination_unapproved",
+            )
+
+    def insights(self, *, digest, account, region, environment, public_client=None):
+        namespace = quote(self.namespace, safe="")
+        details = self.get(f"/api/v1/namespaces/{namespace}")
+        require(details.get("metadata", {}).get("name") == "adp-insights", "deployment_insights_namespace_mismatch")
+        require(
+            details["metadata"].get("labels", {}).get("pod-security.kubernetes.io/enforce") == "restricted",
+            "deployment_insights_pod_security_missing",
+        )
+        quota = self.get(f"/api/v1/namespaces/{namespace}/resourcequotas/insights-budget")
+        require(quota.get("spec", {}).get("hard", {}).get("pods") == "4", "deployment_insights_quota_missing")
+        self.insights_egress(region, public_client)
+        uids, release_found = [], False
+        for service in ("emitter", "distiller"):
+            name = "insights-" + service
+            deployment = self.get(f"/apis/apps/v1/namespaces/{namespace}/deployments/{name}")
+            metadata, spec, status = deployment["metadata"], deployment["spec"], deployment.get("status", {})
+            desired = spec.get("replicas", 0)
+            require(
+                not metadata.get("deletionTimestamp")
+                and isinstance(desired, int)
+                and 0 < desired <= 4
+                and status.get("observedGeneration", 0) >= metadata["generation"]
+                and status.get("updatedReplicas") == status.get("availableReplicas") == desired,
+                "deployment_insights_rollout_incomplete",
+            )
+            require(spec["template"]["spec"].get("serviceAccountName") == name, "deployment_insights_identity_mismatch")
+            service_account = self.get(f"/api/v1/namespaces/{namespace}/serviceaccounts/{name}")
+            require(
+                service_account.get("metadata", {}).get("annotations", {}).get("eks.amazonaws.com/role-arn")
+                == f"arn:aws:iam::{account}:role/adp-{environment}-insights-{service}",
+                "deployment_insights_identity_mismatch",
+            )
+            container = [item for item in spec["template"]["spec"]["containers"] if item.get("name") == service]
+            registry = f"{account}.dkr.ecr.{region}.amazonaws.com/adp-{environment}-insights-{service}"
+            require(
+                len(container) == 1 and re.fullmatch(re.escape(registry) + r"@sha256:[a-f0-9]{64}", container[0]["image"]),
+                "deployment_insights_registry_mismatch",
+            )
+            replicas = self.get(f"/apis/apps/v1/namespaces/{namespace}/replicasets", labelSelector=f"app={name}", limit=10)
+            require(not replicas.get("metadata", {}).get("continue"), "deployment_insights_replicas_unbounded")
+            owners = {
+                row["metadata"]["uid"]
+                for row in replicas.get("items", [])
+                if any(ref.get("uid") == metadata["uid"] and ref.get("controller") is True for ref in row["metadata"].get("ownerReferences", []))
+            }
+            pods = self.get(f"/api/v1/namespaces/{namespace}/pods", labelSelector=f"app={name}", limit=5)
+            require(not pods.get("metadata", {}).get("continue") and len(pods.get("items", [])) == desired, "deployment_insights_pods_missing")
+            for pod in pods["items"]:
+                conditions = pod.get("status", {}).get("conditions", [])
+                current = [item for item in pod.get("status", {}).get("containerStatuses", []) if item.get("name") == service]
+                require(
+                    not pod["metadata"].get("deletionTimestamp")
+                    and len(current) == 1
+                    and any(ref.get("uid") in owners and ref.get("controller") is True for ref in pod["metadata"].get("ownerReferences", []))
+                    and current[0].get("ready") is True
+                    and "running" in current[0].get("state", {})
+                    and current[0].get("imageID", "").rsplit("@", 1)[-1] == container[0]["image"].rsplit("@", 1)[-1]
+                    and any(item.get("type") == "Ready" and item.get("status") == "True" for item in conditions),
+                    "deployment_insights_pod_not_healthy",
+                )
+                uids.append(pod["metadata"]["uid"])
+            release_found |= container[0]["image"].endswith("@" + digest)
+        require(release_found, "deployment_insights_release_not_serving")
+        return sorted(uids)
 
     def schema(self, pod):
         name, uid = pod["metadata"]["name"], pod["metadata"]["uid"]
@@ -217,6 +386,50 @@ class PilotRuntimeReader:
             and description.get("arn") == f"arn:aws:eks:{artifact.region}:{artifact.account_id}:cluster/{description['name']}",
             "deployment_runtime_target_changed",
         )
+        if artifact.component == "insights":
+            require(namespace == "adp-insights" and artifact.image_digest is not None, "deployment_insights_release_image_missing")
+            bucket = f"adp-{environment}-insights-evidence"
+            s3 = scoped.client("s3", config=AWS_BOUNDS)
+            s3.head_bucket(Bucket=bucket, ExpectedBucketOwner=artifact.account_id)
+            version = s3.get_bucket_versioning(Bucket=bucket, ExpectedBucketOwner=artifact.account_id)
+            require(version.get("Status") == "Enabled", "deployment_insights_versioning_missing")
+            encryption = s3.get_bucket_encryption(Bucket=bucket, ExpectedBucketOwner=artifact.account_id)
+            rules = encryption.get("ServerSideEncryptionConfiguration", {}).get("Rules", [])
+            require(
+                len(rules) == 1
+                and rules[0].get("ApplyServerSideEncryptionByDefault", {}).get("SSEAlgorithm") == "aws:kms"
+                and rules[0]["ApplyServerSideEncryptionByDefault"]
+                .get("KMSMasterKeyID", "")
+                .startswith(f"arn:aws:kms:{artifact.region}:{artifact.account_id}:key/"),
+                "deployment_insights_encryption_missing",
+            )
+            block = s3.get_public_access_block(Bucket=bucket, ExpectedBucketOwner=artifact.account_id)["PublicAccessBlockConfiguration"]
+            require(
+                all(block.get(name) is True for name in ("BlockPublicAcls", "IgnorePublicAcls", "BlockPublicPolicy", "RestrictPublicBuckets")),
+                "deployment_insights_bucket_public",
+            )
+            kube = self.kubernetes(scoped, description, namespace)
+            try:
+                uids = kube.insights(
+                    digest=artifact.image_digest,
+                    account=artifact.account_id,
+                    region=artifact.region,
+                    environment=environment,
+                    public_client=self.public_client,
+                )
+            finally:
+                kube.close()
+            return RuntimeComponent(
+                component="insights",
+                actual_revision=artifact.source_revision,
+                artifact_hash=artifact_hash,
+                image_digest=artifact.image_digest,
+                healthy=True,
+                evidence_ref=evidence_ref,
+                observed_at=datetime.now(UTC),
+                pod_uids=uids,
+                asset_count=len(artifact.assets),
+            )
         if artifact.component == "gateway-frontend":
             count = self.frontend(scoped, artifact, environment)
             return RuntimeComponent(

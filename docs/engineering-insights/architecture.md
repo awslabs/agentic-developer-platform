@@ -4,6 +4,11 @@ Status: proposed architecture for [Engineering Insights (EI-E1)](https://github.
 
 Wave 1 has filed delivery stories. EI-E1 owns the later-wave goals, but the W2–W5 delivery story IDs have not been assigned in its [issue map](https://github.com/aws-e/adp/issues/7295); they are marked **story pending** below rather than given invented IDs. EI-D01 owns this documentation, not the implementation of those later waves.
 
+The EI-C01 module skeleton now provides the deployment infrastructure and
+integration described in [section 6](#6-engineering-insights-deployment-boundary-ei-c01).
+That implementation does not establish deployment or the later service capabilities
+described as targets below.
+
 ```text
 ADP / tracker / CI producers → bounded export + emitter → project Evidence Lake
     → evidence store + catalog → metric engine → scorecard + data-trust panel
@@ -66,3 +71,153 @@ interpreted as observed rollout or live acceptance.
 **Target (EI-C01; EI-S02, EI-S03 and EI-S04 for bounded gateway changes; EI-E1 W2–W4 stories pending):** The EI-E1 [module-boundary decision 8](https://github.com/aws-e/adp/issues/7295) places every Insights-specific service, job, schema, Terraform resource and pipeline in `modules/insights`, with its own CI, `deploy.sh` and engine-contract deployment pipeline. Gateway changes are limited to lineage/labels on its own plan models (EI-S02), `project_id` on flows (EI-S03) and a bounded, read-only export endpoint (EI-S04); Insights does not reach into gateway/engine tables. Downstream integrations use explicit interfaces, not hidden shared database access. The older shared-capability design remains useful for external-project publishing and isolation rules, but its proposed module path is not the EI-E1 delivery location.
 
 **Target (EI-C01, EI-S03, EI-S04; EI-E1 W2–W4 access stories pending):** Authenticate producers, exports, queries and publishers against the tenant and registered project. Scope objects, catalogs, caches, grants and exports to that boundary; require access to each project for an aggregate. Source-provided IDs, bucket keys, labels and untrusted issue content cannot authorize a read or write. Quarantine failed validation and expose coverage gaps; restrict individual evidence, raw transcripts and sensitive cost details. Apply least privilege to service identities and Evidence Lake prefixes. Agents do not receive AWS roles; each owning component deploys via its existing authorized pipeline.
+
+## 6. Engineering Insights deployment boundary (EI-C01)
+
+This section describes the independently deployable W1 Insights module. It is
+implementation architecture, not evidence that the service has been deployed or
+that emitter/distiller implementations are complete. The broader shared-product
+proposal and lineage schema remain separate design documents.
+
+### Ownership and flow
+
+The independently deployable module lives in `modules/insights/`. Its
+`emitter/`, `distiller/` and `schemas/` directories currently mark ownership;
+the emitter and distiller implementations are delivered by their own stories.
+The gateway continues to own its own data and may later add a bounded internal
+export endpoint, but does not host these services. Agents never receive a deploy
+role or direct AWS permissions.
+
+An Insights-only pull request selects `.github/workflows/insights-ci.yml`, not
+Gateway CI. CI runs offline contract tests, Terraform validation and a mocked
+IAM-policy test; it does not apply infrastructure. On a path-filtered push to
+`main`, `.github/workflows/insights-deploy.yml` selects the dev protected
+environment. An engine or operator can dispatch the same workflow with an
+approved source revision, definition revision, environment, stage and mode.
+Prod is dispatch-only and requires a reviewer on its protected GitHub
+environment. The workflow checks source ancestry and the unchanged workflow
+definition before assuming the protected deployment role, then checks the
+selected account against SSM. Plan mode cannot publish a deployed-release
+artifact. A successful apply publishes a run-bound context artifact and an
+`adp-release-insights` artifact; those artifacts are **not** runtime acceptance.
+
+`modules/insights/deploy.sh` owns `--infra`, `--emitter`, `--distiller` and
+`--verify`, plus `--plan` and policy-only `--bootstrap-ci`. Infra converges an
+isolated Terraform state. Emitter and distiller updates require immutable,
+account-bound ECR digests; a later stage retains the other service's previously
+recorded digest. Missing service images do not become placeholder Deployments.
+When actual images are supplied, Deployments begin at zero replicas until the
+owning rollout explicitly enables them. Re-applying the same saved configuration
+is intended to produce no changes; the reviewer verifies that against a real
+dev target after deployment, not from mocked CI tests.
+
+The Terraform root defines the `adp-<env>-insights-evidence` versioned S3 bucket,
+KMS encryption, the `assurance/v1/…/insights/` object layout, private-bucket
+controls, separate emitter/distiller IRSA roles and ECR repositories. In
+`adp-insights`, quota and restricted pod security accompany a deny-all ingress
+and egress policy. Egress is then allowed only to DNS in `kube-system`, the
+gateway backend, the region's S3 prefix list, the platform's private regional STS
+endpoint, and explicitly supplied GitHub API CIDRs. STS exchanges the service's
+identity token for its scoped AWS credentials. Terraform discovers the existing
+endpoint in the platform VPC and permits HTTPS only to its interface IPs as `/32`
+destinations; no additional endpoint is created. Both service accounts request
+regional STS. Planning fails if that endpoint lacks private DNS or network
+interfaces, rather than opening broader egress. Re-apply Insights after endpoint
+replacement to refresh those addresses. The bootstrap policy includes the
+region-scoped EC2 read permissions needed for endpoint and prefix-list discovery.
+Empty GitHub CIDRs mean no GitHub egress; unrestricted CIDRs are rejected.
+The emitter can put only under the Insights object prefix; the distiller may
+read other assurance evidence but can put only into Insights results. No role
+is attached to an agent.
+
+### Machine identity and deployment authority
+
+The Kubernetes service accounts `insights-emitter` and `insights-distiller`
+select their *separate* AWS IRSA roles for scoped evidence access; they are not
+ADP user accounts. A platform administrator must register the service workload
+identities under the selected organization using the existing `adp admin
+service-account create --identity-type sql-iam` flow, binding each exact IRSA
+role ARN to its own ADP machine service account. The CLI registration mints no
+AWS credential. The service implementations will use those ADP machine
+identities for authorized model calls and gateway-mediated GitHub App token
+minting; do not copy a GitHub App private key or a human token into a Pod.
+Registration, grants and actual invocation checks belong to the service
+stories, not to this infrastructure skeleton.
+
+Before the first authorized pipeline run, the platform administrator confirms
+the account and exact runner role using the canonical deployment guide, checks
+that `/adp/<env>/platform/account-id` exists in SSM in that account, reviews the
+IAM policy printed by `deploy.sh --bootstrap-ci --account <confirmed-account>`,
+and applies it to the protected deployment runner role. This supplemental policy
+has only exact-role IAM reads: it grants no role creation, policy or trust writes,
+boundary changes, or `PassRole`. Those permissions remain exclusively with the
+platform's operator-owned workload admission mechanism in
+`platform/automation-infra/workload-inventory.tf`. The operator first bootstraps
+`adp-<env>-insights-emitter` and `adp-<env>-insights-distiller` with independently
+reviewed boundaries, then admits their exact role-to-boundary entries through
+that mechanism. Import the bootstrapped roles into the Insights Terraform state
+at `aws_iam_role.service["emitter"]` and `aws_iam_role.service["distiller"]` before
+the first module apply. Boundary policies are never created or modified by this
+module. Complete platform admission before granting the deployment identity
+access to the `adp-insights` Kubernetes namespace.
+
+Copy only these two approved inventory entries into the protected GitHub
+environment variable `ADP_INSIGHTS_ROLE_BOUNDARIES` as a JSON object mapping
+exact role ARNs to their boundary policy ARNs. The workflow passes it as
+`TF_VAR_deployment_role_boundaries`; local operator runs must supply that same
+Terraform input. Missing entries, incorrect environment/account targets and
+malformed boundaries fail planning. Both role resources preserve their configured
+boundaries; a different but syntactically valid boundary cannot override the
+platform's IAM enforcement of the operator-approved value. Do not attach a
+separate wildcard IAM grant to make deployment succeed.
+
+They must configure
+`adp-insights-deploy-dev` without a reviewer and
+`adp-insights-deploy-prod` with a reviewer, binding the existing trusted
+role through `ADP_INSIGHTS_DEPLOY_ROLE_ARN`. The trusted deployment action
+requires the reviewed `adp-…-trusted-deployment` role convention. Account,
+region, role, GitHub API CIDRs and organization identities are private operator
+configuration, never values committed to public docs. This prerequisite has
+not been verified or performed by this change.
+
+### Verification and recovery
+
+The deployment engine maps only Insights paths to the `insights` component.
+Its manifest entry remains **unresolved** until an owner proves the registered
+environment connection's account, cluster and `adp-insights` namespace, pins the
+reviewed workflow revision and approves an exact service image input. D3's
+`insights-health-verification` re-reads the Evidence Lake bucket controls and
+Kubernetes network/identity restrictions, and requires both Deployments to
+have owned, ready Pods; at least one service image digest must match the release. An infra-only
+or zero-replica release is intentionally not a healthy-service receipt. After
+emitter and distiller images exist, the engine owns an actual dispatch artifact
+and receipt check at L1; the reviewer owns the dev plan and repeat-apply
+transcript; the L1 evaluator owns the live out-of-prefix AccessDenied check.
+None of those live checks is established by this PR.
+
+An operator can use `platform/scripts/deploy-all.sh --insights-only` for the
+module-only entrypoint; `--ci` makes that route plan-only. The phased
+`platform/scripts/undeploy.sh --insights-only` selects Insights before its
+shared platform prerequisites and still requires typed account confirmation.
+**This confirmed teardown permanently deletes Insights evidence, including object
+versions and delete markers, before removing the bucket.** The orchestrator empties
+the bucket explicitly; Terraform's `force_destroy = false` does not prevent this
+purge. Before confirming teardown, satisfy the applicable retention requirements
+and create and verify a backup outside the selected resources. Do not use teardown
+as a deployment retry or rollback while evidence must be retained. For an
+image regression, run the owning pipeline again with a previously reviewed
+immutable digest after the usual approval; do not bypass the protected
+pipeline or mutate the gateway deployment.
+
+Offline checks from the repository root:
+
+```bash
+python3 -m unittest discover -s modules/insights/tests -p 'test_*.py'
+terraform -chdir=modules/insights/platform init -backend=false -input=false
+terraform -chdir=modules/insights/platform validate
+terraform -chdir=modules/insights/platform test
+```
+
+The Terraform test uses mock providers and changes no cloud resources. A real
+`--plan` or repeat-apply check requires a separately confirmed target and the
+platform administrator's permissions; it must not run merely to validate a PR.

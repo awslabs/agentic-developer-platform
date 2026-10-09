@@ -1,0 +1,739 @@
+{
+  "version": 1,
+  "issue": 7304,
+  "updated_at": "2026-10-09T22:54:43.106Z",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Run Insights checks independently of gateway changes",
+      "status": "in_progress",
+      "taskIds": [
+        "EI-C01-AC01-c1",
+        "EI-C01-AC01-t1",
+        "EI-C01-AC01-t2",
+        "EI-C01-AC01-t3",
+        "EI-C01-AC01-c2",
+        "EI-C01-AC01-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Prepare repeatable Insights deployment without granting agents cloud access",
+      "status": "blocked",
+      "taskIds": [
+        "EI-C01-AC02-c1",
+        "EI-C01-AC02-c2",
+        "EI-C01-AC02-t1",
+        "EI-C01-AC02-t2",
+        "EI-C01-AC02-t3",
+        "EI-C01-AC02-c3",
+        "EI-C01-AC02-t4",
+        "EI-C01-AC02-t5",
+        "EI-C01-AC02-c4",
+        "EI-C01-AC02-t6",
+        "EI-C01-AC02-t7",
+        "EI-C01-AC02-t8",
+        "EI-C01-AC02-t9"
+      ],
+      "completed": 12,
+      "total": 13
+    },
+    {
+      "id": "P3",
+      "title": "Connect Insights releases and health verification to the deployment engine",
+      "status": "in_progress",
+      "taskIds": [
+        "EI-C01-AC03-c1",
+        "EI-C01-AC03-c-wire",
+        "EI-C01-AC03-t1",
+        "EI-C01-AC03-t2",
+        "EI-C01-AC03-t3",
+        "EI-C01-AC03-t4",
+        "EI-C01-AC03-c2",
+        "EI-C01-AC03-t5",
+        "EI-C01-AC03-t6",
+        "EI-C01-AC03-c3",
+        "EI-C01-AC03-t7"
+      ],
+      "completed": 9,
+      "total": 11
+    },
+    {
+      "id": "P4",
+      "title": "Prevent the emitter from writing outside its evidence area",
+      "status": "blocked",
+      "taskIds": [
+        "EI-C01-AC04-c1",
+        "EI-C01-AC04-t1",
+        "EI-C01-AC04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Make the new module and its operational boundaries understandable",
+      "status": "done",
+      "taskIds": [
+        "EI-C01-AC09-c1",
+        "EI-C01-AC09-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "EI-C01-AC01-c1",
+      "kind": "code",
+      "criterion": "EI-C01-AC01",
+      "title": "Create an isolated Insights module and path-scoped CI workflow",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights",
+        ".github/workflows/insights-ci.yml"
+      ],
+      "note": "Published module isolation and path-scoped CI remain intact. Historical routing confirmation remains separately pending. Prior implementation: e5ba76c.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run Insights checks independently of gateway changes"
+      },
+      "commits": [
+        "e5ba76c"
+      ]
+    },
+    {
+      "id": "EI-C01-AC01-t1",
+      "kind": "test",
+      "criterion": "EI-C01-AC01",
+      "title": "Check path filtering with workflow contract tests and an insights-only PR CI run list",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_ci_contract.py"
+      ],
+      "note": "Local routing contracts passed within this turn's 29-test Insights suite. Independent confirmation of the historical run remains in AC01-t3.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run Insights checks independently of gateway changes"
+      }
+    },
+    {
+      "id": "EI-C01-AC01-t2",
+      "kind": "test",
+      "criterion": "EI-C01-AC01",
+      "title": "Check that an insights-only change does not trigger gateway CI",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_ci_contract.py"
+      ],
+      "note": "Negative-path contract passed within the 29-test Insights suite; gateway workflow filters are unchanged. Historical CI observation remains separate.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run Insights checks independently of gateway changes"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-c1",
+      "kind": "code",
+      "criterion": "EI-C01-AC02",
+      "title": "Provide staged, idempotent deploy and plan commands plus admin bootstrap policy",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/deploy.sh"
+      ],
+      "note": "Revisited for the new F1 workload-admission finding. Removed bootstrap IAM mutations and PassRole; IAM reads now name only emitter and distiller. Existing staged deployment behavior is preserved. All 13 deploy-script tests pass, including the regression that failed before repair. Local repair awaits publication; prior implementation: 2d00157.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      },
+      "commits": [
+        "2d00157"
+      ]
+    },
+    {
+      "id": "EI-C01-AC02-c2",
+      "kind": "code",
+      "criterion": "EI-C01-AC02",
+      "title": "Define evidence storage, encryption, roles, images and namespace networking",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/platform",
+        ".github/workflows/insights-deploy.yml"
+      ],
+      "note": "Revisited for F1: both service roles now preserve their configured operator-approved boundaries. Planning rejects absent or incorrectly targeted role entries and malformed boundaries. Protected workflow configuration supplies the inventory; platform admission remains authoritative. Nine Terraform mock-provider tests and two admission-verifier unit tests pass. Prior infrastructure implementation: 7338047.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      },
+      "commits": [
+        "7338047"
+      ]
+    },
+    {
+      "id": "EI-C01-AC02-t1",
+      "kind": "test",
+      "criterion": "EI-C01-AC02",
+      "title": "Run offline deploy-script tests",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_deploy_script.py"
+      ],
+      "note": "All 13 deploy-script tests pass within the 29-test Insights suite; bash syntax also passes. AWS, Terraform deployment and Kubernetes calls are stubbed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-t2",
+      "kind": "test",
+      "criterion": "EI-C01-AC02",
+      "title": "Capture dev plan and second-run zero-change transcript on deployed target",
+      "status": "blocked",
+      "covers": [
+        "EI-C01-AC02-c1",
+        "EI-C01-AC02-c2"
+      ],
+      "files": [],
+      "note": "deployed-target: reviewer owns this evidence after administrator bootstrap, workload admission and authorized deployment; deferred from code merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC03-c1",
+      "kind": "code",
+      "criterion": "EI-C01-AC03",
+      "title": "Dispatch staged Insights releases and publish a release artifact",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/insights-deploy.yml"
+      ],
+      "note": "Dispatch and artifact behavior retained. Workflow now passes the protected role-boundary inventory to Terraform; release contracts and YAML parsing pass. No live dispatch performed. Prior implementation: 42904b6.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      },
+      "commits": [
+        "42904b6"
+      ]
+    },
+    {
+      "id": "EI-C01-AC03-c-wire",
+      "kind": "code",
+      "criterion": "EI-C01-AC03",
+      "title": "Wire Insights path mapping, deployment manifest, D3 adapter and platform entrypoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/teardown.py",
+        ".github/workflows/undeploy.yml"
+      ],
+      "note": "Published wiring and teardown integration retained unchanged. Prior commits: d85d01b, 7ed408f.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      },
+      "commits": [
+        "d85d01b",
+        "7ed408f"
+      ]
+    },
+    {
+      "id": "EI-C01-AC03-t1",
+      "kind": "test",
+      "criterion": "EI-C01-AC03",
+      "title": "Run offline D3 and platform integration tests",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_insights_integration.py",
+        "platform/scripts/tests/test_teardown.py"
+      ],
+      "note": "Prior 359-test deployment/Insights/Superplane evidence and teardown evidence retained for unchanged implementation. Controller-supplied Gateway and Superplane CI passed at 66d7068. Prior test commit: 408d6c2.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      },
+      "commits": [
+        "408d6c2"
+      ]
+    },
+    {
+      "id": "EI-C01-AC03-t2",
+      "kind": "test",
+      "criterion": "EI-C01-AC03",
+      "title": "Capture engine-dispatched run artifact and D3 receipt",
+      "status": "blocked",
+      "covers": [
+        "EI-C01-AC03-c1",
+        "EI-C01-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: engine owns this evidence after authorized deployment and target/image approval; deferred from code merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      }
+    },
+    {
+      "id": "EI-C01-AC04-c1",
+      "kind": "code",
+      "criterion": "EI-C01-AC04",
+      "title": "Limit emitter writes to the Insights evidence prefix",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/platform"
+      ],
+      "note": "Scoped service inline permissions remain unchanged; service roles additionally preserve operator-approved boundaries.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent the emitter from writing outside its evidence area"
+      }
+    },
+    {
+      "id": "EI-C01-AC04-t1",
+      "kind": "test",
+      "criterion": "EI-C01-AC04",
+      "title": "Test emitter policy allows scoped writes and rejects out-of-prefix writes",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC04-c1"
+      ],
+      "files": [
+        "modules/insights/platform/tests/emitter-policy.tftest.hcl"
+      ],
+      "note": "Prefix allow/deny assertions passed again within nine Terraform 1.9.8 mock-provider runs. This does not establish live IAM denial. Prior test commit: 42d5bdd.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent the emitter from writing outside its evidence area"
+      },
+      "commits": [
+        "42d5bdd"
+      ]
+    },
+    {
+      "id": "EI-C01-AC04-t2",
+      "kind": "test",
+      "criterion": "EI-C01-AC04",
+      "title": "Capture live emitter out-of-prefix AccessDenied transcript",
+      "status": "blocked",
+      "covers": [
+        "EI-C01-AC04-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: L1 live evaluator owns the denial transcript after authorized deployment; deferred from code merge.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent the emitter from writing outside its evidence area"
+      }
+    },
+    {
+      "id": "EI-C01-AC09-c1",
+      "kind": "code",
+      "criterion": "EI-C01-AC09",
+      "title": "Document the Insights architecture and deployment manifest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/architecture.md",
+        "docs/engineering-insights/README.md",
+        "docs/adp-platform-deployment/deployment-manifest.md",
+        "modules/insights/README.md"
+      ],
+      "note": "Updated operational handoff for F1: operator-owned admission, boundary configuration, exact-role bootstrap reads, and importing pre-created roles before module apply. Existing ownership and live-check boundaries remain intact. Prior implementation: c105b19.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the new module and its operational boundaries understandable"
+      },
+      "commits": [
+        "c105b19"
+      ]
+    },
+    {
+      "id": "EI-C01-AC09-t1",
+      "kind": "test",
+      "criterion": "EI-C01-AC09",
+      "title": "Check architecture section and run public-documentation scan",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC09-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_architecture_doc.py"
+      ],
+      "note": "Both architecture-document tests passed within the 29-test Insights suite. Public-documentation scan checked 1,476 files with zero findings after the handoff updates.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the new module and its operational boundaries understandable"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-t3",
+      "kind": "test",
+      "criterion": "EI-C01-AC02",
+      "title": "Run offline Terraform configuration and namespace policy tests",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC02-c2"
+      ],
+      "files": [
+        "modules/insights/tests/test_platform_contract.py"
+      ],
+      "note": "Terraform 1.9.8 format, validation and all nine mock-provider runs pass. Platform contract tests pass within the 29-test Insights suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC03-t3",
+      "kind": "test",
+      "criterion": "EI-C01-AC03",
+      "title": "Test release dispatch, pinned source and run-bound artifact contracts offline",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_release_contract.py"
+      ],
+      "note": "Release contracts passed within the 29-test Insights suite, including the protected boundary-inventory input. Workflow YAML parses successfully. Artifact behavior remains unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      }
+    },
+    {
+      "id": "EI-C01-AC03-t4",
+      "kind": "test",
+      "criterion": "EI-C01-AC03",
+      "title": "Verify optional Insights teardown preserves Superplane phase order and workflow summary",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/features/test_superplane_registration.py",
+        "modules/insights/tests/test_platform_integration.py",
+        "platform/scripts/teardown.py",
+        ".github/workflows/undeploy.yml"
+      ],
+      "note": "Prior Superplane and teardown evidence retained for unchanged content. Insights platform-integration contracts also passed within this turn's module suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      }
+    },
+    {
+      "id": "EI-C01-AC03-c2",
+      "kind": "code",
+      "criterion": "EI-C01-AC03",
+      "title": "Reconcile deployment evidence validation without losing Insights or base component behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_runtime_contract.py"
+      ],
+      "note": "Published component-validation repair remains unchanged. Prior integration evidence and controller-supplied Gateway CI at 66d7068 are retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      }
+    },
+    {
+      "id": "EI-C01-AC03-t5",
+      "kind": "test",
+      "criterion": "EI-C01-AC03",
+      "title": "Test merged component evidence rules with offline positive and negative fixtures",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_runtime_contract.py"
+      ],
+      "note": "Prior 359-test integration evidence retained. Component implementation and tests are untouched by the workload-admission repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      }
+    },
+    {
+      "id": "EI-C01-AC03-t6",
+      "kind": "test",
+      "criterion": "EI-C01-AC03",
+      "title": "Verify reconciled deployment integration with PostgreSQL fixtures, full relevant suites and final-head CI",
+      "status": "in_progress",
+      "covers": [
+        "EI-C01-AC03-c2",
+        "EI-C01-AC03-c-wire",
+        "EI-C01-AC03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_controller.py",
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Controller supplied passing required checks for 66d7068b38527600b97447b6f7cfee97cc6d383c, including Gateway's eight shards, Test/Build, Superplane domain tests and Insights verify. Prior 359-test local evidence remains applicable to unchanged gateway code. The new workload-admission repair passes its affected-package checks but is unpublished; final-head CI remains pending. Skipped Superplane jobs are not counted as passes.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-c3",
+      "kind": "code",
+      "criterion": "EI-C01-AC02",
+      "title": "Make both service pod templates satisfy restricted security admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/platform/workloads.tf"
+      ],
+      "note": "RuntimeDefault seccomp and restricted namespace enforcement remain intact and unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-t4",
+      "kind": "test",
+      "criterion": "EI-C01-AC02",
+      "title": "Test restricted pod admission settings with mock-provider workload plans",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC02-c3"
+      ],
+      "files": [
+        "modules/insights/platform/tests/emitter-policy.tftest.hcl"
+      ],
+      "note": "Restricted namespace and seccomp assertions passed again within the nine Terraform mock-provider runs.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-t5",
+      "kind": "test",
+      "criterion": "EI-C01-AC02",
+      "title": "Verify restricted egress supports service credential exchange",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC02-c2",
+        "EI-C01-AC02-c4"
+      ],
+      "files": [
+        "modules/insights/platform/tests/emitter-policy.tftest.hcl",
+        "modules/insights/tests/test_deploy_script.py"
+      ],
+      "note": "STS configuration, endpoint rejection and bootstrap network-read assertions passed again. Mocked checks do not establish live connectivity.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-c4",
+      "kind": "code",
+      "criterion": "EI-C01-AC02",
+      "title": "Permit service credential exchange through the existing private STS endpoint",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/platform/versions.tf",
+        "modules/insights/platform/workloads.tf",
+        "modules/insights/deploy.sh",
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "Private STS endpoint reuse, exact-address egress and rejection behavior remain unchanged by the admission repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC01-t3",
+      "kind": "test",
+      "criterion": "EI-C01-AC01",
+      "title": "Confirm historical Insights-only workflow routing with controller-verified CI records",
+      "status": "open",
+      "covers": [
+        "EI-C01-AC01-c1"
+      ],
+      "files": [],
+      "note": "Controller must supply the complete run list for the Insights-only revision/event associated with run 37954505466. Supplied CI for the mixed-change head 66d7068 does not establish this historical observation. Direct GitHub access is outside this worker's authority.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run Insights checks independently of gateway changes"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-t6",
+      "kind": "test",
+      "criterion": "EI-C01-AC02",
+      "title": "Test fresh-state image output handling and state-read failures with offline fixtures",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_deploy_script.py"
+      ],
+      "note": "Fresh-state, saved-image and failed/malformed-read regressions passed again within the 13 deploy-script tests. Prior Terraform 1.9.8 empty-state evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-t7",
+      "kind": "test",
+      "criterion": "EI-C01-AC02",
+      "title": "Test verification from clean and stale target contexts with offline fixtures",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_deploy_script.py"
+      ],
+      "note": "Clean/stale-context, explicit-target, failure-propagation and temporary-config cleanup regressions passed again within the deploy-script suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC01-c2",
+      "kind": "code",
+      "criterion": "EI-C01-AC01",
+      "title": "Preserve module and lineage-schema validation when reconciling the newer base",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/insights-ci.yml",
+        "modules/insights/schemas/README.md"
+      ],
+      "note": "Reconciled validation jobs, schema-document triggers, read-only permissions, concurrency and schema documentation remain unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run Insights checks independently of gateway changes"
+      }
+    },
+    {
+      "id": "EI-C01-AC01-t4",
+      "kind": "test",
+      "criterion": "EI-C01-AC01",
+      "title": "Test combined module and schema CI with offline workflow contracts and lineage fixtures",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC01-c2"
+      ],
+      "files": [
+        "modules/insights/tests/test_ci_contract.py",
+        "modules/insights/schemas/test_validate.py",
+        "modules/insights/schemas/test_traceability.py"
+      ],
+      "note": "Prior schema evidence retained for unchanged content. Controller supplied passing validate-lineage at 66d7068; module workflow contracts passed in this turn's 29-test suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Run Insights checks independently of gateway changes"
+      }
+    },
+    {
+      "id": "EI-C01-AC03-c3",
+      "kind": "code",
+      "criterion": "EI-C01-AC03",
+      "title": "Reject network-policy drift before issuing Insights health evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_runtime_reader.py",
+        "modules/insights/README.md"
+      ],
+      "note": "Repair e0ee1af validates the complete policy set, selectors, ports and independently read destinations; unavailable evidence fails closed. Runtime implementation is unchanged, with controller-supplied Gateway CI passing at 66d7068.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      }
+    },
+    {
+      "id": "EI-C01-AC03-t7",
+      "kind": "test",
+      "criterion": "EI-C01-AC03",
+      "title": "Test health-adapter egress restrictions with offline Kubernetes, AWS and HTTP fixtures",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_runtime_reader.py",
+        "modules/gateway/tests/orchestration/test_insights_integration.py"
+      ],
+      "note": "Prior 81 focused and 359 integration test results retained for unchanged runtime code. Regressions cover policy broadening, ports, destinations, target binding and failed metadata reads. Service calls are mocked.",
+      "planStep": {
+        "id": "P3",
+        "title": "Connect Insights releases and health verification to the deployment engine"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-t8",
+      "kind": "test",
+      "criterion": "EI-C01-AC02",
+      "title": "Test that bootstrap policy cannot bypass role admission with offline policy fixtures",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_deploy_script.py"
+      ],
+      "note": "Added for the new F1 finding. Regression reproduced unconditional CreateRole, PutRolePolicy, trust-update and PassRole grants before repair. After repair, bootstrap grants none of the tested IAM mutations for either approved service name or an unreviewed name; exact-role read assertions also pass. No AWS calls execute.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    },
+    {
+      "id": "EI-C01-AC02-t9",
+      "kind": "test",
+      "criterion": "EI-C01-AC02",
+      "title": "Test approved service boundaries and rejection paths with Terraform mocks and operator-admission fixtures",
+      "status": "done",
+      "covers": [
+        "EI-C01-AC02-c2"
+      ],
+      "files": [
+        "modules/insights/platform/tests/emitter-policy.tftest.hcl",
+        "modules/insights/tests/test_workload_admission.py",
+        "modules/insights/tests/test_release_contract.py"
+      ],
+      "note": "Added for F1. Terraform 1.9.8 mocks prove both roles preserve distinct approved boundaries and reject absent admission, wrong role targets, null/wildcard and cross-account boundaries. Offline tests invoke the existing platform admission verifier: both approved roles pass; missing or different same-account boundaries fail. Workflow configuration wiring is covered. Nine Terraform runs and all 29 Insights tests pass; this is not live IAM evidence.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prepare repeatable Insights deployment without granting agents cloud access"
+      }
+    }
+  ]
+}
