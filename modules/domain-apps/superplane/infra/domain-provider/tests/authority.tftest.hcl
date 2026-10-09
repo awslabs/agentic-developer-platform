@@ -64,8 +64,8 @@ run "session_tag_trust_uses_supported_conditions" {
   assert {
     condition = (
       length(jsondecode(aws_iam_role.provider.assume_role_policy).Statement) == 2 &&
-      jsondecode(aws_iam_role.provider.assume_role_policy).Statement[0].Action == ["sts:AssumeRole"] &&
-      jsondecode(aws_iam_role.provider.assume_role_policy).Statement[1].Action == ["sts:TagSession"] &&
+      jsondecode(aws_iam_role.provider.assume_role_policy).Statement[0].Action == "sts:AssumeRole" &&
+      jsondecode(aws_iam_role.provider.assume_role_policy).Statement[1].Action == "sts:TagSession" &&
       jsondecode(aws_iam_role.provider.assume_role_policy).Statement[0].Condition.StringEquals["sts:ExternalId"] == var.external_id &&
       !contains(keys(jsondecode(aws_iam_role.provider.assume_role_policy).Statement[1].Condition.StringEquals), "sts:ExternalId") &&
       alltrue([for statement in jsondecode(aws_iam_role.provider.assume_role_policy).Statement :

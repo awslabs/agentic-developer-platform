@@ -520,8 +520,8 @@ def test_tag_trust_repair_preserves_assume_external_id_and_all_tags(setup):
     assume, tagging = setup.state.trust["Statement"]
     assert assume["Condition"] == snapshot["trust"]["Statement"][0]["Condition"]
     assert assume["Principal"] == tagging["Principal"]
-    assert assume["Action"] == ["sts:AssumeRole"]
-    assert tagging["Action"] == ["sts:TagSession"]
+    assert assume["Action"] == "sts:AssumeRole"
+    assert tagging["Action"] == "sts:TagSession"
     condition = copy.deepcopy(assume["Condition"])
     del condition["StringEquals"]["sts:ExternalId"]
     assert tagging["Condition"] == condition

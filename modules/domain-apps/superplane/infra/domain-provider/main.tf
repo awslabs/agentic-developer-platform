@@ -40,7 +40,7 @@ resource "aws_iam_role" "provider" {
     Statement = [for action in ["sts:AssumeRole", "sts:TagSession"] : {
       Effect    = "Allow"
       Principal = { AWS = var.gateway_role_arn }
-      Action    = [action]
+      Action    = action
       Condition = {
         StringEquals = merge({
           "aws:RequestTag/adp:user_id"  = var.beneficiary_user_id

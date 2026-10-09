@@ -135,8 +135,10 @@ def repaired_session_tag_policy(snapshot, previous, schema):
     )
     result = copy.deepcopy(snapshot)
     assume, tagging = copy.deepcopy(statement), copy.deepcopy(statement)
-    assume["Action"] = ["sts:AssumeRole"]
-    tagging["Action"] = ["sts:TagSession"]
+    # IAM GetRole canonicalizes singleton Action arrays to scalar strings.
+    # Hash that exact readback form; do not normalize any permission or condition.
+    assume["Action"] = "sts:AssumeRole"
+    tagging["Action"] = "sts:TagSession"
     del tagging["Condition"]["StringEquals"]["sts:ExternalId"]
     result["trust"]["Statement"] = [assume, tagging]
     return result
