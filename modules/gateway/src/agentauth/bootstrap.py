@@ -147,6 +147,9 @@ class BootstrapStore:
             "orchestration_node_id",
             "orchestration_node_attempt",
             "provider_repository_id",
+            "source_revision",
+            "definition_revision",
+            "default_branch",
             # Issue #4529: the amendment request an AI-DLC authoring run answers.
             # Server-written by `engine.provision_authoring` and re-read on every call
             # by `validate_authoring_authority`, which is what stops an authoring run

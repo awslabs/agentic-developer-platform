@@ -147,6 +147,16 @@ def request(path: str = "", body: dict | None = None, *, timeout: int = 15) -> d
     return result
 
 
+def operations_report(report: str) -> dict:
+    result = request("/operations", {"report": report})
+    receipt = result.get("operations_report_receipt") or {}
+    if (receipt.get("recorded") is not True or receipt.get("run_id") != result["run_id"]
+            or receipt.get("attempt") != result["attempt"]
+            or receipt.get("sha256") != hashlib.sha256(report.encode("utf-8")).hexdigest()):
+        raise RunReportError("operations_report_unacknowledged")
+    return result
+
+
 def terminal(outcome: str, *, failure: dict | None = None) -> dict:
     result = request("/terminal", {"outcome": outcome, **({"failure": failure} if failure is not None else {})})
     receipt = result.get("terminal_receipt") or {}

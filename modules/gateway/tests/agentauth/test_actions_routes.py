@@ -1,0 +1,177 @@
+"""Actions mutations never trust a caller-selected repository or workflow authority."""
+
+import base64
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from src.agentauth import actions_routes
+
+
+@pytest.fixture(params=[base64.b64encode, base64.encodebytes], ids=["single-line", "github-wrapped"])
+def broker(monkeypatch, request):
+    issued = SimpleNamespace(
+        workflow_allowlist={"deploy.yml"},
+        repository="owner/repo",
+        permissions={"actions": "write", "metadata": "read"},
+    )
+    binding = SimpleNamespace(repo="owner/repo", org_id="org", installation_id=123, provider_repository_id=789)
+    execution = {
+        "source_revision": {"S": "a" * 40},
+        "definition_revision": {"S": "b" * 40},
+        "invocation_id": {"S": "run-1"},
+        "default_branch": {"S": "main"},
+    }
+    calls = []
+
+    async def authority(*_args, **kwargs):
+        calls.append(kwargs)
+        return issued, binding, execution
+
+    async def token(**_kwargs):
+        return "test-token"
+
+    class Provider:
+        requests = []
+        workflow = (
+            b"on:\n  workflow_dispatch:\n    inputs:\n      adp_correlation: {}\n      adp_source_revision: {}\n      adp_definition_revision: {}\n"
+        )
+        run = {}
+        definition_overrides = {}
+
+        async def request(self, _binding, method, path, **kwargs):
+            self.requests.append((method, path, kwargs))
+            if "/contents/" in path:
+                return SimpleNamespace(
+                    json=lambda: {
+                        "type": "file",
+                        "encoding": "base64",
+                        "size": len(self.workflow),
+                        "content": request.param(self.workflow).decode(),
+                        **self.definition_overrides,
+                    }
+                )
+            if method == "GET":
+                return SimpleNamespace(json=lambda: self.run)
+            return SimpleNamespace(status_code=204)
+
+    monkeypatch.setattr(actions_routes, "_authority", authority)
+    monkeypatch.setattr(actions_routes, "installation_token", token)
+    monkeypatch.setattr(actions_routes, "WorkflowProvider", Provider)
+    return Provider, calls
+
+
+async def test_dispatch_carries_protected_correlation_and_rechecks_authority(broker):
+    provider, calls = broker
+    result = await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert result == {"dispatched": True, "workflow": "deploy.yml", "correlation": "run-1"}
+    assert len(calls) == 2 and all(call == {"mutate": True} for call in calls)
+    method, path, options = provider.requests[-1]
+    assert method == "POST" and path.endswith("/actions/workflows/deploy.yml/dispatches")
+    assert options["json"]["ref"] == "main"
+    assert options["json"]["inputs"] == {
+        "adp_correlation": "run-1",
+        "adp_source_revision": "a" * 40,
+        "adp_definition_revision": "b" * 40,
+    }
+    assert all("test-token" == request[2]["token"] for request in provider.requests)
+
+
+async def test_dispatch_rejects_approval_input_even_when_its_value_is_blank(broker):
+    provider, _calls = broker
+    provider.workflow += b"      adp_approved_revision:\n        default: ''\n"
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 403
+    assert error.value.detail == "human_approval_input"
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+@pytest.mark.parametrize("content", ["a", "%%%%", "YWJj!", "YQ==extra", "YWJj\u00a0", None, 1, [], {}])
+async def test_dispatch_refuses_malformed_base64_content(broker, content):
+    provider, _calls = broker
+    provider.definition_overrides = {"content": content}
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 404
+    assert error.value.detail == "actions operation is not authorized"
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+async def test_dispatch_accepts_ascii_whitespace_in_base64_content(broker):
+    provider, _calls = broker
+    encoded = base64.b64encode(provider.workflow).decode()
+    provider.definition_overrides = {"content": " \t\r\n\v\f".join(encoded)}
+    result = await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert result["dispatched"] is True
+
+
+@pytest.mark.parametrize("size", [-1, True, 65537])
+async def test_dispatch_refuses_invalid_declared_size(broker, size):
+    provider, _calls = broker
+    provider.definition_overrides = {"size": size}
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+async def test_dispatch_refuses_decoded_size_mismatch(broker):
+    provider, _calls = broker
+    provider.definition_overrides = {"size": len(provider.workflow) - 1}
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+@pytest.mark.parametrize("size", [65536, 65537])
+async def test_dispatch_enforces_decoded_size_limit(broker, size):
+    provider, _calls = broker
+    provider.workflow += b"#" + b"x" * (size - len(provider.workflow) - 1)
+    if size == 65536:
+        result = await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+        assert result["dispatched"] is True
+    else:
+        with pytest.raises(HTTPException) as error:
+            await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+        assert error.value.status_code == 404
+        assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+@pytest.mark.parametrize("workflow", [b"on: [", b"\xff", b"on:\n  workflow_dispatch:\n    inputs: null\n"])
+async def test_dispatch_refuses_malformed_workflow_document(broker, workflow):
+    provider, _calls = broker
+    provider.workflow = workflow
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+async def test_dispatch_refuses_unlisted_workflow(broker):
+    provider, _calls = broker
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow="unsafe.yml", run_id=None, inputs={})
+    assert error.value.status_code == 404
+    assert provider.requests == []
+
+
+async def test_rerun_requires_failed_correlated_run(broker):
+    provider, _calls = broker
+    provider.run = {
+        "path": ".github/workflows/deploy.yml",
+        "repository": {"id": 789},
+        "event": "workflow_dispatch",
+        "display_title": "ADP deployment other-run",
+        "conclusion": "failure",
+    }
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={})
+    assert error.value.status_code == 404
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+    provider.run["display_title"] = "ADP deployment run-1"
+    result = await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={})
+    assert result["rerun"] is True
+    assert provider.requests[-1][1].endswith("/actions/runs/12/rerun")

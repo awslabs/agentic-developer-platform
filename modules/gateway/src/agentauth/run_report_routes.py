@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -178,10 +179,73 @@ class TerminalReport(BaseModel):
     failure: FailureDetails | None = None
 
 
+class OperationsReport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    report: str = Field(min_length=1, max_length=12000)
+
+
+@router.post("/operations")
+async def attach_operations_report(body: OperationsReport, request: Request):
+    from src.orchestration.accepted_node import accepted_node_contract
+    from src.orchestration.developer_personas import operations_executor_enabled
+    from src.orchestration.models import OrchestrationNode
+    from src.shared.models.base import utcnow
+
+    async with _sessions()() as session:
+        row = await _authenticate(session, request)
+        scope = row.dispatch_metadata.get("orchestration") or {}
+        fences = row.dispatch_metadata.get("handoff_expect") or {}
+        node = await session.get(OrchestrationNode, row.node_id)
+        contract = await accepted_node_contract(session, node) if node is not None else None
+        if (
+            not operations_executor_enabled()
+            or row.persona not in {"operations", "agent-codex-operations"}
+            or scope.get("executor_role") != "operate"
+            or contract is None
+            or contract.node.executor is None
+            or contract.node.executor.role != "operate"
+            or contract.node.executor.persona != row.persona
+            or contract.node.repository_identity != row.repo
+            or contract.plan_version != fences.get("accepted_plan_version")
+            or not contract.node.evidence_expectations
+            or any(not item.startswith("runtime_verified:") for item in contract.node.evidence_expectations)
+        ):
+            raise HTTPException(404, "not found")
+        if len(body.report.encode("utf-8")) > 12000:
+            raise HTTPException(422, "operations_report_too_large")
+        digest = hashlib.sha256(body.report.encode("utf-8")).hexdigest()
+        existing = row.operations_report_receipt
+        if existing:
+            if existing.get("sha256") != digest:
+                raise HTTPException(409, "operations_report_immutable")
+            return report_snapshot(row)
+        if row.terminal_receipt:
+            raise HTTPException(409, "terminal_report_immutable")
+        row.operations_report_receipt = {
+            "run_id": row.run_id,
+            "attempt": row.attempt,
+            "node_id": row.node_id,
+            "receipt_id": f"operations-report:{row.run_id}",
+            "sha256": digest,
+            "report": body.report,
+            "recorded": True,
+            "recorded_at": utcnow().isoformat(),
+        }
+        await session.commit()
+        return report_snapshot(row)
+
+
 @router.post("/terminal")
 async def terminal_report(body: TerminalReport, request: Request):
     async with _sessions()() as session:
         row = await _authenticate(session, request)
+        if (
+            body.outcome == "complete"
+            and row.persona in {"operations", "agent-codex-operations"}
+            and (row.dispatch_metadata.get("orchestration") or {}).get("executor_role") == "operate"
+            and not row.operations_report_receipt
+        ):
+            raise HTTPException(409, "operations_report_missing")
         try:
             if body.outcome == "complete" and not row.terminal_receipt:
                 from src.orchestration.review_assignment import require_reviewer_merge

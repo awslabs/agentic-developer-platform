@@ -1,5 +1,6 @@
 """Resolve executable node metadata from the immutable accepted plan."""
 
+import re
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -48,6 +49,23 @@ async def accepted_node_contract(session: AsyncSession, node: OrchestrationNode)
     )
 
 
+def operational_revision_inputs(contract: AcceptedNodeContract) -> dict[str, str] | None:
+    sources = {
+        "source_revision": ("deployment_source_revision:", r"[0-9a-f]{40}"),
+        "definition_revision": ("deployment_definition_revision:", r"[0-9a-f]{40}"),
+        "default_branch": ("deployment_branch:", r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"),
+    }
+    pins = {}
+    for item in contract.node.required_inputs:
+        for name, (prefix, pattern) in sources.items():
+            if item.source.startswith(prefix):
+                value = item.source.removeprefix(prefix)
+                if name in pins or re.fullmatch(pattern, value) is None:
+                    return None
+                pins[name] = value
+    return pins if len(pins) == len(sources) else None
+
+
 async def unresolved_required_inputs(session: AsyncSession, node: OrchestrationNode) -> list[NamedInputPrerequisite]:
     contract = await accepted_node_contract(session, node)
     if contract is None:
@@ -62,6 +80,18 @@ async def unresolved_required_inputs(session: AsyncSession, node: OrchestrationN
         elif source.startswith("repository:"):
             repository = source.split(":", 1)[1]
             available = repository in contract.repository_ids or repository == contract.node.repository_identity
+        elif source.startswith(("deployment_source_revision:", "deployment_definition_revision:", "deployment_branch:")):
+            available = operational_revision_inputs(contract) is not None
+        elif source.startswith("deployment_workflow:"):
+            from .developer_personas import operations_executor_enabled
+
+            executor = contract.node.executor
+            available = (
+                operations_executor_enabled()
+                and executor is not None
+                and executor.role == "operate"
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml", source.split(":", 1)[1]) is not None
+            )
         elif source.startswith("node:"):
             address = source.split(":", 1)[1]
             if rows is None:

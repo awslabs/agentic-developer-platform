@@ -114,8 +114,13 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
         )}
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-gray-500 dark:text-gray-400">
-            {node.kind === 'story' ? 'Implementation story' : node.kind === 'gate' ? 'Approval gate' : node.issue_ref?.trim() ? 'Evaluation story' : 'Evaluation checkpoint'}
+            {node.kind === 'story' ? node.executor?.role === 'operate' ? 'Operations story' : 'Implementation story' : node.kind === 'gate' ? 'Approval gate' : node.issue_ref?.trim() ? 'Evaluation story' : 'Evaluation checkpoint'}
           </p>
+          {node.kind === 'story' && node.executor?.role === 'operate' && (
+            <span data-testid={`node-persona-${node.node_ref}`} className="inline-block rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-900">
+              {node.executor.persona}
+            </span>
+          )}
           <div className="flex items-start gap-2">
             <span className="min-w-0 break-words font-medium text-gray-900 dark:text-gray-100">{node.title}</span>
             {/* Pending tasks keep their issue number; a committed dispatch adds

@@ -304,6 +304,23 @@ async def test_github_gzip_response_is_decoded_once_and_keeps_response_metadata(
             await provider.request(None, "GET", "/repos/org/repo", token="test-token", max_bytes=len(payload) - 1)
 
 
+async def test_download_redirect_requires_opt_in_and_preserves_response_limit():
+    location = "https://pipelines.actions.githubusercontent.com/logs"
+
+    def respond(request):
+        assert request.url.host == "api.github.com"
+        return httpx.Response(302, headers={"location": location}, stream=httpx.ByteStream(b"body"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        provider = WorkflowProvider(client=client)
+        with pytest.raises(httpx.HTTPStatusError):
+            await provider.request(None, "GET", "/repos/org/repo/actions/runs/42/logs", token="test-token")
+        response = await provider.request(None, "GET", "/repos/org/repo/actions/runs/42/logs", token="test-token", allow_download_redirect=True)
+        assert response.status_code == 302 and response.headers["location"] == location
+        with pytest.raises(CycleBlockedError, match="deployment_provider_response_limit"):
+            await provider.request(None, "GET", "/repos/org/repo/actions/runs/42/logs", token="test-token", allow_download_redirect=True, max_bytes=3)
+
+
 async def test_s3_definition_uses_signed_store_without_github_artifact_quota(provider):
     ctx = provider
     ctx.definition = replace(ctx.definition, evidence_transport="s3-oidc-v1")

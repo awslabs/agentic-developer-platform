@@ -44,6 +44,7 @@ still present at `shared/schemas/budget.py:51`; this story does not migrate thos
 but it does not copy them either.
 """
 
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from heapq import heapify, heappop, heappush
@@ -1066,7 +1067,16 @@ def _check_criterion_coverage(proposal: LoopProposal) -> list[Violation]:
             NodeKind.EVAL.value: {"trusted-evaluation", "trusted-live-observation"},
             NodeKind.GATE.value: {"human-approval"},
         }.get(node.kind, set())
+        from .developer_personas import operations_executor_enabled
+
+        operating = (
+            node.kind == NodeKind.STORY.value and node.executor is not None and node.executor.role == "operate" and operations_executor_enabled()
+        )
+        if operating and any(item.startswith("runtime_verified:") for item in node.evidence_expectations):
+            allowed_expectations = set()
         for expectation in node.evidence_expectations:
+            if operating and re.fullmatch(r"runtime_verified:[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", expectation):
+                continue
             if expectation not in allowed_expectations:
                 violations.append(
                     Violation(

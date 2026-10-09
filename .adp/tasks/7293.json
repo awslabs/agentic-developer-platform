@@ -1,0 +1,907 @@
+{
+  "version": 1,
+  "issue": 7293,
+  "updated_at": "2026-10-09T16:15:55.102Z",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Give operational workers narrowly scoped pipeline access",
+      "status": "done",
+      "taskIds": [
+        "ENG-OPS-01-AC01-c1",
+        "ENG-OPS-01-AC01-t1",
+        "ENG-OPS-01-AC01-t2",
+        "ENG-OPS-01-AC01-c2",
+        "ENG-OPS-01-AC01-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Operate and observe pipelines through the repository-bound gateway",
+      "status": "in_progress",
+      "taskIds": [
+        "ENG-OPS-01-AC02-c1",
+        "ENG-OPS-01-AC02-c-wire",
+        "ENG-OPS-01-AC02-t1",
+        "ENG-OPS-01-AC02-t2",
+        "ENG-OPS-01-AC03-c1",
+        "ENG-OPS-01-AC03-t1",
+        "ENG-OPS-01-AC02-c2",
+        "ENG-OPS-01-AC02-t3",
+        "ENG-OPS-01-AC02-c3",
+        "ENG-OPS-01-AC02-t4",
+        "ENG-OPS-01-AC03-c2",
+        "ENG-OPS-01-AC03-t2",
+        "ENG-OPS-01-AC02-t5",
+        "ENG-OPS-01-AC02-t6",
+        "ENG-OPS-01-AC02-c4",
+        "ENG-OPS-01-AC02-t7"
+      ],
+      "completed": 15,
+      "total": 16
+    },
+    {
+      "id": "P3",
+      "title": "Let operations personas execute stories without changing other nodes",
+      "status": "done",
+      "taskIds": [
+        "ENG-OPS-01-AC04-c1",
+        "ENG-OPS-01-AC04-c-wire",
+        "ENG-OPS-01-AC04-t1",
+        "ENG-OPS-01-AC04-t2",
+        "ENG-OPS-01-AC04-c2",
+        "ENG-OPS-01-AC04-t3",
+        "ENG-OPS-01-AC04-c3",
+        "ENG-OPS-01-AC04-t4",
+        "ENG-OPS-01-AC04-c4",
+        "ENG-OPS-01-AC04-t5"
+      ],
+      "completed": 10,
+      "total": 10
+    },
+    {
+      "id": "P4",
+      "title": "Conclude operational stories only after verified runtime evidence",
+      "status": "blocked",
+      "taskIds": [
+        "ENG-OPS-01-AC05-c1",
+        "ENG-OPS-01-AC05-c-wire",
+        "ENG-OPS-01-AC05-t1",
+        "ENG-OPS-01-AC05-t2",
+        "ENG-OPS-01-AC05-c2",
+        "ENG-OPS-01-AC05-t3",
+        "ENG-OPS-01-AC05-t4"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "P5",
+      "title": "Prove deployment execution end to end after authorized rollout",
+      "status": "blocked",
+      "taskIds": [
+        "ENG-OPS-01-AC06-c1",
+        "ENG-OPS-01-AC06-t1",
+        "ENG-OPS-01-AC06-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P6",
+      "title": "Explain and validate the new delivery behavior",
+      "status": "done",
+      "taskIds": [
+        "ENG-OPS-01-AC07-c1",
+        "ENG-OPS-01-AC07-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "ENG-OPS-01-AC01-c1",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Scope and audit worker Actions grants by executor and workflow policy",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved implementation at b398229 and prior passing grant, audit and authorization evidence; unchanged this milestone.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give operational workers narrowly scoped pipeline access"
+      },
+      "commits": [
+        "b398229"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC01-t1",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Unit-test developer denial, operations scope, and audit records",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_github_operation_service.py",
+        "modules/gateway/tests/agentauth/test_github_operations.py"
+      ],
+      "note": "Preserved passing grant, audit and executor-denial evidence from the prior 906-pass gateway selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give operational workers narrowly scoped pipeline access"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC01-t2",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Unit-test refusal of Actions write for a non-operations executor",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_github_operation_service.py",
+        "modules/gateway/tests/agentauth/test_github_operations.py"
+      ],
+      "note": "Preserved passing executor/action denial coverage; unchanged grant implementation was not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give operational workers narrowly scoped pipeline access"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-c1",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Broker allow-listed Actions dispatch and rerun with correlated inputs",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved implementation at 8b57741 and R2 decoding repair, with passing dispatch tests after formatting.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      },
+      "commits": [
+        "8b57741"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC02-c-wire",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Connect harness Actions tools to the gateway operations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved implementation through 3b93b4e, including c3c00c8 and 4f2607e, and passing bridge, harness and worker evidence.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      },
+      "commits": [
+        "c3c00c8",
+        "4f2607e"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC02-t1",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Unit-test approved correlated dispatch and broker-to-tool wiring",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC02-c1",
+        "ENG-OPS-01-AC02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_actions_routes.py",
+        "modules/agent-factory/agent-worker-image/tests/test_actions_broker.py",
+        "modules/agent-factory/codex-harness/src/github-tools.test.ts"
+      ],
+      "note": "Preserved passing gateway dispatch tests from the 520-test selection and prior broker/harness evidence. No live dispatch performed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-t2",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Unit-test human-approval-input dispatch refusal",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_actions_routes.py"
+      ],
+      "note": "Preserved passing single-line and GitHub-wrapped approval-input refusal tests.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC03-c1",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC03",
+      "title": "Broker bounded run listings, details, and redacted log tails",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved implementation at 2f94d11 and R3 redirect repair, with passing log and observation tests.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      },
+      "commits": [
+        "2f94d11"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC03-t1",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC03",
+      "title": "Unit-test run observation and 64 KB masked log tail",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_actions_logs.py",
+        "modules/gateway/tests/agentauth/test_actions_observe.py"
+      ],
+      "note": "Preserved bounded-log, redaction and observation results from the 520-test selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC04-c1",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Allow flagged operations executors on stories while preserving other roles",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved implementation at a8ffa64 and passing admission, preview and execution-policy tests.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      },
+      "commits": [
+        "a8ffa64"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC04-c-wire",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Project operations personas into both worker runtimes and the UI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved implementation at 3b93b4e and prior worker, harness and UI evidence. The newly reproduced graph-read boundary regression is repaired separately under AC04-c4/t5.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      },
+      "commits": [
+        "3b93b4e"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC04-t1",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Unit-test story preview acceptance and persona projection",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC04-c1",
+        "ENG-OPS-01-AC04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_draft_preview.py",
+        "modules/agent-factory/codex-harness/src/projection.test.ts"
+      ],
+      "note": "Preserved passing preview, persona projection and UI evidence. Graph-read repair has additional focused coverage under AC04-t5.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC04-t2",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Unit-test refusal for evaluation and gate nodes and flag-off behavior",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_executor_assignment.py",
+        "modules/gateway/tests/orchestration/test_execution_policy.py"
+      ],
+      "note": "Preserved passing denial and flag-off coverage from the 520-test selection.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC05-c1",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC05",
+      "title": "Conclude flagged operational stories from observed receipts and reports",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved evidence-consumption implementation at 9e176f5. Emulator results do not establish the deferred no-PR D3 producer.",
+      "planStep": {
+        "id": "P4",
+        "title": "Conclude operational stories only after verified runtime evidence"
+      },
+      "commits": [
+        "9e176f5"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC05-c-wire",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC05",
+      "title": "Wire evidence identifiers and typed hold reasons into decision records",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved implementation at 75013ce and passing emulator/report-reader tests.",
+      "planStep": {
+        "id": "P4",
+        "title": "Conclude operational stories only after verified runtime evidence"
+      },
+      "commits": [
+        "75013ce"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC05-t1",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC05",
+      "title": "Emulator-test receipt-backed passage and recorded evidence identifiers",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC05-c1",
+        "ENG-OPS-01-AC05-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_evidence.py"
+      ],
+      "note": "Preserved passing authenticated-report and injected-receipt tests. These prove consumption, not no-PR production or live runtime health.",
+      "planStep": {
+        "id": "P4",
+        "title": "Conclude operational stories only after verified runtime evidence"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC05-t2",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC05",
+      "title": "Emulator-test hold on report-only prose without observed receipts",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_evidence.py"
+      ],
+      "note": "Preserved passing report-only and malformed-receipt hold tests.",
+      "planStep": {
+        "id": "P4",
+        "title": "Conclude operational stories only after verified runtime evidence"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC06-c1",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC06",
+      "title": "Connect correlated deployment observations to operational execution",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved implementation at 152b6d5 and passing local unit evidence. PostgreSQL adoption and live acceptance remain separate.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove deployment execution end to end after authorized rollout"
+      },
+      "commits": [
+        "152b6d5"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC06-t1",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC06",
+      "title": "Live TLS-X02 transient-rerun and runtime-receipt acceptance",
+      "status": "blocked",
+      "covers": [
+        "ENG-OPS-01-AC06-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: engine; requires approved gateway and worker-image rollouts, D1 and live verification. Deferred acceptance is not a code-stage blocker; no live result claimed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove deployment execution end to end after authorized rollout"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC07-c1",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC07",
+      "title": "Document operations execution and evidence-backed conclusion",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/delivery-flow/README.md",
+        "docs/architecture/deployment-workflow-controller.md"
+      ],
+      "note": "Preserved documentation at ba89eac. Workflow completion remains distinct from deferred runtime-verification acceptance; no documentation changes this milestone.",
+      "planStep": {
+        "id": "P6",
+        "title": "Explain and validate the new delivery behavior"
+      },
+      "commits": [
+        "ba89eac"
+      ]
+    },
+    {
+      "id": "ENG-OPS-01-AC07-t1",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC07",
+      "title": "Run public-document validation on the documentation delta",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC07-c1"
+      ],
+      "files": [
+        "scripts/check-public-docs.py"
+      ],
+      "note": "Preserved prior public-document validation: 1,475 files, zero findings. Documentation is unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Explain and validate the new delivery behavior"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC06-t2",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC06",
+      "title": "Unit-test accepted revision pins, correlated context, repository and claim fences",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC06-c1"
+      ],
+      "files": [],
+      "note": "Preserved provider/observation results and workflow-contract evidence. This excludes pending PostgreSQL and live checks.",
+      "planStep": {
+        "id": "P5",
+        "title": "Prove deployment execution end to end after authorized rollout"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-c2",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Restrict the Claude operations session to brokered Actions tools",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/operations-story-entry.ts"
+      ],
+      "note": "R1 remains incorporated in 9d5a075: tools: [] disables SDK built-ins; only five brokered Actions tools are available.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-t3",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Unit-test actual SDK query options with built-ins disabled and only Actions tools admitted",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC02-c2"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/operations-story-entry.test.ts",
+        "modules/agent-factory/agent/src/github-runtime-auth.test.ts"
+      ],
+      "note": "Preserved TypeScript build and 38 passing operations-entrypoint, prompt and runtime-auth tests; untouched package was not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-c3",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Decode GitHub multiline workflow content without weakening validation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/actions_routes.py"
+      ],
+      "note": "R2 remains incorporated in 9d5a075, preserving strict decoding, bounds, revision comparisons and approval refusal.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-t4",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Unit-test dispatch authorization using multiline and malformed GitHub content fixtures",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC02-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_actions_routes.py"
+      ],
+      "note": "Preserved passing multiline decoding and refusal regressions after formatting.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC03-c2",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC03",
+      "title": "Pass expected log redirects to the guarded archive downloader",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/actions_logs.py",
+        "modules/gateway/src/orchestration/deployment_workflow_provider.py"
+      ],
+      "note": "R3 remains incorporated in 9d5a075. URL checks, reauthorization, credential isolation, disabled redirects and byte limits are unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC03-t2",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC03",
+      "title": "Unit-test log redirects through the real WorkflowProvider with mocked HTTP",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_actions_logs.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py"
+      ],
+      "note": "Preserved passing real-provider redirect and negative-path regressions from the 520-test selection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC05-c2",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC05",
+      "title": "Produce fenced runtime receipts for accepted operations executions without a PR",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/operations_evidence.py"
+      ],
+      "note": "deferred-scope: the operator directed delivery to remain focused on workflow triggering. The no-PR producer remains unimplemented; this milestone does not resolve R4.",
+      "planStep": {
+        "id": "P4",
+        "title": "Conclude operational stories only after verified runtime evidence"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC05-t3",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC05",
+      "title": "Emulator-test no-PR receipt production through evidence-based conclusion",
+      "status": "blocked",
+      "covers": [
+        "ENG-OPS-01-AC05-c2"
+      ],
+      "files": [],
+      "note": "deferred-scope: follows the deferred D3 producer. No producer-to-conclusion result is claimed; injected-receipt tests are not a substitute.",
+      "planStep": {
+        "id": "P4",
+        "title": "Conclude operational stories only after verified runtime evidence"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC04-c2",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Align shipped-persona catalogue expectations with the operations-story persona",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-harness/src/harness.test.ts",
+        "modules/agent-factory/codex-harness/src/projection.test.ts"
+      ],
+      "note": "R5 is published in aada9b0: nine-persona expectations and explicit operations-story admission/projection coverage. No production permissions changed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC04-t3",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Unit-test the nine-persona catalogue and operations-story projection",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC04-c2"
+      ],
+      "files": [
+        "modules/agent-factory/codex-harness/src/harness.test.ts",
+        "modules/agent-factory/codex-harness/src/projection.test.ts"
+      ],
+      "note": "Preserved complete npm test result: build succeeded and 160 tests passed without failures or skips.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC01-c2",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Export Actions capabilities in the public harness contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/task-api/contracts/v1/schemas/codex-harness.schema.json"
+      ],
+      "note": "R6 is published in aada9b0. Canonical regeneration adds actions.read and actions.write to six capability enums only.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give operational workers narrowly scoped pipeline access"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC01-t3",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Verify exported-schema parity and public-document safety",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_task_harness.py",
+        "modules/gateway/scripts/export_task_harness_contracts.py",
+        "scripts/check-public-docs.py"
+      ],
+      "note": "Preserved exporter --check, 38 passing harness-contract tests and public-document validation: 1,475 files, zero findings.",
+      "planStep": {
+        "id": "P1",
+        "title": "Give operational workers narrowly scoped pipeline access"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-t5",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Run final affected-package suites and reassess Actions security",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC02-c1",
+        "ENG-OPS-01-AC02-c-wire",
+        "ENG-OPS-01-AC02-c2",
+        "ENG-OPS-01-AC02-c3",
+        "ENG-OPS-01-AC03-c2",
+        "ENG-OPS-01-AC04-c2",
+        "ENG-OPS-01-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth",
+        "modules/gateway/tests/orchestration",
+        "modules/agent-factory/codex-harness",
+        "modules/agent-factory/agent-worker-image/tests",
+        "modules/agent-factory/agent/src/operations-story-entry.test.ts"
+      ],
+      "note": "Preserved broad local evidence: gateway 906 passed/21 PostgreSQL skips, harness 160 passed, worker 329 passed, Claude adapter 38 passed and manual Actions security reassessment. Subsequent repairs have focused verification; final-head CI remains separate.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-t6",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Verify published-head CI for gateway and worker Actions integration",
+      "status": "open",
+      "covers": [
+        "ENG-OPS-01-AC02-c1",
+        "ENG-OPS-01-AC02-c-wire",
+        "ENG-OPS-01-AC02-c2",
+        "ENG-OPS-01-AC02-c3",
+        "ENG-OPS-01-AC03-c2",
+        "ENG-OPS-01-AC04-c2",
+        "ENG-OPS-01-AC01-c2",
+        "ENG-OPS-01-AC04-c4"
+      ],
+      "files": [
+        ".github/workflows/gateway-ci.yml",
+        ".github/workflows/codex-harness-tests.yml"
+      ],
+      "note": "Controller evidence confirms Lint and contracts success at b1469a0. Shard 7 failed; local reproduction yielded 1 failed, 2675 passed and 467 skipped. Its authorization-guard regression is now repaired with 197 focused tests passing under AC04-c4/t5. Several supplied checks remain pending. Awaiting publication and complete final-head check evidence.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC05-t4",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC05",
+      "title": "Verify PostgreSQL-backed report persistence and workflow adoption on the published revision",
+      "status": "open",
+      "covers": [
+        "ENG-OPS-01-AC05-c1",
+        "ENG-OPS-01-AC05-c-wire",
+        "ENG-OPS-01-AC06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_run_reports_postgres.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflows.py",
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Twenty-one cases previously skipped locally because Python 3.13 lacks pgserver. Passing, non-skipped published-head results from the maintained Python 3.12 environment remain unverified; generic CI success is not sufficient evidence.",
+      "planStep": {
+        "id": "P4",
+        "title": "Conclude operational stories only after verified runtime evidence"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-c4",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Restore gateway CI formatting for the changed implementation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/actions_routes.py",
+        "modules/gateway/src/agentauth/engine.py",
+        "modules/gateway/src/agentauth/run_report_routes.py",
+        "modules/gateway/src/orchestration/accepted_node.py",
+        "modules/gateway/src/orchestration/dispatch_pass.py",
+        "modules/gateway/src/orchestration/operations_evidence.py",
+        "modules/gateway/src/orchestration/operations_workflow_evidence.py",
+        "modules/gateway/src/orchestration/preview.py",
+        "modules/gateway/src/orchestration/proposal.py",
+        "modules/gateway/src/orchestration/results.py"
+      ],
+      "note": "Published in b1469a0. Ruff 0.9.6 formatted 15 PR-owned files, including five tests, with identical Python syntax trees. Controller now confirms the published Lint job succeeds.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC02-t7",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Verify pinned gateway lint gates and affected unit and emulator suites",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC02-c4"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_actions_logs.py",
+        "modules/gateway/tests/agentauth/test_actions_observe.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py",
+        "modules/gateway/tests/orchestration/test_operations_evidence.py",
+        "modules/gateway/tests/orchestration/test_policy_admission.py",
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Preserved gateway-wide Ruff checks across 1,787 files, persona/fixture parity, AST equality and 520 passing affected tests without skips. Published Lint success: run 37955791897, job 113905853936, head b1469a0. Local log: /tmp/pr7294-format-repair-tests.log.",
+      "planStep": {
+        "id": "P2",
+        "title": "Operate and observe pipelines through the repository-bound gateway"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC04-c3",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Synchronize the report-probe catalogue with the admitted operations-story persona",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/codex-harness/scripts/report-probe-catalogue.json"
+      ],
+      "note": "Published in b1469a0. Canonical regeneration adds the existing operations-story snapshot only; previous snapshots, metadata, supported probe personas and request-digest manifests remain unchanged. Controller confirms contracts success.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC04-t4",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Verify isolated report-probe catalogue parity and captured request digests",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC04-c3"
+      ],
+      "files": [
+        "modules/agent-factory/codex-harness/scripts/generate-report-probe-manifest.mjs",
+        "modules/agent-factory/codex-harness/test/run-isolated.py",
+        "modules/gateway/tests/admin/persona_models/test_native_probe_contract.py"
+      ],
+      "note": "Preserved isolated generator red/green evidence, 12 profile captures twice with unchanged digests and no provider access, three isolation tests and two packaging tests with CI-style dummy fixture credentials. Complete published contracts job succeeds at b1469a0: run 37955792005, job 113905853808.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC04-c4",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Keep operations persona chips within the progress-read authorization boundary",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/executor_read.py",
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Added for the reproduced shard 7 regression. The route now consumes a typed, field-allowlisted operations summary, not the accepted record. The read model retains tenant, flow, current-plan and acceptance filters and excludes non-story assignments. Existing progress-read permissions and the authorization guard are unchanged. Local repair on b1469a0; not yet published.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      }
+    },
+    {
+      "id": "ENG-OPS-01-AC04-t5",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC04",
+      "title": "Verify persona display and approval-record isolation with SQLite API and authorization-guard tests",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC04-c4"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_read_api.py",
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
+      ],
+      "note": "The unchanged failing guard passes on exact base ae46500345a347e09b59ca4fe8430c616a1be335. After repair, both complete test files pass: 197 tests, no skips, including 12 new cases for both personas, metadata exclusion, supersession, acceptance, node/role compatibility and tenant/flow isolation. Ran from modules/gateway with the existing test venv and isolated dummy AWS fixture values: pytest tests/orchestration/test_internal_plane_guard.py tests/orchestration/test_read_api.py -q --tb=short -rs. Ruff 0.9.6 lint/format and diff checks pass. Log: /tmp/pr7294-executor-read-tests.log. Full published shard validation remains open.",
+      "planStep": {
+        "id": "P3",
+        "title": "Let operations personas execute stories without changing other nodes"
+      }
+    }
+  ]
+}

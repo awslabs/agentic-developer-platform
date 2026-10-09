@@ -56,6 +56,7 @@ class OrchestrationRunReport(Base):
     worker_receipt: Mapped[dict | None] = mapped_column(JSON_DOC)
     terminal_receipt: Mapped[dict | None] = mapped_column(JSON_DOC)
     review_receipt: Mapped[dict | None] = mapped_column(JSON_DOC)
+    operations_report_receipt: Mapped[dict | None] = mapped_column(JSON_DOC)
     block_code: Mapped[str | None] = mapped_column(String(80))
     retryable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
@@ -165,6 +166,7 @@ def report_snapshot(row: OrchestrationRunReport) -> dict:
         "run_id": row.run_id,
         "attempt": row.attempt,
         "candidate_pr": row.candidate_pr,
+        "operations_report_receipt": {key: value for key, value in (row.operations_report_receipt or {}).items() if key != "report"} or None,
         "binding_receipt": row.binding_receipt,
         "terminal_receipt": row.terminal_receipt,
         "worker_receipt": row.worker_receipt,

@@ -15,7 +15,9 @@ import pytest
 from sqlalchemy import select
 
 from src.agentauth.github_operation_service import (
+    authorize_actions_read_grant,
     authorize_operation,
+    authorize_operations_grant,
     build_assignment,
     operation_permissions,
     require_current_claim,
@@ -29,6 +31,7 @@ from src.orchestration.models import (
     OrchestrationDecision,
     OrchestrationWorkClaim,
 )
+from src.orchestration.runtime_policy import ACTIONS_OPERATION_PATH, authorize_worker_credential
 from src.orchestration.state import NodeState
 from src.shared.models.audit import AuditLog  # noqa: F401 — register before fixture creates schema
 from tests.orchestration.test_policy_admission import (
@@ -176,6 +179,109 @@ async def test_installation_token_permissions_are_narrowed_per_operation(session
     assert operation_permissions(GitHubOperation.PUBLISH_REVIEW)["contents"] == "read"
     assert operation_permissions(GitHubOperation.PUBLISH_COMMIT)["contents"] == "write"
     assert operation_permissions(GitHubOperation.READ_REPOSITORY)["pull_requests"] == "read"
+
+
+@pytest.fixture
+def operations_contract(monkeypatch, assignment):
+    from src.orchestration import accepted_node
+
+    async def accepted(_session, _node):
+        return SimpleNamespace(
+            plan_version=1,
+            node=SimpleNamespace(
+                executor=SimpleNamespace(role="operate", persona="operations"),
+                repository_identity=REPO,
+                required_inputs=[SimpleNamespace(source="deployment_workflow:gateway-deploy.yml")],
+            ),
+        )
+
+    monkeypatch.setattr(accepted_node, "accepted_node_contract", accepted)
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    assignment.execution["persona"] = {"S": "operations"}
+    return SimpleNamespace(permitted=True, action="operate", policy=SimpleNamespace(repository_ids={REPO}), plan_version=1)
+
+
+async def test_operations_grant_is_scoped_and_audited(session, assignment, operations_contract):
+    issued = await authorize_operations_grant(session, execution=assignment.execution, grant=assignment.grant, decision=operations_contract)
+    assert issued.kind == "operations"
+    assert issued.repository == REPO
+    assert issued.workflow_allowlist == {"gateway-deploy.yml"}
+    assert issued.permissions == {"actions": "write", "metadata": "read"}
+    audit = await session.scalar(select(AuditLog).where(AuditLog.event_type == "operations_grant_issued"))
+    assert audit.actor_id == assignment.grant.principal
+    assert audit.details["workflows"] == ["gateway-deploy.yml"]
+
+
+@pytest.mark.parametrize("persona,action", [("developer", "develop"), ("developer", "operate"), ("operations", "develop")])
+async def test_non_operations_executor_cannot_get_actions_write(session, assignment, operations_contract, persona, action):
+    assignment.execution["persona"] = {"S": persona}
+    decision = SimpleNamespace(**{**vars(operations_contract), "action": action})
+    with pytest.raises(OperationRefusedError):
+        await authorize_operations_grant(session, execution=assignment.execution, grant=assignment.grant, decision=decision)
+    assert await session.scalar(select(AuditLog).where(AuditLog.event_type == "operations_grant_issued")) is None
+
+
+async def test_operations_grant_refuses_disabled_or_unlisted_workflow(session, assignment, operations_contract, monkeypatch):
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "false")
+    with pytest.raises(OperationRefusedError):
+        await authorize_operations_grant(session, execution=assignment.execution, grant=assignment.grant, decision=operations_contract)
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    from src.orchestration import accepted_node
+
+    async def invalid(_session, _node):
+        return SimpleNamespace(
+            plan_version=1,
+            node=SimpleNamespace(
+                executor=SimpleNamespace(role="operate", persona="operations"),
+                repository_identity=REPO,
+                required_inputs=[SimpleNamespace(source="deployment_workflow:../unsafe.yml")],
+            ),
+        )
+
+    monkeypatch.setattr(accepted_node, "accepted_node_contract", invalid)
+    with pytest.raises(OperationRefusedError):
+        await authorize_operations_grant(session, execution=assignment.execution, grant=assignment.grant, decision=operations_contract)
+
+
+async def test_developer_actions_read_grant_is_repository_scoped_and_audited(session, assignment, monkeypatch):
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    decision = SimpleNamespace(
+        permitted=True,
+        action="develop",
+        plan_version=1,
+        provider_repository_id=REPOSITORY_ID,
+        policy=SimpleNamespace(repository_ids={REPO}),
+    )
+    read = await authorize_actions_read_grant(session, execution=assignment.execution, grant=assignment.grant, decision=decision)
+    assert read.kind == "operations_read" and read.permissions == {"actions": "read", "metadata": "read"}
+    assert read.repository == REPO
+    audit = await session.scalar(select(AuditLog).where(AuditLog.event_type == "operations_grant_issued"))
+    assert audit.details["permissions"] == read.permissions
+    with pytest.raises(OperationRefusedError):
+        await authorize_actions_read_grant(
+            session,
+            execution=assignment.execution,
+            grant=replace(assignment.grant, repo_scope=frozenset({"someone/else"})),
+            decision=decision,
+        )
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "false")
+    with pytest.raises(OperationRefusedError):
+        await authorize_actions_read_grant(session, execution=assignment.execution, grant=assignment.grant, decision=decision)
+
+
+async def test_developer_actions_read_scope_uses_accepted_policy(session, assignment, monkeypatch):
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    decision = await authorize_worker_credential(
+        session,
+        execution=assignment.execution,
+        grant=assignment.grant,
+        broker_path=ACTIONS_OPERATION_PATH,
+    )
+    assert decision.permitted and decision.action.value == "develop"
+    issued = await authorize_actions_read_grant(session, execution=assignment.execution, grant=assignment.grant, decision=decision)
+    assert issued.permissions == {"actions": "read", "metadata": "read"}
+    with pytest.raises(OperationRefusedError):
+        await authorize_operations_grant(session, execution=assignment.execution, grant=assignment.grant, decision=decision)
 
 
 async def test_merge_is_authorized_only_when_merge_is_autonomous(session, assignment):

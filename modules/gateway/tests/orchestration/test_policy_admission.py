@@ -30,6 +30,7 @@ these tests exercise cannot hide in a differently-built fixture.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -62,6 +63,7 @@ from src.orchestration.policy_admission import (
     authorize_node_dispatch,
     load_in_force_policy,
 )
+from src.orchestration.run_reports import OrchestrationRunReport
 from src.orchestration.state import ActorKind, NodeState
 from src.shared.models.base import Base
 from src.shared.models.onboarding import TenantMembership
@@ -481,6 +483,105 @@ class TestRefusalLeavesTheNodeUntouched:
 # ---------------------------------------------------------------------------
 # Identity: membership is verified live, and revocation is row absence
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("allowed,expected_dispatches", [([Action.OPERATE], 1), ([Action.DEVELOP], 0)])
+async def test_flagged_accepted_operations_story_uses_operate_policy_action(
+    session, monkeypatch, governed_work_ownership, allowed, expected_dispatches
+):
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    flow, node = await _fixture(session, policy=_policy(allowed_actions=allowed, human_gates=[]))
+    plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
+    approval = await session.scalar(select(OrchestrationDecision).where(OrchestrationDecision.flow_id == flow.id))
+    plan.accepted_by_decision_id = approval.id
+    plan.plan_document = {
+        **plan.plan_document,
+        "nodes": [
+            {
+                "address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+                "kind": "story",
+                "executor": {"kind": "agent", "role": "operate", "persona": "operations"},
+            }
+        ],
+    }
+    await session.flush()
+    report = await run_dispatch_pass(session, _config())
+    assert report.dispatched == expected_dispatches
+    assert report.policy_blocked == 1 - expected_dispatches
+    assert await _state_of(session, node.id) == (NodeState.RUNNING.value if expected_dispatches else NodeState.READY.value)
+
+
+async def test_operational_evidence_dispatch_requires_no_pr_but_preserves_execution(session, monkeypatch, governed_work_ownership):
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    monkeypatch.setenv("ADP_SHARED_RUN_REPORTING_ENABLED", "true")
+    monkeypatch.setenv("AGENT_RUN_CREDENTIAL_KEY", "test-only-operations-report-key")
+    flow, node = await _fixture(session, policy=_policy(allowed_actions=[Action.OPERATE], human_gates=[]))
+    plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
+    approval = await session.scalar(select(OrchestrationDecision).where(OrchestrationDecision.flow_id == flow.id))
+    plan.accepted_by_decision_id = approval.id
+    plan.plan_document = {
+        **plan.plan_document,
+        "nodes": [
+            {
+                "address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+                "kind": "story",
+                "title": node.title,
+                "repository_identity": REPO,
+                "executor": {"kind": "agent", "role": "operate", "persona": "operations"},
+                "required_inputs": [
+                    {"name": "deploy", "source": "deployment_workflow:deploy.yml"},
+                    {"name": "source", "source": "deployment_source_revision:" + "a" * 40},
+                    {"name": "definition", "source": "deployment_definition_revision:" + "b" * 40},
+                    {"name": "branch", "source": "deployment_branch:main"},
+                ],
+                "evidence_expectations": ["runtime_verified:tools-facade"],
+            }
+        ],
+    }
+    await session.flush()
+    report = await run_dispatch_pass(session, _config())
+    assert report.dispatched == 1
+    envelope = report.pending[0].envelope
+    assert envelope["persona"] == "operations"
+    assert not envelope.get("pr_binding_required")
+    assert not envelope.get("handoff_required")
+    assert envelope["handoff_expect"]["execution_id"]
+    assert envelope["run_report"]["credential"].startswith("adprpt1.")
+    assert (await session.get(OrchestrationRunReport, envelope["message_id"])).persona == "operations"
+    assert envelope["orchestration"]["deployment_revisions"] == {
+        "source_revision": "a" * 40,
+        "definition_revision": "b" * 40,
+        "default_branch": "main",
+    }
+    dispatched = await session.scalar(select(OrchestrationDecision).where(OrchestrationDecision.kind == "node_dispatched"))
+    assert json.loads(dispatched.reason)["conclusion_authority"] == "evidence"
+    from unittest.mock import patch
+
+    import boto3
+    from moto import mock_aws
+
+    from src.agentauth.bootstrap import BootstrapRefusedError, BootstrapStore
+    from src.agentauth.engine import EngineAuthorityWriter
+
+    with mock_aws():
+        dynamodb = boto3.client("dynamodb", region_name="us-east-1")
+        for name, hash_key, range_key in (("authority", "pk", "sk"), ("events", "event_id", "arrived_at")):
+            dynamodb.create_table(
+                TableName=name,
+                BillingMode="PAY_PER_REQUEST",
+                KeySchema=[{"AttributeName": hash_key, "KeyType": "HASH"}, {"AttributeName": range_key, "KeyType": "RANGE"}],
+                AttributeDefinitions=[{"AttributeName": hash_key, "AttributeType": "S"}, {"AttributeName": range_key, "AttributeType": "S"}],
+            )
+        store = BootstrapStore(table_name="authority", dynamodb_client=dynamodb)
+        writer = EngineAuthorityWriter(store=store, events_table="events")
+        protected = writer.provision(report.pending[0])
+        assert protected == envelope
+        record = store._read(f"TENANT#{ORG_A}", f"EXEC#{envelope['message_id']}")
+        for name, expected in envelope["orchestration"]["deployment_revisions"].items():
+            assert record[name] == {"S": expected}
+        with patch.dict("os.environ", {"ADP_ENGINE_OPERATIONS_EXECUTOR": "false"}):
+            with pytest.raises(BootstrapRefusedError, match="unsupported engine persona"):
+                writer.provision(report.pending[0])
 
 
 class TestMembershipIsVerifiedLive:

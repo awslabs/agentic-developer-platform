@@ -92,10 +92,24 @@ Do **not** declare the plan-acceptance gate: the engine inserts it at
 `<flow>/<epic>/<first wave>/accept` during registration, and an explicit one collides
 (`duplicate_address` + `self_edge`). Declare only your own gates (e.g. live acceptance).
 
-Executors: stories may propose `agent-codex-developer` with role `develop`; review,
-repair and merge use the existing controller. Evaluations default to human acceptance;
-`machine` requires an accepted evidence specification. A plan **without** a policy is
-UNBOUNDED, not restricted — always include `proposed_execution_policy`.
+Executors: code stories may propose `agent-codex-developer` with role `develop`;
+review, repair and merge use the existing controller. With
+`ADP_ENGINE_OPERATIONS_EXECUTOR=true`, an operational **story** may instead use
+`{ "kind": "agent", "role": "operate", "persona": "operations" }` (or persona
+`agent-codex-operations`). Give that node `evidence_expectations`, for example
+`["runtime_verified:tools-facade"]`, and name each permitted workflow in
+`required_inputs` as `deployment_workflow:<filename>.yml`. Pin the exact source
+and workflow-definition commit SHAs and dispatch branch in the accepted node as
+`deployment_source_revision:<40 lowercase hex SHA>`,
+`deployment_definition_revision:<40 lowercase hex SHA>` and
+`deployment_branch:<branch>`. The accepted policy must allow `operate`; the
+protected worker authority and shared run reporting must be enabled. Otherwise
+an operations dispatch holds rather than acquiring workflow write permission.
+The flag defaults off: existing developer stories retain their merge-only rule,
+and evaluation and gate nodes cannot acquire an `operate` executor. Evaluations
+default to human acceptance; `machine` requires an accepted evidence specification.
+A plan **without** a policy is UNBOUNDED, not restricted — always include
+`proposed_execution_policy`.
 
 ## 3. Validate locally
 
@@ -158,15 +172,27 @@ adp flow cost FLOW_ID        # known / none_incurred / unknown — never a fake 
 adp flow gate approve|reject GATE_ID --expect-plan-hash HASH
 ```
 
-- Stories complete on an **observed merged PR**; evaluations on human acceptance (or a
-  machine specification); gates on a human answer. A merged PR is not live acceptance.
+- Code stories complete on an **observed merged PR**. Flagged operational stories
+  with accepted `runtime_verified:<component>` expectations complete only after
+  the gateway has attached a bounded, authenticated operations report **and** the
+  engine has observed the named evidence: a D3 runtime receipt for that component,
+  or a successful correlated workflow run with a verified context artifact for
+  its allow-listed workflow. Agent prose or workflow success without context
+  holds with a typed reason (`evidence_missing`, `operations_report_missing` or
+  `operations_assignment_changed`); passed decisions record the report and
+  observed evidence IDs. Evaluations still need human acceptance (or a machine
+  specification); gates need a human answer. Neither a merged PR nor an
+  operational-story result substitutes for live deployment qualification.
 - **Budget exhausted** shows as `budget_reservations_pending` / "no headroom for a further
   action". Raise it through the budget revision path (platform admin); do not pour more
   budget into one node without reading its decisions first.
-- **Deployment is not part of the flow.** Code-only policy does not suppress push-triggered
-  workflows; protected components are guarded by `scripts/check-assistant-deploy-boundary.sh`.
-  A live-acceptance gate records authorization and evidence; an authorized operator runs
-  the deploy workflow.
+- **Code-only flows do not authorize deployment dispatch.** A flagged `operate`
+  story can dispatch or re-run only its accepted workflows through the gateway;
+  it cannot dispatch any workflow containing the human-approval input
+  `adp_approved_revision`, and it receives no AWS deployment role. Code-only
+  policy does not suppress push-triggered workflows. Protected components remain
+  guarded by `scripts/check-assistant-deploy-boundary.sh`; deployment-boundary
+  approval and live-acceptance gates remain human decisions.
 
 ## 7a. Thinking about evaluations
 

@@ -1,0 +1,172 @@
+"""Gateway-verified correlated workflow context as operational story evidence."""
+
+from datetime import UTC, datetime, timedelta
+
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+
+from .accepted_node import accepted_node_contract, operational_revision_inputs
+from .models import OrchestrationAction, OrchestrationExecution, OrchestrationNode
+from .run_reports import OrchestrationRunReport
+
+
+class CorrelatedWorkflowReceipt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    org_id: str
+    flow_id: str
+    node_id: str
+    execution_id: str
+    cycle: int = Field(ge=1)
+    accepted_plan_version: int = Field(ge=1)
+    claim_id: str
+    claim_generation: int = Field(ge=1)
+    operation_key: str
+    repo: str
+    component: str
+    workflow: str
+    run_id: int = Field(gt=0)
+    run_attempt: int = Field(gt=0)
+    source_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    definition_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    context_artifact_id: int = Field(gt=0)
+    context_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    observed_at: datetime
+    valid_until: datetime
+
+
+async def record_correlated_workflow(session, *, execution, binding, issued, raw_run, context, artifact_id, digest):
+    invocation = execution["invocation_id"]["S"]
+    workflow = raw_run["path"].removeprefix(".github/workflows/")
+    pins = {name: execution.get(name, {}).get("S") for name in ("source_revision", "definition_revision", "default_branch")}
+    node = await session.get(OrchestrationNode, issued.node_id)
+    contract = await accepted_node_contract(session, node) if node is not None else None
+    if (
+        context.workflow_path != raw_run["path"]
+        or context.run_id != raw_run["id"]
+        or context.run_attempt != raw_run["run_attempt"]
+        or context.repository_id != binding.provider_repository_id
+        or context.correlation != invocation
+        or context.source_revision != pins["source_revision"]
+        or context.workflow_revision != pins["definition_revision"]
+    ):
+        return None
+    if (
+        node is None
+        or node.org_id != binding.org_id
+        or contract is None
+        or contract.plan_version != issued.plan_version
+        or operational_revision_inputs(contract) != pins
+        or contract.node.repository_identity != binding.repo
+        or contract.node.executor is None
+        or contract.node.executor.role != "operate"
+        or contract.node.executor.persona != execution["persona"]["S"]
+    ):
+        return None
+    workflows = [
+        item.source.removeprefix("deployment_workflow:") for item in contract.node.required_inputs if item.source.startswith("deployment_workflow:")
+    ]
+    components = [item.removeprefix("runtime_verified:") for item in contract.node.evidence_expectations if item.startswith("runtime_verified:")]
+    if workflows != [workflow] or len(components) != 1 or len(contract.node.evidence_expectations) != 1 or workflow not in issued.workflow_allowlist:
+        return None
+    assignment = await session.get(OrchestrationRunReport, invocation)
+    if (
+        assignment is None
+        or assignment.org_id != node.org_id
+        or assignment.node_id != node.id
+        or assignment.attempt != node.attempts
+        or assignment.persona != execution["persona"]["S"]
+        or assignment.repo != binding.repo
+        or assignment.provider_repository_id != binding.provider_repository_id
+        or (assignment.dispatch_metadata.get("orchestration") or {}).get("deployment_revisions") != pins
+    ):
+        return None
+    fences = assignment.dispatch_metadata.get("handoff_expect") or {}
+    row = await session.scalar(
+        select(OrchestrationExecution)
+        .where(
+            OrchestrationExecution.org_id == node.org_id,
+            OrchestrationExecution.node_id == node.id,
+            OrchestrationExecution.cycle == node.attempts,
+            OrchestrationExecution.accepted_plan_version == contract.plan_version,
+        )
+        .with_for_update()
+    )
+    if (
+        row is None
+        or row.id != fences.get("execution_id")
+        or row.status in {"concluded", "superseded"}
+        or row.claim_id != fences.get("claim_id")
+        or row.claim_generation != fences.get("claim_generation")
+    ):
+        return None
+    key = f"correlated-workflow:{raw_run['id']}:{raw_run['run_attempt']}"
+    previous = await session.scalar(
+        select(OrchestrationAction).where(
+            OrchestrationAction.org_id == node.org_id,
+            OrchestrationAction.execution_id == row.id,
+            OrchestrationAction.operation_key == key,
+        )
+    )
+    now = datetime.now(UTC)
+    receipt = CorrelatedWorkflowReceipt(
+        org_id=node.org_id,
+        flow_id=node.flow_id,
+        node_id=node.id,
+        execution_id=row.id,
+        cycle=node.attempts,
+        accepted_plan_version=contract.plan_version,
+        claim_id=row.claim_id,
+        claim_generation=row.claim_generation,
+        operation_key=key,
+        repo=binding.repo,
+        component=components[0],
+        workflow=workflow,
+        run_id=raw_run["id"],
+        run_attempt=raw_run["run_attempt"],
+        source_revision=pins["source_revision"],
+        definition_revision=pins["definition_revision"],
+        context_artifact_id=artifact_id,
+        context_digest=digest,
+        observed_at=now,
+        valid_until=now + timedelta(hours=1),
+    )
+    detail = {"correlated_workflow_receipt": receipt.model_dump(mode="json")}
+    if previous is not None:
+        prior = (previous.detail or {}).get("correlated_workflow_receipt") or {}
+        fields = (
+            "org_id",
+            "flow_id",
+            "node_id",
+            "execution_id",
+            "cycle",
+            "accepted_plan_version",
+            "claim_id",
+            "claim_generation",
+            "operation_key",
+            "repo",
+            "component",
+            "workflow",
+            "run_id",
+            "run_attempt",
+            "source_revision",
+            "definition_revision",
+            "context_artifact_id",
+            "context_digest",
+        )
+        if previous.status == "succeeded" and all(prior.get(key) == detail["correlated_workflow_receipt"][key] for key in fields):
+            return previous.id
+        return None
+    action = OrchestrationAction(
+        org_id=node.org_id,
+        execution_id=row.id,
+        operation_key=key,
+        kind="correlated_workflow_observation",
+        status="succeeded",
+        attempt=1,
+        detail=detail,
+        receipt_ref=f"github/actions/runs/{raw_run['id']}/artifacts/{artifact_id}",
+    )
+    session.add(action)
+    await session.flush()
+    return action.id

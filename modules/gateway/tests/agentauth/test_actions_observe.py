@@ -1,0 +1,174 @@
+"""Read-only Actions routes disclose only bounded data for the bound repository."""
+
+import io
+import zipfile
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
+from src.agentauth import actions_routes
+
+
+@pytest.fixture
+def read_broker(monkeypatch):
+    issued = SimpleNamespace(repository="owner/repo", permissions={"actions": "read", "metadata": "read"})
+    binding = SimpleNamespace(repo="owner/repo", org_id="org", installation_id=12, provider_repository_id=789)
+    authority_calls = []
+    provider_calls = []
+    run = {
+        "id": 42,
+        "repository": {"id": 789},
+        "display_title": "job ghp_" + "x" * 40,
+        "name": "deploy",
+        "path": ".github/workflows/deploy.yml",
+        "status": "completed",
+        "conclusion": "success",
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as logs:
+        logs.writestr("job.txt", b"a" * 70000 + b"\nghp_" + b"x" * 40 + b"\n")
+
+    async def authority(*_args, **kwargs):
+        authority_calls.append(kwargs)
+        return issued, binding, {}
+
+    async def token(**kwargs):
+        assert kwargs["permissions"] == issued.permissions
+        return "gateway-only"
+
+    class Provider:
+        async def request(self, _binding, method, path, **kwargs):
+            provider_calls.append((method, path, kwargs))
+            if path.endswith("/logs"):
+                return SimpleNamespace(status_code=200, content=buffer.getvalue())
+            if path.endswith("/runs"):
+                return SimpleNamespace(json=lambda: {"workflow_runs": [run] * 25})
+            return SimpleNamespace(json=lambda: run)
+
+    monkeypatch.setattr(actions_routes, "_authority", authority)
+    monkeypatch.setattr(actions_routes, "installation_token", token)
+    monkeypatch.setattr(actions_routes, "WorkflowProvider", Provider)
+    return run, authority_calls, provider_calls
+
+
+async def test_runs_are_paged_and_titles_masked(read_broker):
+    _run, authority_calls, provider_calls = read_broker
+    result = await actions_routes._observe(None, None, page=2)
+    assert len(result["runs"]) == 20 and result["page"] == 2
+    assert "ghp_" not in result["runs"][0]["display_title"]
+    assert provider_calls[0][2]["params"] == {"per_page": 20, "page": 2}
+    assert authority_calls == [{"mutate": False}]
+    assert actions_routes.RunsRequest(page=5).page == 5
+    with pytest.raises(ValueError):
+        actions_routes.RunsRequest(page=6)
+
+
+async def test_run_detail_refuses_repository_identity_mismatch(read_broker):
+    run, _authority_calls, _provider_calls = read_broker
+    run["repository"] = {"id": 790}
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._observe(None, None, run_id=42)
+    assert error.value.status_code == 404
+
+
+async def test_logs_return_only_masked_64kb_tail(read_broker):
+    _run, _authority_calls, provider_calls = read_broker
+    result = await actions_routes._observe(None, None, run_id=42, logs=True)
+    assert result["truncated"] is True and result["run_id"] == 42
+    assert len(result["log_tail"].encode()) <= 65536
+    assert "ghp_" not in result["log_tail"]
+    assert provider_calls[-1][1] == "/repos/owner/repo/actions/runs/42/logs"
+    assert "gateway-only" not in str(result)
+
+
+async def test_correlated_success_context_is_recorded_only_after_revalidation(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.orchestration import operations_workflow_evidence
+    from src.orchestration.deployment_workflow_provider import WorkflowContext
+
+    binding = SimpleNamespace(repo="owner/repo", org_id="org", installation_id=12, provider_repository_id=789)
+    issued = SimpleNamespace(node_id="node-1", workflow_allowlist={"deploy.yml"}, plan_version=1)
+    execution = {
+        "invocation_id": {"S": "run-1"},
+        "persona": {"S": "operations"},
+        "source_revision": {"S": "a" * 40},
+        "definition_revision": {"S": "b" * 40},
+        "default_branch": {"S": "main"},
+    }
+    run = {
+        "id": 42,
+        "run_attempt": 1,
+        "path": ".github/workflows/deploy.yml",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "display_title": "ADP deployment run-1",
+        "head_sha": "b" * 40,
+    }
+    context = WorkflowContext(
+        schema_version=1,
+        repository_id=789,
+        run_id=42,
+        run_attempt=1,
+        workflow_path=run["path"],
+        workflow_revision="b" * 40,
+        source_revision="a" * 40,
+        account_id="123456789012",
+        region="us-east-1",
+        resource_kind="test-target",
+        resource_id="fictional-target",
+        inputs={"environment": "dev"},
+        correlation="run-1",
+    )
+    reauthorize = AsyncMock(return_value=(issued, binding, execution))
+    verify_definition = AsyncMock(return_value={"environment": "dev"})
+    provider = SimpleNamespace(context=AsyncMock(return_value=(context, 99, "f" * 64)))
+    recorded = AsyncMock(return_value="action-id")
+    session = SimpleNamespace(commit=AsyncMock())
+
+    class Sessions:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return session
+
+        async def __aexit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(actions_routes, "_authority", reauthorize)
+    monkeypatch.setattr(actions_routes, "_definition", verify_definition)
+    monkeypatch.setattr(actions_routes, "installation_token", AsyncMock(return_value="gateway-token"))
+    monkeypatch.setattr(actions_routes, "get_session_factory", Sessions())
+    monkeypatch.setattr(operations_workflow_evidence, "record_correlated_workflow", recorded)
+    await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    assert recorded.await_count == 1 and session.commit.await_count == 1
+    assert reauthorize.await_count == 2
+    run["head_sha"] = "c" * 40
+    with pytest.raises(actions_routes.OperationRefusedError):
+        await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    assert recorded.await_count == 1
+    run["head_sha"] = "b" * 40
+    provider.context.return_value = (context.model_copy(update={"inputs": {}}), 99, "f" * 64)
+    with pytest.raises(actions_routes.OperationRefusedError):
+        await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    provider.context.return_value = (context.model_copy(update={"inputs": {"environment": "prod"}}), 99, "f" * 64)
+    with pytest.raises(actions_routes.OperationRefusedError):
+        await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    provider.context.return_value = (context.model_copy(update={"correlation": "other-run"}), 99, "f" * 64)
+    with pytest.raises(actions_routes.OperationRefusedError):
+        await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    assert recorded.await_count == 1
+
+
+async def test_run_route_forwards_provider_run_to_engine_observer(read_broker, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    capture = AsyncMock()
+    monkeypatch.setattr(actions_routes, "_capture_correlated_run", capture)
+    result = await actions_routes._observe(None, None, run_id=42)
+    assert result["run"]["id"] == 42
+    assert capture.await_count == 1
+    assert capture.await_args.kwargs["raw"] is read_broker[0]

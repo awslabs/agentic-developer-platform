@@ -173,13 +173,13 @@ class TestExecutionPolicySchema:
             _policy(allowed_actions=["exfiltrate"])
 
     def test_action_vocabulary_is_exactly_the_accepted_set(self) -> None:
-        """The delivery actions plus `coordinate`, and only those.
+        """The delivery actions plus `coordinate` and `operate`, and only those.
 
         Pinned as an exact set so adding a member is a deliberate act with a test
         change, not a silent widening of what a policy can authorize. `coordinate`
-        was added deliberately by #5224; the six before it are #5128's original set.
+        was added deliberately by #5224; `operate` authorizes direct story operations.
         """
-        assert {action.value for action in Action} == {"develop", "review", "repair", "merge", "deploy", "evaluate", "coordinate"}
+        assert {action.value for action in Action} == {"develop", "review", "repair", "merge", "deploy", "evaluate", "coordinate", "operate"}
 
     def test_at_least_one_action_required(self) -> None:
         with pytest.raises(ValidationError):
@@ -507,6 +507,20 @@ class TestDecisionInvariants:
 
 
 class TestAuthorizePermits:
+    def test_operate_requires_explicit_action_repository_and_attempt_allowance(self) -> None:
+        policy = _stamped(allowed_actions=[Action.OPERATE], human_gates=[])
+        from src.orchestration.runtime_policy import policy_github_permissions
+
+        permissions = policy_github_permissions(policy, Action.OPERATE)
+        assert permissions["contents"] == "read"
+        assert "actions" not in permissions
+        assert authorize_action(_context(policy=policy), Action.OPERATE, _develop(), 1).permitted
+        assert authorize_action(_context(policy=policy), Action.DEVELOP, _develop(), 1).reason is DenyReason.ACTION_NOT_PERMITTED
+        assert authorize_action(_context(policy=policy), Action.OPERATE, _develop(REPO_B), 1).reason is DenyReason.REPOSITORY_NOT_PERMITTED
+        assert (
+            authorize_action(_context(policy=policy, observed_attempts=3), Action.OPERATE, _develop(), 1).reason is DenyReason.ATTEMPT_LIMIT_EXCEEDED
+        )
+
     def test_permitted_action_in_scope_within_limits(self) -> None:
         decision = authorize_action(_context(), Action.DEVELOP, _develop(), 1)
         assert decision.permitted

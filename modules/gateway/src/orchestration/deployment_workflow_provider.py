@@ -93,10 +93,12 @@ class WorkflowProvider:
             raise CycleBlockedError("deployment_scoped_credential_expired")
         return token
 
-    async def request(self, binding, method, path, *, token=None, max_bytes=MAX_ARCHIVE_BYTES, **kwargs):
+    async def request(self, binding, method, path, *, token=None, max_bytes=MAX_ARCHIVE_BYTES, allow_download_redirect=False, **kwargs):
         token = token or await self.token(binding)
         owned = self.client is None
         client = self.client or httpx.AsyncClient(timeout=15, trust_env=False, follow_redirects=False)
+        if allow_download_redirect:
+            kwargs["follow_redirects"] = False
         try:
             async with client.stream(
                 method,
@@ -104,7 +106,8 @@ class WorkflowProvider:
                 headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"},
                 **kwargs,
             ) as response:
-                response.raise_for_status()
+                if not (allow_download_redirect and response.status_code == 302):
+                    response.raise_for_status()
                 body = bytearray()
                 async for chunk in response.aiter_bytes():
                     if len(body) + len(chunk) > max_bytes:

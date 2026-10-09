@@ -608,3 +608,19 @@ def test_preview_rejects_unsupported_executor_before_registration(app_with_route
     with client_for(app_with_router, permitted=True) as client:
         response = client.post(ROUTE, json=proposal)
     assert response.status_code == 422
+
+
+def test_preview_accepts_flagged_operational_story_without_changing_development(app_with_router, autonomy_default_unset, monkeypatch):
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    proposal = gateless_proposal()
+    story = next(node for node in proposal.nodes if node.kind == "story")
+    from src.orchestration.executor_assignment import ExecutorAssignment
+
+    story.executor = ExecutorAssignment(kind="agent", role="operate", persona="operations")
+    response = preview(app_with_router, proposal)
+    assert response.status_code == 200, response.text
+    selected = next(node for node in response.json()["nodes"] if node["address"] == story.address)
+    assert selected["executor"] == {"schema_version": 1, "kind": "agent", "role": "operate", "persona": "operations"}
+
+    story.executor = ExecutorAssignment(kind="agent", role="develop", persona="agent-codex-developer")
+    assert preview(app_with_router, proposal).status_code == 200

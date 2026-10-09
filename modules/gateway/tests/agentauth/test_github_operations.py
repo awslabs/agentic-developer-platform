@@ -106,6 +106,13 @@ def test_a_review_only_assignment_cannot_reach_the_delivery_operations():
     assert not operation_permitted_for_action(Action.EVALUATE, GitHubOperation.PUBLISH_REVIEW)
 
 
+def test_operations_story_materializes_without_delivery_write_authority():
+    for permitted in (GitHubOperation.READ_REPOSITORY, GitHubOperation.FETCH_REPOSITORY_ARCHIVE):
+        assert operation_permitted_for_action(Action.OPERATE, permitted)
+    for refused in (GitHubOperation.PUBLISH_COMMIT, GitHubOperation.UPSERT_PULL_REQUEST, GitHubOperation.PUBLISH_REVIEW):
+        assert not operation_permitted_for_action(Action.OPERATE, refused)
+
+
 def test_an_unestablished_action_reaches_nothing():
     """An unestablished action is a refusal, not a wildcard."""
     for operation in GitHubOperation:

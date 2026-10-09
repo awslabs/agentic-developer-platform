@@ -271,6 +271,7 @@ _ACTION_OPERATIONS: dict[Action, frozenset[GitHubOperation]] = {
     # that reviewer back to a clone, which needs the credential this path removes.
     Action.REVIEW: frozenset({GitHubOperation.READ_REPOSITORY, GitHubOperation.FETCH_REPOSITORY_ARCHIVE, GitHubOperation.PUBLISH_REVIEW}),
     Action.EVALUATE: frozenset({GitHubOperation.READ_REPOSITORY, GitHubOperation.FETCH_REPOSITORY_ARCHIVE}),
+    Action.OPERATE: frozenset({GitHubOperation.READ_REPOSITORY, GitHubOperation.FETCH_REPOSITORY_ARCHIVE}),
     Action.MERGE: frozenset({GitHubOperation.READ_REPOSITORY, GitHubOperation.FETCH_REPOSITORY_ARCHIVE}),
     Action.DEPLOY: frozenset({GitHubOperation.READ_REPOSITORY, GitHubOperation.FETCH_REPOSITORY_ARCHIVE}),
 }

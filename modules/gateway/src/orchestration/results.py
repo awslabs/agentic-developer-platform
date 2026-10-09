@@ -120,6 +120,11 @@ def binding_required(dispatch: dict[str, Any]) -> bool:
     closing keyword, which is the unregistered-PR case #5301 requires to be
     refused.
     """
+    if dispatch.get("conclusion_authority") == "evidence":
+        from .developer_personas import operations_executor_enabled
+
+        if not operations_executor_enabled():
+            return True
     return bool(dispatch.get("pr_binding_required"))
 
 
@@ -139,6 +144,23 @@ async def _story_evidence(
     generic "waiting for the issue to be completed" was not — it described, in U11's
     case, something that could never happen.
     """
+    if dispatch.get("conclusion_authority") == "evidence":
+        from .operations_evidence import observed_operations_evidence, operational_expectations
+
+        expected = await operational_expectations(session, node, dispatch)
+        if expected is not None:
+            result, hold = await observed_operations_evidence(session, node, dispatch, expected=expected, observation=observation)
+            if observation is not None:
+                observation["conclusion_authority"] = "evidence"
+                if hold:
+                    observation["hold_reason"] = hold
+            return result, hold
+        from .developer_personas import operations_executor_enabled
+
+        if operations_executor_enabled():
+            if observation is not None:
+                observation.update(conclusion_authority="evidence", hold_reason="operations_assignment_changed")
+            return None, "operations_assignment_changed"
     try:
         binding = await active_binding_for_node(session, org_id=node.org_id, node_id=node.id, attempt=node.attempts)
     except BindingError as exc:
@@ -427,7 +449,15 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                     policy = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
                     governed = policy.policy is not None or policy.refusal is not None
                     policy_failure = governed and authenticated_assignment and status == "failed"
-                    if governed and not policy_failure:
+                    operational = False
+                    if governed and dispatch.get("conclusion_authority") == "evidence":
+                        from .operations_evidence import operational_expectations
+
+                        operational = await operational_expectations(session, node, dispatch) is not None
+                    if operational and not authenticated_assignment:
+                        report.waiting += 1
+                        continue
+                    if governed and not policy_failure and not operational:
                         # The durable handler owns policy-enabled delivery. Neither
                         # worker exit nor a merged PR may bypass review/repair and
                         # the later merge/deployment/evaluation phase handlers.
@@ -491,7 +521,14 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         if not url:
                             target, detail = NodeState.AWAITING_MERGE, hold
                         else:
-                            target, detail = NodeState.PASSED, f"Story completed by merged pull request with successful checks: {url}"
+                            target, detail = (
+                                NodeState.PASSED,
+                                (
+                                    f"Runtime evidence verified for operational story: {url}"
+                                    if observation.get("conclusion_authority") == "evidence"
+                                    else f"Story completed by merged pull request with successful checks: {url}"
+                                ),
+                            )
                 else:
                     report.waiting += 1
                     continue
@@ -572,7 +609,16 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         report.waiting += 1
                         report.reasons[node.id] = "A continuation was recorded for this attempt; reconcile it before retrying the original worker."
                         continue
-                if node.kind == NodeKind.STORY.value and status == "complete":
+                if node.kind == NodeKind.STORY.value and status == "complete" and observation.get("conclusion_authority") == "evidence":
+                    from .operations_evidence import observed_operations_evidence
+
+                    revalidated = {}
+                    confirmed, hold = await observed_operations_evidence(session, locked, dispatch, observation=revalidated)
+                    if target is NodeState.PASSED and (confirmed != url or revalidated.get("evidence_ids") != observation.get("evidence_ids")):
+                        target, detail = NodeState.AWAITING_MERGE, hold or "evidence_changed"
+                        observation.pop("evidence_ids", None)
+                        observation["hold_reason"] = detail
+                if node.kind == NodeKind.STORY.value and status == "complete" and observation.get("conclusion_authority") != "evidence":
                     try:
                         current = await active_binding_for_node(session, org_id=node.org_id, node_id=node.id, attempt=node.attempts)
                     except BindingError as exc:

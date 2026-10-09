@@ -246,6 +246,7 @@ class Action(StrEnum):
     MERGE = "merge"
     DEPLOY = "deploy"
     EVALUATE = "evaluate"
+    OPERATE = "operate"
     # Authority to read progress and request an eligible child dispatch, and
     # nothing else. A coordinator holding this cannot itself develop, review,
     # merge, deploy or conclude an evaluation — each child needs its own accepted
@@ -449,7 +450,7 @@ class ChildPersona(StrEnum):
 #: acceptance by `CoordinationScope._bounded_and_canonical` and again at admission by
 #: `authorize_child_request` — so a document that reaches a build without passing the
 #: validators cannot make the acceptance-time refusal the only thing standing there.
-NON_DELEGABLE_CHILD_ACTIONS: frozenset[Action] = frozenset({Action.COORDINATE, Action.MERGE, Action.DEPLOY, Action.EVALUATE})
+NON_DELEGABLE_CHILD_ACTIONS: frozenset[Action] = frozenset({Action.COORDINATE, Action.MERGE, Action.DEPLOY, Action.EVALUATE, Action.OPERATE})
 
 
 class CoordinationScope(BaseModel):
@@ -508,8 +509,7 @@ class CoordinationScope(BaseModel):
         forbidden = sorted(set(self.allowed_child_actions) & (NON_DELEGABLE_CHILD_ACTIONS - {Action.COORDINATE}))
         if forbidden:
             raise ValueError(
-                f"allowed_child_actions must not include {', '.join(forbidden)}; merging, deploying and concluding an evaluation "
-                "are not delegable through coordination authority"
+                f"allowed_child_actions must not include {', '.join(forbidden)}; these actions are not delegable through coordination authority"
             )
         return self
 
@@ -1141,7 +1141,7 @@ _ENVIRONMENT_ACTIONS = frozenset({Action.DEPLOY})
 # is where the repository check belongs. Putting `COORDINATE` here would grant a
 # coordinator repository authority it never needs, and would make the *coordinator's*
 # repository the one checked rather than the child's.
-_REPOSITORY_ACTIONS = frozenset({Action.DEVELOP, Action.REVIEW, Action.REPAIR, Action.MERGE})
+_REPOSITORY_ACTIONS = frozenset({Action.DEVELOP, Action.REVIEW, Action.REPAIR, Action.MERGE, Action.OPERATE})
 
 
 def authorize_action(

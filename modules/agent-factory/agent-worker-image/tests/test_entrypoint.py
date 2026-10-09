@@ -4857,6 +4857,34 @@ def test_shared_codex_persona_uses_packaged_host(persona):
     assert worker_command(f"agent-codex-{persona}") == ["node", "/app/codex-harness/dist/github-entry.mjs", "--embedded"]
 
 
+def test_only_flagged_operational_story_uses_packaged_worker_without_customer_role():
+    from entrypoint import engine_operations_story, worker_command
+
+    envelope = {"persona": "agent-codex-operations", "orchestration": {"node_id": "node-1", "executor_role": "operate"}}
+    assert engine_operations_story(envelope, {"ADP_ENGINE_OPERATIONS_EXECUTOR": "true"})
+    assert worker_command("agent-codex-operations", operations_story=True) == ["node", "/app/codex-harness/dist/github-entry.mjs", "--embedded"]
+    assert worker_command("operations", operations_story=True) == ["node", "/app/dist/operations-story-entry.js"]
+    assert engine_operations_story({**envelope, "persona": "operations"}, {"ADP_ENGINE_OPERATIONS_EXECUTOR": "true"})
+    for excluded in ({}, {"ADP_ENGINE_OPERATIONS_EXECUTOR": "false"}):
+        assert not engine_operations_story(envelope, excluded)
+    assert not engine_operations_story({**envelope, "persona": "developer"}, {"ADP_ENGINE_OPERATIONS_EXECUTOR": "true"})
+    assert not engine_operations_story({**envelope, "orchestration": {"node_id": "node-1"}}, {"ADP_ENGINE_OPERATIONS_EXECUTOR": "true"})
+    with pytest.raises(ValueError, match="not packaged"):
+        worker_command("agent-codex-operations")
+
+
+def test_operations_report_rejects_missing_oversized_and_foreign_run():
+    from entrypoint import validated_operations_report
+
+    assert validated_operations_report(json.dumps({"report": "Observed run 42", "run_id": "run-1"}),
+        persona="agent-codex-operations", run_id="run-1") == "Observed run 42"
+    for report in ("", json.dumps({"report": "", "run_id": "run-1"}),
+                   json.dumps({"report": "a" * 12001, "run_id": "run-1"}),
+                   json.dumps({"report": "Observed run 42", "run_id": "another-run"})):
+        with pytest.raises((ValueError, json.JSONDecodeError)):
+            validated_operations_report(report, persona="agent-codex-operations", run_id="run-1")
+
+
 @pytest.mark.parametrize("mode", ["complete", "missing", "wrong-run", "wrong-issue", "unpublished"])
 def test_shared_codex_report_finalization_never_commits_or_opens_pr(tmp_path, monkeypatch, mode):
     import entrypoint

@@ -95,6 +95,28 @@ CODEX_PERSONA_PREFIX = "agent-codex-"
 SHARED_CODEX_PERSONAS = frozenset({"agent-codex-product", "agent-codex-pm", "agent-codex-intent-refinement"})
 PERSONAS_NEEDING_AWS = frozenset({"operations", "agent-operations"})
 
+
+def engine_operations_story(envelope: dict, environ: dict | None = None) -> bool:
+    env = environ if environ is not None else os.environ
+    graph = envelope.get("orchestration") or {}
+    return (
+        env.get("ADP_ENGINE_OPERATIONS_EXECUTOR", "").lower() in {"true", "1"}
+        and envelope.get("persona") in {"operations", "agent-codex-operations"}
+        and bool(graph.get("node_id"))
+        and graph.get("executor_role") == "operate"
+    )
+
+def validated_operations_report(raw: str, *, persona: str, run_id: str) -> str:
+    if len(raw.encode("utf-8")) > 24576:
+        raise ValueError("operations report exceeds bound")
+    report = json.loads(raw)
+    if not isinstance(report, dict) or not isinstance(report.get("report"), str) or not 0 < len(report["report"].encode()) <= 12000:
+        raise ValueError("operations report missing or exceeds bound")
+    if persona == "agent-codex-operations" and report.get("run_id") != run_id:
+        raise ValueError("operations report run mismatch")
+    return report["report"]
+
+
 # Retired ADP_BEDROCK_VIA values, mapped to the error shown when one is set.
 #
 # Issue #4747 (ruling 3 of #4692): `user` routed Bedrock through the customer's
@@ -181,16 +203,20 @@ def persona_runtime(persona: str) -> str:
     return "claude"
 
 
-def worker_command(persona: str) -> list[str]:
+def worker_command(persona: str, *, operations_story: bool = False) -> list[str]:
     """Return the packaged adapter command for a persona.
 
     New Codex personas extend this one allow-list without changing the queue
     contract, KEDA resources, or container image.
     """
     if persona_runtime(persona) == "claude":
+        if persona == "operations" and operations_story:
+            return ["node", "/app/dist/operations-story-entry.js"]
         return ["node", AGENT_BINARY]
     if persona == "agent-codex-reviewer":
         return ["node", CODEX_REVIEWER_BINARY, "--embedded"]
+    if persona == "agent-codex-operations" and operations_story:
+        return ["node", "/app/codex-harness/dist/github-entry.mjs", "--embedded"]
     if persona in {"agent-codex-developer", "agent-codex-architect"}:
         return ["node", "/app/codex-reviewer/dist/developer-entry.js", "--embedded"]
     if persona in SHARED_CODEX_PERSONAS:
@@ -1569,6 +1595,11 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         raise
     tenant_id = envelope["tenant_id"]
     persona = envelope["persona"]
+    operations_story = engine_operations_story(envelope)
+    if (envelope.get("orchestration") or {}).get("executor_role") == "operate" and not operations_story:
+        raise RuntimeError("Operations executor is unavailable")
+    if operations_story and not _protected_worker():
+        raise RuntimeError("Operations story requires protected worker identity")
     runtime = persona_runtime(persona)
     is_codex_review = persona == "agent-codex-reviewer"
     is_shared_codex = persona in SHARED_CODEX_PERSONAS
@@ -1898,7 +1929,9 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
     # destroyed, while the agent was simultaneously told no credential exists. The
     # flag is a pod-level env var, so "globally on" is its normal deployed state and
     # that divergence was reachable in ordinary operation, not just in tests.
-    _mediated_run = _mediated_github_enabled() and _token_mode != "pat" and _protected_worker()
+    if operations_story and _token_mode == "pat":
+        raise RuntimeError("Operations story cannot use a personal GitHub credential")
+    _mediated_run = (_mediated_github_enabled() or operations_story) and _token_mode != "pat" and _protected_worker()
 
     # Step 2: Fetch GitHub App credentials from vault (App path — skipped in PAT mode)
     if _mediated_run:
@@ -2698,7 +2731,7 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
     # label=None (which would silently pick a different account via the ranked
     # picker, reproducing the exact bug this fixes). When aws_label is None,
     # preserve today's non-fatal warning behavior for backward compat.
-    if persona in PERSONAS_NEEDING_AWS:
+    if persona in PERSONAS_NEEDING_AWS and not operations_story:
         try:
             sts_creds = _fetch_assumed_aws_credentials(
                 user_id=user_id,
@@ -2751,7 +2784,7 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
             logger.warning("AWS role assumption failed (non-fatal): %s", exc)
 
     # Step 8: Remove trigger label. PR-opened Codex reviews have no trigger label.
-    if not is_codex_review:
+    if not is_codex_review and not operations_story:
         try:
             run_cmd(
                 ["gh", "issue", "edit", str(issue), "--remove-label", persona, "-R", repo],
@@ -2772,34 +2805,36 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
     # Prepend correlation marker (Phase 2-d)
     started_body = prepend_correlation_marker(started_body)
     try:
-        # Check for existing comment with this marker (idempotency)
-        existing = run_cmd(
-            [
-                "gh",
-                "issue",
-                "view",
-                str(issue),
-                "-R",
-                repo,
-                "--json",
-                "comments",
-                "--jq",
-                f'.comments[].body | select(contains("{started_marker}"))',
-            ],
-            env={**os.environ},
-        )
-        if not is_codex_review and not existing.stdout.strip():
-            run_cmd(
-                ["gh", "issue", "comment", str(issue), "--body", started_body, "-R", repo],
+        if not operations_story:
+            # Check for existing comment with this marker (idempotency)
+            existing = run_cmd(
+                [
+                    "gh",
+                    "issue",
+                    "view",
+                    str(issue),
+                    "-R",
+                    repo,
+                    "--json",
+                    "comments",
+                    "--jq",
+                    f'.comments[].body | select(contains("{started_marker}"))',
+                ],
                 env={**os.environ},
             )
-            # On success: write pointer + provenance (fail-soft)
-            _write_outbound_correlation(repo, f"issue:{issue}", "comment_post")
+            if not is_codex_review and not existing.stdout.strip():
+                run_cmd(
+                    ["gh", "issue", "comment", str(issue), "--body", started_body, "-R", repo],
+                    env={**os.environ},
+                )
+                # On success: write pointer + provenance (fail-soft)
+                _write_outbound_correlation(repo, f"issue:{issue}", "comment_post")
     except subprocess.CalledProcessError:
         logger.warning("Failed to post started comment (non-fatal)")
 
     # Stage personas and skills into workspace
-    _stage_personas_and_skills()
+    if not operations_story:
+        _stage_personas_and_skills()
 
     # Step 10: Every agent model call goes through the gateway, which applies
     # the verified owner's user/team/org routing. Tool AWS credentials stay
@@ -2811,6 +2846,16 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         str(_materialized.get("remote_head", "")) if _mediated_run else wip_sha
     )
     agent_env = os.environ.copy()
+    if operations_story:
+        agent_env["ADP_ENGINE_OPERATIONS_STORY"] = "true"
+        agent_env["ADP_OPERATIONS_STORY_CONTEXT"] = json.dumps({
+            "title": (envelope.get("orchestration") or {}).get("title", ""),
+            "workflows": (envelope.get("orchestration") or {}).get("workflow_allowlist", []),
+            "repository": repo,
+            "issue": issue,
+        })
+        for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+            agent_env.pop(name, None)
     # The feature flag is a POD-level variable, so `os.environ.copy()` inherits it
     # even for a run this deployment decided not to mediate. The TypeScript side
     # reads that raw variable in two places — the load-time constant that injects the
@@ -2827,9 +2872,14 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
     from adp_trigger.transport_identity import preserve_worker_identity
 
     preserve_worker_identity(agent_env)
+    if operations_story:
+        for name in ("AWS_ROLE_ARN", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_PROFILE", "AWS_CONFIG_FILE",
+                     "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+                     "AWS_CONTAINER_CREDENTIALS_FULL_URI"):
+            agent_env.pop(name, None)
     from adp_cred.task_credentials import configure_task_credentials
 
-    task_config_path = configure_task_credentials(agent_env)
+    task_config_path = None if operations_story else configure_task_credentials(agent_env)
     bedrock_via_raw = os.environ.get("ADP_BEDROCK_VIA")
     bedrock_via = (bedrock_via_raw or "gateway").strip().lower()
 
@@ -2965,7 +3015,7 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
             _stop_sigv4_proxy(proxy_process)
         return AGENT_EXIT_RETRYABLE
 
-    command = worker_command(persona)
+    command = worker_command(persona, operations_story=operations_story)
     logger.info(
         "Execing runtime=%s command=%s persona=%s branch=%s",
         runtime,
@@ -2981,10 +3031,21 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
             run_options.update({"input": raw_message, "text": True, "capture_output": True})
         from lib.agent_process import run_agent
 
+        operations_report = None
         with tempfile.TemporaryDirectory(prefix="adp-failure-") as diagnostic_dir:
             diagnostic_file = Path(diagnostic_dir) / "failure.json"
             agent_env["ADP_FAILURE_REPORT_FILE"] = str(diagnostic_file)
+            if operations_story:
+                report_file = Path(diagnostic_dir) / "operations-report.json"
+                report_file.touch(mode=0o600)
+                agent_env["ADP_OPERATIONS_REPORT_FILE"] = str(report_file)
             result = run_agent(command, **run_options)
+            if operations_story and result.returncode == 0:
+                try:
+                    with report_file.open("r", encoding="utf-8") as source:
+                        operations_report = source.read(24577)
+                except (OSError, UnicodeError):
+                    operations_report = None
             if not is_codex_review and result.returncode != 0 and diagnostic_file.is_file():
                 with diagnostic_file.open() as diagnostic:
                     result.stdout = diagnostic.read(16 * 1024)
@@ -3088,6 +3149,30 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         else:
             logger.error("Codex review failed; leaving shared queue message for retry: %s", error)
         return result.returncode or 1
+
+    if operations_story:
+        try:
+            if result.returncode != 0 or abort_outcome is not None:
+                raise ValueError("operations worker did not complete")
+            validated = validated_operations_report(operations_report or "", persona=persona, run_id=message_id)
+            run_report.operations_report(validated)
+            run_report.terminal("complete")
+            update_invocation_status(message_id, arrived_at, "complete", summary="Operations report recorded; runtime verification pending")
+            _delete_message(queue_url, region, receipt_handle)
+            return 0
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            logger.warning("Operations report unavailable: %s", type(exc).__name__)
+            try:
+                run_report.terminal("failed", failure={"code": "operations_report_missing"})
+            except run_report.RunReportError as report_error:
+                logger.warning("Operations failure report deferred: %s", report_error.code)
+                return AGENT_EXIT_RETRYABLE
+            update_invocation_status(message_id, arrived_at, "failed", error_message="Operations report unavailable")
+            _delete_message(queue_url, region, receipt_handle)
+            return 1
+        except run_report.RunReportError as exc:
+            logger.warning("Operations terminal report deferred: %s", exc.code)
+            return AGENT_EXIT_RETRYABLE
 
     # Issue #4186 (Phase 1): persist the SDK session id the Node worker
     # captured, so the identifier outlives the process that created it.

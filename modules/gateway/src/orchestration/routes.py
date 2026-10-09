@@ -95,6 +95,7 @@ from src.orchestration.evaluation_acceptance_routes import router as evaluation_
 from src.orchestration.evaluation_waiver_routes import router as evaluation_waiver_router
 from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_execution_view
+from src.orchestration.executor_read import OperationsExecutorSummary, load_operations_executor_summaries
 from src.orchestration.flow_controls import router as flow_controls_router
 from src.orchestration.models import DecisionKind, NodeState
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_story_execution
@@ -1343,6 +1344,7 @@ class GraphNodeResponse(BaseModel):
     state: str
     display_state: str | None = None
     title: str
+    executor: OperationsExecutorSummary | None = None
     issue_ref: str | None
     attempts: int
     run_id: str | None = None
@@ -1470,6 +1472,7 @@ async def get_flow_graph(
 
     nodes = await repo.list_nodes(org_id=current_user.org_id, flow_id=flow.id)
     edges = await repo.list_edges(org_id=current_user.org_id, flow_id=flow.id)
+    executors = await load_operations_executor_summaries(db, org_id=current_user.org_id, flow_id=flow.id)
     # The same loader admission uses, so the view describes the policy that is
     # actually deciding rather than a second reading of the plan document. It resolves
     # the version currently in force, which is what makes an amendment show up here
@@ -1613,6 +1616,7 @@ async def get_flow_graph(
                 kind=node.kind,
                 state=node.state,
                 title=node.title,
+                executor=executors.get(address) if node.kind == "story" else None,
                 issue_ref=node.issue_ref,
                 attempts=node.attempts,
                 run_id=dispatch.get("run_id"),

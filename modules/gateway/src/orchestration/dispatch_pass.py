@@ -741,6 +741,7 @@ async def _dispatch_one_unclaimed(
     org_id = node.org_id
     observed_attempts = node.attempts
 
+    from .developer_personas import OPERATIONS_PERSONAS
     from .executor_assignment import accepted_executor_persona
 
     try:
@@ -894,7 +895,7 @@ async def _dispatch_one_unclaimed(
         installation_resolved=True,
         provider_repository_id=repository_id,
         expected_invocation_id=attempt_run_id(node.id, node.attempts + 1),
-        action_override=Action.REPAIR if correction is not None else None,
+        action_override=Action.REPAIR if correction is not None else Action.OPERATE if config.persona in OPERATIONS_PERSONAS else None,
     )
     if not admission.permitted:
         # `reason` is a typed `DenyReason` (#5122 renders these), so it is logged as
@@ -1006,6 +1007,14 @@ async def _dispatch_one_unclaimed(
         cognito_sub=cognito_sub,
     )
     envelope.update(launch_configuration)
+    if config.persona in OPERATIONS_PERSONAS:
+        envelope["orchestration"]["executor_role"] = "operate"
+        if contract is not None:
+            envelope["orchestration"]["workflow_allowlist"] = [
+                item.source.removeprefix("deployment_workflow:")
+                for item in contract.node.required_inputs
+                if item.source.startswith("deployment_workflow:")
+            ]
     if observed_attempts:
         from .developer_recovery import retry_context
 
@@ -1035,7 +1044,41 @@ async def _dispatch_one_unclaimed(
     # dispatch record is what makes the boundary deterministic rather than a
     # deploy-time or wall-clock inference.
     #
-    binding_required = node.kind == NodeKind.STORY.value
+    from .developer_personas import operations_executor_enabled
+
+    operational_delivery = (
+        operations_executor_enabled()
+        and config.persona in OPERATIONS_PERSONAS
+        and contract is not None
+        and contract.node.executor is not None
+        and contract.node.executor.role == "operate"
+        and any(item.startswith("runtime_verified:") for item in contract.node.evidence_expectations)
+    )
+    if operational_delivery:
+        from .accepted_node import operational_revision_inputs
+        from .report_dispatch import reporting_enabled
+
+        pins = operational_revision_inputs(contract)
+        if pins is None:
+            raise _AdmissionRefusedError(
+                _admission_refused(
+                    "deployment_revisions_missing",
+                    owner="flow-owner",
+                    required_input="pin the deployment source, workflow definition and branch in the accepted node inputs",
+                    detail="operational workflow revisions are not uniquely pinned in the accepted plan",
+                )
+            )
+        if not reporting_enabled() or os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true":
+            raise _AdmissionRefusedError(
+                _admission_refused(
+                    "authority_unverifiable",
+                    owner="platform-operator",
+                    required_input="enable protected authority and shared run reporting before operations dispatch",
+                    detail="operational work requires a protected execution and authenticated report",
+                )
+            )
+        envelope["orchestration"].update(conclusion_authority="evidence", deployment_revisions=pins)
+    binding_required = node.kind == NodeKind.STORY.value and not operational_delivery
     if binding_required:
         envelope["pr_binding_required"] = True
 
@@ -1053,8 +1096,17 @@ async def _dispatch_one_unclaimed(
     # Policy-bound only, for the reason #5128 states once: a flow with no accepted
     # policy keeps legacy semantics exactly, so it gets no marker and reaches the
     # code it reached before.
+    if operational_delivery and (not work_claim_required or claim is None):
+        raise _AdmissionRefusedError(
+            _admission_refused(
+                "authority_unverifiable",
+                owner="platform-operator",
+                required_input="restore the operational work claim before dispatch",
+                detail="operational evidence requires a fenced execution",
+            )
+        )
     admission = _NO_POLICY
-    if binding_required and work_claim_required and claim is not None:
+    if (binding_required or operational_delivery) and work_claim_required and claim is not None:
         admission = await _admit_execution(
             session,
             node=node,
@@ -1069,8 +1121,17 @@ async def _dispatch_one_unclaimed(
         # typed refusal after the rollback (where it can survive).
         raise _AdmissionRefusedError(admission)
     execution_admitted = admission.kind is AdmissionKind.ADMITTED
+    if operational_delivery and not execution_admitted:
+        raise _AdmissionRefusedError(
+            _admission_refused(
+                "authority_unverifiable",
+                owner="platform-operator",
+                required_input="restore accepted operational execution policy",
+                detail="operational story has no admitted execution",
+            )
+        )
     shared_continuation = execution_admitted and await _shared_continuation(session, node)
-    receipt_required = execution_admitted and not shared_continuation
+    receipt_required = execution_admitted and not shared_continuation and not operational_delivery
     if execution_admitted:
         if receipt_required:
             envelope["handoff_required"] = True
@@ -1096,7 +1157,9 @@ async def _dispatch_one_unclaimed(
         }
         if shared_continuation:
             envelope["execution_continuation"] = dict(envelope["handoff_expect"])
-            envelope["action"] = Action.REPAIR.value if observed_attempts else Action.DEVELOP.value
+            envelope["action"] = (
+                Action.OPERATE.value if config.persona in OPERATIONS_PERSONAS else Action.REPAIR.value if observed_attempts else Action.DEVELOP.value
+            )
 
     if prior_binding is not None:
         from .pr_bindings import binding_summary
@@ -1132,6 +1195,7 @@ async def _dispatch_one_unclaimed(
                     "root_decision_id": genesis.decision_id,
                     "pr_binding_required": binding_required,
                     "handoff_required": receipt_required,
+                    **({"conclusion_authority": "evidence"} if operational_delivery else {}),
                     "provider_repository_id": repository_id,
                     "installation_id": installation_id,
                     **(
@@ -1168,7 +1232,11 @@ async def _dispatch_one_unclaimed(
     # been verified. The assignment commits atomically with this exact dispatch.
     from .report_dispatch import reporting_enabled
 
-    if binding_required and reporting_enabled() and (shared_continuation or os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true"):
+    if (
+        (binding_required or operational_delivery)
+        and reporting_enabled()
+        and (operational_delivery or shared_continuation or os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true")
+    ):
         from .run_reports import prepare_run_report
 
         await prepare_run_report(session, envelope)

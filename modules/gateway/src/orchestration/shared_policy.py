@@ -14,7 +14,7 @@ from decimal import Decimal, InvalidOperation
 
 from sqlalchemy import JSON, and_, func, not_, or_, select
 
-from .developer_personas import DEVELOPER_PERSONAS
+from .developer_personas import DEVELOPER_PERSONAS, OPERATIONS_PERSONAS, operations_executor_enabled
 from .dispatch import graph_address
 from .execution_policy import Action, CredentialScope, ResourceRef, authorize_action
 from .execution_state import BlockCode
@@ -29,7 +29,7 @@ from .models import (
 from .policy_admission import SpendObservation, load_in_force_policy, resolve_authorization_context
 from .stage_attempts import stage_attempts
 
-CODE_ACTIONS = frozenset({Action.DEVELOP, Action.REPAIR, Action.REVIEW, Action.MERGE})
+CODE_ACTIONS = frozenset({Action.DEVELOP, Action.REPAIR, Action.REVIEW, Action.MERGE, Action.OPERATE})
 
 
 def _refuse(code, block=BlockCode.AUTHORITY_UNVERIFIABLE):
@@ -225,7 +225,7 @@ async def _active_count(session, *, org_id, flow_id, exclude_run_id=None, initia
 async def authorize_shared_action(session, context, node, binding, run_id, action, *, reserve=False, observation=False):
     """Recheck membership, scope, claim, revision, clock, spend, and shared limits."""
     inputs, marker = await shared_inputs(session, org_id=node.org_id, flow_id=node.flow_id, lock=reserve)
-    if action not in CODE_ACTIONS or node.kind != "story":
+    if action not in CODE_ACTIONS or node.kind != "story" or (action is Action.OPERATE and not operations_executor_enabled()):
         _refuse("shared_continuation_code_delivery_only", BlockCode.HUMAN_GATE_REQUIRED)
     if node.state not in {"running", "awaiting_merge"}:
         _refuse("continued_story_not_active")
@@ -456,9 +456,14 @@ async def authorize_shared_model(session, assignment):
         "codex": Action.REVIEW,
         "codex-reviewer": Action.REVIEW,
         "agent-codex-reviewer": Action.REVIEW,
+        **({persona: Action.OPERATE for persona in OPERATIONS_PERSONAS} if operations_executor_enabled() else {}),
     }.get(assignment.persona)
     declared = assignment.dispatch_metadata.get("action")
+    if action is Action.OPERATE and declared != Action.OPERATE.value:
+        _refuse("model_action_unverifiable")
     if declared in {Action.DEVELOP.value, Action.REPAIR.value, Action.REVIEW.value}:
+        if action is Action.OPERATE:
+            _refuse("model_action_unverifiable")
         action = Action(declared)
     if action is None:
         _refuse("model_action_unverifiable")
@@ -502,7 +507,7 @@ async def authorize_shared_model(session, assignment):
             0,
             (
                 node.attempts
-                if action is Action.DEVELOP
+                if action in {Action.DEVELOP, Action.OPERATE}
                 or (assignment.persona in DEVELOPER_PERSONAS and not assignment.dispatch_metadata.get("review_cycle_input"))
                 else await stage_attempts(session, org_id=node.org_id, node_id=node.id, action=action)
             )
@@ -560,7 +565,12 @@ async def authorize_shared_dispatch(
     action = action_override or resolve_node_action(node)
     if principal_user_id != inputs.policy.principal_id:
         return Decision.block(DenyReason.MEMBERSHIP_REVOKED, "Dispatch principal differs from the accepted policy owner.")
-    if action not in CODE_ACTIONS or node.kind != "story" or node.state != "ready":
+    if (
+        action not in CODE_ACTIONS
+        or node.kind != "story"
+        or node.state != "ready"
+        or (action is Action.OPERATE and not operations_executor_enabled())
+    ):
         return Decision.block(DenyReason.ACTION_NOT_PERMITTED, "Only ready code stories may enter shared-worker delivery.")
     claim = await session.scalar(
         select(OrchestrationWorkClaim).where(

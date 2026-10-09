@@ -98,6 +98,7 @@ UNIT_MODULES = [
     # authorization it performs is reviewed on its own terms rather than inherited
     # from a router whose other routes only touch our own records.
     "src.agentauth.github_operation_routes",
+    "src.agentauth.actions_routes",
     # #5301: the delivering run binds its own implementation PR to its story,
     # authenticated by the run credential rather than a self-declared run header.
     "src.agentauth.pr_binding_routes",

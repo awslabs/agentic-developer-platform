@@ -1,5 +1,5 @@
 /** Reviewed host tools. No shell, credential material or provider URL enters the SDK. */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { z } from 'zod';
 import type { Capability } from './persona.js';
@@ -24,7 +24,9 @@ export interface RepositoryProgress { id: string; category: 'tool'; state: 'runn
 
 export function githubTools(input: { persona: string; repository: string; revision: string; capabilities: readonly Capability[] },
   execute: (name: string, args: Record<string, unknown>, work: () => Promise<string>, signal: AbortSignal) => Promise<string>,
-  progress: (text: string, detail: RepositoryProgress) => void = () => {}) {
+  progress: (text: string, detail: RepositoryProgress) => void = () => {},
+  actionsRequest: (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<string> =
+    (name, args, signal) => hostCommand('python3', ['-m', 'lib.actions_broker', name], signal, args, 512 * 1024)) {
   if (!/^[a-f0-9]{40}$/.test(input.revision)) throw new Error('Invalid repository revision');
   const definitions: HostTool[] = input.capabilities.includes('repository.read') ? [
     { name: 'repository_file', description: 'Read up to 200 lines from a tracked UTF-8 file at the admitted commit. Files are limited to 1 MiB and each result to 24 KiB; narrow the range for long lines.', capability: 'repository.read', readOnly: true,
@@ -32,6 +34,37 @@ export function githubTools(input: { persona: string; repository: string; revisi
     { name: 'repository_files', description: 'List a directory at the admitted commit, at most 100 entries. Omit directory for the root; use offset for later entries. Does not recursively enumerate the repository.', capability: 'repository.read', readOnly: true,
       input: z.object({ directory: path.optional(), offset: z.number().int().min(0).max(100000).optional() }) },
   ] : [];
+  if (['true', '1'].includes((process.env.ADP_ENGINE_OPERATIONS_EXECUTOR ?? '').toLowerCase())
+      && input.capabilities.includes('actions.read')) {
+    const readTools: HostTool[] = [
+      { name: 'actions_runs', description: 'List at most 20 deployment workflow runs in the bound repository.',
+        capability: 'actions.read', readOnly: true,
+        input: z.object({ page: z.number().int().min(1).max(5).optional() }) },
+      { name: 'actions_run', description: 'Read a deployment workflow run in the bound repository.',
+        capability: 'actions.read', readOnly: true,
+        input: z.object({ run_id: z.number().int().positive() }) },
+      { name: 'actions_logs', description: 'Read a redacted, bounded log tail for a run in the bound repository.',
+        capability: 'actions.read', readOnly: true,
+        input: z.object({ run_id: z.number().int().positive() }) },
+    ];
+    definitions.push(...readTools.map(tool => ({ ...tool,
+      schemaDigest: createHash('sha256').update(JSON.stringify(z.toJSONSchema(tool.input.strict(), { target: 'draft-7' }))).digest('hex') })));
+  }
+
+  if (['operations', 'agent-codex-operations'].includes(input.persona)
+      && ['true', '1'].includes((process.env.ADP_ENGINE_OPERATIONS_EXECUTOR ?? '').toLowerCase())
+      && input.capabilities.includes('actions.write')) {
+    const actionTools: HostTool[] = [
+      { name: 'actions_dispatch', description: 'Dispatch an accepted deployment workflow through the gateway. Human-approval workflows are refused.',
+        capability: 'actions.write', readOnly: false,
+        input: z.object({ workflow: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml$/), inputs: z.record(z.string(), z.string()).optional() }) },
+      { name: 'actions_rerun', description: 'Rerun a failed correlated workflow run through the gateway.',
+        capability: 'actions.write', readOnly: false,
+        input: z.object({ run_id: z.number().int().positive() }) },
+    ];
+    definitions.push(...actionTools.map(tool => ({ ...tool,
+      schemaDigest: createHash('sha256').update(JSON.stringify(z.toJSONSchema(tool.input.strict(), { target: 'draft-7' }))).digest('hex') })));
+  }
   return {
     definitions,
     async execute(name: string, raw: Record<string, unknown>, signal: AbortSignal) {
@@ -41,13 +74,32 @@ export function githubTools(input: { persona: string; repository: string; revisi
       const id = randomUUID();
       const subject = name === 'repository_file'
         ? `${args.path} (lines ${args.start_line ?? 1}–${(args.start_line ?? 1) + (args.max_lines ?? 100) - 1})`
+        : name === 'actions_dispatch' ? args.workflow
+        : name === 'actions_runs' ? `page ${args.page ?? 1}`
+        : name.startsWith('actions_') ? `run ${args.run_id}`
         : `${args.directory ?? 'repository root'} (directory entries ${(args.offset ?? 0) + 1}–${(args.offset ?? 0) + 100})`;
       let isError = false;
       let content: string;
       try {
         content = await execute(name, args, async () => {
-          progress(`${name === 'repository_file' ? 'Reading' : 'Listing'} ${subject}`, { id, category: 'tool', state: 'running' });
+          progress(`${name.startsWith('actions_') ? 'Operating' : name === 'repository_file' ? 'Reading' : 'Listing'} ${subject}`, { id, category: 'tool', state: 'running' });
           try {
+          if (name.startsWith('actions_')) {
+            const response = await actionsRequest(name, args, signal);
+            if (name !== 'actions_logs') return response;
+            const parsed: unknown = JSON.parse(response);
+            if (!parsed || typeof parsed !== 'object' || !('log_tail' in parsed)
+                || typeof parsed.log_tail !== 'string') throw new Error('Invalid gateway log response');
+            let tail = parsed.log_tail;
+            let bounded = JSON.stringify({ ...parsed, log_tail: tail });
+            while (Buffer.byteLength(bounded) > 24576 && tail.length) {
+              tail = tail.slice(Math.ceil(tail.length / 2));
+              bounded = JSON.stringify({ ...parsed, log_tail: tail });
+            }
+            if (Buffer.byteLength(bounded) > 24576) throw new Error('Gateway log response exceeds tool limit');
+            return bounded;
+
+          }
           if (name === 'repository_file') {
             const spec = `${input.revision}:${args.path}`;
             const size = Number((await hostCommand('git', ['cat-file', '-s', spec], signal)).trim());
@@ -68,6 +120,7 @@ export function githubTools(input: { persona: string; repository: string; revisi
           }
           throw new Error('Unknown repository tool');
           } catch (error) {
+            if (name.startsWith('actions_')) throw error;
             // These fixed Git commands cannot mutate the repository. A confirmed
             // read failure is useful repair evidence; transport/journal failures
             // remain outside this catch and retain their replay fence.

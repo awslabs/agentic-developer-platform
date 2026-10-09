@@ -396,3 +396,17 @@ def test_failure_diagnostics_survive_terminal_outage(spool, monkeypatch):
     monkeypatch.setattr(run_report, "terminal", terminal)
     assert resume_handoff() is True
     terminal.assert_called_once_with("failed", failure=failure)
+
+
+def test_operations_report_requires_acknowledged_bounded_digest(monkeypatch):
+    from hashlib import sha256
+
+    text = "Observed runtime verification"
+    digest = sha256(text.encode()).hexdigest()
+    monkeypatch.setattr(run_report, "request", lambda path, body: {
+        "contract_version": 1, "run_id": "run-1", "attempt": 1,
+        "operations_report_receipt": {"recorded": True, "run_id": "run-1", "attempt": 1, "sha256": digest},
+    })
+    assert run_report.operations_report(text)["operations_report_receipt"]["sha256"] == digest
+    with pytest.raises(run_report.RunReportError, match="operations_report_unacknowledged"):
+        run_report.operations_report("An unacknowledged different report")

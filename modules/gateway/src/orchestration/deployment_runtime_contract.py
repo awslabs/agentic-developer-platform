@@ -11,7 +11,7 @@ Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Name = Annotated[str, Field(min_length=1, max_length=512)]
-Component = Literal["gateway-backend", "gateway-frontend", "gateway-migrations"]
+Component = Literal["gateway-backend", "gateway-frontend", "gateway-migrations", "tools-facade"]
 
 
 class StrictEvidence(BaseModel):
@@ -72,7 +72,7 @@ class RuntimeComponent(StrictEvidence):
         if self.component == "gateway-frontend":
             if self.asset_count == 0 or self.image_digest is not None:
                 raise ValueError("frontend runtime must verify published build bytes")
-        elif self.image_digest is None or not self.pod_uids or not self.migration_head:
+        elif self.image_digest is None or not self.pod_uids or (self.component != "tools-facade" and not self.migration_head):
             raise ValueError("runtime requires serving pods and actual schema evidence")
         if self.component == "gateway-backend" and self.tick_digest != self.image_digest:
             raise ValueError("scheduled tick must match the gateway release digest")

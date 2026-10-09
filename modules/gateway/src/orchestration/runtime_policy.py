@@ -17,13 +17,15 @@ from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT
 from src.shared.identity.resolver import UnresolvableUserEntityError, resolve_root_user_entity_id
 from src.shared.models.base import utcnow
 
-from .developer_personas import DEVELOPER_PERSONAS
+from .developer_personas import DEVELOPER_PERSONAS, OPERATIONS_PERSONAS, operations_executor_enabled
 from .dispatch import graph_address
 from .execution_policy import Action, CredentialScope, Decision, DenyReason, ExecutionPolicy, ResourceRef, authorize_action
 from .models import DecisionKind, NodeKind, OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
 from .policy_admission import AdmissionInputs, SpendObservation, load_in_force_policy, resolve_authorization_context
 from .stage_attempts import stage_attempts
 from .state import NodeState
+
+ACTIONS_OPERATION_PATH = "/internal/v1/agent/actions"
 
 
 @dataclass(frozen=True)
@@ -53,7 +55,7 @@ class WorkerCredentialDecision(Decision):
 def policy_github_permissions(policy: ExecutionPolicy, action: Action) -> dict[str, str] | None:
     """GitHub contents-write also authorizes merge; never disguise that scope."""
     permissions = {"contents": "read", "pull_requests": "read", "issues": "read", "checks": "read", "metadata": "read"}
-    if action is Action.EVALUATE:
+    if action in {Action.EVALUATE, Action.OPERATE}:
         return permissions
     if action is Action.COORDINATE:
         # Read-only, deliberately. A coordinator's job is to read progress and
@@ -133,6 +135,8 @@ def runtime_action(execution: dict, node: OrchestrationNode) -> Action | None:
     if node.kind == NodeKind.EVAL.value and persona == "operations":
         return Action.EVALUATE
     if node.kind == NodeKind.STORY.value:
+        if persona in OPERATIONS_PERSONAS and operations_executor_enabled():
+            return Action.OPERATE
         if persona == "reviewer":
             return Action.REVIEW
         if persona in DEVELOPER_PERSONAS:
@@ -274,6 +278,8 @@ async def authorize_worker_credential(
         # still gates the assignment's own action, and merge is a separate typed
         # operation the caller must be separately authorized for.
         scope = CredentialScope.SCOPED
+    elif broker_path == ACTIONS_OPERATION_PATH and repo in policy.repository_ids and repo in grant.repo_scope:
+        scope = CredentialScope.SCOPED
     elif broker_path == "model" and repo in policy.repository_ids and repo in grant.repo_scope:
         # Model execution remains inside the policy-checking gateway boundary.
         scope = CredentialScope.SCOPED
@@ -407,6 +413,17 @@ async def authorize_worker_credential(
         # outside the accepted policy or the grant is already refused by
         # `authorize_action`. Report the proven action and immutable repository ID
         # so the operation service never has to re-derive either one.
+        return WorkerCredentialDecision(
+            permitted=True,
+            detail=decision.detail,
+            not_after=not_after,
+            action=action,
+            provider_repository_id=int(repository_id) if repository_id.isdigit() else None,
+            policy=policy,
+            policy_id=policy.policy_id,
+            plan_version=inputs.plan_version,
+        )
+    if decision.permitted and broker_path == ACTIONS_OPERATION_PATH:
         return WorkerCredentialDecision(
             permitted=True,
             detail=decision.detail,

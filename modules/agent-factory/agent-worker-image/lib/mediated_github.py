@@ -218,7 +218,7 @@ def _sign(method: str, url: str, headers: dict, data: bytes) -> dict:
     return dict(request.headers)
 
 
-def _request(payload: dict, *, timeout: int = _TIMEOUT, max_response_bytes: int = _MAX_RESPONSE_BYTES) -> dict:
+def _request(payload: dict, *, path: str = MEDIATED_OPERATION_PATH, timeout: int = _TIMEOUT, max_response_bytes: int = _MAX_RESPONSE_BYTES) -> dict:
     """One mediated call: SigV4 plus both worker proofs, no redirects.
 
     HTTPS and SigV4 are required rather than preferred. The two identity headers
@@ -233,7 +233,7 @@ def _request(payload: dict, *, timeout: int = _TIMEOUT, max_response_bytes: int 
     endpoint = os.environ.get("ADP_GATEWAY_ENDPOINT", "").rstrip("/")
     if not endpoint:
         raise MediatedError("mediated GitHub operations require ADP_GATEWAY_ENDPOINT")
-    url = f"{endpoint}{MEDIATED_OPERATION_PATH}"
+    url = f"{endpoint}{path}"
     parsed = urlparse(url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise MediatedError("mediated GitHub operations require a clean HTTPS endpoint")

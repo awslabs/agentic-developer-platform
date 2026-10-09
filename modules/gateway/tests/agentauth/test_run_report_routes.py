@@ -87,6 +87,15 @@ async def reports(db_session_factory, monkeypatch):
         )
 
 
+async def test_non_operations_assignment_cannot_attach_report(reports, monkeypatch):
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    endpoint = URL + "/operations"
+    assert (await reports.client.post(endpoint, headers=reports.headers, json={"report": "Not an operation"})).status_code == 404
+    async with reports.sessions() as session:
+        row = await session.get(OrchestrationRunReport, reports.envelope["message_id"])
+        assert row.operations_report_receipt is None
+
+
 async def test_authority_off_lost_reply_readback_and_terminal(reports):
     r = reports
     first = await r.client.post(URL + "/pull-request", headers=r.headers, json=PR.__dict__)

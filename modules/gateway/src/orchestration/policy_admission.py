@@ -56,6 +56,7 @@ from src.budget.enforcement_settings import read_enforcement
 from src.shared.models.base import utcnow
 
 from .cost import CostStatus, get_cost_by_address
+from .developer_personas import OPERATIONS_PERSONAS, operations_executor_enabled
 from .dispatch import graph_address
 from .execution_policy import (
     Action,
@@ -154,6 +155,15 @@ def resolve_node_action(node: OrchestrationNode, *, action_override: Action | No
     if node.kind == NodeKind.STORY.value and node.attempts > int(continuing_node):
         return Action.REPAIR
     return action_for_node_kind(node.kind)
+
+
+async def _accepted_operations_action(session, node):
+    if node.kind != NodeKind.STORY.value or not operations_executor_enabled():
+        return None
+    from .executor_assignment import accepted_executor_persona
+
+    persona = await accepted_executor_persona(session, node, default="developer")
+    return Action.OPERATE if persona in OPERATIONS_PERSONAS else None
 
 
 @dataclass(frozen=True)
@@ -585,6 +595,11 @@ async def authorize_node_dispatch(
     if inputs.policy is None:
         return Decision.permit("no execution policy in force; legacy semantics apply")
 
+    operations_action = await _accepted_operations_action(session, node)
+    if operations_action is not None and action_override not in {None, operations_action}:
+        return Decision.block(DenyReason.ACTION_NOT_PERMITTED, "Operational stories cannot be dispatched under a different action.")
+    action_override = operations_action or action_override
+
     from .shared_policy import authorize_shared_dispatch, is_shared_continuation
 
     if await is_shared_continuation(session, org_id=node.org_id, flow_id=node.flow_id):
@@ -811,7 +826,8 @@ async def authorize_coordinator_child_request(
     if inputs.policy is None:  # pragma: no cover - callers check absence first
         return Decision.permit("no execution policy in force; legacy semantics apply")
 
-    child_action = resolve_node_action(child_node, action_override=child_action_override, continuing_node=continuing_child)
+    operations_action = await _accepted_operations_action(session, child_node)
+    child_action = resolve_node_action(child_node, action_override=operations_action or child_action_override, continuing_node=continuing_child)
     if child_action is None:
         # A gate, or a kind this build cannot classify. Refused rather than guessed:
         # a coordinator must not be able to request work whose action nobody can name.

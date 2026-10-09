@@ -1,0 +1,351 @@
+"""Gateway-held Actions mutations for an accepted operations story."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from types import SimpleNamespace
+from urllib.parse import quote
+
+import httpx
+import yaml
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
+
+from src.agentauth.actions_logs import fetch_log_tail, redact_text
+from src.agentauth.bootstrap import BootstrapRefusedError
+from src.agentauth.execution import ExecutionStateError
+from src.agentauth.github_operation_routes import _authenticated
+from src.agentauth.github_operation_service import (
+    OperationRefusedError,
+    authorize_actions_read_grant,
+    authorize_operations_grant,
+    current_claim_generation,
+    installation_token,
+    require_current_claim,
+)
+from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
+from src.agentauth.run_credential import CredentialError
+from src.agentauth.store import AuthorityStoreError
+from src.agentauth.workload import WorkloadRefusedError
+from src.orchestration.deployment_workflow_provider import WorkflowProvider
+from src.orchestration.review_cycle import CycleBlockedError
+from src.orchestration.runtime_policy import ACTIONS_OPERATION_PATH, authorize_worker_credential
+from src.shared.database import get_session_factory
+
+router = APIRouter(prefix=ACTIONS_OPERATION_PATH, tags=["agent-authority"], dependencies=[Depends(require_agent_transport)])
+
+
+class DispatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    workflow: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml$")
+    inputs: dict[str, str] = Field(default_factory=dict, max_length=16)
+
+
+class RerunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: int = Field(gt=0)
+
+
+async def _authority(request: Request, runtime: AgentRuntime, *, mutate: bool):
+    pod, caller, record, grant = await _authenticated(runtime, request)
+    await runtime.validate_flow(record, grant)
+    execution = await run_in_threadpool(runtime.store._read, f"TENANT#{caller.tenant_id}", f"EXEC#{caller.invocation_id}")
+    if not execution:
+        raise OperationRefusedError("protected execution record is unavailable")
+    async with get_session_factory()() as session:
+        decision = await authorize_worker_credential(session, execution=execution, grant=grant, broker_path=ACTIONS_OPERATION_PATH)
+        authorize_grant = authorize_operations_grant if mutate else authorize_actions_read_grant
+        issued = await authorize_grant(session, execution=execution, grant=grant, decision=decision)
+        if mutate:
+            generation = await current_claim_generation(session, org_id=caller.tenant_id, invocation_id=caller.invocation_id)
+            await require_current_claim(session, org_id=caller.tenant_id, invocation_id=caller.invocation_id, claim_generation=generation)
+        await session.commit()
+    binding = SimpleNamespace(
+        repo=issued.repository,
+        provider_repository_id=decision.provider_repository_id,
+        installation_id=int(execution["installation_id"]["N"]),
+        org_id=grant.tenant_id,
+    )
+    return issued, binding, execution
+
+
+async def _definition(provider, binding, *, workflow: str, revision: str, branch: str, token: str):
+    path = f"/repos/{binding.repo}/contents/.github/workflows/{quote(workflow)}"
+    contents = []
+    for ref in (revision, branch):
+        response = await provider.request(binding, "GET", path, token=token, max_bytes=96_000, params={"ref": ref})
+        entry = response.json()
+        if (
+            not isinstance(entry, dict)
+            or entry.get("type") != "file"
+            or entry.get("encoding") != "base64"
+            or type(entry.get("size")) is not int
+            or not 0 <= entry["size"] <= 65536
+        ):
+            raise OperationRefusedError("workflow definition is unavailable")
+        content = entry.get("content")
+        if not isinstance(content, str):
+            raise OperationRefusedError("workflow definition is invalid")
+        try:
+            encoded = content.encode("ascii").translate(None, b" \t\r\n\v\f")
+            raw = base64.b64decode(encoded, validate=True)
+        except (binascii.Error, UnicodeEncodeError):
+            raise OperationRefusedError("workflow definition is invalid") from None
+        if len(raw) != entry["size"]:
+            raise OperationRefusedError("workflow definition is invalid")
+        try:
+            document = yaml.safe_load(raw)
+        except (yaml.YAMLError, UnicodeDecodeError):
+            raise OperationRefusedError("workflow definition is invalid") from None
+        events = document.get("on", document.get(True, {})) if isinstance(document, dict) else {}
+        dispatch = events.get("workflow_dispatch") if isinstance(events, dict) else None
+        if dispatch is None and (not isinstance(events, dict) or "workflow_dispatch" not in events):
+            raise OperationRefusedError("workflow_dispatch is unavailable")
+        inputs = dispatch.get("inputs", {}) if isinstance(dispatch, dict) else {}
+        if not isinstance(inputs, dict):
+            raise OperationRefusedError("workflow inputs are invalid")
+        if "adp_approved_revision" in inputs:
+            raise OperationRefusedError("human_approval_input")
+        if not {"adp_correlation", "adp_source_revision", "adp_definition_revision"} <= inputs.keys():
+            raise OperationRefusedError("correlated workflow inputs are unavailable")
+        contents.append(raw)
+    if contents[0] != contents[1]:
+        raise OperationRefusedError("workflow definition changed on dispatch branch")
+    return {name: str(spec.get("default", "")) for name, spec in inputs.items() if isinstance(spec, dict)}
+
+
+async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | None, run_id: int | None, inputs: dict[str, str]):
+    try:
+        issued, binding, execution = await _authority(request, runtime, mutate=True)
+        source = execution.get("source_revision", {}).get("S", "")
+        definition = execution.get("definition_revision", {}).get("S", "")
+        correlation = execution.get("invocation_id", {}).get("S", "")
+        branch = execution.get("default_branch", {}).get("S", "")
+        if any(len(value) != 40 or not all(letter in "0123456789abcdef" for letter in value) for value in (source, definition)):
+            raise OperationRefusedError("engine revisions are unavailable")
+        if not branch or not correlation or len(correlation) > 64:
+            raise OperationRefusedError("engine dispatch binding is unavailable")
+        if workflow is not None and workflow not in issued.workflow_allowlist:
+            raise OperationRefusedError("workflow is not allow-listed")
+        token = await installation_token(
+            org_id=binding.org_id,
+            installation_id=binding.installation_id,
+            repository=binding.repo,
+            permissions={**issued.permissions, "contents": "read"},
+        )
+        provider = WorkflowProvider()
+        if run_id is not None:
+            response = await provider.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{run_id}", token=token)
+            run = response.json()
+            path = run.get("path", "")
+            workflow = path.removeprefix(".github/workflows/")
+            if (
+                workflow not in issued.workflow_allowlist
+                or run.get("repository", {}).get("id") != binding.provider_repository_id
+                or run.get("event") != "workflow_dispatch"
+                or run.get("display_title") != "ADP deployment " + correlation
+                or run.get("conclusion") != "failure"
+            ):
+                raise OperationRefusedError("run is not a failed correlated workflow")
+        await _definition(provider, binding, workflow=workflow, revision=definition, branch=branch, token=token)
+        if inputs:
+            raise OperationRefusedError("custom workflow inputs are not admitted")
+        current, current_binding, current_execution = await _authority(request, runtime, mutate=True)
+        if current != issued or current_binding != binding or current_execution != execution:
+            raise OperationRefusedError("operations authority changed")
+        if run_id is None:
+            await provider.request(
+                binding,
+                "POST",
+                f"/repos/{binding.repo}/actions/workflows/{quote(workflow)}/dispatches",
+                token=token,
+                json={
+                    "ref": branch,
+                    "inputs": {
+                        "adp_correlation": correlation,
+                        "adp_source_revision": source,
+                        "adp_definition_revision": definition,
+                    },
+                },
+            )
+            return {"dispatched": True, "workflow": workflow, "correlation": correlation}
+        await provider.request(binding, "POST", f"/repos/{binding.repo}/actions/runs/{run_id}/rerun", token=token)
+        return {"rerun": True, "run_id": run_id, "correlation": correlation}
+    except (BootstrapRefusedError, WorkloadRefusedError, CredentialError, ExecutionStateError):
+        raise HTTPException(404, "actions operation is not authorized") from None
+    except AuthorityStoreError:
+        raise HTTPException(503, "agent authority unavailable") from None
+    except (httpx.HTTPError, CycleBlockedError):
+        raise HTTPException(503, "Actions provider unavailable") from None
+    except OperationRefusedError as exc:
+        if str(exc) == "human_approval_input":
+            raise HTTPException(403, "human_approval_input") from None
+        raise HTTPException(404, "actions operation is not authorized") from None
+
+
+@router.post("/dispatch")
+async def actions_dispatch(body: DispatchRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
+    return JSONResponse(
+        await _perform(request, runtime, workflow=body.workflow, run_id=None, inputs=body.inputs), headers={"Cache-Control": "no-store"}
+    )
+
+
+@router.post("/rerun")
+async def actions_rerun(body: RerunRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
+    return JSONResponse(await _perform(request, runtime, workflow=None, run_id=body.run_id, inputs={}), headers={"Cache-Control": "no-store"})
+
+
+class RunsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    page: int = Field(default=1, ge=1, le=5)
+
+
+def _project_run(run: dict, *, repository_id: int) -> dict:
+    if not isinstance(run, dict):
+        raise OperationRefusedError("run response is invalid")
+    run_id = run.get("id")
+    repository = run.get("repository")
+    if (
+        not isinstance(run_id, int)
+        or isinstance(run_id, bool)
+        or run_id < 1
+        or not isinstance(repository, dict)
+        or repository.get("id") != repository_id
+    ):
+        raise OperationRefusedError("run is outside the assigned repository")
+    return {
+        "id": run_id,
+        "run_attempt": run.get("run_attempt") if isinstance(run.get("run_attempt"), int) else None,
+        "name": redact_text(str(run.get("name") or "")),
+        "display_title": redact_text(str(run.get("display_title") or "")),
+        "path": redact_text(str(run.get("path") or "")),
+        "status": redact_text(str(run.get("status") or ""), max_bytes=32),
+        "conclusion": redact_text(str(run.get("conclusion") or ""), max_bytes=32),
+        "head_sha": redact_text(str(run.get("head_sha") or ""), max_bytes=40),
+    }
+
+
+async def _capture_correlated_run(request, runtime, *, execution, binding, raw, provider):
+    if (
+        execution.get("persona", {}).get("S") not in {"operations", "agent-codex-operations"}
+        or raw.get("status") != "completed"
+        or raw.get("conclusion") != "success"
+    ):
+        return
+    issued, current_binding, current_execution = await _authority(request, runtime, mutate=True)
+    pins = {key: execution.get(key, {}).get("S") for key in ("source_revision", "definition_revision", "default_branch")}
+    workflow = str(raw.get("path", "")).removeprefix(".github/workflows/")
+    if (
+        current_binding != binding
+        or current_execution != execution
+        or workflow not in issued.workflow_allowlist
+        or raw.get("path") != ".github/workflows/" + workflow
+        or raw.get("event") != "workflow_dispatch"
+        or raw.get("display_title") != "ADP deployment " + execution["invocation_id"]["S"]
+        or raw.get("head_sha") != pins["definition_revision"]
+        or type(raw.get("run_attempt")) is not int
+        or raw["run_attempt"] < 1
+    ):
+        raise OperationRefusedError("correlated run identity is unavailable")
+    token = await installation_token(
+        org_id=binding.org_id,
+        installation_id=binding.installation_id,
+        repository=binding.repo,
+        permissions={"actions": "read", "contents": "read", "metadata": "read"},
+    )
+    defaults = await _definition(
+        provider, binding, workflow=workflow, revision=pins["definition_revision"], branch=pins["default_branch"], token=token
+    )
+    observed = await provider.context(binding, raw, raw["path"])
+    if observed is None:
+        return
+    context, artifact_id, digest = observed
+    if (
+        artifact_id is None
+        or context.repository_id != binding.provider_repository_id
+        or context.workflow_path != raw["path"]
+        or context.run_id != raw["id"]
+        or context.run_attempt != raw["run_attempt"]
+        or context.correlation != execution["invocation_id"]["S"]
+        or context.source_revision != pins["source_revision"]
+        or context.workflow_revision != pins["definition_revision"]
+        or {
+            name: value for name, value in context.inputs.items() if name not in {"adp_correlation", "adp_source_revision", "adp_definition_revision"}
+        }
+        != {name: value for name, value in defaults.items() if name not in {"adp_correlation", "adp_source_revision", "adp_definition_revision"}}
+    ):
+        raise OperationRefusedError("correlated context identity is unavailable")
+    from src.orchestration.operations_workflow_evidence import record_correlated_workflow
+
+    again, again_binding, again_execution = await _authority(request, runtime, mutate=True)
+    if again != issued or again_binding != binding or again_execution != execution:
+        raise OperationRefusedError("operations authority changed")
+    async with get_session_factory()() as session:
+        await record_correlated_workflow(
+            session, execution=execution, binding=binding, issued=issued, raw_run=raw, context=context, artifact_id=artifact_id, digest=digest
+        )
+        await session.commit()
+
+
+async def _observe(request: Request, runtime: AgentRuntime, *, run_id: int | None = None, page: int = 1, logs: bool = False):
+    try:
+        issued, binding, execution = await _authority(request, runtime, mutate=False)
+        token = await installation_token(
+            org_id=binding.org_id,
+            installation_id=binding.installation_id,
+            repository=binding.repo,
+            permissions=issued.permissions,
+        )
+        provider = WorkflowProvider()
+        if run_id is None:
+            response = await provider.request(
+                binding,
+                "GET",
+                f"/repos/{binding.repo}/actions/runs",
+                token=token,
+                max_bytes=128 * 1024,
+                params={"per_page": 20, "page": page},
+            )
+            data = response.json()
+            if not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list):
+                raise OperationRefusedError("runs listing is invalid")
+            runs = [_project_run(run, repository_id=binding.provider_repository_id) for run in data["workflow_runs"][:20]]
+            return {"runs": runs, "page": page}
+        response = await provider.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{run_id}", token=token, max_bytes=32 * 1024)
+        raw = response.json()
+        run = _project_run(raw, repository_id=binding.provider_repository_id)
+        if not logs:
+            await _capture_correlated_run(request, runtime, execution=execution, binding=binding, raw=raw, provider=provider)
+            return {"run": run}
+
+        async def reauthorize():
+            current, current_binding, _current_execution = await _authority(request, runtime, mutate=False)
+            if current != issued or current_binding != binding:
+                raise OperationRefusedError("Actions read authority changed")
+
+        tail, truncated = await fetch_log_tail(provider, binding, run_id=run_id, token=token, reauthorize=reauthorize)
+        return {"run_id": run_id, "log_tail": tail, "truncated": truncated}
+    except (BootstrapRefusedError, WorkloadRefusedError, CredentialError, ExecutionStateError, OperationRefusedError):
+        raise HTTPException(404, "Actions read is not authorized or available") from None
+    except AuthorityStoreError:
+        raise HTTPException(503, "agent authority unavailable") from None
+    except (httpx.HTTPError, CycleBlockedError):
+        raise HTTPException(503, "Actions provider unavailable") from None
+
+
+@router.post("/runs")
+async def actions_runs(body: RunsRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
+    return JSONResponse(await _observe(request, runtime, page=body.page), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/run")
+async def actions_run(body: RerunRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
+    return JSONResponse(await _observe(request, runtime, run_id=body.run_id), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/logs")
+async def actions_logs(body: RerunRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
+    return JSONResponse(await _observe(request, runtime, run_id=body.run_id, logs=True), headers={"Cache-Control": "no-store"})

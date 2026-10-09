@@ -56,6 +56,64 @@ test(`${persona}: repository progress identifies real reads and outcomes without
   }
 });
 
+test('Actions tools require flagged operations capability and use the gateway bridge', async () => {
+  const previous = process.env.ADP_ENGINE_OPERATIONS_EXECUTOR;
+  try {
+    process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = 'true';
+    const requests: unknown[] = [];
+    const run = githubTools({ persona: 'agent-codex-operations', repository: 'owner/repo', revision: 'a'.repeat(40),
+      capabilities: ['actions.write'] }, async (_name, _args, work) => work(), undefined,
+      async (name, args) => { requests.push({ name, args }); return '{"dispatched":true}'; });
+    assert.deepEqual(run.definitions.map(tool => tool.name), ['actions_dispatch', 'actions_rerun']);
+    assert.ok(run.definitions.every(tool => /^[a-f0-9]{64}$/.test(tool.schemaDigest ?? '')));
+    assert.equal(run.definitions[0]?.readOnly, false);
+    assert.equal((await run.execute('actions_dispatch', { workflow: 'deploy.yml' }, AbortSignal.timeout(10000))).content, '{"dispatched":true}');
+    assert.deepEqual(requests, [{ name: 'actions_dispatch', args: { workflow: 'deploy.yml' } }]);
+    await run.execute('actions_rerun', { run_id: 123 }, AbortSignal.timeout(10000));
+    assert.deepEqual(requests[1], { name: 'actions_rerun', args: { run_id: 123 } });
+    const progress: string[] = [];
+    const refused = githubTools({ persona: 'agent-codex-operations', repository: 'owner/repo', revision: 'a'.repeat(40),
+      capabilities: ['actions.write'] }, async (_name, _args, work) => work(), text => progress.push(text),
+      async () => { throw new Error('gateway refused'); });
+    await assert.rejects(refused.execute('actions_dispatch', { workflow: 'deploy.yml' }, AbortSignal.timeout(10000)), /gateway refused/);
+    assert.ok(progress.some(text => text.includes('did not complete')));
+    await assert.rejects(run.execute('actions_dispatch', { workflow: '../unsafe.yml' }, AbortSignal.timeout(10000)));
+    assert.deepEqual(githubTools({ persona: 'developer', repository: 'owner/repo', revision: 'a'.repeat(40),
+      capabilities: ['actions.write'] }, async (_name, _args, work) => work()).definitions, []);
+    process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = 'false';
+    assert.deepEqual(githubTools({ persona: 'agent-codex-operations', repository: 'owner/repo', revision: 'a'.repeat(40),
+      capabilities: ['actions.write'] }, async (_name, _args, work) => work()).definitions, []);
+  } finally {
+    if (previous === undefined) delete process.env.ADP_ENGINE_OPERATIONS_EXECUTOR;
+    else process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = previous;
+  }
+});
+test('Actions reads are bounded, schema-pinned and available without mutation capability', async () => {
+  const previous = process.env.ADP_ENGINE_OPERATIONS_EXECUTOR;
+  try {
+    process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = 'true';
+    const input = { persona: 'developer', repository: 'owner/repo', revision: 'a'.repeat(40), capabilities: ['actions.read'] as const };
+    const read = githubTools(input, async (_name, _args, work) => work(), undefined,
+      async (name) => name === 'actions_logs'
+        ? JSON.stringify({ run_id: 42, log_tail: 'x'.repeat(65536), truncated: true })
+        : JSON.stringify({ runs: [] }));
+    assert.deepEqual(read.definitions.map(tool => tool.name), ['actions_runs', 'actions_run', 'actions_logs']);
+    assert.ok(read.definitions.every(tool => tool.readOnly && /^[a-f0-9]{64}$/.test(tool.schemaDigest ?? '')));
+    const response = await read.execute('actions_logs', { run_id: 42 }, AbortSignal.timeout(10000));
+    assert.ok(Buffer.byteLength(response.content) <= 24576);
+    assert.ok(JSON.parse(response.content).log_tail.endsWith('x'));
+    await assert.rejects(read.execute('actions_runs', { page: 6 }, AbortSignal.timeout(10000)));
+    await assert.rejects(read.execute('actions_run', { run_id: 0 }, AbortSignal.timeout(10000)));
+    await assert.rejects(read.execute('actions_dispatch', { workflow: 'deploy.yml' }, AbortSignal.timeout(10000)));
+    process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = 'false';
+    assert.deepEqual(githubTools(input, async (_name, _args, work) => work()).definitions, []);
+  } finally {
+    if (previous === undefined) delete process.env.ADP_ENGINE_OPERATIONS_EXECUTOR;
+    else process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = previous;
+  }
+});
+
+
 test('capabilities and fixed revision are required before repository access', () => {
   const execute = async () => { throw new Error('must not execute'); };
   const input = { persona: 'agent-codex-intent-refinement', repository: 'owner/repo', revision: 'a'.repeat(40), capabilities: [] };

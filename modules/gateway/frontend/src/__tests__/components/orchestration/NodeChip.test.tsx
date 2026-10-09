@@ -36,6 +36,12 @@ function journeyStep(stage: string) {
 }
 
 describe('story delivery stage', () => {
+  it('names the accepted operational executor without changing developer stories', () => {
+    render(card({ ...story, executor: { role: 'operate', persona: 'agent-codex-operations' } }));
+    expect(screen.getByText('Operations story')).toBeVisible();
+    expect(screen.getByTestId('node-persona-u1')).toHaveTextContent('agent-codex-operations');
+  });
+
   it('shows the active review and its own run link while retaining the overall state', () => {
     render(card({ ...story, activity: review, result_summary: 'Agent finished. Waiting for merge.' }));
     expect(screen.getByText('Review in progress')).toBeVisible();

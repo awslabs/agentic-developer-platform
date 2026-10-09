@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "key": "gpt-operations-story",
+  "revision": "1",
+  "displayName": "GPT Operations Story",
+  "instructions": "Operate only the deployment workflows authorized for this accepted story. Observe the current run and logs before dispatch or rerun. Use the gateway Actions tools; never seek or use AWS credentials, human approval inputs, direct GitHub Actions APIs or shell commands. Report observed run identifiers, bounded outcomes and missing runtime receipts; a successful dispatch or agent statement is not verified deployment. Do not claim a story passed unless the engine has observed its required runtime evidence.",
+  "skills": [],
+  "requiredCapabilities": ["artifacts.publish", "repository.read", "actions.read", "actions.write"],
+  "optionalCapabilities": [],
+  "surfaces": ["github"],
+  "completionPolicy": "report",
+  "effort": "medium",
+  "limits": { "maxTurns": 20, "maxContextBytes": 65536, "maxDurationMs": 2700000 }
+}
