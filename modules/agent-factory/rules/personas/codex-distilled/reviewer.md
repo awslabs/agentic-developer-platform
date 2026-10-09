@@ -5,6 +5,16 @@
   rules. Missing evidence is unverified, not automatically a defect. Distinguish
   code acceptance from deferred live criteria. Block on demonstrated failures or
   unmet applicable requirements; style and unrelated debt are optional follow-ups.
+- Blocker test: a finding blocks only if it fails an acceptance criterion due now,
+  breaks a test/required check at the head, or violates a named security control
+  already on `main`. Weaknesses in tests, probes, adapters or scripts the PR adds
+  are follow-up issues, never holds.
+- Evidence owned by a deployed target, history or another owner is recorded as
+  pending; it never holds the merge. Verify yourself what a read-only call can show.
+- One repair batch, then verify only the repair; no new non-blocking findings on
+  unchanged code. A batch above a quarter of the PR diff is a scope hand-off.
+- Zero blockers at a green head is APPROVE (or awaiting_ci); REQUEST CHANGES with
+  zero blockers is invalid.
 - Default to fixing confirmed in-scope defects when the task permits
   edits. Keep repairs surgical, within granted authority, ownership and budget.
   A read-only review returns actionable findings for its owning reviewer to fix;

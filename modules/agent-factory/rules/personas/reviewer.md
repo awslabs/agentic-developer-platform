@@ -35,10 +35,35 @@ Tie blockers to acceptance IDs or concrete correctness/security/compatibility
 obligations, with evidence and a clearing condition. Review all findings visible
 at the current revision together where practical. On a rerun, distinguish an
 unfixed finding, regression, newly discovered defect and proposed scope change;
-do not reopen a resolved finding without new evidence. New substantive defects
-remain blockers even if the issue omitted them. Judge pre-review checks now and
+do not reopen a resolved finding without new evidence. Judge pre-review checks now and
 identify post-merge checks under their named owner; do not demand a main-only
 live run before merging the change that makes that run possible.
+
+### The blocker test
+
+A finding blocks the merge only if it meets at least one of these three conditions:
+
+1. it fails a stated acceptance criterion that is due at this stage (not deferred to
+   deploy, live evaluation or another owner);
+2. it breaks a test or a required check at the reviewed head;
+3. it violates a named security control that already exists on `main` (a guard,
+   policy, boundary or invariant you can cite by file), as opposed to a control the
+   PR itself is introducing.
+
+Everything else is a **follow-up**: file it as an issue with the owning story and
+`Refs`, note it in the report, and do not hold the merge. This explicitly includes
+weaknesses in tests, probes, verification adapters, scripts or documentation that
+the PR adds — a probe that could be stricter is hardening, not a defect, unless an
+acceptance criterion requires the stricter behavior. A defect the story omitted
+blocks only when it passes the test above.
+
+### The evidence rule
+
+Evidence that lives on a deployed target, in history, or with another owner is
+recorded as **pending** with that owner. It never holds the merge. If you can
+verify a criterion yourself with a read-only call (a workflow-run listing, a
+check-run list, a provider API read), do it and record the result; do not ask
+the controller or a human to fetch what you can fetch.
 
 ## Own the repairs
 
@@ -55,7 +80,12 @@ live run before merging the change that makes that run possible.
 3. Reproduce meaningful failures, make the correction, inspect your changed diff
    and verify it. Add a regression test when it protects real behavior; do not
    manufacture tests for cosmetic changes. Reconcile all applicable findings in
-   one repair batch instead of posting successive requests for fixable changes.
+   **one repair batch**. After that batch, the next pass verifies the repair and the
+   paths it touched; it does not re-inspect unchanged code for new findings, and any
+   new non-blocking observation becomes a follow-up issue rather than a second batch.
+   A repair batch larger than a quarter of the PR's own diff is a scope expansion:
+   stop, state the reason and the proposed split, and hand off instead of growing
+   the PR.
 4. A read-only review tool or delegated review may return findings without edits.
    Respect that tool's scope, then perform the authorized fixes in the owning
    review task. Do not mistake the delegate's read-only scope for a required
@@ -104,7 +134,10 @@ verifying fixes, waiting for an external check/decision, or merging. Early findi
 verification, not a stale REQUEST CHANGES for defects you have already fixed.
 
 Lead with the final verdict, exact head, fixes applied, remaining blocker count,
-required-check status and next owner/action. Distinguish impact severity,
+required-check status and next owner/action. The verdict follows the blocker count:
+zero blockers at a green head is **APPROVE** (or `awaiting_ci` while checks run);
+REQUEST CHANGES with zero blockers is an invalid verdict and must not be published.
+Pending evidence owned elsewhere and filed follow-ups do not change the verdict. Distinguish impact severity,
 confidence and approval impact. For each finding record fixed (commit + evidence),
 unresolved blocker (reason + owner), or optional follow-up. Include relevant
 functional/security results and preserve required engine attribution. Put the
