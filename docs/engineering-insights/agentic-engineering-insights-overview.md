@@ -370,6 +370,28 @@ Engineering Insights doesn't only report. Its results change how the work is con
 | Model routing | Cost per accepted change by serving path | Routing decisions based on quality-adjusted cost |
 | Training loop (Stage 3) | Accepted, edited and rejected changes with test outcomes | Labelled data for fine-tuning |
 
+**Reverse ETL is a proposed outbound path, not a deployed integration.** The
+[delivery architecture](architecture.md) places publishers after the evidence
+store, metric engine and data-trust checks. They write selected results back
+through the project's registered source connections, not by changing tracker
+or engine records in place:
+
+| Destination | Proposed evidence-enriched fields | Ownership boundary |
+|---|---|---|
+| Work trackers (Jira, Linear, GitHub Issues/Projects) | Story actual lead time, cost-to-date, rework state and evidence link; governed epic roll-ups | Tracker remains the system of record for human-entered intent, estimates and status |
+| Project-management and PMO/portfolio tools | Initiative ROI, delivery forecast against the business case, evidence and data-trust state | Portfolio owner keeps authority over approved plans and targets |
+| ADP Control | Historical cost for budget decisions, quality signals for gates, and agent-versus-human evidence by `risk_class` for autonomy and routing | Budget Controller and policy/gate owners decide and enforce; Insights only supplies evidence |
+
+Each publisher requires an explicit grant for the registered connection and a
+recorded policy listing the allowed destination fields. Write-back is
+**field-scoped, policy-gated, idempotent and reversible**, versioned by
+`mapping_version` and audited with its source evidence and data-trust state.
+Never overwrite a human-entered field without a recorded policy; a field with
+no policy is refused. A retry must not create duplicate updates, and a revoked
+grant or disconnected source stops new writes. Values below the data-trust
+floor are not published as authoritative metrics. EI-E1 owns this later-wave
+target; its W4 publisher delivery story has not yet been assigned an ID.
+
 ### 7.3 Answering the CFO at each stage
 
 | End of | What Engineering Insights lets you say |

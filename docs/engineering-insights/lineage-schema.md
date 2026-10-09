@@ -301,6 +301,22 @@ Each product, initiative or funding link carries `relationship_id`, qualified `f
 | Scenario / Test ID | Developers tag tests | Agents are asked to tag tests from acceptance criteria | Regression suites tagged |
 | Typical link rate (illustrative) | 85% → 95% | ~99% | ~100% |
 
+### 5.1 Where each ID is minted in ADP
+
+The [project-registry identity chain (#5411 §11)](https://github.com/aws-e/adp/issues/5411)
+is the authority for the ADP-specific attachment rules below. The existing
+IDs listed here are not evidence that the proposed registry or Insights join
+is deployed.
+
+| ID | Minting authority | Current versus target attachment |
+|---|---|---|
+| `project_id` | Project registry (#5411); never minted by Insights or derived from a repository name | **Target (EI-S03):** bind each delivery flow to one registered project and inherit it on emitted records (EI-S04) |
+| `product_id`, optional `initiative_id`, `business_case_id` | Product catalog or registry; tracker/PMO or registry; business-case registry, respectively (#5411 §11) | **Target (#5411):** dated product, initiative and funding links resolved at event time; `not_applicable` is valid for an unused initiative |
+| `epic_id`, `story_id` | Work tracker (source-native IDs) | **Current:** tracker issues and links exist. **Target (EI-S02):** typed node lineage carries `story_id` rather than relying on issue-body comments; retain qualified tracker identity |
+| `flow_id`, node ID; `task_id` | Delivery engine; gateway Task API (or gateway desktop session), respectively | **Current:** engine and gateway mint these IDs. **Target (EI-S03, EI-S04):** carry the registered project and story through flow, node, task and emission |
+| `call_id`; commit/PR IDs | Gateway usage ledger; source-control provider, respectively | **Current:** each owner records its native ID. **Target (EI-S04):** join the call and accepted commit/PR to the task with qualified source and project context |
+| `release_id`, `deployment_id` | Designated release registry; deployment receipt producer | **Current:** engine-dispatched deployments have receipts. **Target (#5411, EI-S04):** bind release and deployment evidence to the project and shipped stories |
+
 ---
 
 ## 6. Data checks

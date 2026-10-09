@@ -1,0 +1,333 @@
+{
+  "version": 1,
+  "issue": 7301,
+  "updated_at": "2026-10-09T17:35:25.263Z",
+  "plan": [
+    {
+      "id": "architecture",
+      "title": "Make the complete evidence-to-decision architecture understandable",
+      "status": "done",
+      "taskIds": [
+        "EI-D01-AC01-c1",
+        "EI-D01-AC01-t1",
+        "EI-D01-AC01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "feedback",
+      "title": "Show how trustworthy results feed operational decisions",
+      "status": "done",
+      "taskIds": [
+        "EI-D01-AC02-c1",
+        "EI-D01-AC02-t1",
+        "EI-D01-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "navigation",
+      "title": "Make the architecture and its delivery owner easy to find",
+      "status": "done",
+      "taskIds": [
+        "EI-D01-AC03-c1",
+        "EI-D01-AC03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "identity",
+      "title": "Clarify where lineage identifiers originate",
+      "status": "done",
+      "taskIds": [
+        "EI-D01-AC04-c1",
+        "EI-D01-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "consistency",
+      "title": "Keep delivery guidance and public documentation consistent",
+      "status": "in_progress",
+      "taskIds": [
+        "EI-D01-AC09-c1",
+        "EI-D01-AC09-t1",
+        "EI-D01-AC09-t2",
+        "EI-D01-AC09-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "EI-D01-AC01-c1",
+      "kind": "code",
+      "criterion": "EI-D01-AC01",
+      "title": "Document the end-to-end architecture, current and target states, ownership, module boundary, identity and trust",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "Preserved completed implementation from the supplied board. Merge verification confirms this document is unchanged from story HEAD dcd2dbff201ebfbf561f56b189ade9fbb1de1d70.",
+      "planStep": {
+        "id": "architecture",
+        "title": "Make the complete evidence-to-decision architecture understandable"
+      },
+      "commits": [
+        "646df98",
+        "3922707"
+      ]
+    },
+    {
+      "id": "EI-D01-AC01-t1",
+      "kind": "test",
+      "criterion": "EI-D01-AC01",
+      "title": "Inspect architecture document and PR diff against all required stages and EI ownership",
+      "status": "done",
+      "covers": [
+        "EI-D01-AC01-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "Retained prior evidence for stage coverage, current/target distinctions and ownership; no architecture content changed during the base integration.",
+      "planStep": {
+        "id": "architecture",
+        "title": "Make the complete evidence-to-decision architecture understandable"
+      }
+    },
+    {
+      "id": "EI-D01-AC01-t2",
+      "kind": "test",
+      "criterion": "EI-D01-AC01",
+      "title": "Check architecture document opens and no required stage is omitted",
+      "status": "done",
+      "covers": [
+        "EI-D01-AC01-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "Retained prior stage-presence evidence. Local link targets and architecture heading anchors passed on the prepared integration.",
+      "planStep": {
+        "id": "architecture",
+        "title": "Make the complete evidence-to-decision architecture understandable"
+      }
+    },
+    {
+      "id": "EI-D01-AC02-c1",
+      "kind": "code",
+      "criterion": "EI-D01-AC02",
+      "title": "Explain reverse-ETL destinations and field-level write-back policy in the overview",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/agentic-engineering-insights-overview.md"
+      ],
+      "note": "Preserved completed implementation; exact-content comparison confirms the overview is unchanged from story HEAD.",
+      "planStep": {
+        "id": "feedback",
+        "title": "Show how trustworthy results feed operational decisions"
+      },
+      "commits": [
+        "395d2f6"
+      ]
+    },
+    {
+      "id": "EI-D01-AC02-t1",
+      "kind": "test",
+      "criterion": "EI-D01-AC02",
+      "title": "Inspect overview section 7.2 and PR diff for destinations and write-back safeguards",
+      "status": "done",
+      "covers": [
+        "EI-D01-AC02-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/agentic-engineering-insights-overview.md"
+      ],
+      "note": "Retained prior evidence covering tracker, PMO and ADP destinations, field policy, mapping version, revocation and trust language; content is unchanged.",
+      "planStep": {
+        "id": "feedback",
+        "title": "Show how trustworthy results feed operational decisions"
+      }
+    },
+    {
+      "id": "EI-D01-AC02-t2",
+      "kind": "test",
+      "criterion": "EI-D01-AC02",
+      "title": "Check overview section 7.2 is present and does not omit reverse ETL",
+      "status": "done",
+      "covers": [
+        "EI-D01-AC02-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/agentic-engineering-insights-overview.md"
+      ],
+      "note": "Retained prior section-presence and content evidence; exact-content comparison confirms preservation through the prepared merge.",
+      "planStep": {
+        "id": "feedback",
+        "title": "Show how trustworthy results feed operational decisions"
+      }
+    },
+    {
+      "id": "EI-D01-AC03-c1",
+      "kind": "code",
+      "criterion": "EI-D01-AC03",
+      "title": "Link the architecture and parent epic from the Engineering Insights index",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/README.md"
+      ],
+      "note": "Preserved completed implementation, including the distinction between the earlier proposal and the planned EI-E1 module.",
+      "planStep": {
+        "id": "navigation",
+        "title": "Make the architecture and its delivery owner easy to find"
+      },
+      "commits": [
+        "cea3066"
+      ]
+    },
+    {
+      "id": "EI-D01-AC03-t1",
+      "kind": "test",
+      "criterion": "EI-D01-AC03",
+      "title": "Check index links resolve to the architecture document and EI-E1 epic",
+      "status": "done",
+      "covers": [
+        "EI-D01-AC03-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/README.md"
+      ],
+      "note": "Architecture link and heading anchor passed locally. The supplied epic-URL evidence is retained; no GitHub requests were made.",
+      "planStep": {
+        "id": "navigation",
+        "title": "Make the architecture and its delivery owner easy to find"
+      }
+    },
+    {
+      "id": "EI-D01-AC04-c1",
+      "kind": "code",
+      "criterion": "EI-D01-AC04",
+      "title": "Point the lineage schema to the ADP authority that mints each identifier",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/engineering-insights/lineage-schema.md"
+      ],
+      "note": "Preserved completed implementation; exact-content comparison confirms the lineage schema is unchanged from story HEAD.",
+      "planStep": {
+        "id": "identity",
+        "title": "Clarify where lineage identifiers originate"
+      },
+      "commits": [
+        "fbdaddd"
+      ]
+    },
+    {
+      "id": "EI-D01-AC04-t1",
+      "kind": "test",
+      "criterion": "EI-D01-AC04",
+      "title": "Inspect lineage-schema pointer against the identifier authorities in #5411 section 11",
+      "status": "done",
+      "covers": [
+        "EI-D01-AC04-c1"
+      ],
+      "files": [
+        "docs/engineering-insights/lineage-schema.md"
+      ],
+      "note": "Retained the supplied authority-map verification against #5411 section 11; unchanged content did not require another external inspection.",
+      "planStep": {
+        "id": "identity",
+        "title": "Clarify where lineage identifiers originate"
+      }
+    },
+    {
+      "id": "EI-D01-AC09-c1",
+      "kind": "code",
+      "criterion": "EI-D01-AC09",
+      "title": "Connect the delivery-flow guide to the project-bound Engineering Insights documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/delivery-flow/README.md"
+      ],
+      "note": "The prepared integration preserves the exact Insights additions and all current-base guide content. No manual conflict repair was necessary.",
+      "planStep": {
+        "id": "consistency",
+        "title": "Keep delivery guidance and public documentation consistent"
+      },
+      "commits": [
+        "059dab4"
+      ]
+    },
+    {
+      "id": "EI-D01-AC09-t1",
+      "kind": "test",
+      "criterion": "EI-D01-AC09",
+      "title": "Review both documentation directories and run the public-docs checker",
+      "status": "done",
+      "covers": [
+        "EI-D01-AC09-c1"
+      ],
+      "files": [
+        "docs/delivery-flow/README.md",
+        "docs/engineering-insights/architecture.md"
+      ],
+      "note": "On the prepared integration, python3 scripts/check-public-docs.py checked 1,476 files with zero findings; 64 local documentation links and git diff whitespace checks passed.",
+      "planStep": {
+        "id": "consistency",
+        "title": "Keep delivery guidance and public documentation consistent"
+      }
+    },
+    {
+      "id": "EI-D01-AC09-t2",
+      "kind": "test",
+      "criterion": "EI-D01-AC09",
+      "title": "Verify the prepared base integration preserves both the story and current base content",
+      "status": "done",
+      "covers": [
+        "EI-D01-AC01-c1",
+        "EI-D01-AC02-c1",
+        "EI-D01-AC03-c1",
+        "EI-D01-AC04-c1",
+        "EI-D01-AC09-c1"
+      ],
+      "files": [
+        "docs/delivery-flow/README.md",
+        "docs/engineering-insights/"
+      ],
+      "note": "Added for the controller-prepared base merge. Verified MERGE_HEAD equals 0cb81bfe452005e3a28eee4bf0a2b68767121dee, no unmerged index entries or unstaged changes, exact preservation of non-overlapping files, and identical story insertions in the shared guide without deleting base content.",
+      "planStep": {
+        "id": "consistency",
+        "title": "Keep delivery guidance and public documentation consistent"
+      }
+    },
+    {
+      "id": "EI-D01-AC09-t3",
+      "kind": "test",
+      "criterion": "EI-D01-AC09",
+      "title": "Confirm the published integration matches validated documentation and satisfies applicable CI",
+      "status": "open",
+      "covers": [
+        "EI-D01-AC09-c1"
+      ],
+      "files": [
+        "docs/delivery-flow/README.md",
+        "docs/engineering-insights/"
+      ],
+      "note": "Controller-owned publication and final-head verification remain pending. Local checks establish the prepared working-tree result, not a published revision or merge.",
+      "planStep": {
+        "id": "consistency",
+        "title": "Keep delivery guidance and public documentation consistent"
+      }
+    }
+  ]
+}

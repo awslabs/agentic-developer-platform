@@ -23,6 +23,11 @@ implemented. The service does not execute tests or replace CI scheduling in v1.
 
 ## Outcome measurement proposal
 
+The [delivery architecture](architecture.md) traces producers, the emitter,
+Evidence Lake, metrics and scorecard through policy-gated reverse ETL. It marks
+existing sources separately from proposed services and follows the
+[Engineering Insights delivery epic (EI-E1)](https://github.com/aws-e/adp/issues/7295).
+
 The [Agentic Engineering Insights overview](agentic-engineering-insights-overview.md)
 contains the AIM319 outcome-measurement proposal, its connection to the AI ROI
 stack, six scorecard metric definitions and illustrative progression through
@@ -45,18 +50,20 @@ systems to an illustrative scorecard and investment decision.
 
 ## Module location and integration
 
-The implementation home is [`modules/engineering-insights/`](../../modules/engineering-insights/README.md),
-a new ADP platform module. Detailed design and review material stays in
-`docs/engineering-insights/`. The module directory currently contains its README;
-its documented service, contract, adapter, client, infrastructure and test
-directories will be added with implementation.
+The EI-E1 delivery target is `modules/insights/` (EI-C01), with its own CI,
+`deploy.sh` and engine-contract pipeline; it is not deployed by this proposal.
+The existing [`modules/engineering-insights/`](../../modules/engineering-insights/README.md)
+README describes an earlier shared-capability proposal, not the EI-E1 module
+location. Detailed design and review material stays in `docs/engineering-insights/`.
+See the [architecture's module boundary](architecture.md#5-module-and-trust-boundary)
+for current and target ownership.
 
 Engineering Insights owns its capability logic and data contracts. Reuse existing
-ADP identity and tenant authority, with gateway routing/authentication and UI
-integration in the existing gateway/frontend. Platform deployment wiring remains
-in the platform's existing integration points. This module boundary does not
-require a separate tenant directory or a new runtime/framework. ADP regression
-uses a consumer adapter rather than becoming part of the shared service core.
+ADP identity and tenant authority; gateway changes are confined to its own
+lineage/labels fields, flow project binding and bounded read-only export. The
+module boundary does not require a separate tenant directory or a new
+runtime/framework. ADP regression uses a consumer adapter rather than becoming
+part of the shared service core.
 
 ## Review findings and design changes
 

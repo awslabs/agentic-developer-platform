@@ -37,6 +37,16 @@ The engine delivers **issues**. Before any plan:
 - Every story names its completion boundary (reviewed / merged / live-verified) and
   uses `Refs #N`, not closing keywords, when live acceptance belongs to the issue.
 
+**Engineering Insights project binding is a target, not a current plan option.**
+The [project registry (#5411 §11)](https://github.com/aws-e/adp/issues/5411)
+will mint the stable `project_id` and bind each delivery flow to one registered
+project (EI-S03); the current examples use `org_id` and do not establish that
+binding. Planned typed node `lineage` replaces issue-body lineage comments
+(EI-S02), while the emitter reads the resulting project-scoped records (EI-S04).
+Do not add unsupported fields to a current proposal or infer project access
+from an issue comment. The [Insights delivery architecture](../engineering-insights/architecture.md)
+separates those planned steps from today's engine behavior.
+
 ## 2. Author the plan document
 
 A JSON document (see `docs/delivery-flow/plans/cos-runtime-7197/proposal.authored.json`):
@@ -254,5 +264,6 @@ Story AC rows  ──derive──▶  Wave evaluation issue (run-only, determini
 - [`modules/gateway/cli/flow.md`](../../modules/gateway/cli/flow.md) — full CLI semantics, exit codes, cost model.
 - [`docs/orchestration/glossary.md`](../orchestration/glossary.md) — terms (flow, wave, node, gate, lease).
 - [`docs/orchestration-issue-guide.md`](../orchestration-issue-guide.md) — issue sizing and structure.
+- [Engineering Insights delivery architecture](../engineering-insights/architecture.md) — project identity, producer-to-scorecard lineage and policy-gated write-back.
 - [`docs/delivery-flow/plans/`](plans/) — precedents: `adp-assistant-6929`, `claude-desktop-6850`, `cos-runtime-7197`.
 - `modules/agent-factory/skills/aidlc-emit-issues/SKILL.md` — the AIDLC-native, agent-authored route.
