@@ -83,7 +83,7 @@ on:
         required: false
         default: 'dev'
       adp_approved_revision:
-        description: 'Assistant rollout approval for this run only: full 40-hex commit whose protected assistant files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
+        description: 'Assistant rollout approval for non-dev targets only (dev needs none): full 40-hex commit whose protected assistant files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
         required: false
         type: string
         default: ''
@@ -314,9 +314,10 @@ jobs:
           git merge-base --is-ancestor HEAD FETCH_HEAD
       # The shared worker image carries the assistant/chat surfaces. Building it
       # is unguarded (build-only); rolling the digest onto agent-scaledjob is a
-      # live mutation and must satisfy the assistant rollout boundary first.
+      # live mutation. Dev uses continuous delivery; non-dev requires approval.
       - name: Resolve last successfully deployed revision
         id: deployed
+        if: ${{ (inputs.environment || 'dev') != 'dev' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

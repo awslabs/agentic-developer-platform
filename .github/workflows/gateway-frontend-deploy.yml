@@ -20,7 +20,7 @@ on:
         type: string
         default: dev
       adp_approved_revision:
-        description: 'Assistant rollout approval for this run only: full 40-hex commit whose frontend files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
+        description: 'Assistant rollout approval for non-dev targets only (dev needs none): full 40-hex commit whose frontend files this candidate must match (see docs/architecture/assistant-deploy-boundary.md).'
         required: false
         type: string
         default: ''

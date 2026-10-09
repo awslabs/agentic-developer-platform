@@ -1,4 +1,4 @@
-"""Assistant changes cannot deploy from an unreviewed main push or an unapproved dispatch."""
+"""Dev deploys reviewed main; non-dev retains assistant revision approval."""
 
 import os
 import re
@@ -440,14 +440,19 @@ def test_workflows_bind_guard_to_protected_target_before_credentials(workflow, j
     steps = job_config["steps"]
     checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["fetch-depth"] == 0
-    baseline_step = next(step for step in steps if step.get("id") == "deployed")
+    baseline_step = next((step for step in steps if step.get("id") == "deployed"), None)
     if workflow == "gateway-deploy.yml":
+        assert "(inputs.environment || 'dev') != 'dev' &&" in baseline_step["if"]
         assert baseline_step["run"] == 'python3 "$RUNNER_TEMP/adp-gateway-control/receipt.py" resolve'
         assert baseline_step["env"]["ADP_RECEIPT_TARGET"] == target
         assert baseline_step["env"]["GH_TOKEN"] == "${{ github.token }}"
         guard_step = next(step for step in steps if step.get("name") == "Guard assistant auto-deployment")
         assert guard_step["run"] == 'bash "$RUNNER_TEMP/adp-gateway-control/assistant-guard.sh"'
+    elif workflow == "chat-agent-deploy.yml":
+        assert baseline_step is None  # This workflow only deploys to dev.
+        guard_step = next(step for step in steps if step.get("run") == "bash scripts/check-assistant-deploy-boundary.sh")
     else:
+        assert baseline_step["if"] == "${{ (inputs.environment || 'dev') != 'dev' }}"
         assert baseline_step["env"] == {"GH_TOKEN": "${{ github.token }}"}
         assert f"actions/workflows/{workflow}/runs?" in baseline_step["run"]
         assert "status=success" in baseline_step["run"] and "per_page=10" in baseline_step["run"]
@@ -455,11 +460,6 @@ def test_workflows_bind_guard_to_protected_target_before_credentials(workflow, j
         # Job-level selection: the GitHub jobs API matches on the job's display name.
         assert "/actions/runs/${run_id}/jobs" in baseline_step["run"]
         assert f'.name == "{job_config["name"]}" and .conclusion == "success"' in baseline_step["run"]
-        if workflow == "chat-agent-deploy.yml":
-            # skip_deploy=true leaves the job successful but skips the rollout step.
-            rollout = next(step for step in steps if step.get("name") == "Update chat ScaledJob manifest")
-            assert rollout["if"] == "${{ inputs.skip_deploy != true }}"
-            assert '.name == "Update chat ScaledJob manifest" and .conclusion == "success"' in baseline_step["run"]
         assert '.workflow_runs[] | "\\(.id) \\(.head_sha)"' in baseline_step["run"]
         guard_step = next(step for step in steps if step.get("run") == "bash scripts/check-assistant-deploy-boundary.sh")
     expected = {
@@ -474,9 +474,15 @@ def test_workflows_bind_guard_to_protected_target_before_credentials(workflow, j
         # The engine may dispatch an explicit source revision; the guard must judge that checkout.
         expected["ADP_ASSISTANT_DEPLOY_CANDIDATE"] = "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"
         assert checkout["with"]["ref"] == "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"
+    if workflow == "chat-agent-deploy.yml":
+        expected.pop("ADP_DEPLOYED_BASELINE")
+        rollout = next(step for step in steps if step.get("name") == "Update chat ScaledJob manifest")
+        assert rollout["if"] == "${{ inputs.skip_deploy != true }}"
     assert guard_step["env"] == expected
     credentials = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
-    assert steps.index(checkout) < steps.index(baseline_step) < steps.index(guard_step) < steps.index(credentials)
+    assert steps.index(checkout) < steps.index(guard_step) < steps.index(credentials)
+    if baseline_step is not None:
+        assert steps.index(checkout) < steps.index(baseline_step) < steps.index(guard_step)
     for step in steps[: steps.index(guard_step)]:
         run = step.get("run", "")
         assert "aws " not in run and "kubectl" not in run and "KUBECONFIG" not in run
@@ -638,3 +644,80 @@ def test_manual_infra_apply_requires_approved_iam_revision(repository):
     assert guard(repository, held, event="workflow_dispatch", component="chat-infra").returncode == 0
     assert guard(repository, None, event="workflow_dispatch", component="chat-infra", ADP_ASSISTANT_DISPATCH_APPROVED_REVISION=held).returncode == 0
     assert guard(repository, approved, event="workflow_dispatch", component="chat-worker").returncode == 1
+
+
+DEV_TARGETS = [
+    ("gateway", "adp-gateway-deploy-dev", "modules/gateway/src/app.py"),
+    ("chat-worker", "adp-chat-deploy-dev", "modules/agent-factory/agent/src/complex-task-chat/tools.ts"),
+    ("agent-worker", "adp-worker-deploy-dev", "modules/agent-factory/agent/src/complex-task-chat/tools.ts"),
+    ("frontend", "adp-frontend-deploy-dev", "modules/gateway/frontend/src/App.tsx"),
+    ("chat-infra", "adp-deploy-dev", "modules/agent-factory/infra/chat-worker-iam.tf"),
+]
+
+
+@pytest.mark.parametrize("component,target,path", DEV_TARGETS)
+@pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
+def test_dev_deploys_changed_assistant_without_approval_or_baseline(repository, component, target, path, event):
+    previous = git(repository, "rev-parse", "HEAD")
+    commit(repository, path)
+    for approval in (None, previous, "obsolete-config"):
+        result = guard(
+            repository,
+            approval,
+            event=event,
+            component=component,
+            GITHUB_REF="refs/heads/main",
+            ADP_ASSISTANT_DEPLOY_TARGET=target,
+            ADP_ASSISTANT_APPROVED_TARGET=target,
+            ADP_DEPLOYED_BASELINE=None,
+        )
+        assert result.returncode == 0, result.stdout
+        assert "approval and deployed baseline are not required" in result.stdout
+    # The same changed payload must still require approval outside dev.
+    assert (
+        guard(
+            repository,
+            None,
+            event=event,
+            component=component,
+            GITHUB_REF="refs/heads/main",
+            ADP_ASSISTANT_DEPLOY_TARGET=target.replace("-dev", "-prod"),
+        ).returncode
+        == 1
+    )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"GITHUB_REF": "refs/heads/feature"},
+        {"GITHUB_REF": "refs/tags/main"},
+        {"GITHUB_REF": None},
+        {"GITHUB_EVENT_NAME": "pull_request"},
+        {"GITHUB_SHA": "not-a-sha"},
+        {"GITHUB_SHA": "f" * 40},
+        {"ADP_ASSISTANT_DEPLOY_COMPONENT": "frontend"},
+        {"ADP_ASSISTANT_DEPLOY_TARGET": "other-gateway-deploy-dev"},
+    ],
+)
+def test_dev_policy_preserves_source_and_exact_target_checks(repository, overrides):
+    options = {"GITHUB_REF": "refs/heads/main", "ADP_ASSISTANT_DEPLOY_TARGET": "adp-gateway-deploy-dev", **overrides}
+    assert guard(repository, None, **options).returncode == 1
+
+
+def test_dev_manual_source_must_be_in_main_history(repository):
+    original = git(repository, "rev-parse", "HEAD")
+    main = commit(repository, "main-change.txt")
+    git(repository, "checkout", "--detach", original)
+    options = {
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_SHA": main,
+        "ADP_ASSISTANT_DEPLOY_CANDIDATE": original,
+        "ADP_ASSISTANT_DEPLOY_TARGET": "adp-gateway-deploy-dev",
+    }
+    assert guard(repository, None, event="workflow_dispatch", **options).returncode == 0
+    divergent = commit(repository, "unreviewed.txt")
+    options["ADP_ASSISTANT_DEPLOY_CANDIDATE"] = divergent
+    assert guard(repository, None, event="workflow_dispatch", **options).returncode == 1
+    options["ADP_ASSISTANT_DEPLOY_CANDIDATE"] = original
+    assert guard(repository, None, event="workflow_dispatch", **options).returncode == 1  # Checkout mismatch.
