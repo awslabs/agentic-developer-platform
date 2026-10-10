@@ -26,7 +26,7 @@ async def paid_operation(binding, operation_id, *, connection=None, require_curr
             return await paid_operation(binding, operation_id, connection=current, require_current=require_current)
     row = await connection.fetchrow(
         "SELECT o.*,a.approval_id,a.requester,a.approved_by,a.reservation_state,a.max_resource_units,"
-        "a.max_runtime_seconds,a.max_cost_micros,a.reservation_id,"
+        "a.max_runtime_seconds,a.max_cost_micros,a.reservation_id,a.requires_distinct_approver,"
         "r.reauthorization_id,r.expected_version AS recovery_expected_version FROM harness_operations o "
         "JOIN harness_approval_consumption a USING(operation_id) "
         "LEFT JOIN harness_dispatch_reauthorizations r ON r.operation_id=o.operation_id "

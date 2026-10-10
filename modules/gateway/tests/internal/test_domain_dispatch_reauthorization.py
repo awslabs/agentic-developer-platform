@@ -83,6 +83,7 @@ async def recovery(paid, db_session, monkeypatch):  # noqa: F811
     return paid, body, cognito
 
 
+@pytest.mark.parametrize("paid", [True, False], indirect=True)
 async def test_reauthorization_resumes_original_dispatch_and_worker_lease(recovery):
     paid, body, cognito = recovery
     result = await paid.post("/recover-undispatched", body, role="producer")
