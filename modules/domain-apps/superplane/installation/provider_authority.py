@@ -7,7 +7,7 @@ Input contains references/selectors, never SecretString or session credentials.
 
 import argparse
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 import os
@@ -153,6 +153,7 @@ def enroll(
     revoke=False,
     previous_document=None,
     previous_tag_policy=None,
+    renew=False,
 ):
     require(
         isinstance(document, dict)
@@ -176,6 +177,12 @@ def enroll(
     require(value["status"] == "active")
     require(not (revoke and previous_document is not None))
     require(previous_tag_policy is None or previous_document is not None)
+    require(
+        not renew
+        or (
+            previous_document is not None and previous_tag_policy is None and not revoke
+        )
+    )
     previous = None
     if previous_document is not None:
         require(isinstance(previous_document, dict))
@@ -187,8 +194,22 @@ def enroll(
         require(previous["status"] == "active")
         require(value["generation"] == previous["generation"] + 1)
         changed_field = (
-            "binding_sha256" if previous_tag_policy is None else "policy_sha256"
+            "expires_at"
+            if renew
+            else "binding_sha256"
+            if previous_tag_policy is None
+            else "policy_sha256"
         )
+        if renew:
+            # Explicit owner renewal may advance an expired active grant, never a
+            # revoked one. All live ownership/policy/binding checks below still run.
+            expiry = datetime.fromisoformat(value["expires_at"])
+            require(
+                datetime.now(timezone.utc)
+                < expiry
+                <= datetime.now(timezone.utc) + timedelta(hours=24)
+                and expiry > datetime.fromisoformat(previous["expires_at"])
+            )
         require(value[changed_field] != previous[changed_field])
         if previous_tag_policy is not None:
             repaired = repaired_session_tag_policy(
@@ -397,7 +418,7 @@ def enroll(
         )
     return {
         "state": (
-            "rotation-reviewed"
+            ("renewal-reviewed" if renew else "rotation-reviewed")
             if predecessor is not None and old == predecessor and check_only
             else "configured"
             if old is not None or not check_only
@@ -443,6 +464,11 @@ def main():
         metavar="PREVIOUS_DOCUMENT",
         help="Advance only the exact original provider trust split, preserving all scope and expiry",
     )
+    mode.add_argument(
+        "--renew-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Renew the exact active owner authority for at most 24 hours, preserving identity and permissions",
+    )
     parser.add_argument(
         "--previous-policy-document",
         metavar="PRIVATE_SNAPSHOT",
@@ -454,12 +480,17 @@ def main():
             bool(args.repair_session_tag_trust_from)
             == bool(args.previous_policy_document)
         )
-        prior_path = args.rotate_binding_from or args.repair_session_tag_trust_from
+        prior_path = (
+            args.rotate_binding_from
+            or args.repair_session_tag_trust_from
+            or args.renew_from
+        )
         result = enroll(
             private_document(args.document),
             boto3.Session(),
             check_only=not args.write,
             revoke=args.revoke,
+            renew=bool(args.renew_from),
             previous_document=private_document(prior_path) if prior_path else None,
             previous_tag_policy=private_document(args.previous_policy_document)
             if args.previous_policy_document
