@@ -1,7 +1,7 @@
 # Build from repository root. Release tooling must supply a reviewed digest-pinned
 # Python 3.12 base; this component must never share the Go worker's credentials.
 ARG PYTHON_IMAGE
-FROM public.ecr.aws/docker/library/golang:1.26.8-trixie@sha256:bdca99a00bc16590cb1a0bb4e698f5fc5d6a64e4d5eef13d9f18a0ee08e5fa65 AS kubectl-builder
+FROM public.ecr.aws/docker/library/golang:1.26.9-trixie@sha256:cf7e928cb9edc2ed8b3cc6fe77ee1ee30b9fea28149564c8840097321a7600ea AS kubectl-builder
 WORKDIR /src
 RUN curl -fsSL https://github.com/kubernetes/kubernetes/archive/refs/tags/v1.31.4.tar.gz -o /tmp/kubernetes.tar.gz && \
     echo 'ff3a2e9cae3b4734be4a6cdfeb933830c63219eaeda05cc4e59b7559fcde52b0  /tmp/kubernetes.tar.gz' | sha256sum -c - && \
@@ -11,7 +11,7 @@ RUN git apply /build-tools/dependencies.patch && \
     GOTOOLCHAIN=local GOWORK=off go list -mod=readonly -deps ./cmd/kubectl > /dev/null
 RUN --network=none mkdir /out && GOTOOLCHAIN=local sh /build-tools/build.sh
 
-FROM public.ecr.aws/docker/library/golang:1.26.8-trixie@sha256:bdca99a00bc16590cb1a0bb4e698f5fc5d6a64e4d5eef13d9f18a0ee08e5fa65 AS terraform-builder
+FROM public.ecr.aws/docker/library/golang:1.26.9-trixie@sha256:cf7e928cb9edc2ed8b3cc6fe77ee1ee30b9fea28149564c8840097321a7600ea AS terraform-builder
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 WORKDIR /src
 RUN git init . && git remote add origin https://github.com/hashicorp/terraform.git && \
@@ -26,10 +26,10 @@ RUN --network=none mkdir /out && sh /build-tools/build.sh
 # AWS CLI's official 2.37.4 bundle embeds vulnerable Python 3.14.6.
 # Build the maintained portable-exe source distribution with fixed Python.
 # This executable is ADP-built; the AWS release ZIP signature does not cover it.
-FROM public.ecr.aws/docker/library/python:3.14.7-slim-trixie@sha256:51dafde81dbdb6ebde285137a295cf18a47ca95234fe388a343719cb97305b3d AS tools
+FROM public.ecr.aws/docker/library/python:3.14.8-slim-trixie@sha256:cfe2e24a75302a15934d37c2d86412893c0aa934dc3a97cbb439d04c01890ca9 AS tools
 ARG TARGETARCH=amd64
 RUN test "$TARGETARCH" = amd64 && \
-    python -c 'import sys; assert sys.version_info[:3] == (3, 14, 7)' && \
+    python -c 'import sys; assert sys.version_info[:3] == (3, 14, 8)' && \
     apt-get update && apt-get install -y --no-install-recommends build-essential binutils && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /src/awscli
@@ -40,7 +40,7 @@ RUN ./configure --with-install-type=portable-exe --with-download-deps --prefix=/
     make -j2 && make install && \
     cp LICENSE.txt /opt/awscli-adp/LICENSE.txt && \
     cp -r build/exe/aws/THIRD_PARTY_LICENSES /opt/awscli-adp/THIRD_PARTY_LICENSES
-RUN --network=none /opt/awscli-adp/bin/aws --version | grep -F 'aws-cli/2.37.4 Python/3.14.7'
+RUN --network=none /opt/awscli-adp/bin/aws --version | grep -F 'aws-cli/2.37.4 Python/3.14.8'
 COPY modules/domain-apps/superplane/executor/awscli-build/source-build.json /opt/awscli-adp/source-build.json
 COPY modules/domain-apps/superplane/executor/awscli-build/verify_uuid_consumer.c /tmp/verify_uuid_consumer.c
 RUN --network=none cc -O2 -Wall -Wextra -Werror /tmp/verify_uuid_consumer.c \
