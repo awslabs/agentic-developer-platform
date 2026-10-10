@@ -59,7 +59,12 @@ def test_all_public_routes_come_from_maintained_inventory():
     value = next(n.value for n in tree.body if isinstance(n, ast.AnnAssign) and getattr(n.target, "id", None) == "DOMAIN_ROUTES")
     expected = {ast.literal_eval(k) for k in value.keys} - {("POST", "/auth/token")}
     actual = {tuple(x) for x in json.loads(Path(proxy.__file__).with_name("superplane_routes.json").read_text())}
-    assert actual == expected
+    # This existing Gateway-owned route resolves current installation authority;
+    # its validation work is intentionally not forwarded to the domain API.
+    gateway_owned = {("POST", "/provider-authorities/{credential_id}/validation")}
+    mounted = {(method, route.path.removeprefix("/superplane/v1")) for route in proxy.router.routes for method in route.methods or ()}
+    assert gateway_owned <= mounted
+    assert actual == expected | gateway_owned
 
 
 @pytest.mark.parametrize(

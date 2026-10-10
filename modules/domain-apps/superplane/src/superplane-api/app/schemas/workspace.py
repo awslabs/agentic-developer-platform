@@ -89,6 +89,12 @@ class WorkspaceResponse(BaseModel):
     isolation_mode: str
     display_name: str = Field(description="Name with isolation tag for display")
     status: str
+    cluster_id: uuid.UUID | None = None
+    account_id: str | None = None
+    requested_region: str | None = None
+    cluster_name: str | None = None
+    cluster_region: str | None = None
+    cloud_provider: str | None = None
     provisioning_operation_id: str | None = None
     operation_state: str | None = None
     is_default: bool = Field(

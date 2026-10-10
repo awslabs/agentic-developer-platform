@@ -1421,11 +1421,11 @@ async def test_a_ledger_failure_on_one_intent_does_not_stop_the_sweep(connection
 
 
 async def test_approval_policy_upgrade_preserves_legacy_and_refuses_loss(connection):
-    from harness_jobs.schema import apply, current_version, downgrade
+    from harness_jobs.schema import SCHEMA_VERSION, apply, current_version, downgrade
 
     await admit(connection, FakeLedger())
     assert await downgrade(connection, target=9) == 9
-    assert await apply(connection) == 10
+    assert await apply(connection) == SCHEMA_VERSION
     assert (
         await connection.fetchval(
             "SELECT requires_distinct_approver FROM harness_approval_consumption"
@@ -1440,7 +1440,7 @@ async def test_approval_policy_upgrade_preserves_legacy_and_refuses_loss(connect
     with pytest.raises(Exception, match="cannot discard recorded streamlined"):
         async with connection.transaction():
             await downgrade(connection, target=9)
-    assert await current_version(connection) == 10
+    assert await current_version(connection) == SCHEMA_VERSION
     assert (
         await connection.fetchval(
             "SELECT requires_distinct_approver FROM harness_approval_consumption"

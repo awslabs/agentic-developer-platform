@@ -90,6 +90,12 @@ STATE = "superplane_onboarding"
 # person in front of the terminal nothing they can act on. The stable
 # machine-readable pair is the error `code` and the `endpoint` name.
 ENDPOINTS = {
+    "workspaceProviderAuthority": {"method": "GET", "path": "/workspaces/{workspace_id}/provider-authority", "served": True},
+    "validateProviderAuthority": {"method": "POST", "path": "/provider-authorities/{credential_id}/validation", "served": True},
+    "reviewDispatchRecovery": {"method": "POST", "path": "/workspaces/{workspace_id}/dispatch-recovery/review", "served": True},
+    "decideDispatchRecovery": {"method": "POST", "path": "/workspaces/{workspace_id}/dispatch-recovery/decision", "served": True},
+    "resumeDispatchRecovery": {"method": "POST", "path": "/workspaces/{workspace_id}/dispatch-recovery/resume", "served": True},
+    "controlPlaneHealth": {"method": "GET", "path": "/control-plane-health", "served": True},
     "listWorkspaces": {"method": "GET", "path": "/workspaces", "served": True},
     "getWorkspace": {"method": "GET", "path": "/workspaces/{workspace_id}", "served": True},
     "getWorkspaceAccess": {"method": "GET", "path": "/workspaces/{workspace_id}/access/v1/me", "served": True},

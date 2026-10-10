@@ -33,6 +33,7 @@ from app.routers.heartbeat import router as heartbeat_router
 from app.routers.installation import router as installation_router
 from app.routers.internal import router as internal_router
 from app.routers.operation_approvals import router as operation_approvals_router
+from app.routers.dispatch_recovery import router as dispatch_recovery_router
 from app.routers.onboarding import router as onboarding_router
 from app.routers.retirement import router as retirement_router
 from app.routers.retirement_access import router as retirement_access_router
@@ -336,6 +337,7 @@ async def _scrubbed_validation_error(
 
 # Routers
 app.include_router(operation_approvals_router)
+app.include_router(dispatch_recovery_router)
 app.include_router(onboarding_router)
 app.include_router(retirement_router)
 app.include_router(retirement_access_router)

@@ -98,6 +98,9 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/controller-execution/producer-readiness", "POST"),
     ("/internal/v1/controller-execution/binding-proof", "POST"),
     ("/internal/v1/controller-execution/dispatch", "POST"),
+    # Original admission recovery touches only Harness/domain authority and the
+    # protected dispatch store; it cannot mutate orchestration promotion state.
+    ("/internal/v1/controller-execution/recover-undispatched", "POST"),
     ("/internal/v1/controller-execution/task/acquire", "POST"),
     ("/internal/v1/controller-execution/bootstrap", "POST"),
     ("/internal/v1/controller-execution/task/heartbeat", "POST"),

@@ -92,6 +92,14 @@ class VerifyRunRequest(DomainScope):
     subject: str = Field(min_length=1, max_length=255)
 
 
+class DispatchRecoveryRequest(DomainScope):
+    workspace_id: str = Field(min_length=1, max_length=255)
+    operation_id: str = Field(min_length=1, max_length=255)
+    requester: str = Field(min_length=1, max_length=255)
+    reauthorization_id: str = Field(min_length=1, max_length=64)
+    expected_version: int = Field(strict=True, ge=1)
+
+
 class Empty(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -208,6 +216,19 @@ async def producer_readiness(body: DomainScope, request: Request):
 async def publish(body: DispatchRequest, request: Request):
     binding = producer(request, body)
     result = await dispatch(binding, body, bootstrap_store(), authorize=lambda: producer(request, body))
+    producer(request, body)
+    return result
+
+
+@router.post("/recover-undispatched")
+async def recover_undispatched(body: DispatchRecoveryRequest, request: Request):
+    from src.internal.domain_dispatch_recovery import recover
+
+    binding = producer(request, body)
+    try:
+        result = await recover(binding, body, bootstrap_store(), authorize_producer=lambda: producer(request, body))
+    except harness("identity").OperationRefused:
+        raise HTTPException(409, "original operation is not eligible for dispatch recovery") from None
     producer(request, body)
     return result
 

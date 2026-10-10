@@ -360,6 +360,57 @@ async def register_governed_account(body, request, token, db, secrets, org_id):
     return _public_account_response(response, role_arn=record["role_arn"], external_id=secret["external_id"])
 
 
+@router.get("/v1/workspaces/{workspace_id}/provider-authority")
+async def observe_workspace_provider(
+    workspace_id: str,
+    request: Request,
+    token: TokenContext = Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    secrets: SecretsManagerHelper = Depends(get_secrets_manager),
+):
+    from datetime import UTC, datetime, timedelta
+    from uuid import UUID
+
+    from src.internal.domain_provider_authority import read_report, require, resolve
+    from src.shared.domain_provider_contract import reserved
+
+    try:
+        require(str(UUID(workspace_id)) == workspace_id)
+    except ValueError:
+        raise HTTPException(404, "Not found") from None
+    require(token.account_type == "human")
+    response = await _proxy_to_domain(request, f"/workspaces/{workspace_id}/provider-authority")
+    if response.status_code != 200:
+        return response
+    metadata = json.loads(response.body)
+    require(metadata.get("workspace_id") == workspace_id)
+    if metadata.get("managed") is False:
+        return metadata
+    credential_id = metadata.get("credential_id", "")
+    require(metadata.get("managed") is True and reserved(credential_id))
+    args = {
+        "subject": token.user_id,
+        "adp_org_id": await resolve_effective_org_id(token, db),
+        "org_id": metadata["org_id"],
+        "workspace_id": workspace_id,
+    }
+    record = await resolve(db, secrets, credential_id, **args)
+    require(record["account_id"] == metadata["account_id"])
+    try:
+        report = await asyncio.to_thread(read_report, record, None, include_reading=True)
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+        report = None
+    require(await resolve(db, secrets, credential_id, **args) == record)
+    return {
+        **metadata,
+        "validation": report,
+        "expires_at": record["expires_at"],
+        "admits_new_work": datetime.fromisoformat(record["expires_at"]) > datetime.now(UTC) + timedelta(seconds=900),
+    }
+
+
 @router.post("/v1/provider-authorities/{credential_id}/validation")
 async def validate_governed_provider(
     credential_id: str,

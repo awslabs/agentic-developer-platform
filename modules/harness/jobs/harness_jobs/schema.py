@@ -131,7 +131,7 @@ from .identity import MAX_ALLOCATION_ID_LENGTH
 # returned. That is the safe direction, but it fails quietly as "nothing to release"
 # rather than loudly as "the schema is behind", which is exactly what
 # `check_schema_version` exists to convert into the latter.
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 class SupportsExecute(Protocol):
@@ -1762,9 +1762,37 @@ UPGRADES: dict[int, tuple[str, ...]] = {
         "ALTER TABLE harness_approval_consumption ADD COLUMN IF NOT EXISTS "
         "requires_distinct_approver boolean NOT NULL DEFAULT true",
     ),
+    11: (
+        """CREATE TABLE harness_dispatch_reauthorizations (
+            operation_id text PRIMARY KEY REFERENCES harness_operations(operation_id),
+            org_id text NOT NULL, workspace_id text NOT NULL,
+            reauthorization_id text NOT NULL UNIQUE, original_approval_id text NOT NULL,
+            requester text NOT NULL, approved_by text NOT NULL,
+            plan_digest text NOT NULL,
+            expected_version bigint NOT NULL, restored_version bigint NOT NULL,
+            outbox_snapshot text NOT NULL, transport_proof text NOT NULL,
+            recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+        )""",
+        """CREATE FUNCTION harness_dispatch_reauthorization_immutable()
+        RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            RAISE EXCEPTION 'dispatch reauthorization receipts are immutable';
+        END $$""",
+        """CREATE TRIGGER harness_dispatch_reauthorization_immutable
+        BEFORE UPDATE OR DELETE ON harness_dispatch_reauthorizations
+        FOR EACH ROW EXECUTE FUNCTION harness_dispatch_reauthorization_immutable()""",
+    ),
 }
 
 DOWNGRADES: dict[int, tuple[str, ...]] = {
+    11: (
+        """DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM harness_dispatch_reauthorizations) THEN
+                RAISE EXCEPTION 'cannot discard dispatch reauthorization history';
+            END IF;
+        END $$""",
+        "DROP TABLE harness_dispatch_reauthorizations",
+        "DROP FUNCTION harness_dispatch_reauthorization_immutable()",
+    ),
     10: (
         """
         DO $$ BEGIN
