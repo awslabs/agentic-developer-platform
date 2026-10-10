@@ -302,6 +302,18 @@ async def acquire_task(body: Empty, request: Request):
     envelope = await run_in_threadpool(tasks(runtime, binding).acquire, pod.uid)
     if await run_in_threadpool(runtime.workloads.verify, token) != pod:
         raise HTTPException(403, "domain workload changed")
+    if envelope is not None:
+        import json
+
+        from src.internal.domain_provider_recovery import recovered_delivery
+
+        if await recovered_delivery(binding, json.loads(envelope), runtime.store):
+            # Use the existing conditional assignment/acknowledgement journal.
+            # The same pod cannot acquire another task after this tombstone.
+            if await run_in_threadpool(runtime.workloads.verify, token) != pod:
+                raise HTTPException(403, "domain workload changed")
+            await run_in_threadpool(tasks(runtime, binding).maintain, pod.uid, acknowledge=True)
+            return {"body": None}
     return {"body": envelope}
 
 

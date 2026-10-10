@@ -180,3 +180,66 @@ async def test_source_evidence_or_withdrawn_authority_prevents_retry(interrupted
     async with paid.connect() as connection:
         assert await connection.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
         assert await connection.fetchval("SELECT stage FROM harness_provider_call_intent") == "intended"
+
+
+def original_envelope(paid):
+    item = next(row for row in paid.store.client.scan(TableName=paid.store.table)["Items"] if row["sk"]["S"].startswith("DOMAIN_OPERATION#"))
+    return json.loads(item["mapping"]["S"])["envelope"]
+
+
+async def test_recovered_expired_redelivery_is_journalled_without_consuming_retry(interrupted):
+    from src.internal.domain_operation_runtime import tasks
+    from src.internal.domain_operation_store import binding_for
+
+    paid, body, _, lease, _ = interrupted
+    envelope = original_envelope(paid)
+    assert (await paid.post("/recover-uncredentialed", body, role="producer")).status_code == 200
+    before_record = paid.store._read("TENANT#tenant", "EXEC#" + envelope["message_id"])
+    before_grant = paid.store._read("TENANT#tenant", "GRANT#" + lease.holder)
+    async with paid.connect() as connection:
+        before_lease = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+        before_intent = dict(await connection.fetchrow("SELECT * FROM harness_provider_call_intent"))
+    paid.sqs.send_message(QueueUrl=paid.queue, MessageBody=json.dumps(envelope))
+    paid.kubernetes[1].update(uid="pod-drain", token_uid="pod-drain")
+    response = await paid.post("/task/acquire")
+    assert response.status_code == 200, response.text
+    assert response.json() == {"body": None}
+    binding = binding_for("superplane", ORG)
+    journal = tasks(paid.runtime, binding).read("pod-drain")
+    assert journal["state"] == "acknowledged"
+    assert journal["invocation_id"] == envelope["message_id"]
+    assert journal["sqs_http_status"] == 200 and journal["receipt_handle_sha256"]
+    assert (await paid.post("/task/acquire")).status_code == 403
+    assert paid.store._read("TENANT#tenant", "EXEC#" + envelope["message_id"]) == before_record
+    assert paid.store._read("TENANT#tenant", "GRANT#" + lease.holder) == before_grant
+    async with paid.connect() as connection:
+        assert dict(await connection.fetchrow("SELECT * FROM harness_operation_leases")) == before_lease
+        assert dict(await connection.fetchrow("SELECT * FROM harness_provider_call_intent")) == before_intent
+    paid.kubernetes[1].update(uid="pod-fresh", token_uid="pod-fresh")
+    dispatched, credential = await start(paid)
+    assert dispatched["principal"] != lease.holder
+    assert (await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)).status_code == 200
+
+
+@pytest.mark.parametrize("mutation", ["missing-recovery", "foreign-tenant", "foreign-operation", "changed-envelope", "live-grant", "missing-mapping"])
+async def test_only_exact_expired_delivery_in_retained_recovery_proof_can_drain(interrupted, mutation):
+    from src.internal.domain_operation_store import binding_for
+
+    paid, body, _, lease, _ = interrupted
+    envelope = original_envelope(paid)
+    if mutation != "missing-recovery":
+        assert (await paid.post("/recover-uncredentialed", body, role="producer")).status_code == 200
+    if mutation == "foreign-tenant":
+        envelope["tenant_id"] = "other"
+    elif mutation == "foreign-operation":
+        envelope["domain_operation"]["operation_id"] = "other"
+    elif mutation == "changed-envelope":
+        envelope["persona"] = "other"
+    elif mutation == "live-grant":
+        grant = paid.store._read("TENANT#tenant", "GRANT#" + lease.holder)
+        grant["expires_at"] = {"S": (datetime.now(UTC) + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        paid.store.client.put_item(TableName=paid.store.table, Item=grant)
+    elif mutation == "missing-mapping":
+        item = next(row for row in paid.store.client.scan(TableName=paid.store.table)["Items"] if row["sk"]["S"].startswith("DOMAIN_OPERATION#"))
+        paid.store.client.delete_item(TableName=paid.store.table, Key={k: item[k] for k in ("pk", "sk")})
+    assert await owner.recovered_delivery(binding_for("superplane", ORG), envelope, paid.store) is False

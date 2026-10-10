@@ -175,3 +175,81 @@ async def recover(binding, body, store, db, *, authorize_producer):
         "restored_version": receipt["restored_version"],
         "status": "recovery-recorded",
     }
+
+
+async def recovered_delivery(binding, envelope, store):
+    """Recognize only an expired delivery covered by the immutable retry proof.
+
+    Queue acknowledgement retires a duplicate delivery, not its execution,
+    approval or provider intent. A fresh retry, unrelated task or changed grant
+    is never covered by this proof.
+    """
+    if not isinstance(envelope, dict) or "kind" in envelope:
+        return False
+    identity = envelope.get("domain_operation")
+    if not isinstance(identity, dict) or identity.get("mode") != "execution":
+        return False
+    if (identity.get("domain"), identity.get("org_id"), envelope.get("tenant_id")) != (binding.domain, binding.org_id, binding.adp_org_id):
+        return False
+    operation_id, invocation = identity.get("operation_id"), envelope.get("message_id")
+    if not isinstance(operation_id, str) or not isinstance(invocation, str):
+        return False
+    async with operation_connect(binding) as connection:
+        receipt = await harness("provider_retry").receipt_for(connection, operation_id)
+        if receipt is None:
+            return False
+        operation = await paid_operation(binding, operation_id, connection=connection)
+        expected = {key: operation[key] for key in ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id")}
+        expected.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode="execution")
+        if (
+            identity != expected
+            or receipt["original_approval_id"] != operation["approval_id"]
+            or any(receipt[key] != operation[key] for key in ("org_id", "workspace_id", "plan_digest"))
+        ):
+            return False
+        lease = await connection.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id=$1", operation_id)
+        if lease is None or lease["fence_token"] <= receipt["source_fence"] or lease["holder"] == invocation + "#1":
+            return False
+        await harness("provider_retry").active_call_rows(connection, operation_id, [])
+        proof = json.loads(receipt["proof"])
+    if (
+        proof.get("evidence_kind") != "credential-delivery-barrier-v1"
+        or proof.get("credentials_delivered") is not False
+        or proof.get("original_authority_expired") is not True
+    ):
+        return False
+    matches = [item for item in proof.get("mappings", []) if item.get("principal") == invocation + "#1"]
+    if len(matches) != 1:
+        return False
+    evidence = matches[0]
+    raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + evidence["mapping_digest"])
+    if raw is None:
+        return False
+    mapping = json.loads(raw["mapping"]["S"])
+    expiry = datetime.fromisoformat(mapping["not_after"].replace("Z", "+00:00"))
+    now = datetime.now(UTC)
+    if (
+        mapping["envelope"] != envelope
+        or mapping["identity"] != expected
+        or mapping["plan_digest"] != receipt["plan_digest"]
+        or mapping["approval_id"] != receipt["original_approval_id"]
+        or expiry.tzinfo is None
+        or expiry > now
+        or expiry != datetime.fromisoformat(evidence["expired_at"])
+    ):
+        return False
+    record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
+    grant = await run_in_threadpool(store.authority.load_grant, principal=invocation + "#1", tenant_id=binding.adp_org_id)
+    if record is None:
+        return False
+    return bool(
+        record.current_attempt == 1
+        and record.principal == invocation + "#1"
+        and await run_in_threadpool(metadata, store, record) == expected
+        and grant is not None
+        and grant.principal == record.principal
+        and grant.tenant_id == binding.adp_org_id
+        and grant.authority.kind == AUTHORITY_PAID_DOMAIN_OPERATION
+        and grant.expires_at is not None
+        and grant.expires_at <= expiry <= now
+    )

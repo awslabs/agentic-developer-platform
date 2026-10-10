@@ -30,6 +30,7 @@ from src.internal import domain_current_identity
 from src.internal import domain_operation_dispatch as dispatch_module
 from src.internal import domain_operation_routes as routes
 from src.internal import domain_operation_runtime as runtime_module
+from src.internal import domain_provider_recovery as provider_recovery
 from src.internal.domain_operation_store import DomainBinding
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
@@ -155,7 +156,7 @@ async def paid(pg_url, store, kubernetes, monkeypatch, request):  # noqa: F811
     monkeypatch.setattr(controller_routes, "operation_session", operation_session)
     for module in (routes, dispatch_module):
         monkeypatch.setattr(module, "domain_connect", connect)
-    for module in (routes, runtime_module, dispatch_module):
+    for module in (routes, runtime_module, dispatch_module, provider_recovery):
         monkeypatch.setattr(module, "operation_connect", connect)
     for module in (routes, runtime_module):
         monkeypatch.setattr(module, "runtime_for", lambda binding: runtime)

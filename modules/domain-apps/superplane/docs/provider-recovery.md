@@ -71,3 +71,12 @@ Use the original saved workspace/demo state for recovery and continuation.
 Schema downgrade refuses to erase a provider retry or scoped decision. Tests
 prove refusal, replay, original identity retention and completion; deployment and
 live workspace/broker readiness are separate acceptance evidence.
+
+Expired execution messages covered by the retained credential-recovery proof can
+still be waiting in the operation queue. When a verified worker receives one,
+Gateway rechecks its exact protected mapping, unchanged original admission and
+expired grant before acknowledging it through the normal delivery journal. The
+worker then exits without acquiring a lifecycle lease. This acknowledgement
+retains the original execution, approval, intent and recovery receipt; it never
+acknowledges a fresh retry or another operation. A later worker can receive the
+newly authorized task without expired messages repeatedly blocking the queue.
