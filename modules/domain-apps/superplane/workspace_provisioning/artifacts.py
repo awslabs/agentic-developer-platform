@@ -47,6 +47,32 @@ def initial_execution_steps(parameters):
     )
 
 
+def native_lifecycle_phase(parameters):
+    """Select the admitted phase without changing the approved request bytes.
+
+    Initial dedicated managed plans encode their phase in execution_steps;
+    continuation plans also carry lifecycle_phase. Runtime policy and lineage
+    validation remain mandatory after selection.
+    """
+    phase = parameters.get("lifecycle_phase")
+    if phase is not None or "runtime_config_sha256" not in parameters:
+        return phase
+    try:
+        request = json.loads(parameters["lifecycle_request"])
+        if (
+            request.get("mode") == "existing-account-managed"
+            and "lifecycle_artifact_id" not in parameters
+            and "lifecycle_source_operation_id" not in parameters
+            and re.fullmatch(r"[a-f0-9]{64}", parameters["runtime_config_sha256"])
+            and re.fullmatch(r"[a-f0-9]{64}", parameters["plan_revision"])
+            and parameters.get("execution_steps") == initial_execution_steps(parameters)
+        ):
+            return "prepare-infrastructure"
+    except (KeyError, TypeError, ValueError, AttributeError):
+        pass
+    raise LifecycleRefused("initial native lifecycle phase is not a reviewed recipe")
+
+
 async def record_artifact(operation, context, *, account_id, target, metadata):
     """Commit immutable reviewed bytes' identities while the real grant is locked."""
     from harness_jobs.leases import lock_lease

@@ -320,13 +320,15 @@ class OperationDispatcher:
             return False
 
     async def _lifecycle_ready(self, row):
+        from workspace_provisioning.artifacts import native_lifecycle_phase
+        from workspace_provisioning.runtime_config import LifecycleRefused
+
         parameters = decode_payload(row["request_payload"]).parameters
-        if (
-            "runtime_config_sha256" in parameters
-            and "lifecycle_phase" not in parameters
-        ):
+        try:
+            phase = native_lifecycle_phase(parameters)
+        except LifecycleRefused:
             return False
-        if "lifecycle_phase" not in parameters:
+        if phase is None:
             return True
         from app.operation_activation import (
             expected_lifecycle_binding,

@@ -26,6 +26,13 @@ Admission copies the policy into the shared consumption ledger. Historical linea
 and cleanup read that immutable policy, without consulting current deployment settings.
 Legacy ledger rows retain the separate-person requirement.
 
+Initial dedicated managed lifecycle requests select `prepare-infrastructure`
+from their exact approved execution descriptor; they need no additional
+`lifecycle_phase` parameter. API dispatch and native paid workers use the same
+selection rule and preserve the approved bytes. An incomplete recipe or an
+artifact-backed continuation cannot inherit this initial phase. Installed worker
+binding, deployment mode, current authority and runtime policy checks still apply.
+
 Roll out shared Harness schema version 10 and migration `045_approval_policy` in a
 maintenance window with compatible Gateway, API, and worker consumers, then the UI.
 Harness consumers require the matching schema version. Shared schema downgrade

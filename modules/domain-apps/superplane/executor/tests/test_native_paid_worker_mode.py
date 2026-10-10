@@ -60,9 +60,10 @@ def test_default_and_controller_modes_do_not_enable_lifecycle(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("phase", sorted(task_worker.LIFECYCLE_PHASES))
+@pytest.mark.parametrize("phase", [None, *sorted(task_worker.LIFECYCLE_PHASES)])
 async def test_native_lifecycle_uses_verified_operation_phase(monkeypatch, phase):
     from workspace_provisioning import runtime
+    from workspace_provisioning.artifacts import canonical, initial_execution_steps
 
     monkeypatch.setenv("SUPERPLANE_PAID_WORKER_MODE", "native-lifecycle")
     monkeypatch.setenv("SUPERPLANE_LIFECYCLE_POLICY_FILE", "/run/policy/lifecycle.json")
@@ -79,6 +80,15 @@ async def test_native_lifecycle_uses_verified_operation_phase(monkeypatch, phase
             }
         ),
     )
+    if phase is None:
+        parameters = operation.request.parameters
+        del parameters["lifecycle_phase"]
+        parameters.update(
+            plan_revision="b" * 64,
+            lifecycle_request=canonical({"mode": "existing-account-managed"}),
+        )
+        parameters["execution_steps"] = initial_execution_steps(parameters)
+    original_parameters = dict(operation.request.parameters)
     transport = SimpleNamespace(
         post=AsyncMock(return_value={"verified": True}),
         _verified_operation=Mock(return_value=operation),
@@ -105,6 +115,7 @@ async def test_native_lifecycle_uses_verified_operation_phase(monkeypatch, phase
     run_lifecycle.assert_awaited_once()
     passed_operation, context = run_lifecycle.await_args.args
     assert passed_operation is operation
+    assert dict(operation.request.parameters) == original_parameters
     assert context.authority is transport
     assert context.connect is execution.acquire
     assert context.domain_connect is domain.acquire
