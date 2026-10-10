@@ -230,6 +230,10 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'adp-deployment-context-eval-cli-uplift.yml-${{ github.run_attempt }}',
             'e32-qualification-result',
         },
+        'insights-deploy.yml': {
+            'adp-deployment-context-${{ github.run_attempt }}',
+            'adp-release-insights-${{ github.run_attempt }}',
+        },
         'security-scan.yml': {
             'adp-deployment-context-security-scan.yml-${{ github.run_attempt }}',
             'adp-repository-scan-cleanup-${{ github.run_attempt }}',
