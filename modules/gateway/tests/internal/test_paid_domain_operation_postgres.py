@@ -31,7 +31,6 @@ from src.internal import domain_operation_dispatch as dispatch_module
 from src.internal import domain_operation_routes as routes
 from src.internal import domain_operation_runtime as runtime_module
 from src.internal.domain_operation_store import DomainBinding
-from src.internal.vault_evidence_routes import DELIVERY_SCOPE
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
 from tests.agentauth.test_bootstrap_routes import DIGEST, ENV, kubernetes, store  # noqa: F401
@@ -175,7 +174,7 @@ async def paid(pg_url, store, kubernetes, monkeypatch, request):  # noqa: F811
     iam = boto3.client("iam", region_name="us-east-1")
     for name, scopes in (
         ("producer", [runtime_module.PRODUCER_SCOPE]),
-        ("worker", [runtime_module.EXECUTOR_SCOPE, runtime_module.RECOVERY_SCOPE, DELIVERY_SCOPE]),
+        ("worker", [runtime_module.EXECUTOR_SCOPE, runtime_module.RECOVERY_SCOPE]),
     ):
         role = iam.create_role(RoleName=name, AssumeRolePolicyDocument=json.dumps({"Version": "2012-10-17", "Statement": []}))["Role"]
         store.client.put_item(
@@ -251,6 +250,26 @@ async def start(paid):
     boot = await paid.post("/bootstrap", {"invocation_id": envelope["message_id"], "envelope_digest": envelope_digest(envelope)})
     assert boot.status_code == 200, boot.text
     return dispatched.json(), boot.json()["credential"]
+
+
+async def test_paid_authority_needs_executor_scope_without_vault_delivery(paid):
+    _, credential = await start(paid)
+    lease = await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)
+    assert lease.status_code == 200, lease.text
+    authority = await paid.post("/authority", {"operation_id": "original-operation"}, credential=credential)
+    assert authority.status_code == 200, authority.text
+    assert authority.json()["fence_token"] == lease.json()["fence_token"]
+    assert authority.json()["holder"] == lease.json()["holder"]
+
+    # Generic credential delivery cannot substitute for current paid execution.
+    paid.store.client.update_item(
+        TableName="paid-registry",
+        Key={"agent_id": {"S": "worker"}},
+        UpdateExpression="SET credential_scopes=:scopes",
+        ExpressionAttributeValues={":scopes": {"SS": ["credential:operation-delivery", runtime_module.RECOVERY_SCOPE]}},
+    )
+    refused = await paid.post("/authority", {"operation_id": "original-operation"}, credential=credential)
+    assert refused.status_code == 403
 
 
 async def test_original_ids_survive_retry_bootstrap_and_lost_lease_response(paid):
