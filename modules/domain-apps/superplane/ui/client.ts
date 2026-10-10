@@ -864,6 +864,7 @@ export function parseApproval(raw: unknown): OperationApproval | null {
   return {
     approval_id: raw.approval_id, workspace_id: raw.workspace_id,
     result: raw.result as OperationApproval['result'], can_decide: raw.can_decide === true,
+    requires_distinct_approver: raw.requires_distinct_approver !== false,
     action: typeof request.action === 'string' ? request.action : 'not reported', target,
     plan_digest: typeof raw.plan_digest === 'string' ? raw.plan_digest : '',
     expires_at: typeof raw.expires_at === 'string' ? raw.expires_at : '', revoked: raw.revoked === true,

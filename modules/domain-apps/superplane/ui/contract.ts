@@ -646,6 +646,7 @@ export interface OperationApproval {
   workspace_id: string;
   result: 'pending' | 'allowed-once' | 'rejected';
   can_decide: boolean;
+  requires_distinct_approver?: boolean;
   action: string;
   target: Record<string, string>;
   plan_digest: string;

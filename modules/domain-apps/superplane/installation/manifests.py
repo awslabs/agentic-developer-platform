@@ -205,6 +205,10 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
         return pod
 
     api_env = [
+        variable(
+            "SUPERPLANE_REQUIRE_DISTINCT_APPROVER",
+            "true" if env.get("require_distinct_approver", False) else "false",
+        ),
         variable("SUPERPLANE_SECURITY_PROFILE", "production"),
         variable("DOMAIN_AUTH_ENFORCED", "true"),
         variable("COGNITO_ENABLED", "true"),

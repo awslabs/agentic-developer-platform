@@ -70,6 +70,7 @@ async def _current_approval(connection, operation, request):
         decided_at=row["decided_at"],
         expires_at=row["expires_at"],
         revoked=row["revoked"],
+        requires_distinct_approver=row.get("requires_distinct_approver", True),
     )
     decision = approval.evaluate_approval(
         record,
