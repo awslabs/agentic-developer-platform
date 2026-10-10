@@ -121,9 +121,10 @@ export function WorkspaceDetails({ workspaceId, scope, guard, sessionToken, now,
               <p>Operation completion does not establish workspace readiness. Check the separate readiness readings.</p>
             </div>
           )}
-          {state.operation?.state === 'unknown' && state.operation.version && (
-            <DispatchRecoveryPanel key={`${scope.orgId}:${workspaceId}:${state.operation.operationId}:${sessionToken}`}
+          {state.operation && ['unknown', 'running'].includes(state.operation.state) && state.operation.version && (
+            <DispatchRecoveryPanel key={`${scope.orgId}:${workspaceId}:${state.operation.operationId}:${state.operation.version}:${state.operation.state}:${sessionToken}`}
               workspaceId={workspaceId} orgId={scope.orgId} operation={state.operation}
+              mode={state.operation.state === 'running' ? 'provider' : 'undispatched'}
               guard={guard} sessionToken={sessionToken} onResumed={() => setRevision((current) => current + 1)} />
           )}
           {state.operationProblem && (

@@ -1,6 +1,12 @@
 [
-  ["POST", "/provider-authorities/{credential_id}/validation"],
-  ["GET", "/workspaces/{workspace_id}/provider-authority"],
+  [
+    "POST",
+    "/provider-authorities/{credential_id}/validation"
+  ],
+  [
+    "GET",
+    "/workspaces/{workspace_id}/provider-authority"
+  ],
   [
     "GET",
     "/workspaces/{workspace_id}/deployment-profiles"
@@ -388,5 +394,17 @@
   [
     "POST",
     "/workspaces/{workspace_id}/dispatch-recovery/review"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/provider-recovery/decision"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/provider-recovery/resume"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/provider-recovery/review"
   ]
 ]

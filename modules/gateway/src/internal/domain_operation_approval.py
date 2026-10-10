@@ -44,6 +44,7 @@ async def _current_approval(connection, operation, request):
             or renewal["original_approval_id"] != row["approval_id"]
             or renewal["operation_id"] != operation["operation_id"]
             or renewal["expected_version"] != operation.get("recovery_expected_version")
+            or dict(renewal).get("scope", "undispatched") != operation.get("recovery_scope", "undispatched")
             or any(renewal[key] != operation[key] for key in ("org_id", "workspace_id", "requester", "approved_by", "plan_digest"))
         ):
             raise HTTPException(403, "current reauthorization refused")

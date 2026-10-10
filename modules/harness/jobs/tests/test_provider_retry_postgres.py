@@ -1,0 +1,367 @@
+"""Real transaction, fencing and execution tests for credential-owner recovery."""
+
+import json
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from harness_jobs.execution import (
+    CallOutcome,
+    OperationExecutor,
+    ProviderCallRefused,
+    read_call,
+)
+from harness_jobs.execution_plan import (
+    PlanProgress,
+    admitted_steps,
+    confirmed_plan_progress,
+    step_key,
+)
+from harness_jobs.execution_rpc import ExecutionGrant, ExecutionRPCServer
+from harness_jobs.identity import OperationRefused
+from harness_jobs.leases import acquire
+from harness_jobs.provider_retry import recover_uncredentialed
+from harness_jobs.schema import downgrade
+
+from .conftest import cancellation_principal, requires_postgres
+from .test_admission_postgres import FakeLedger, admit, approval, principal, request
+
+pytestmark = requires_postgres
+
+
+async def source(pool):
+    async with pool.acquire() as connection:
+        req = request(
+            execution_steps=json.dumps(
+                [
+                    {
+                        "step_id": "prepare",
+                        "provider": "test",
+                        "operation_kind": "prepare",
+                        "target": "target",
+                    }
+                ]
+            )
+        )
+        result = await admit(
+            connection, FakeLedger(), req=req, record=approval(req=req)
+        )
+        record = result.operation.record
+        lease = await acquire(
+            connection,
+            operation_id=record.operation_id,
+            holder="worker",
+            attempt_id="attempt-1",
+        )
+    (step,) = admitted_steps(record)
+    executor = OperationExecutor(lease, connect=pool.acquire)
+    await executor.record_intent(
+        idempotency_key=step_key(record, step),
+        provider=step.provider,
+        operation_kind=step.operation_kind,
+        target=step.target,
+    )
+    async with pool.acquire() as connection:
+        await connection.execute("UPDATE harness_operations SET state='running'")
+        await connection.execute(
+            "UPDATE harness_operation_leases SET "
+            "expires_at=clock_timestamp()-interval '1 second',"
+            "runtime_deadline=clock_timestamp()-interval '1 second'"
+        )
+    return record, lease, step
+
+
+async def authorize(operation, paid):
+    assert operation["operation_id"] == paid["operation_id"]
+    return datetime.now(UTC) + timedelta(hours=1)
+
+
+async def proof(operation, lease, call):
+    assert call["fence_token"] == lease["fence_token"]
+    return {
+        "credentials_delivered": False,
+        "original_authority_expired": True,
+        "evidence_kind": "credential-delivery-barrier-v1",
+    }
+
+
+async def recover(connection, record, **overrides):
+    args = dict(
+        principal=principal(),
+        operation_id=record.operation_id,
+        expected_version=record.version,
+        reauthorization_id="fresh-human-decision",
+        authorize=authorize,
+        prove_not_started=proof,
+    )
+    args.update(overrides)
+    return await recover_uncredentialed(connection, **args)
+
+
+async def test_original_intent_and_admission_survive_one_successful_retry(pool):
+    record, lease, step = await source(pool)
+    async with pool.acquire() as connection:
+        admission = dict(
+            await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+        )
+        receipt = await recover(connection, record)
+        assert await recover(connection, record) == receipt
+        original = await read_call(connection, idempotency_key=step_key(record, step))
+        assert original.outcome is CallOutcome.FAILED
+        assert (
+            original.attempt_id == lease.attempt_id
+            and original.fence_token == lease.fence_token
+        )
+        assert (
+            dict(
+                await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+            )
+            == admission
+        )
+        assert (
+            await confirmed_plan_progress(connection, record.operation_id)
+            is PlanProgress.PREFIX
+        )
+        latest = await acquire(
+            connection,
+            operation_id=record.operation_id,
+            holder="next",
+            attempt_id="next",
+        )
+        assert (
+            latest.attempts == lease.attempts + 1
+            and latest.fence_token == lease.fence_token + 2
+        )
+    calls = []
+
+    async def provider(call):
+        calls.append(call)
+        return CallOutcome.SUCCEEDED, "real provider test result", "artifact"
+
+    grant = ExecutionGrant(cancellation_principal("next"), latest)
+    server = ExecutionRPCServer(
+        connect=pool.acquire, provider_call=provider, authenticate=lambda _: None
+    )
+    runtime = OperationExecutor(latest, connect=pool.acquire, provider_call=provider)
+    await server.execute_step(grant, runtime, step.step_id)
+    assert len(calls) == 1 and calls[0].idempotency_key == receipt["replacement_key"]
+    async with pool.acquire() as connection:
+        assert (
+            await connection.fetchval("SELECT state FROM harness_operations")
+            == "succeeded"
+        )
+        assert (
+            await confirmed_plan_progress(connection, record.operation_id)
+            is PlanProgress.COMPLETE
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent"
+            )
+            == 2
+        )
+        row = await connection.fetchrow("SELECT * FROM harness_operations")
+        for key in (
+            "operation_id",
+            "job_id",
+            "attempt_id",
+            "plan_digest",
+            "request_payload",
+        ):
+            assert row[key] == getattr(record, key)
+        with pytest.raises(OperationRefused):
+            await recover(connection, record, reauthorization_id="another-decision")
+        with pytest.raises(Exception, match="immutable"):
+            async with connection.transaction():
+                await connection.execute("DELETE FROM harness_provider_retries")
+        with pytest.raises(Exception, match="cannot discard"):
+            async with connection.transaction():
+                await downgrade(connection, target=11)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "live",
+        "cancelled",
+        "cleanup",
+        "terminal",
+        "version",
+        "foreign",
+        "budget",
+        "result",
+        "proof",
+        "expiry",
+    ],
+)
+async def test_recovery_refuses_uncertainty_without_changing_original(pool, change):
+    record, lease, step = await source(pool)
+    args = {}
+    async with pool.acquire() as connection:
+        edits = {
+            "live": (
+                "UPDATE harness_operation_leases SET "
+                "runtime_deadline=clock_timestamp()+interval '1 hour'"
+            ),
+            "cancelled": (
+                "UPDATE harness_operations SET cancel_requested_at=clock_timestamp()"
+            ),
+            "cleanup": "UPDATE harness_operations SET cleanup_required=true",
+            "terminal": "UPDATE harness_operations SET state='unknown'",
+            "budget": (
+                "UPDATE harness_approval_consumption SET reservation_state='retained'"
+            ),
+            "result": (
+                "UPDATE harness_provider_call_intent SET provider_ref='accepted-handle'"
+            ),
+        }
+        if change in edits:
+            await connection.execute(edits[change])
+        if change == "version":
+            args["expected_version"] = record.version + 1
+        if change == "foreign":
+            args["principal"] = cancellation_principal("another-human")
+        if change == "proof":
+
+            async def denied(*args):
+                return {
+                    "credentials_delivered": True,
+                    "original_authority_expired": True,
+                    "evidence_kind": "credential-delivery-barrier-v1",
+                }
+
+            args["prove_not_started"] = denied
+        if change == "expiry":
+
+            async def expired(*args):
+                return datetime.now(UTC) + timedelta(minutes=10)
+
+            args["authorize"] = expired
+        original = dict(
+            await connection.fetchrow("SELECT * FROM harness_provider_call_intent")
+        )
+        before = dict(
+            await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        )
+        with pytest.raises(OperationRefused):
+            await recover(connection, record, **args)
+        assert (
+            dict(
+                await connection.fetchrow("SELECT * FROM harness_provider_call_intent")
+            )
+            == original
+        )
+        assert (
+            dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+            == before
+        )
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
+            == 0
+        )
+
+
+async def test_active_provider_lock_refuses_recovery_and_old_worker_stays_fenced(pool):
+    record, lease, step = await source(pool)
+    async with pool.acquire() as held, pool.acquire() as recovery:
+        key = f"harness-provider-dispatch:{record.operation_id}"
+        await held.execute("SELECT pg_advisory_lock(hashtextextended($1,0))", key)
+        try:
+            with pytest.raises(OperationRefused, match="still active"):
+                await recover(recovery, record)
+        finally:
+            await held.execute("SELECT pg_advisory_unlock(hashtextextended($1,0))", key)
+        await recover(recovery, record)
+    old = OperationExecutor(lease, connect=pool.acquire)
+    with pytest.raises(ProviderCallRefused):
+        await old.record_intent(
+            idempotency_key=step_key(record, step),
+            provider=step.provider,
+            operation_kind=step.operation_kind,
+            target=step.target,
+        )
+
+
+async def test_authority_withdrawn_during_proof_rolls_back_every_write(pool):
+    record, _, _ = await source(pool)
+    checks = 0
+
+    async def withdraw(operation, paid):
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            raise OperationRefused("decision withdrawn during proof")
+        return await authorize(operation, paid)
+
+    async with pool.acquire() as connection:
+        before = {
+            table: [
+                dict(row) for row in await connection.fetch("SELECT * FROM " + table)
+            ]
+            for table in (
+                "harness_operations",
+                "harness_operation_leases",
+                "harness_provider_call_intent",
+                "harness_execution_audit",
+            )
+        }
+        with pytest.raises(OperationRefused, match="withdrawn"):
+            await recover(connection, record, authorize=withdraw)
+        for table, rows in before.items():
+            assert [
+                dict(row) for row in await connection.fetch("SELECT * FROM " + table)
+            ] == rows
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
+            == 0
+        )
+
+
+async def test_concurrent_resume_has_one_receipt_and_one_fence_advance(pool):
+    import asyncio
+
+    record, lease, _ = await source(pool)
+
+    async def resume():
+        async with pool.acquire() as connection:
+            try:
+                return await recover(connection, record)
+            except OperationRefused as error:
+                assert "still active" in str(error)
+                return None
+
+    results = await asyncio.gather(resume(), resume())
+    assert any(result is not None for result in results)
+    async with pool.acquire() as connection:
+        receipt = await recover(connection, record)
+        assert all(result is None or result == receipt for result in results)
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
+            == 1
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT fence_token FROM harness_operation_leases"
+            )
+            == lease.fence_token + 1
+        )
+
+
+@pytest.mark.parametrize("field", ["provider_ref", "target", "provider", "job_id"])
+async def test_changed_original_refusal_cannot_be_excluded_from_execution(pool, field):
+    record, _, _ = await source(pool)
+    async with pool.acquire() as connection:
+        await recover(connection, record)
+        if field != "provider_ref":
+            with pytest.raises(Exception, match="binding is immutable"):
+                await connection.execute(
+                    "UPDATE harness_provider_call_intent SET "
+                    + field
+                    + "='changed-source'"
+                )
+            return
+        await connection.execute(
+            "UPDATE harness_provider_call_intent SET provider_ref='changed-source'"
+        )
+        with pytest.raises(OperationRefused, match="evidence changed"):
+            await confirmed_plan_progress(connection, record.operation_id)

@@ -131,7 +131,7 @@ from .identity import MAX_ALLOCATION_ID_LENGTH
 # returned. That is the safe direction, but it fails quietly as "nothing to release"
 # rather than loudly as "the schema is behind", which is exactly what
 # `check_schema_version` exists to convert into the latter.
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 
 class SupportsExecute(Protocol):
@@ -1783,7 +1783,35 @@ UPGRADES: dict[int, tuple[str, ...]] = {
     ),
 }
 
+UPGRADES[12] = (
+    """CREATE TABLE harness_provider_retries (
+        operation_id text PRIMARY KEY REFERENCES harness_operations(operation_id),
+        org_id text NOT NULL, workspace_id text NOT NULL, plan_digest text NOT NULL,
+        reauthorization_id text NOT NULL UNIQUE, original_approval_id text NOT NULL,
+        requester text NOT NULL, approved_by text NOT NULL,
+        expected_version bigint NOT NULL, restored_version bigint NOT NULL,
+        original_key text NOT NULL UNIQUE
+            REFERENCES harness_provider_call_intent(idempotency_key),
+        replacement_key text NOT NULL UNIQUE,
+        source_fence bigint NOT NULL, source_attempt_id text NOT NULL,
+        source_intent text NOT NULL, proof text NOT NULL,
+        recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        CHECK(original_key<>replacement_key), CHECK(restored_version=expected_version+1)
+    )""",
+    """CREATE TRIGGER harness_provider_retry_immutable
+    BEFORE UPDATE OR DELETE ON harness_provider_retries
+    FOR EACH ROW EXECUTE FUNCTION harness_dispatch_reauthorization_immutable()""",
+)
+
 DOWNGRADES: dict[int, tuple[str, ...]] = {
+    12: (
+        """DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM harness_provider_retries) THEN
+                RAISE EXCEPTION 'cannot discard provider retry history';
+            END IF;
+        END $$""",
+        "DROP TABLE harness_provider_retries",
+    ),
     11: (
         """DO $$ BEGIN
             IF EXISTS (SELECT 1 FROM harness_dispatch_reauthorizations) THEN

@@ -60,10 +60,13 @@ class LifecycleRecovery(ScopedRecovery):
             self.proposals = BootstrapRecovery(self.context)
             self.observe_claim = self.proposals.observe
         async with self.provider.execution_pool.acquire() as connection:
-            started = await connection.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE operation_id=$1)",
+            from harness_jobs.provider_retry import active_call_rows
+
+            calls = await connection.fetch(
+                "SELECT idempotency_key FROM harness_provider_call_intent WHERE operation_id=$1",
                 self.operation_id,
             )
+            started = bool(await active_call_rows(connection, self.operation_id, calls))
         if started and step.step_id != "create-account":
             async with self.provider.domain_pool.acquire() as connection:
                 proposed = (

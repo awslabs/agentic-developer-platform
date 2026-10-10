@@ -1,0 +1,177 @@
+"""Credential-owner proof for one initial planning retry on the original admission."""
+
+import hashlib
+import json
+from datetime import UTC, datetime
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
+
+from src.agentauth.grants import AUTHORITY_PAID_DOMAIN_OPERATION
+from src.internal.domain_current_identity import revalidate_original_humans
+from src.internal.domain_operation_approval import current_approval
+from src.internal.domain_operation_dispatch import canonical, paid_operation
+from src.internal.domain_operation_runtime import metadata
+from src.internal.domain_operation_store import domain_connect, harness, operation_connect
+from src.internal.domain_provider_session import sealed_target
+from src.shared.domain_provider_contract import reserved
+from src.shared.models.audit import AuditLog
+
+REFUSED = "original planning credential recovery refused"
+
+
+def require(value):
+    if not value:
+        raise HTTPException(409, REFUSED)
+
+
+async def expired_execution_proof(store, binding, operation, lease):
+    """Consistent reads of every possible original execution mapping, not a scan.
+
+    Dispatch allocates these keys under the same operation row lock held by the
+    caller. Grants remain expired after fresh human authorization; they cannot be
+    repurposed to act in the new attempt. A missing/inconsistent source refuses.
+    """
+    identity = {key: operation[key] for key in ("operation_id", "job_id", "attempt_id", "org_id", "workspace_id")}
+    identity.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode="execution")
+    require(1 <= lease["fence_token"] <= 32)
+    checked, source = [], False
+    now = datetime.now(UTC)
+    for generation in range(lease["fence_token"] + 1):
+        for retry in range(5):
+            digest = hashlib.sha256(canonical({**identity, "generation": generation, "bootstrap_retry": retry}).encode()).hexdigest()
+            raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "DOMAIN_OPERATION#" + digest)
+            if raw is None:
+                continue
+            value = json.loads(raw["mapping"]["S"])
+            expiry = datetime.fromisoformat(value["not_after"].replace("Z", "+00:00"))
+            require(
+                value["identity"] == identity
+                and value["plan_digest"] == operation["plan_digest"]
+                and value["approval_id"] == operation["approval_id"]
+                and expiry.tzinfo is not None
+                and expiry <= now
+            )
+            invocation = value["envelope"]["message_id"]
+            record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
+            grant = await run_in_threadpool(store.authority.load_grant, principal=invocation + "#1", tenant_id=binding.adp_org_id)
+            if record is None:
+                require(grant is None and invocation + "#1" != lease["holder"])
+            else:
+                require(
+                    record.current_attempt == 1
+                    and record.principal == invocation + "#1"
+                    and await run_in_threadpool(metadata, store, record) == identity
+                )
+                require(
+                    grant is not None
+                    and grant.principal == record.principal
+                    and grant.tenant_id == binding.adp_org_id
+                    and grant.authority.kind == AUTHORITY_PAID_DOMAIN_OPERATION
+                    and grant.expires_at is not None
+                    and grant.expires_at <= now
+                    and grant.expires_at <= expiry
+                )
+                source = source or record.principal == lease["holder"]
+            checked.append({"mapping_digest": digest, "principal": invocation + "#1", "expired_at": expiry.isoformat()})
+    require(source)
+    return checked
+
+
+async def prove_no_credentials(db, store, binding, operation, lease, call):
+    request = harness("identity").decode_payload(operation["request_payload"])
+    steps = harness("execution_descriptors").parse_execution_steps(request.parameters.get("execution_steps", ""))
+    lifecycle = json.loads(request.parameters.get("lifecycle_request", "{}"))
+    require(
+        request.action == "provision"
+        and "runtime_config_sha256" in request.parameters
+        and not request.parameters.get("lifecycle_artifact_id")
+        and not request.parameters.get("shared_membership")
+        and lifecycle.get("mode") == "existing-account-managed"
+        and len(steps) == 1
+        and steps[0].step_id == steps[0].operation_kind == "prepare-infrastructure"
+        and steps[0].provider == "superplane-lifecycle"
+    )
+    credential, account = sealed_target(operation, lifecycle.get("region"))
+    # Raw vault/role delivery is intentionally ineligible: only the reserved
+    # provider broker guarantees a durable issuance audit before returning keys.
+    require(reserved(credential[0]))
+    async with domain_connect(binding) as domain:
+        require(
+            await domain.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id::text=$1 AND org_id::text=$2 "
+                "AND provisioning_operation_id=$3 AND status='Provisioning' AND cluster_id IS NULL)",
+                operation["workspace_id"],
+                binding.org_id,
+                operation["operation_id"],
+            )
+        )
+        require(
+            not await domain.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM workspace_lifecycle_artifacts WHERE source_operation_id=$1)", operation["operation_id"]
+            )
+        )
+    mappings = await expired_execution_proof(store, binding, operation, lease)
+    # All prior grants are now proven expired. The issuing handler commits this
+    # audit before returning credentials, and rechecks the grant after commit.
+    # An STS call still in flight cannot return credentials after grant expiry.
+    issued = await db.scalar(
+        select(AuditLog.id)
+        .where(
+            AuditLog.org_id == binding.adp_org_id,
+            AuditLog.event_type.in_(("paid_domain_provider_session_issued", "paid_provider_session_issued")),
+            AuditLog.details["operation_id"].as_string() == operation["operation_id"],
+        )
+        .limit(1)
+    )
+    require(issued is None)
+    return {
+        "evidence_kind": "credential-delivery-barrier-v1",
+        "credentials_delivered": False,
+        "original_authority_expired": True,
+        "mappings": mappings,
+        "credential_id": credential[0],
+        "account_id": account,
+        "region": lifecycle["region"],
+        "source_key": call["idempotency_key"],
+        "checked_at": datetime.now(UTC).isoformat(),
+    }
+
+
+async def recover(binding, body, store, db, *, authorize_producer):
+    require(binding.current_identity_enforced)
+    principal = harness("identity").ResolvedPrincipal(body.org_id, body.workspace_id, body.requester, frozenset({"workspace:provision"}))
+
+    async def authorize(operation, paid):
+        authorize_producer()
+        current = await paid_operation(binding, body.operation_id)
+        require(current["budget_state"] == paid["reservation_state"] == "confirmed")
+        current.update(
+            reauthorization_id=body.reauthorization_id, recovery_expected_version=body.expected_version, recovery_scope="uncredentialed-planning"
+        )
+        async with domain_connect(binding) as domain:
+            deadline = await current_approval(domain, current, harness("identity").decode_payload(operation["request_payload"]))
+        await revalidate_original_humans(current, adp_org_id=binding.adp_org_id)
+        return deadline
+
+    async def prove(operation, lease, call):
+        current = await paid_operation(binding, body.operation_id)
+        return await prove_no_credentials(db, store, binding, current, lease, call)
+
+    async with operation_connect(binding) as connection:
+        receipt = await harness("provider_retry").recover_uncredentialed(
+            connection,
+            principal=principal,
+            operation_id=body.operation_id,
+            expected_version=body.expected_version,
+            reauthorization_id=body.reauthorization_id,
+            authorize=authorize,
+            prove_not_started=prove,
+        )
+    return {
+        "operation_id": receipt["operation_id"],
+        "reauthorization_id": receipt["reauthorization_id"],
+        "restored_version": receipt["restored_version"],
+        "status": "recovery-recorded",
+    }

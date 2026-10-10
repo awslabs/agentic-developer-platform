@@ -18,6 +18,13 @@ from app.services.operation_approvals import (
 
 
 class DispatchRecoveryService(ApprovalService):
+    recovery_scope = "undispatched"
+    recoverable_state = "unknown"
+    recovery_endpoint = "/recover-undispatched"
+    recovery_description = (
+        "One retry of the same initial plan, only if no dispatch or execution occurred"
+    )
+
     def __init__(self, sessions, composition):
         super().__init__(sessions)
         self.composition = composition
@@ -56,7 +63,10 @@ class DispatchRecoveryService(ApprovalService):
 
     async def request(self, workspace_id, *, expected_version, idempotency_key):
         principal, operation = await self.original(workspace_id)
-        if operation["state"] != "unknown" or operation["version"] != expected_version:
+        if (
+            operation["state"] != self.recoverable_state
+            or operation["version"] != expected_version
+        ):
             raise ApprovalDenied("original operation version is not recoverable")
         async with self.sessions() as session:
             original = await session.get(OperationApproval, operation["approval_id"])
@@ -93,6 +103,7 @@ class DispatchRecoveryService(ApprovalService):
                     approved_by=original.decided_by,
                     plan_digest=original.plan_digest,
                     expected_version=expected_version,
+                    scope=self.recovery_scope,
                     created_at=now,
                     expires_at=now
                     + timedelta(seconds=min(3600, original.max_runtime_seconds)),
@@ -109,17 +120,19 @@ class DispatchRecoveryService(ApprovalService):
                 row.workspace_id,
                 row.requester,
                 row.expected_version,
+                row.scope,
             ) != (
                 operation["operation_id"],
                 workspace_id,
                 principal.subject,
                 expected_version,
+                self.recovery_scope,
             ):
                 raise ApprovalDenied("recovery request key names a different admission")
             return self.ticket(row, original, principal.subject)
 
-    @staticmethod
-    def ticket(row, original, subject):
+    @classmethod
+    def ticket(cls, row, original, subject):
         result = public_ticket(original)
         result.update(
             reauthorization_id=row.reauthorization_id,
@@ -134,7 +147,8 @@ class DispatchRecoveryService(ApprovalService):
             and row.result is None
             and not row.revoked
             and row.expires_at > datetime.now(UTC),
-            recovery_scope="One retry of the same initial plan, only if no dispatch or execution occurred",
+            reauthorization_scope=row.scope,
+            recovery_scope=cls.recovery_description,
         )
         return result
 
@@ -151,6 +165,7 @@ class DispatchRecoveryService(ApprovalService):
                         == reauthorization_id,
                         OperationReauthorization.org_id == principal.org_id,
                         OperationReauthorization.workspace_id == workspace_id,
+                        OperationReauthorization.scope == self.recovery_scope,
                     )
                     .with_for_update()
                 )
@@ -195,11 +210,13 @@ class DispatchRecoveryService(ApprovalService):
                 row.workspace_id,
                 row.requester,
                 row.operation_id,
+                row.scope,
             ) != (
                 principal.org_id,
                 workspace_id,
                 principal.subject,
                 operation["operation_id"],
+                self.recovery_scope,
             ):
                 raise ApprovalDenied("reauthorization scope differs")
         dispatcher = self.composition.dispatcher
@@ -213,7 +230,7 @@ class DispatchRecoveryService(ApprovalService):
         # Protected producer re-reads the decision, current humans, budget and all
         # dispatch evidence under its database locks. This body is not authority.
         return await dispatcher.transport.post(
-            "/recover-undispatched",
+            self.recovery_endpoint,
             {
                 "domain": "superplane",
                 "org_id": principal.org_id,

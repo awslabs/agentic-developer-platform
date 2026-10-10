@@ -127,6 +127,7 @@ def documents(env, oidc):
                     prefix.removesuffix("controller-execution/")
                     + "credential-evidence",
                     prefix + "recover-undispatched",
+                    prefix + "recover-uncredentialed",
                 ],
             }
         ],

@@ -13,10 +13,23 @@ def test_create_operation_migration_is_the_single_head():
 
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["046_dispatch_reauthorization"]
-    assert scripts.get_revision("046_dispatch_reauthorization").down_revision == "045_approval_policy"
-    assert scripts.get_revision("045_approval_policy").down_revision == "044_organization_grant_changes"
-    assert scripts.get_revision("044_organization_grant_changes").down_revision == "043_workspace_grant_changes"
+    assert scripts.get_heads() == ["047_provider_recovery"]
+    assert (
+        scripts.get_revision("047_provider_recovery").down_revision
+        == "046_dispatch_reauthorization"
+    )
+    assert (
+        scripts.get_revision("046_dispatch_reauthorization").down_revision
+        == "045_approval_policy"
+    )
+    assert (
+        scripts.get_revision("045_approval_policy").down_revision
+        == "044_organization_grant_changes"
+    )
+    assert (
+        scripts.get_revision("044_organization_grant_changes").down_revision
+        == "043_workspace_grant_changes"
+    )
     assert (
         scripts.get_revision("043_workspace_grant_changes").down_revision
         == "042_controller_cleanup_snapshots"

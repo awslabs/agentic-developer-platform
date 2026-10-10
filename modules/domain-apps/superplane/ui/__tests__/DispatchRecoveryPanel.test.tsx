@@ -20,26 +20,27 @@ beforeEach(() => {
   window.sessionStorage.setItem('cognito_access_token', 'test-token');
 });
 
-it('requires explicit fresh decision before resuming the same operation', async () => {
+it.each(['undispatched', 'provider'] as const)('requires explicit fresh decision for %s recovery of the same operation', async (mode) => {
+  const recoveryPath = mode === 'provider' ? path.replace('/dispatch-recovery', '/provider-recovery') : path;
   const seen: string[] = [];
   const keys: string[] = [];
   server.use(
-    http.post(path + '/review', async ({ request }) => {
+    http.post(recoveryPath + '/review', async ({ request }) => {
       const body = await request.json() as { expected_version: number; idempotency_key: string };
       expect(body.expected_version).toBe(2); keys.push(body.idempotency_key); seen.push('review');
       return HttpResponse.json(review);
     }),
-    http.post(path + '/decision', async ({ request }) => {
+    http.post(recoveryPath + '/decision', async ({ request }) => {
       expect(await request.json()).toEqual({ reauthorization_id: 'renewal', result: 'allowed-once' });
       seen.push('approve'); return HttpResponse.json({ ...review, result: 'allowed-once', can_decide: false });
     }),
-    http.post(path + '/resume', async ({ request }) => {
+    http.post(recoveryPath + '/resume', async ({ request }) => {
       expect(await request.json()).toEqual({ reauthorization_id: 'renewal' }); seen.push('resume');
       return HttpResponse.json({ status: 'recovery-recorded', operation_id: 'operation', reauthorization_id: 'renewal' });
     }),
   );
   const resumed = vi.fn();
-  render(<DispatchRecoveryPanel workspaceId="ws" orgId="org" operation={original}
+  render(<DispatchRecoveryPanel workspaceId="ws" orgId="org" operation={original} mode={mode}
     guard={new ScopeGuard()} sessionToken="test-token" onResumed={resumed} />);
   expect(seen).toEqual([]);
   await userEvent.click(screen.getByRole('button', { name: 'Review original request for recovery' }));
