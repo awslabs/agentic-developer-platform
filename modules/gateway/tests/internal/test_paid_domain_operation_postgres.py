@@ -258,17 +258,21 @@ async def lifecycle_session_window(paid, *, runtime_seconds=3600, approval_secon
     async with paid.connect() as connection:
         await connection.execute(
             "UPDATE harness_operations SET request_payload=$1,plan_digest=$2",
-            encode_payload(request), payload_digest(request),
+            encode_payload(request),
+            payload_digest(request),
         )
         await connection.execute(
             "UPDATE harness_approval_consumption SET plan_digest=$1,max_runtime_seconds=$2",
-            payload_digest(request), runtime_seconds,
+            payload_digest(request),
+            runtime_seconds,
         )
         await connection.execute("UPDATE operation_budget_reservations SET max_runtime_seconds=$1", runtime_seconds)
         await connection.execute(
-            "UPDATE operation_approvals SET request_payload=$1,plan_digest=$2,max_runtime_seconds=$3,"
-            "expires_at=clock_timestamp()+$4::interval",
-            encode_payload(request), payload_digest(request), runtime_seconds, timedelta(seconds=approval_seconds),
+            "UPDATE operation_approvals SET request_payload=$1,plan_digest=$2,max_runtime_seconds=$3,expires_at=clock_timestamp()+$4::interval",
+            encode_payload(request),
+            payload_digest(request),
+            runtime_seconds,
+            timedelta(seconds=approval_seconds),
         )
 
 
