@@ -304,7 +304,16 @@ async def execute(transport, original, deadline, stop):
         require_selected_task_mode(lifecycle=lifecycle, phase=phase)
         transport.brokered_provider = lifecycle
         if lifecycle and phase is None:
-            raise OperationRefused("paid worker lifecycle phase is missing")
+            from workspace_provisioning.artifacts import native_lifecycle_phase
+            from workspace_provisioning.runtime_config import LifecycleRefused
+
+            try:
+                phase = native_lifecycle_phase(parameters)
+            except LifecycleRefused:
+                raise OperationRefused(
+                    "paid worker lifecycle phase is missing"
+                ) from None
+            require_selected_task_mode(lifecycle=True, phase=phase)
         if (
             phase in LIFECYCLE_PHASES | {RETIREMENT_PHASE}
             and "runtime_config_sha256" not in parameters
