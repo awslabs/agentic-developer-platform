@@ -254,6 +254,8 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
         prefix + "current-identity",
         prefix + "current-identity/readiness",
     }
+    original_seven = set(allowed)
+    allowed.add(prefix + "recover-undispatched")
     observed = set()
     for document in documents:
         statements = document.get("Statement", [])
@@ -280,7 +282,7 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
             )
             observed.update(resources)
     require(
-        observed in (original_three, original_six)
+        observed in (original_three, original_six, original_seven)
         if legacy_routes
         else observed == allowed,
         "API producer role lacks required producer routes",
