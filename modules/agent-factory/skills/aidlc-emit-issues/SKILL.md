@@ -59,47 +59,23 @@ Read all inception artifacts listed above. Build a mental model of:
 
 ### Step 2: Compose the EPIC issue body
 
-Create ONE EPIC issue per intent with this structure:
+Create ONE EPIC issue per intent using the canonical
+[epic-issue.md](../../rules/templates/epic-issue.md), following
+[issue-authoring.md](../../rules/agents/issue-authoring.md). In hosted execution,
+use `/app/rules/templates/epic-issue.md` and
+`/app/rules/agents/issue-authoring.md`. Do not maintain an inline alternative.
 
-```markdown
-## The problem in plain terms
-[Who needs what outcome and why, without implementation jargon.]
+Populate the six sections from accepted inception artifacts. Include the lineage
+table (Kind, Project reference, Parent epic, Module IDs, Feature IDs), delivery
+owner, completion boundary, native child index and one stable EC acceptance table.
+Map epic outcomes to qualified child AC references and cross-story integration
+evidence. Link long design/quality artifacts at their immutable revision.
 
-**The fix in one line:** [Observable outcome.]
-
-## Description
-[1-2 paragraphs: what the intent achieves and why it matters. Drawn from
-requirements + stories summary.]
-
-## Impact analysis
-- **Who benefits**: [from requirements]
-- **Who's impacted**: [systems/surfaces touched]
-- **What breaks if a bug slips through**: [table of bug-class -> blast-radius]
-- **Cost / quota footprint**: [new AWS resources, compute, DB rows]
-
-## Design
-[High-level architecture summary drawn from the application-design artifacts.
-Keep lean — deep design lives in committed `aidlc/` artifacts, linked not inlined.]
-
-**Audit trail**: See committed `aidlc/` directory on branch `<branch-name>` for
-full inception artifacts (requirements, stories, design, delivery plan).
-
-### Child issues (units)
-
-| # | Unit | Stories | Depends on | Status |
-|---|------|---------|------------|--------|
-| 1 | [Unit name] | [story IDs] | None | Planned |
-| 2 | [Unit name] | [story IDs] | Unit 1 | Planned |
-| ... | ... | ... | ... | ... |
-
-## Deployment
-See child issues — each child specifies its own deployment.
-
-## Validation
-- All required child acceptance criteria met, including named post-merge checks
-- E2E smoke test: [concrete command or URL]
-- N of M sub-issues complete (tracked via native sub-issue roll-up)
-```
+Before child issues exist, keep their references explicitly unresolved in the
+epic draft with an owner/action; do not invent issue numbers or claim readiness.
+After Step 6, replace those references with the actual issue URLs and AC keys,
+verify native links, and update the same epic without renumbering EC IDs.
+Child closure or implementation merge does not by itself prove the epic outcome.
 
 ### Step 3: Compose child issue bodies (one per AIDLC unit)
 
@@ -117,6 +93,21 @@ Keep the plain-terms opening and five technical sections in order.
 | Application design | Design: verified reuse, contracts, configuration and unresolved prerequisites |
 | Delivery plan | Deployment: setup, rollout, recovery and phase owners |
 | Quality/test strategy | Validation: stable acceptance IDs, action, expected result, evidence and phase/owner |
+
+#### Requirements-to-test lineage
+
+Populate the child lineage table with the actual parent epic URL after Step 5.
+Keep source requirement/story/unit IDs from the accepted artifacts as qualified
+references in Description or Design; do not overwrite them with GitHub numbers.
+Preserve the mapping when several source stories contribute to one unit issue.
+
+Every story AC needs a scenario mapping row with a stable scenario ID, linked
+AC IDs, Given/When/Then/Controls case contract, verification layer, exact test
+reference and planned/implemented/manual state. Reuse admitted catalog IDs;
+issue-local aliases stay scoped to the issue. Specify independent expected values,
+owned fixtures, relevant clock/randomness/async controls, isolation and cleanup.
+Keep manual procedures versioned and live model/provider evaluations distinct.
+Never report planned tests as executed coverage.
 
 #### Deterministic Validation gates (CRITICAL)
 
@@ -164,6 +155,12 @@ Before posting EACH issue (EPIC or child), verify:
 - [ ] Outcome, scope, completion boundary, phase owners and verified reuse points are explicit.
 - [ ] Configurable inputs are distinguished from selected environment/example values.
 
+**Lineage lint (epics and children):**
+- [ ] Lineage fields, source artifact references and stable EC/AC IDs are explicit.
+- [ ] Epic ECs name child AC references and integration evidence; unresolved pre-filing references are updated after Step 6.
+- [ ] Each child AC maps to scenarios/tests or a versioned manual procedure, with case controls and verification state.
+- [ ] Native links are verified after creation; source and requirements revisions remain attributable.
+
 **Validation lint (children only):**
 - [ ] Stable AC IDs each have action, expected result, evidence and phase/owner.
 - [ ] Existing commands/checks are verified; proposed deliverables are labelled proposed.
@@ -178,29 +175,26 @@ explicit first checkpoint; do not fill unknown facts with guesses.
 
 ### Step 5: Create the EPIC issue
 
+Write the reviewed epic body to `/tmp/aidlc-epic.md` before executing.
+
 ```bash
 EPIC_NUMBER=$(gh issue create \
   --title "[EPIC] <intent-summary>" \
-  --body "$(cat <<'EOF'
-<composed EPIC body>
-EOF
-)" --label "epic" | grep -oP '\d+$')
+  --body-file /tmp/aidlc-epic.md --label "epic" | grep -oP '\d+$')
 ```
 
 Record `$EPIC_NUMBER` for sub-issue linking.
 
 ### Step 6: Create child issues and link as sub-issues
 
-For each unit, in delivery-plan dependency order:
+For each unit, in delivery-plan dependency order, write its composed body to
+`/tmp/aidlc-child.md`, with the real parent epic URL from Step 5:
 
 ```bash
 # Create the child issue
 CHILD_URL=$(gh issue create \
   --title "<unit-name>: <one-line summary>" \
-  --body "$(cat <<'EOF'
-<composed child body>
-EOF
-)")
+  --body-file /tmp/aidlc-child.md)
 
 CHILD_NUMBER=$(echo "$CHILD_URL" | grep -oP '\d+$')
 
@@ -221,6 +215,11 @@ gh api graphql -f query='
 **Important**: Use typed `-F` (integer) for REST API or GraphQL mutation as
 shown above. Create children in dependency order so the EPIC's sub-issue list
 reflects the implementation sequence.
+
+After linking each child, verify the native parent from GitHub. Update the epic's
+child index and EC references with actual child URLs and stable AC keys. Record
+the source-artifact-to-issue mapping at the emitted revision. Incomplete links or
+unresolved mappings remain explicit blockers; do not claim complete emission.
 
 **Stories are created INERT — no dispatch triggers of any kind:**
 - NEVER apply agent-trigger labels (`agent-developer`, `agent-operations`,
@@ -944,7 +943,7 @@ startup was not observed, say so. Do not infer execution from issue creation.>
 
 | Check | Result | Evidence / remaining action |
 |-------|--------|-----------------------------|
-| Five-section story format and native links | <actual result> | <evidence or missing work> |
+| Six-section issue format, EC/AC/scenario mappings and native links | <actual result> | <evidence or missing work> |
 | Emission lint — <rule number and name; one row per Step 7d rule> | <PASS/FAIL/NOT RUN/N/A> | <evidence or applicability reason> |
 | Machine proposal validation | <actual result> | <validator result and revision> |
 
@@ -960,9 +959,9 @@ and dispatch response/run link. Name incomplete or failed checks.>
 
 - If `gh issue create` fails, retry once. On second failure, post an error
   comment on the AIDLC issue and stop.
-- If sub-issue linking fails (API not available), fall back to adding
-  `Parent: #<epic>` in the child body and a text reference in the EPIC.
-  Post a warning that native sub-issue linking failed.
+- If native sub-issue linking fails, record the created issue URLs and the
+  missing relationship, report partial emission and stop dependent work. Retry
+  linking those existing issues; body references are not a successful fallback.
 - If a child body exceeds 8KB after composition, trim the `## Design` section
   by replacing inline detail with a link to the committed artifact file.
 
@@ -973,6 +972,6 @@ The emitter's output is consumed by ADP's autonomous developer loop
 bad specs at scale (garbage amplification). Therefore:
 
 1. Every child MUST pass the self-lint before posting
-2. Validation MUST be deterministic (agent-verifiable without human judgment)
+2. Automated validation specifies deterministic assertions and relevant controls; manual evidence and live evaluations are explicitly classified.
 3. Body size MUST respect the orchestration guide's limits
 4. Native sub-issue links MUST be established at creation time

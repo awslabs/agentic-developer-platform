@@ -1,32 +1,6 @@
-import * as fs from 'fs';
-import * as path from 'path';
+import { withIssueAuthoring } from './issue-authoring';
 
-const SOURCES = [
-  'agents/issue-authoring.md',
-  'templates/epic-issue.md',
-  'templates/developer-issue.md',
-] as const;
-
-/** Load a complete installed contract, never policy from an issue or model-supplied path. */
-export function withPmIssueAuthoring(prompt: string, roots: readonly string[] = [
-  path.resolve(__dirname, '../rules'), // /app/dist -> /app/rules in worker images
-  path.resolve(__dirname, '../../rules'), // source checkout
-]): string {
-  const root = roots.find(candidate => SOURCES.every(source => fs.existsSync(path.join(candidate, source))));
-  if (!root) throw new Error('PM issue-authoring guide and templates are missing from the installation');
-  const sections = SOURCES.map(source => {
-    const content = fs.readFileSync(path.join(root, source), 'utf8');
-    if (!content.trim()) throw new Error(`PM issue-authoring source is empty: ${source}`);
-    return `### ${source}\n${content}`;
-  });
-  return `## PM epic/story authoring contract
-Apply this contract when creating, refining, assigning or assessing epics and stories.
-Use the epic template for epics and the developer template for stories. Replace
-prompts before filing; preserve stable IDs, native parent links and explicit test
-mappings. GitHub Issues remains the requirements source; local mirrors must not
-replace its acceptance contract. Filing, format validity and passing tests do not
-grant dispatch/deployment authority or independently establish acceptance.
-For unrelated tasks, do not create issues merely because templates are supplied.
-
-${sections.join('\n\n')}\n\n---\n\n${prompt}`;
+/** PM entry points use the shared installed epic/story authoring contract. */
+export function withPmIssueAuthoring(prompt: string, roots?: readonly string[]): string {
+  return withIssueAuthoring(prompt, 'PM', roots);
 }

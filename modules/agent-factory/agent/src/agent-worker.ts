@@ -1,3 +1,4 @@
+import { withIssueAuthoring } from './issue-authoring';
 import { developerRecoveryContext } from './developer-recovery';
 import { writeFailureReport } from './failure-report';
 import { reviewCyclePrompt } from './review-cycle-input';
@@ -821,6 +822,10 @@ function loadRules(): string {
   const memoryRules = path.join(rulesDir, 'memory.md');
   if (fs.existsSync(memoryRules)) {
     rules.push(`## Agent Memory\n${fs.readFileSync(memoryRules, 'utf-8')}`);
+  }
+
+  if (AGENT_TYPE === 'aidlc') {
+    rules.push(withIssueAuthoring('', 'AI-DLC'));
   }
 
   rules.push(loadHumanCommunication([path.join(rulesDir, 'personas')]));

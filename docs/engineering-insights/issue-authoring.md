@@ -92,6 +92,33 @@ projection content. This ensures the instructions are supplied, not that a model
 always follows them. Issue-write validation and dispatch readiness enforcement
 remain separate work; the optional checker is not automatically invoked.
 
+## How the AI-DLC agent receives the contract
+
+The Claude AI-DLC worker loads the full installed authoring guide and both
+templates in its rules, independently of repository persona overrides. It uses
+the same loader as PM. Missing/empty installed authoring files stop prompt
+assembly instead of silently omitting the contract.
+
+The AI-DLC issue emitter uses the canonical epic and story templates. Its review
+checklist covers project/module/feature bindings, stable EC/AC keys, scenario/test
+mappings and deterministic controls. It fills actual child references after
+filing, verifies native relationships and reports partial emission if links fail.
+Draft aliases never stand in for provider-assigned issue identity.
+
+The Codex AI-DLC persona carries a compact authoring checklist and references to
+the canonical templates. Its existing phase instructions are substantial; loading
+the full guide and both templates inline would exceed the Task request budget.
+A fixture test captures the actual SDK request to verify that the authoring and
+amendment restrictions are present within the existing bound. This is distinct
+from the full guide/template injection used by the Claude worker.
+
+The delivery-planning and loop-proposal approvals still control issue emission
+and materialization. Amendment mode still produces only an inert draft; it cannot
+create/edit issues, dispatch work or accept a plan. Supplying authoring instructions
+does not add an automatic issue-write validator or change these approval gates.
+The updated worker image and relevant Codex persona snapshot must be rolled out
+before runtime behavior changes.
+
 ## What flows into Engineering Insights
 
 | Authored information | Retained lineage |
