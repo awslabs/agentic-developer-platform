@@ -80,6 +80,7 @@ async def test_provider_scope_preserves_history_and_refuses_downgrade(
         )
     result = migrate(url, schema, "upgrade", "head")
     assert result.returncode == 0, result.stderr
+    await engine.dispose()  # External DDL invalidates cached SELECT * result types.
     async with engine.begin() as db:
         after = dict(
             (await db.execute(text("SELECT * FROM operation_reauthorizations")))
