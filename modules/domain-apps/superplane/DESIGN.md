@@ -1,5 +1,41 @@
 # Superplane authoritative design
 
+
+## Operation approval policy
+
+New operation tickets use streamlined approval by default across installations.
+A verified human with current administrator authority may explicitly approve their
+own exact plan. A second person is optional. Provision-only grants still cannot
+approve spending; creating a ticket does not approve it or dispatch work.
+
+Operators can set `require_distinct_approver: true` in the installation environment
+(or `SUPERPLANE_REQUIRE_DISTINCT_APPROVER=true` on the API) to require a separate
+human for new tickets. The default is `false`. The API records this boolean with
+the selected approvers, requester, decision and exact request digest. Decision,
+admission, and Gateway execution all honor that recorded policy; callers cannot
+supply or override it through the approval API. A deployment setting change affects
+new tickets only. Existing tickets retain their policy, including legacy tickets
+migrated with the separate-person requirement enabled.
+
+This policy applies to workspace creation, lifecycle continuation, retirement,
+and workload operations using the shared operation approval service. Every plan
+still requires an explicit decision; retries reuse that decision. Current grants,
+expiry, revocation, budget limits, tenant scope and request binding remain enforced.
+
+Admission copies the policy into the shared consumption ledger. Historical lineage
+and cleanup read that immutable policy, without consulting current deployment settings.
+Legacy ledger rows retain the separate-person requirement.
+
+Roll out shared Harness schema version 10 and migration `045_approval_policy` in a
+maintenance window with compatible Gateway, API, and worker consumers, then the UI.
+Harness consumers require the matching schema version. Shared schema downgrade
+refuses while any streamlined consumption records exist. Do not issue streamlined tickets while an old execution
+consumer is running: it will refuse requester decisions. The installer renders the
+setting explicitly. Re-enable strict mode for new tickets before rolling back API
+code; keep compatible execution consumers until existing streamlined operations
+finish. Schema downgrade refuses while any streamlined tickets exist so their recorded
+policy is preserved.
+
 **Status:** authoritative product and architecture specification; implementation is partial.
 **Updated:** 25 September 2026. **Parent epic:** [#4910](https://github.com/aws-e/adp/issues/4910).
 **Maintained code:** `aws-e/adp`, under `modules/domain-apps/superplane/`.

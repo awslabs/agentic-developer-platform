@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     superplane_operation_gateway_region: str = ""
     # Omission preserves existing operation hosts; staged installs set false.
     superplane_operation_dispatch_enabled: bool = True
+    # Applies to new tickets in every installation; never read from a request.
+    superplane_require_distinct_approver: bool = False
     # Deployment selection, never supplied by an admission request.
     superplane_paid_worker_mode: Literal[
         "legacy", "native-controller", "native-lifecycle"
@@ -50,6 +52,15 @@ class Settings(BaseSettings):
         if value in ("true", "false"):
             return value == "true"
         raise ValueError("SUPERPLANE_OPERATION_DISPATCH_ENABLED must be true or false")
+
+    @field_validator("superplane_require_distinct_approver", mode="before")
+    @classmethod
+    def strict_distinct_approver(cls, value):
+        if type(value) is bool:
+            return value
+        if value in ("true", "false"):
+            return value == "true"
+        raise ValueError("SUPERPLANE_REQUIRE_DISTINCT_APPROVER must be true or false")
 
     controller_status_url: str = ""
     controller_registry_credential: str = ""

@@ -222,6 +222,7 @@ def validate(
         "controller_profiles",
         "credential_controller",
         "api_adapters",
+        "require_distinct_approver",
         "paid_worker",
         "lifecycle_foundations",
         "api_producer_role",
@@ -242,6 +243,10 @@ def validate(
     cluster_dns_address(env)
     from .api_adapters import validate as validate_api_adapters
 
+    require(
+        type(env.get("require_distinct_approver", False)) is bool,
+        "require_distinct_approver must be a boolean",
+    )
     validate_api_adapters(env)
     from .paid_worker import validate as validate_paid_worker
 
@@ -443,7 +448,7 @@ def validate(
         # #6048 advances it to 038 for explicit cluster grant scopes.
         # #6127 advances it to 043 for current workspace grant-change evidence.
         require(
-            head == "044_organization_grant_changes",
+            head == "045_approval_policy",
             "release schema must include credential-reference, replay-safe create, and workspace operation state",
         )
         sources = lock.get("image_sources", {})

@@ -42,6 +42,7 @@ class OperationApproval(Base):
     expires_at = Column(DateTime(timezone=True), nullable=False)
     revoked = Column(Boolean, nullable=False, default=False)
     organization_scope = Column(Boolean, nullable=False, default=False)
+    requires_distinct_approver = Column(Boolean, nullable=False, default=True)
 
 
 class OperationSettlementReceipt(Base):

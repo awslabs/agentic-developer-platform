@@ -778,3 +778,18 @@ async def test_paid_dispatch_uses_disjoint_domain_and_harness_schemas(paid, monk
         await connection.execute("UPDATE workspace_grants SET revoked_at=clock_timestamp() WHERE principal='human'")
     response = await paid.post("/authority", {"operation_id": "original-operation"}, credential=credential)
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize("distinct", [False, True])
+async def test_gateway_execution_uses_persisted_separation_policy(paid, distinct):
+    async with paid.connect() as c:
+        await c.execute("ALTER TABLE operation_approvals ADD COLUMN requires_distinct_approver boolean NOT NULL DEFAULT true")
+        await c.execute("UPDATE operation_approvals SET decided_by='human', approvers_json='[\"human\"]', requires_distinct_approver=$1", distinct)
+        await c.execute("UPDATE harness_approval_consumption SET approved_by='human'")
+        await c.execute("UPDATE workspace_grants SET permissions='workspace:administer' WHERE principal='human'")
+    response = await paid.post("/dispatch", paid.body, role="producer")
+    assert response.status_code == (403 if distinct else 200), response.text
+    if not distinct:
+        async with paid.connect() as c:
+            await c.execute("UPDATE workspace_grants SET revoked_at=clock_timestamp() WHERE principal='human'")
+        assert (await paid.post("/dispatch", paid.body, role="producer")).status_code == 403
