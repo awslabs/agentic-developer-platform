@@ -6,6 +6,8 @@ import json
 import os
 import signal
 import ssl
+import sys
+import traceback
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from pathlib import Path
@@ -408,6 +410,24 @@ def main():
 
     try:
         asyncio.run(entry())
-    except Exception:
+    except Exception as error:
         # Transport/provider exception strings may contain credentials or bodies.
+        # Retain code locations without source lines, locals or exception text.
+        print(
+            json.dumps(
+                {
+                    "event": "paid_worker_stopped",
+                    "exception_type": type(error).__name__,
+                    "frames": [
+                        {
+                            "file": Path(frame.filename).name,
+                            "line": frame.lineno,
+                            "function": frame.name,
+                        }
+                        for frame in traceback.extract_tb(error.__traceback__)[-12:]
+                    ],
+                }
+            ),
+            file=sys.stderr,
+        )
         raise SystemExit("paid task stopped; durable recovery required") from None

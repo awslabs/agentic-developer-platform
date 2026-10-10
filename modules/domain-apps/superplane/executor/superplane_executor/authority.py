@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -130,6 +131,16 @@ class GatewayAuthority:
         try:
             response = await self.client.post(url, content=data, headers=headers)
             if response.status_code != 200 or len(response.content) > 262144:
+                print(
+                    json.dumps(
+                        {
+                            "event": "paid_authority_response_refused",
+                            "status_code": response.status_code,
+                            "oversized": len(response.content) > 262144,
+                        }
+                    ),
+                    file=sys.stderr,
+                )
                 raise ValueError("authority refused")
             return response.json()
         except (httpx.HTTPError, ValueError, TypeError):
