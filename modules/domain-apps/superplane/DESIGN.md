@@ -22,8 +22,14 @@ and workload operations using the shared operation approval service. Every plan
 still requires an explicit decision; retries reuse that decision. Current grants,
 expiry, revocation, budget limits, tenant scope and request binding remain enforced.
 
-Roll out migration `045_approval_policy`, then the updated Gateway/harness consumers,
-then the API and UI. Do not issue streamlined tickets while an old execution
+Admission copies the policy into the shared consumption ledger. Historical lineage
+and cleanup read that immutable policy, without consulting current deployment settings.
+Legacy ledger rows retain the separate-person requirement.
+
+Roll out shared Harness schema version 10 and migration `045_approval_policy` in a
+maintenance window with compatible Gateway, API, and worker consumers, then the UI.
+Harness consumers require the matching schema version. Shared schema downgrade
+refuses while any streamlined consumption records exist. Do not issue streamlined tickets while an old execution
 consumer is running: it will refuse requester decisions. The installer renders the
 setting explicitly. Re-enable strict mode for new tickets before rolling back API
 code; keep compatible execution consumers until existing streamlined operations

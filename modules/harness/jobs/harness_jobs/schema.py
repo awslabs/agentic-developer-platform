@@ -131,7 +131,7 @@ from .identity import MAX_ALLOCATION_ID_LENGTH
 # returned. That is the safe direction, but it fails quietly as "nothing to release"
 # rather than loudly as "the schema is behind", which is exactly what
 # `check_schema_version` exists to convert into the latter.
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 class SupportsExecute(Protocol):
@@ -1756,9 +1756,27 @@ UPGRADES: dict[int, tuple[str, ...]] = {
     # Refresh already installed trigger bodies. Changing Python's effect map or
     # the historical v7 entry alone cannot upgrade an existing v8 database.
     9: (_ALLOCATION_EPOCH_TRIGGER_FUNCTION, _PROVIDER_CALL_BINDING_FUNCTION),
+    # Preserve the policy actually checked at admission. Historical rows predate
+    # streamlined approval and must retain the separate-person requirement.
+    10: (
+        "ALTER TABLE harness_approval_consumption ADD COLUMN IF NOT EXISTS "
+        "requires_distinct_approver boolean NOT NULL DEFAULT true",
+    ),
 }
 
 DOWNGRADES: dict[int, tuple[str, ...]] = {
+    10: (
+        """
+        DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM harness_approval_consumption
+                       WHERE NOT requires_distinct_approver) THEN
+                RAISE EXCEPTION 'cannot discard recorded streamlined approval policy';
+            END IF;
+        END $$
+        """,
+        "ALTER TABLE harness_approval_consumption DROP COLUMN IF EXISTS "
+        "requires_distinct_approver",
+    ),
     # Restore v8's exact action fence without deleting durable calls or evidence.
     # Drain Superplane retirement first; old code cannot execute these adapters.
     9: (_V7_ALLOCATION_EPOCH_TRIGGER_FUNCTION, _V7_PROVIDER_CALL_BINDING_FUNCTION),
