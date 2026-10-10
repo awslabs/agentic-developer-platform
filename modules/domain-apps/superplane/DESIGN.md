@@ -55,6 +55,26 @@ Harness schema 11, domain migration 046 and compatible execution consumers. See
 [original admission recovery](docs/dispatch-recovery.md) for the review, decision,
 resume and maintenance procedure.
 
+A separate original-planning recovery path covers an interrupted initial
+`prepare-infrastructure` call that never received provider credentials. It requires
+a fresh, scope-bound human decision on the unchanged plan. Under the provider
+operation lock, Gateway proves all possible protected execution grants expired,
+checks the reserved provider broker's durable issuance audit, and refuses any
+credential delivery, completed artifact, provider report, resource, cancellation,
+cleanup or terminal settlement. This path does not accept caller-supplied absence.
+It cannot recover apply, bootstrap, arbitrary provider failures or raw vault-role
+operations.
+
+Harness reconciles the original intent from that owner proof and preserves its
+key and producer. An immutable receipt authorizes one separate retry key for the
+same admitted descriptor; restarting a worker alone never changes a key. The
+original request, operation, job, admission attempt, approval and expiry, outbox,
+reservation and prior recovery receipts remain intact. The lease fence advances;
+attempt counts and ceilings are not reset. A current human and original confirmed
+budget are checked again before dispatch and execution. This requires coordinated
+Harness schema 12, domain migration 047, API, worker, Gateway and tick deployment.
+See [credential-refusal recovery](docs/provider-recovery.md).
+
 The UI observes authenticated control-plane health, workspace cluster health and
 heartbeat, and workspace-bound provider validation independently. Workspace
 details use the domain organization from the authenticated listing; the ADP

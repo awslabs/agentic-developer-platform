@@ -34,6 +34,7 @@ async def test_reauthorization_history_is_immutable(isolated_database):
         "result='rejected'",
         "requester='foreign'",
         "original_approval_id='other'",
+        "scope='uncredentialed-planning'",
     ]:
         with pytest.raises(Exception, match="immutable"):
             async with engine.begin() as db:
@@ -55,4 +56,52 @@ async def test_reauthorization_history_is_immutable(isolated_database):
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "046_dispatch_reauthorization"
+        ).scalar_one() == "047_provider_recovery"
+
+
+async def test_provider_scope_preserves_history_and_refuses_downgrade(
+    isolated_database,
+):
+    _, engine, url, _, schema, _ = isolated_database
+    result = migrate(url, schema, "upgrade", "046_dispatch_reauthorization")
+    assert result.returncode == 0, result.stderr
+    async with engine.begin() as db:
+        await db.execute(
+            text("""INSERT INTO operation_reauthorizations
+            (reauthorization_id,idempotency_key,original_approval_id,operation_id,org_id,
+             workspace_id,requester,approved_by,plan_digest,expected_version,expires_at,created_at)
+            VALUES ('old','old-request','original','operation','org','workspace','human',
+                    'approver','digest',2,now()-interval '1 hour',now()-interval '2 hours')""")
+        )
+        before = dict(
+            (await db.execute(text("SELECT * FROM operation_reauthorizations")))
+            .mappings()
+            .one()
+        )
+    result = migrate(url, schema, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    await engine.dispose()  # External DDL invalidates cached SELECT * result types.
+    async with engine.begin() as db:
+        after = dict(
+            (await db.execute(text("SELECT * FROM operation_reauthorizations")))
+            .mappings()
+            .one()
+        )
+        assert after.pop("scope") == "undispatched"
+        assert after == before
+        await db.execute(
+            text("""INSERT INTO operation_reauthorizations
+            (reauthorization_id,idempotency_key,original_approval_id,operation_id,org_id,
+             workspace_id,requester,approved_by,plan_digest,expected_version,expires_at,created_at,scope)
+            VALUES ('fresh','fresh-request','original','operation','org','workspace','human',
+                    'approver','digest',2,now()+interval '1 hour',now(),'uncredentialed-planning')""")
+        )
+    result = migrate(url, schema, "downgrade", "046_dispatch_reauthorization")
+    assert result.returncode != 0 and "cannot discard" in result.stderr
+    async with engine.connect() as db:
+        assert (
+            await db.execute(text("SELECT count(*) FROM operation_reauthorizations"))
+        ).scalar_one() == 2
+        assert (
+            await db.execute(text("SELECT version_num FROM alembic_version"))
+        ).scalar_one() == "047_provider_recovery"

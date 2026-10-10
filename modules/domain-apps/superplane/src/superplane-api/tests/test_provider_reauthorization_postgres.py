@@ -1,0 +1,102 @@
+# ruff: noqa: F811 -- imported pytest fixtures are injected by name.
+"""A planning retry needs its own scoped human decision, never an old ticket."""
+
+import uuid
+
+import pytest
+from harness_jobs.execution import record_intent
+from harness_jobs.execution_plan import admitted_steps, step_key
+from harness_jobs.leases import acquire
+from harness_jobs.store import _record
+
+from app.services.operation_approvals import ApprovalDenied
+from app.services.provider_recovery import ProviderRecoveryService
+from tests.test_dispatch_reauthorization_postgres import recovery as recovery
+from tests.test_lifecycle_api_postgres import (
+    installation_postgres_url as installation_postgres_url,
+    ledger as ledger,
+    lifecycle as lifecycle,
+    pytestmark as pytestmark,
+)
+
+
+@pytest.fixture
+async def planning_recovery(recovery):
+    context, old_service, workspace_id, _, old = recovery
+    async with context.connections.connect() as db:
+        await db.execute("UPDATE harness_operations SET state='running'")
+        operation = _record(await db.fetchrow("SELECT * FROM harness_operations"))
+        lease = await acquire(
+            db,
+            operation_id=operation.operation_id,
+            holder="worker",
+            attempt_id="worker",
+        )
+        step = admitted_steps(operation)[0]
+        await record_intent(
+            db,
+            lease,
+            idempotency_key=step_key(operation, step),
+            provider=step.provider,
+            operation_kind=step.operation_kind,
+            target=step.target,
+        )
+        await db.execute(
+            "UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 hour',"
+            "runtime_deadline=clock_timestamp()-interval '1 hour'"
+        )
+    return (
+        context,
+        ProviderRecoveryService(context.sessions, context.composition),
+        old_service,
+        workspace_id,
+        operation,
+        old,
+    )
+
+
+async def test_retry_review_and_decision_preserve_old_approval(planning_recovery):
+    context, service, old_service, workspace_id, operation, old = planning_recovery
+    with context.actor(workspace_id=workspace_id):
+        ticket = await service.request(
+            workspace_id,
+            expected_version=operation.version,
+            idempotency_key=str(uuid.uuid4()),
+        )
+        assert ticket["reauthorization_scope"] == "uncredentialed-planning"
+        with pytest.raises(ApprovalDenied):
+            await service.decide(
+                workspace_id, ticket["reauthorization_id"], "allowed-once"
+            )
+    with context.actor("approver", workspace_id):
+        with pytest.raises(ApprovalDenied):
+            await old_service.decide(
+                workspace_id, ticket["reauthorization_id"], "allowed-once"
+            )
+        decided = await service.decide(
+            workspace_id, ticket["reauthorization_id"], "allowed-once"
+        )
+        assert decided["result"] == "allowed-once"
+    async with context.connections.connect() as db:
+        assert dict(await db.fetchrow("SELECT * FROM operation_approvals")) == old
+        assert (
+            await db.fetchval("SELECT stage FROM harness_provider_call_intent")
+            == "intended"
+        )
+        assert await db.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+
+
+async def test_live_or_completed_provider_call_cannot_get_retry_review(
+    planning_recovery,
+):
+    context, service, _, workspace_id, operation, _ = planning_recovery
+    async with context.connections.connect() as db:
+        await db.execute(
+            "UPDATE harness_operation_leases SET runtime_deadline=clock_timestamp()+interval '1 hour'"
+        )
+    with context.actor(workspace_id=workspace_id), pytest.raises(ApprovalDenied):
+        await service.request(
+            workspace_id,
+            expected_version=operation.version,
+            idempotency_key=str(uuid.uuid4()),
+        )

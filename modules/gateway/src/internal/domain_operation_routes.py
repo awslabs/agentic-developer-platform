@@ -548,6 +548,19 @@ async def provider_session_route(body: ProviderSessionRequest, request: Request,
         raise HTTPException(403, "paid provider session refused") from None
 
 
+@router.post("/recover-uncredentialed")
+async def recover_uncredentialed(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
+    from src.internal.domain_provider_recovery import recover
+
+    binding = producer(request, body)
+    try:
+        result = await recover(binding, body, bootstrap_store(), db, authorize_producer=lambda: producer(request, body))
+    except (harness("identity").OperationRefused, ValueError, KeyError, TypeError):
+        raise HTTPException(409, "original operation is not eligible for credential recovery") from None
+    producer(request, body)
+    return result
+
+
 @router.post("/provider-preflight")
 async def provider_preflight_route(body: ProviderSessionRequest, request: Request, db=Depends(get_db), sm=Depends(get_secrets_manager)):
     from src.auth.vault_delivery import DeliveryRefusedError

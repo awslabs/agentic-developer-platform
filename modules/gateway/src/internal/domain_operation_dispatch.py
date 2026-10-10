@@ -27,9 +27,13 @@ async def paid_operation(binding, operation_id, *, connection=None, require_curr
     row = await connection.fetchrow(
         "SELECT o.*,a.approval_id,a.requester,a.approved_by,a.reservation_state,a.max_resource_units,"
         "a.max_runtime_seconds,a.max_cost_micros,a.reservation_id,a.requires_distinct_approver,"
-        "r.reauthorization_id,r.expected_version AS recovery_expected_version FROM harness_operations o "
+        "COALESCE(p.reauthorization_id,r.reauthorization_id) AS reauthorization_id,"
+        "COALESCE(p.expected_version,r.expected_version) AS recovery_expected_version,"
+        "CASE WHEN p.operation_id IS NULL THEN 'undispatched' ELSE 'uncredentialed-planning' END AS recovery_scope "
+        "FROM harness_operations o "
         "JOIN harness_approval_consumption a USING(operation_id) "
         "LEFT JOIN harness_dispatch_reauthorizations r ON r.operation_id=o.operation_id "
+        "LEFT JOIN harness_provider_retries p ON p.operation_id=o.operation_id "
         "WHERE o.operation_id=$1 AND o.org_id=$2 "
         "AND a.org_id=o.org_id AND a.workspace_id=o.workspace_id "
         "AND a.plan_digest=o.plan_digest AND a.reservation_state IN ('confirmed','retained','released')",

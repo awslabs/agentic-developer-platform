@@ -4,7 +4,7 @@ import asyncio
 import json
 
 from harness_jobs.execution import CallOutcome, read_call
-from harness_jobs.execution_plan import step_key
+from harness_jobs.provider_retry import effective_step_key
 from harness_jobs.identity import OperationRefused
 from harness_jobs.recovery_grant import RecoveryGrant, lock_recovery_grant
 from harness_jobs.store import OperationStore
@@ -39,7 +39,7 @@ async def original_result(operation, context, key):
             record is None
             or (record.job_id, record.plan_digest, record.request_payload)
             != (operation.job_id, operation.plan_digest, operation.request_payload)
-            or key != step_key(record, step)
+            or key != await effective_step_key(connection, record, step)
             or call is None
             or (
                 call.operation_id,

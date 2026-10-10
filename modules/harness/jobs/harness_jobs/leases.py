@@ -708,7 +708,7 @@ async def renew(
 
 
 async def release(connection: Connection, lease: ExecutionLease) -> bool:
-    """Release only a live, uncancelled attempt with no provider-call history.
+    """Release a live, uncancelled attempt with no unretried provider-call history.
 
     Effect-bearing attempts must settle or reconcile; clearing their holder would
     permit a second mutation. Lock operation then lease so cancellation and intent
@@ -718,13 +718,22 @@ async def release(connection: Connection, lease: ExecutionLease) -> bool:
         if not await lock_lease(connection, lease):
             return False
         safe = await connection.fetchval(
-            "SELECT cancel_requested_at IS NULL AND NOT cleanup_required AND "
-            "NOT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE "
-            "operation_id=$1) "
+            "SELECT cancel_requested_at IS NULL AND NOT cleanup_required "
             "FROM harness_operations WHERE operation_id=$1",
             lease.operation_id,
         )
         if not safe:
+            return False
+        from .provider_retry import active_call_rows
+
+        calls = await connection.fetch(
+            (
+                "SELECT idempotency_key FROM "
+                "harness_provider_call_intent WHERE operation_id=$1"
+            ),
+            lease.operation_id,
+        )
+        if await active_call_rows(connection, lease.operation_id, calls):
             return False
         tag = await connection.execute(
             "UPDATE harness_operation_leases SET holder=NULL, expires_at=NULL, "

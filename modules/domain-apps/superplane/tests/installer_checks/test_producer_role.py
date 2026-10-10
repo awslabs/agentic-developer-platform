@@ -336,6 +336,7 @@ def test_identity_preflight_has_exact_readiness_invoke_route(managed):
         "controller-execution/current-identity/readiness",
         "credential-evidence",
         "controller-execution/recover-undispatched",
+        "controller-execution/recover-uncredentialed",
     }
     assert all("*" not in resource for resource in resources)
 

@@ -138,7 +138,7 @@ def kubernetes(tmp_path):
                             "username": "system:serviceaccount:adp-agents:agent-scaledjob-sa",
                             "extra": {
                                 "authentication.kubernetes.io/pod-name": ["worker-a"],
-                                "authentication.kubernetes.io/pod-uid": ["pod-a"],
+                                "authentication.kubernetes.io/pod-uid": [state.get("token_uid", "pod-a")],
                             },
                         },
                     }

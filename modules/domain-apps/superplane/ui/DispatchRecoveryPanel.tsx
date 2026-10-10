@@ -21,9 +21,10 @@ function parseReview(raw: unknown): Review | null {
   return row as Review;
 }
 
-export function DispatchRecoveryPanel({ workspaceId, orgId, operation, guard, sessionToken, onResumed }: {
+export function DispatchRecoveryPanel({ workspaceId, orgId, operation, guard, sessionToken, onResumed, mode = 'undispatched' }: {
   workspaceId: string; orgId: string; operation: OperationReceipt; guard: ScopeGuard;
   sessionToken: string; onResumed: () => void;
+  mode?: 'undispatched' | 'provider';
 }) {
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,7 +32,7 @@ export function DispatchRecoveryPanel({ workspaceId, orgId, operation, guard, se
   const params = { workspace_id: workspaceId };
   const now = useFreshnessClock();
   const expired = review !== null && Date.parse(review.expires_at) <= now;
-  const storageKey = `adp.superplane.dispatch-recovery.${orgId}.${workspaceId}.${operation.operationId}.${operation.version}`;
+  const storageKey = `adp.superplane.${mode === 'provider' ? 'provider' : 'dispatch'}-recovery.${orgId}.${workspaceId}.${operation.operationId}.${operation.version}`;
   async function act(action: 'review' | 'approve' | 'resume') {
     if (busy || getAccessToken() !== sessionToken) return;
     setBusy(true); setProblem(null);
@@ -40,20 +41,20 @@ export function DispatchRecoveryPanel({ workspaceId, orgId, operation, guard, se
         const key = storageKey;
         let requestId = window.localStorage.getItem(key);
         if (!requestId) { requestId = crypto.randomUUID(); window.localStorage.setItem(key, requestId); }
-        const result = await call(guard, 'reviewDispatchRecovery', params,
+        const result = await call(guard, mode === 'provider' ? 'reviewProviderRecovery' : 'reviewDispatchRecovery', params,
           { expected_version: operation.version, idempotency_key: requestId }, parseReview);
         if (isSuperseded(result) || getAccessToken() !== sessionToken) return;
         if (result.ok && result.value.operation_id === operation.operationId && result.value.expected_version === operation.version) setReview(result.value);
         else if (!result.ok && 'unavailable' in result) setProblem(result.unavailable.detail);
         else setProblem('The recovery review did not match this operation.');
       } else if (review && action === 'approve') {
-        const result = await call(guard, 'decideDispatchRecovery', params,
+        const result = await call(guard, mode === 'provider' ? 'decideProviderRecovery' : 'decideDispatchRecovery', params,
           { reauthorization_id: review.reauthorization_id, result: 'allowed-once' }, parseReview);
         if (isSuperseded(result) || getAccessToken() !== sessionToken) return;
         if (result.ok && result.value.reauthorization_id === review.reauthorization_id && result.value.operation_id === review.operation_id && result.value.expected_version === review.expected_version && result.value.plan_digest === review.plan_digest) setReview(result.value);
         else if (!result.ok && 'unavailable' in result) setProblem(result.unavailable.detail);
       } else if (review) {
-        const result = await call(guard, 'resumeDispatchRecovery', params,
+        const result = await call(guard, mode === 'provider' ? 'resumeProviderRecovery' : 'resumeDispatchRecovery', params,
           { reauthorization_id: review.reauthorization_id }, (raw) => {
             if (!raw || typeof raw !== 'object') return null;
             const value = raw as Record<string, unknown>;
@@ -69,7 +70,9 @@ export function DispatchRecoveryPanel({ workspaceId, orgId, operation, guard, se
     } finally { setBusy(false); }
   }
   return <section aria-label="Recover original provisioning" className="mt-4 space-y-3">
-    <p>Provisioning is not progressing. Recovery can retry this original plan only after fresh approval and proof that no execution started.</p>
+    <p>{mode === 'provider'
+      ? 'If preparation has stopped, recovery can retry this original plan after fresh approval and confirmation that the previous attempt received no AWS credentials.'
+      : 'Provisioning is not progressing. Recovery can retry this original plan only after fresh approval and proof that no execution started.'}</p>
     {problem && <Alert variant="warning" title="Recovery unavailable">{problem}</Alert>}
     <Button variant="secondary" disabled={busy} onClick={() => { void act('review'); }}>Review original request for recovery</Button>
     {review && <>

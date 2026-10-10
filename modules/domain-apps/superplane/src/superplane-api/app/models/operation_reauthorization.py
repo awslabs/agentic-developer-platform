@@ -19,6 +19,12 @@ class OperationReauthorization(Base):
     approved_by = Column(String(255), nullable=False)
     plan_digest = Column(String(64), nullable=False)
     expected_version = Column(BigInteger, nullable=False)
+    scope = Column(
+        String(32),
+        nullable=False,
+        default="undispatched",
+        server_default="undispatched",
+    )
     result = Column(String(32), nullable=True)
     decided_at = Column(DateTime(timezone=True), nullable=True)
     expires_at = Column(DateTime(timezone=True), nullable=False)

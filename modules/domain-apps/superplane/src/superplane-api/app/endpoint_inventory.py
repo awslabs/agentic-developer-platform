@@ -213,17 +213,26 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
     # Issue #6048. Organization-scoped like `GET /workspaces` above: this lists
     # shared-placement eligibility across the caller's whole organization, not
     # one workspace, so it takes the same scope for the same reason.
-    ("GET", "/workspaces/{workspace_id}/provider-authority"): (Scope.WORKSPACE, Permission.READ),
+    ("GET", "/workspaces/{workspace_id}/provider-authority"): (
+        Scope.WORKSPACE,
+        Permission.READ,
+    ),
     ("GET", "/workspaces/{workspace_id}"): (Scope.WORKSPACE, Permission.READ),
-    ("GET", "/workspaces/{workspace_id}/access/v1/me"): (Scope.WORKSPACE, Permission.READ),
+    ("GET", "/workspaces/{workspace_id}/access/v1/me"): (
+        Scope.WORKSPACE,
+        Permission.READ,
+    ),
     ("GET", "/workspaces/{workspace_id}/access/v1/grants"): (
-        Scope.WORKSPACE, Permission.ADMINISTER,
+        Scope.WORKSPACE,
+        Permission.ADMINISTER,
     ),
     ("POST", "/workspaces/{workspace_id}/access/v1/grants"): (
-        Scope.WORKSPACE, Permission.ADMINISTER,
+        Scope.WORKSPACE,
+        Permission.ADMINISTER,
     ),
     ("POST", "/workspaces/{workspace_id}/access/v1/grants/{grant_id}/revoke"): (
-        Scope.WORKSPACE, Permission.ADMINISTER,
+        Scope.WORKSPACE,
+        Permission.ADMINISTER,
     ),
     ("DELETE", "/workspaces/{workspace_id}"): (
         Scope.WORKSPACE,
@@ -329,10 +338,12 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
     ("POST", "/workspaces/preview"): (Scope.ORGANIZATION, Permission.PROVISION),
     ("POST", "/workspaces/adopt"): (Scope.ORGANIZATION, Permission.PROVISION),
     ("POST", "/workspaces/{workspace_id}/retirement/access/preview"): (
-        Scope.WORKSPACE, Permission.PROVISION,
+        Scope.WORKSPACE,
+        Permission.PROVISION,
     ),
     ("POST", "/workspaces/{workspace_id}/retirement/access"): (
-        Scope.WORKSPACE, Permission.PROVISION,
+        Scope.WORKSPACE,
+        Permission.PROVISION,
     ),
     ("POST", "/workspaces/{workspace_id}/retirement/preview"): (
         Scope.WORKSPACE,
@@ -354,12 +365,30 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Scope.WORKSPACE,
         Permission.PROVISION,
     ),
-    ("POST", "/workspaces/{workspace_id}/dispatch-recovery/review"):
-        (Scope.WORKSPACE, Permission.PROVISION),
-    ("POST", "/workspaces/{workspace_id}/dispatch-recovery/decision"):
-        (Scope.WORKSPACE, Permission.PROVISION),
-    ("POST", "/workspaces/{workspace_id}/dispatch-recovery/resume"):
-        (Scope.WORKSPACE, Permission.PROVISION),
+    ("POST", "/workspaces/{workspace_id}/dispatch-recovery/review"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/dispatch-recovery/decision"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/dispatch-recovery/resume"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/provider-recovery/review"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/provider-recovery/decision"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
+    ("POST", "/workspaces/{workspace_id}/provider-recovery/resume"): (
+        Scope.WORKSPACE,
+        Permission.PROVISION,
+    ),
     ("GET", "/control-plane-health"): (Scope.ORGANIZATION, Permission.READ),
     ("GET", "/operations/{operation_id}"): (Scope.ORGANIZATION, Permission.READ),
     ("GET", "/operations/by-idempotency/{idempotency_key}"): (
@@ -381,9 +410,18 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
     # -- Organization records ------------------------------------------------
     ("GET", "/orgs/current"): (Scope.ORGANIZATION, Permission.READ),
     ("GET", "/orgs/current/access/v1/me"): (Scope.ORGANIZATION, Permission.READ),
-    ("GET", "/orgs/current/access/v1/grants"): (Scope.ORGANIZATION, Permission.ADMINISTER),
-    ("POST", "/orgs/current/access/v1/grants"): (Scope.ORGANIZATION, Permission.ADMINISTER),
-    ("POST", "/orgs/current/access/v1/grants/{grant_id}/revoke"): (Scope.ORGANIZATION, Permission.ADMINISTER),
+    ("GET", "/orgs/current/access/v1/grants"): (
+        Scope.ORGANIZATION,
+        Permission.ADMINISTER,
+    ),
+    ("POST", "/orgs/current/access/v1/grants"): (
+        Scope.ORGANIZATION,
+        Permission.ADMINISTER,
+    ),
+    ("POST", "/orgs/current/access/v1/grants/{grant_id}/revoke"): (
+        Scope.ORGANIZATION,
+        Permission.ADMINISTER,
+    ),
     ("PATCH", "/orgs/current"): (Scope.ORGANIZATION, Permission.ADMINISTER),
     ("GET", "/orgs/current/sso"): (Scope.ORGANIZATION, Permission.ADMINISTER),
     ("PATCH", "/orgs/current/sso"): (Scope.ORGANIZATION, Permission.ADMINISTER),
