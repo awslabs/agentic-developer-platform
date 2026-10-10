@@ -247,7 +247,8 @@ class Demo:
                 and ticket.get("can_decide") is True
             ):
                 ticket = self.api.call(
-                    "POST", "/operation-approvals/" + segment(p["approval_id"]) + "/decision",
+                    "POST",
+                    "/operation-approvals/" + segment(p["approval_id"]) + "/decision",
                     {"result": "allowed-once"},
                 )
                 valid_ticket(ticket, request)
@@ -324,8 +325,12 @@ class Demo:
         if not isinstance(nodes.get("nodes"), list):
             raise Stop("Broker returned an invalid node inventory")
         self.store.evidence("broker-nodes", nodes)
-        if not nodes["nodes"] or not all(node.get("ready") == "True" for node in nodes["nodes"]):
-            raise Stop("Broker inventory has no nodes or includes a node that is not Ready")
+        if not nodes["nodes"] or not all(
+            node.get("ready") == "True" for node in nodes["nodes"]
+        ):
+            raise Stop(
+                "Broker inventory has no nodes or includes a node that is not Ready"
+            )
         self.store.evidence("lifecycle", self.api.call("GET", root + "/lifecycle"))
         self.s["ready_verified_at"] = now()
         self.store.save()
@@ -465,7 +470,8 @@ def main(argv=None):
         command.add_argument("--timeout", type=float, default=60)
         command.add_argument("--interval", type=float, default=5)
         command.add_argument(
-            "--approve-own-plans", action="store_true",
+            "--approve-own-plans",
+            action="store_true",
             help="Explicitly approve reviewed stage plans as the authenticated requester when server policy permits",
         )
     commands.add_parser("status")
@@ -539,7 +545,9 @@ def main(argv=None):
             store.save()
             print(f"Saved request {request['operation_id']}; no workspace created.")
             return 0
-        demo = Demo(api, store, approve_own_plans=getattr(args, "approve_own_plans", False))
+        demo = Demo(
+            api, store, approve_own_plans=getattr(args, "approve_own_plans", False)
+        )
         demo.bind()
         if args.command == "status":
             result = {

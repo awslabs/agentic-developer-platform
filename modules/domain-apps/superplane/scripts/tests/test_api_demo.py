@@ -190,18 +190,29 @@ class DemoTests(unittest.TestCase):
         self.runner.approve_own_plans = True
         self.runner.step()
         self.assertTrue(self.runner.step())
-        decisions = [call for call in self.server.calls if call[1].endswith("/decision")]
+        decisions = [
+            call for call in self.server.calls if call[1].endswith("/decision")
+        ]
         self.assertEqual(len(decisions), 2)
         self.restart()
         self.assertTrue(self.runner.step())
-        self.assertEqual(len([call for call in self.server.calls if call[1].endswith("/decision")]), 2)
+        self.assertEqual(
+            len([call for call in self.server.calls if call[1].endswith("/decision")]),
+            2,
+        )
 
     def test_ready_check_rejects_empty_or_unready_nodes(self):
         self.reach_ready()
         original = self.server.call
         for nodes in ([], [{"name": "pending-node", "ready": "False"}]):
+
             def reply(method, path, body=None):
-                return {"nodes": nodes} if path.endswith("/nodes") else original(method, path, body)
+                return (
+                    {"nodes": nodes}
+                    if path.endswith("/nodes")
+                    else original(method, path, body)
+                )
+
             with patch.object(self.server, "call", side_effect=reply):
                 with self.assertRaisesRegex(demo.Stop, "not Ready"):
                     self.runner.verify_ready()
@@ -209,12 +220,16 @@ class DemoTests(unittest.TestCase):
     def test_automation_option_does_not_override_strict_server_policy(self):
         self.runner.approve_own_plans = True
         self.pending()
-        self.assertFalse(any(call[1].endswith("/decision") for call in self.server.calls))
+        self.assertFalse(
+            any(call[1].endswith("/decision") for call in self.server.calls)
+        )
 
     def test_streamlined_policy_alone_does_not_approve(self):
         self.server.streamlined = True
         self.pending()
-        self.assertFalse(any(call[1].endswith("/decision") for call in self.server.calls))
+        self.assertFalse(
+            any(call[1].endswith("/decision") for call in self.server.calls)
+        )
 
     def test_full_lifecycle_with_restarts_and_separate_cleanup_approval(self):
         self.pending()
