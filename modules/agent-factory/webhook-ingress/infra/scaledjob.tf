@@ -223,6 +223,8 @@ ${local.agent_worker_pause_annotation}
               - name: agent-worker
                 image: ${local.agent_image}
                 env:
+                  - name: ADP_ENGINE_OPERATIONS_EXECUTOR
+                    value: "${var.engine_operations_executor_enabled}"
                   - name: AWS_REGION
                     value: ${var.aws_region}
                   # Issue #4028: without this the worker falls back to "dev" in

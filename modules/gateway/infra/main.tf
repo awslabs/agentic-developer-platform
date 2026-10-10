@@ -1226,6 +1226,7 @@ module "orchestration_tick" {
   # nothing and reports `commands_enabled=false`.
   engine_enabled                     = var.orchestration_engine_enabled
   agent_authority_enabled            = var.orchestration_agent_authority_enabled
+  engine_operations_executor_enabled = try(local.worker_runtime_wiring.engine_operations_executor_enabled, false)
   shared_run_reporting_enabled       = try(local.worker_runtime_wiring.shared_run_reporting_enabled, false)
   shared_worker_continuation_enabled = try(local.worker_runtime_wiring.shared_worker_continuation_enabled, false)
   shared_worker_role_arn             = try(local.worker_runtime_wiring.shared_worker_role_arn, "")

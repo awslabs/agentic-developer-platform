@@ -721,3 +721,40 @@ run "workers_cannot_read_internal_authority" {
     error_message = "Even legacy worker policies must explicitly deny internal authority secret access."
   }
 }
+
+run "operations_default_off" {
+  command = plan
+  assert {
+    condition     = local.worker_gateway_config.ADP_ENGINE_OPERATIONS_EXECUTOR == "false" && !output.release_configuration.engine_operations_executor_enabled
+    error_message = "Operations must remain off in new installations and runtime wiring by default."
+  }
+}
+
+run "operations_require_protected_authority" {
+  command = plan
+  variables {
+    engine_operations_executor_enabled = true
+    agent_authority_enabled            = false
+    shared_run_reporting_enabled       = true
+  }
+  expect_failures = [var.engine_operations_executor_enabled]
+}
+
+run "operations_enable_all_consumers" {
+  command = plan
+  variables {
+    engine_operations_executor_enabled     = true
+    agent_authority_enabled                = true
+    shared_run_reporting_enabled           = true
+    agent_authority_runtime_ready          = true
+    agent_authority_legacy_workers_drained = true
+    agent_worker_admission_paused          = true
+  }
+  assert {
+    condition = (
+      local.worker_gateway_config.ADP_ENGINE_OPERATIONS_EXECUTOR == "true" &&
+      output.release_configuration.engine_operations_executor_enabled
+    )
+    error_message = "Gateway and retained upgrade settings must share the operations opt-in."
+  }
+}

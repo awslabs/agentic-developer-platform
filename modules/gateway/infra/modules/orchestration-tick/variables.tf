@@ -425,6 +425,16 @@ variable "persona_model_mapping_enabled" {
   default     = false
 }
 
+variable "engine_operations_executor_enabled" {
+  description = "Enable operations story admission; requires protected authority and authenticated run reporting."
+  type        = bool
+  default     = false
+  validation {
+    condition     = !var.engine_operations_executor_enabled || (var.agent_authority_enabled && var.shared_run_reporting_enabled)
+    error_message = "Operations execution requires protected authority and authenticated run reporting."
+  }
+}
+
 variable "shared_run_reporting_enabled" {
   type    = bool
   default = false

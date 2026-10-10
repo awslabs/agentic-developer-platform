@@ -99,3 +99,38 @@ run "reuse_gateway_redis_with_exact_network_and_iam_scope" {
     error_message = "Redis IAM scope must contain only Connect for the gateway replication group and existing IAM user."
   }
 }
+
+run "operations_default_off" {
+  command = plan
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ADP_ENGINE_OPERATIONS_EXECUTOR == "false"
+    error_message = "Operations must remain disabled by default."
+  }
+}
+
+run "operations_require_reporting" {
+  command = plan
+  variables {
+    engine_operations_executor_enabled = true
+    agent_authority_enabled            = true
+    shared_run_reporting_enabled       = false
+    webhook_events_table_name          = "webhook-events"
+    webhook_events_kms_key_arn         = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+  }
+  expect_failures = [var.engine_operations_executor_enabled]
+}
+
+run "operations_enable_tick" {
+  command = plan
+  variables {
+    engine_operations_executor_enabled = true
+    agent_authority_enabled            = true
+    shared_run_reporting_enabled       = true
+    webhook_events_table_name          = "webhook-events"
+    webhook_events_kms_key_arn         = "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+  }
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ADP_ENGINE_OPERATIONS_EXECUTOR == "true"
+    error_message = "The scheduled engine must receive the same operations opt-in."
+  }
+}

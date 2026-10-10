@@ -135,6 +135,11 @@ and workflow-definition commit SHAs and dispatch branch in the accepted node as
 `deployment_branch:<branch>`. The accepted policy must allow `operate`; the
 protected worker authority and shared run reporting must be enabled. Otherwise
 an operations dispatch holds rather than acquiring workflow write permission.
+Set webhook-ingress `engine_operations_executor_enabled = true` to propagate the
+flag to the gateway, new worker Jobs and the scheduled engine through runtime
+wiring. Apply webhook-ingress configuration and the gateway engine configuration
+together; verify all three consumers. This setting is retained across release
+upgrades. Enabling it does not accept a plan, resume a flow or release a gate.
 The flag defaults off: existing developer stories retain their merge-only rule,
 and evaluation and gate nodes cannot acquire an `operate` executor. Evaluations
 default to human acceptance; `machine` requires an accepted evidence specification.
