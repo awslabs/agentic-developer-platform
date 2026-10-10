@@ -73,15 +73,24 @@ async def current_human_identity(db: AsyncSession, *, subject: str, adp_org_id: 
 
 
 async def revalidate_original_humans(operation: dict, *, adp_org_id: str) -> None:
-    """Recheck the two human subjects recorded in the paid admission, not the worker."""
+    """Recheck recorded humans under the original admission's approval policy."""
     requester = operation.get("requester")
     approver = operation.get("approved_by")
-    if not isinstance(requester, str) or not requester or not isinstance(approver, str) or not approver or requester == approver:
+    distinct = operation.get("requires_distinct_approver", True)
+    if (
+        not isinstance(requester, str)
+        or not requester
+        or not isinstance(approver, str)
+        or not approver
+        or type(distinct) is not bool
+        or (distinct and requester == approver)
+    ):
         raise HTTPException(403, "original domain identities refused")
     try:
         async with get_session_factory()() as db:
             await current_human_identity(db, subject=requester, adp_org_id=adp_org_id)
-            await current_human_identity(db, subject=approver, adp_org_id=adp_org_id)
+            if approver != requester:
+                await current_human_identity(db, subject=approver, adp_org_id=adp_org_id)
     except HTTPException:
         raise
     except Exception:

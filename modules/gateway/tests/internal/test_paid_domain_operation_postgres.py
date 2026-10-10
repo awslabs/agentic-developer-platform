@@ -47,7 +47,10 @@ PREFIX = "/internal/v1/controller-execution"
 
 
 @pytest.fixture
-async def paid(pg_url, store, kubernetes, monkeypatch):  # noqa: F811
+async def paid(pg_url, store, kubernetes, monkeypatch, request):  # noqa: F811
+    distinct = getattr(request, "param", True)
+    approver = "approver" if distinct else "human"
+
     @asynccontextmanager
     async def connect(binding=None):
         connection = await asyncpg.connect(pg_url)
@@ -73,18 +76,22 @@ async def paid(pg_url, store, kubernetes, monkeypatch):  # noqa: F811
         )
         await c.execute(
             "INSERT INTO harness_approval_consumption(approval_id,operation_id,org_id,workspace_id,plan_digest,"
-            "requester,approved_by,max_resource_units,max_runtime_seconds,max_cost_micros,reservation_state,reservation_id) "
-            "VALUES('approval-paid','original-operation',$1,$2,$3,'human','approver',1,600,100,'confirmed','reservation')",
+            "requester,approved_by,max_resource_units,max_runtime_seconds,max_cost_micros,"
+            "reservation_state,reservation_id,requires_distinct_approver) "
+            "VALUES('approval-paid','original-operation',$1,$2,$3,'human',$4,1,600,100,'confirmed','reservation',$5)",
             ORG,
             WORKSPACE,
             payload_digest(request),
+            approver,
+            distinct,
         )
         await c.execute("""
             CREATE TABLE operation_budget_reservations(reservation_id text PRIMARY KEY, job_id text,
                 attempt_id text,org_id text,workspace_id text,state text,max_resource_units bigint,max_runtime_seconds bigint,max_cost_micros bigint);
             CREATE TABLE operation_approvals(approval_id text PRIMARY KEY,org_id text,workspace_id text,requester text,
                 plan_digest text,request_payload text,approvers_json text,max_resource_units bigint,max_runtime_seconds bigint,max_cost_micros bigint,
-                result text,decided_by text,decided_at timestamptz,expires_at timestamptz,revoked boolean,organization_scope boolean);
+                result text,decided_by text,decided_at timestamptz,expires_at timestamptz,revoked boolean,organization_scope boolean,
+                requires_distinct_approver boolean NOT NULL DEFAULT true);
             CREATE TABLE workspaces(id uuid PRIMARY KEY);
             CREATE TABLE workspace_grants(workspace_id uuid,org_id uuid,principal text,principal_type text,permissions text,revoked_at timestamptz);
             CREATE TABLE organization_grants(org_id uuid,principal text,principal_type text,permissions text,revoked_at timestamptz);
@@ -95,19 +102,23 @@ async def paid(pg_url, store, kubernetes, monkeypatch):  # noqa: F811
             WORKSPACE,
         )
         await c.execute(
-            "INSERT INTO operation_approvals VALUES('approval-paid',$1,$2,'human',$3,$4,'[\"approver\"]',1,600,100,"
-            "'allowed-once','approver',clock_timestamp(),clock_timestamp()+interval '1 hour',false,false)",
+            "INSERT INTO operation_approvals VALUES('approval-paid',$1,$2,'human',$3,$4,$5,1,600,100,"
+            "'allowed-once',$6,clock_timestamp(),clock_timestamp()+interval '1 hour',false,false,$7)",
             ORG,
             WORKSPACE,
             payload_digest(request),
             encode_payload(request),
+            json.dumps([approver]),
+            approver,
+            distinct,
         )
         await c.execute("INSERT INTO workspaces VALUES($1::text::uuid)", WORKSPACE)
         await c.execute(
-            "INSERT INTO workspace_grants VALUES($1::text::uuid,$2::text::uuid,'human','human','workspace:provision',NULL),"
+            "INSERT INTO workspace_grants VALUES($1::text::uuid,$2::text::uuid,'human','human',$3,NULL),"
             "($1::text::uuid,$2::text::uuid,'approver','human','workspace:administer',NULL)",
             WORKSPACE,
             ORG,
+            "workspace:provision" if distinct else "workspace:administer",
         )
     sqs = boto3.client("sqs", region_name="us-east-1")
     queue = sqs.create_queue(QueueName="paid-operations")["QueueUrl"]
@@ -783,7 +794,6 @@ async def test_paid_dispatch_uses_disjoint_domain_and_harness_schemas(paid, monk
 @pytest.mark.parametrize("distinct", [False, True])
 async def test_gateway_execution_uses_persisted_separation_policy(paid, distinct):
     async with paid.connect() as c:
-        await c.execute("ALTER TABLE operation_approvals ADD COLUMN requires_distinct_approver boolean NOT NULL DEFAULT true")
         await c.execute("UPDATE operation_approvals SET decided_by='human', approvers_json='[\"human\"]', requires_distinct_approver=$1", distinct)
         await c.execute("UPDATE harness_approval_consumption SET approved_by='human'")
         await c.execute("UPDATE workspace_grants SET permissions='workspace:administer' WHERE principal='human'")

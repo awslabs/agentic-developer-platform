@@ -137,7 +137,8 @@ async def test_no_unproven_authority(identity_client, monkeypatch, change):
         cognito.admin_get_user.assert_not_called()
 
 
-async def test_paid_execution_rechecks_recorded_requester_and_deciding_approver(identity_client, db_session, monkeypatch):
+@pytest.mark.parametrize("distinct", [True, False])
+async def test_paid_execution_rechecks_recorded_requester_and_deciding_approver(identity_client, db_session, monkeypatch, distinct):
     _, state, requester_membership, _, cognito = identity_client
     approver = User(
         id="approver-member",
@@ -184,7 +185,8 @@ async def test_paid_execution_rechecks_recorded_requester_and_deciding_approver(
         "operation_id": "original",
         "org_id": "domain-org",
         "requester": "immutable-sub",
-        "approved_by": "approver-sub",
+        "approved_by": "approver-sub" if distinct else "immutable-sub",
+        "requires_distinct_approver": distinct,
         "plan_digest": "digest",
         "request_payload": "original",
         "budget_state": "confirmed",
@@ -200,6 +202,7 @@ async def test_paid_execution_rechecks_recorded_requester_and_deciding_approver(
 
     class PaidConnection:
         async def fetchrow(self, statement, *args):
+            assert "a.requires_distinct_approver" in statement
             return operation
 
     @asynccontextmanager
@@ -224,14 +227,15 @@ async def test_paid_execution_rechecks_recorded_requester_and_deciding_approver(
             require_current=True,
         )
 
-    assert (await permitted())["approved_by"] == "approver-sub"
-    assert cognito.admin_get_user.call_count == 2
-    approver_membership.revoked_at = datetime.now(UTC)
+    assert (await permitted())["approved_by"] == operation["approved_by"]
+    assert cognito.admin_get_user.call_count == (2 if distinct else 1)
+    deciding_membership = approver_membership if distinct else requester_membership
+    deciding_membership.revoked_at = datetime.now(UTC)
     await db_session.commit()
     with pytest.raises(HTTPException) as revoked:
         await permitted()
     assert revoked.value.status_code == 403
-    approver_membership.revoked_at = None
+    deciding_membership.revoked_at = None
     enabled["immutable-sub"] = False
     await db_session.commit()
     with pytest.raises(HTTPException) as disabled:
@@ -252,7 +256,22 @@ async def test_paid_execution_rechecks_recorded_requester_and_deciding_approver(
     assert unavailable.value.status_code == 503
 
     binding.current_identity_enforced = False
-    assert (await permitted())["approved_by"] == "approver-sub"
+    assert (await permitted())["approved_by"] == operation["approved_by"]
+
+
+@pytest.mark.parametrize("policy", [True, None, "false", 0, "missing"])
+async def test_same_human_refused_without_explicit_recorded_streamlined_policy(monkeypatch, policy):
+    from unittest.mock import AsyncMock
+
+    check = AsyncMock()
+    monkeypatch.setattr(domain_current_identity, "current_human_identity", check)
+    operation = {"requester": "human", "approved_by": "human"}
+    if policy != "missing":
+        operation["requires_distinct_approver"] = policy
+    with pytest.raises(HTTPException) as refused:
+        await domain_current_identity.revalidate_original_humans(operation, adp_org_id="O1")
+    assert refused.value.status_code == 403
+    check.assert_not_awaited()
 
 
 async def test_recovery_worker_rechecks_persisted_humans_before_a_protected_call(monkeypatch):
