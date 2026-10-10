@@ -191,7 +191,9 @@ class ProposedNode(BaseModel):
     @model_validator(mode="after")
     def _supported_executor(self):
         if self.executor is not None:
-            validate_executor(self.kind, self.executor)
+            # Plans remain readable/editable before rollout or after disabling
+            # operations. Actual executor selection still requires the flag.
+            validate_executor(self.kind, self.executor, require_enabled=False)
         return self
 
     @model_serializer(mode="wrap")
@@ -1041,10 +1043,18 @@ def _check_criterion_coverage(proposal: LoopProposal) -> list[Violation]:
             parents[target].add(source)
 
     for node in proposal.nodes:
+        operating = node.kind == NodeKind.STORY.value and node.executor is not None and node.executor.role == "operate"
         for criterion in node.criteria:
             producers.setdefault(criterion, []).append(node)
         if node.required_inputs:
             for item in node.required_inputs:
+                if operating and re.fullmatch(
+                    r"deployment_workflow:[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml"
+                    r"|deployment_(?:source|definition)_revision:[0-9a-f]{40}"
+                    r"|deployment_branch:[A-Za-z0-9][A-Za-z0-9_-]{0,127}",
+                    item.source,
+                ):
+                    continue
                 if not item.source.startswith(("environment:", "environment_connection:", "repository:", "node:")):
                     violations.append(
                         Violation(
@@ -1108,11 +1118,6 @@ def _check_criterion_coverage(proposal: LoopProposal) -> list[Violation]:
             NodeKind.EVAL.value: {"trusted-evaluation", "trusted-live-observation"},
             NodeKind.GATE.value: {"human-approval"},
         }.get(node.kind, set())
-        from .developer_personas import operations_executor_enabled
-
-        operating = (
-            node.kind == NodeKind.STORY.value and node.executor is not None and node.executor.role == "operate" and operations_executor_enabled()
-        )
         if operating and any(item.startswith("runtime_verified:") for item in node.evidence_expectations):
             allowed_expectations = set()
         for expectation in node.evidence_expectations:

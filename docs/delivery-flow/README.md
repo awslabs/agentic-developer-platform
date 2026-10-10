@@ -138,6 +138,10 @@ an operations dispatch holds rather than acquiring workflow write permission.
 The flag defaults off: existing developer stories retain their merge-only rule,
 and evaluation and gate nodes cannot acquire an `operate` executor. Evaluations
 default to human acceptance; `machine` requires an accepted evidence specification.
+A draft may declare operations assignments and their workflow inputs before the
+flag is enabled. Saving or reading that draft does not enable dispatch. For a
+future release, keep the operations story behind a readiness gate until its
+actual source and workflow revisions can be pinned through a plan amendment.
 A plan **without** a policy is UNBOUNDED, not restricted — always include
 `proposed_execution_policy`.
 

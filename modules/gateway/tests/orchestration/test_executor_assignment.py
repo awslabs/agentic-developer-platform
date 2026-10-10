@@ -79,3 +79,15 @@ def test_role_persona_mismatch_is_never_admitted(monkeypatch, updates):
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
     with pytest.raises(ValueError, match="unsupported_node_executor"):
         selected_executor(document(**updates), ADDRESS, default="developer", accepted=True)
+
+
+def test_disabled_operations_plan_is_readable_but_cannot_dispatch(monkeypatch):
+    from src.orchestration.proposal import ProposedNode
+
+    monkeypatch.delenv("ADP_ENGINE_OPERATIONS_EXECUTOR", raising=False)
+    value = document(role="operate", persona="agent-codex-operations")
+    value["nodes"][0]["title"] = "Deploy the reviewed increment"
+    node = ProposedNode.model_validate(value["nodes"][0])
+    assert node.executor.role == "operate"
+    with pytest.raises(ValueError, match="unsupported_node_executor"):
+        selected_executor(value, ADDRESS, default="developer", accepted=True)

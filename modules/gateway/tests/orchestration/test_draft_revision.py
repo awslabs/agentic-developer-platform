@@ -69,6 +69,48 @@ async def records(session, flow_id):
     return await repo.list_plan_versions(org_id=reg.ORG_A, flow_id=flow_id), await repo.list_decisions(org_id=reg.ORG_A, flow_id=flow_id)
 
 
+async def test_operations_draft_can_be_saved_before_activation(session, draft, operator, monkeypatch):
+    from src.orchestration.executor_assignment import selected_executor
+
+    monkeypatch.delenv("ADP_ENGINE_OPERATIONS_EXECUTOR", raising=False)
+    request = request_for(draft).model_dump(mode="json")
+    node = next(n for n in request["proposal"]["nodes"] if n["kind"] == "story")
+    node["executor"] = {"kind": "agent", "role": "operate", "persona": "agent-codex-operations"}
+    node["evidence_expectations"] = ["runtime_verified:tools-facade"]
+    node["required_inputs"] = [
+        {"name": name, "source": source}
+        for name, source in (
+            ("workflow", "deployment_workflow:tools-facade-deploy.yml"),
+            ("source", "deployment_source_revision:" + "a" * 40),
+            ("definition", "deployment_definition_revision:" + "b" * 40),
+            ("branch", "deployment_branch:main"),
+        )
+    ]
+    result, _ = await save(session, draft, operator, revision.DraftRevisionRequest.model_validate(request))
+    assert result["execution_authorized"] is False
+    assert result["proposal"]["execution_policy"] is None
+    stored = next(n for n in result["proposal"]["nodes"] if n["address"] == node["address"])
+    assert stored["required_inputs"] == [{**i, "description": None} for i in node["required_inputs"]]
+    with pytest.raises(ValueError, match="unsupported_node_executor"):
+        selected_executor(result["proposal"], node["address"], default="developer", accepted=True)
+    assert (await reg.nodes_by_ref(session))["accept"].state == NodeState.AWAITING_GATE.value
+
+
+@pytest.mark.parametrize(
+    "source",
+    ["deployment_workflow:../gateway.yml", "deployment_source_revision:main", "deployment_definition_revision:latest", "deployment_branch:main/path"],
+)
+def test_operations_draft_refuses_malformed_workflow_inputs(monkeypatch, source):
+    from src.orchestration.proposal import LoopProposal, validate_proposal
+
+    monkeypatch.delenv("ADP_ENGINE_OPERATIONS_EXECUTOR", raising=False)
+    raw = reg.gateless_proposal().model_dump(mode="json")
+    node = next(n for n in raw["nodes"] if n["kind"] == "story")
+    node["executor"] = {"kind": "agent", "role": "operate", "persona": "operations"}
+    node["required_inputs"] = [{"name": "invalid", "source": source}]
+    assert any(v.rule == "required_input_source_unsupported" for v in validate_proposal(LoopProposal.model_validate(raw)))
+
+
 async def test_preview_writes_nothing(session, draft, operator):
     before = await reg.nodes_by_ref(session)
     preview = await revision.preview_draft_revision(session, draft[0].flow_id, request_for(draft), operator)

@@ -20,10 +20,10 @@ class ExecutorAssignment(BaseModel):
     persona: str = Field(min_length=1, max_length=128)
 
 
-def validate_executor(node_kind, assignment):
+def validate_executor(node_kind, assignment, *, require_enabled=True):
     if node_kind == "story" and (
         (assignment.role == "develop" and assignment.persona in DEVELOPER_PERSONAS)
-        or (assignment.role == "operate" and assignment.persona in OPERATIONS_PERSONAS and operations_executor_enabled())
+        or (assignment.role == "operate" and assignment.persona in OPERATIONS_PERSONAS and (not require_enabled or operations_executor_enabled()))
     ):
         return
     raise ValueError("unsupported_node_executor: unsupported story executor role or persona")
