@@ -1,6 +1,7 @@
 # Engineering Insights — shared ADP capability
 
-Status: proposed capability architecture, reviewed 2026-10-07. This document is
+Status: proposed capability architecture; requirements/test lineage updated
+2026-10-10. This document is
 an implementation proposal, not evidence of an available API or a deployed
 service. The ADP regression catalog and selector exist; Insights onboarding,
 publishing, ingestion and query APIs do not exist as a result of this document.
@@ -15,11 +16,21 @@ It does not need to run on ADP, use ADP agents, host its repository on GitHub, o
 adopt ADP's module IDs. ADP's own regression stack is the first consumer and uses
 the same published interfaces and isolation rules as an external project.
 
-The initial product scope is test/run evidence, artifacts, coverage and associated
-measurements. Builds, deployments, security findings and AI evaluations are
+The initial product scope includes versioned story briefs and acceptance criteria,
+coverage catalogs, test definitions, planned tests, runs, results and acceptance
+evidence. GitHub Issues is ADP’s requirements authoring source; other projects
+retain their registered tracker. The [v2 lineage contracts](lineage-schema.md#11-requirements-and-test-analytics-v2)
+define the records, and the [storage decision](architecture.md#31-requirements-and-test-analytics-storage-decision)
+selects S3 snapshots/JSONL → curated Parquet → DuckDB for the initial analytics path.
+These contracts are validated offline; connectors and analytics remain proposed.
+Builds, deployments, security findings and AI evaluations are
 extension domains. Do not claim delivery metrics such as deployment frequency
 or change-failure rate until the relevant source events and their semantics are
 implemented. The service does not execute tests or replace CI scheduling in v1.
+
+For authors and agents, start with [epic/story authoring and deterministic test
+mappings](issue-authoring.md). It links the canonical templates, filled examples
+and offline format checker.
 
 ## Outcome measurement proposal
 
@@ -82,7 +93,7 @@ changes are recorded here; implementation and validation remain outstanding.
 | EI-R02: no external-project onboarding or publishing contract | Release blocker | Define project registration, source connections, publisher grants, artifact sessions and versioned ingestion APIs |
 | EI-R03: repository and ADP test IDs were assumed | High | Support projects with multiple/no repositories, native test identities, optional coverage catalogs and unknown coverage denominators |
 | EI-R04: publishers appeared to choose S3 destinations and write completion manifests directly | Release blocker | Issue bounded upload sessions; let the service validate and finalize the authoritative manifest |
-| EI-R05: operational state was deferred despite admission and revocation requirements | High | Keep project configuration, grants, run admission, idempotency and publication state in the transactional control plane; S3 Tables serves analytics |
+| EI-R05: operational state was deferred despite admission and revocation requirements | High | Keep project configuration, grants, run admission, idempotency and publication state in the transactional control plane; analytical datasets cannot grant authority |
 | EI-R06: source adapters and coverage verdicts were mixed with the common pipeline | High | Keep provider metadata and parser-specific behavior in adapters; version acceptance policies separately from reported test outcomes |
 | EI-R07: resource isolation and consumer-facing service behavior were unspecified | High | Add quotas, query budgets, retention/deletion, freshness states, compatibility policy and audited support access |
 | EI-R08: acceptance only described ADP's migration | Release blocker | Require two independent projects, a non-GitHub publisher, colliding native IDs, hostile inputs and cross-tenant/project isolation tests |
@@ -132,15 +143,16 @@ procedure that creates new ownership and provenance if later required.
 | Insights project settings, source bindings, grants, upload sessions, idempotency and run/publication state | Transactional ADP control plane; never inferred from analytical rows |
 | Logs, JUnit/JSON reports, screenshots, traces and coverage files | Private S3 general purpose artifact bucket |
 | Immutable accepted manifests, catalog snapshots and normalized input envelopes | Same artifact store, under service-controlled object keys |
-| Historical runs, test attempts, mappings, artifact references and measurements | S3 Tables table buckets, using Apache Iceberg |
-| Queries, authorized artifact delivery and stable result links | Insights API and UI; Athena executes historical queries |
+| Requirements revisions, runs, test attempts, mappings and evidence references | Immutable S3 JSON/JSONL inputs; curated Parquet with versioned dataset manifests. S3 Tables/Iceberg remains a later option |
+| Queries, authorized artifact delivery and stable result links | Insights API and UI; bounded DuckDB workers query authorized Parquet manifests for initial requirements/test analytics |
 | Test scheduling, execution and required CI checks | Consumer's CI/execution system |
 
-S3 Tables is a separate bucket type from the general purpose artifact bucket.
-Copying JSON/Parquet objects into a prefix does not commit rows to an Iceberg
-table; normalization must use an Iceberg-compatible writer/query engine. The
-transactional store handles admission and current state while analytical writes
-are delayed. It is not a second source of historical test facts.
+DuckDB is the query engine, not a shared transactional service or a database file
+committed to GitHub. S3 dataset manifests pin immutable Parquet files and their
+input/schema provenance. If the later S3 Tables option is adopted, use a supported
+Iceberg writer/catalog integration; copying Parquet to S3 is not an Iceberg commit.
+The transactional control plane handles admission and current state while
+analytical publication is delayed. It is not a second source of historical facts.
 
 GitHub Actions continues to produce its native console logs when a consumer uses
 it. S3 becomes the retained evidence store; moving uploads does not disable the
@@ -174,6 +186,7 @@ An external project follows the same process as ADP:
 | Project administrator | Manage source bindings, publisher/read grants and project settings within tenant limits |
 | Publisher service principal | Register runs, upload assigned artifacts and publish results for its connection/project; no implicit read or project-management permission |
 | Project viewer | Read authorized results and ordinary artifacts; sensitive-artifact access may require a separate grant |
+| Acceptance assessor | Record criterion assessments under a separate human/policy grant; ordinary publishers cannot self-assign acceptance |
 | Support/operator | Operate the service; inspect tenant content only through explicit, time-bounded, audited access |
 
 These are capability permissions to map onto ADP's existing role/policy system,
@@ -209,6 +222,9 @@ Version the contracts and publish schemas before implementing integrations.
 | `POST /engineering-insights/v1/projects` | Authorized project creation under the resolved ADP tenant |
 | `POST /engineering-insights/v1/projects/{project_id}/connections` | Register a source binding; manage grants through authorized control-plane operations |
 | `POST /engineering-insights/v1/projects/{project_id}/catalogs` | Validate and snapshot a versioned catalog; project-local IDs and typed parent links |
+| `POST /engineering-insights/v1/projects/{project_id}/requirements/artifacts` | Allocate a bounded project/connection-scoped source-snapshot upload independently of a test run |
+| `POST /engineering-insights/v1/projects/{project_id}/requirements/publications` | Validate and finalize a story/criteria snapshot publication with exact artifact and source-version references; used by collectors and registered requirements publishers |
+| `POST /engineering-insights/v1/projects/{project_id}/assessments` | Separately authorize the assessor and record an evidence-bound criterion assessment; ignore body assertions of assessor authority |
 | `POST /engineering-insights/v1/projects/{project_id}/runs` | Admit a run with an idempotency key; return a server run ID and stable result locator |
 | `POST /engineering-insights/v1/runs/{run_id}/artifacts` | Allocate bounded uploads tied to this publisher, run and attempt; return exact upload instructions |
 | `POST /engineering-insights/v1/runs/{run_id}/publications` | Validate artifact IDs/checksums and reported completion; return durable publication receipt and ingestion state |
@@ -216,7 +232,14 @@ Version the contracts and publish schemas before implementing integrations.
 | `GET /engineering-insights/v1/projects/{project_id}/results` | Bounded, paginated analytical views with authorized filters |
 | `GET /engineering-insights/v1/artifacts/{artifact_id}/download` | Reauthorize and return a short-lived download or authenticated stream |
 
-A project-bound idempotency key is additionally scoped by connection and operation.
+The proposed HTTP API version is independent of the lineage payload version;
+these publications declare `schema_version=2.0`. Requirements use their own
+admission/upload/publication state because a story may exist before any test run.
+The collector uses the same project/source authorization and publication checks
+as a registered external publisher. A run links to an existing immutable
+requirements snapshot rather than causing issue history to be rewritten.
+
+For every publication, a project-bound idempotency key is scoped by connection and operation.
 The same key and semantic payload returns the existing resource; a different
 payload conflicts. A CI rerun or test retry has a new attempt identity, not a
 replacement of the old result. Return publication receipt before analytics are
@@ -278,8 +301,8 @@ flowchart LR
     E -->|Accepted manifest| D
     D -->|Manifest notification| F[SQS ingestion queue]
     F --> G[Validate and normalize in bounded workers]
-    G --> H[S3 Tables: Iceberg]
-    H --> I[Athena query service]
+    G --> H[S3 Parquet and immutable dataset manifests]
+    H --> I[Bounded DuckDB query workers]
     I --> J[Authorized Insights API and UI]
     J -->|Reauthorized artifact download| D
     F --> K[Dead-letter queue]
@@ -299,12 +322,14 @@ prefix cannot bypass admission. The manifest means evidence was durably accepted
 not that its assertions passed or are independently verified. Coordinate the
 transactional publication record and manifest notification with an outbox or
 reconciliation protocol: a crash between stores must be recoverable. Consumers
-must not assume an atomic transaction spans the control store, S3 and Iceberg.
+must not assume an atomic transaction spans the control store and S3 dataset publication.
 
-Start with micro-batched writes through a supported Iceberg writer. Athena DML
-is a candidate after catalog integration; verify the required operations and
-concurrency behavior in the chosen Region/workgroup. Do not issue a SQL write
-per log line. S3 Tables manages table maintenance, not application deduplication.
+Micro-batch and compact Parquet files, then publish an immutable dataset manifest
+and conditionally advance the authorized catalog pointer. Readers use only the
+manifest-listed files. Serialize publication or resolve pointer conflicts; retain
+the previous usable snapshot on failure. Deduplication remains an application
+responsibility. See the architecture's storage decision for future Iceberg cutover
+and DuckDB resource/isolation requirements.
 
 Register runs before tests begin when the producer supports it. A provider
 completion collector or heartbeat/timeout reconciler records cancelled/abandoned
@@ -358,13 +383,16 @@ that scope, even when physical storage is already isolated.
 
 | Table | Row grain and purpose |
 |---|---|
-| `runs` | One source run attempt with source connection, reported/verified provenance, trigger, source/deployed revisions, timing and execution verdict |
+| `story_revisions` | Tracker brief/state and exact raw snapshot; edits never overwrite history |
+| `acceptance_criteria` | Story-qualified criterion ID, text, lifecycle and exact story revision |
+| `acceptance_assessments` | Authorized criterion verdict, exact results/manual evidence, assessor, time and policy snapshot |
+| `runs` | One logical pack/workflow execution per source attempt; v2 `test_run` revisions preserve state transitions without multiplying run counts |
 | `suite_runs` | One suite/job attempt with mechanism, executor, cleanup, evidence and ingestion state |
 | `test_definitions` | One versioned stable test definition with native selector, source location when supplied, framework and mapping status |
 | `test_results` | One parameterized/fixture-qualified test instance attempt and retry, with raw/normalized outcomes, duration and failure category |
 | `coverage_definitions` | One versioned project-local module/feature/scenario definition and its typed parent relationship |
-| `test_scenario_map` | One versioned test-to-scenario relationship; shared definitions do not duplicate executed tests |
-| `selection_items` | One intended test/scenario selection with required/optional status, prerequisites and gap reasons |
+| `coverage_mappings` | v2 `coverage_mapping` criterion–scenario or scenario–test relationship; shared definitions do not duplicate executed tests |
+| `run_tests` | One v2 `run_test` planned instance, pinning run, test definition, scenarios and criteria; this replaces the earlier `selection_items` name |
 | `artifacts` | One immutable accepted object reference, checksum, media type, classification, retention and availability state |
 | `measurements` | One typed measurement with value, unit, source, observation interval and aggregation semantics |
 | `policy_evaluations` | One versioned acceptance-policy evaluation against pinned evidence, evaluator version and result; separate from producer-reported outcome |
@@ -372,7 +400,8 @@ that scope, even when physical storage is already isolated.
 Deterministic logical keys include tenant, project, connection, source-native run,
 source attempt, suite/job instance, test instance and retry. The same native IDs
 in two connections or projects must not collide. Deduplication is a writer
-responsibility; S3 Tables does not enforce application primary keys. Choose
+responsibility; neither Parquet nor a later S3 Tables projection enforces
+application primary keys. Choose
 partitioning using volume/time/query patterns, not high-cardinality test/run IDs.
 Document and benchmark table/namespace growth before broad tenant rollout.
 
@@ -397,19 +426,19 @@ consumer policies outside the shared ingestion service.
 ## Isolation, resource controls and data lifecycle
 
 For the first ADP-hosted deployment, use one regional private artifact store with
-service-enforced tenant/project prefixes and exact-object upload grants. Start
-with tenant-separated S3 Tables namespaces/table resources governed by backend
-IAM/catalog permissions. Namespace names or SQL predicates alone are not an
-authorization boundary. Within a tenant, project rows may share tables, but only
-the authorized query service can execute access-controlled views. Consumers get
-no direct bucket-list or arbitrary Athena/SQL credentials in v1. Dedicated
-buckets, accounts, customer-managed storage and direct BI access are later
+service-enforced tenant/project prefixes and exact-object upload grants. Select
+only tenant/project-authorized dataset manifests and files for each
+DuckDB query worker, backed by scoped service IAM and current project grants.
+Namespace names or SQL predicates alone are not an authorization boundary.
+Consumers get no direct bucket listing, arbitrary SQL or filesystem/extension
+access through the service. Dedicated buckets, accounts, customer-managed storage
+and direct BI access are later
 isolation tiers requiring their own policy and operational design.
 
 The query service resolves current project grants, uses approved parameterized
 query templates, enforces tenant/project filters and binds query IDs/results to
 the same scope. Pagination tokens, saved searches, caches, exports and downloads
-must be scoped too. Restrict Athena query-result storage; knowing a query ID or
+must be scoped too. Restrict query spill, cache and export storage; knowing a query ID or
 result key never grants access. Auth checks apply again when polling a query or
 retrieving an export. A project reader must not infer other projects' existence,
 names, aggregates or artifact metadata through errors or cached responses.
@@ -437,8 +466,9 @@ or cleanup state out of Insights. The ADP CLI adapter must preserve its existing
 separation between publishable reports and private state.
 
 Retention is policy-versioned by artifact class and bounded by tenant settings.
-Choose object version lifecycle, Iceberg snapshot expiry, normalized fact
-retention and backup handling together. Deletion/offboarding first revokes
+Choose object version lifecycle, dataset-manifest expiry (and Iceberg snapshot
+expiry if adopted), normalized fact retention and backup handling together.
+Deletion/offboarding first revokes
 publish/read grants, then purges or expires artifacts, query results, caches,
 analytical rows and historical snapshots according to policy. Do not describe a
 row tombstone as complete erasure while old snapshots or object versions remain.
@@ -449,8 +479,9 @@ replication are separate requirements to resolve before promising either.
 ## Reliability and compatibility
 
 Queue deliveries can repeat or arrive out of order. Deduplicate by scoped
-publication identity/checksum, coordinate conflicting writes, retry Iceberg commit
-conflicts, quarantine malformed input and replay from accepted manifests. Preserve
+publication identity/checksum, coordinate conflicting dataset publications, retry
+conditional catalog-pointer conflicts, quarantine malformed input and replay
+from accepted manifests. Preserve
 source event time, service receipt time and ingestion time. Corrections and
 reprocessing reference previous publications; repeated delivery does not count
 as another test attempt.
@@ -472,6 +503,7 @@ so a project can leave the service.
 
 | Adapter/domain | Initial responsibility | Status |
 |---|---|---|
+| GitHub Issues requirements collector | Verify scoped source events, snapshot briefs/identified criteria, reconcile missed edits and preserve requirements revisions | Proposed; v2 records and fixtures exist, collector does not |
 | Generic HTTPS publisher | Run admission, bounded artifact upload, publication receipts and status | Proposed v1 foundation |
 | JUnit XML adapter | Normalize supported pytest/JUnit results and preserve native selectors/properties | Proposed v1 parser; dialect differences require fixtures |
 | GitHub Actions publisher/collector | Bind verified workflow metadata, publish supported outputs and link checks to Insights | Proposed first provider adapter; OIDC exchange is a distinct milestone |
@@ -499,7 +531,7 @@ short check summaries and stable Insights links.
 |---|---|
 | 1. Contracts | Versioned API/envelope/catalog schemas, role mapping, source trust rules, limits and error/status semantics; fixtures from two unrelated projects |
 | 2. Shared service foundation | Project onboarding, identity/grants, transactional admission, artifact sessions, immutable manifests, audit and revocation; cross-project/tenant isolation demonstrated |
-| 3. Analytics | Queue/replay, parsers, S3 Tables integration, authorized query views, deletion/retention and resource limits; duplicate and crash recovery validated |
+| 3. Analytics | Queue/replay, parsers, Parquet snapshot publication, bounded DuckDB views, deletion/retention and resource limits; duplicate and crash recovery validated |
 | 4. External pilot plus ADP | One independent generic/non-GitHub consumer and ADP regression use the same service; qualification consumers migrated without weakening their checks |
 | 5. Product access | Project/run/module views, artifact downloads, completeness/freshness indicators, exports and operator monitoring; measured service objectives and supported adapter matrix |
 

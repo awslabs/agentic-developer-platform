@@ -71,6 +71,8 @@ jobs:
           src/components/checkRunStreamer.token-rotation.test.ts
           src/github-comments.test.ts
           src/human-communication.test.ts
+          src/pm-issue-authoring.test.ts
+          src/agent-pm-sub-issues.test.ts
           src/operations-prompt.test.ts
           src/aidlc-presentation.test.ts
           src/aidlc-communication.test.ts

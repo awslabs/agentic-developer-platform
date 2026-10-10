@@ -703,7 +703,7 @@ def test_agent_specific_ignore_preserves_only_required_contract_paths():
     # The context intentionally starts deny-all. Preserve the exact copied
     # contracts without admitting every sibling rule or repository artifact.
     assert "**" in patterns
-    for directory, name in [("agents", "issue-authoring.md"), ("templates", "developer-issue.md")]:
+    for directory, name in [("agents", "issue-authoring.md"), ("agents", "issue-delivery-review.md"), ("templates", "developer-issue.md"), ("templates", "epic-issue.md")]:
         assert f"!rules/{directory}/" in patterns
         assert f"!rules/{directory}/{name}" in patterns
         assert f"!rules/{directory}/**" not in patterns

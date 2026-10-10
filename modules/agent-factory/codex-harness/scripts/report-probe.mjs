@@ -48,6 +48,10 @@ export async function captureReportProbe(persona, model) {
   function canonical(v) { return Array.isArray(v) ? '[' + v.map(canonical).join(',') + ']' : v && typeof v === 'object'
     ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canonical(v[k])).join(',') + '}' : JSON.stringify(v); }
   const serialized = canonical(body);
+  // Keep the inline PM contract within the existing request budget and the
+  // native runner's 128 KiB stdout buffer after JSON escaping.
   if (Buffer.byteLength(serialized) > 65536) throw new Error('Report probe exceeds bound');
-  return { body: serialized, digest: createHash('sha256').update(serialized).digest('hex') };
+  const captured = { body: serialized, digest: createHash('sha256').update(serialized).digest('hex') };
+  if (Buffer.byteLength(JSON.stringify(captured)) > 128 * 1024) throw new Error('Report probe capture exceeds transport bound');
+  return captured;
 }

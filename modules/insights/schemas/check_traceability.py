@@ -20,8 +20,8 @@ SCHEMA_SOURCES = {
 }
 
 
-def source_fields(document, record_type):
-    section, entity = SCHEMA_SOURCES[record_type]
+def source_fields(document, record_type, *, sources=None):
+    section, entity = (sources or SCHEMA_SOURCES)[record_type]
     current_section = None
     current_entity = None
     fields = {}
@@ -39,7 +39,7 @@ def source_fields(document, record_type):
         if not line.startswith("|"):
             continue
         cells = [cell.strip() for cell in line.strip("|").split("|")]
-        if len(cells) < 3:
+        if len(cells) < (3 if entity else 2):
             continue
         if entity:
             current_entity = cells[0] or current_entity
@@ -68,7 +68,10 @@ def schema_properties(node, path=""):
 def main():
     try:
         document = SOURCE_DOCUMENT.read_text()
-        schemas = {path.name.removesuffix(".schema.json") for path in SCHEMA_DIR.glob("*.schema.json")}
+        schemas = {
+            path.name.removesuffix(".schema.json")
+            for path in SCHEMA_DIR.glob("*.schema.json")
+        }
         failures = 0
         for record_type in sorted(schemas | SCHEMA_SOURCES.keys()):
             if record_type not in SCHEMA_SOURCES:
@@ -80,10 +83,15 @@ def main():
             section = SCHEMA_SOURCES[record_type][0]
             for field, path in schema_properties(schema):
                 if field not in fields:
-                    print(f"{record_type}{path}: no source field in section {section}", file=sys.stderr)
+                    print(
+                        f"{record_type}{path}: no source field in section {section}",
+                        file=sys.stderr,
+                    )
                     failures += 1
                 else:
-                    print(f"{record_type}{path} -> {SOURCE_DOCUMENT}:{fields[field]} (section {section})")
+                    print(
+                        f"{record_type}{path} -> {SOURCE_DOCUMENT}:{fields[field]} (section {section})"
+                    )
         return 1 if failures else 0
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)

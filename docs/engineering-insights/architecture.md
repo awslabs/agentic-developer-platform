@@ -38,6 +38,12 @@ different record shape requires a new schema version rather than changing the
 meaning of v1. Later emitters consume these files; this change adds no emitter
 or deployed service.
 
+The additive [requirements/test analytics v2 contract](lineage-schema.md#11-requirements-and-test-analytics-v2)
+now distinguishes story and criterion revisions, coverage mappings, test
+definitions, pack runs, planned instances, results/attempts and acceptance
+assessments. v1 delivery contracts remain unchanged. Both versions have offline
+schema tests; neither implies an implemented ingestion or acceptance service.
+
 The [worked fixtures](../../modules/insights/schemas/README.md) use a public
 closed story as context. Its deployment example is synthetic and must not be
 interpreted as observed rollout or live acceptance.
@@ -54,9 +60,113 @@ interpreted as observed rollout or live acceptance.
 
 **Current:** ADP's operational tables and private diagnostic artifact storage are not an Insights evidence catalog, cross-source linker or computed ROI scorecard. Existing receipts can be inspected at their sources, subject to their existing access controls.
 
-**Target (documentation: EI-D01; delivery: EI-E1 W2 store/catalog story pending):** The Insights-owned evidence store retains immutable source records, revisions and manifests under the project boundary; a queryable catalog (the [lineage storage proposal](lineage-schema.md#8-storage-on-aws) describes Iceberg/S3 Tables and Athena-class views) exposes accepted records, quarantined records and mapping versions. Transactional project grants, connection state, idempotency and publisher state belong in the operational control plane rather than in analytics tables. Insights readers consume emitted records and authorized source-connection evidence, **never engine or gateway tables directly**.
+**Target (documentation: EI-D01; delivery: EI-E1 W2 store/catalog story pending):** The Insights-owned evidence store retains immutable source records, revisions and manifests under the project boundary. For initial requirements/test analytics, section 3.1 selects S3 Parquet and DuckDB. The broader [lineage storage proposal](lineage-schema.md#8-storage-on-aws) retains Iceberg/S3 Tables and Athena-class views as a later option. The catalog exposes accepted records, quarantined records and mapping versions. Transactional project grants, connection state, idempotency and publisher state belong in the operational control plane rather than in analytics tables. Insights readers consume emitted records and authorized source-connection evidence, **never engine or gateway tables directly**.
 
 **Target (documentation: EI-D01; delivery: EI-E1 W3 metrics/scorecard stories pending):** Link the story to its tasks, calls, PRs, tests, deployment and incidents. Calculate the [six outcome metrics](agentic-engineering-insights-overview.md#61-layer-1-the-six-outcome-metrics-in-the-ai-roi-scorecard) using their stated denominators and evidence windows, with detail and agent/cohort comparisons. The scorecard UI reads those versioned views and the relevant business-case targets; it does not calculate spend by counting tokens or claim a production result from a merge. Every rendered number has an adjacent data-trust state (source freshness, coverage, link rate, reconciliation and mapping version). Suppress a number below its trust floor rather than displaying an apparently precise but unsupported value. Team/cohort reporting is the default, not developer ranking.
+
+### 3.1 Requirements and test analytics storage decision
+
+**Design decision, 2026-10-10; implementation pending:** the first requirements
+and test analytics query path uses **DuckDB over curated Parquet in private S3**.
+This is a bounded extension of delivery lineage, not replacement of the existing
+cost, PR, deployment or incident records and scorecard definitions. The checked-in
+change delivers schemas, examples and validation, not a database, collector,
+query API or AWS deployment.
+
+```text
+GitHub Issues (brief + identified criteria)    CI / test harnesses
+                  ↓                                 ↓
+        Verified project-scoped collectors / admitted publishers
+                  ↓                                 ↓
+        Immutable S3 source snapshots, reports and normalized JSONL
+                                  ↓
+                Validate links → Compact curated Parquet
+                                  ↓
+                    Published dataset manifest
+                                  ↓
+                 DuckDB behind authorized Insights API
+                                  ↓
+         Requirements coverage / execution history / acceptance evidence
+```
+
+| Data | Authoritative source / retained representation |
+|---|---|
+| Story brief, acceptance criteria and tracker state | GitHub Issues for ADP; other registered trackers via adapters. Immutable JSON snapshots in S3 preserve observed revisions |
+| Modules, features, scenarios, definitions and mappings | Consumer's versioned catalog; ADP keeps its JSON registry in GitHub. Snapshot each catalog publication |
+| Run, intended selection, test results and retries | Execution provider plus authenticated evidence; normalized JSONL under project scope |
+| Accepted analytical datasets | Curated Parquet files and immutable dataset manifests referencing exact inputs, object versions/checksums, schema/parser/mapping versions and completeness |
+| Query execution | DuckDB in bounded service workers; local database/cache files are disposable, not an authoritative shared database |
+| Project grants, connector cursors, publication state and idempotency | Existing operational control plane through explicit interfaces; no direct gateway database access |
+| Spreadsheet review | Generated CSV exports from authorized versioned views; no independently edited CSV source of truth |
+
+Collectors capture issue creation/edits/state changes and reconcile missed events;
+[lineage section 11.2](lineage-schema.md#112-story-revision-story_revision) defines
+identity, ordering, deletion and extraction behavior. Requirements snapshots are
+independent of runs. A run pins catalog, requirements and intended-selection
+manifests; changing a GitHub issue later cannot change its historical verdict.
+Stories without identifiable criteria remain visible as requirements gaps.
+
+The normalizer validates records and resolves references before publishing a
+dataset. It micro-batches and compacts files by tenant/project, record type and
+time window; do not partition by high-cardinality test/run IDs. Write new files,
+then publish an immutable manifest, and advance the authorized catalog pointer
+conditionally. A failed publication must leave the previous complete snapshot
+queryable. Readers query only manifest-listed files, never an unrestricted S3
+glob containing unfinished writes. Serialize publication per dataset or use
+compare-and-swap; S3 does not supply multi-object transactions. Replays,
+corrections and late events append evidence and create a new dataset version.
+Each dataset also selects one effective revision per logical record, with
+source-order/correction provenance. Aggregate those selected revisions rather
+than counting every historical copy. Preserve all result-attempt identities;
+choosing a corrected result revision must not erase an earlier failed attempt.
+
+DuckDB workers use approved parameterized queries and server-resolved authorized
+object lists. Arbitrary SQL, S3 paths, external URLs, extension loading and
+filesystem access are not exposed to callers. Apply project grants before
+choosing data, constrain service IAM to the selected storage scope, and bound
+memory, spill space, scanned bytes, concurrency and execution time. Scope caches,
+exports and pagination to project grants and dataset version; reauthorize reads
+and exports. This requires service integration and isolation tests: a SQL WHERE
+clause or a Parquet partition name alone is not authorization. Keep sensitive
+raw requirements, screenshots and transcripts under their retention/access rules.
+
+S3 Tables/Iceberg remains a later option when transactional table management,
+multi-writer ingestion or cross-engine access is needed. It is not required for
+the first DuckDB path, and these schema changes do not provision it. Before that
+cutover, prove supported catalog/authentication integration, snapshot consistency,
+schema evolution, scoped access and retention/deletion with the chosen DuckDB or
+Athena versions. Preserve logical IDs and reference semantics across engines;
+copying JSONL/Parquet into S3 is not an Iceberg commit.
+
+### 3.2 Contract and delivery follow-through
+
+The [epic/story authoring contract](issue-authoring.md) specifies the upstream
+IDs, acceptance criteria and scenario mappings for humans and agents. Templates
+and an offline format checker are available; issue ingestion remains follow-on work.
+
+The [v2 lineage](lineage-schema.md#11-requirements-and-test-analytics-v2) is the
+canonical grain for new requirements/test analytics. The shared README's
+analytical tables project those records; v1 job/test-attempt evidence requires
+the explicit compatibility mapping in section 11.11. Do not silently convert
+old job summaries into test-level results. Acceptance remains a separately
+authorized assessment with a pinned policy or accountable human decision.
+
+Follow-on delivery work must include the issue connector and reconciliation,
+catalog/selection publishers, reference resolver and legacy adapter, Parquet
+publisher, authorized DuckDB views and acceptance assessor. These are requirements
+for EI-E1 planning, **not newly filed or completed delivery stories**. Before
+release, demonstrate:
+
+- Duplicate/out-of-order issue events preserve version history; a missed edit
+  and ambiguous criterion IDs cannot produce complete requirements coverage.
+- An edited criterion does not inherit acceptance from an older run; manual
+  evidence and policy identity remain attributable.
+- Failed then passed retries remain two results for one planned instance;
+  unreported planned tests cannot become passes or disappear from completeness.
+- Repeated source IDs across projects cannot join or leak through queries,
+  artifact references, caches or exports; revoke access during an active query.
+- A crashed Parquet publication leaves the prior snapshot usable; replay does
+  not double-count results; v1 job evidence stays out of test-level denominators.
 
 ## 4. Publish results back to planning and Control
 

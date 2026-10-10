@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'modules/agent-factory/codex-harness/**'
+      - 'modules/agent-factory/rules/**'
       - 'docs/task-api/contracts/v1/**'
       - 'modules/gateway/src/agentauth/task*.py'
       - 'modules/gateway/src/tasks/**'
@@ -27,6 +28,7 @@ on:
     branches: [main]
     paths:
       - 'modules/agent-factory/codex-harness/**'
+      - 'modules/agent-factory/rules/**'
       - 'docs/task-api/contracts/v1/**'
       - 'modules/gateway/src/agentauth/task*.py'
       - 'modules/gateway/src/tasks/**'

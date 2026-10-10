@@ -2,7 +2,7 @@
 
 **Purpose:** the detailed lineage design supporting the [Agentic Engineering Insights overview](agentic-engineering-insights-overview.md). Start with the overview's [high-level lineage](agentic-engineering-insights-overview.md#53-lineage-at-a-glance), then use this document for proposed record fields, identifier sources, relationships and validation checks.
 
-**Status:** proposed record design, not a deployed API or a final machine-readable contract. The overview owns the [six scorecard metric definitions](agentic-engineering-insights-overview.md#611-exact-definitions-and-collection-methods) and [data-trust rules](agentic-engineering-insights-overview.md#64-layer-4-data-trust-shown-next-to-every-number). Section 7 here maps those metrics to evidence. Identifier encoding, adapter contracts and the implementation questions in section 10 require confirmation. The shared service's [tenant/project authority and initial scope](README.md#product-boundary-and-ownership) also apply; these outcome extensions do not establish that the service implements them today.
+**Status:** lineage design with checked-in v1 producer schemas and additive v2 requirements/test schemas; not a deployed API or ingestion service. The overview owns the [six scorecard metric definitions](agentic-engineering-insights-overview.md#611-exact-definitions-and-collection-methods) and [data-trust rules](agentic-engineering-insights-overview.md#64-layer-4-data-trust-shown-next-to-every-number). Section 7 here maps those metrics to evidence. Sections 3.3/3.8 preserve v1 semantics; section 11 specifies v2. Other adapter contracts and the implementation questions in section 10 remain open. The shared service's [tenant/project authority and initial scope](README.md#product-boundary-and-ownership) also apply; these outcome extensions do not establish that the service implements them today.
 
 **Scope:** software delivery only. Cost comes from the AI Budget Controller. Business results such as checkout conversion stay in product analytics and arrive only as a read-only feed linked by Release ID.
 
@@ -35,7 +35,9 @@ Task ↔ Commit SHA ↔ Pull Request
 Human effort records → Task / Story / Team reporting period
 
 ACCEPTANCE AND QUALITY
-Story ↔ Scenario ↔ Test → Test Run (each attempt retained)
+Story revision → Acceptance criterion revision ↔ Scenario revision ↔ Test definition
+Test Run → Planned test instances → Test results (each attempt retained)
+Acceptance assessment → Criterion revision + Results / manual evidence
 Commit SHA + Build → Test Run, Coverage, Scan finding
 Pull Request → Review, Quality gate result
 
@@ -50,7 +52,7 @@ Eval ID → Eval Run → Model version + dataset/prompt versions
 The business path is a simplified reading view. Product/initiative and funding relationships can be many-to-many and are stored as dated links. See section 4 for cardinalities, attribution and aggregation rules. Tenant + Insights Project scopes every endpoint, including product and initiative records.
 
 **The two joins that matter:**
-- **Story ↔ Scenario:** links what was asked for to what was tested.
+- **Story revision → Criterion revision ↔ Scenario:** links the exact requirement to what was tested; section 11 defines the v2 contracts.
 - **Commit SHA:** links the work that produced the code (Task) to the quality results on that code (Test Run, scans, reviews).
 
 ---
@@ -123,6 +125,9 @@ Funding targets are recorded as qualified Business Case → Initiative/Epic rela
 | `status`, `owner` | | Tracker |
 
 ### 3.3 Story
+
+These fields are the preserved **v1 metadata contract**. New story briefs and
+versioned criteria use [section 11](#11-requirements-and-test-analytics-v2).
 
 | Field | Example | Source |
 |---|---|---|
@@ -218,6 +223,11 @@ A release does not sit above an epic. A story can appear in several releases; re
 
 ### 3.8 Scenario, Test, Test Run
 
+This table preserves **v1 semantics**: its Test Run is an individual test attempt,
+not a regression-pack execution. New producers use section 11's separate
+`test_run`, `run_test` and `test_result` contracts. Do not combine these grains in
+one run-count metric. Section 11.11 defines the historical mapping rules.
+
 | Entity | Field | Example | Source |
 |---|---|---|---|
 | Scenario | `scenario_id` | `SCN-0042` | Stable Gherkin tag or test management identity; story membership is a separate link |
@@ -296,10 +306,13 @@ Use the [approved enterprise mapping in overview section 5.5](agentic-engineerin
 | Story | Release | n → n | calculated from commits in the release | No, once released |
 | Release | Deployment | 1 → n | `release_id` on Deployment | No |
 | Deployment | Incident | 1 → n | `caused_by_deployment_id` | Set during the incident review |
-| Story | Scenario | n → n | tags | Yes (regression scenarios added later) |
-| Scenario | Test | n → n | versioned annotation/mapping | Yes |
-| Test | Test Run | 1 → n | `test_id` on Test Run | No |
-| Commit | Test Run, Coverage, Scan finding | 1 → n | `commit_sha` | No |
+| Story revision | Criterion revision | 1 → n | Exact story reference; stable story-qualified criterion IDs | Append revisions |
+| Criterion revision | Scenario revision | n → n | v2 `coverage_mapping` | Append revisions |
+| Scenario revision | Test definition revision | n → n | v2 `coverage_mapping` | Append revisions |
+| Test Run (v2 pack) | Run test | 1 → n | Intended selection and pinned definition/requirement references | Explicit plan amendments |
+| Run test | Test result | 1 → n | One result per attempt; corrections append revisions | Preserve retries |
+| Acceptance assessment | Criterion revision / Test results | n → n | Exact evidence references, accountable assessor and policy | Append assessments |
+| Commit | Test Run, Coverage, Scan finding | 1 → n | v2 run `source_revision`; legacy quality records `commit_sha` | No |
 
 ### 4.1 Business-context links and rollups
 
@@ -395,6 +408,12 @@ Unfinished, abandoned and corrective work remains in the EI-05/EI-06 numerators.
 
 ## 8. Storage on AWS
 
+The table below is the broader ROI storage target. For the initial requirements
+and test analytics implementation, [architecture section 3.1](architecture.md#31-requirements-and-test-analytics-storage-decision)
+selects private S3 snapshots/JSONL, curated Parquet and DuckDB. S3 Tables/Athena
+remain a later governed-table option; raw files do not automatically populate
+Iceberg tables. That decision does not alter the existing module infrastructure.
+
 | Layer | What | Service |
 |---|---|---|
 | Raw files | JUnit XML, SARIF, coverage reports, webhook payloads | Amazon S3 (lifecycle to cheaper tiers; longer retention for payments code) |
@@ -462,3 +481,258 @@ without changing the existing UI read model. Version-1 boards remain readable
 with absent fields defaulted in memory and no file rewrite. This repository
 history is evidence for later ingestion, not a replacement for the platform's
 execution-run identity or a deployed Insights service.
+
+## 11. Requirements and test analytics v2
+
+**Contract status:** additive, machine-readable `lineage/v2` contracts and offline
+validation fixtures are checked in under `modules/insights/schemas`. Ingestion,
+GitHub issue synchronization, DuckDB queries and acceptance evaluation remain
+proposed services. Sections 3.3 and 3.8 preserve the existing v1 field definitions
+for historical consumers. New requirements/test analytics use this section;
+existing delivery, task, call, PR, deployment and incident lineage stays intact.
+
+```text
+Story revision → Acceptance criterion revision ↔ Scenario revision ↔ Test definition revision
+                                                      ↑
+Module revision → Feature revision ────────────────────┘
+
+Test run → Run test (planned instance, pinned definitions and criteria)
+                  → Test result (one attempt) → Artifact references
+
+Acceptance assessment → Criterion revision + Result references / manual evidence
+```
+
+Criteria–scenario and scenario–test links are many-to-many, explicit, versioned
+records. A criterion can require several scenarios; one test can support several
+criteria. Executing that test counts once per instance/attempt, not once per link.
+Do not infer acceptance from a tracker checkbox, a closed story, an uploaded
+report or an eventual passing retry.
+
+### 11.0 Standard v2 envelope
+
+The scoped source fields from section 3.0 apply, with `schema_version = 2.0`.
+Every v2 record additionally has:
+
+| Field | Meaning |
+|---|---|
+| `record_type` | One of the v2 record types below; schema discriminator |
+| `record_id` | Stable logical identity within tenant, project, connection and record type |
+| `record_revision` | Immutable version of that logical record; never a moving `latest` reference |
+
+A revision does not create another logical test or another execution attempt.
+Canonical keys are `(tenant_id, project_id, source_connection_id, record_type,
+record_id, record_revision)`. A run rerun has a new logical run identity, derived
+from its source run and source attempt. Run state transitions instead append
+revisions of the same logical run. References to an admitted run revision remain
+valid after completion; current-run views group by the stable scoped identity.
+
+Source events deduplicate by scoped delivery ID, record type, ID and revision.
+Same identity/revision with different bytes is a conflict to quarantine, never
+an overwrite. Identical redeliveries do not create additional results. Hash the
+canonical normalized payload to detect conflicts, retaining parser version and
+raw-byte hashes in the publication manifest. Do not use ingestion time as a
+source revision or interpret arrival order as tracker edit order.
+
+### 11.1 Versioned references
+
+All record references use the following shape; source-native IDs alone are not
+sufficient for joins. Artifact references select service-owned, exact objects.
+
+| Field | Meaning |
+|---|---|
+| `tenant_id`, `project_id` | Exact same scope as the containing record; cross-project reporting aggregates authorized views, not cross-scope raw links |
+| `source_connection_id` | Registered source of the referenced record; may differ from the containing record's connection within the same project |
+| `record_type`, `record_id`, `record_revision` | Exact typed record version |
+| `artifact_id`, `version_id`, `sha256` | Artifact reference fields: opaque authorized artifact ID, actual immutable object version, SHA-256 of retained bytes |
+
+The service resolves artifact IDs to private S3 objects and checks project
+ownership, immutable version and digest. An artifact ID or hash grants no read
+permission. The offline validator rejects cross-tenant/project record references
+and backwards execution timestamps, but does not resolve references or authorize
+publishers. The future ingestion service must also validate reference existence,
+connection grants, artifact ownership and graph semantics before accepting joins.
+
+### 11.2 Story revision (`story_revision`)
+
+| Field | Meaning |
+|---|---|
+| `title`, `brief` | Tracker-authored title and complete story brief for this revision; an absent brief is explicitly empty |
+| `source_url` | HTTPS display link; not an instruction for a worker to fetch an arbitrary URL |
+| `source_updated_at` | Source update timestamp, distinct from event and ingestion times |
+| `source_action` | `created`, `edited`, `closed`, `reopened`, `deleted`, `transferred` or `reconciled` |
+| `story_state` | Source state; closed/done does not imply acceptance |
+| `source_snapshot` | Artifact reference to exact retained issue payload bytes |
+| `criteria_extraction_status` | `complete`, `missing` or `ambiguous`; no inferred requirements from ambiguous prose |
+
+GitHub remains authoritative for authoring. Use provider-stable issue and
+repository identities, retaining number/URL as display metadata in the raw
+snapshot. Scope capture to registered repositories and configured story filters.
+Verify webhook signatures and delivery identities; reject unregistered sources.
+Capture creation, edits, closing, reopening and available deletion/transfer events.
+Reconcile periodically using API cursors and backfill existing stories. Missing
+webhooks leave visible freshness gaps; a reconciliation snapshot proves only the
+state fetched, not every intervening edit. Never label a later API response as
+an earlier webhook's exact snapshot. Retain both observations when they differ.
+
+Raw JSON snapshots and normalized JSONL are immutable S3 evidence; normalized
+Parquet is a rebuildable projection. Changes to issue scope or transfers require
+rechecking ownership; they cannot move evidence into another project implicitly.
+Deletion/offboarding follows the shared retention policy, including old object
+versions and analytical snapshots; immutable history is not a promise of
+permanent retention against that policy.
+
+### 11.3 Acceptance criterion (`acceptance_criterion`)
+
+| Field | Meaning |
+|---|---|
+| `story_ref` | Exact `story_revision` owning this criterion version |
+| `criterion_key` | Human-readable key such as `AC-001`, unique within the story |
+| `text` | Verifiable expected behavior, retained verbatim from the designated criteria block |
+| `lifecycle_status` | `active` or `retired`; removed criteria retain historical versions |
+
+Use a story-qualified logical ID, e.g. `issue-42/AC-001`; another story's AC-001
+is different. Preserve the logical ID for wording edits and issue transfers that
+retain source identity. New criteria get new IDs; retired IDs are never reused.
+Pin criteria to the exact story revision, appending a criterion revision when
+that binding or its text changes. An issue template should require explicit IDs.
+Missing or duplicate IDs produce `missing`/`ambiguous` extraction, not guessed
+stable identities. The immutable requirements manifest enumerates the expected
+active criterion revisions; omission cannot be treated as complete acceptance.
+
+### 11.4 Coverage definition (`coverage_definition`)
+
+| Field | Meaning |
+|---|---|
+| `definition_kind` | `module`, `feature` or `scenario` |
+| `name` | Human-readable definition name |
+| `parent_ref` | Null for a module; exact module parent for a feature or feature parent for a scenario |
+| `action`, `expected_result` | Required nonempty text for scenarios; nullable for module/feature definitions |
+
+This is the ADP-compatible optional catalog hierarchy, not a requirement to adopt
+ADP IDs. An adapter for another hierarchy must preserve native identities and
+explicitly map it. The catalog snapshot enumerates the versions of definitions
+and mappings used. Reject cyclic or wrong-kind parent links when resolving them.
+
+### 11.5 Test definition (`test_definition`)
+
+| Field | Meaning |
+|---|---|
+| `name` | Human-readable test name |
+| `source_path`, `selector`, `framework` | Exact stored test location and native selector; manual definitions reference their versioned procedure |
+| `layer` | `unit`, `integration`, `e2e`, `manual` or `check`; a placeholder is not an implemented test |
+| `source_revision` | Immutable source revision containing the definition |
+
+Definition revisions preserve historical selectors and implementations. Coverage
+counts distinguish E2E, local/check and manual tests. Missing implementation is a
+catalog gap, not a synthetic passing test definition.
+
+### 11.6 Coverage mapping (`coverage_mapping`)
+
+| Field | Meaning |
+|---|---|
+| `mapping_kind` | `criterion_scenario` or `scenario_test` |
+| `from_ref`, `to_ref` | Exact criterion → scenario or scenario → test versions, respectively |
+| `lifecycle_status` | `active` or `retired`; revisions preserve mapping history |
+
+Ingestion must confirm that coverage endpoints are scenarios rather than modules
+or features. A mapping declares coverage intent, not a successful execution or
+an acceptance policy. Planned scenario/criterion bindings must be supported by
+the run's pinned mapping snapshot; later mapping edits do not change that run.
+
+### 11.7 Test run (`test_run`)
+
+| Field | Meaning |
+|---|---|
+| `source_run_id`, `source_attempt` | Provider-native pack/workflow run and positive attempt number |
+| `source_revision`, `environment` | Tested code revision and project-scoped target; source revision is not proof of every deployed component digest |
+| `execution_status` | `queued`, `running`, `completed`, `cancelled` or `abandoned`; completion is not a passing or accepted verdict |
+| `started_at`, `ended_at` | UTC timestamps or null when not observed; a terminal observation requires an end time |
+| `selection_status` | `complete` only with an authoritative intended-selection manifest; otherwise `unknown` |
+| `catalog_snapshot`, `requirements_snapshot`, `selection_snapshot` | Exact artifact references, nullable when unavailable; missing snapshots make the corresponding coverage/completeness unknown |
+
+One regression pack execution is one logical run, containing many tests. Keep
+provider job/suite identities in instance IDs and retained reports; do not turn a
+job summary into individual test results. Register the run/plan before execution
+when possible. A completion reconciler records cancelled/abandoned observations;
+provider/reconciler timing provenance must distinguish observed timeout from
+actual process end. Historical imports disclose missing selection/requirements.
+
+### 11.8 Planned test instance (`run_test`)
+
+| Field | Meaning |
+|---|---|
+| `run_ref`, `test_ref` | Exact run and test-definition versions |
+| `instance_id` | Stable instance identity including suite/job/matrix and parameter variant within this run |
+| `parameter_digest` | Nullable SHA-256 of canonical non-secret instance parameters; never hash secret values as a substitute for omitting them |
+| `required` | Whether the selection policy requires this instance |
+| `scenario_refs`, `criterion_refs` | Exact coverage and requirement versions this instance is intended to exercise |
+| `requirement_binding` | `complete` (nonempty known criterion bindings), `unknown`, or explicitly `not_applicable` |
+
+The selection manifest enumerates planned instances and its hash is pinned by the
+run. Freeze the plan before execution or record explicit plan amendments with
+provenance; do not reconstruct a complete plan from only the passing results.
+Selection completeness requires matching every manifest entry to a `run_test`
+record. Run-level requirement coverage also requires a requirements snapshot;
+nonempty bindings on one test do not prove the story's entire coverage.
+
+### 11.9 Test result (`test_result`)
+
+| Field | Meaning |
+|---|---|
+| `run_test_ref` | Exact planned test instance, resolving its run, definition and requirement versions |
+| `attempt` | Positive execution-attempt number within this instance; retries create additional results |
+| `outcome` | `passed`, `failed`, `error`, `skipped`, `blocked` or `cancelled` |
+| `started_at`, `ended_at`, `duration_ms` | Observed timing, nullable when unavailable; duration cannot be negative |
+| `failure_category` | Nullable adapter classification, retaining raw detail in evidence |
+| `artifact_refs` | Exact reports/logs/screenshots; private state and credentials remain outside publishable evidence |
+
+Unique execution keys include the scoped planned-instance identity and attempt;
+corrections append revisions of that result. A retry does not overwrite its
+failure. Derive first-attempt and eventual outcomes separately. No result for a
+planned test means pending/missing evidence while a run is active; after trusted
+completion/reconciliation it is **not run or unreported**, never implicitly
+passed, skipped or failed. Preserve that distinction in analytical views. Reports
+without a plan may have `run_test` records derived by the adapter, but their run
+must retain `selection_status=unknown`; observed tests cannot prove completeness.
+
+### 11.10 Acceptance assessment (`acceptance_assessment`)
+
+| Field | Meaning |
+|---|---|
+| `criterion_ref` | Exact criterion revision being assessed |
+| `result_refs`, `artifact_refs` | Exact supporting test results and/or manual evidence |
+| `verdict` | `accepted`, `rejected`, `blocked` or `inconclusive` |
+| `assessor_type`, `assessor_id` | `human` or authorized `policy`, and accountable identity |
+| `assessed_at` | UTC assessment time |
+| `policy_snapshot` | Required exact policy artifact for automated assessments; nullable for a human decision |
+| `rationale` | Explanation, including manual verification and any policy exceptions |
+
+Accepted assessments require at least one evidence reference. Schema validity
+alone does not authorize an assessor or establish acceptance. The evaluator must
+check producer trust, definition and criterion bindings, code/deployment revision,
+required scenarios, completeness, cleanup and permitted evidence age according
+to the pinned policy. A result mapped to an older criterion cannot silently
+accept a new revision. Cross-revision reuse needs an explicit reviewed policy and
+rationale. Story acceptance is a derived assessment over all active criteria in
+the pinned requirements manifest, with missing criteria shown as inconclusive.
+
+### 11.11 Compatibility and migration
+
+The existing v1 schemas and their default CLI remain unchanged. Use
+`validate.py --version v2` to validate the new fixture set, or additionally
+`--schema <record_type> <file>` for one record. CI validates both versions.
+
+| Historical input | v2 interpretation |
+|---|---|
+| v1 Story metadata | Retain as legacy metadata. Fetch a new source snapshot for a v2 story revision; do not invent an earlier brief or criteria |
+| v1 Test Run proven to be a single test attempt | Adapter may emit run, definition, observed planned-instance and result records when all required identities/provenance can be established; absent original plan stays unknown |
+| v1 Test Run representing only a CI job (including the v1 example fixture) | Retain as legacy job-level evidence. Do not count it as one tested scenario or expand it into invented test results |
+| v1 record of ambiguous grain | Quarantine from v2 test-level aggregates with an explicit migration reason; preserve the original |
+| Existing shared-service `runs`/`test_results`/`selection_items` proposal | Align to v2 `test_run`/`test_result`/`run_test`; distinguish logical runs from run revisions and result attempts |
+
+Migration is a proposed adapter, not delivered by these schemas. It must retain
+raw references and mapping/parser versions, deduplicate legacy/native overlap,
+and state exclusions in metrics. v1 task, commit/PR and deployment records remain
+valid delivery evidence. Do not mutate v1 shapes, relabel a v1 record as v2, or
+reinterpret the v1 `test_run_id` as a pack ID. Other incompatible changes also
+require an explicit version and migration plan.

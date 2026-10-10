@@ -18,5 +18,10 @@
   ],
   "operations": [
     "phases/operations/deployment.md"
+  ],
+  "pm": [
+    "agents/issue-authoring.md",
+    "templates/epic-issue.md",
+    "templates/developer-issue.md"
   ]
 }

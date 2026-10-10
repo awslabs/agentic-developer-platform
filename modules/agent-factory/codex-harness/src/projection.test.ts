@@ -10,6 +10,15 @@ import { COMMON_RULES, phaseRules, projectRules, renderProjection, resolveRuleRe
 import { snapshotPersona, verifySnapshot } from './persona.js';
 const rules = fileURLToPath(new URL('../../rules/', import.meta.url));
 
+test('PM projection supplies full epic/story authoring sources to the model', () => {
+  const projection = projectRules(rules, 'pm', [...COMMON_RULES, 'personas/pm.md', ...phaseRules(rules, 'pm')]);
+  const rendered = renderProjection(projection);
+  for (const source of ['agents/issue-authoring.md', 'templates/epic-issue.md', 'templates/developer-issue.md']) {
+    assert.ok(projection.sources.some(s => s.path === source));
+    assert.ok(rendered.includes(readFileSync(join(rules, source), 'utf8')));
+  }
+});
+
 for (const persona of ['developer', 'reviewer', 'operations', 'operations-story', 'architect', 'product', 'pm', 'aidlc', 'intent-refinement']) {
   test(`${persona}: maintained source selection and deterministic frozen references`, () => {
     const projection = projectRules(rules, persona, [...COMMON_RULES, `personas/${persona}.md`, ...phaseRules(rules, persona)]);

@@ -1,3 +1,4 @@
+import { withPmIssueAuthoring } from './pm-issue-authoring';
 import { hasRepositoryWritePermission } from './utils/comment-authority';
 /**
  * @agent-pm - AIDLC Workflow Orchestrator
@@ -330,7 +331,7 @@ Rules:
     let response = '';
     for await (const event of resilientQuery({
       queryParams: {
-        prompt,
+        prompt: withPmIssueAuthoring(prompt),
         options: {
           model: MODEL,
           cwd: CWD,
@@ -1142,7 +1143,7 @@ async function runQuery(prompt: string, maxTurns: number = 100): Promise<string>
   try {
     for await (const message of resilientQuery({
       queryParams: {
-        prompt,
+        prompt: withPmIssueAuthoring(prompt),
         options: {
           model: MODEL,
           cwd: CWD,
@@ -1422,7 +1423,9 @@ bd dolt push
 
 **After bootstrap, update GitHub Projects** to match Beads state (Projects is for human review, not source of truth).
 
-When creating NEW project structure, use Beads to create the epic and tasks with proper dependencies.
+When creating NEW project structure, author GitHub epics/stories with the supplied
+templates and native parent links. If this workflow uses Beads, keep it as a linked
+local dependency mirror; it must not replace the GitHub acceptance contract.
 
 ### ⛔ MANDATORY: Creating Child Issues (Sub-Issue Linkage)
 
@@ -1431,11 +1434,14 @@ This is a correctness constraint, not a best practice. Without the GraphQL mutat
 
 **Do NOT rely on "Parent: #N" text in the issue body.** That text is cosmetic only. The ONLY way to create a real parent-child link is the \`addSubIssue\` GraphQL mutation below.
 
+Prepare /tmp/child-issue.md from the supplied developer template for each story.
+Fill its lineage, acceptance and scenario tables before filing; do not submit template prompts.
+
 #### For EACH child issue, execute ALL THREE steps:
 
 \`\`\`bash
 # STEP 1 — Create the child issue
-CHILD_URL=$(gh issue create --repo ${REPO_OWNER}/${REPO_NAME} --title "US-1: Task Title" --body "Description here" --label "type: story")
+CHILD_URL=$(gh issue create --repo ${REPO_OWNER}/${REPO_NAME} --title "US-1: Task Title" --body-file /tmp/child-issue.md --label "type: story")
 CHILD_NUM=$(echo "$CHILD_URL" | grep -oE '[0-9]+$')
 
 # STEP 2 — Link it as a native sub-issue of the parent (REQUIRED — without this the child is orphaned)
@@ -2504,7 +2510,7 @@ Be decisive - bias toward simpler depths when the task is clear.`;
     let response = '';
     for await (const event of resilientQuery({
       queryParams: {
-        prompt,
+        prompt: withPmIssueAuthoring(prompt),
         options: {
           model: MODEL,
           cwd: CWD,

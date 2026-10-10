@@ -8,6 +8,13 @@
 
 ---
 
+The [requirements/test analytics v2 extension](lineage-schema.md#11-requirements-and-test-analytics-v2)
+adds immutable story/criterion revisions and separates pack runs, planned tests,
+results and acceptance assessments. The [current storage decision](architecture.md#31-requirements-and-test-analytics-storage-decision)
+uses S3 Parquet and DuckDB for that initial query path. The S3 Tables/Athena
+examples below remain the broader ROI target, not a prerequisite or a claim of
+implemented analytics. The six outcome metric definitions are unchanged.
+
 ## 1. In one paragraph
 
 Agentic Engineering Insights is the measurement part of software delivery when agents do some or most of the work. It collects two kinds of data, **what the work cost** and **how the work went**, links both to the same unit of work (the story), and turns them into a small set of metrics that stay the same as a team moves from agents on a laptop to agents running releases. Its job is to answer one question with evidence: **is agent work making software delivery better, and is it worth what it costs?**
@@ -127,7 +134,7 @@ The diagram is a reading path through relationships. An initiative can span prod
 | Product and delivery work | Product → optional Initiative → Epic → Story → Task | Which product benefits, which delivery project groups the work and which session or agent run performed it |
 | Investment rationale | Business case ↔ Initiative and/or Epic | Which investment funds the work and which targets apply |
 | Spend and human effort | Call → Task → Story; effort records link to the relevant work | What the work consumed, using reconciled cost from the Budget Controller and approved human-effort estimates |
-| Acceptance and quality | Story ↔ Scenario ↔ Test → Test run; test runs, scans and reviews link to the Commit or PR | Whether the code satisfies the requested behavior and quality checks |
+| Acceptance and quality | Story revision → Acceptance criterion revision ↔ Scenario ↔ Test; Run → Planned tests → Results; test runs, scans and reviews link to the Commit or PR | Whether the code satisfies the requested behavior and quality checks |
 | Production delivery | Story ↔ Release → Deployment → linked Incident | When the complete story reached production and whether its deployment caused a failure |
 | Later business results | Release or feature reference shared with product analytics | Which delivered changes can be associated with externally measured adoption, conversion or revenue |
 
@@ -562,9 +569,9 @@ The task creates a **GitHub PR** referencing `PROJ-123`. Commit provenance links
 | Evidence | Authoritative source | Lineage connection |
 |---|---|---|
 | Commit and PR | GitHub | Task ↔ Commit ↔ PR ↔ Story |
-| Acceptance scenario | Xray | Story ↔ Scenario |
+| Acceptance criterion and scenario | Jira and Xray | Story revision → Criterion revision ↔ Scenario revision |
 | Executable test | Version-controlled test code | Scenario ↔ Test |
-| Build and test attempts | GitHub Actions and test reports | Build + Commit + Test → Test run, preserving job/attempt identity |
+| Pack execution and test attempts | GitHub Actions and test reports | Run + Commit → Planned test instances → Results, preserving job/attempt identity |
 | Review decision | GitHub | Review → PR |
 | Scan findings and gate results | Scanner and configured gate evaluator | Finding/result → Commit, PR or deployment |
 

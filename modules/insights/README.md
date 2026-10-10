@@ -9,6 +9,14 @@ this module initially establishes their deployment boundary. No Insights resourc
 are provisioned by an agent or by pull-request CI. Platform administrators apply
 the one-time runner permissions before the first deployment.
 
+The [lineage v2 contracts](schemas/README.md#requirements-and-test-analytics-v2)
+add story/criterion revisions, coverage mappings, distinct test definitions,
+pack runs, planned instances, results and acceptance assessments. The proposed
+initial query path uses S3 snapshots/JSONL, curated Parquet and bounded DuckDB
+workers. Schemas and offline validation exist; issue ingestion, Parquet
+publication, DuckDB services and acceptance evaluation are not implemented by
+this contract change. Existing v1 delivery records remain supported.
+
 The bootstrap policy grants no IAM writes or `PassRole`. Before enabling the
 pipeline, the operator must bootstrap and admit the exact emitter and distiller
 roles with reviewed permission boundaries through `platform/automation-infra`.

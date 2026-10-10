@@ -27,3 +27,57 @@ IDs are fictional. The deployment is **synthetic**: the PR's rollout jobs were
 skipped, so it is not evidence of a real deployment. The test-run fixture is a
 representation of the passing CI job, not an individual JUnit test attempt.
 None of these examples are valid evidence of live acceptance or access grants.
+
+## Requirements and test analytics v2
+
+`lineage/v2/` is an additive contract. It does not modify v1 or implement a
+collector, query service, migration adapter or acceptance evaluator. Its source
+is [lineage section 11](../../../docs/engineering-insights/lineage-schema.md#11-requirements-and-test-analytics-v2).
+The initial S3/Parquet/DuckDB design is in the delivery architecture; there is no
+DuckDB runtime dependency in schema validation.
+
+| Record type | Grain |
+|---|---|
+| `story_revision` | Exact observed brief/state and retained source snapshot |
+| `acceptance_criterion` | One identified criterion bound to an exact story revision |
+| `coverage_definition` | Versioned module, feature or scenario |
+| `test_definition` | One stable executable/manual test definition revision |
+| `coverage_mapping` | One versioned criterion–scenario or scenario–test link |
+| `test_run` | Pack/workflow execution for one provider attempt, with explicit state revisions |
+| `run_test` | Intended test instance, including matrix/parameters and pinned requirement bindings |
+| `test_result` | One attempt of one planned instance; retries remain separate |
+| `acceptance_assessment` | Attributable verdict for an exact criterion, with evidence and policy when automated |
+
+Every record has a `2.0` envelope. Record references carry tenant, project,
+source connection, record type, logical ID and immutable revision; the shared
+`references.schema.json` also defines artifact ID/version/checksum references.
+A test retry is a new result identity, a workflow rerun is a new run identity,
+and a run status transition is a revision of the existing run identity.
+
+```bash
+python modules/insights/schemas/validate.py --version v2
+python modules/insights/schemas/validate.py --version v2 --schema test_run /path/to/run.json
+python modules/insights/schemas/check_traceability_v2.py
+python -m unittest discover -s modules/insights/schemas -p 'test_*.py'
+```
+
+Python callers pass `version="v2"` to `load_schema` or `validate_record`. Existing
+callers and the CLI default remain v1. Validation rejects incompatible versions,
+undefined fields, missing pinned references, cross-project record links and
+backwards execution timestamps. It does **not** authenticate a producer, resolve
+remote references, verify object bytes, prove selector existence or authorize an
+acceptance verdict. Ingestion/evaluation must enforce those service boundaries.
+JSON Schema consumers must implement the cross-record scope and timing checks
+as well as loading the sibling envelope and references resources.
+
+The nine default v2 fixtures and `traceability-bundle.json` are wholly fictional.
+The bundle contains module/feature/scenario parents and both mapping kinds so
+its versioned references can be checked together. Artifact IDs, versions and
+hashes are placeholders, not existing S3 evidence or hashes of downloaded bytes.
+A fixture with `accepted` is schema data, not an authorized acceptance decision.
+
+v1's `test_run` describes individual test-attempt evidence, although its existing
+fixture represents a whole CI job. Neither can be silently relabeled a v2 pack
+run. Preserve legacy records, require provider evidence to determine their grain,
+and keep job-only/ambiguous records out of test-level denominators. The detailed
+migration rules are in lineage section 11.11; this change delivers no backfill.

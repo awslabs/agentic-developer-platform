@@ -1,3 +1,4 @@
+import { withPmIssueAuthoring } from './pm-issue-authoring';
 /**
  * Monitoring Module for @agent-pm
  *
@@ -1895,7 +1896,7 @@ Rules:
     let response = '';
     for await (const event of resilientQuery({
       queryParams: {
-        prompt,
+        prompt: withPmIssueAuthoring(prompt),
         options: {
           model: process.env.ANTHROPIC_MODEL || 'us.anthropic.claude-sonnet-4-20250514-v1:0',
           cwd: process.cwd(),
@@ -2063,7 +2064,7 @@ Rules:
     let response = '';
     for await (const event of resilientQuery({
       queryParams: {
-        prompt,
+        prompt: withPmIssueAuthoring(prompt),
         options: {
           model: process.env.ANTHROPIC_MODEL || 'us.anthropic.claude-sonnet-4-20250514-v1:0',
           cwd: process.cwd(),
@@ -2181,7 +2182,7 @@ Respond directly - no JSON needed. Be helpful and specific.`;
     let response = '';
     for await (const event of resilientQuery({
       queryParams: {
-        prompt,
+        prompt: withPmIssueAuthoring(prompt),
         options: {
           model: process.env.ANTHROPIC_MODEL || 'us.anthropic.claude-sonnet-4-20250514-v1:0',
           cwd: process.cwd(),
@@ -2306,7 +2307,7 @@ Rules:
     let response = '';
     for await (const event of resilientQuery({
       queryParams: {
-        prompt,
+        prompt: withPmIssueAuthoring(prompt),
         options: {
           model: process.env.ANTHROPIC_MODEL || 'us.anthropic.claude-sonnet-4-20250514-v1:0',
           cwd: process.cwd(),
