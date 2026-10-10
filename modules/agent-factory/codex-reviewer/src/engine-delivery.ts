@@ -39,7 +39,7 @@ export async function deliverEngineReview(
     // Other authorization, CI or merge blocks must remain effective.
     if (result.report.verdict !== "approve"
         || Object.values(result.report.stages).some(stage => stage !== "completed")
-        || result.report.findings.length > 0 || !github.markReady || !observed.pr_node_id
+        || result.report.findings.some(finding => finding.severity === "blocking") || !github.markReady || !observed.pr_node_id
         || observed.state !== "passed" || observed.base_repair_required
         || observed.head_sha !== result.sha || observed.base_sha !== result.reviewed_base_sha
         || observed.merge_reasons?.some(reason => reason !== "draft")) {

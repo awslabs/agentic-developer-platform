@@ -46,6 +46,24 @@ test("a repair push identifies the repaired tree as reviewed and approved", () =
   assert.doesNotMatch(body, /— APPROVE/);
 });
 
+test("review comments retain evidence gaps as non-blocking notes", () => {
+  const verdict = { verdict: "approve" as const, summary: "Required test is missing", findings: [],
+    validationGaps: ["Run the current-head regression test"] };
+  for (const body of [formatReviewComment(verdict, "a".repeat(40), "test"),
+    formatIssueReviewComment(verdict, 42, "test")]) {
+    assert.doesNotMatch(body, /CHANGES/);
+    assert.match(body, /Blockers:\*\* 0/);
+    assert.match(body, /Evidence notes \(non-blocking\)/);
+  }
+});
+
+test("review comments cannot publish request changes with zero blockers", () => {
+  const body = formatReviewComment({ verdict: "request_changes", summary: "Historical evidence remains a note",
+    findings: [], validationGaps: [] }, "a".repeat(40), "test");
+  assert.match(body, /— APPROVE/);
+  assert.match(body, /Blockers:\*\* 0/);
+});
+
 test("issue review comments identify the issue without claiming a PR merge", () => {
   const body = formatIssueReviewComment(
     { verdict: "approve", summary: "The issue is ready.", findings: [], validationGaps: [] },

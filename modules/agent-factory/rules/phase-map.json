@@ -14,8 +14,7 @@
   ],
   "reviewer": [
     "phases/construction/pr-review.md",
-    "phases/construction/build-and-test.md",
-    "phases/construction/task-breakdown.md"
+    "phases/construction/build-and-test.md"
   ],
   "operations": [
     "phases/operations/deployment.md"

@@ -1,4 +1,4 @@
-import type { ReviewVerdict } from "./contracts.js";
+import { requiresChanges, type ReviewVerdict } from "./contracts.js";
 
 interface PullRequestResponse {
   number: number;
@@ -33,7 +33,7 @@ export function formatIssueReviewComment(
 ): string {
   const blockers = verdict.findings.filter((finding) => finding.blocking);
   const lines = [
-    `## agent-codex-reviewer — ${verdict.verdict === "approve" ? "ISSUE READY" : "ISSUE CHANGES REQUESTED"}`,
+    `## agent-codex-reviewer — ${requiresChanges(verdict) ? "ISSUE CHANGES REQUESTED" : "ISSUE READY"}`,
     "",
     `**Reviewed issue:** #${issueNumber}`,
     `**Blockers:** ${blockers.length}`,
@@ -59,7 +59,7 @@ export function formatIssueReviewComment(
     );
   }
   if (verdict.validationGaps.length > 0) {
-    lines.push("", "### Validation gaps", "", ...verdict.validationGaps.map((gap) => `- ${gap}`));
+    lines.push("", "### Evidence notes (non-blocking)", "", ...verdict.validationGaps.map((gap) => `- ${gap}`));
   }
   return `${lines.join("\n")}\n`;
 }
@@ -348,7 +348,7 @@ export function formatReviewComment(
 ): string {
   const blockers = verdict.findings.filter((finding) => finding.blocking);
   const lines = [
-    `## agent-codex-reviewer — ${verdict.verdict === "approve" ? "APPROVE" : "REQUEST CHANGES"}`,
+    `## agent-codex-reviewer — ${requiresChanges(verdict) ? "REQUEST CHANGES" : "APPROVE"}`,
     "",
     `**Reviewed head:** \`${sha}\``,
     `**Blockers:** ${blockers.length}`,
@@ -374,7 +374,7 @@ export function formatReviewComment(
     );
   }
   if (verdict.validationGaps.length > 0) {
-    lines.push("", "### Validation gaps", "", ...verdict.validationGaps.map((gap) => `- ${gap}`));
+    lines.push("", "### Evidence notes (non-blocking)", "", ...verdict.validationGaps.map((gap) => `- ${gap}`));
   }
   return `${lines.join("\n")}\n`;
 }

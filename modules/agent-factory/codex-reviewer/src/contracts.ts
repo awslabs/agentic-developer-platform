@@ -17,14 +17,13 @@ export interface ReviewVerdict {
   verdict: "approve" | "request_changes";
   summary: string;
   findings: ReviewFinding[];
+  /** Reporting only. Missing evidence does not establish a current-PR defect. */
   validationGaps: string[];
 }
 
 export function requiresChanges(verdict: ReviewVerdict): boolean {
-  return (
-    verdict.verdict === "request_changes" ||
-    verdict.findings.some((finding) => finding.blocking)
-  );
+  // The model's headline cannot create a hold without an actual blocker.
+  return verdict.findings.some((finding) => finding.blocking);
 }
 
 interface CodexEnvelopeBase {
@@ -271,7 +270,8 @@ export const reviewOutputSchema = {
         additionalProperties: false,
       },
     },
-    validationGaps: { type: "array", items: { type: "string" } },
+    validationGaps: { type: "array", items: { type: "string" },
+      description: "Non-blocking evidence notes: unrun checks, historical evidence, deferred acceptance and other validation limits. Never claim these passed. Concrete current-PR defects belong in findings; required CI is enforced independently by the controller." },
   },
   required: ["verdict", "summary", "findings", "validationGaps"],
   additionalProperties: false,
@@ -285,8 +285,6 @@ export function parseVerdict(raw: string): ReviewVerdict {
   if (!Array.isArray(parsed.findings) || !Array.isArray(parsed.validationGaps)) {
     throw new Error("Codex returned an invalid findings shape");
   }
-  if (parsed.findings.some((finding) => finding.blocking)) {
-    parsed.verdict = "request_changes";
-  }
+  parsed.verdict = requiresChanges(parsed) ? "request_changes" : "approve";
   return parsed;
 }
