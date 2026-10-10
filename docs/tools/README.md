@@ -1,0 +1,51 @@
+# ADP tools
+
+Tools, knowledge, credentials and third-party connections for agents — on laptops (Claude Code, Codex),
+in Chief-of-Staff pods and in engine workers — through one authenticated layer.
+
+| Read | For |
+|---|---|
+| [architecture.md](architecture.md) | end-to-end design: identity, authorization, execution lifecycle/recovery, tools, credentials, deployment and live gates — epic [#7245 `TLS-E1`](https://github.com/aws-e/adp/issues/7245) |
+| [shared-agentcore-tools.md](shared-agentcore-tools.md) | the three REST tools as built today for engine workers (`POST /tools/*`) |
+| [agentcore-integration.md](agentcore-integration.md) | AgentCore Browser / Code Interpreter / Web Search integration notes |
+
+## Using the tools
+
+**Today** the tools are reachable only by engine workers (IAM roles with a live Task). There is no laptop or
+Chief-of-Staff path yet.
+
+**After `TLS-E1` wave 1–2 (planned; commands will be verified at the L2 live gate and this section replaced by
+`TLS-D02`):**
+
+```sh
+adp login                                         # the one sign-in you already do for the model proxy
+adp claude setup                                  # or adp codex setup: wires models AND the ADP tools MCP server
+claude mcp list                                   # shows adp-tools
+```
+
+There is no separate tools login and no second URL: `adp claude setup` registers an MCP server whose command is `adp mcp` (shipped inside the adp CLI — nothing else to install). The shim talks to the same ADP gateway you use for models with your `adp login` token. `adp logout` ends the shared login and revokes its refresh credential; already-issued access tokens follow the gateway's revocation/expiry behavior. Logging out does not prove that an active provider session has stopped.
+
+Then ask your agent to search the web, run code, drive a browser, query the knowledge layer, or use a
+credential you consented to in Settings → Credentials. Every call appears in your ADP activity with its cost.
+
+Chief-of-Staff pods and engine workers get the same tools automatically in wave 3, through the same ADP endpoint (`/agent/tools/*`, run-bound to you); nothing on the platform talks to AgentCore except the tools façade;
+third-party connections (GitHub, Jira, Slack) arrive with consent in wave 4.
+
+## Interrupted work and recovery (planned)
+
+The [execution lifecycle](architecture.md#5-execution-lifecycle-and-recovery-target) is required by the
+2026-10-10 amendment to [#7245](https://github.com/aws-e/adp/issues/7245); it is not yet a live-support claim.
+
+- Keep the operation reference returned or persisted by the client. After a timeout or reconnect, recover
+  that operation's status instead of submitting the same work as a new request. An unknown result may have
+  incurred a provider charge.
+- Recovery tools expose owned status and bounded artifact reads with full-content SHA256, plus idempotent
+  session close. Other users/runs cannot adopt those handles; a valid refreshed owner can recover within
+  the execution's original authority.
+- Closing fences new work. The independent cleanup service handles expired, revoked or abandoned sessions
+  even when the client is gone. A session stays pending/unknown until provider termination or expiry is
+  confirmed; receipts and artifacts remain under their retention policy.
+
+The final tool names and runnable recovery examples ship with TLS-S04/S05/D02. L2 must prove each tool
+through CLI, Claude Code and Codex, including interruption, recovered artifacts and cleanup; L3 adds crew
+and engine-worker lease-loss cases. L5 repeats the lifecycle scenarios SCN-TLS-0050–0059.

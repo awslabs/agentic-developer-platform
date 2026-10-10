@@ -1,0 +1,482 @@
+# ADP Tools Platform — architecture
+
+How tools, knowledge, credentials and third-party connections reach agents on laptops, in Chief-of-Staff
+pods and in engine workers, under one identity and policy model. This is the end-to-end design for epic
+**`TLS-E1`** ([#7245](https://github.com/aws-e/adp/issues/7245)); sections marked **current** describe what is
+on `main` today, sections marked **target** describe what the epic delivers, with the owning story in
+brackets. Each story's docs-delta acceptance criterion updates this file when it merges.
+
+The target lifecycle in §5 incorporates the 2026-10-10 amendment to
+[#7261 (TLS-S10)](https://github.com/aws-e/adp/issues/7261), with provider adapters in
+[#7254 (TLS-S05)](https://github.com/aws-e/adp/issues/7254) and client recovery in
+[#7252 (TLS-S04)](https://github.com/aws-e/adp/issues/7252). These are required design and acceptance
+contracts, not claims of implemented or live-verified behavior.
+
+Related: [`docs/tools/README.md`](README.md) (how to use), [`shared-agentcore-tools.md`](shared-agentcore-tools.md)
+(the REST tools as built), [`agentcore-integration.md`](agentcore-integration.md), the Chief-of-Staff runtime
+([#7197](https://github.com/aws-e/adp/issues/7197)), and the engine's deployment contract
+([`docs/architecture/deployment-workflow-controller.md`](../architecture/deployment-workflow-controller.md)).
+
+## 1. The problem this solves
+
+**Current.** Three tools exist — web search, code interpreter, browser — as a Lambda behind the AWS_IAM REST
+API (`POST /tools/{websearch,code-interpreter,browser}`), callable only by engine-worker IAM roles listed in
+`ADP_TOOLS_WORKER_ROLES`, authorised against a live **Task** by `POST /internal/v1/agent/task/tool/authorize`.
+Knowledge and code search are a separate MCP server (Door, `modules/agent-context/door`) that trusts a
+gateway-signed `x-adp-door-identity` header minted only for engine runs. The credentials vault brokers secrets
+(`proxy-request`, `assume-role`, `materialize`) only to runs with a verified run binding. Result: a developer
+with Claude Code or Codex on a laptop, or a user's Chief-of-Staff pod, cannot use any of it under their own
+identity, and customers cannot let agents act in GitHub, Jira or Slack as themselves.
+
+**Target.** One tool layer behind the one endpoint everyone already uses — the ADP domain — reached with the
+`adp login` token from laptops and with IAM + run binding from EKS agents, served by a standalone tools façade
+that asks the ADP gateway for every decision and is the only caller of a single Amazon Bedrock AgentCore
+Gateway; governed by ADP's identity, consent, entitlements, budgets and receipts; built and deployed as its own
+module through CI/CD pipelines the engine can trigger.
+
+## 2. The shape (target)
+
+```mermaid
+flowchart TD
+    Laptop["Laptops: CLI / Claude Code / Codex"] -->|"adp mcp + login bearer"| Edge["One ADP domain: CloudFront / API Gateway / ALB"]
+    Worker["Crew pods / engine workers"] -->|"REST or shim + SigV4 + run binding"| Edge
+    Edge -->|"Tools routes"| Facade["Tools facade: own service and IAM role"]
+    Edge -->|"Other routes"| Gateway["ADP gateway: identity, policy, budgets, audit"]
+    Facade -->|"Internal authorization per operation"| Gateway
+    Gateway -->|"Principal, decision, audit receipt"| Facade
+    Facade <-->|"Claim, fence, operation result"| Store[("Durable executions, operations, sessions, artifact and reservation references")]
+    Reconciler["Independent reconciler: at least every 60 seconds"] <-->|"Find and fence due executions; retain cleanup state"| Store
+    Reconciler -->|"Authenticated internal owned-cleanup path"| Facade
+    Facade -->|"Sole caller: SigV4 + signed assertion"| AgentCore["AgentCore adp-tools: IAM + request/response interceptors"]
+    AgentCore --> Tools["Search / interpreter / browser adapters"]
+    AgentCore --> Other["Knowledge / vault broker / third-party connections"]
+    Tools -->|"Execution generation, original operation ID"| Provider["Provider sessions / browser queue and consumer"]
+    Tools -->|"Durable outcome and cleanup evidence"| Store
+```
+
+The durable store and independently scheduled reconciler are target components owned by TLS-S10 (§5).
+Provider adapters participate through the shared versioned storage/authority contract [TLS-S05]. The
+reconciler uses a service identity restricted to owned cleanup; it does not impersonate an expired user
+or receive direct AgentCore access. Cleanup passes through the facade's internal service path, so the
+facade remains the only caller of `adp-tools`. Provider-enforced deadlines bound sessions even while
+that path is unavailable. TLS-S10 must provision this cleanup path and its scoped permissions with the
+shared lifecycle checkpoint.
+
+**One endpoint, one gateway.** Every caller — a developer's laptop, a Chief-of-Staff pod, an engine worker —
+talks only to the ADP domain, the endpoint they already use for models; the load balancer sends `/agent/tools/*`
+and `/tools/*` to the tools façade service and everything else to the gateway pods. Nobody configures a second URL and
+nobody learns the AgentCore hostname. The ADP gateway remains the single policy point (the façade asks it, per call, over the internal plane and
+forwards nothing it did not approve); the façade's role is the **only** IAM principal allowed on the one
+AgentCore gateway; it forwards each authorized call with a signed principal assertion. A
+JWT-authorized AgentCore gateway for third-party remote-MCP clients that cannot run the shim is **not** built;
+it can be added later as its own story without touching this design [TLS-S02, TLS-S10].
+
+## 3. Identity — three callers, one principal
+
+| Caller | Credential presented | How the façade + ADP gateway resolve it | Story |
+|---|---|---|---|
+| Developer laptop (Claude Code, Codex, `adp` CLI) | **The same Cognito access token `adp login` already issues for the model proxy**, sent as a bearer to the tools façade (behind the ADP domain) by the `adp mcp` stdio shim. The shim ships inside the adp CLI bundle (no separate install); `adp claude setup` / `adp codex setup` register it as the `adp-tools` MCP server. No second login, URL, audience or scope set exists | the façade passes the token to the gateway's internal authorize route, which resolves `sub` → `users.id`; tenant from the CLI's selected tenant claim and membership; never from the token alone | TLS-S04, TLS-S10 |
+| Chief-of-Staff pod (EKS) | **REST to the ADP domain**, exactly as for models: SigV4 from the pod's IRSA role through the in-pod sigv4-proxy to API GW `/agent/tools/*`, with `x-adp-run-credential` / `x-adp-workload-token`. Claude Code and Kiro Crew in the pod mount the same `adp mcp` stdio shim as laptops, pointed at the façade | the façade passes the proof headers to the gateway's authorize route, which resolves the run binding → `root_human_id` (COS-S02 mints a human-rooted run per lease) and decides; the façade then calls the AgentCore gateway as itself with a signed principal assertion | TLS-S10, TLS-S11 |
+| Engine worker (Codex/Claude Code Tasks) | **REST to the ADP domain**: the existing `POST /tools/{websearch,code-interpreter,browser}` routes plus `GET /agent/tools` and `POST /agent/tools/call`, SigV4 + the same proof headers | run binding → human; Task authority still checked for Task-scoped grants | TLS-S10, TLS-S12 |
+
+**One login.** `adp login` is the only sign-in a developer ever performs; models, tools, knowledge and credentials all ride on that token, and `adp logout` ends their shared login. Tool-level permissions are not OAuth scopes — they are ADP consent and entitlement rows (§4), so adding a tool never changes what the token must contain.
+
+**Everyone uses the same endpoint.** Agents on EKS already have one authenticated path to the platform: SigV4 to
+API Gateway, run binding to a human, the ADP domain in front. Laptops already have theirs: the `adp login`
+bearer through CloudFront `/api/*`. Tools ride those paths. The load balancer sends the tools routes
+(`GET /agent/tools`, `POST /agent/tools/call`, plus the existing `POST /tools/{tool}` routes kept for
+compatibility) to the tools façade — a separate service in `modules/tools/facade` — which obtains the §4
+decision from the ADP gateway's internal plane on every call and is the only principal allowed on the
+AgentCore gateway. The interceptor accepts a principal assertion only when the IAM caller is the façade role
+and the signature verifies. Pods, workers and laptops hold no AgentCore permission at all. The façade has its
+own Deployment and autoscaler, so tool traffic never competes with model traffic in the gateway pods.
+
+**Laptop flow.** `adp login`, then `adp claude setup` (or `adp codex setup`). The setup writes one MCP entry
+whose command is `adp mcp`. Each session the client launches the shim; the shim lists tools from the façade,
+forwards `tools/call`, and fetches a fresh bearer via `adp token` per request, exactly as Claude Code's model
+path does through its api-key helper. Consent and connections are toggled in Settings, not on the laptop;
+`adp logout` removes local access and revokes the shared refresh credential. Already-issued access tokens
+remain subject to the existing gateway revocation/expiry behavior; this design does not claim instant JWT
+invalidation. Current policy is rechecked per call, and the reconciler cleans up revoked or expired tool
+executions without relying on the client token. Logout or disconnection does not by itself prove a provider
+session has stopped (§5).
+
+The resolved **principal** `{user_id, tenant_id, team_id, run_id?, persona?}` is what every downstream
+decision uses. Agents never choose their scope: the model cannot pass a user, tenant or namespace.
+
+**Current:** laptops authenticate to the model gateway with `adp token` (Cognito) and have no tool path;
+pods authenticate to the model path with IRSA + run binding (`proxy/bedrock_principal.py`). The tools layer
+extends the second mechanism rather than inventing a third.
+
+## 4. Authorization — one decision per call
+
+```
+allow_mutation(call) = identity_resolved
+            ∧ tenant_entitles(tool)            # admin catalogue, default deny          [TLS-S17]
+            ∧ user_consented(tool | credential) # Settings toggles                     [TLS-S08]
+            ∧ scope_granted(connection, tool)   # third-party scopes                   [TLS-S15]
+            ∧ within_budget(user, tenant, tool) # rate + daily spend                   [TLS-S09]
+            ∧ (run_live ∨ ¬workload)            # fenced lease ⇒ deny                  [TLS-S10]
+            ∧ ownership_and_binding_match       # execution/session/run                [TLS-S10]
+            ∧ frozen_grants_allow(tool)          # intersect applicable Task/persona grants
+            ∧ execution_active_before_deadline   # generation/fence checked at dispatch
+```
+
+The decision runs in the ADP gateway's internal authorize route, called by the façade before anything is
+forwarded; the gateway writes an **authorization audit receipt** (principal, tool, cost estimate, decision)
+and returns principal, decision and receipt id. The facade separately persists the execution and operation
+state in §5 before provider dispatch. A successful authorization receipt does not prove that provider work
+started or finished. Denials are receipts too. The AgentCore interceptor Lambda stays
+thin: it verifies the IAM caller is the façade role and the principal assertion's signature, re-checks tenant
+and tool against the assertion, and otherwise denies — a second fence, not a second policy. The RESPONSE
+interceptor stamps the receipt id on the result [TLS-S03, TLS-S10].
+
+The predicate above governs new provider mutations. Creating an execution freezes the initially authorized
+grants; every later action intersects them with current policy, consent and applicable Task/persona/run
+restrictions. A later grant expansion cannot widen an existing execution. The final authority and generation
+check happens at dispatch, including in the browser consumer; queued work cannot cross a close fence.
+
+Recovery/status and artifact reads require current read authorization and matching ownership/bindings, but
+do not require an active execution or trigger another provider mutation. This permits authorized recovery
+after completion. They never inherit the cleanup exception.
+
+**Cleanup exception:** a currently authenticated owner may close already-owned resources after execution
+permission is revoked. The cleanup decision checks ownership and permits only fencing, stop and cleanup
+confirmation; it grants no new execution or artifact-reading privileges. Invalid/expired credentials remain
+rejected. The internal reconciler has independently authenticated, narrowly scoped cleanup authority so
+revocation, lease loss or client death cannot strand sessions. An auth or policy dependency outage fails
+closed for new work; cleanup uses only its provisioned service authority and durable owned-resource binding,
+otherwise records pending cleanup and relies on the provider deadline [TLS-S10].
+
+Cedar/resource policies are used only for coarse gateway-level restrictions (the single role that may reach
+the AgentCore gateway, `aws:SourceArn` pinning); per-user logic lives in ADP where tenants, budgets and audit are.
+
+## 5. Execution lifecycle and recovery (target)
+
+TLS-S10 owns one shared lifecycle contract, durable store and reconciler. TLS-S05 integrates search,
+interpreter and browser adapters; TLS-S04 exposes recovery through the installed CLI MCP shim. Existing
+[Task integration contracts](shared-agentcore-tools.md) are the reuse baseline. Extending them to laptop
+users and workload runs requires the explicit ownership and fault tests below; reuse alone is not proof.
+
+### 5.1 Durable authority and state
+
+A laptop invocation creates an explicit user-owned tool execution without a synthetic Task or model turn.
+A workload execution binds to its canonical human, tenant and existing run/lease, retaining Task/persona
+restrictions where applicable. Token refresh preserves the stable identity; a new run cannot take over an
+old run's session without an explicitly authorized recovery binding. Otherwise the old execution is cleaned
+up under its original ownership.
+
+The IaC-owned store has versioned schemas and conditional transitions for:
+
+| Record | Required durable fields |
+|---|---|
+| Execution | Canonical owner/tenant, stable caller/run binding, tool, frozen grants, deadline, generation/fence, `active`/`closing`/`closed` state |
+| Operation | Stable request/operation IDs, execution binding, canonical input hash, dispatch intent, provider operation reference, outcome, safe error, reservation reference |
+| Provider session | Opaque public handle, private provider reference, owner/execution binding, provider deadline, cleanup status and stop/expiry evidence |
+| Artifact reference | Execution/operation binding, protected storage reference, content type, byte length, full-content SHA256, retention policy |
+
+TLS-S10 must record whether it extends existing storage or introduces a separate namespace/table, with
+scoped writer permissions, migration and rollback behavior. Existing Task records remain readable;
+ownership namespaces cannot collide. Neither activity rows nor an in-memory MCP session replace this store.
+Foreign or mismatched handles return 404 without protected data. Public handles reveal no reusable provider
+credential. Changes to owner, run or generation cannot be supplied by model arguments.
+
+Execution state moves `active -> closing -> closed`. Moving to `closing` fences new mutations before
+provider cleanup; serialize action and close transitions against that fence. Close is idempotent. Keep
+cleanup pending/unknown until the provider's stop or expiry is independently confirmed; only then record
+`closed`. Retain receipts and artifacts according to their own retention policies.
+
+### 5.2 Stable requests and uncertain outcomes
+
+Every provider operation has a stable UUID request ID independent of its MCP JSON-RPC correlation ID.
+Creation deduplicates by canonical tenant/owner/tool/request ID. Later operations also validate the original
+execution, run and session binding before lookup or return. Atomically claim the operation, its canonical
+payload hash and dispatch intent before external mutation:
+
+| Observation | Required behavior |
+|---|---|
+| Same ID and payload, including concurrent requests or after restart | Return/recover the original durable receipt; do not dispatch a second mutation |
+| Same ID with changed payload | Reject with 409 |
+| Timeout, lost response or crash around dispatch | Preserve `pending` or `unknown` as appropriate; observe the original operation rather than resubmitting |
+| Provider confirms a result | Persist `confirmed` with a separate success/error result; a nonzero interpreter exit remains a failure |
+| Authorization/input refusal before dispatch | Record `rejected`; no provider work |
+
+The operation-status vocabulary is `pending`, `confirmed`, `rejected`, `unknown`; `confirmed` means the
+outcome was observed, not necessarily successful. Do not claim exactly-once external execution. Reads may
+reconcile an async provider reference with its original operation; polling must never rerun code, search
+or a browser action. Unknown mutations cannot be silently retried with a new identity.
+
+The shim preserves a caller-provided ID. If it generates an ID, it persists it before submission and makes
+the recovery reference available even when the response is lost. Reconnect/retry uses that same ID and
+payload; diagnostics do not corrupt MCP protocol stdout. Both Claude Code and Codex must receive truthful
+pending/unknown/error results and a usable recovery reference [TLS-S04-AC06–AC07].
+
+### 5.3 Recovery and artifact operations
+
+Each tool registers the shared logical recovery operations under its chosen public naming convention:
+
+| Operation | Contract |
+|---|---|
+| `operation_get` | Return the original owner-authorized durable receipt; never resubmit or create a second paid operation |
+| `artifact_read` | Authenticate and check owner/tenant/execution/run binding; bounded reads, default/max 8192 bytes per chunk; return content type, total length and full-content SHA256 |
+| `execution_close` | Fence and idempotently stop only owned sessions; return actual closed/pending/unknown cleanup state |
+
+Artifact reads validate offsets/ranges and distinguish chunk bytes from the full-content digest. No public
+object URL is introduced. Closing or expiring an execution does not delete evidence. Interpreter result/file
+operations map to the original owned async execution and preserve stdout, stderr and exit status. Browser
+recovery preserves operation ordering, view/candidate binding, bounded observations and artifact references;
+socket continuity after a consumer crash is not promised. Unknown state must remain recoverable even if the
+provider session itself cannot resume [TLS-S05-AC05–AC08].
+
+### 5.4 Independent cleanup and provider bounds
+
+The default execution deadline is 900 seconds, tightened by principal, run and provider limits. A provider
+session's lifetime cannot exceed its execution deadline; existing stricter limits such as the Browser's
+600-second lease remain effective. Changes to these bounds require an explicit tested amendment.
+
+The reconciler runs at least every 60 seconds, independently of client lifetime, and survives facade and
+browser-consumer restarts. It discovers expired, cancelled, revoked and lease-ended executions, conditionally
+fences them, and requests only owned cleanup through the provisioned internal service path (§2/§4). Durable
+cleanup claims and idempotent stop prevent concurrent passes from widening authority or creating work.
+Storage TTL is retention only; it does not implement provider cleanup.
+
+A lost connection does not by itself cancel an uncertain operation. If the client never returns, the
+execution deadline, lease and revocation rules still bound provider work and cost. A cleanup request is not
+proof that the provider stopped: retain pending/unknown until provider stop or expiry is independently
+evidenced. Invalid client credentials cannot prevent this service-owned cleanup.
+
+Explicitly test a crash after provider start but before its handle is persisted. Use provider-supported
+correlation/observation where available; otherwise retain the unknown intent and rely on bounded provider
+expiry with independent evidence. Do not guess a session handle or start a replacement to conceal an
+uncertain outcome. If that evidence cannot be obtained, live acceptance remains blocked. Keep reservation
+and evidence references for accounting reconciliation; an absent response does not establish zero cost.
+
+## 6. Tools
+
+| Tool family | Target type | Backend | Notes |
+|---|---|---|---|
+| `websearch___search` | Lambda | existing `agentcore_tools/websearch.py` (AgentCore Web Search) | receipts move from Task envelope to principal [TLS-S05] |
+| `code_interpreter___*` | Lambda | existing handler (AgentCore Code Interpreter) | session-per-principal limits [TLS-S05, TLS-S09] |
+| `browser___*` | Lambda → SQS → EKS consumer | existing #6636 path | unchanged backend [TLS-S05] |
+| `knowledge___*` | MCP server | Door (`modules/agent-context/door`) | the interceptor derives `x-adp-door-identity` from the principal assertion; Door ACLs unchanged [TLS-S06] |
+| `credentials___*` | OpenAPI | vault broker routes | §7 [TLS-S07] |
+| `github___*`, `jira___*`, `slack___*` | connector / OpenAPI | vendor APIs | outbound OAuth per target via AgentCore Identity [TLS-S15] |
+| `x_amz_bedrock_agentcore_search` | built-in | gateway | semantic tool discovery; keeps prompts small as the catalogue grows |
+
+Search/interpreter/browser targets also expose the shared recovery operations in §5.3. They propagate the
+original execution, generation and operation identity into provider requests and the browser queue/consumer.
+Adapting a Task handler to a principal assertion must preserve ownership, no-replay, evidence and cleanup
+semantics; changing the transport does not discard them [TLS-S05].
+
+**Current:** only the first three exist, as REST for Tasks; Door is reachable by engine workers only.
+
+## 7. Credentials — the vault stays the system of record
+
+**Current.** `UserCredential` rows (api_key, oauth_token, basic_auth, bearer, ssh_key, certificate,
+config_file, aws_role) with one owner scope (user/team/org/domain_app), secret values in Secrets Manager,
+resolution user→team→org, audit on every access. Broker routes for runs: `proxy-request` (gateway injects the
+secret and performs the call — the agent never sees it), `credential-assume-role` (STS, ExternalId, session tags),
+`credential-materialize` (300 s URL), gated `raw-read`.
+
+**Target.** The same broker becomes an OpenAPI target; the principal resolved by the gateway's authorize route
+plus the owner's consent set replaces "run binding only"; `raw-read` is not exposed; sessions for laptop/crew callers are capped at 15 min
+so revocation is effective within that window [TLS-S07, TLS-S08, TLS-S16].
+
+```
+agent ─► credentials___assume_role(credential_id) ─► gateway broker: owner? consented? entitled?
+      ◄─ STS creds ≤ 900 s, tagged adp:user_id/agent_id/run_id          (secret never leaves the gateway)
+agent ─► credentials___proxy_request(credential_id, request) ─► gateway performs the HTTP call with the secret
+      ◄─ response body only
+```
+
+## 8. Third-party connections — AgentCore Identity behind the vault
+
+Customers want agents to act in GitHub, Jira and Slack as the user. Pasted tokens have no consent flow and no
+refresh. **Target** [TLS-S13–S16]: register OAuth2 credential providers in **AgentCore Identity**; ADP runs the
+consent flow (Settings → Connections) and stores a **vault pointer row** (`credential_type=oauth_token`,
+`provider=agentcore-identity`) so ownership, consent, audit and policy stay in ADP; the broker obtains tokens
+with `GetResourceOauth2Token(USER_FEDERATION)`; connector targets use the provider for outbound auth at the
+target level (3LO). Disconnect deletes the pointer and the Identity token → immediate 403; issued tokens are
+capped at 15 min. GitHub PAT users are migrated with a grace period. AWS roles, API keys, SSH keys stay in the
+vault — Identity is the OAuth engine, not a second store.
+
+## 9. Budgets, limits, receipts, lineage
+
+Tool calls are metered like model calls: per-user/tenant rate limits and daily spend caps enforced by the
+gateway's authorize route before the façade forwards (429 with reason), estimated cost per tool, receipts in the activity view,
+and an export in lineage form (`call_id`, `task_id`, `story_id` where known) per
+[`docs/engineering-insights/lineage-schema.md`](../engineering-insights/lineage-schema.md) §3.4–3.5
+[TLS-S09, TLS-S18]. AgentCore Gateway pricing is negligible against provider and model spend
+($0.005 / 1,000 invocations, $0.025 / 1,000 searches).
+
+Authorization audit receipts and execution/operation receipts have different purposes. The former records
+the gateway's decision; the latter records durable dispatch, outcome, artifact and cleanup state (§5).
+Activity and lineage projections link them by execution/operation and audit receipt IDs, with Task/story
+IDs only where real bindings exist. A laptop tool call does not need a fabricated Task for attribution.
+An allow decision, HTTP response or model report cannot establish provider completion.
+
+Keep reservation references and potentially chargeable unknown outcomes until accounting reconciliation.
+Recovery reads do not repeat provider mutations or create duplicate operation charges. Estimates, observed
+usage and settled charges remain distinct; pending cleanup is not a claim that billing has stopped. Provider
+expiry/termination evidence and artifact retention are part of the durable record [TLS-S10, S05, S09, S18].
+
+## 10. Deployment — agents hold no platform role
+
+**One module, one entrypoint.** Like every other independently deployable module, `modules/tools/deploy.sh`
+deploys the whole tools platform end to end — Terraform (gateway, KMS, ECR, Identity providers), tool Lambdas,
+interceptor, façade image and Deployment, target sync, `tools/list` smoke — idempotently and resumably, with
+stage flags and a `--plan` dry-run. `deploy-all.sh --tools-only` and the tools step in `platform/scripts/undeploy.sh`
+(typed account-ID gate) wrap it. The pipelines below call the script's stages rather than re-implementing them,
+so an operator on a laptop, a self-managed customer and the engine-triggered workflow run the same code [TLS-C08].
+
+**Build and test isolation.** The tools platform is a separate component, not a route group inside the gateway:
+`modules/tools/facade` (the façade service), `modules/tools/interceptor`, `modules/tools/platform` (Terraform) and
+`modules/tools/agentcore` (tool Lambdas). `tools-ci.yml` and the tools deploy workflows are path-filtered to
+`modules/tools/**`; `gateway-ci.yml` is not touched by them, so a tools fix never runs the gateway suite and a
+tools release never rolls the gateway pods. The façade imports no gateway code — it calls the gateway's
+internal plane (`/internal/v1/tools/authorize`, vault broker routes) over HTTP, the same way the Lambda
+interceptor would have. Gateway-side changes for tools are deliberately small and few: the internal authorize
+route [TLS-S10], consent toggles [TLS-S08] and tenant entitlements [TLS-S17]; those three run gateway CI
+because they are gateway changes. The one shared artefact is the `adp mcp` shim, which ships in the adp CLI
+bundle under `modules/gateway/cli` and therefore runs the CLI tests in gateway CI when it changes.
+
+**Continuous deployment to dev.** Every tools workflow has two triggers: `push` to `main`, path-filtered to its
+component, which deploys to dev on every merge under the GitHub environment `adp-tools-deploy-dev` with no manual
+reviewer; and `workflow_dispatch` with the engine inputs for correlated or manual runs. Prod is dispatch-only
+behind a reviewer. The tools component has no assistant protected paths, so the assistant deploy-boundary guard
+does not apply to it; what guards it is `main`-only push, digest-pinned artifacts and D3 health verification after
+each roll. The engine's D1 manifest (verified environment connection + reviewed, pinned `artifact_revision` per
+entry) is an approval-per-release model and is therefore not used for dev CD; it can be enabled later for
+engine-dispatched deploys without changing the workflows.
+
+**Who runs the pipelines: an agent, through GitHub Actions only.** Each live wave opens with a deployment-execution
+story (`TLS-X01`–`X05`) in which an engine agent dispatches that wave's workflows to dev with the engine inputs,
+using the GitHub App's `actions: write`; watches the runs; classifies each failure as `pipeline_defect` or
+`code_defect` (fixed through the normal develop → review → merge path and re-dispatched), `transient` (one re-run)
+or `prerequisite_missing` (stop and report — never retried); and finishes only when every component's D3 adapter
+reports `runtime_verified` for the merged revision. The agent holds no AWS credential, never touches IAM, GitHub
+environments or secrets, and never dispatches `gateway-deploy.yml` with the human-approval input: the few gateway
+changes in this epic are released by the environment reviewer, and the agent verifies that run like any other.
+The live gate that follows is then a human decision on verified evidence, not a deployment step.
+
+Every component ships through a workflow implementing the engine deployment contract — inputs
+`adp_correlation`, `adp_source_revision`, `adp_definition_revision`, a bounded context, an
+`adp-release-<component>` artifact — running on `arc-runner-org`, released by the protected GitHub environment's
+reviewer, and verified by a registered D3 adapter before the engine counts it as deployed.
+
+| Component | Paths → component (`components_for_paths`) | Deploy workflow | D3 adapter | Story |
+|---|---|---|---|---|
+| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS, targets, Identity providers) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (+ `tools/list` smoke) | `agentcore-gateway-verification` | TLS-C01, C02, C05, C04 |
+| `tools-facade` (service: image → ECR, Deployment `tools-facade`, own IRSA) | `modules/tools/facade/**` | `tools-facade-deploy.yml` → `deploy.sh --facade` (build, test, push, roll; D3 health) | `tools-facade-health-verification` | TLS-C07, C04, S10 |
+| `tools-interceptor` (Lambda) | `modules/tools/interceptor/**` | `tools-interceptor-deploy.yml` → `deploy.sh --interceptor` (publish version, promote `live` alias; rollback = alias flip) | `lambda-version-verification` | TLS-C03, C04 |
+| tool Lambdas | `modules/tools/agentcore/**` | `shared-agentcore-tools-deploy.yml` (extended from plan-only) | `lambda-version-verification` | TLS-S05 |
+| `knowledge-door` | `modules/agent-context/door/**` | `agent-context-deploy.yml` (+ engine inputs) | `door-identity-verification` | TLS-C01, C04 |
+| gateway routes, CLI | `modules/gateway/**` | `gateway-deploy.yml` | `gateway-health-verification` | existing |
+| frontend | `modules/gateway/frontend/**` | `gateway-frontend-deploy.yml` | `gateway-health-verification` | existing |
+| live evidence | — | `tools-live-evaluation.yml` (dispatch-only; headless MCP client as test users) | — | TLS-C06 |
+
+**Current:** `components_for_paths` has no entry for `modules/tools/**` or `modules/agent-context/**`
+(`deployment_component_unmapped`), and the packaged D1 manifest holds only two gateway entries, both
+`unresolved`. Resolving the dev environment connection is a platform-admin prerequisite for granting the
+engine's `deploy` action; until then the environment reviewer dispatches the same workflows with the engine inputs.
+
+### Lifecycle rollout and rollback
+
+The shared TLS-S10 checkpoint includes versioned execution/operation storage, scoped authority and the
+independently scheduled reconciler before W2 adapters admit provider work. The tools deployment must verify
+the store and cleanup path as prerequisites; a healthy facade or successful `tools/list` alone is insufficient.
+TLS-C08 provisions these prerequisites through the module stages; TLS-C07 deploys the facade and its cleanup
+runtime. TLS-S10 records the exact scheduling/packaging choice with the reviewed storage schema.
+
+For rollback, disable **new admission** first. Keep compatible code and service permissions for existing
+operation/status/artifact recovery and owned cleanup until all sessions are confirmed stopped or expired.
+Retain unknown receipts and reservation references for reconciliation. Do not delete the execution store,
+purge queue/session ownership or remove cleanup IAM merely because new traffic uses a previous image.
+Schema migrations must preserve old records and generation fences. If an older binary cannot safely read
+them, use the compatible recovery/cleanup runtime rather than rolling that path back blindly.
+
+Only retire legacy direct access after existing sessions are drained or handled by a verified compatibility
+path. The REST `/tools/*` routes remain facade compatibility routes; retirement removes obsolete direct
+worker-to-provider permissions, not the ability to recover retained work. Evidence follows its retention
+policy independently of provider cleanup [TLS-S10-AC14, TLS-S19].
+
+## 11. Increments and live gates
+
+| Gate | After | What a user can verify |
+|---|---|---|
+| **L1** | W1 foundation | after `adp login` + `adp claude setup` alone, Claude Code and Codex list and search ADP tools under the user's identity through the ADP gateway; a wrong tenant is denied; receipts in activity; no second URL or login anywhere; the gateway, façade and interceptor were deployed by pipelines with D3 receipts |
+| **L2** | W2 core tools | web search, run Python, drive a browser, query knowledge about `aws-e/adp`, `aws s3 ls` via a consented vault role — each switched off by one toggle; tool costs visible |
+| **L3** | W3 workloads | their Chief-of-Staff pod and a Codex engine worker use the same tools through the same façade; a second user is denied; tools stop at lease end; no pod or worker role holds any AgentCore permission |
+| **L4** | W4 connections | connect Jira (consent screen); the agent reads a ticket as them; disconnect → 403 |
+| **L5** | W5 governance | admin entitlements, cost export; the direct worker-role → Lambda path, Task-only authority and the legacy Door header path retired (the REST `/tools/*` routes stay, served by the façade); full regression |
+
+Scenarios are `SCN-TLS-nnnn`, tagged with the stories they prove, produced by `tools-live-evaluation.yml`.
+
+### Lifecycle acceptance added on 2026-10-10
+
+The [epic amendment](https://github.com/aws-e/adp/issues/7245) makes this lifecycle part of acceptance:
+
+| Contract and owner | Repository evidence | Required live evidence |
+|---|---|---|
+| TLS-S10-AC09–AC14: ownership, stable claims, recovery, cleanup, close races, rollback ([#7261](https://github.com/aws-e/adp/issues/7261)) | W1 shared authority/storage fault tests in [#7273](https://github.com/aws-e/adp/issues/7273), using fake provider transports | L2 SCN-TLS-0051–0057; workload bindings at L3 |
+| TLS-S05-AC05–AC08: actual search/interpreter/browser adapters ([#7254](https://github.com/aws-e/adp/issues/7254)) | W2 adapter and browser queue/consumer tests in [#7275](https://github.com/aws-e/adp/issues/7275) | L2 SCN-TLS-0050–0057 |
+| TLS-S04-AC06–AC07: shim IDs, reconnect, refresh and recovery ([#7252](https://github.com/aws-e/adp/issues/7252)) | W1 client tests in #7273 | CLI, pinned Claude Code and pinned Codex: each tool, including recovered artifacts and close |
+| TLS-C06-AC04–AC06: fault fixtures and evidence ([#7260](https://github.com/aws-e/adp/issues/7260)) | Runner rejects unverified cleanup success and omitted scenario selection | Per-client/per-tool results; provider observations and independently confirmed termination/expiry |
+| Workload lifecycle: TLS-S10/S05/S11/S12 | Shared and adapter tests with run/lease bindings | L3 SCN-TLS-0058–0059 in [#7278](https://github.com/aws-e/adp/issues/7278): worker interruption, foreign-run denial, lease fencing and independent cleanup |
+
+The [L2 gate #7276](https://github.com/aws-e/adp/issues/7276) includes concurrent duplicates/conflicts,
+lost responses/restart, foreign handles, token refresh, revocation/expiry, close/action races, ambiguous
+provider starts and admission-off rollback. Every client/tool cell must pass: search results; interpreter
+stdout, exit status and retrieved file hash; browser inspection and artifact hash; independently confirmed
+termination for stateful sessions. Mere tool discovery or a headless protocol mock does not qualify a real
+Claude Code/Codex integration. Tests use owned fixtures and bounded authorized provider work.
+
+Retain tested component revisions, pinned client versions, request/operation/run IDs, provider-call counts,
+artifact SHA256 and cleanup observations without credentials. Pending/unknown cleanup, skipped cells or
+unverifiable provider expiry cannot count as a pass. Socket resumption is not required where unsupported;
+truthful recovery and bounded cleanup still are. The [L5 gate #7282](https://github.com/aws-e/adp/issues/7282)
+must include **SCN-TLS-0050–0059** in full regression in addition to its original scenarios.
+
+W1 delivers the shared contract before W2 adapter integration; L1 scaffold results do not replace L2/L3
+provider proof. The minimal live-evaluation runner is a prerequisite for L1, even though TLS-C06 is listed
+in W2: its early checkpoint/dependency must be explicit in the next plan revision. Pin these added ACs and
+scenarios when the registered delivery plan is next revised/accepted; do not silently reuse an earlier
+approval/hash for changed requirements. Old #6685–#6688 acceptance is superseded only after its replacement
+lifecycle evidence passes.
+
+## 12. Decisions and open items
+
+1. One endpoint (the ADP domain) and one AgentCore gateway (AWS_IAM, sole caller = the tools façade role).
+   The façade is its own service and image under `modules/tools`; policy stays in the ADP gateway, asked per
+   call over the internal plane; default deny. No user or workload ever addresses AgentCore. Tools CI and
+   releases are independent of the gateway's.
+2. Vault is the credential system of record; AgentCore Identity only for third-party OAuth, via pointer rows.
+3. Door is a tool like the others; its ACL store stays authoritative.
+4. No agent holds an AWS role; deployment = engine contract + environment reviewer + D3 adapter.
+5. Open until the W1 spike [TLS-S01]: façade latency and streaming behaviour for long tool calls through
+   CloudFront/API Gateway (response-timeout limits); Terraform provider coverage for AgentCore Gateway; Door
+   reachability from the AgentCore gateway (VPC/PrivateLink); the 30 req/s class of AgentCore quotas under per-turn tool
+   use.
+6. Superseded: the hand-built OAuth/MCP server of #6685–#6688; the direct worker-role → Lambda path and the
+   Task-only authority after L3. The REST `/tools/*` routes themselves stay, re-backed by AgentCore.
+7. Deferred, not rejected: a JWT-authorized AgentCore gateway for remote-MCP clients that cannot run the
+   shim (hosted agents, IDEs without local processes). Add as its own story when a customer needs it.
+8. TLS-S10 must name the durable store/namespace, versioned schema, scoped service permissions and reconciler
+   scheduling/packaging at its shared checkpoint. The default 900-second execution bound, 60-second cleanup
+   cadence, no-replay rule and independent stop evidence are required contracts (§5), not open choices.
+
+## 13. Glossary
+
+**Façade** — the standalone tools service (`modules/tools/facade`) behind the ADP domain: the only thing clients
+talk to and the only thing AgentCore trusts. **Shim** — `adp mcp`, the stdio MCP server inside the adp CLI that
+turns a client's MCP calls into façade REST calls. **Interceptor** — AgentCore Gateway REQUEST/RESPONSE Lambda
+run on every call. **Target** — a backend the
+gateway aggregates into its virtual MCP server (Lambda, OpenAPI, MCP server, connector). **Run binding** — the
+gateway's record that a workload acts for a human (`root_human_id`), used for models, tools and credentials.
+**Execution** — durable owner/run-bound tool authority with frozen grants, deadline and a generation fence.
+**Operation** — one stable request, its dispatch intent and observed or uncertain provider outcome.
+**Reconciler** — independent service that fences due executions and confirms owned cleanup.
+**Authorization audit receipt** — the gateway's decision record; **operation receipt** — durable dispatch,
+result/artifact and cleanup state. The records are linked; authorization alone is not completion.
+**D1/D2/D3** — the engine's deployment
+manifest, workflow dispatch and runtime verification stages.
