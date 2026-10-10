@@ -213,6 +213,7 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
     # Issue #6048. Organization-scoped like `GET /workspaces` above: this lists
     # shared-placement eligibility across the caller's whole organization, not
     # one workspace, so it takes the same scope for the same reason.
+    ("GET", "/workspaces/{workspace_id}/provider-authority"): (Scope.WORKSPACE, Permission.READ),
     ("GET", "/workspaces/{workspace_id}"): (Scope.WORKSPACE, Permission.READ),
     ("GET", "/workspaces/{workspace_id}/access/v1/me"): (Scope.WORKSPACE, Permission.READ),
     ("GET", "/workspaces/{workspace_id}/access/v1/grants"): (
@@ -353,6 +354,13 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Scope.WORKSPACE,
         Permission.PROVISION,
     ),
+    ("POST", "/workspaces/{workspace_id}/dispatch-recovery/review"):
+        (Scope.WORKSPACE, Permission.PROVISION),
+    ("POST", "/workspaces/{workspace_id}/dispatch-recovery/decision"):
+        (Scope.WORKSPACE, Permission.PROVISION),
+    ("POST", "/workspaces/{workspace_id}/dispatch-recovery/resume"):
+        (Scope.WORKSPACE, Permission.PROVISION),
+    ("GET", "/control-plane-health"): (Scope.ORGANIZATION, Permission.READ),
     ("GET", "/operations/{operation_id}"): (Scope.ORGANIZATION, Permission.READ),
     ("GET", "/operations/by-idempotency/{idempotency_key}"): (
         Scope.ORGANIZATION,

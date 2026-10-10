@@ -29,6 +29,22 @@ async def _current_approval(connection, operation, request):
     )
     if row is None or row["decided_by"] != operation["approved_by"]:
         raise HTTPException(403, "original domain approval unavailable")
+    row = dict(row)
+    if operation.get("reauthorization_id"):
+        renewal = await connection.fetchrow(
+            "SELECT * FROM operation_reauthorizations WHERE reauthorization_id=$1",
+            operation["reauthorization_id"],
+        )
+        if (renewal is None or row["revoked"] or row["result"] != "allowed-once"
+                or renewal["revoked"] or renewal["result"] != "allowed-once"
+                or renewal["original_approval_id"] != row["approval_id"]
+                or renewal["operation_id"] != operation["operation_id"]
+                or renewal["expected_version"] != operation.get("recovery_expected_version")
+                or any(renewal[key] != operation[key] for key in ("org_id", "workspace_id", "requester", "approved_by", "plan_digest"))):
+            raise HTTPException(403, "current reauthorization refused")
+        # Evaluate the actual fresh decision, while retaining the original ID in
+        # paid admission/lineage. The old approval row and expiry are never edited.
+        row.update(approval_id=renewal["reauthorization_id"], expires_at=renewal["expires_at"], decided_at=renewal["decided_at"])
     identity, approval = harness("identity"), harness("approval")
     if identity.payload_digest(identity.decode_payload(row["request_payload"])) != operation["plan_digest"]:
         raise HTTPException(403, "domain approval request changed")

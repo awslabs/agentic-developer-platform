@@ -89,6 +89,12 @@ export interface EndpointDeclaration {
  * command builds a path string of its own.
  */
 export const ENDPOINTS = {
+  workspaceProviderAuthority: { method: 'GET', path: '/workspaces/{workspace_id}/provider-authority', served: true },
+  validateProviderAuthority: { method: 'POST', path: '/provider-authorities/{credential_id}/validation', served: true },
+  reviewDispatchRecovery: { method: 'POST', path: '/workspaces/{workspace_id}/dispatch-recovery/review', served: true },
+  decideDispatchRecovery: { method: 'POST', path: '/workspaces/{workspace_id}/dispatch-recovery/decision', served: true },
+  resumeDispatchRecovery: { method: 'POST', path: '/workspaces/{workspace_id}/dispatch-recovery/resume', served: true },
+  controlPlaneHealth: { method: 'GET', path: '/control-plane-health', served: true, capability: 'observing control-plane health' },
   listWorkspaces: { method: 'GET', path: '/workspaces', served: true },
   getWorkspace: { method: 'GET', path: '/workspaces/{workspace_id}', served: true },
   getWorkspaceAccess: { method: 'GET', path: '/workspaces/{workspace_id}/access/v1/me', served: true },
@@ -291,6 +297,13 @@ export function resolvePath(
  * stale a reading is instead of presenting it as current.
  */
 export interface WorkspaceSummary {
+  account_id?: string | null;
+  requested_region?: string | null;
+  cluster_name?: string | null;
+  cluster_region?: string | null;
+  cloud_provider?: string | null;
+  cluster_id?: string | null;
+
   id: string;
   org_id: string;
   name: string;
@@ -673,6 +686,7 @@ export type OperationState =
  * a second workspace and guessing "succeeded" hides infrastructure that exists.
  */
 export interface OperationReceipt {
+  version?: number;
   operationId: string | null;
   idempotencyKey: string;
   state: OperationState;

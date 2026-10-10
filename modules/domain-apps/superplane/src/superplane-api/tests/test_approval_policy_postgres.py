@@ -1,10 +1,11 @@
+# ruff: noqa: F811 -- imported pytest fixtures are injected by name.
 """Migration preserves legacy decisions and recorded separation policy."""
 
 from sqlalchemy import text
 
 from tests.test_organization_grant_migration import (
-    installation_postgres_url,
-    isolated_database,
+    installation_postgres_url as installation_postgres_url,
+    isolated_database as isolated_database,
     migrate,
     pytestmark,  # noqa: F401
 )
@@ -62,4 +63,4 @@ async def test_policy_migration_preserves_legacy_and_refuses_loss(isolated_datab
         ).scalar_one() is False
         assert (
             await connection.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "045_approval_policy"
+        ).scalar_one() == "046_dispatch_reauthorization"

@@ -246,6 +246,7 @@ def test_all_tables_registered():
         # `app/models/operation_budget.py`.
         "operation_budget_reservations",
         "operation_approvals",
+        "operation_reauthorizations",
         "operation_settlement_receipts",
         "workspace_bootstrap_read_tokens",
         "workspace_lifecycle_artifacts",

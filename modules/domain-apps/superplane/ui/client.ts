@@ -331,6 +331,12 @@ export function parseWorkspace(raw: unknown): WorkspaceSummary | null {
     isolation_mode: typeof raw.isolation_mode === 'string' ? raw.isolation_mode : '',
     status,
     is_default: raw.is_default === true,
+    account_id: typeof raw.account_id === 'string' ? raw.account_id : null,
+    requested_region: typeof raw.requested_region === 'string' ? raw.requested_region : null,
+    cluster_name: typeof raw.cluster_name === 'string' ? raw.cluster_name : null,
+    cluster_region: typeof raw.cluster_region === 'string' ? raw.cluster_region : null,
+    cloud_provider: typeof raw.cloud_provider === 'string' ? raw.cloud_provider : null,
+    cluster_id: typeof raw.cluster_id === 'string' ? raw.cluster_id : null,
     cluster_health: typeof raw.cluster_health === 'string' ? raw.cluster_health : null,
     last_heartbeat: typeof raw.last_heartbeat === 'string' ? raw.last_heartbeat : null,
     created_at: typeof raw.created_at === 'string' ? raw.created_at : '',
@@ -967,6 +973,7 @@ export function parseOperationReceipt(raw: unknown): OperationReceipt | null {
   return {
     operationId: typeof operationId === 'string' && operationId ? operationId : null,
     idempotencyKey: requestId,
+    version: typeof raw.version === 'number' && Number.isSafeInteger(raw.version) && raw.version > 0 ? raw.version : undefined,
     state: parseOperationState(raw.state),
     workspaceId: typeof raw.workspace_id === 'string' && raw.workspace_id ? raw.workspace_id : null,
     phase: typeof raw.phase === 'string' ? raw.phase : null,
@@ -1034,4 +1041,17 @@ export function revokeConnection(
     // empty response to `{}`, so success is not inferred from response content.
     () => ({ revoked: true }) as const,
   );
+}
+
+
+export type ControlPlaneHealth = { status: string; observed_at: string };
+
+export function getControlPlaneHealth(guard: ScopeGuard): Promise<Outcome<ControlPlaneHealth>> {
+  return call(guard, 'controlPlaneHealth', {}, undefined, (raw) => {
+    if (!raw || typeof raw !== 'object') return null;
+    const value = raw as Record<string, unknown>;
+    return typeof value.status === 'string' && typeof value.observed_at === 'string' &&
+      Number.isFinite(Date.parse(value.observed_at))
+      ? { status: value.status, observed_at: value.observed_at } : null;
+  });
 }

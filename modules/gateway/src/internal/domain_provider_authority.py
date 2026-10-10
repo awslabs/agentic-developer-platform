@@ -159,7 +159,7 @@ def reading_digest(reading):
     )
 
 
-def read_report(record, claimed):
+def read_report(record, claimed, *, include_reading=False):
     _, table = tables()
     response = aws_client("dynamodb").query(
         TableName=table,
@@ -176,6 +176,8 @@ def read_report(record, claimed):
     checked = datetime.fromisoformat(item["observed_at"]["S"])
     require(checked.tzinfo is not None and datetime.now(UTC) - timedelta(hours=6) <= checked <= datetime.now(UTC))
     require(item["authority_revision"]["S"] == digest(record) and (claimed is None or hmac.compare_digest(reading_digest(reading), claimed)))
+    if include_reading:
+        return {**reading, "checked_at": checked.isoformat()}
     if claimed is None:
         require(all(reading.get(key) is True for key in ("credential_valid", "permissions_sufficient", "quota_available")))
     return checked
