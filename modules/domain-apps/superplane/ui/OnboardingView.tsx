@@ -544,7 +544,7 @@ export function OnboardingView() {
           <ReadinessPanel report={readiness} workspaceName={selected?.display_name} />
           {selected && token && (
             <WorkspaceDetails key={`details:${scope.orgId}:${principalId}:${selected.id}`} workspaceId={selected.id}
-              scope={scope} guard={guardRef.current} sessionToken={token} now={now} />
+              scope={scope} expectedOrgId={selected.org_id} guard={guardRef.current} sessionToken={token} now={now} />
           )}
           {selected && mayOnboard && token && !selected.is_default && (
             <RetirementPanel key={`retirement:${scope.orgId}:${principalId}:${selected.id}`} workspaceId={selected.id}

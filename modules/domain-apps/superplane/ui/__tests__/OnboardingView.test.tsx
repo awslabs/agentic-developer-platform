@@ -372,6 +372,17 @@ describe('AC-04: control-plane health never marks a workspace execution-ready', 
 });
 
 describe('AC-04: truthful workspace details and access', () => {
+  it('accepts the authenticated listing domain organization while retaining the ADP session scope', async () => {
+    const row = workspaceRow({ org_id: 'mapped-domain-uuid', account_id: '123456789012' });
+    listReturns([row]);
+    server.use(http.get(API('/workspaces/:workspaceId'), () => HttpResponse.json(row)));
+    render(<OnboardingView />);
+    await userEvent.click(await screen.findByRole('button', { name: /Research/ }));
+    const details = await screen.findByRole('region', { name: 'Workspace details' });
+    expect(await within(details).findByText('123456789012')).toBeInTheDocument();
+    expect(within(details).queryByText(/did not match the selected organization/)).not.toBeInTheDocument();
+  });
+
   it('reports read access only and leaves unsupported account, region and placement unknown', async () => {
     listReturns([workspaceRow({ cluster_health: null, last_heartbeat: null })]);
     server.use(http.get(API('/workspaces/:workspaceId'), () => HttpResponse.json(workspaceRow({ cluster_health: null, last_heartbeat: null }))));

@@ -21,8 +21,10 @@ type DetailsState =
       checkingOperation: boolean;
     };
 
-export function WorkspaceDetails({ workspaceId, scope, guard, sessionToken, now }: {
+export function WorkspaceDetails({ workspaceId, scope, guard, sessionToken, now, expectedOrgId }: {
   workspaceId: string;
+  /** Domain organization from the authenticated listing, distinct from the ADP scope key. */
+  expectedOrgId: string;
   scope: ReceiptScope;
   guard: ScopeGuard;
   sessionToken: string;
@@ -52,7 +54,7 @@ export function WorkspaceDetails({ workspaceId, scope, guard, sessionToken, now 
         return;
       }
       const workspace = detail.value;
-      if (workspace.id !== workspaceId || workspace.org_id !== scope.orgId) {
+      if (workspace.id !== workspaceId || workspace.org_id !== expectedOrgId) {
         setState({ phase: 'failed', detail: 'The workspace response did not match the selected organization and workspace.' });
         return;
       }
@@ -84,7 +86,7 @@ export function WorkspaceDetails({ workspaceId, scope, guard, sessionToken, now 
     };
     void refresh();
     return () => { active = false; };
-  }, [guard, workspaceId, scope.orgId, sessionToken, revision]);
+  }, [guard, workspaceId, scope.orgId, expectedOrgId, sessionToken, revision]);
 
   return (
     <section className="mt-6 rounded-lg border border-gray-200 p-4 dark:border-gray-700" aria-label="Workspace details">
