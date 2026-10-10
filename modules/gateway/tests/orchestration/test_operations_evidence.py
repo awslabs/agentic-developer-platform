@@ -348,3 +348,46 @@ def test_operational_expectations_change_preview_only_when_accepted(monkeypatch)
     assert derive_nodes(proposal)[story.address].concluded_by is ConclusionAuthority.MERGED_PULL_REQUEST
     story.evidence_expectations = []
     assert derive_nodes(proposal)[story.address].concluded_by is ConclusionAuthority.MERGED_PULL_REQUEST
+
+
+async def test_three_repair_merges_advance_pins_durably_without_changing_accepted_plan(session):  # noqa: F811
+    from src.orchestration.operations_repair import record_repair_merge, repair_revisions
+
+    node = await prepare(session)
+    node.state, node.attempts = "running", 1
+    row = OrchestrationExecution(
+        org_id=ORG,
+        flow_id=node.flow_id,
+        node_id=node.id,
+        cycle=1,
+        phase="delivering",
+        status="active",
+        accepted_plan_version=1,
+        claim_id="claim",
+        claim_generation=1,
+    )
+    session.add(row)
+    await session.flush()
+    assignment = SimpleNamespace(
+        tenant_id=ORG, node_id=node.id, accepted_plan_version=1, attempt=1, claim_generation=1, invocation_id="ops-run", repository="example/service"
+    )
+    original = {"source_revision": "a" * 40, "definition_revision": "b" * 40, "default_branch": "main"}
+    for number, letter in enumerate("cde", 1):
+        args = dict(pull_number=number, head=str(number) * 40, merged={"merged": True, "sha": letter * 40})
+        await record_repair_merge(session, assignment, **args)
+        await session.commit()
+        # A lost response/re-entry observes the same merge, never a second journal entry.
+        await record_repair_merge(session, assignment, **args)
+        pins = await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original)
+        assert pins == {**original, "source_revision": letter * 40, "definition_revision": letter * 40}
+    rows = (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.execution_id == row.id))).all()
+    assert len(rows) == 3
+    assert original["source_revision"] == "a" * 40
+    assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=2, cycle=1, pins=original) == original
+    assignment.claim_generation = 2
+    import pytest
+
+    from src.agentauth.github_operations import OperationRefusedError
+
+    with pytest.raises(OperationRefusedError):
+        await record_repair_merge(session, assignment, pull_number=4, head="4" * 40, merged={"merged": True, "sha": "f" * 40})

@@ -120,3 +120,25 @@ test('capabilities and fixed revision are required before repository access', ()
   assert.deepEqual(githubTools(input, execute).definitions, []);
   assert.throws(() => githubTools({ ...input, revision: '--help' }, execute), /revision/);
 });
+
+test('repair tools require operations identity and capabilities; reject unsafe edits before execution', async () => {
+  const previous = process.env.ADP_ENGINE_OPERATIONS_EXECUTOR;
+  let calls = 0;
+  const execute = async () => { calls++; return '{}'; };
+  try {
+    process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = 'true';
+    const input = { persona: 'agent-codex-operations', repository: 'owner/repo', revision: 'a'.repeat(40),
+      capabilities: ['repository.read', 'repository.write', 'change.create', 'change.merge'] as const };
+    const tools = githubTools(input, execute);
+    assert.equal(tools.definitions.filter(tool => tool.name.startsWith('repair_')).length, 6);
+    await assert.rejects(tools.execute('repair_write', { path: '../secret', content: 'bad', expected_sha256: null }, AbortSignal.timeout(1000)));
+    await assert.rejects(tools.execute('repair_merge', { pull_number: 1, expected_head: 'main' }, AbortSignal.timeout(1000)));
+    assert.equal(calls, 0);
+    const developer = githubTools({ ...input, persona: 'developer' }, execute);
+    assert.equal(developer.definitions.filter(tool => tool.name.startsWith('repair_')).length, 0);
+    process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = 'false';
+    assert.equal(githubTools(input, execute).definitions.filter(tool => tool.name.startsWith('repair_')).length, 0);
+  } finally {
+    if (previous === undefined) delete process.env.ADP_ENGINE_OPERATIONS_EXECUTOR; else process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = previous;
+  }
+});

@@ -64,6 +64,9 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
     pins = operational_revision_inputs(contract)
     if pins is None or metadata.get("deployment_revisions") != pins:
         return None, "operations_assignment_changed"
+    from .operations_repair import repair_revisions
+
+    pins = await repair_revisions(session, node_id=node.id, org_id=node.org_id, plan_version=contract.plan_version, cycle=node.attempts, pins=pins)
     actions = (
         await session.scalars(
             select(OrchestrationAction).where(

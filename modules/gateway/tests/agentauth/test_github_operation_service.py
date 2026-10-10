@@ -452,3 +452,26 @@ async def test_a_released_claim_blocks_reads_too(session, assignment):
     await session.flush()
     with pytest.raises(OperationRefusedError):
         await authorize(session, assignment, GitHubOperation.READ_REPOSITORY)
+
+
+async def test_operations_repair_requires_explicit_policy_and_accepted_executor(session, assignment, operations_contract, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.orchestration import runtime_policy
+    from src.orchestration.execution_policy import Action
+
+    # Reuse an actually resolved worker decision; only change the action being tested.
+    assignment.execution["persona"] = {"S": "developer"}
+    decision = await runtime_policy.authorize_worker_credential(
+        session, execution=assignment.execution, grant=assignment.grant, broker_path="/internal/v1/agent/self/github-operation"
+    )
+    assignment.execution["persona"] = {"S": "operations"}
+    policy = SimpleNamespace(repository_ids={REPO}, permits=lambda action: action in {Action.OPERATE, Action.REPAIR, Action.MERGE, Action.DEPLOY})
+    admitted = replace(decision, action=Action.OPERATE, policy=policy)
+    monkeypatch.setattr(runtime_policy, "authorize_worker_credential", AsyncMock(return_value=admitted))
+    for operation in (GitHubOperation.PUBLISH_COMMIT, GitHubOperation.UPSERT_PULL_REQUEST, GitHubOperation.MERGE_PULL_REQUEST):
+        assert (await authorize(session, assignment, operation)).operations_repair is True
+    policy.permits = lambda action: action is Action.OPERATE
+    for operation in (GitHubOperation.PUBLISH_COMMIT, GitHubOperation.UPSERT_PULL_REQUEST, GitHubOperation.MERGE_PULL_REQUEST):
+        with pytest.raises(OperationRefusedError):
+            await authorize(session, assignment, operation)

@@ -106,6 +106,7 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
         "conclusion": "success",
         "display_title": "ADP deployment run-1",
         "head_sha": "b" * 40,
+        "head_branch": "main",
     }
     context = WorkflowContext(
         schema_version=1,
@@ -147,8 +148,7 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     assert recorded.await_count == 1 and session.commit.await_count == 1
     assert reauthorize.await_count == 2
     run["head_sha"] = "c" * 40
-    with pytest.raises(actions_routes.OperationRefusedError):
-        await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
     assert recorded.await_count == 1
     run["head_sha"] = "b" * 40
     provider.context.return_value = (context.model_copy(update={"inputs": {}}), 99, "f" * 64)
@@ -161,6 +161,11 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     with pytest.raises(actions_routes.OperationRefusedError):
         await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
     assert recorded.await_count == 1
+    run.update(event="push", display_title="Automatic deployment")
+    provider.context.return_value = (context.model_copy(update={"correlation": "push-correlation"}), 99, "f" * 64)
+    await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    assert recorded.await_count == 2
+    assert verify_definition.await_args.kwargs["observing_push"] is True
 
 
 async def test_run_route_forwards_provider_run_to_engine_observer(read_broker, monkeypatch):

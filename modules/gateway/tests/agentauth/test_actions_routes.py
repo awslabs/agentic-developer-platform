@@ -165,6 +165,8 @@ async def test_rerun_requires_failed_correlated_run(broker):
         "repository": {"id": 789},
         "event": "workflow_dispatch",
         "display_title": "ADP deployment other-run",
+        "head_sha": "b" * 40,
+        "head_branch": "main",
         "conclusion": "failure",
     }
     with pytest.raises(HTTPException) as error:
@@ -175,3 +177,25 @@ async def test_rerun_requires_failed_correlated_run(broker):
     result = await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={})
     assert result["rerun"] is True
     assert provider.requests[-1][1].endswith("/actions/runs/12/rerun")
+
+
+async def test_rerun_automatic_deployment_requires_current_revision_and_branch(broker):
+    provider, _calls = broker
+    provider.run = {
+        "path": ".github/workflows/deploy.yml",
+        "repository": {"id": 789},
+        "event": "push",
+        "head_sha": "b" * 40,
+        "head_branch": "main",
+        "conclusion": "failure",
+    }
+    provider.workflow = b"on: [push]\n"
+    assert (await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={}))["rerun"]
+    provider.requests.clear()
+    for name, value in [("head_sha", "c" * 40), ("head_branch", "other"), ("event", "pull_request")]:
+        previous = provider.run[name]
+        provider.run[name] = value
+        with pytest.raises(HTTPException):
+            await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={})
+        assert not any(method == "POST" for method, _, _ in provider.requests)
+        provider.run[name] = previous

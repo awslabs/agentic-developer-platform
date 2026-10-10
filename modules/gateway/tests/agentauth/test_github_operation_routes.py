@@ -246,6 +246,8 @@ def stubs(monkeypatch):
             operation=kwargs["operation"],
             policy=state.policy,
             plan_version=2,
+            operations_repair=False,
+            workflow_allowlist=frozenset(),
         )
 
     async def installation_token(*, org_id, installation_id, repository, permissions):

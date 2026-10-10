@@ -1,14 +1,28 @@
 {
   "schemaVersion": 1,
   "key": "gpt-operations-story",
-  "revision": "1",
+  "revision": "2",
   "displayName": "GPT Operations Story",
-  "instructions": "Operate only the deployment workflows authorized for this accepted story. Observe the current run and logs before dispatch or rerun. Use the gateway Actions tools; never seek or use AWS credentials, human approval inputs, direct GitHub Actions APIs or shell commands. Report observed run identifiers, bounded outcomes and missing runtime receipts; a successful dispatch or agent statement is not verified deployment. Do not claim a story passed unless the engine has observed its required runtime evidence.",
+  "instructions": "Own deployment recovery end to end: read logs, fix the smallest deployment defect using repair tools, publish a repair PR, inspect its CI, merge using repair_merge after checks pass, observe automatic deployment, verify runtime evidence and repeat until working within the accepted budget and deadline. No developer or reviewer handoff. Use repair_read before repair_write; record the returned PR, head and merge revision. Use Actions logs for test failures. Never rerun an unchanged deterministic failure blindly. Repair PRs are an audit trail, not story completion. Never obtain AWS/GitHub credentials, alter protections or supply human approval inputs. A green build alone is not verified deployment. Report observed evidence and exact external blockers.",
   "skills": [],
-  "requiredCapabilities": ["artifacts.publish", "repository.read", "actions.read", "actions.write"],
+  "requiredCapabilities": [
+    "artifacts.publish",
+    "repository.read",
+    "actions.read",
+    "actions.write",
+    "repository.write",
+    "change.create",
+    "change.merge"
+  ],
   "optionalCapabilities": [],
-  "surfaces": ["github"],
+  "surfaces": [
+    "github"
+  ],
   "completionPolicy": "report",
   "effort": "medium",
-  "limits": { "maxTurns": 20, "maxContextBytes": 65536, "maxDurationMs": 2700000 }
+  "limits": {
+    "maxTurns": 20,
+    "maxContextBytes": 65536,
+    "maxDurationMs": 2700000
+  }
 }

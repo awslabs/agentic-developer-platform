@@ -11,7 +11,7 @@ export function storyPrompt(context: { title: string; workflows: string[]; issue
     throw new Error('Invalid operations story context');
   }
   const instructions = readFileSync(join(process.env.ADP_RULES_DIR || '/app/codex-harness/rules', 'personas', 'operations-story.md'), 'utf8');
-  return `${instructions}\n\nAssigned story: ${context.title} (#${context.issue}). Allowed workflows: ${context.workflows.join(', ') || 'none'}. Use only the available Actions tools. Return a short report of observed runs and remaining unverified evidence.`;
+  return `${instructions}\n\nAssigned story: ${context.title} (#${context.issue}). Allowed workflows: ${context.workflows.join(', ') || 'none'}. Use the repair and Actions tools to fix, test, merge and retry until runtime verification passes. Return a short report of observed runs and remaining unverified evidence.`;
 }
 
 export async function main(): Promise<void> {

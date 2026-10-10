@@ -111,7 +111,7 @@ def frozen_context(store, record, grant, env, *, now=None):
         if "repository.read" in definition.requiredCapabilities + definition.optionalCapabilities:
             capabilities.append("repository.read")
         if operations_story:
-            capabilities.extend(["actions.read", "actions.write"])
+            capabilities.extend(["actions.read", "actions.write", "repository.write", "change.create", "change.merge"])
         if persona == "agent-codex-architect" and "story.create" in definition.optionalCapabilities:
             capabilities.append("story.create")
         if persona == "agent-codex-pm" and "agents.delegate" in definition.optionalCapabilities:

@@ -65,6 +65,25 @@ export function githubTools(input: { persona: string; repository: string; revisi
     definitions.push(...actionTools.map(tool => ({ ...tool,
       schemaDigest: createHash('sha256').update(JSON.stringify(z.toJSONSchema(tool.input.strict(), { target: 'draft-7' }))).digest('hex') })));
   }
+  if (['operations', 'agent-codex-operations'].includes(input.persona)
+      && ['true', '1'].includes((process.env.ADP_ENGINE_OPERATIONS_EXECUTOR ?? '').toLowerCase())) {
+    const repairTools: HostTool[] = [
+      { name: 'repair_files', description: 'List the current repair workspace files.', capability: 'repository.read', readOnly: true,
+        input: z.object({ prefix: z.string().optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() }) },
+      { name: 'repair_read', description: 'Read a current workspace file and its digest before editing (up to 32 KiB).', capability: 'repository.read', readOnly: true,
+        input: z.object({ path }) },
+      { name: 'repair_write', description: 'Write a focused repair. Supply the digest returned by repair_read, or null for a new file.', capability: 'repository.write', readOnly: false,
+        input: z.object({ path, content: z.string().max(32768), expected_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable() }) },
+      { name: 'repair_publish', description: 'Publish workspace changes and create/update the assigned repair PR. Existing repository CI runs tests.', capability: 'change.create', readOnly: false,
+        input: z.object({ title: z.string().min(1).max(240), body: z.string().min(1).max(12000) }) },
+      { name: 'repair_status', description: 'Inspect the repair PR head, CI checks and merge readiness. Use Actions logs to diagnose failing tests.', capability: 'repository.read', readOnly: true,
+        input: z.object({ pull_number: z.number().int().positive() }) },
+      { name: 'repair_merge', description: 'Merge the assigned repair after automated checks pass. Returns not-ready while checks/protections block; continue fixing and testing.', capability: 'change.merge', readOnly: false,
+        input: z.object({ pull_number: z.number().int().positive(), expected_head: z.string().regex(/^[a-f0-9]{40}$/) }) },
+    ];
+    definitions.push(...repairTools.filter(tool => input.capabilities.includes(tool.capability)).map(tool => ({ ...tool,
+      schemaDigest: createHash('sha256').update(JSON.stringify(z.toJSONSchema(tool.input.strict(), { target: 'draft-7' }))).digest('hex') })));
+  }
   return {
     definitions,
     async execute(name: string, raw: Record<string, unknown>, signal: AbortSignal) {
@@ -84,6 +103,7 @@ export function githubTools(input: { persona: string; repository: string; revisi
         content = await execute(name, args, async () => {
           progress(`${name.startsWith('actions_') ? 'Operating' : name === 'repository_file' ? 'Reading' : 'Listing'} ${subject}`, { id, category: 'tool', state: 'running' });
           try {
+          if (name.startsWith('repair_')) return await hostCommand('python3', ['-m', 'lib.operations_repair', name], signal, args, 512 * 1024);
           if (name.startsWith('actions_')) {
             const response = await actionsRequest(name, args, signal);
             if (name !== 'actions_logs') return response;
@@ -120,7 +140,7 @@ export function githubTools(input: { persona: string; repository: string; revisi
           }
           throw new Error('Unknown repository tool');
           } catch (error) {
-            if (name.startsWith('actions_')) throw error;
+            if (name.startsWith('actions_') || name.startsWith('repair_')) throw error;
             // These fixed Git commands cannot mutate the repository. A confirmed
             // read failure is useful repair evidence; transport/journal failures
             // remain outside this catch and retain their replay fence.

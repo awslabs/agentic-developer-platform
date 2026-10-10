@@ -6,13 +6,13 @@ const name = 'pipeline-actions';
 const workflow = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml$/);
 const run_id = z.number().int().positive();
 
-export const operationsStoryToolNames = ['actions_runs', 'actions_run', 'actions_logs', 'actions_dispatch', 'actions_rerun'] as const;
+export const operationsStoryToolNames = ['actions_runs', 'actions_run', 'actions_logs', 'actions_dispatch', 'actions_rerun', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_merge'] as const;
 
 export async function invokeOperationsStoryTool(operation: typeof operationsStoryToolNames[number], args: object): Promise<string> {
   const payload = JSON.stringify(args);
-  if (Buffer.byteLength(payload) > 8192) throw new Error('Actions request exceeds limit');
+  if (Buffer.byteLength(payload) > (operation.startsWith('repair_') ? 65536 : 8192)) throw new Error('Actions request exceeds limit');
   return new Promise((resolve, reject) => {
-    const child = execFile('python3', ['-m', 'lib.actions_broker', operation], { timeout: 45000, maxBuffer: 256 * 1024 }, (error, stdout) => {
+    const child = execFile('python3', ['-m', operation.startsWith('repair_') ? 'lib.operations_repair' : 'lib.actions_broker', operation], { timeout: 45000, maxBuffer: 256 * 1024 }, (error, stdout) => {
       if (error) reject(new Error('Gateway Actions operation refused or unavailable'));
       else resolve(stdout);
     });
@@ -26,6 +26,12 @@ export function operationsStoryTools() {
     return { content: [{ type: 'text' as const, text }] };
   };
   const server = createSdkMcpServer({ name, version: '1.0.0', tools: [
+    tool('repair_files', 'List current repair workspace files.', { prefix: z.string().optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() }, args => call('repair_files', args)),
+    tool('repair_read', 'Read a repair file and its digest.', { path: z.string().min(1) }, args => call('repair_read', args)),
+    tool('repair_write', 'Write a focused repair with its expected file digest.', { path: z.string().min(1), content: z.string().max(32768), expected_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable() }, args => call('repair_write', args)),
+    tool('repair_publish', 'Publish a repair PR; existing CI runs tests.', { title: z.string().min(1).max(240), body: z.string().min(1).max(12000) }, args => call('repair_publish', args)),
+    tool('repair_status', 'Read repair PR checks and merge readiness.', { pull_number: run_id }, args => call('repair_status', args)),
+    tool('repair_merge', 'Merge an exact repair head after checks pass, then continue deployment verification.', { pull_number: run_id, expected_head: z.string().regex(/^[a-f0-9]{40}$/) }, args => call('repair_merge', args)),
     tool('actions_runs', 'List bounded workflow runs in the assigned repository.', { page: z.number().int().min(1).max(5).optional() }, args => call('actions_runs', args)),
     tool('actions_run', 'Read one workflow run.', { run_id }, args => call('actions_run', args)),
     tool('actions_logs', 'Read the masked, bounded log tail for a run.', { run_id }, args => call('actions_logs', args)),

@@ -60,6 +60,7 @@ from src.agentauth.github_operations import (
     operation_action,
     operation_permitted_for_action,
 )
+from src.orchestration.execution_policy import Action
 
 if TYPE_CHECKING:  # Import only for typing: at runtime this would be a cycle,
     # because `runtime_policy` imports the operation contract.
@@ -81,6 +82,8 @@ class AuthorizedOperation:
     operation: GitHubOperation
     policy: ExecutionPolicy
     plan_version: int | None
+    operations_repair: bool = False
+    workflow_allowlist: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -310,11 +313,21 @@ async def authorize_operation(
     if not operation_permitted_for_action(decision.action, operation):
         raise OperationRefusedError("operation is not currently authorized")
 
+    operations_repair = decision.action is Action.OPERATE
+    workflows = frozenset()
+    if operations_repair:
+        issued = await authorize_operations_grant(session, execution=execution, grant=grant, decision=decision)
+        workflows = issued.workflow_allowlist
+        if operation in MUTATING_OPERATIONS and not policy.permits(Action.REPAIR):
+            raise OperationRefusedError("operations repair is not accepted")
+
     return AuthorizedOperation(
         assignment=assignment,
         operation=operation,
         policy=policy,
         plan_version=decision.plan_version,
+        operations_repair=operations_repair,
+        workflow_allowlist=workflows,
     )
 
 

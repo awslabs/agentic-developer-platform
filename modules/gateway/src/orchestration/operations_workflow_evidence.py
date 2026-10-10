@@ -46,17 +46,27 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         or context.run_id != raw_run["id"]
         or context.run_attempt != raw_run["run_attempt"]
         or context.repository_id != binding.provider_repository_id
-        or context.correlation != invocation
+        or (raw_run.get("event") != "push" and context.correlation != invocation)
         or context.source_revision != pins["source_revision"]
         or context.workflow_revision != pins["definition_revision"]
     ):
         return None
+    from .operations_repair import repair_revisions
+
+    accepted_pins = operational_revision_inputs(contract) if contract else None
+    effective_pins = (
+        await repair_revisions(
+            session, node_id=node.id, org_id=binding.org_id, plan_version=issued.plan_version, cycle=node.attempts, pins=accepted_pins
+        )
+        if node
+        else None
+    )
     if (
         node is None
         or node.org_id != binding.org_id
         or contract is None
         or contract.plan_version != issued.plan_version
-        or operational_revision_inputs(contract) != pins
+        or effective_pins != pins
         or contract.node.repository_identity != binding.repo
         or contract.node.executor is None
         or contract.node.executor.role != "operate"
@@ -78,7 +88,7 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         or assignment.persona != execution["persona"]["S"]
         or assignment.repo != binding.repo
         or assignment.provider_repository_id != binding.provider_repository_id
-        or (assignment.dispatch_metadata.get("orchestration") or {}).get("deployment_revisions") != pins
+        or (assignment.dispatch_metadata.get("orchestration") or {}).get("deployment_revisions") != accepted_pins
     ):
         return None
     fences = assignment.dispatch_metadata.get("handoff_expect") or {}

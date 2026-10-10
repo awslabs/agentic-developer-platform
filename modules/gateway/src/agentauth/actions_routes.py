@@ -62,6 +62,18 @@ async def _authority(request: Request, runtime: AgentRuntime, *, mutate: bool):
         if mutate:
             generation = await current_claim_generation(session, org_id=caller.tenant_id, invocation_id=caller.invocation_id)
             await require_current_claim(session, org_id=caller.tenant_id, invocation_id=caller.invocation_id, claim_generation=generation)
+        if execution.get("persona", {}).get("S") in {"operations", "agent-codex-operations"}:
+            from src.orchestration.operations_repair import repair_revisions
+
+            pins = await repair_revisions(
+                session,
+                node_id=issued.node_id,
+                org_id=grant.tenant_id,
+                plan_version=issued.plan_version,
+                cycle=int(execution["orchestration_node_attempt"]["N"]),
+                pins={name: execution.get(name, {}).get("S") for name in ("source_revision", "definition_revision", "default_branch")},
+            )
+            execution = {**execution, **{name: {"S": value} for name, value in pins.items() if value is not None}}
         await session.commit()
     binding = SimpleNamespace(
         repo=issued.repository,
@@ -72,7 +84,7 @@ async def _authority(request: Request, runtime: AgentRuntime, *, mutate: bool):
     return issued, binding, execution
 
 
-async def _definition(provider, binding, *, workflow: str, revision: str, branch: str, token: str):
+async def _definition(provider, binding, *, workflow: str, revision: str, branch: str, token: str, observing_push: bool = False):
     path = f"/repos/{binding.repo}/contents/.github/workflows/{quote(workflow)}"
     contents = []
     for ref in (revision, branch):
@@ -102,14 +114,14 @@ async def _definition(provider, binding, *, workflow: str, revision: str, branch
             raise OperationRefusedError("workflow definition is invalid") from None
         events = document.get("on", document.get(True, {})) if isinstance(document, dict) else {}
         dispatch = events.get("workflow_dispatch") if isinstance(events, dict) else None
-        if dispatch is None and (not isinstance(events, dict) or "workflow_dispatch" not in events):
+        if not observing_push and dispatch is None and (not isinstance(events, dict) or "workflow_dispatch" not in events):
             raise OperationRefusedError("workflow_dispatch is unavailable")
         inputs = dispatch.get("inputs", {}) if isinstance(dispatch, dict) else {}
         if not isinstance(inputs, dict):
             raise OperationRefusedError("workflow inputs are invalid")
-        if "adp_approved_revision" in inputs:
+        if "adp_approved_revision" in inputs and not observing_push:
             raise OperationRefusedError("human_approval_input")
-        if not {"adp_correlation", "adp_source_revision", "adp_definition_revision"} <= inputs.keys():
+        if not observing_push and not {"adp_correlation", "adp_source_revision", "adp_definition_revision"} <= inputs.keys():
             raise OperationRefusedError("correlated workflow inputs are unavailable")
         contents.append(raw)
     if contents[0] != contents[1]:
@@ -137,6 +149,7 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
             permissions={**issued.permissions, "contents": "read"},
         )
         provider = WorkflowProvider()
+        automatic_run = False
         if run_id is not None:
             response = await provider.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{run_id}", token=token)
             run = response.json()
@@ -145,12 +158,15 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
             if (
                 workflow not in issued.workflow_allowlist
                 or run.get("repository", {}).get("id") != binding.provider_repository_id
-                or run.get("event") != "workflow_dispatch"
-                or run.get("display_title") != "ADP deployment " + correlation
+                or run.get("event") not in {"push", "workflow_dispatch"}
+                or run.get("head_sha") != definition
+                or run.get("head_branch") != branch
+                or (run.get("event") == "workflow_dispatch" and run.get("display_title") != "ADP deployment " + correlation)
                 or run.get("conclusion") != "failure"
             ):
-                raise OperationRefusedError("run is not a failed correlated workflow")
-        await _definition(provider, binding, workflow=workflow, revision=definition, branch=branch, token=token)
+                raise OperationRefusedError("run is not a failed deployment for this revision")
+            automatic_run = run.get("event") == "push"
+        await _definition(provider, binding, workflow=workflow, revision=definition, branch=branch, token=token, observing_push=automatic_run)
         if inputs:
             raise OperationRefusedError("custom workflow inputs are not admitted")
         current, current_binding, current_execution = await _authority(request, runtime, mutate=True)
@@ -243,13 +259,14 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or current_execution != execution
         or workflow not in issued.workflow_allowlist
         or raw.get("path") != ".github/workflows/" + workflow
-        or raw.get("event") != "workflow_dispatch"
-        or raw.get("display_title") != "ADP deployment " + execution["invocation_id"]["S"]
+        or raw.get("event") not in {"push", "workflow_dispatch"}
+        or raw.get("head_branch") != pins["default_branch"]
+        or (raw.get("event") == "workflow_dispatch" and raw.get("display_title") != "ADP deployment " + execution["invocation_id"]["S"])
         or raw.get("head_sha") != pins["definition_revision"]
         or type(raw.get("run_attempt")) is not int
         or raw["run_attempt"] < 1
     ):
-        raise OperationRefusedError("correlated run identity is unavailable")
+        return
     token = await installation_token(
         org_id=binding.org_id,
         installation_id=binding.installation_id,
@@ -257,7 +274,13 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         permissions={"actions": "read", "contents": "read", "metadata": "read"},
     )
     defaults = await _definition(
-        provider, binding, workflow=workflow, revision=pins["definition_revision"], branch=pins["default_branch"], token=token
+        provider,
+        binding,
+        workflow=workflow,
+        revision=pins["definition_revision"],
+        branch=pins["default_branch"],
+        token=token,
+        observing_push=raw.get("event") == "push",
     )
     observed = await provider.context(binding, raw, raw["path"])
     if observed is None:
@@ -269,7 +292,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or context.workflow_path != raw["path"]
         or context.run_id != raw["id"]
         or context.run_attempt != raw["run_attempt"]
-        or context.correlation != execution["invocation_id"]["S"]
+        or (raw.get("event") == "workflow_dispatch" and context.correlation != execution["invocation_id"]["S"])
         or context.source_revision != pins["source_revision"]
         or context.workflow_revision != pins["definition_revision"]
         or {
@@ -284,10 +307,11 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
     if again != issued or again_binding != binding or again_execution != execution:
         raise OperationRefusedError("operations authority changed")
     async with get_session_factory()() as session:
-        await record_correlated_workflow(
+        receipt_id = await record_correlated_workflow(
             session, execution=execution, binding=binding, issued=issued, raw_run=raw, context=context, artifact_id=artifact_id, digest=digest
         )
         await session.commit()
+    return receipt_id
 
 
 async def _observe(request: Request, runtime: AgentRuntime, *, run_id: int | None = None, page: int = 1, logs: bool = False):
@@ -318,8 +342,8 @@ async def _observe(request: Request, runtime: AgentRuntime, *, run_id: int | Non
         raw = response.json()
         run = _project_run(raw, repository_id=binding.provider_repository_id)
         if not logs:
-            await _capture_correlated_run(request, runtime, execution=execution, binding=binding, raw=raw, provider=provider)
-            return {"run": run}
+            receipt_id = await _capture_correlated_run(request, runtime, execution=execution, binding=binding, raw=raw, provider=provider)
+            return {"run": run, "workflow_evidence_id": receipt_id}
 
         async def reauthorize():
             current, current_binding, _current_execution = await _authority(request, runtime, mutate=False)

@@ -262,6 +262,15 @@ async def perform_github_operation(
 
         authorized = await authorize()
         result = await _perform(body, authorized, authorize, now=now)
+        if authorized.operations_repair and body.operation is GitHubOperation.MERGE_PULL_REQUEST:
+            from src.orchestration.operations_repair import record_repair_merge
+
+            await authorize()
+            async with get_session_factory()() as session:
+                await record_repair_merge(
+                    session, authorized.assignment, pull_number=body.pull_number, head=body.expected_head, merged=result["merge"]
+                )
+                await session.commit()
 
         logger.info(
             "Mediated GitHub operation performed",
@@ -301,11 +310,18 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
     the control, not an omission.
     """
     assignment = authorized.assignment
+    permissions = operation_permissions(body.operation)
+    if authorized.operations_repair and (
+        body.operation is GitHubOperation.MERGE_PULL_REQUEST
+        or body.operation is GitHubOperation.PUBLISH_COMMIT
+        and any(c.path.startswith(".github/workflows/") for c in body.changes)
+    ):
+        permissions = {**permissions, "workflows": "write"}
     token = await installation_token(
         org_id=assignment.tenant_id,
         installation_id=assignment.installation_id,
         repository=assignment.repository,
-        permissions=operation_permissions(body.operation),
+        permissions=permissions,
     )
     key = idempotency_key(assignment=assignment, operation=body.operation, request_hash=request_hash(body.model_dump(mode="json")))
 
@@ -315,6 +331,11 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
             raise OperationRefusedError("the protected assignment changed during publication")
 
     async with GitHubProvider(token=token, assignment=assignment) as provider:
+        if body.operation is GitHubOperation.READ_REPOSITORY and authorized.operations_repair and body.pull_number is not None:
+            from src.agentauth.operations_repair import repair_status
+
+            return {"repair": await repair_status(provider, body.pull_number), "idempotency_key": key}
+
         if body.operation is GitHubOperation.READ_REPOSITORY:
             return {"repository": await provider.read_repository(), "branch": assignment.branch, "idempotency_key": key}
 
@@ -411,6 +432,11 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
             # it does not decide or schedule one — that is #5130's controller.
             if body.pull_number is None or body.expected_head is None:
                 raise OperationRefusedError("a merge must name the pull request and the head it was reviewed at")
+            if authorized.operations_repair:
+                from src.agentauth.operations_repair import merge_repair
+
+                merged = await merge_repair(provider, body, authorized, reauthorize)
+                return {"merge": merged, "idempotency_key": key}
             merged = await provider.merge_pull_request(
                 pull_number=body.pull_number,
                 expected_head=body.expected_head,
@@ -433,6 +459,11 @@ def _refuse_escalating_content(changes: list[FileChange], authorized) -> None:
     """
     from src.agentauth.github_operations import escalating_paths
 
+    if authorized.operations_repair:
+        from src.agentauth.operations_repair import check_paths
+
+        check_paths([change.path for change in changes], authorized)
+        return
     offending = escalating_paths([change.path for change in changes], policy=authorized.policy)
     if offending:
         logger.info("Mediated commit refused for automation content", extra={"paths": list(offending)})

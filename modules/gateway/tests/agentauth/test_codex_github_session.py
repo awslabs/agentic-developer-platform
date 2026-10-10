@@ -175,5 +175,13 @@ def test_operations_story_freezes_actions_capabilities_only_with_feature_flag(ad
     env["ADP_ENGINE_OPERATIONS_EXECUTOR"] = "true"
     result = frozen_context(store, record, grant, env, now=NOW)
     assert result["persona"] == "agent-codex-operations"
-    assert result["capabilities"] == ["artifacts.publish", "repository.read", "actions.read", "actions.write"]
+    assert result["capabilities"] == [
+        "artifacts.publish",
+        "repository.read",
+        "actions.read",
+        "actions.write",
+        "repository.write",
+        "change.create",
+        "change.merge",
+    ]
     assert json.loads(result["snapshot"]["definition"])["key"] == "gpt-operations-story"

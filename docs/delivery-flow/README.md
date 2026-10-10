@@ -307,3 +307,9 @@ holds the flow ID and node's graph address from dispatch metadata; without a
 node dispatch those fields stay null. The reviewer can still read older
 version-1 boards without changing them. A committed board is checkpoint
 evidence, not proof that a PR was merged or live acceptance succeeded.
+
+### Operations deployment repairs
+
+An operations story can own diagnosis, repair, CI checks, merge and deployment verification in the same run. It uses the existing workspace and gateway-mediated PR operations; it does not dispatch a developer or reviewer. The accepted execution policy must permit `operate`, `repair` and `merge`. Workflow edits remain restricted to the story's deployment workflow allowlist.
+
+The worker exposes `repair_files`, `repair_read`, `repair_write`, `repair_publish`, `repair_status` and `repair_merge`. Publication starts the repository's existing CI. Merge checks the exact PR head, current base, CI results and repository protections. A failed check returns to the repair loop. Successful merge receipts persist in the existing execution journal and advance the revision used for deployment evidence. Matching automatic push deployments are observed before another dispatch. Runtime evidence, rather than a merged PR, still determines story completion. Existing budget and time limits apply throughout.

@@ -25,7 +25,7 @@ const contextSchema = z.strictObject({
   version: z.literal(1), persona: z.string(), repository: z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
   repositoryId: z.string().regex(/^[1-9][0-9]*$/),
   issue: z.number().int().positive(), snapshot: z.object({ definition: z.string(), digest: z.string(), instructions: z.string(), skillSources: z.string() }).strict(),
-  capabilities: z.array(z.enum(['artifacts.publish', 'repository.read', 'story.create', 'agents.delegate', 'actions.read', 'actions.write'])).min(1).max(6),
+  capabilities: z.array(z.enum(['artifacts.publish', 'repository.read', 'story.create', 'agents.delegate', 'actions.read', 'actions.write', 'repository.write', 'change.create', 'change.merge'])).min(1).max(9),
   deadlineMs: z.number().int().positive(), maxTurns: z.number().int().min(1).max(20),
   maxTools: z.number().int().min(0).max(32),
   maxOutputTokens: z.number().int().min(1).max(4096), harnessRevision: z.literal(HARNESS_CONTRACT_REVISION),
@@ -105,7 +105,7 @@ async function main() {
       const reportProgress = (text, detail) => { reporter.progress(text, detail); controls.explain(text, detail); };
       let analysisStarted = false;
       const tools = githubTools({ persona, repository: context.repository, revision,
-        capabilities: operational ? context.capabilities.filter(capability => capability.startsWith('actions.')) : context.capabilities },
+        capabilities: context.capabilities },
         (name, args, work, active) => controls.operation(async () => {
           // PreToolUse already owns the active effect ticket. A nested pause
           // checkpoint here could park the effect that pause is waiting to drain.
@@ -141,7 +141,7 @@ async function main() {
         repository: { provider: 'github', repositoryId: context.repositoryId, sourceRevision: revision },
         source: { kind: 'github', eventId: initial.runId }, prompt: JSON.stringify(operational
           ? { task: { title: input.title, workflows: input.workflows, issue: input.number }, correction,
-            output_contract: 'Report only bounded observed Actions run identifiers, log evidence and remaining unverified runtime expectations. Do not claim engine acceptance.' }
+            output_contract: 'Own diagnosis, repair publication, CI verification, merge and deployment recovery until runtime verification passes. Use repair tools and Actions tools; observe automatic deployment before dispatching. Continue fixing when tests or runtime fail. Report PRs, revisions, runs, evidence and actual blockers. Do not claim engine acceptance.' }
           : { task: planningIssueContext(input, artifactComment, artifactBlock),
             source_refs: [...refs], previous_artifact: previousArtifact, backlog, correction, output_contract: planningContract(planner, true) }),
         signal,
@@ -149,7 +149,7 @@ async function main() {
         assertCurrent: current,
         planningCapabilities: context.capabilities.filter(capability => capability === "story.create" || capability === "agents.delegate"),
         ...(tools.definitions.length ? { toolBroker: { definitions: tools.definitions,
-          repositoryCapabilities: operational ? ['repository.read', 'actions.read', 'actions.write'] : ['repository.read'], execute: async (name, args, active) => {
+          repositoryCapabilities: operational ? context.capabilities.filter(capability => capability !== 'artifacts.publish') : ['repository.read'], execute: async (name, args, active) => {
             const result = await tools.execute(name, args, active);
             if (!result.isError) {
               const ref = `${operational ? 'actions' : 'repository'}.${createHash('sha256').update(JSON.stringify({revision, name, args})).digest('hex')}`;
