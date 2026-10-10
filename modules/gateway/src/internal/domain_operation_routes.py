@@ -402,7 +402,8 @@ async def acquire_lease(body: OperationRequest, request: Request):
         async with connection.transaction():
             await connection.fetchrow("SELECT operation_id FROM harness_operations WHERE operation_id=$1 FOR UPDATE", body.operation_id)
             row = await connection.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id=$1", body.operation_id)
-            if row is not None and row["holder"] == caller.principal and row["attempt_id"] == caller.principal:
+            replay = row is not None and row["holder"] == caller.principal and row["attempt_id"] == caller.principal
+            if replay:
                 if row["closed_at"] is not None or min(row["expires_at"], row["runtime_deadline"]) <= datetime.now(UTC):
                     raise HTTPException(403, "expired domain lease requires recovery")
                 fence_token = row["fence_token"]
@@ -422,6 +423,15 @@ async def acquire_lease(body: OperationRequest, request: Request):
                 fence_token,
             )
             row = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases WHERE operation_id=$1", body.operation_id))
+            if not replay and "runtime_config_sha256" in harness("identity").decode_payload(operation["request_payload"]).parameters:
+                from src.internal.domain_provider_session import session_deadline
+
+                # A fresh lifecycle worker must be able to obtain its first STS
+                # session. Refuse inside this transaction so an already too-short
+                # window leaves no lease, consumed attempt or execution intent.
+                # Replaying a live lease needs no new session: its worker may
+                # already hold valid credentials during their final 15 minutes.
+                session_deadline(grant, operation, row)
     await authenticated(request, mode="execution")
     return {**authority_payload(operation, row), "adp_org_id": binding.adp_org_id, "not_after": grant.expires_at.isoformat()}
 

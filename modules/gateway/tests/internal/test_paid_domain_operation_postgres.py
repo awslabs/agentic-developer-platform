@@ -252,6 +252,55 @@ async def start(paid):
     return dispatched.json(), boot.json()["credential"]
 
 
+async def lifecycle_session_window(paid, *, runtime_seconds=3600, approval_seconds=3600):
+    """A sealed lifecycle admission in the disposable PostgreSQL fixture."""
+    request = OperationRequest(action="provision", idempotency_key="approved-key", parameters={"runtime_config_sha256": "a" * 64})
+    async with paid.connect() as connection:
+        await connection.execute(
+            "UPDATE harness_operations SET request_payload=$1,plan_digest=$2",
+            encode_payload(request), payload_digest(request),
+        )
+        await connection.execute(
+            "UPDATE harness_approval_consumption SET plan_digest=$1,max_runtime_seconds=$2",
+            payload_digest(request), runtime_seconds,
+        )
+        await connection.execute("UPDATE operation_budget_reservations SET max_runtime_seconds=$1", runtime_seconds)
+        await connection.execute(
+            "UPDATE operation_approvals SET request_payload=$1,plan_digest=$2,max_runtime_seconds=$3,"
+            "expires_at=clock_timestamp()+$4::interval",
+            encode_payload(request), payload_digest(request), runtime_seconds, timedelta(seconds=approval_seconds),
+        )
+
+
+@pytest.mark.parametrize("runtime_seconds,approval_seconds", [(3600, 840), (840, 3600), (900, 3600)])
+async def test_lifecycle_lease_refuses_insufficient_provider_session_window(paid, runtime_seconds, approval_seconds):
+    await lifecycle_session_window(paid, runtime_seconds=runtime_seconds, approval_seconds=approval_seconds)
+    _, credential = await start(paid)
+    response = await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)
+    assert response.status_code == 403, response.text
+    async with paid.connect() as connection:
+        for table in ("harness_operation_leases", "harness_execution_audit", "harness_provider_call_intent"):
+            assert await connection.fetchval("SELECT count(*) FROM " + table) == 0
+        assert await connection.fetchval("SELECT reservation_state FROM harness_approval_consumption") == "confirmed"
+
+
+async def test_lifecycle_lease_with_provider_window_preserves_lost_response_replay(paid, monkeypatch):
+    from src.internal import domain_provider_session
+
+    await lifecycle_session_window(paid)
+    _, credential = await start(paid)
+    first = await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)
+    assert first.status_code == 200, first.text
+
+    def refuse_new_session(*args, **kwargs):
+        raise AssertionError("an existing live lease must not need a new provider session")
+
+    monkeypatch.setattr(domain_provider_session, "session_deadline", refuse_new_session)
+    replay = await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)
+    assert replay.status_code == 200, replay.text
+    assert replay.json() == first.json()
+
+
 async def test_paid_authority_needs_executor_scope_without_vault_delivery(paid):
     _, credential = await start(paid)
     lease = await paid.post("/lease", {"operation_id": "original-operation"}, credential=credential)
