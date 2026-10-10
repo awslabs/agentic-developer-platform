@@ -35,7 +35,10 @@ A separately persisted fresh decision authorizes execution of that exact plan.
 
 These endpoints require Harness schema 11 and Superplane domain migration
 `046_dispatch_reauthorization`, plus compatible Gateway, tick, API and paid-worker
-images. Pause admission dispatch and worker delivery using installation maintenance,
+images. The dedicated API producer role must grant `execute-api:Invoke` on the
+exact `POST /internal/v1/controller-execution/recover-undispatched` ARN. Upgrade
+the prior closed seven-route policy through the app-owned Terraform saved-plan
+review; preserve the role identity, trust and all prior routes. Pause admission dispatch and worker delivery using installation maintenance,
 verify no active work, migrate through the schema owners, and roll out qualified
 images together. Update the registered worker digest and schema head, renew the
 installation provider binding if its digest changed, verify readiness and release
