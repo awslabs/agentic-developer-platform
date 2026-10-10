@@ -625,3 +625,79 @@ def test_tag_trust_repair_lost_write_response_and_revocation(setup):
     with pytest.raises(ValueError):
         setup.run(**args)
     assert setup.state.writes == 3
+
+
+def renewal(setup, *, expired=False):
+    if expired:
+        setup.doc["authority"]["expires_at"] = "2026-01-01T00:00:00+00:00"
+    setup.run(check_only=False)
+    previous = copy.deepcopy(setup.doc)
+    setup.doc["authority"]["generation"] += 1
+    setup.doc["authority"]["expires_at"] = (
+        datetime.now(timezone.utc) + timedelta(hours=12)
+    ).isoformat()
+    return previous
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_explicit_owner_renewal_is_reviewed_conditional_and_idempotent(setup, expired):
+    previous = renewal(setup, expired=expired)
+    assert (
+        setup.run(previous_document=previous, renew=True)["state"] == "renewal-reviewed"
+    )
+    assert setup.state.writes == 1
+    assert (
+        setup.run(previous_document=previous, renew=True, check_only=False)["state"]
+        == "configured"
+    )
+    assert setup.state.writes == 2
+    assert (
+        setup.run(previous_document=previous, renew=True, check_only=False)["state"]
+        == "configured"
+    )
+    assert setup.state.writes == 2
+    assert setup.run(revoke=True, check_only=False)["state"] == "revoked"
+    with pytest.raises(ValueError):
+        setup.run(previous_document=previous, renew=True, check_only=False)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("subject", "another-human"),
+        ("membership_id", "another-member"),
+        ("request_id", "another-request"),
+        ("binding_sha256", "f" * 64),
+        ("policy_sha256", "f" * 64),
+        ("secret_version", "f" * 32),
+        ("generation", 3),
+        ("status", "revoked"),
+        ("expires_at", "2099-01-01T00:00:00+00:00"),
+        ("expires_at", "2000-01-01T00:00:00+00:00"),
+    ],
+)
+def test_owner_renewal_cannot_widen_scope_or_duration(setup, field, value):
+    previous = renewal(setup)
+    setup.doc["authority"][field] = value
+    with pytest.raises(ValueError):
+        setup.run(previous_document=previous, renew=True, check_only=False)
+    assert setup.state.writes == 1
+
+
+def test_owner_renewal_rechecks_live_permissions(setup):
+    previous = renewal(setup)
+    setup.state.extra_policy = True
+    with pytest.raises(ValueError):
+        setup.run(previous_document=previous, renew=True, check_only=False)
+    assert setup.state.writes == 1
+
+
+def test_owner_renewal_requires_explicit_mode_and_exact_predecessor(setup):
+    previous = renewal(setup)
+    with pytest.raises(ValueError):
+        setup.run(previous_document=previous, check_only=False)
+    with pytest.raises(ValueError):
+        setup.run(renew=True, check_only=False)
+    setup.state.conflict = True
+    with pytest.raises(Exception):
+        setup.run(previous_document=previous, renew=True, check_only=False)
