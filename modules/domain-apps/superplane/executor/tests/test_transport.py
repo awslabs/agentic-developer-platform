@@ -199,3 +199,52 @@ async def test_unbound_transport_is_limited_to_actual_bootstrap_paths(tmp_path):
                 "/internal/v1/controller-execution/lease", {}, bootstrap=True
             )
         assert len(seen) == 1 and not run.exists()
+
+
+@pytest.mark.parametrize(
+    "route,read_timeout", [("provider-session", 25), ("authority", 10)]
+)
+@pytest.mark.parametrize("failure", [None, "refused", "timeout"])
+async def test_provider_session_waits_for_bounded_issuance_without_retry(
+    tmp_path, monkeypatch, capsys, route, read_timeout, failure
+):
+    seen = []
+
+    def transport(request):
+        seen.append(request)
+        assert request.extensions["timeout"] == {
+            "connect": 10,
+            "read": read_timeout,
+            "write": 10,
+            "pool": 10,
+        }
+        if failure == "timeout":
+            raise httpx.ReadTimeout("secret-provider-response", request=request)
+        return httpx.Response(403 if failure else 200, json={"issued": True})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(transport), timeout=10
+    ) as client:
+        authority = GatewayAuthority(
+            endpoint="https://gateway.example",
+            region="us-east-1",
+            run_credential_file=tmp_path / "run",
+            workload_token_file=tmp_path / "workload",
+            client=client,
+        )
+        monkeypatch.setattr(authority, "_headers", lambda *args, **kwargs: {})
+        if failure:
+            with pytest.raises(OperationRefused):
+                await authority.post("/internal/v1/controller-execution/" + route, {})
+        else:
+            assert await authority.post(
+                "/internal/v1/controller-execution/" + route, {}
+            ) == {"issued": True}
+    assert len(seen) == 1
+    output = capsys.readouterr().err
+    assert "secret-provider-response" not in output
+    if failure == "timeout":
+        assert json.loads(output) == {
+            "event": "paid_authority_transport_failed",
+            "exception_type": "ReadTimeout",
+        }

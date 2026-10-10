@@ -128,8 +128,16 @@ class GatewayAuthority:
         url = self.endpoint + path
         data = json.dumps(payload, separators=(",", ":")).encode()
         headers = await asyncio.to_thread(self._headers, url, data, bootstrap=bootstrap)
+        options = {}
+        if path == "/internal/v1/controller-execution/provider-session":
+            # Credential issuance includes STS and current-authority checks before
+            # and after issuance. Keep the worker alive for the bounded response,
+            # below API Gateway's 29-second integration limit. Never retry it.
+            options["timeout"] = httpx.Timeout(10, read=25)
         try:
-            response = await self.client.post(url, content=data, headers=headers)
+            response = await self.client.post(
+                url, content=data, headers=headers, **options
+            )
             if response.status_code != 200 or len(response.content) > 262144:
                 print(
                     json.dumps(
@@ -143,7 +151,20 @@ class GatewayAuthority:
                 )
                 raise ValueError("authority refused")
             return response.json()
-        except (httpx.HTTPError, ValueError, TypeError):
+        except httpx.HTTPError as error:
+            print(
+                json.dumps(
+                    {
+                        "event": "paid_authority_transport_failed",
+                        "exception_type": type(error).__name__,
+                    }
+                ),
+                file=sys.stderr,
+            )
+            raise OperationRefused(
+                "execution authority unavailable or refused"
+            ) from None
+        except (ValueError, TypeError):
             raise OperationRefused(
                 "execution authority unavailable or refused"
             ) from None
