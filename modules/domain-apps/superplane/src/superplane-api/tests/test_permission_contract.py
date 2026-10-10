@@ -370,7 +370,13 @@ def test_maintained_ui_action_names_and_routes_are_real():
             unserved_routes.add(route)
     assert len(ui_actions) > 30
     mapped = {}
-    for action in MATRIX["actions"]:
+    for action in [*MATRIX["actions"], *MATRIX["gateway_actions"]]:
+        if action in MATRIX["gateway_actions"]:
+            assert action["id"] == "provider_authority.validate"
+            assert action["principal"] == "human"
+            assert action["routes"] == ["POST /provider-authorities/{credential_id}/validation"]
+            gateway = (REPO / "modules/gateway/src/domain_proxy/superplane.py").read_text()
+            assert '@router.post("/v1/provider-authorities/{credential_id}/validation")' in gateway
         if action["surface"].startswith("ui:"):
             for name in action["surface"].removeprefix("ui:").split(","):
                 assert name not in mapped
