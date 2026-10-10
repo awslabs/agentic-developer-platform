@@ -391,7 +391,8 @@ async def observe_workspace_provider(
     args = {
         "subject": token.user_id,
         "adp_org_id": await resolve_effective_org_id(token, db),
-        "org_id": metadata["org_id"], "workspace_id": workspace_id,
+        "org_id": metadata["org_id"],
+        "workspace_id": workspace_id,
     }
     record = await resolve(db, secrets, credential_id, **args)
     require(record["account_id"] == metadata["account_id"])
@@ -403,7 +404,9 @@ async def observe_workspace_provider(
         report = None
     require(await resolve(db, secrets, credential_id, **args) == record)
     return {
-        **metadata, "validation": report, "expires_at": record["expires_at"],
+        **metadata,
+        "validation": report,
+        "expires_at": record["expires_at"],
         "admits_new_work": datetime.fromisoformat(record["expires_at"]) > datetime.now(UTC) + timedelta(seconds=900),
     }
 

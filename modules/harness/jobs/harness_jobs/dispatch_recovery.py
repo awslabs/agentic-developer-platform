@@ -166,7 +166,9 @@ async def recover_undispatched(
             event="undispatched-reauthorization",
             actor=principal.subject,
             allowed=True,
-            detail=("Fresh human reauthorization; "
-                    "original identities and reservation preserved"),
+            detail=(
+                "Fresh human reauthorization; "
+                "original identities and reservation preserved"
+            ),
         )
         return dict(receipt)

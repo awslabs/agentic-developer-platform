@@ -35,12 +35,17 @@ async def _current_approval(connection, operation, request):
             "SELECT * FROM operation_reauthorizations WHERE reauthorization_id=$1",
             operation["reauthorization_id"],
         )
-        if (renewal is None or row["revoked"] or row["result"] != "allowed-once"
-                or renewal["revoked"] or renewal["result"] != "allowed-once"
-                or renewal["original_approval_id"] != row["approval_id"]
-                or renewal["operation_id"] != operation["operation_id"]
-                or renewal["expected_version"] != operation.get("recovery_expected_version")
-                or any(renewal[key] != operation[key] for key in ("org_id", "workspace_id", "requester", "approved_by", "plan_digest"))):
+        if (
+            renewal is None
+            or row["revoked"]
+            or row["result"] != "allowed-once"
+            or renewal["revoked"]
+            or renewal["result"] != "allowed-once"
+            or renewal["original_approval_id"] != row["approval_id"]
+            or renewal["operation_id"] != operation["operation_id"]
+            or renewal["expected_version"] != operation.get("recovery_expected_version")
+            or any(renewal[key] != operation[key] for key in ("org_id", "workspace_id", "requester", "approved_by", "plan_digest"))
+        ):
             raise HTTPException(403, "current reauthorization refused")
         # Evaluate the actual fresh decision, while retaining the original ID in
         # paid admission/lineage. The old approval row and expiry are never edited.

@@ -551,33 +551,34 @@ async def test_bedrock_account_is_not_installation_authority(context, monkeypatc
 
 async def test_workspace_observation_authorizes_domain_then_resolves_exact_scope(context, monkeypatch):
     ctx = context
-    metadata = dict(workspace_id=WORKSPACE, org_id=ORG, managed=True,
-                    credential_id=ctx.value['credential_id'], account_id=ACCOUNT)
-    forwarding = AsyncMock(return_value=Response(json.dumps(metadata), media_type='application/json'))
-    monkeypatch.setattr(proxy, '_proxy_to_domain', forwarding)
-    monkeypatch.setattr(proxy, 'resolve_effective_org_id', AsyncMock(return_value='tenant'))
+    metadata = dict(workspace_id=WORKSPACE, org_id=ORG, managed=True, credential_id=ctx.value["credential_id"], account_id=ACCOUNT)
+    forwarding = AsyncMock(return_value=Response(json.dumps(metadata), media_type="application/json"))
+    monkeypatch.setattr(proxy, "_proxy_to_domain", forwarding)
+    monkeypatch.setattr(proxy, "resolve_effective_org_id", AsyncMock(return_value="tenant"))
     checked = datetime.now(UTC).isoformat()
     report = dict(credential_valid=True, permissions_sufficient=False, quota_available=True, checked_at=checked)
+
     def read_report(value, claimed, *, include_reading):
         assert value == ctx.value and claimed is None and include_reading
         return report
-    monkeypatch.setattr(authority, 'read_report', read_report)
-    token = SimpleNamespace(user_id='subject', account_type='human')
+
+    monkeypatch.setattr(authority, "read_report", read_report)
+    token = SimpleNamespace(user_id="subject", account_type="human")
     result = await proxy.observe_workspace_provider(WORKSPACE, object(), token, ctx.db, ctx.sm)
-    assert result['validation'] == report
-    assert result['managed'] is True
-    assert 'secret_arn' not in result and 'role_arn' not in result
-    assert result['workspace_id'] == WORKSPACE
-    ctx.value['workspace_id'] = str(uuid.uuid4())
+    assert result["validation"] == report
+    assert result["managed"] is True
+    assert "secret_arn" not in result and "role_arn" not in result
+    assert result["workspace_id"] == WORKSPACE
+    ctx.value["workspace_id"] = str(uuid.uuid4())
     with pytest.raises(HTTPException):
         await proxy.observe_workspace_provider(WORKSPACE, object(), token, ctx.db, ctx.sm)
 
 
 async def test_workspace_observation_never_resolves_before_domain_permission(context, monkeypatch):
     denied = Response(status_code=403)
-    monkeypatch.setattr(proxy, '_proxy_to_domain', AsyncMock(return_value=denied))
+    monkeypatch.setattr(proxy, "_proxy_to_domain", AsyncMock(return_value=denied))
     resolver = AsyncMock()
-    monkeypatch.setattr(authority, 'resolve', resolver)
-    token = SimpleNamespace(user_id='subject', account_type='human')
+    monkeypatch.setattr(authority, "resolve", resolver)
+    token = SimpleNamespace(user_id="subject", account_type="human")
     assert await proxy.observe_workspace_provider(WORKSPACE, object(), token, context.db, context.sm) is denied
     resolver.assert_not_awaited()
