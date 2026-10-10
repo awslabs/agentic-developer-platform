@@ -43,6 +43,25 @@ code; keep compatible execution consumers until existing streamlined operations
 finish. Schema downgrade refuses while any streamlined tickets exist so their recorded
 policy is preserved.
 
+An initial admission whose delivery attempts were exhausted may be recovered once
+only after its delivery defect is repaired and the original selected human
+approver makes a fresh decision on the same plan. Recovery preserves the original
+request, workspace, operation, consumed approval and expiry, and reservation. The
+Gateway checks current authority and proves absence of every initial durable
+dispatch mapping while holding the operation lock; cancellation, cleanup or any
+execution evidence prevents recovery. An immutable receipt records the abandoned
+delivery cycle and fences its stale acknowledgements. This requires coordinated
+Harness schema 11, domain migration 046 and compatible execution consumers. See
+[original admission recovery](docs/dispatch-recovery.md) for the review, decision,
+resume and maintenance procedure.
+
+The UI observes authenticated control-plane health, workspace cluster health and
+heartbeat, and workspace-bound provider validation independently. Workspace
+details use the domain organization from the authenticated listing; the ADP
+organization remains the session scope. Managed provider evidence is restored on
+re-entry and can be refreshed through real AWS validation. A successful recovery
+or healthy control plane does not establish workspace execution readiness.
+
 **Status:** authoritative product and architecture specification; implementation is partial.
 **Updated:** 25 September 2026. **Parent epic:** [#4910](https://github.com/aws-e/adp/issues/4910).
 **Maintained code:** `aws-e/adp`, under `modules/domain-apps/superplane/`.
