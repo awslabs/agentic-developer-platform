@@ -1,8 +1,11 @@
 # ADP Assistant / Chief of Staff architecture
 
 Canonical architecture for [epic #7197](https://github.com/aws-e/adp/issues/7197).
-Consolidated 11 October 2026. **Status: design consolidation for review; runtime
-extensions have unresolved decisions, listed below.** This document replaces the
+Consolidated 11 October 2026; memory direction updated 11 October 2026.
+**Status: target architecture; gateway-mediated AgentCore memory and external Crew
+checkpointing from block storage directly to S3, tracked by ADP metadata, are
+selected designs, not delivered or live-qualified capabilities.
+Remaining implementation decisions are listed below.** This document replaces the
 separate assistant architecture, runtime-access inventory, external-activity,
 deployment-boundary and Kiro memory pages. Maintain architecture here; old paths
 contain navigation only. The [manual Dev Box setup runbook](devbox-setup.md) is
@@ -15,7 +18,7 @@ operational reference, not proof of the proposed managed service.
 - [Decisions required before implementation](#decisions-required-before-implementation): explicit conflicts and owners.
 - [Foundation architecture](#foundation-architecture): retained isolation, authorization, data and lifecycle contracts.
 - [Runtime and dashboard extensions](#runtime-and-dashboard-extensions): Claude Code, Crew, inventory, identity and access.
-- [Memory and continuity](#memory-and-continuity): Kiro source behavior and the proposed ADP durability contract.
+- [Memory and continuity](#memory-and-continuity): gateway-mediated AgentCore user memory, block-storage Crew state with direct S3 checkpoints and ADP metadata, and retained Kiro source analysis.
 - [Managed EC2 Dev Box](#managed-ec2-dev-box): shared host service and assistant installation.
 - [Delivery order and ownership](#delivery-order-and-ownership): completed work, remaining waves and flow migration.
 - [Deployment boundary](#deployment-boundary): workflow inventory, dev CD and non-dev guards.
@@ -43,7 +46,7 @@ in a later session with an accurate progress update.
 | Capability | Contract / existing owner to reuse |
 |---|---|
 | Activation and lifecycle | User-scoped, versioned platform template; preferences, goals, pause/resume/removal, source/action choices, spending limits, consent and permission revalidation. Use shared user-agent lifecycle rather than a second agent service. |
-| Context and memory | Private by default; explicitly authorized shared collections; source, confidence, revision, freshness and coverage. Reuse #1287/#1283 personal context and #1345 knowledge; no new graph database prerequisite. |
+| Context and memory | AgentCore owns portable user memory through the ADP gateway; native Crew state runs on block storage with separate S3 checkpoint recovery tracked by ADP metadata. Private by default; explicitly authorized shared collections; source, confidence, revision, freshness and coverage. Reuse #1287/#1283 personal context and #1345 knowledge; no new graph database prerequisite. |
 | Delegation and follow-through | Root human identity, task/run/attempt distinctions, bounded budgets and approvals, cancellation, interruption, retry and unknown-effect reconciliation. Reuse #4912 jobs/approvals, #4191 execution, #4210 readiness and #7245 tools/credentials. |
 | Terminal continuity | Bounded cited context with revisions and coverage, consistent between ADP and a supported terminal client; memory cannot grant authority or replay approvals. |
 | Proactive operation | Bounded schedules/events, timezone/quiet hours and deduplicated notifications through existing triggers; additional email/calendar/messaging integrations are follow-on unless explicitly included. |
@@ -72,7 +75,10 @@ flowchart TD
   E --> G
   K --> G
   B --> G
-  G --> D[Existing memory, history, artifacts, activity and jobs]
+  G --> D[Existing history, artifacts, activity and jobs]
+  G -. capture and recall .-> M[AgentCore user memory]
+  K -. external checkpoint service .-> C[S3 owner-scoped archives and manifests]
+  B -. external checkpoint service .-> C
   G --> R[Existing owner-bound response transport]
   R --> U
   U --> P[Authenticated dashboard proxy]
@@ -91,16 +97,18 @@ activity/version stores, a second host controller or a new engine node type.
 ## Decisions required before implementation
 
 These decisions belong to [#6930](https://github.com/aws-e/adp/issues/6930).
-Consolidation records them; it does not silently select a weaker contract.
+The memory direction in this document supersedes the earlier Crew memory-event
+sketch. ARC-03/04 still require concrete coverage, durability and governance
+contracts; ARC-07 must reconcile the existing issues and flow before execution.
 Dependent stories remain blocked through the epic's dependency graph.
 
 | Decision | Conflict / required output | Consumers and verification |
 |---|---|---|
 | ARC-01: Crew workload identity | Foundation model pods have no AWS role. #7198/#7200 propose in-pod IRSA and a signing proxy. Choose/document the Crew trust boundary, reachable credentials, route authority, run binding and stolen-token behavior. A proxy or hidden environment variable cannot isolate credentials from shell tools. | #7198/#7199/#7200; #7214 repository, #7217 EP-03/04. Ephemeral isolation is unchanged. |
 | ARC-02: shared owner runtime | Foundation persistence is exclusive to a conversation. #7203 shares an owner's process/files/memory across conversations. Define visibility, permission changes, ordering, fairness, cancellation/end and lease fencing, with an explicit SES criterion mapping. Kiro persona stores are not human tenancy boundaries. | #7203; #6937/#7217 shared-owner checks plus unchanged ephemeral/per-session regression. |
-| ARC-03: memory coverage and durability | Enumerate the whole Crew home state, marking each item preserved, reconstructed or separately scoped. Cover V1 markdown and V2 revisions/proposals. Define what “saved” acknowledges and how an outbox survives pod loss before publish. Scratch-only storage cannot meet that promise. | #7202/#7210, consumed by #7209/#7222; #7215 and EP-02/06. |
-| ARC-04: memory governance | Define correction/provenance precedence, inspect/export/delete and retention across event log, projections, indexes, caches and pending replay. Deletion must fence delayed outbox writes. V1's 10,000-episode eviction is not V2 retention. | #7202/#7210 and product memory controls; deletion-resurrection and correction negatives in #7215/#7217. |
-| ARC-05: runtime compatibility | Manual installation verified Crew 0.7.2; memory analysis uses source 68d920b (0.9.0). Pin compatible Crew/fork/ACP/Claude Code/config/embedding versions and upgrade behavior. Resolve private-V2 requirements versus the proposed pod sandbox configuration. | #7201/#7209/#7222; real container/tool behavior and fresh install/upgrade evidence. |
+| ARC-03: memory coverage and durability | Implement the selected gateway/AgentCore and block-storage/direct-S3 checkpoint split below. Define durable capture versus extracted-memory acknowledgement, supported API adapters, AgentCore service/region/strategy limits, checkpoint inventory/consistency, checkpoint metadata/atomic publication, EBS/PVC retention, uploader isolation, recovery objectives and migration from existing memory. No Kiro changes, plugin or memory fork. | #7210 gateway memory; #7202 external checkpoints; #7209/#7222 consume recovery; #7215 and EP-02/06. |
+| ARC-04: memory governance | Define interaction eligibility, provenance, correction precedence, private-session controls and inspect/export/delete across AgentCore, capture queues, caches and retained checkpoints. Prevent stale requests or restored local content from re-learning deleted shared memory without modifying Crew. Do not claim gateway deletion erases unseen local files. V1 eviction is not V2 retention. | #7210 with #7202 checkpoint retention and product memory controls; stale-content/correction/deletion negatives in #7215/#7217. |
+| ARC-05: runtime compatibility | Manual installation verified Crew 0.7.2; memory analysis uses source 68d920b (0.9.0). Pin compatible upstream Crew/ACP/Claude Code/config/embedding and checkpoint versions and upgrade behavior; memory integration must not require a Crew fork. Resolve private-V2 requirements versus the proposed pod sandbox configuration. | #7201/#7209/#7222; real container/tool behavior and fresh install/upgrade evidence. |
 | ARC-06: external prerequisites | Identify the real installed-record provider for #6935 and #7175's matched latency baseline/limits. Design #6927 alone is not provider implementation. | #6935/#6937 and affected runtime/product criteria. |
 | ARC-07: complete delivery contract | Decompose remaining product work; bind criteria, shared migration/file ownership, evaluation adapters, deployment targets and budgets. Prepare the full inert flow amendment and explicit transfer of pending foundation qualification. | #6930; all waves. No duplicated dispatch or discarded receipts. |
 
@@ -416,13 +424,13 @@ contracts owned by existing stories, not evidence that a Crew is installed.
 | Owner | Contract |
 |---|---|
 | #7221: executor inventory | Upstream target/resolver contract: tenant/user, `target_kind` (`eks-pod` or `ec2-instance`), target reference, executor key and generation. Validate inventory and lease generations together; target IDs and caller-supplied tags are not authority. |
-| #7198: Crew workload | Separate admission/egress/workload class with bounded resources. Proposed requests 500m/1Gi, limits 2 CPU/6Gi/4Gi ephemeral, scratch 2Gi, termination grace 120 s. No fixed 900 s deadline for the persistent Crew; leases/idle/budgets remain bounded. Validate the existing deadline mismatch and ARC-01 before adopting IRSA. Deny label/service-account substitution and preserve the ephemeral template. |
+| #7198: Crew workload | Separate admission/egress/workload class with bounded resources. Proposed requests 500m/1Gi, limits 2 CPU/6Gi/4Gi ephemeral, scratch 2Gi, termination grace 120 s. Crew home uses the owner-scoped EBS PVC described below; scratch limits are not persistent-home sizing. No fixed 900 s deadline for the persistent Crew; leases/idle/budgets remain bounded. Validate the existing deadline mismatch and ARC-01 before adopting IRSA. Deny label/service-account substitution and preserve the ephemeral template. |
 | #7199: run binding | Trusted admission mints a human-rooted run bound to tenant, owner, target and current lease/machine generation. Revoke on end/fence/expiry; every gateway call checks current authority, including cached resolver behavior. TTL cleanup is not revocation. #7371 supplies EC2 machine integration. |
 | #7200: proxy and executor switch | Proposed loopback SigV4 proxy on 9090, fixed gateway destination and injected registered run ID; executor selector with fail-closed unknown values. It uses workload credentials under ARC-01 and must not be described as credential-free. #7208, not this switch, owns the turn runner. |
 | #7208: Claude Code executor | Executes scoped filesystem tools, streams AG-UI events and routes all model calls through owner-attributed gateway budgets. Preserve the existing ≤64 KB ephemeral `model/invoke` contract and per-session behavior. |
-| #7201: Crew image | Pin Python/Crew/ACP/Claude Code/fork/config/embedding artifacts; bake the ~610 MB Qwen model into the restricted image. Render owner configuration, start headlessly and check health within the story's 30 s bound. No first-run network download or provider-key fallback. |
-| #7209: turn bridge | Map ADP turns/session IDs to Crew, stream results and track cancellation. Force bounded consolidation before normal stop; the three-hour native idle trigger is too late. Crash durability still needs ARC-03. |
-| #7202/#7210: memory | Crew-side fork/outbox/replay plus gateway event store/projector; see memory contract below. Reuse the existing ADP memory projection instead of introducing competing authority. |
+| #7201: Crew image | Pin Python/upstream Crew/ACP/Claude Code/config/embedding artifacts; bake the ~610 MB Qwen model into the restricted image. Render owner configuration, start headlessly and check health within the story's 30 s bound. No first-run network download or provider-key fallback. |
+| #7209: turn bridge | Map ADP turns/session IDs to Crew, stream results and track cancellation. Coordinate bounded native consolidation and an external checkpoint before normal stop; the three-hour native idle trigger is too late. Do not add a Crew memory hook. Crash recovery uses the last acknowledged checkpoint. |
+| #7202/#7210: memory | Selected replacement scope: #7210 owns gateway-mediated AgentCore capture/recall/governance; #7202 owns external checkpoint/restore from native Crew block storage directly to S3 and its gateway-owned metadata. Reuse existing scoped gateway interfaces, with an explicit legacy-provider migration. No Kiro fork, memory plugin, custom MCP tool or application-side publishing hook. Issue bodies and flow require ARC-07 amendment. |
 | #7203: per-owner lease | One Crew lease per `(tenant, user)`, up to the proposed 20 sessions. Keep per-session ordering, fair progress, output routing and cancellation, with one fenced generation. Last-session idle and explicit end follow ARC-02. Never reuse the runtime across users/tenants. |
 | #7204/#7205/#7206: dashboard | Custody endpoint, edge hostname and authenticated gateway proxy. Existing dashboard listener is 5476; 5477 is a proposed custody service, not a stock Kiro feature. Bind browser access to the current owner/target/generation; protect HTTP/WebSocket/streaming and deny direct cross-user access. |
 | #7207: access UI | Generic target/EKS UI first, with truthful Starting → Restoring memory → Opening/failure states. Backend readiness governs display. #7222 extends this contract for EC2 without a reverse dependency. |
@@ -437,34 +445,334 @@ choice explicit and qualify each target separately.
 
 ### ADP durability and governance contract
 
-The proposed event schema carries event/store identity, mutation type, key/value,
-embedding identity, confidence, provenance and timestamps. #7210 supplies scoped,
-paginated, idempotent event routes and an additive projection into existing ADP
-memory; #7202 changes Kiro's write seams, forwarder, outbox and replay. Proposed
-bounds are 16 KB per event, batches of 100, a configurable 50,000 events per store,
-snapshot cursor every 1,000 events and replay within 20 s. These are delivery
-constraints to reconcile with retention and coverage, not permission to lose data.
+#### Selected architecture: user memory and application recovery
 
-- Treat local commit, gateway acknowledgement, durable projection and restored
-  state as distinct observations. Acknowledged “saved” state must satisfy the
-  reviewed failure guarantee; a disposable scratch outbox alone cannot survive
-  deletion before publishing. Resolve ARC-03 before implementing the sketch.
-- Enumerate SQLite, V1 markdown, V2 revisions/proposals, lessons, rules/personas,
-  preferences/project guides and the rest of `KIROCREW_HOME`. Specify what must
-  survive and what is regenerated. Do not copy live credentials into portable
-  memory backups. Knowledge Library documents remain separately scoped.
-- Preserve user corrections and their provenance during projection/import. A
-  six-row replay example is not proof of whole-Crew continuity or V2 semantics.
-- Inspect/export/delete must cover source events, projections, indexes/caches and
-  pending replay; use the ARC-04 deletion fence so stale outboxes cannot resurrect
-  deleted content. A projection cannot widen source access or grant authority.
-- Replay is idempotent and generation-fenced; interrupted import cannot expose
-  partially restored state as ready. Forced shutdown consolidation helps orderly
-  exits but does not substitute for crash durability.
-- Implement positive owner paths and negative cross-scope reads/writes, local
-  commit-before-publish loss, duplicate replay, correction precedence, deletion
-  resurrection and restored-state coverage in #7215/#7217. EC2 disk persistence
-  additionally needs replacement/retention/cleanup evidence.
+**Decision (11 October 2026):** shared memory belongs to the user, independently
+of Kiro Crew. Amazon Bedrock AgentCore Memory is its backing service. The existing
+ADP gateway captures eligible interactions, retrieves relevant memories and adapts
+model requests for every supported assistant route. This must require **no changes
+to Kiro Crew**, no memory fork/plugin, no custom Crew MCP tool and no local
+publishing hook. Existing model routing/configuration through ADP is the client
+prerequisite. Supported gateway protocol adapters, not assistant branding, define
+compatibility; arbitrary protocols and calls bypassing ADP are not covered.
+
+Crew's native local state runs on block storage: an EBS-backed PVC on EKS or an
+EBS volume on EC2. An external ADP-managed helper creates a consistent backup
+archive and manifest, uploads them directly to S3, and restores a verified
+checkpoint onto block storage before starting a successor Crew. ADP metadata
+tracks each checkpoint and the latest verified checkpoint; no S3 filesystem
+mount is required.
+This is one-way checkpointing while Crew runs, with restore before startup; it
+is not two-way synchronization of live databases. S3 is not an ingestion source
+for AgentCore. Gateway capture cannot see a local edit or memory that never
+appears in a request. Do not promise automatic
+synchronization of all native Crew memories into shared user memory.
+
+| Layer | Authority and purpose |
+|---|---|
+| AgentCore user memory | Portable preferences, facts, decisions and lessons for the authenticated owner; provenance, revisions, current access and deletion policy govern reuse across assistants. |
+| Native Crew state on block storage | Crew's own SQLite stores, markdown, personas, rules and other application state on an EBS-backed PVC or EC2 EBS volume. It remains native and does not become a second authority for shared AgentCore memory. |
+| S3 backup contents | Owner-scoped, versioned backup archives and manifests uploaded through S3 APIs. Restore application state after integrity/compatibility validation; do not extract shared user memory from backups. |
+| Existing ADP history/artifacts | Exact conversations and saved outputs retain their existing scoped services and retention contracts. Extracted memory is not a transcript or file backup. |
+| ADP control metadata | A checkpoint table in the existing gateway control database tracks ownership, generations, status, exact S3 object versions, checksums and timestamps. The canonical owner/executor record holds an atomic latest-verified pointer. Capture/processing metadata for AgentCore remains separate; neither is a competing semantic memory store. |
+
+```mermaid
+flowchart TD
+  A[ADP chat, Kiro Crew and other supported assistants] --> G[Existing ADP gateway]
+  G --> R[Owner-scoped recall and protocol adaptation]
+  R --> M[Model]
+  M --> G
+  G --> A
+  G --> Q[Durable eligible-interaction capture]
+  Q --> P[Background memory processing]
+  P --> U[AgentCore user memory]
+  U --> R
+  K[Native Crew home on EBS block storage] --> X[External background checkpoint helper]
+  X --> S[Direct S3 upload: archive and manifest]
+  S --> T[Trusted verification and conditional publication]
+  T --> D[ADP checkpoint metadata and latest-verified pointer]
+  D --> V[Version-pinned restore to successor block storage]
+  S --> V
+  V --> N[Start Crew on container or EC2]
+```
+
+### Gateway capture, recall and learning
+
+1. **Authenticate and scope.** Resolve tenant, human owner and current authority
+   from the existing gateway identity/run binding. Derive AgentCore actor/session
+   and namespace mappings server-side; a prompt or caller-chosen identifier cannot
+   select another user's memory. Shared collections require explicit authorization.
+2. **Recall before inference.** Retrieve bounded, relevant, currently authorized
+   memory. The gateway protocol adapter inserts a clearly delimited context block
+   without elevating recalled text to instructions or changing tool-call semantics.
+   Preserve streaming, cancellation, context limits and usage/budget accounting.
+   Track the inserted block so it is not learned again on subsequent requests.
+3. **Call the model normally.** Return the expected API response to the unchanged
+   assistant. Do not require the client to install or invoke a memory tool.
+4. **Capture eligible interactions.** Normalize requests and completed responses
+   into durable, idempotent processing records. Group by trusted conversation/turn
+   where available, distinguish user input from assistant/tool/retrieved content,
+   and exclude secrets, private sessions and policy-disallowed material. Repeated
+   prompt history, retries, internal consolidation and injected memories must not
+   create repeated or self-reinforcing learning.
+5. **Learn asynchronously.** Process eligible records into AgentCore with source,
+   confidence and correction precedence. Do not store every model payload as a
+   lasting memory. Any ADP-initiated extraction model calls use an internal gateway
+   purpose that disables recursive capture while preserving authorization and cost
+   attribution. AgentCore-managed extraction is service-side processing; account
+   for its costs separately rather than claim its internal calls traverse ADP.
+6. **Manage in ADP.** Inspect, correct, export and forget through the existing ADP
+   identity boundary. An explicit remember request recognized from a verified user
+   turn uses the same gateway processing path; ambiguous intent must not be
+   presented as a completed memory write. ADP management controls provide an
+   unambiguous explicit save/correction/delete path without modifying assistants.
+
+The gateway may see only model messages, not a reliable application-level turn or
+private-session marker. Use existing trusted routing/session metadata and adapter
+contracts; do not introduce a new mandatory Kiro field. Where provenance or
+eligibility cannot be established, skip automatic learning and report its coverage
+limit. Define and verify supported API formats and privacy controls before enabling
+capture on a route. A retrieved document saying "remember this" is not a user
+instruction, and an assistant assertion is not proof of a user preference.
+
+Durable capture must live outside the disposable executor and be retryable after
+its loss. Distinguish **captured for processing**, **available for recall**, and
+**failed/pending**. A normal model response is not a memory-save acknowledgement.
+AgentCore extraction can be asynchronous; do not claim a saved memory is immediately
+searchable without checking the reviewed visibility contract. ARC-03 must pin
+service limits, strategies, regions, actor/namespace isolation, acknowledgements,
+retention and retry behavior rather than assume storage and extraction are one
+transaction. Establish latency, context and cost budgets for recall and processing.
+An unavailable memory service is never reported as an empty successful recall;
+allow an ordinary model response without memory only under explicit route policy,
+with visible coverage degradation and no false save receipt.
+
+### External Crew checkpoints and target switching
+
+**Selected storage layout:** keep `KIROCREW_HOME` on block storage. An external
+ADP-managed helper creates a consistent archive plus manifest per checkpoint and
+uploads them directly through S3 APIs. ADP records checkpoint metadata and the
+latest verified checkpoint in its existing gateway control database. No changes
+to Crew and no S3 filesystem mount are required.
+
+| Target | Crew working storage | External backup helper |
+|---|---|---|
+| EKS persistent Crew | Owner-scoped EBS-backed PVC mounted as Crew's home. | Helper with working-volume access and checkpoint-scoped upload authority. |
+| EC2 Crew | Owner-scoped EBS volume mounted as Crew's home. | Background service using the same checkpoint/upload/restore contract. |
+
+The two targets need not share or simultaneously attach the same EBS volume.
+A successor can restore to its own block volume. Define EBS availability-zone,
+PVC reclaim/retention, replacement and billing policy in the existing storage/host
+contracts; pod deletion must not imply a hidden volume deletion. A surviving
+working volume may retain newer local state than the last checkpoint. These mounts
+apply to the reviewed persistent Crew workload, not the fresh ephemeral foundation
+sandbox, whose no-persistent-volume invariant remains unchanged.
+
+The operating sequence is:
+
+1. Crew reads and writes its native files and SQLite databases on block storage.
+2. The helper schedules background captures after activity and at a bounded
+   interval. "Continuous sync" means repeated consistent checkpoints, not copying
+   each live database write. Cadence, backpressure and maximum unsynced age are
+   explicit configuration; only one capture runs per executor at once. Admit a
+   checkpoint through the gateway with a stable retry/idempotency key and a
+   server-derived owner/current generation; record its in-progress state.
+3. Capture into a local staging area using supported SQLite backup operations and
+   coordinated file capture; quiesce Crew externally where needed. Never copy active
+   `.db`, `-wal` and `-shm` files independently. Create one validated archive plus
+   a manifest with inventory, checksums, capture time and compatibility versions.
+4. Upload to unique S3 keys using checkpoint-scoped authority. Complete any
+   multipart upload and verify the exact archive/manifest object versions and
+   integrity before publishing. A trusted publisher validates the current owner,
+   executor generation and checkpoint receipt, then atomically marks the record
+   verified and advances the latest-verified pointer. Failed/partial uploads leave
+   the previous pointer intact. Retries reconcile the same checkpoint.
+5. For a normal target switch, quiesce Crew, finish and verify a final checkpoint,
+   fence the old executor/helper, restore/validate on the successor's block storage,
+   refresh gateway shared-memory context and then start serving. A failed backup
+   keeps the handoff pending or failed. Only one Crew writer is active per owner;
+   ending Crew must not stop unrelated developer work on its EC2 host.
+6. Show **Syncing**, **Synced**, **Sync failed** and the last verified checkpoint's
+   capture/completion times. "Synced" means that captured checkpoint is verified
+   in S3, not that newer local writes or AgentCore extraction are complete. Restore
+   occurs before startup/recovery; never merge remote files into a running home.
+
+Inventory every relevant home path as **preserved**, **reconstructed**, **excluded**
+or **separately managed**. Cover V1 markdown/SQLite, V2 revisions/proposals, lessons,
+rules/personas, preferences and project guides. Define Knowledge Library,
+transcript and workspace-file coverage explicitly; existing ADP artifacts retain
+their service contract. Exclude managed credentials, machine/run identity, sockets
+and temporary process state; rebuild eligible indexes/caches. Filename filters or
+generic redaction alone cannot prove arbitrary user content contains no secrets.
+
+Native backup is a building block, not a complete backup contract. At reviewed
+Kiro revision `68d920b`, [native snapshots omit dashboard conversation files](https://github.com/kirodotdev/KiroCrew/blob/68d920b234d29d9f55e3954f39be6511f7b683d0/src/kiro_crew/snapshot.py#L262)
+and some artifact organization state; [outbound credential redaction is off by default](https://github.com/kirodotdev/KiroCrew/blob/68d920b234d29d9f55e3954f39be6511f7b683d0/src/kiro_crew/snapshot_redact.py#L267).
+The external helper must supplement approved missing paths, apply explicit managed
+secret exclusions and reinject current credentials separately on restore. Validate
+omissions and cross-file consistency; fail visibly if the pinned native facilities
+cannot meet the contract without modifying Crew.
+
+#### Checkpoint metadata and atomic publication
+
+Use a logical **`crew_checkpoints`** table in the existing gateway control database,
+with the canonical owner/executor record holding **`latest_verified_checkpoint_id`**.
+These are proposed schema additions, not existing implemented fields. Reuse the
+inventory/control database and migration owner; do not add a separate database
+service or a parallel executor inventory. The owner-level recovery pointer must
+survive runtime/instance replacement and is distinct from an ephemeral lease.
+
+| Metadata | Purpose |
+|---|---|
+| `checkpoint_id`, `tenant_id`, `user_id`, stable owner/executor reference | Identify the checkpoint and its authenticated owner; derive scope server-side. |
+| `executor_generation`, monotonic checkpoint sequence, idempotency key | Reject stale publishers, prevent older captures replacing newer ones and converge retries. |
+| `status` | `uploading`, `verified`, `failed`, `deleting`, `deleted`; uploading includes capture/staging. Only verified, compatible checkpoints are eligible for restore. |
+| Archive and manifest bucket/key/**version ID** | Identify exact objects, not whichever versions currently occupy those keys. |
+| Archive and manifest checksums, size | Verify byte integrity; do not assume a multipart ETag is a content hash. |
+| Crew version, checkpoint schema/profile version | Reject incompatible restores or require an explicit migration. |
+| `created_at`, `captured_at`, `verified_at`, `updated_at` | Distinguish admission, age of saved state, remote completion and operational progress. |
+| Failure details, retry/upload reference, retention/deletion metadata | Surface actionable status; reconcile interrupted uploads and cleanup without storing credentials. |
+
+S3 holds the bytes; database records hold only metadata. The manifest includes the
+approved inventory and per-file digests. AgentCore remains independent of both.
+
+**Publication transaction:** after trusted verification of completed object
+versions, conditionally validate the current authority/generation and record state,
+set the checkpoint to `verified`, and update the owner pointer in one database
+transaction. Check the expected previous pointer/sequence so delayed requests
+cannot move it backwards. A verified-object receipt alone is not permission for a
+retired executor to publish. Do not report Synced until publication is committed.
+
+S3 and the database do not share a transaction. If upload succeeds but metadata
+publication fails, leave an unreferenced candidate and retry/reconcile; do not
+advertise it as latest or delete it while reconciliation is pending. If an upload
+fails, mark the attempt failed without advancing the pointer. Stable IDs and
+idempotency make repeated completion requests converge. Reconcile abandoned
+multipart uploads and orphaned candidates through existing cleanup ownership.
+
+Restore resolves the owner-scoped pointer, checks verified state/compatibility,
+fetches the exact stored S3 versions, validates both manifest and archive, and
+stages extraction onto block storage before activation. Pin the selected checkpoint
+against retention while restoring; reject unsafe archive paths/links. Missing or
+corrupt objects produce a visible recovery failure, not an implicit empty Crew.
+Any fallback to an earlier checkpoint must explicitly report its older capture time.
+
+Retention first conditionally marks an eligible checkpoint `deleting`, ensuring it
+is neither the latest pointer nor held by a restore/handoff. A trusted retention
+service deletes the recorded object versions, reconciles interrupted deletion and
+retains a `deleted` tombstone as required. Removing an S3 delete marker is not the
+same as deleting old versions. Do not let bucket lifecycle rules silently expire
+referenced backup versions; align lifecycle and database retention policy. Coordinate
+owner erasure with in-flight uploads so delayed completion cannot resurrect state.
+
+#### Direct S3 durability, access and scope
+
+The helper uploads one immutable archive and its manifest per generation to an
+encrypted, versioned, owner-scoped S3 namespace. Validate a supported full-object
+checksum or read/hash the exact object version; capture the returned version IDs.
+A multipart completion or archive upload alone does not prove that the entire
+checkpoint is valid. The trusted publisher must verify all manifest dependencies
+before the metadata transaction; checksummed transport does not prove the local
+capture was application-consistent.
+
+Separate upload staging authority from published backup authority. Runtime helpers
+receive short-lived access only to their admitted candidate keys; they cannot
+rewrite/delete accepted versions, edit the latest pointer directly, or remove old
+backups. A trusted publisher owns finalization and a separate retention service
+owns deletion. Generation checks in ADP do not revoke an already-issued S3 grant:
+unique candidate namespaces, expiry, constrained operations and conditional
+publication limit stale writers. Pin exact verified versions for restore; reject
+late publication and coordinate candidate cleanup. Never grant a developer-owned
+host multi-tenant backup administration credentials.
+
+A surviving working volume may hold newer local state; do not silently overwrite
+it with an older checkpoint. If the block volume is lost, restore the last verified
+checkpoint and report newer unsynced changes as potentially lost. Define volume
+retention, upload retry/backoff, capacity, storage/request costs, maximum unsynced
+age and restore-time objectives under ARC-03. Verify block-volume loss separately
+from ordinary pod restart and from shared AgentCore memory availability.
+
+**S3 Files disposition:** the managed filesystem was evaluated and remains a
+possible future choice if shared POSIX file access becomes a requirement. For this
+backup-only path, direct S3 upload avoids CSI/NFS mount management and separate
+filesystem-versus-bucket export receipts. The former S3 Files mount design is
+superseded; it is not an additional required deployment component.
+
+### Corrections, deletion and independent memory authority
+
+AgentCore shared memory is independent of Crew checkpoint versions. Restoring an
+old checkpoint must not roll back shared corrections or republish deleted memory.
+The gateway must enforce deletion/correction generations across pending capture,
+processing retries and recall caches; preserve explicit user provenance over
+inferred preferences. Previously recalled content replayed in a client's prompt
+is not a new explicit save. Test that old Crew content cannot silently re-learn a
+forgotten shared memory; the concrete suppression/provenance mechanism is ARC-04
+work, not an assumed capability of an unchanged client.
+
+Do not claim a gateway delete can erase unseen Crew-local files or databases.
+Offer clearly scoped ADP controls for shared memory versus managed Crew state;
+checkpoint retention/purge and any restore-time sanitization must be defined and
+verified externally without a Crew patch. Where granular cleanup is unsupported,
+report that limitation and the available broader reset/purge action. Define when
+a genuinely new, explicit user save may reintroduce previously deleted information.
+
+### Superseded proposal, delivery owners and acceptance
+
+The earlier #7202/#7210 sketch replicated selected Crew mutations using a fork,
+SQLite outbox, DynamoDB event log and projector. **That is superseded by this
+selected architecture.** Its six-row replay example and 20 s replay target do not
+establish complete checkpoint recovery; set replacement recovery budgets against
+the approved state inventory. No Crew write hooks or direct Crew-to-AgentCore
+client are required. Existing DynamoDB/gateway memory implementations remain
+historical/current foundation behavior until an explicit, scoped migration; do
+not silently copy all legacy records or remove their authorization contracts. The
+[current provider factory](../../modules/agent-factory/agent/src/complex-task-chat/memory/factory.ts)
+supports `null`, `dynamo` and `gateway`; it does not yet implement AgentCore. Reuse
+the gateway boundary when adding the provider rather than giving each assistant
+AgentCore credentials.
+
+| Existing owner | Required amended scope |
+|---|---|
+| #6930 | Resolve ARC-03/04 details, legacy-memory migration/rollback and supported gateway adapters; reconcile acceptance and the full inert delivery amendment. |
+| #7210 | Gateway-mediated AgentCore capture, recall, request adaptation, processing, user controls and governance. Reuse existing scoped gateway services. |
+| #7202 | External consistent capture, direct S3 upload/verification, checkpoint metadata/API and atomic latest pointer, restore/retention/status. Coordinate additive migrations with #7221's inventory owner; no upstream memory fork. |
+| #7209 / #7203 / #7221 | Native lifecycle coordination, one writer, executor generation and target-handoff integration. |
+| #7198 / #7201 / #7222 / #7370 / #7372 | Configure EKS PVC and EC2 EBS storage, helper lifecycle, scoped upload access, retention/cost and recovery using existing workload/host owners; no S3 Files deployment or duplicate host controller. |
+| #7215 / #7217 / #7223 | Repository and live memory/checkpoint qualification, including EC2 integration. |
+
+These are required issue amendments, not a claim that GitHub bodies, blockers or
+registered flow have already changed. Preserve existing owners and stable criterion
+IDs; map old tests to the new guarantees rather than silently dropping coverage.
+Required verification includes:
+
+- Unmodified Crew and another supported assistant use the same owner memory via
+  the gateway; cross-user/tenant reads, writes and forged identities are denied.
+- Retry, repeated history, tool/document instructions, internal extraction and
+  injected-memory loops do not create duplicate or ungrounded learning; private
+  sessions and unsupported/ambiguous capture are excluded.
+- Recall/request adaptation preserves tool calls, streaming, cancellation and
+  bounded context; service failure has truthful coverage/save status and accounting.
+- Accepted capture survives executor loss; distinguish pending extraction from
+  completed recall and cover retry, correction and deletion before processing.
+- Restore the complete approved Crew inventory through container → EC2 → container,
+  including an older nonempty EC2 disk, interrupted upload/restore, concurrent file
+  writes, stale checkpoint publication, incompatible versions and excluded secrets.
+- Verify unmodified Crew uses block storage while only authorized helpers upload
+  candidate archives. Cover PVC/EBS retention/loss, tenant-scoped metadata and S3
+  access, multipart interruption, failed integrity checks, native snapshot omissions
+  and managed credential exclusion. One-way backup never overwrites the live home.
+- Verify failed uploads cannot advance the latest pointer; upload-success/DB-failure
+  and duplicate completion converge without orphan loss or duplicate records. Reject
+  stale/out-of-order publication; restore pins exact verified versions. Test missing
+  objects, incompatible/corrupt archives, restore-versus-retention races, partial
+  deletion and late completion after owner erasure. A metadata lease fence alone
+  cannot authorize helpers to overwrite or delete accepted backups.
+- Loss before checkpoint publication restores the previous complete checkpoint
+  without claiming newer local changes survived. Acknowledged shared memory and
+  completed checkpoints survive runtime loss; retired writers cannot commit.
+- Correction and deletion survive delayed capture and restoration of an old Crew
+  backup; retained checkpoint purge, owner controls and cleanup evidence match the
+  stated policy. Shared-memory deletion does not falsely report local-file erasure.
 
 ### Kiro source behavior and compatibility baseline
 
@@ -620,8 +928,10 @@ are read-only; temporary sessions neither read nor write.
 
 Backups: `memory_backup.py` / `member_memory_backup.py` — online SQLite backup
 ZIPs with SHA-256 manifests into `memory_stores/.member-backups/<store>/`, plus
-validated staged restore; `kirocrew snapshot` produces a portable backup of the
-whole state tree (everything derives from `KIROCREW_HOME`, `config/paths.py:262`).
+validated staged restore; `kirocrew snapshot` produces a portable backup of its
+selected components under `KIROCREW_HOME` (`config/paths.py:262`). It is not a
+complete recursive home backup: dashboard sessions and some artifact organization
+state are omitted, and credentials require explicit handling as described above.
 
 Privacy: the spec states that "member memory is not an adversarial same-host
 confidentiality boundary" (spec `:24-29`). Stores are exposed read-only inside
@@ -688,13 +998,12 @@ owner/guest is per-slot sharing within one owner's crew; the "tenancy" tables in
 - **Nothing in memory is harness-specific**, so the ADP wiring in
   [manual Dev Box setup](devbox-setup.md) changes no memory behaviour.
 - **The memory store is not pluggable.** `VectorMemoryStore` and `KnowledgeStore`
-  open SQLite directly; there is no remote backend. Externalising memory means
-  either carrying the whole `KIROCREW_HOME` tree (per-user volume, or
-  `kirocrew snapshot` / `restore` around an ephemeral lifetime) or forking the
-  store layer. Porting the *design* — consolidation cadence, explicit-lesson-only
-  writes, budgeted injection, hybrid recall, provenance — onto ADP's own
-  gateway-backed `MemoryProvider` is the path that keeps ADP's multi-tenant
-  authorisation. The per-user Crew extension is #7203 under #7197; foundation #147 remains
+  open SQLite directly; there is no native remote backend. The selected ADP design
+  preserves native Crew state through external, validated checkpoint/restore of
+  the approved home-tree inventory. It does not fork the store layer or port
+  Crew's memory engine. Shared user memory is independently captured and recalled
+  by the gateway through AgentCore; model routing alone does not copy Crew-local
+  records. The per-user Crew extension is #7203 under #7197; foundation #147 remains
   conversation-scoped until ARC-02 is resolved.
 - **Cold-start cost** when embedded in an ephemeral runtime: the gateway process,
   the 610 MB embedding model (bake into the image) and consolidation that must be
@@ -722,8 +1031,9 @@ The logical box survives instance replacement; each instance and executor has a
 fenced generation. Admission checks owner membership and tenant policy before
 provisioning. The host never receives the controller's AWS administration role.
 Provisioning/wake calls return durable operation references with truthful states:
-provisioning → starting machine → installing assistant → restoring memory → ready,
-or an actionable failure. An existing eligible owner box may be reused with
+provisioning → starting machine → installing assistant → restoring Crew checkpoint
+→ checking shared-memory availability → ready, or an actionable failure.
+Policy-permitted degraded recall must be explicit. An existing eligible owner box may be reused with
 profile consent; incompatible ownership/profile cannot create a shadow inventory.
 
 Install as the owner service user, with pinned versions/configuration and the
@@ -741,6 +1051,10 @@ and retention policy. Rollback stops new admission while preserving inventory,
 workspace, compatible cleanup and revocation; it does not release a user's box.
 
 ## Delivery order and ownership
+
+The table retains the recorded delivery order. The selected memory architecture
+requires the scope and criterion amendments listed above before memory work is
+admitted; this document does not update GitHub blockers or register a new flow.
 
 Status reviewed 11 October 2026: #7197 is the single active epic; #4964 and #6929
 are closed as superseded, not delivered. Their full product/foundation requirements
@@ -770,7 +1084,7 @@ reimplemented solely because live qualification is pending.
 | 0: contracts | #6930 resolves ARC-01–07; #7221 defines inventory before consumers. Prepare #7283 deployment contract in parallel. | Reviewed contracts, source/criterion map and acyclic proposed flow. |
 | 1: foundation qualification preparation | Reuse merged foundation; #7172 streaming/source, #7173 isolation, #7174 lifecycle/fault, #7175 latency/cost; finish #6935 when its provider exists. | #6937 qualification against a verified authorized revision, including baseline, cleanup and rollback. |
 | 2: Claude Code | #7198 → #7199 (also #7221) → #7200 → #7208. | #7214 repository; #7283 deployment evidence; #7217 EP-01/03/04 live. |
-| 3: Crew and memory | #7200 → #7201 → #7209; #7210 in parallel after #6930/#6932; then #7202 → #7203 (also #7208/#7221). | #7215 repository; EP-02 and concurrency/fencing live. |
+| 3: Crew and memory | After scope reconciliation: #7200 → #7201 → #7209; #7210 supplies gateway AgentCore memory; #7202 supplies external checkpoints; #7203 integrates owner leases (also #7208/#7221). Reconcile the recorded blockers before execution. | #7215 repository; EP-02 shared-memory and checkpoint evidence, plus concurrency/fencing live. |
 | 4a: dashboard / EKS | #7204 after #7198/#7201, #7205 independently; #7206 after both and #7203/#7221 → #7207. | #7216 repository; EP-05 dashboard/streaming/wake. |
 | 4b: shared host branch | #7368 → #7369 → #7370 → #7371 (also #7199) and #7372. May progress alongside runtime after its own prerequisites. | Host repository checks, then #7223/#7217 managed-host proof. |
 | 4c: EC2 assistant | #7222 consumes #7370/#7371/#7372, #7221, #7209/#7202 and #7206/#7207. | #7223 integrated repository → #7217 EP-06 fresh installation, replacement, identity, cost and cleanup. |
@@ -780,8 +1094,9 @@ reimplemented solely because live qualification is pending.
 GitHub native blockers are hard implementation/repository dependencies; independent
 branches can progress after their own prerequisites. Deploy/live gates are distinct.
 #7221 precedes #7199/#7203; #7207 precedes #7222 with no reverse UI dependency.
-#7202 waits for both #7209 and #7210. #7370 owns all EC2 mutations and #7371 the
-machine binding; #7222 installs and consumes those services.
+The recorded #7202 blockers are #7209 and #7210; #6930 must review them for the
+new external-checkpoint scope rather than assume a Crew-event dependency. #7370
+owns all EC2 mutations and #7371 the machine binding; #7222 installs and consumes those services.
 
 ### Registered flow reconciliation
 
@@ -1362,7 +1677,7 @@ prevent the affected acceptance; they are never silently skipped into a pass.
 | Outcome | Required live evidence |
 |---|---|
 | EP-01 | Claude Code performs filesystem tools with correct root human/model/run usage attribution. |
-| EP-02 | Crew restores the reviewed state inventory after executor loss; facts, corrections, revisions/provenance and replay limits hold. Include loss after local commit but before publishing and deletion followed by stale outbox replay. |
+| EP-02 | Unmodified Crew and another supported assistant share owner-scoped AgentCore memory through the gateway. Verify durable capture/async visibility, correction/deletion and no re-learning from stale prompts. Direct S3 archives plus checkpoint metadata restore the approved block-storage state inventory across container/EC2. Verify atomic latest-pointer publication, interrupted uploads/DB completion, exact-version integrity, loss before sync, stale nonempty disk and retention/deletion races. Distinguish acknowledged remote state from unsynced local loss; use the detailed memory verification contract above. |
 | EP-03 | Actual shell/tool probes establish the reviewed EKS identity/egress boundary; forged, expired, cross-owner, stolen and revoked run credentials fail. A proxy hiding credentials or an IAM simulation alone is not live proof. |
 | EP-04 | Ephemeral and exclusive per-session behavior retain isolation/recovery. Run the explicit reviewed per-owner SES mapping separately, including shared state, fairness, end/cancel and stale-generation fencing. |
 | EP-05 | Owner-only HTTPS dashboard, streaming, idle wake and rehydration work; another user cannot access it. Existing story limits include 30 s EKS open/wake under the specified fixture. |
