@@ -115,9 +115,17 @@ class WorkerProcesses:
         self.verify()
         # This process-local environment never modifies the agent host's HOME,
         # AWS profile, Terraform workspace or kubeconfig. It is built from scratch.
+        # Go AWS SDK credential_process uses the image's POSIX shell. Include
+        # its fixed directory, never the host PATH; direct commands still require
+        # the exact reviewed executable selection above.
         environment = {
             "PATH": os.pathsep.join(
-                dict.fromkeys(str(Path(path).parent) for path in self.binaries.values())
+                dict.fromkeys(
+                    [
+                        *(str(Path(path).parent) for path in self.binaries.values()),
+                        "/bin",
+                    ]
+                )
             ),
             "HOME": str(self.directory),
             "LANG": "C.UTF-8",
@@ -137,7 +145,9 @@ class WorkerProcesses:
         from .credential_bridge import credential_environment
 
         with (
-            credential_environment(self.session, self.verify) as credential_env,
+            credential_environment(
+                self.session, self.verify, directory=self.directory
+            ) as credential_env,
             tempfile.TemporaryFile(dir=self.directory) as stdout,
             tempfile.TemporaryFile(dir=self.directory) as stderr,
             tempfile.TemporaryFile(dir=self.directory) as stdin,

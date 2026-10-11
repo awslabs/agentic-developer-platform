@@ -40,6 +40,7 @@ def test_command_environment_does_not_inherit_host_credentials_or_cli_state(
 
     def launch(command, **kwargs):
         captured.update(command=command, **kwargs)
+        captured["config"] = Path(kwargs["env"]["AWS_CONFIG_FILE"]).read_text()
         return SimpleNamespace(pid=123, returncode=0, poll=lambda: 0)
 
     monkeypatch.setattr("workspace_provisioning.process.subprocess.Popen", launch)
@@ -49,15 +50,23 @@ def test_command_environment_does_not_inherit_host_credentials_or_cli_state(
     assert captured["command"][0] == "/opt/bin/terraform"
     assert not {"AWS_PROFILE", "KUBECONFIG", "TF_DATA_DIR"} & captured["env"].keys()
     assert captured["env"]["HOME"] == str(tmp_path)
+    assert captured["env"]["PATH"] == "/opt/bin:/bin"
     assert captured["env"]["AWS_SHARED_CREDENTIALS_FILE"] == "/dev/null"
     assert (
         not {"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"}
         & captured["env"].keys()
     )
-    assert captured["env"]["AWS_CONTAINER_CREDENTIALS_FULL_URI"].startswith(
+    assert captured["env"]["SUPERPLANE_CREDENTIAL_BRIDGE_URL"].startswith(
         "http://127.0.0.1:"
     )
-    assert len(captured["env"]["AWS_CONTAINER_AUTHORIZATION_TOKEN"]) >= 48
+    assert len(captured["env"]["SUPERPLANE_CREDENTIAL_BRIDGE_TOKEN"]) >= 48
+    assert "credential_process = " in captured["config"]
+    assert (
+        captured["env"]["SUPERPLANE_CREDENTIAL_BRIDGE_TOKEN"] not in captured["config"]
+    )
+    assert "fixture-private" not in captured["config"]
+    assert not Path(captured["env"]["AWS_CONFIG_FILE"]).exists()
+    assert "AWS_CONTAINER_CREDENTIALS_FULL_URI" not in captured["env"]
 
 
 def test_authority_loss_kills_children_even_after_parent_has_exited(
@@ -139,7 +148,7 @@ print('refreshed')
     assert list(tmp_path.iterdir()) == []
 
 
-def test_bridge_refuses_missing_token_revoked_authority_and_closes():
+def test_bridge_refuses_missing_token_revoked_authority_and_closes(tmp_path):
     from datetime import UTC, datetime, timedelta
     from urllib.request import Request, urlopen
     from urllib.error import HTTPError, URLError
@@ -158,14 +167,14 @@ def test_bridge_refuses_missing_token_revoked_authority_and_closes():
             raise LifecycleRefused("revoked")
 
     with credential_environment(
-        SimpleNamespace(get_credentials=lambda: credentials), verify
+        SimpleNamespace(get_credentials=lambda: credentials), verify, directory=tmp_path
     ) as env:
-        url = env["AWS_CONTAINER_CREDENTIALS_FULL_URI"]
+        url = env["SUPERPLANE_CREDENTIAL_BRIDGE_URL"]
         with pytest.raises(HTTPError) as error:
             urlopen(url, timeout=2)
         assert error.value.code == 403
         request = Request(
-            url, headers={"Authorization": env["AWS_CONTAINER_AUTHORIZATION_TOKEN"]}
+            url, headers={"Authorization": env["SUPERPLANE_CREDENTIAL_BRIDGE_TOKEN"]}
         )
         with urlopen(request, timeout=2) as response:
             assert (
@@ -178,3 +187,46 @@ def test_bridge_refuses_missing_token_revoked_authority_and_closes():
         assert error.value.code == 403
     with pytest.raises(URLError):
         urlopen(request, timeout=2)
+
+
+def test_real_sdk_tolerates_authority_checks_longer_than_metadata_timeout(tmp_path):
+    import boto3
+    import sys
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    credentials = SimpleNamespace(
+        _expiry_time=datetime.now(UTC) + timedelta(minutes=30),
+        get_frozen_credentials=lambda: SimpleNamespace(
+            access_key="fixture-key", secret_key="fixture-secret", token="fixture-token"
+        ),
+    )
+    calls = []
+
+    def verify():
+        calls.append(True)
+        time.sleep(2.1)
+
+    process = WorkerProcesses(
+        binaries={"python": sys.executable},
+        directory=tmp_path,
+        session=SimpleNamespace(get_credentials=lambda: credentials),
+        region="us-east-1",
+        verify=verify,
+    )
+    sdk_packages = str(Path(boto3.__file__).resolve().parent.parent)
+    script = (
+        f"import sys; sys.path.insert(0, {sdk_packages!r})\n"
+        + """import boto3
+credentials = boto3.Session().get_credentials()
+assert credentials.method == 'custom-process'
+assert credentials.get_frozen_credentials().access_key == 'fixture-key'
+assert credentials.get_frozen_credentials().token == 'fixture-token'
+print('slow-authority-verified')
+"""
+    )
+    result = process.run(["python", "-c", script], timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "slow-authority-verified"
+    assert len(calls) >= 4
+    assert list(tmp_path.iterdir()) == []

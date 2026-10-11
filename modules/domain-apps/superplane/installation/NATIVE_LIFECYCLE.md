@@ -213,3 +213,23 @@ After applied-image readback, use ordinary confirmed-stopped lock recovery and
 resume the same installation. Its full preflight, plan match, rollout, activation,
 public authentication and persistence checks remain required. This operator repair
 is not installation readiness and does not authorize workspace execution.
+
+### Native command credentials
+
+Provider subprocesses use the SDK `credential_process` contract to reach the
+worker's authenticated loopback bridge. Container metadata clients impose short
+fixed timeouts that cannot accommodate live authority checks. The process client
+has a 55-second bound and returns the SDK's `Version: 1` response with the original
+STS expiration and session token. The bridge revalidates authority before and
+after reading credentials and refuses delivery after the owning process ends.
+
+Only the interpreter/helper command is written to a private temporary AWS config;
+AWS keys and the bridge authorization token are never written there. The config
+is deleted after the command. Children do not inherit host AWS profiles, keys or
+PATH. The fixed image `/bin` directory supplies the POSIX shell required internally
+by the Go SDK; direct commands still require the exact reviewed executable set.
+
+`workspace_provisioning/tests/fixtures/credential_process_clients.py` exercises
+actual native AWS CLI and Terraform credential loading against local endpoints
+with fixture keys and delayed authorization. Run it in the selected worker image
+with network access disabled, both before and after a source change.
