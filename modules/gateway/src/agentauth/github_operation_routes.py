@@ -290,10 +290,10 @@ async def perform_github_operation(
         raise HTTPException(409, "the assigned branch or pull request moved") from None
     except ProviderUnavailableError:
         raise HTTPException(503, "the provider is unavailable") from None
-    except OperationRefusedError:
+    except OperationRefusedError as exc:
         # One shape for every authorization failure. The reason is logged, not
         # returned; see the module docstring.
-        logger.info("Mediated GitHub operation refused", extra={"operation": body.operation.value})
+        logger.info("Mediated GitHub operation refused", extra={"operation": body.operation.value, "reason": str(exc)})
         raise HTTPException(404, "not found") from None
     except (BootstrapRefusedError, WorkloadRefusedError, CredentialError, ExecutionStateError):
         raise HTTPException(404, "not found") from None

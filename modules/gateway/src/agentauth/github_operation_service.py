@@ -135,7 +135,11 @@ async def authorize_operations_grant(session, *, execution: dict, grant, decisio
         or contract.node.executor is None
         or contract.node.executor.role != "operate"
         or contract.node.executor.persona != persona
-        or contract.node.repository_identity != repository
+        # A node-level repository identity is optional in the plan schema. When the
+        # node names one it must be this repository; when it names none, the
+        # repository was already bounded above by the grant scope and the accepted
+        # policy's repository_ids, exactly as dispatch admission reads it (#7349).
+        or (contract.node.repository_identity is not None and contract.node.repository_identity != repository)
     ):
         raise OperationRefusedError("operations executor is not in the accepted plan")
     workflows = frozenset(

@@ -212,6 +212,37 @@ async def test_operations_grant_is_scoped_and_audited(session, assignment, opera
     assert audit.details["workflows"] == ["gateway-deploy.yml"]
 
 
+@pytest.mark.parametrize("identity,issued", [(None, True), (REPO, True), ("someone/else", False)])
+async def test_operations_grant_reads_the_node_repository_identity_as_optional(
+    session, assignment, operations_contract, monkeypatch, identity, issued
+):
+    """The plan schema makes a node's repository identity optional (#7349).
+
+    When absent, the repository is already bounded by the grant scope and the
+    accepted policy's repository_ids; only a node naming a *different* repository
+    is refused.
+    """
+    from src.orchestration import accepted_node
+
+    async def accepted(_session, _node):
+        return SimpleNamespace(
+            plan_version=1,
+            node=SimpleNamespace(
+                executor=SimpleNamespace(role="operate", persona="operations"),
+                repository_identity=identity,
+                required_inputs=[SimpleNamespace(source="deployment_workflow:gateway-deploy.yml")],
+            ),
+        )
+
+    monkeypatch.setattr(accepted_node, "accepted_node_contract", accepted)
+    if issued:
+        result = await authorize_operations_grant(session, execution=assignment.execution, grant=assignment.grant, decision=operations_contract)
+        assert result.repository == REPO
+    else:
+        with pytest.raises(OperationRefusedError):
+            await authorize_operations_grant(session, execution=assignment.execution, grant=assignment.grant, decision=operations_contract)
+
+
 @pytest.mark.parametrize("persona,action", [("developer", "develop"), ("developer", "operate"), ("operations", "develop")])
 async def test_non_operations_executor_cannot_get_actions_write(session, assignment, operations_contract, persona, action):
     assignment.execution["persona"] = {"S": persona}
