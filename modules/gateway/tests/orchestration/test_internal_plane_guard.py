@@ -102,6 +102,9 @@ EXPECTED_INTERNAL_ROUTES = {
     # protected dispatch store; it cannot mutate orchestration promotion state.
     ("/internal/v1/controller-execution/recover-undispatched", "POST"),
     ("/internal/v1/controller-execution/recover-uncredentialed", "POST"),
+    # Same original-domain recovery boundary with owner start-barrier evidence;
+    # no release-promotion state is read or mutated.
+    ("/internal/v1/controller-execution/recover-unstarted-planning", "POST"),
     ("/internal/v1/controller-execution/task/acquire", "POST"),
     ("/internal/v1/controller-execution/bootstrap", "POST"),
     ("/internal/v1/controller-execution/task/heartbeat", "POST"),
