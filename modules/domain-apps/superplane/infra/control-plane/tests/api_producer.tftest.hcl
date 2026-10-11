@@ -77,8 +77,9 @@ run "producer_exact_api_identity_and_routes" {
       "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/current-identity/readiness",
       "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/credential-evidence",
       "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/recover-undispatched",
-      "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/recover-uncredentialed"
+      "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/recover-uncredentialed",
+      "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/recover-unstarted-planning"
     ])
-    error_message = "Invoke authority must be exactly the eight selected POST routes."
+    error_message = "Invoke authority must be exactly the selected POST routes."
   }
 }
