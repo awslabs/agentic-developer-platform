@@ -118,6 +118,7 @@ def main(argv=None):
                     args.terraform_binary,
                     "init",
                     "-input=false",
+                    "-lockfile=readonly",
                     "-backend-config=" + backend_file.name,
                 ],
                 cwd=module,

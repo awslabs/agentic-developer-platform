@@ -145,6 +145,9 @@ class WorkerProcesses:
         from .credential_bridge import credential_environment
 
         with (
+            tempfile.TemporaryDirectory(
+                prefix=".provider-tmp-", dir=self.directory
+            ) as scratch,
             credential_environment(
                 self.session, self.verify, directory=self.directory
             ) as credential_env,
@@ -156,6 +159,10 @@ class WorkerProcesses:
                 stdin.write(supplied)
                 stdin.seek(0)
             environment.update(credential_env)
+            # Provider archives exceed the worker's small memory-backed /tmp.
+            # Keep command scratch private on its existing state volume and
+            # remove it after the owned process group stops.
+            environment["TMPDIR"] = scratch
             process = subprocess.Popen(
                 command,
                 cwd=cwd or self.directory,

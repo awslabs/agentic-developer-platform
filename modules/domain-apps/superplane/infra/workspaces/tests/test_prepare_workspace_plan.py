@@ -42,6 +42,7 @@ def prepare_fixture(tmp_path):
         "calls=json.loads(record.read_text()) if record.exists() else [];calls.append(sys.argv[1:]);record.write_text(json.dumps(calls))\n"
         "if sys.argv[1]=='version': print(json.dumps({'terraform_version':'1.9.8'}))\n"
         "elif sys.argv[1]=='init':\n"
+        "    assert '-lockfile=readonly' in sys.argv\n"
         "    path=next(x.split('=',1)[1] for x in sys.argv if x.startswith('-backend-config='))\n"
         "    initialize(Path.cwd(),json.loads(Path(path).read_text()))\n"
         "elif sys.argv[1]=='plan':\n"

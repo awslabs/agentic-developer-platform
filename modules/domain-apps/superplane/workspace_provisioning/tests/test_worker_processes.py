@@ -69,6 +69,32 @@ def test_command_environment_does_not_inherit_host_credentials_or_cli_state(
     assert "AWS_CONTAINER_CREDENTIALS_FULL_URI" not in captured["env"]
 
 
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_real_child_scratch_uses_private_volume_and_is_removed(
+    tmp_path, monkeypatch, exit_code
+):
+    import json
+    import sys
+
+    monkeypatch.setenv("TMPDIR", "/unrelated-host-scratch")
+    process = worker(tmp_path)
+    process.binaries = {"python": sys.executable}
+    script = """import json,os,stat,sys,tempfile
+from pathlib import Path
+scratch=Path(tempfile.gettempdir())
+assert scratch == Path(os.environ['TMPDIR'])
+assert scratch.parent == Path(os.environ['HOME'])
+assert stat.S_IMODE(scratch.stat().st_mode) == 0o700
+(scratch/'provider-download').write_bytes(b'x' * (1 << 20))
+print(json.dumps(str(scratch)))
+sys.exit(int(sys.argv[1]))
+"""
+    result = process.run(["python", "-c", script, str(exit_code)])
+    assert result.returncode == exit_code, result.stderr
+    assert not Path(json.loads(result.stdout)).exists()
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_authority_loss_kills_children_even_after_parent_has_exited(
     tmp_path, monkeypatch
 ):
@@ -90,6 +116,7 @@ def test_authority_loss_kills_children_even_after_parent_has_exited(
     with pytest.raises(LifecycleRefused, match="withdrawn"):
         worker(tmp_path, verify).run(["python", "/reviewed/prepare.py"])
     assert calls == [(123, signal.SIGTERM), (123, signal.SIGKILL)]
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_executable_outside_exact_reviewed_paths_never_launches(tmp_path, monkeypatch):

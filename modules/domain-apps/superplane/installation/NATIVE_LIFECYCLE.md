@@ -233,3 +233,19 @@ by the Go SDK; direct commands still require the exact reviewed executable set.
 actual native AWS CLI and Terraform credential loading against local endpoints
 with fixture keys and delayed authorization. Run it in the selected worker image
 with network access disabled, both before and after a source change.
+
+### Native command temporary storage
+
+Each provider command receives a private `TMPDIR` inside its existing operation
+directory on the retained state volume. Provider downloads can exceed the
+worker's 64 MiB memory-backed `/tmp`; they must not depend on that mount. Normal
+completion, failure and authority withdrawal remove command scratch after the
+owned process group stops. Backend metadata, installed providers and reviewed
+plans remain in their original operation directory.
+
+Workspace initialization uses `-lockfile=readonly` to verify pinned provider
+packages without changing the reviewed module's lock file. The native
+`workspace_provisioning/tests/fixtures/provider_install.py` probe exercises both
+provider downloads with a 64 MiB `/tmp` and a separate writable `/work`. It uses
+fixture credentials, disables the backend, verifies the unchanged lock, and
+checks scratch removal; public provider-download access is required.
