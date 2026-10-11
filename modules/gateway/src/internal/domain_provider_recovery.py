@@ -79,7 +79,7 @@ async def expired_execution_proof(store, binding, operation, lease):
     return checked
 
 
-async def prove_no_credentials(db, store, binding, operation, lease, call):
+async def prove_no_credentials(db, store, binding, operation, lease, call, *, unstarted=False):
     request = harness("identity").decode_payload(operation["request_payload"])
     steps = harness("execution_descriptors").parse_execution_steps(request.parameters.get("execution_steps", ""))
     lifecycle = json.loads(request.parameters.get("lifecycle_request", "{}"))
@@ -113,6 +113,21 @@ async def prove_no_credentials(db, store, binding, operation, lease, call):
             )
         )
     mappings = await expired_execution_proof(store, binding, operation, lease)
+    if unstarted:
+        from src.internal.domain_planning_recovery import prove_unstarted
+
+        return await prove_unstarted(
+            db,
+            store,
+            binding,
+            operation,
+            lease,
+            call,
+            credential_id=credential[0],
+            account=account,
+            region=lifecycle["region"],
+            mappings=mappings,
+        )
     # All prior grants are now proven expired. The issuing handler commits this
     # audit before returning credentials, and rechecks the grant after commit.
     # An STS call still in flight cannot return credentials after grant expiry.
@@ -139,7 +154,7 @@ async def prove_no_credentials(db, store, binding, operation, lease, call):
     }
 
 
-async def recover(binding, body, store, db, *, authorize_producer):
+async def recover(binding, body, store, db, *, authorize_producer, unstarted=False):
     require(binding.current_identity_enforced)
     principal = harness("identity").ResolvedPrincipal(body.org_id, body.workspace_id, body.requester, frozenset({"workspace:provision"}))
 
@@ -148,7 +163,9 @@ async def recover(binding, body, store, db, *, authorize_producer):
         current = await paid_operation(binding, body.operation_id)
         require(current["budget_state"] == paid["reservation_state"] == "confirmed")
         current.update(
-            reauthorization_id=body.reauthorization_id, recovery_expected_version=body.expected_version, recovery_scope="uncredentialed-planning"
+            reauthorization_id=body.reauthorization_id,
+            recovery_expected_version=body.expected_version,
+            recovery_scope="unstarted-planning" if unstarted else "uncredentialed-planning",
         )
         async with domain_connect(binding) as domain:
             deadline = await current_approval(domain, current, harness("identity").decode_payload(operation["request_payload"]))
@@ -157,7 +174,7 @@ async def recover(binding, body, store, db, *, authorize_producer):
 
     async def prove(operation, lease, call):
         current = await paid_operation(binding, body.operation_id)
-        return await prove_no_credentials(db, store, binding, current, lease, call)
+        return await prove_no_credentials(db, store, binding, current, lease, call, unstarted=unstarted)
 
     async with operation_connect(binding) as connection:
         receipt = await harness("provider_retry").recover_uncredentialed(
@@ -168,6 +185,7 @@ async def recover(binding, body, store, db, *, authorize_producer):
             reauthorization_id=body.reauthorization_id,
             authorize=authorize,
             prove_not_started=prove,
+            recovery_scope="unstarted-planning" if unstarted else "uncredentialed-planning",
         )
     return {
         "operation_id": receipt["operation_id"],
@@ -213,8 +231,14 @@ async def recovered_delivery(binding, envelope, store):
         await harness("provider_retry").active_call_rows(connection, operation_id, [])
         proof = json.loads(receipt["proof"])
     if (
-        proof.get("evidence_kind") != "credential-delivery-barrier-v1"
-        or proof.get("credentials_delivered") is not False
+        not (
+            proof.get("evidence_kind") == "credential-delivery-barrier-v1"
+            and proof.get("credentials_delivered") is False
+            or proof.get("evidence_kind") == "planning-start-barrier-v1"
+            and proof.get("planning_started") is False
+            and proof.get("issued_sessions_expired") is True
+            and proof.get("owner_evidence_id")
+        )
         or proof.get("original_authority_expired") is not True
     ):
         return False

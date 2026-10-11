@@ -1,0 +1,348 @@
+# ruff: noqa: F811 -- shared owner fixture is injected by pytest.
+"""Start-barrier evidence needs original audit provenance and an inert probe."""
+
+import copy
+import json
+import hashlib
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from pathlib import Path
+
+import pytest
+
+from installation.lifecycle_foundations import probe_matches
+from installation.planning_probe import probe_job
+from installation.planning_recovery import source_pod
+from installation import planning_recovery as owner
+from .test_provider_authority import setup as setup
+
+
+def test_probe_cannot_inherit_worker_credentials_or_write_state():
+    template = {
+        "containers": [
+            {
+                "image": "registry/worker@sha256:" + "a" * 64,
+                "env": [{"name": "AWS_SECRET_ACCESS_KEY", "value": "never-copy"}],
+            }
+        ],
+        "nodeSelector": {"kubernetes.io/os": "linux"},
+        "volumes": [{"name": "credentials", "secret": {"secretName": "worker-db"}}],
+    }
+    job = probe_job(
+        template,
+        namespace="superplane",
+        claim_name="original-state",
+        identity=["org", "workspace", "operation"],
+        run_id="a" * 16,
+    )
+    spec = job["spec"]["template"]["spec"]
+    assert spec["automountServiceAccountToken"] is False
+    assert spec["serviceAccountName"] == "superplane-state-probe"
+    assert len(spec["volumes"]) == len(spec["containers"]) == 1
+    container = spec["containers"][0]
+    assert "env" not in container and "envFrom" not in container
+    assert container["volumeMounts"] == [
+        {"name": "state", "mountPath": "/run/state", "readOnly": True}
+    ]
+    assert "os.ST_RDONLY" in container["command"][-1]
+    actual = copy.deepcopy(spec)
+    actual["containers"][0]["terminationMessagePolicy"] = "File"
+    assert probe_matches(actual, spec)
+    actual["containers"][0]["volumeMounts"][0]["readOnly"] = False
+    assert not probe_matches(actual, spec)
+
+
+@pytest.fixture
+def provenance():
+    now = datetime.now(timezone.utc)
+    acquired = now - timedelta(hours=2)
+    pod = {
+        "metadata": {
+            "uid": "original-uid",
+            "name": "worker-original",
+            "namespace": "superplane",
+            "creationTimestamp": (acquired - timedelta(seconds=10)).isoformat(),
+        },
+        "spec": {
+            "containers": [
+                {"name": "worker", "image": "registry/worker@sha256:" + "a" * 64}
+            ]
+        },
+    }
+    terminal = copy.deepcopy(pod)
+    terminal["status"] = {"phase": "Failed"}
+
+    def event(verb, response, number):
+        return {
+            "logStreamName": "kube-apiserver-audit-original",
+            "eventId": str(number),
+            "message": json.dumps(
+                {
+                    "stage": "ResponseComplete",
+                    "verb": verb,
+                    "responseStatus": {"code": 201 if verb == "create" else 200},
+                    "objectRef": {
+                        "resource": "pods",
+                        "namespace": "superplane",
+                        "name": "worker-original",
+                    },
+                    "responseObject": response,
+                }
+            ),
+        }
+
+    events = [event("create", pod, 1), event("delete", terminal, 2)]
+    client = SimpleNamespace(
+        get_paginator=lambda _: SimpleNamespace(
+            paginate=lambda **_: [{"events": events}]
+        )
+    )
+    session = SimpleNamespace(client=lambda _: client)
+    return (
+        session,
+        events,
+        dict(
+            cluster="cluster",
+            namespace="superplane",
+            name="worker-original",
+            uid="original-uid",
+            acquired_at=acquired,
+            now=now,
+        ),
+    )
+
+
+def test_provenance_recovers_original_uid_after_live_pod_deletion(provenance):
+    session, _, args = provenance
+    pod, proof = source_pod(session, **args)
+    assert pod["metadata"]["uid"] == "original-uid"
+    assert proof["creation_event_id"] == "1" and proof["terminal_event_ids"] == ["2"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "no-terminal",
+        "replacement",
+        "exec",
+        "changed-image",
+        "override-command",
+        "untrusted-stream",
+    ],
+)
+def test_uncertain_provenance_cannot_attest_unstarted_planning(provenance, change):
+    session, events, args = provenance
+    if change == "no-terminal":
+        events.pop()
+    elif change == "replacement":
+        args["uid"] = "replacement-uid"
+    elif change == "untrusted-stream":
+        events[0]["logStreamName"] = "worker-supplied-log"
+    else:
+        index = 0 if change == "override-command" else 1
+        value = json.loads(events[index]["message"])
+        if change == "exec":
+            value["objectRef"]["subresource"] = "exec"
+        elif change == "changed-image":
+            value["responseObject"]["spec"]["containers"][0]["image"] = "unqualified"
+        else:
+            value["responseObject"]["spec"]["containers"][0]["command"] = [
+                "arbitrary-code"
+            ]
+        events[index]["message"] = json.dumps(value)
+    with pytest.raises(ValueError):
+        source_pod(session, **args)
+
+
+@pytest.fixture
+def collection(setup, monkeypatch):
+    setup.run(check_only=False)
+    value = setup.doc["authority"]
+    namespace = "superplane-demo"
+    descriptor = {k: value[k] for k in ("org_id", "workspace_id")}
+    descriptor.update(
+        operation_id="operation",
+        source_principal="invocation#1",
+        source_key="operation-step:original",
+        source_fence=3,
+        plan_digest="a" * 64,
+        workload_binding="pod-uid",
+        source_pod_name="worker-original",
+        source_acquired_at=(
+            datetime.now(timezone.utc) - timedelta(hours=2)
+        ).isoformat(),
+    )
+    original = {
+        "installation_id": value["installation_id"],
+        "status": "installed-and-verified",
+        "environment": {
+            "namespace": namespace,
+            "paid_worker": {"lifecycle_state_claim": "state"},
+        },
+        "lifecycle_foundations": {
+            "PersistentVolumeClaim": {"uid": "claim-uid"},
+            "PersistentVolume": {"uid": "volume-uid"},
+        },
+    }
+    template = {
+        "containers": [{"image": "registry/worker@sha256:" + "a" * 64}],
+        "nodeSelector": {"kubernetes.io/os": "linux"},
+    }
+    job = probe_job(
+        template,
+        namespace=namespace,
+        claim_name="state",
+        identity=[descriptor[k] for k in ("org_id", "workspace_id", "operation_id")],
+        run_id="a" * 16,
+    )
+    job["metadata"]["uid"] = "probe-uid"
+    job["status"] = {"conditions": [{"type": "Complete", "status": "True"}]}
+    objects = {
+        "scaledjob": {
+            "metadata": {"annotations": {"autoscaling.keda.sh/paused": "true"}},
+            "spec": {"jobTargetRef": {"template": {"spec": template}}},
+        },
+        "deployment": {
+            "spec": {
+                "template": {
+                    "spec": {
+                        "containers": [
+                            {
+                                "name": "superplane-api",
+                                "env": [
+                                    {
+                                        "name": "SUPERPLANE_OPERATION_DISPATCH_ENABLED",
+                                        "value": "false",
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                }
+            }
+        },
+        "pvc": {
+            "metadata": {"uid": "claim-uid"},
+            "spec": {"volumeName": "volume"},
+            "status": {"phase": "Bound"},
+        },
+        "pv": {
+            "metadata": {"uid": "volume-uid"},
+            "spec": {"claimRef": {"uid": "claim-uid"}},
+            "status": {"phase": "Bound"},
+        },
+        "pods": {"items": []},
+        "job": job,
+    }
+    root = Path(owner.__file__).resolve().parents[1] / "workspace_provisioning"
+    hashes = {
+        str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in root.rglob("*.py")
+        if "tests" not in p.parts
+    }
+    report = {
+        "version": 1,
+        "identity": [descriptor[k] for k in ("org_id", "workspace_id", "operation_id")],
+        "read_only": True,
+        "operation_directory_exists": False,
+        "runtime_sources": hashes,
+    }
+    pod = {
+        "spec": {
+            "containers": [
+                {
+                    "image": template["containers"][0]["image"],
+                    "securityContext": {"runAsUser": 65531, "runAsGroup": 65532},
+                    "volumeMounts": [{"name": "state", "mountPath": "/run/state"}],
+                    "env": [
+                        {
+                            "name": "SUPERPLANE_LIFECYCLE_STATE_DIR",
+                            "value": "/run/state",
+                        }
+                    ],
+                }
+            ],
+            "volumes": [
+                {"name": "state", "persistentVolumeClaim": {"claimName": "state"}}
+            ],
+        }
+    }
+    monkeypatch.setattr(owner, "installed_config", lambda *args: setup.config)
+    monkeypatch.setattr(
+        owner,
+        "source_pod",
+        lambda *args, **kw: (pod, {"creation_event_id": "protected-event"}),
+    )
+
+    def kube(*args):
+        return json.dumps(report if args[2] == "logs" else objects[args[3]])
+
+    def collect():
+        return owner.collect(
+            setup.doc,
+            original,
+            descriptor,
+            job["metadata"]["name"],
+            setup.session,
+            read_kube=kube,
+            image_sources=lambda _: dict(hashes),
+        )
+
+    return SimpleNamespace(
+        run=collect, setup=setup, objects=objects, report=report, pod=pod
+    )
+
+
+def test_collection_rechecks_live_evidence_without_publishing_or_approving(collection):
+    before = collection.setup.state.writes
+    evidence = collection.run()
+    assert (
+        evidence["planning_started"] is False and evidence["storage_uid"] == "claim-uid"
+    )
+    assert collection.setup.state.writes == before
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "worker-active",
+        "dispatch-active",
+        "replaced-claim",
+        "replaced-volume",
+        "writable-probe",
+        "extra-credentials",
+        "directory-exists",
+        "wrong-owner",
+        "source-user",
+    ],
+)
+def test_collection_refuses_storage_or_authority_drift(collection, change):
+    c = collection
+    if change == "worker-active":
+        c.objects["scaledjob"]["metadata"]["annotations"][
+            "autoscaling.keda.sh/paused"
+        ] = "false"
+    elif change == "dispatch-active":
+        c.objects["deployment"]["spec"]["template"]["spec"]["containers"][0]["env"][0][
+            "value"
+        ] = "true"
+    elif change == "replaced-claim":
+        c.objects["pvc"]["metadata"]["uid"] = "replacement"
+    elif change == "replaced-volume":
+        c.objects["pv"]["metadata"]["uid"] = "replacement"
+    elif change == "directory-exists":
+        c.report["operation_directory_exists"] = True
+    elif change == "wrong-owner":
+        c.setup.state.selected_role_id = "AROA" + "B" * 17
+    elif change == "source-user":
+        c.pod["spec"]["containers"][0]["securityContext"]["runAsUser"] = 1000
+    else:
+        container = c.objects["job"]["spec"]["template"]["spec"]["containers"][0]
+        if change == "writable-probe":
+            container["volumeMounts"][0]["readOnly"] = False
+        else:
+            container["envFrom"] = [{"secretRef": {"name": "credentials"}}]
+    before = c.setup.state.writes
+    with pytest.raises(ValueError):
+        c.run()
+    assert c.setup.state.writes == before

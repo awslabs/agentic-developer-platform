@@ -131,7 +131,7 @@ from .identity import MAX_ALLOCATION_ID_LENGTH
 # returned. That is the safe direction, but it fails quietly as "nothing to release"
 # rather than loudly as "the schema is behind", which is exactly what
 # `check_schema_version` exists to convert into the latter.
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 
 class SupportsExecute(Protocol):
@@ -1803,7 +1803,34 @@ UPGRADES[12] = (
     FOR EACH ROW EXECUTE FUNCTION harness_dispatch_reauthorization_immutable()""",
 )
 
+# Preserve every immutable receipt while permitting a separately proven, freshly
+# authorized next planning attempt. Older consumers must not read a chain.
+UPGRADES[13] = (
+    "ALTER TABLE harness_provider_retries DROP CONSTRAINT "
+    "harness_provider_retries_pkey",
+    "ALTER TABLE harness_provider_retries ADD PRIMARY KEY(operation_id, source_fence)",
+    "ALTER TABLE harness_provider_retries ADD COLUMN recovery_scope "
+    "text NOT NULL DEFAULT 'uncredentialed-planning'",
+    "ALTER TABLE harness_provider_retries ADD CHECK(recovery_scope IN "
+    "('uncredentialed-planning','unstarted-planning'))",
+    "ALTER TABLE harness_provider_retries ADD UNIQUE(operation_id, expected_version)",
+)
+
 DOWNGRADES: dict[int, tuple[str, ...]] = {
+    13: (
+        """DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM harness_provider_retries
+                       WHERE recovery_scope<>'uncredentialed-planning') THEN
+                RAISE EXCEPTION 'cannot discard planning recovery history';
+            END IF;
+        END $$""",
+        "ALTER TABLE harness_provider_retries DROP CONSTRAINT "
+        "harness_provider_retries_pkey",
+        "ALTER TABLE harness_provider_retries ADD PRIMARY KEY(operation_id)",
+        "ALTER TABLE harness_provider_retries DROP COLUMN recovery_scope",
+        "ALTER TABLE harness_provider_retries DROP CONSTRAINT "
+        "harness_provider_retries_operation_id_expected_version_key",
+    ),
     12: (
         """DO $$ BEGIN
             IF EXISTS (SELECT 1 FROM harness_provider_retries) THEN

@@ -573,6 +573,19 @@ async def recover_uncredentialed(body: DispatchRecoveryRequest, request: Request
     return result
 
 
+@router.post("/recover-unstarted-planning")
+async def recover_unstarted_planning(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
+    from src.internal.domain_provider_recovery import recover
+
+    binding = producer(request, body)
+    try:
+        result = await recover(binding, body, bootstrap_store(), db, authorize_producer=lambda: producer(request, body), unstarted=True)
+    except (harness("identity").OperationRefused, ValueError, KeyError, TypeError):
+        raise HTTPException(409, "original planning start barrier unavailable") from None
+    producer(request, body)
+    return result
+
+
 @router.post("/provider-preflight")
 async def provider_preflight_route(body: ProviderSessionRequest, request: Request, db=Depends(get_db), sm=Depends(get_secrets_manager)):
     from src.auth.vault_delivery import DeliveryRefusedError

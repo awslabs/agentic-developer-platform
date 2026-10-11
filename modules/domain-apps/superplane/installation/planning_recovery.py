@@ -1,0 +1,378 @@
+"""Installation-owner evidence for an expired initial planning start barrier.
+
+Collects live protected EKS audit provenance, retained storage and probe results.
+It accepts selectors, never a caller-supplied absence claim. Publishing evidence
+does not recover an operation: Gateway independently checks the admission,
+expired grants/sessions and a fresh human decision under its operation lock.
+"""
+
+import json
+import re
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .planning_probe import probe_job, verify_report
+from .lifecycle_foundations import probe_matches
+from .provider_authority import contract, installed_config, require
+
+
+def kubectl(*args):
+    return subprocess.check_output(
+        ["kubectl", "--request-timeout=30s", *args], text=True, timeout=45
+    )
+
+
+def source_hashes(image):
+    require(re.fullmatch(r"[^\s]+@sha256:[a-f0-9]{64}", image))
+    code = """import importlib.util,pathlib,hashlib,json
+r=pathlib.Path(importlib.util.find_spec('workspace_provisioning').origin).parent
+print(json.dumps({str(p.relative_to(r)):hashlib.sha256(p.read_bytes()).hexdigest()
+ for p in r.rglob('*.py') if 'tests' not in p.parts and '_data' not in p.parts}))
+"""
+    return json.loads(
+        subprocess.check_output(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--read-only",
+                "--entrypoint",
+                "/opt/executor/bin/python",
+                image,
+                "-B",
+                "-c",
+                code,
+            ],
+            text=True,
+            timeout=120,
+        )
+    )
+
+
+def source_pod(session, *, cluster, namespace, name, uid, acquired_at, now):
+    require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,252}", name))
+    require(now - timedelta(hours=24) < acquired_at < now - timedelta(minutes=15))
+    client = session.client("logs")
+    group = f"/aws/eks/{cluster}/cluster"
+    events = []
+    for page in client.get_paginator("filter_log_events").paginate(
+        logGroupName=group,
+        startTime=int((acquired_at - timedelta(minutes=5)).timestamp() * 1000),
+        endTime=int(now.timestamp() * 1000),
+        filterPattern=json.dumps(name),
+    ):
+        for event in page.get("events", []):
+            if event["logStreamName"].startswith("kube-apiserver-audit-"):
+                value = json.loads(event["message"])
+                if value.get("objectRef", {}).get("namespace") == namespace:
+                    events.append((event, value))
+        require(len(events) <= 10000)
+    creates, terminals = [], []
+    for event, value in events:
+        ref = value.get("objectRef", {})
+        if ref.get("resource") != "pods":
+            continue
+        require(ref.get("subresource") not in {"exec", "attach", "ephemeralcontainers"})
+        pod = value.get("responseObject", {})
+        if pod.get("metadata", {}).get("uid") != uid:
+            continue
+        require(
+            pod["metadata"]["name"] == name
+            and pod["metadata"]["namespace"] == namespace
+        )
+        if (
+            value.get("stage") == "ResponseComplete"
+            and value.get("verb") == "create"
+            and not ref.get("subresource")
+        ):
+            require(value.get("responseStatus", {}).get("code") == 201)
+            creates.append((event, pod))
+        if pod.get("status", {}).get("phase") in {"Succeeded", "Failed"}:
+            terminals.append((event, pod))
+    require(len(creates) == 1 and terminals)
+    event, pod = creates[0]
+    require(
+        datetime.fromisoformat(
+            pod["metadata"]["creationTimestamp"].replace("Z", "+00:00")
+        )
+        <= acquired_at
+    )
+    require(
+        len(pod["spec"]["containers"]) == 1
+        and not pod["spec"].get("initContainers")
+        and not pod["spec"].get("ephemeralContainers")
+    )
+    container = pod["spec"]["containers"][0]
+    require(not container.get("command") and not container.get("args"))
+    require(
+        all(x["spec"]["containers"] == pod["spec"]["containers"] for _, x in terminals)
+    )
+    return pod, {
+        "log_group": group,
+        "creation_event_id": event["eventId"],
+        "terminal_event_ids": sorted(e["eventId"] for e, _ in terminals),
+    }
+
+
+def collect(
+    enrollment,
+    original,
+    descriptor,
+    probe_name,
+    session,
+    *,
+    read_kube=kubectl,
+    image_sources=source_hashes,
+):
+    schema = contract()
+    value = schema.validate(enrollment["authority"])
+    region, account = value["region"], value["account_id"]
+    caller = session.client("sts", region_name=region).get_caller_identity()
+    owner = enrollment["operator_role_arn"]
+    require(
+        caller["Account"] == account
+        and caller["UserId"].split(":", 1)[0] == enrollment["operator_role_id"]
+    )
+    require(
+        caller["Arn"].startswith(
+            f"arn:aws:sts::{account}:assumed-role/{owner.rsplit('/', 1)[1]}/"
+        )
+    )
+    role = session.client("iam").get_role(RoleName=owner.rsplit("/", 1)[1])["Role"]
+    require((role["Arn"], role["RoleId"]) == (owner, enrollment["operator_role_id"]))
+    require(
+        original["installation_id"] == value["installation_id"]
+        and original["status"] == "installed-and-verified"
+    )
+    cluster = session.client("eks", region_name=region).describe_cluster(
+        name=enrollment["management_cluster"]
+    )["cluster"]
+    configured = installed_config(enrollment["gateway_namespace"], cluster)
+    table = f"adp-{enrollment['environment']}-superplane-provider-authorities"
+    require(configured["ADP_DOMAIN_PROVIDER_AUTHORITY_TABLE"] == table)
+    stored = (
+        session.client("dynamodb", region_name=region)
+        .get_item(
+            TableName=table,
+            Key={"record_id": {"S": value["credential_id"]}},
+            ConsistentRead=True,
+        )
+        .get("Item")
+    )
+    require(
+        stored is not None
+        and stored["document"]["S"] == schema.canonical(value)
+        and stored["revision"]["S"] == schema.digest(value)
+    )
+    namespace = original["environment"]["namespace"]
+    bindings = [
+        b
+        for b in json.loads(configured["ADP_DOMAIN_OPERATION_BINDINGS"])
+        if b.get("domain") == "superplane" and b.get("org_id") == value["org_id"]
+    ]
+    require(
+        len(bindings) == 1
+        and bindings[0]["worker_namespace"] == namespace
+        and bindings[0]["adp_org_id"] == value["adp_org_id"]
+    )
+
+    def obj(kind, name):
+        return json.loads(read_kube("-n", namespace, "get", kind, name, "-o", "json"))
+
+    scaled = obj("scaledjob", "superplane-paid-worker")
+    require(scaled["metadata"]["annotations"]["autoscaling.keda.sh/paused"] == "true")
+    api = obj("deployment", "superplane-api")
+    api_container = next(
+        c
+        for c in api["spec"]["template"]["spec"]["containers"]
+        if c["name"] == "superplane-api"
+    )
+    require(
+        next(
+            e["value"]
+            for e in api_container["env"]
+            if e["name"] == "SUPERPLANE_OPERATION_DISPATCH_ENABLED"
+        )
+        == "false"
+    )
+    claim_name = original["environment"]["paid_worker"]["lifecycle_state_claim"]
+    pvc = obj("pvc", claim_name)
+    pv = obj("pv", pvc["spec"]["volumeName"])
+    require(
+        pvc["metadata"]["uid"]
+        == original["lifecycle_foundations"]["PersistentVolumeClaim"]["uid"]
+    )
+    require(
+        pv["metadata"]["uid"]
+        == original["lifecycle_foundations"]["PersistentVolume"]["uid"]
+    )
+    require(
+        pv["spec"]["claimRef"]["uid"] == pvc["metadata"]["uid"]
+        and pvc["status"]["phase"] == pv["status"]["phase"] == "Bound"
+    )
+    pods = json.loads(read_kube("-n", namespace, "get", "pods", "-o", "json"))["items"]
+    require(
+        not any(
+            p["status"]["phase"] not in {"Succeeded", "Failed"}
+            and any(
+                v.get("persistentVolumeClaim", {}).get("claimName") == claim_name
+                for v in p["spec"].get("volumes", [])
+            )
+            for p in pods
+        )
+    )
+    identity = [descriptor[k] for k in ("org_id", "workspace_id", "operation_id")]
+    require(identity[:2] == [value["org_id"], value["workspace_id"]])
+    job = obj("job", probe_name)
+    expected = probe_job(
+        scaled["spec"]["jobTargetRef"]["template"]["spec"],
+        namespace=namespace,
+        claim_name=claim_name,
+        identity=identity,
+        run_id=probe_name.rsplit("-", 1)[1],
+    )
+    spec = job["spec"]["template"]["spec"]
+    require(probe_matches(spec, expected["spec"]["template"]["spec"]))
+    require(
+        any(
+            c.get("type") == "Complete" and c.get("status") == "True"
+            for c in job.get("status", {}).get("conditions", [])
+        )
+    )
+    report = json.loads(read_kube("-n", namespace, "logs", "job/" + probe_name).strip())
+    root = Path(__file__).resolve().parents[1] / "workspace_provisioning"
+    verify_report(report, identity, root)
+    require(report["operation_directory_exists"] is False)
+    now = datetime.now(timezone.utc)
+    acquired = datetime.fromisoformat(descriptor["source_acquired_at"])
+    pod, provenance = source_pod(
+        session,
+        cluster=enrollment["management_cluster"],
+        namespace=namespace,
+        name=descriptor["source_pod_name"],
+        uid=descriptor["workload_binding"],
+        acquired_at=acquired,
+        now=now,
+    )
+    container = pod["spec"]["containers"][0]
+    mount = next(m for m in container["volumeMounts"] if m["mountPath"] == "/run/state")
+    require(container.get("securityContext", {}).get("runAsUser") == 65531)
+    require(container.get("securityContext", {}).get("runAsGroup") == 65532)
+    require(not mount.get("subPath") and not mount.get("subPathExpr"))
+    volume = next(v for v in pod["spec"]["volumes"] if v["name"] == mount["name"])
+    require(volume["persistentVolumeClaim"]["claimName"] == claim_name)
+    require(
+        [
+            e.get("value")
+            for e in container["env"]
+            if e["name"] == "SUPERPLANE_LIFECYCLE_STATE_DIR"
+        ]
+        == ["/run/state"]
+    )
+    source = image_sources(container["image"])
+    require(
+        source
+        == {
+            k: v
+            for k, v in report["runtime_sources"].items()
+            if not k.startswith("_data/")
+        }
+    )
+    # External audit/image reads take time. Refuse drift before returning a fact
+    # that can be published under the installation owner's exclusive lock.
+    latest = obj("scaledjob", "superplane-paid-worker")
+    require(
+        latest["spec"] == scaled["spec"]
+        and latest["metadata"]["annotations"]["autoscaling.keda.sh/paused"] == "true"
+    )
+    require(obj("pvc", claim_name)["metadata"]["uid"] == pvc["metadata"]["uid"])
+    require(
+        obj("pv", pvc["spec"]["volumeName"])["metadata"]["uid"] == pv["metadata"]["uid"]
+    )
+    key = {
+        k: descriptor[k]
+        for k in (
+            "org_id",
+            "workspace_id",
+            "operation_id",
+            "plan_digest",
+            "source_key",
+            "source_fence",
+        )
+    }
+    return {
+        **key,
+        "version": 1,
+        "record_id": "sppr1:" + schema.digest(key),
+        "evidence_kind": "planning-start-barrier-v1",
+        "planning_started": False,
+        "credential_id": value["credential_id"],
+        "installation_id": value["installation_id"],
+        "adp_org_id": value["adp_org_id"],
+        "account_id": account,
+        "region": region,
+        "source_principal": descriptor["source_principal"],
+        "workload_binding": descriptor["workload_binding"],
+        "source_pod_name": descriptor["source_pod_name"],
+        "source_acquired_at": descriptor["source_acquired_at"],
+        "source_image": container["image"],
+        "source_hashes": source,
+        "source_audit": provenance,
+        "storage_uid": pvc["metadata"]["uid"],
+        "volume_uid": pv["metadata"]["uid"],
+        "probe_job_uid": job["metadata"]["uid"],
+        "inspection_sha256": schema.digest(report),
+        "checked_at": now.isoformat(),
+        "expires_at": (now + timedelta(hours=1)).isoformat(),
+    }
+
+
+def _publish(enrollment, evidence, session):
+    """Call only with collect()'s fresh result while holding the installer lock."""
+    schema = contract()
+    client = session.client("dynamodb", region_name=enrollment["authority"]["region"])
+    table = f"adp-{enrollment['environment']}-superplane-provider-authorities"
+    item = {
+        "record_id": {"S": evidence["record_id"]},
+        "document": {"S": schema.canonical(evidence)},
+        "revision": {"S": schema.digest(evidence)},
+    }
+    client.put_item(
+        TableName=table,
+        Item=item,
+        ConditionExpression="attribute_not_exists(record_id)",
+    )
+    require(
+        client.get_item(
+            TableName=table, Key={"record_id": item["record_id"]}, ConsistentRead=True
+        ).get("Item")
+        == item
+    )
+    return {
+        "state": "planning-evidence-recorded",
+        "record_id": evidence["record_id"],
+        "human_admitted": False,
+    }
+
+
+def record(
+    installer, enrollment, original, descriptor, probe_name, session, *, check_only=True
+):
+    require(
+        installer.receipt.get("remote_lock")
+        and installer.owner == enrollment["authority"]["installation_id"]
+    )
+    evidence = collect(enrollment, original, descriptor, probe_name, session)
+    if check_only:
+        return {
+            "state": "planning-evidence-reviewed",
+            "human_admitted": False,
+            "evidence": evidence,
+        }
+    result = _publish(enrollment, evidence, session)
+    installer.receipt["planning_recovery_evidence"] = evidence
+    installer.save()
+    return result

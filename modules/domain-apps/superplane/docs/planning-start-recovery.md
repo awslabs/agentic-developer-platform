@@ -1,0 +1,66 @@
+# Original planning start recovery
+
+An interrupted initial plan can record AWS credential issuance without ever
+reaching Terraform. The `unstarted-planning` recovery scope requires independent
+installation-owner evidence; an issuance audit remains intact. It never treats
+an HTTP timeout, empty cloud listing, or missing artifact alone as an absence
+proof. Apply, adoption, bootstrap, shared placement and account creation remain
+ineligible.
+
+The maintained `installation.planning_probe` builds an inert Job using the
+qualified worker image, no workload/database/provider credentials, and the
+original PVC mounted read-only in the container. CSI staging retains normal
+ownership and security-label handling. The process independently verifies the
+mount's read-only flag and inspects only the exact original operation directory.
+It does not create, remove, rename or repair retained state.
+
+Under the maintained installation lock, `installation.planning_recovery.record`
+collects evidence itself. Select the original verified installation receipt,
+owner enrollment, exact original operation/fence/principal/pod selectors and
+the completed probe Job. The collector verifies the operator ARN and immutable
+RoleId, selected cluster, paused dispatch/worker, original PVC/PV UIDs, no live
+volume user, exact probe manifest and live probe output. It reads protected EKS
+control-plane audit records for the original server-assigned pod UID, its
+creation and terminal state. Missing audit provenance, command overrides,
+additional containers, exec/attach/ephemeral-container access or changed image
+refuses evidence. It reads the original image by digest without network access
+and compares lifecycle runtime sources against the maintained start-barrier
+implementation. That implementation obtains its session before exclusively
+creating its private operation directory, and creates the directory before any
+planning process. The lifecycle runtime does not remove that directory.
+
+The qualified source, original pod/volume provenance, quiescence and retained
+directory observation together establish an unstarted planning phase. If the
+directory exists or provenance is uncertain, this owner refuses; it does not
+archive state or permit replay of started work. The evidence is written once
+under a distinct `sppr1:` key in the existing protected provider-authority table.
+Gateway and app runtimes cannot write that table. Evidence is valid for one hour;
+publish it only after the repaired runtime is installed and ready for recovery.
+Keep the review/installation receipt and original audit records.
+
+The original requester calls `/workspaces/{workspace_id}/planning-recovery/review`
+with the current operation version and a fresh idempotency key. The selected
+original human approver decides the unchanged plan through `/decision`.
+`/resume` invokes the protected producer route `/recover-unstarted-planning`.
+All three domain routes retain their normal workspace permission checks. The
+fresh decision authorizes only the original initial planning step; it does not
+approve a subsequent infrastructure apply.
+
+Gateway joins the owner record to the original operation, admitted call, plan,
+pod binding, acquisition time, provider and installation. It independently
+proves all protected execution grants expired, waits a full 900-second session
+window after their deadlines, and verifies every retained issuance audit has
+an expired session from the same reserved broker. Missing expiry, active session,
+withdrawn authority, artifact, provider result, resource, cancellation, settlement
+or exhausted attempt budget prevents recovery. Current human authority and
+confirmed original budget are checked again around proof collection.
+
+Harness schema 13 appends an immutable receipt for each separately proven
+restart. It reconciles only the exact unstarted intent, links a new key to that
+intent, advances fencing and preserves attempts and their ceiling. The complete
+chain is validated before execution or acknowledgement of expired deliveries.
+Old recovery response replay remains idempotent and cannot change the latest
+authority. Domain migration 048 adds the distinct decision scope. Coordinate
+Gateway/tick, API and worker consumers with these schemas under the installer
+maintenance lock; old consumers cannot safely read receipt chains. Downgrade
+refuses after a start-barrier recovery has been recorded.

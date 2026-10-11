@@ -7,7 +7,10 @@ from fastapi import APIRouter, Request
 from app.database import async_session_factory
 from app.routers.dispatch_recovery import Decision, Resume, Review, call
 from app.routers.onboarding import _composition
-from app.services.provider_recovery import ProviderRecoveryService
+from app.services.provider_recovery import (
+    ProviderRecoveryService,
+    UnstartedPlanningRecoveryService,
+)
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/provider-recovery", tags=["workspace-recovery"]
@@ -42,4 +45,47 @@ async def decide(workspace_id: uuid.UUID, body: Decision, request: Request):
 async def resume(workspace_id: uuid.UUID, body: Resume, request: Request):
     return await call(
         service(request).resume(str(workspace_id), str(body.reauthorization_id))
+    )
+
+
+planning_router = APIRouter(
+    prefix="/workspaces/{workspace_id}/planning-recovery", tags=["workspace-recovery"]
+)
+
+
+def planning_service(request):
+    return UnstartedPlanningRecoveryService(
+        async_session_factory, _composition(request)
+    )
+
+
+@planning_router.post("/review")
+async def planning_review(workspace_id: uuid.UUID, body: Review, request: Request):
+    return await call(
+        planning_service(request).request(
+            str(workspace_id),
+            expected_version=body.expected_version,
+            idempotency_key=str(body.idempotency_key),
+        )
+    )
+
+
+@planning_router.post("/decision")
+async def planning_decide(workspace_id: uuid.UUID, body: Decision, request: Request):
+    return await call(
+        planning_service(request).decide(
+            str(workspace_id),
+            str(body.reauthorization_id),
+            body.result,
+        )
+    )
+
+
+@planning_router.post("/resume")
+async def planning_resume(workspace_id: uuid.UUID, body: Resume, request: Request):
+    return await call(
+        planning_service(request).resume(
+            str(workspace_id),
+            str(body.reauthorization_id),
+        )
     )

@@ -1,7 +1,7 @@
-"""One freshly authorized retry after the credential owner proves no delivery.
+"""Freshly authorized planning retries backed by independent protected proof.
 
 The original call remains in the intent ledger, reconciled with owner evidence.
-An immutable receipt selects one new key for the same admitted descriptor. Worker
+An immutable receipt chain selects a new key for the same admitted descriptor. Worker
 restarts, lease acquisition and arbitrary provider failures never create keys.
 """
 
@@ -12,56 +12,88 @@ from datetime import UTC, datetime, timedelta
 from .identity import OperationRefused
 
 
+async def receipts_for(connection, operation_id):
+    return await connection.fetch(
+        "SELECT * FROM harness_provider_retries WHERE operation_id=$1 "
+        "ORDER BY source_fence",
+        operation_id,
+    )
+
+
 async def receipt_for(connection, operation_id):
     return await connection.fetchrow(
-        "SELECT * FROM harness_provider_retries WHERE operation_id=$1", operation_id
+        "SELECT * FROM harness_provider_retries WHERE operation_id=$1 "
+        "ORDER BY source_fence DESC LIMIT 1",
+        operation_id,
     )
 
 
 async def effective_step_key(connection, record, step):
     from .execution_plan import step_key
 
-    original = step_key(record, step)
-    receipt = await receipt_for(connection, record.operation_id)
-    if receipt is None or receipt["original_key"] != original:
-        return original
-    if any(
-        receipt[key] != getattr(record, key)
-        for key in ("org_id", "workspace_id", "plan_digest")
-    ):
-        raise OperationRefused("provider retry differs from original admission")
-    await active_call_rows(connection, record.operation_id, [])
-    return receipt["replacement_key"]
+    key = step_key(record, step)
+    receipts = await receipts_for(connection, record.operation_id)
+    for receipt in receipts:
+        if receipt["original_key"] != key or any(
+            receipt[name] != getattr(record, name)
+            for name in ("org_id", "workspace_id", "plan_digest")
+        ):
+            raise OperationRefused("provider retry differs from original admission")
+        key = receipt["replacement_key"]
+    if receipts:
+        await active_call_rows(connection, record.operation_id, [])
+    return key
 
 
 async def active_call_rows(connection, operation_id, rows):
-    """Exclude only the exact original call covered by an immutable refusal proof."""
+    """Exclude only exact calls covered by the complete immutable proof chain."""
     from .store import stored_outcome
 
-    receipt = await receipt_for(connection, operation_id)
-    if receipt is None:
-        return rows
-    original = await connection.fetchrow(
-        "SELECT * FROM harness_provider_call_intent WHERE idempotency_key=$1",
-        receipt["original_key"],
-    )
-    source = json.loads(receipt["source_intent"])
-    if (
-        original is None
-        or original["operation_id"] != operation_id
-        or original["stage"] != "reconciled"
-        or stored_outcome(original["outcome"]) != "failed"
-        or original["provider_ref"] is not None
-        or any(original[key] != receipt[key] for key in ("org_id", "workspace_id"))
-        or original["fence_token"] != receipt["source_fence"]
-        or original["attempt_id"] != receipt["source_attempt_id"]
-        or any(
-            original[key] != source[key]
-            for key in ("job_id", "provider", "operation_kind", "target")
+    receipts = await receipts_for(connection, operation_id)
+    previous, excluded = None, set()
+    for receipt in receipts:
+        original = await connection.fetchrow(
+            "SELECT * FROM harness_provider_call_intent WHERE idempotency_key=$1",
+            receipt["original_key"],
         )
-    ):
-        raise OperationRefused("original credential refusal evidence changed")
-    return [row for row in rows if row["idempotency_key"] != receipt["original_key"]]
+        source = json.loads(receipt["source_intent"])
+        if (
+            original is None
+            or original["operation_id"] != operation_id
+            or original["stage"] != "reconciled"
+            or stored_outcome(original["outcome"]) != "failed"
+            or original["provider_ref"] is not None
+            or any(original[key] != receipt[key] for key in ("org_id", "workspace_id"))
+            or original["fence_token"] != receipt["source_fence"]
+            or original["attempt_id"] != receipt["source_attempt_id"]
+            or any(
+                original[key] != source[key]
+                for key in ("job_id", "provider", "operation_kind", "target")
+            )
+            or (
+                previous is not None
+                and (
+                    previous["replacement_key"] != receipt["original_key"]
+                    or previous["restored_version"] > receipt["expected_version"]
+                    or previous["source_fence"] >= receipt["source_fence"]
+                    or any(
+                        previous[key] != receipt[key]
+                        for key in (
+                            "org_id",
+                            "workspace_id",
+                            "plan_digest",
+                            "original_approval_id",
+                            "requester",
+                            "approved_by",
+                        )
+                    )
+                )
+            )
+        ):
+            raise OperationRefused("original planning recovery evidence changed")
+        excluded.add(receipt["original_key"])
+        previous = receipt
+    return [row for row in rows if row["idempotency_key"] not in excluded]
 
 
 async def recover_uncredentialed(
@@ -73,20 +105,22 @@ async def recover_uncredentialed(
     reauthorization_id,
     authorize,
     prove_not_started,
+    recovery_scope="uncredentialed-planning",
 ):
     """Trusted owner callbacks, never worker-supplied absence or approval claims.
 
     The source authority must have expired, including its maximum runtime. The
-    callback proves all protected execution grants expired and no credential was
-    delivered before those grants expired. A dispatch advisory lock and operation
-    row lock serialize this decision with dispatch, provider calls and recovery.
+    owner proves either no credential delivery or an independent planning start
+    barrier with all possible issued sessions expired. A dispatch advisory lock
+    and operation row lock serialize dispatch, provider calls and recovery.
     """
     from .execution import CallOutcome, audit, reconcile
-    from .execution_plan import admitted_steps, step_key
+    from .execution_plan import admitted_steps
     from .store import _record
 
     if (
-        connection.is_in_transaction()
+        recovery_scope not in {"uncredentialed-planning", "unstarted-planning"}
+        or connection.is_in_transaction()
         or "workspace:provision" not in principal.permissions
     ):
         raise OperationRefused("original requester and owned transaction required")
@@ -120,17 +154,26 @@ async def recover_uncredentialed(
             ):
                 raise OperationRefused("original requester admission unavailable")
             record = _record(operation)
-            previous = await receipt_for(connection, operation_id)
+            receipts = await receipts_for(connection, operation_id)
+            previous = next(
+                (r for r in receipts if r["reauthorization_id"] == reauthorization_id),
+                None,
+            )
             if previous is not None:
                 if (
-                    previous["reauthorization_id"],
                     previous["expected_version"],
                     previous["requester"],
-                ) != (reauthorization_id, expected_version, principal.subject):
+                    previous["recovery_scope"],
+                ) != (expected_version, principal.subject, recovery_scope):
                     raise OperationRefused(
-                        "original operation already used its credential recovery"
+                        "recovery decision differs from retained receipt"
                     )
+                await active_call_rows(connection, operation_id, [])
                 return dict(previous)
+            if receipts and recovery_scope == "uncredentialed-planning":
+                raise OperationRefused(
+                    "original operation already used its credential recovery"
+                )
             lease = await connection.fetchrow(
                 (
                     "SELECT * FROM harness_operation_leases WHERE "
@@ -164,13 +207,15 @@ async def recover_uncredentialed(
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 operation_id,
             )
+            calls = await active_call_rows(connection, operation_id, calls)
             if len(steps) != 1 or len(calls) != 1:
                 raise OperationRefused(
                     "credential recovery requires one original admitted call"
                 )
             call, step = calls[0], steps[0]
             if (
-                call["idempotency_key"] != step_key(record, step)
+                call["idempotency_key"]
+                != await effective_step_key(connection, record, step)
                 or (call["provider"], call["operation_kind"], call["target"])
                 != (step.provider, step.operation_kind, step.target)
                 or call["stage"] != "intended"
@@ -199,15 +244,23 @@ async def recover_uncredentialed(
             deadline = min(deadline, await authorize(dict(operation), dict(paid)))
             if (
                 not isinstance(proof, dict)
-                or proof.get("credentials_delivered") is not False
                 or proof.get("original_authority_expired") is not True
-                or proof.get("evidence_kind") != "credential-delivery-barrier-v1"
+                or not (
+                    recovery_scope == "uncredentialed-planning"
+                    and proof.get("evidence_kind") == "credential-delivery-barrier-v1"
+                    and proof.get("credentials_delivered") is False
+                    or recovery_scope == "unstarted-planning"
+                    and proof.get("evidence_kind") == "planning-start-barrier-v1"
+                    and proof.get("planning_started") is False
+                    and proof.get("issued_sessions_expired") is True
+                    and proof.get("owner_evidence_id")
+                )
                 or deadline <= datetime.now(UTC) + timedelta(seconds=900)
             ):
                 raise OperationRefused(
                     "fresh authority or protected credential refusal proof unavailable"
                 )
-            # The provider owner has established rejection before credential delivery.
+            # Protected owners have established the exact unstarted boundary.
             # Preserve this original key/producer; the next worker uses a distinct,
             # receipt-bound key, never a deleted or rewritten original intent.
             await reconcile(
@@ -215,7 +268,7 @@ async def recover_uncredentialed(
                 idempotency_key=call["idempotency_key"],
                 outcome=CallOutcome.FAILED,
                 detail=(
-                    "credential owner proved no session delivery "
+                    "Protected owner proved initial planning did not start "
                     "before source authority expired"
                 ),
             )
@@ -231,8 +284,8 @@ async def recover_uncredentialed(
                 "reauthorization_id,original_approval_id,requester,approved_by,"
                 "expected_version,restored_version,"
                 "original_key,replacement_key,source_fence,source_attempt_id,"
-                "source_intent,proof) "
-                "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) "
+                "source_intent,proof,recovery_scope) "
+                "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) "
                 "RETURNING *",
                 operation_id,
                 record.org_id,
@@ -250,6 +303,7 @@ async def recover_uncredentialed(
                 call["attempt_id"],
                 json.dumps(dict(call), default=str),
                 json.dumps(proof, default=str),
+                recovery_scope,
             )
             await connection.execute(
                 "UPDATE harness_operation_leases SET "
@@ -260,7 +314,7 @@ async def recover_uncredentialed(
             )
             await connection.execute(
                 "UPDATE harness_operations SET version=version+1,detail='Original "
-                "planning retry authorized after credential refusal',"
+                "planning retry authorized from protected owner evidence',"
                 "updated_at=clock_timestamp() WHERE operation_id=$1",
                 operation_id,
             )
@@ -271,11 +325,15 @@ async def recover_uncredentialed(
                 workspace_id=record.workspace_id,
                 attempt_id=call["attempt_id"],
                 fence_token=lease["fence_token"] + 1,
-                event="provider-credential-recovery",
+                event=(
+                    "provider-credential-recovery"
+                    if recovery_scope == "uncredentialed-planning"
+                    else "provider-planning-recovery"
+                ),
                 actor=principal.subject,
                 allowed=True,
                 detail=(
-                    "Original intent reconciled from credential owner "
+                    "Original intent reconciled from protected owner "
                     "evidence; fresh decision and retry key retained"
                 ),
             )

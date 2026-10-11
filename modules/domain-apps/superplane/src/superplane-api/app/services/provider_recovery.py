@@ -2,6 +2,8 @@
 
 from datetime import UTC, datetime
 
+from harness_jobs.provider_retry import active_call_rows
+
 from app.services.dispatch_recovery import DispatchRecoveryService
 from app.services.operation_approvals import ApprovalDenied
 
@@ -24,9 +26,13 @@ class ProviderRecoveryService(DispatchRecoveryService):
                 operation["operation_id"],
             )
             calls = await connection.fetch(
-                "SELECT stage,provider_ref FROM harness_provider_call_intent WHERE operation_id=$1",
+                "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 operation["operation_id"],
             )
+            if self.recovery_scope == "unstarted-planning":
+                calls = await active_call_rows(
+                    connection, operation["operation_id"], calls
+                )
         if (
             lease is None
             or lease["closed_at"] is not None
@@ -44,3 +50,15 @@ class ProviderRecoveryService(DispatchRecoveryService):
             expected_version=expected_version,
             idempotency_key=idempotency_key,
         )
+
+
+class UnstartedPlanningRecoveryService(ProviderRecoveryService):
+    recovery_scope = "unstarted-planning"
+    recovery_endpoint = "/recover-unstarted-planning"
+    recovery_description = (
+        "Retry the unchanged initial infrastructure plan only after the protected "
+        "installation owner proves planning did not start on the original retained "
+        "volume and the credential owner proves all prior grants and issued AWS "
+        "sessions expired. Credential issuance, intents, approvals, budget and "
+        "attempt limits are retained. This decision does not approve infrastructure apply."
+    )
