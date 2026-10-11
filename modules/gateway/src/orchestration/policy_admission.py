@@ -71,9 +71,11 @@ from .execution_policy import (
 from .flow_budget import release_flow_admission, reserve_flow_admission
 from .models import (
     ClaimState,
+    DecisionKind,
     NodeKind,
     OrchestrationAcceptedPlan,
     OrchestrationAction,
+    OrchestrationDecision,
     OrchestrationExecution,
     OrchestrationFlow,
     OrchestrationNode,
@@ -373,6 +375,19 @@ async def _observed_spend(
         if eval_ids
         else set()
     )
+    dispatched_evals = (
+        set(
+            await session.scalars(
+                select(OrchestrationDecision.node_id).where(
+                    OrchestrationDecision.org_id == org_id,
+                    OrchestrationDecision.node_id.in_(eval_ids),
+                    OrchestrationDecision.kind == DecisionKind.NODE_DISPATCHED.value,
+                )
+            )
+        )
+        if eval_ids
+        else set()
+    )
 
     total = Decimal(0)
     settled: set[str] = set()
@@ -393,6 +408,12 @@ async def _observed_spend(
         # No usable figure. Whether that is expected depends on whether this node
         # ever ran, and on whether it is the kind of node that bills at all.
         if node.kind == NodeKind.GATE.value or node.id in observers:
+            continue
+        if node.kind == NodeKind.EVAL.value and node.id not in dispatched_evals:
+            # A machine-verified evaluation (repository evidence under an accepted
+            # contract) concludes without dispatching a worker: no run, no model
+            # call, no usage row by construction. Only an eval the engine actually
+            # dispatched a worker for must account for its spend.
             continue
         if node.state == NodeState.RUNNING.value:
             unreported_running.append(node)

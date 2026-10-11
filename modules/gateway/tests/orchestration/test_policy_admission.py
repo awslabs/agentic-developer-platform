@@ -769,6 +769,38 @@ class TestSpendAbsenceIsReadCorrectly:
         await _make_node(session, flow, node_ref="g1", kind=NodeKind.GATE.value, state=NodeState.PASSED, issue_ref=None)
         assert (await _authorize(session, node)).permitted
 
+    async def test_a_machine_verified_evaluation_does_not_make_spend_unknown(self, session: AsyncSession) -> None:
+        """A repository-evidence evaluation passes without dispatching a worker.
+
+        It records a decision, not an execution, so the K1 observer carve-out does
+        not see it; without this rule every flow whose machine evaluation passed
+        would refuse its next story forever (flow claude-desktop-6850-v2, #6855).
+        """
+        flow, node = await _fixture(session, policy=_policy())
+        await _make_node(session, flow, node_ref="e1", kind=NodeKind.EVAL.value, state=NodeState.PASSED, attempts=1)
+        assert (await _authorize(session, node)).permitted
+
+    async def test_an_evaluation_worker_that_ran_without_a_usage_row_still_blocks(self, session: AsyncSession) -> None:
+        """Only an eval that was never dispatched is exempt; a legacy eval worker has a dispatch decision and must account for its spend."""
+        flow, node = await _fixture(session, policy=_policy())
+        ran = await _make_node(session, flow, node_ref="e2", kind=NodeKind.EVAL.value, state=NodeState.PASSED, attempts=1)
+        session.add(
+            OrchestrationDecision(
+                org_id=flow.org_id,
+                flow_id=flow.id,
+                node_id=ran.id,
+                kind=DecisionKind.NODE_DISPATCHED.value,
+                actor_id="system:orchestration-dispatch",
+                actor_role="engine",
+                actor_kind=ActorKind.SERVICE.value,
+                reason="legacy evaluation worker dispatched",
+            )
+        )
+        await session.flush()
+        decision = await _authorize(session, node)
+        assert not decision.permitted
+        assert decision.reason is DenyReason.SPEND_UNKNOWN
+
     async def test_a_sibling_still_pending_does_not_make_spend_unknown(self, session: AsyncSession) -> None:
         flow, node = await _fixture(session, policy=_policy())
         await _make_node(session, flow, node_ref="s9", state=NodeState.PENDING)
