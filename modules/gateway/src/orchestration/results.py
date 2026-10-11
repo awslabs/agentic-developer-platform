@@ -85,7 +85,7 @@ from .pr_bindings import (
     evidence_for_binding,
     hold_explanation,
 )
-from .run_reports import run_result_for_assignment
+from .run_reports import run_result_for_assignment, settle_unstarted_assignment
 from .run_store import EngineRunStore
 from .state import ActorKind, NodeState, transition
 
@@ -398,6 +398,17 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                 if row is None:
                     row = await protected_failure_for_assignment(node=node, dispatch=dispatch)
                     authenticated_assignment = row is not None
+                elif row.get("status") == "in_progress" and not row.get("worker_started"):
+                    # #7393: an assignment whose worker never acknowledged /started can
+                    # never produce the terminal receipt this branch waits for. The
+                    # startup watchdog's fenced cancellation of the exact claim is the
+                    # only evidence that will ever exist, and it is already trusted for
+                    # unassigned protected dispatches above. A started worker keeps the
+                    # receipt requirement; an unfenced pending claim keeps waiting.
+                    fenced = await protected_failure_for_assignment(node=node, dispatch=dispatch)
+                    if fenced is not None:
+                        await settle_unstarted_assignment(session, run_id=dispatch["run_id"], code=fenced["failure_reason"])
+                        row = fenced
                 if row is None:
                     store = run_store if run_store is not None else EngineRunStore.from_env()
                     row = await asyncio.to_thread(store.get, dispatch["run_id"], dispatch["arrived_at"])

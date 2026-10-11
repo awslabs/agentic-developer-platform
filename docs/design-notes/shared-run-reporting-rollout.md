@@ -40,7 +40,13 @@ same invocation, node attempt and SQS deduplication key. The worker uses the
 existing logs bucket for an untrusted pending-report spool and records its start
 before invoking the model. A redelivery with a candidate retries only reporting;
 an interrupted start with no recoverable candidate requires an explicit recovery
-decision. It never silently launches development again.
+decision. It never silently launches development again. An assignment whose
+worker never acknowledged `/started` is different: once the startup watchdog has
+fenced its claim (`startup_deadline_exceeded`, no workload binding), no receipt
+can ever arrive, so the tick settles that attempt as failed with
+`worker_startup_deadline_exceeded` and the accepted retry policy decides whether
+a new attempt — with a new assignment — is dispatched (#7393). A started worker
+keeps the receipt requirement.
 
 Legacy result reconciliation uses a valid current-attempt SQL terminal receipt
 when the dispatch has a report assignment. Missing receipts remain unfinished,

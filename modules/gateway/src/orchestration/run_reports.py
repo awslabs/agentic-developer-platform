@@ -388,4 +388,22 @@ async def run_result_for_assignment(session: AsyncSession, *, node: Orchestratio
         "engine_attempt": row.attempt,
         "status": status,
         "status_source": "authenticated_run_report",
+        "worker_started": row.worker_receipt is not None,
     }
+
+
+async def settle_unstarted_assignment(session: AsyncSession, *, run_id: str, code: str) -> bool:
+    """Record why an assignment that never reached ``/started`` will not finish (#7393).
+
+    Only an assignment with no worker and no terminal receipt can be settled this
+    way; anything a worker acknowledged keeps its receipt requirement. The block
+    code is informational for the run-reports view; settlement itself is decided
+    by the caller from the trusted startup fence. Nothing ran, so the attempt is
+    retryable: the developer-recovery pass treats a non-retryable block as a
+    failure that requires an operator, which a never-started worker is not.
+    """
+    row = await session.get(OrchestrationRunReport, run_id)
+    if row is None or row.worker_receipt is not None or row.terminal_receipt is not None:
+        return False
+    row.block_code, row.retryable = code, True
+    return True

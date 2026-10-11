@@ -512,3 +512,78 @@ async def test_spool_requires_the_report_capability(reports):
     assert (await r.client.get(URL + "/spool", headers={"X-Adp-Report-Credential": "adprpt1." + "y" * 43})).status_code == 404
     stolen = await r.client.post(URL + "/spool", headers={"X-Adp-Report-Credential": "adprpt1." + "y" * 43}, json={"document": _marker(r)})
     assert stolen.status_code == 404
+
+
+# --- Unstarted assignments settle on the trusted startup fence (#7393) --------
+
+
+def _fenced_failure(reports):
+    return {
+        "tenant_id": "org",
+        "engine_node_id": reports.node.id,
+        "engine_attempt": 1,
+        "status": "failed",
+        "status_source": "protected_execution",
+        "terminal_outcome": "cancelled",
+        "failure_reason": "worker_startup_deadline_exceeded",
+        "persona": "developer",
+    }
+
+
+async def test_real_observer_settles_unstarted_assignment_once_the_startup_fence_exists(reports, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from src.orchestration import results
+    from src.orchestration.results import observe_results
+
+    r = reports
+    fence = AsyncMock(return_value=_fenced_failure(r))
+    monkeypatch.setattr(results, "protected_failure_for_assignment", fence)
+    store = MagicMock()
+    async with r.sessions() as session:
+        result = await observe_results(session, run_store=store)
+        assert result.waiting == 0, result
+        node = await session.get(OrchestrationNode, r.node.id)
+        assert node.state == "failed"
+        row = await session.get(OrchestrationRunReport, r.envelope["message_id"])
+        assert row.block_code == "worker_startup_deadline_exceeded" and row.retryable is True
+        assert row.worker_receipt is None and row.terminal_receipt is None
+        decisions = list(await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.node_id == r.node.id)))
+        assert any("startup deadline" in (decision.reason or "") for decision in decisions)
+    fence.assert_awaited_once()
+    store.get.assert_not_called()
+
+
+async def test_real_observer_keeps_waiting_for_a_started_worker_even_if_the_claim_reads_cancelled(reports, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from src.orchestration import results
+    from src.orchestration.results import observe_results
+
+    r = reports
+    started = await r.client.post(URL + "/started", headers=r.headers, json={"ownership_nonce": "a" * 32})
+    assert started.status_code == 200 and started.json()["worker_receipt"]
+    fence = AsyncMock(return_value=_fenced_failure(r))
+    monkeypatch.setattr(results, "protected_failure_for_assignment", fence)
+    async with r.sessions() as session:
+        result = await observe_results(session, run_store=MagicMock())
+        assert result.waiting == 1
+        assert (await session.get(OrchestrationNode, r.node.id)).state == "running"
+        assert (await session.get(OrchestrationRunReport, r.envelope["message_id"])).block_code is None
+    fence.assert_not_awaited()
+
+
+async def test_real_observer_keeps_waiting_while_the_claim_is_still_pending(reports, monkeypatch):
+    from unittest.mock import MagicMock
+
+    from src.orchestration import results
+    from src.orchestration.results import observe_results
+
+    r = reports
+    fence = AsyncMock(return_value=None)
+    monkeypatch.setattr(results, "protected_failure_for_assignment", fence)
+    async with r.sessions() as session:
+        result = await observe_results(session, run_store=MagicMock())
+        assert result.waiting == 1
+        assert (await session.get(OrchestrationNode, r.node.id)).state == "running"
+    fence.assert_awaited_once()
