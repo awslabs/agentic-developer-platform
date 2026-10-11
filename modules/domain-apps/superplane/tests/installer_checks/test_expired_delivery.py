@@ -112,3 +112,35 @@ def test_unbounded_rejected(limits):
     with pytest.raises(ValueError):
         asyncio.run(run())
     assert not events
+
+
+@pytest.mark.parametrize("seconds", [0, 30, 300])
+def test_finite_visibility_only_applies_to_selected_operation(seconds):
+    from installation.expired_delivery import retained_visibility
+
+    assert retained_visibility(message("fresh"), IDENTITY, seconds) == seconds
+    assert (
+        retained_visibility(message("other", workspace_id="other"), IDENTITY, seconds)
+        == 0
+    )
+    assert retained_visibility(dict(Body="invalid"), IDENTITY, seconds) == 0
+    assert retained_visibility(dict(Body="[]"), IDENTITY, seconds) == 0
+
+
+@pytest.mark.parametrize("seconds", [-1, 301, True, 1.5])
+def test_maintenance_refuses_unbounded_visibility_before_owner_io(seconds):
+    from installation.expired_delivery import maintain
+
+    with pytest.raises((ValueError, SystemExit)):
+        asyncio.run(
+            maintain(
+                None,
+                None,
+                None,
+                None,
+                None,
+                proof_batch=None,
+                read_kube=None,
+                retained_visibility_seconds=seconds,
+            )
+        )

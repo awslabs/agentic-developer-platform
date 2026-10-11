@@ -87,7 +87,15 @@ async def drain(
 
 
 async def maintain(
-    installer, enrollment, original, identity, session, *, proof_batch, read_kube
+    installer,
+    enrollment,
+    original,
+    identity,
+    session,
+    *,
+    proof_batch,
+    read_kube,
+    retained_visibility_seconds=0,
 ):
     """Run under the original installer lock after dispatch/worker quiescence.
 
@@ -98,6 +106,10 @@ async def maintain(
     from .provider_authority import contract, require
     from datetime import datetime, timezone
 
+    require(
+        type(retained_visibility_seconds) is int
+        and 0 <= retained_visibility_seconds <= 300
+    )
     schema = contract()
     authority = schema.validate(enrollment["authority"])
     require(
@@ -190,15 +202,18 @@ async def maintain(
     ).get("Item")
     require(current and current["document"]["S"] == schema.canonical(authority))
     cache = {}
+    received = {}
 
     def receive(count):
         quiescent()
-        return sqs.receive_message(
+        messages = sqs.receive_message(
             QueueUrl=queue,
             MaxNumberOfMessages=count,
             VisibilityTimeout=180,
             WaitTimeSeconds=1,
         ).get("Messages", [])
+        received.update({m["ReceiptHandle"]: m for m in messages})
+        return messages
 
     # Read proof lazily: drain owns all visibility receipts before proof can fail.
     async def proven(envelope):
@@ -258,7 +273,11 @@ async def maintain(
             QueueUrl=queue, ReceiptHandle=handle
         ),
         release=lambda handle: sqs.change_message_visibility(
-            QueueUrl=queue, ReceiptHandle=handle, VisibilityTimeout=0
+            QueueUrl=queue,
+            ReceiptHandle=handle,
+            VisibilityTimeout=retained_visibility(
+                received[handle], identity, retained_visibility_seconds
+            ),
         ),
         identity=identity,
     )
@@ -266,6 +285,26 @@ async def maintain(
         **result,
         "identity": identity,
         "checked_at": datetime.now(timezone.utc).isoformat(),
+        "retained_visibility_seconds": retained_visibility_seconds,
     }
     installer.save()
     return result
+
+
+def retained_visibility(message, identity, seconds):
+    """A finite scheduling lease only for the selected original operation.
+
+    No acknowledgement or execution authority is inferred. Restored dispatch
+    can publish the unchanged current invocation while these copies remain held.
+    Unrelated or malformed messages are released immediately.
+    """
+    try:
+        envelope = json.loads(message["Body"])
+        domain = envelope.get("domain_operation")
+        if isinstance(domain, dict) and all(
+            domain.get(k) == v for k, v in identity.items()
+        ):
+            return seconds
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return 0
