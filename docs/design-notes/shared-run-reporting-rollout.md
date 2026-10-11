@@ -53,6 +53,25 @@ signing key and artifact bucket available for in-flight acknowledgements. Key
 rotation cannot reconstruct envelopes signed with the old key; drain or explicitly
 recover outstanding assignments before rotating it.
 
+## Protected runtimes keep the spool in the gateway
+
+A protected worker identity (`agent_authority_enabled`) is denied every direct
+S3 action by its permissions boundary, so it cannot use the bucket spool above.
+Operational delivery requires protected authority and shared reporting at the
+same time, so the two must compose (#7392). When `AGENT_AUTHORITY_ENABLED` is
+true the dispatcher adds `spool: gateway` to the run-report contract and the
+worker reads and writes the identical marker document through
+`GET`/`POST /internal/v1/agent/report/spool`, authenticated by the same
+reporting capability. `create` mirrors the bucket's `IfNoneMatch` precondition:
+a second creator receives 409 and must run delivery recovery. The gateway stores
+the document verbatim after checking that it names this exact assignment and
+has one of the shapes the worker writes; it remains untrusted recovery material
+and never substitutes for the locked `/started` or terminal receipts. Shared-role
+dispatch omits the field, so its envelopes, digests and bucket spool are
+unchanged. Only images containing the gateway-spool client may be admitted on a
+protected runtime with reporting enabled; older images fail every start with
+`report_spool_unavailable`.
+
 When the webhook infrastructure hold is still active, targeting
 `null_resource.keda_scaledjob` can pull unrelated resources and destructive
 changes into its dependency graph. Do not apply that expanded plan. A scoped

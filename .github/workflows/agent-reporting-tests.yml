@@ -110,6 +110,10 @@ jobs:
           modules/agent-factory/agent-worker-image/tests/test_gateway_communication_policy.py
           modules/agent-factory/agent-worker-image/tests/test_stage_personas.py
           modules/agent-factory/agent-worker-image/tests/test_run_codex.py
+      - name: Verify the run-report spool transports (bucket and gateway-held, #7392)
+        run: >-
+          python -m pytest -q
+          modules/agent-factory/agent-worker-image/tests/test_run_report.py
       - name: Verify repeat-run branch setup and final push from shallow clones
         run: >-
           python -m pytest -q

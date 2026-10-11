@@ -22,7 +22,11 @@ def test_node_metadata_upgrade_and_downgrade_without_a_service(monkeypatch):
 
     config = Config(str(gateway / "alembic.ini"))
     config.set_main_option("script_location", str(gateway / "alembic"))
-    assert ScriptDirectory.from_config(config).get_heads() == [migration.revision]
+    # 086 is no longer the head (087 adds the gateway-held report spool); it must
+    # still sit on the single chain with its original parent.
+    script = ScriptDirectory.from_config(config)
+    assert len(script.get_heads()) == 1
+    assert script.get_revision(migration.revision).down_revision == "086_operations_report_receipt"
     assert isinstance(JSON_DOC.dialect_impl(postgresql.dialect()), postgresql.JSONB)
 
     engine = sa.create_engine("sqlite://")
@@ -46,7 +50,8 @@ def test_node_metadata_follows_operations_receipts_and_preserves_them_on_rollbac
     config = Config(str(gateway / "alembic.ini"))
     config.set_main_option("script_location", str(gateway / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    migrations = list(scripts.iterate_revisions("head", "085_amendment_issue_bindings"))
+    # Walk from this migration (not "head": 087 adds the gateway-held spool above it).
+    migrations = list(scripts.iterate_revisions("086_orchestration_node_metadata", "085_amendment_issue_bindings"))
     assert [migration.revision for migration in migrations] == [
         "086_orchestration_node_metadata",
         "086_operations_report_receipt",

@@ -12,12 +12,14 @@ from src.agentauth.pr_binding_routes import BindPullRequestRequest
 from src.agentauth.routes import require_agent_transport
 from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.run_reports import (
+    CONTRACT_VERSION,
     REPORT_HEADER,
     RunReportError,
     authenticate_run_report,
     record_terminal,
     report_snapshot,
     reviewer_artifact_assignment,
+    validate_spool_document,
 )
 
 router = APIRouter(prefix="/internal/v1/agent/report", tags=["agent-reports"], dependencies=[Depends(require_agent_transport)])
@@ -48,6 +50,44 @@ async def read_report(request: Request):
     async with _sessions()() as session:
         row = await _authenticate(session, request, current=False)
         return report_snapshot(row)
+
+
+def _spool_view(row) -> dict:
+    return {"contract_version": CONTRACT_VERSION, "run_id": row.run_id, "attempt": row.attempt, "spool_document": row.spool_document}
+
+
+@router.get("/spool")
+async def read_spool(request: Request):
+    """Untrusted pending-report marker for a protected worker (#7392)."""
+    async with _sessions()() as session:
+        row = await _authenticate(session, request, current=False)
+        return _spool_view(row)
+
+
+class SpoolWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    document: dict
+    create: bool = False
+
+
+@router.post("/spool")
+async def write_spool(body: SpoolWrite, request: Request):
+    """Store the worker's marker verbatim after checking it names this assignment.
+
+    ``create`` mirrors the S3 ``IfNoneMatch`` precondition: a second creator sees
+    409 and must run delivery recovery, exactly as with the bucket spool. The
+    marker never grants anything; ``/started`` still locks ownership.
+    """
+    async with _sessions()() as session:
+        row = await _authenticate(session, request, current=False)
+        if body.create and row.spool_document is not None:
+            raise HTTPException(409, "spool_exists")
+        try:
+            row.spool_document = validate_spool_document(row, body.document)
+        except RunReportError as exc:
+            raise HTTPException(422, exc.code) from None
+        await session.commit()
+        return _spool_view(row)
 
 
 @router.post("/pull-request")
