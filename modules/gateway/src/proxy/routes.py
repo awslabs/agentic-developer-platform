@@ -27,14 +27,17 @@ import time
 from collections.abc import AsyncIterator
 from typing import Annotated
 
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 
 from src.auth.middleware import validate_cognito_jwt
 from src.chat_logging.service import ChatLoggingService, create_streaming_logging_wrapper
 from src.proxy.bedrock_streaming_response import BedrockStreamingResponse
 from src.proxy.client_tool import normalize_client_tool
 from src.proxy.eventstream_codec import EVENTSTREAM_CONTENT_TYPE, EVENTSTREAM_KEEPALIVE, sse_to_eventstream
+from src.proxy.format_translator import FormatTranslator
 from src.proxy.mantle_service import MantlePassthroughService, MantleUpstreamError
 from src.proxy.model_resolver import ModelResolver, production_model_resolver
 from src.proxy.pricing_capture import PricingCapture
@@ -56,6 +59,7 @@ from src.shared.timing import get_timings
 
 logger = logging.getLogger(__name__)
 _failure_finalizers: set[asyncio.Task] = set()
+_count_denied_logged_at: dict[str, float] = {}
 
 router = APIRouter(tags=["proxy"])
 
@@ -582,7 +586,9 @@ async def create_message(
 
 @router.post("/v1/messages/count_tokens", response_model=CountTokensResponse)
 async def count_tokens(
-    request: CountTokensRequest,
+    request: dict,
+    response: Response,
+    proxy_service: Annotated[ProxyService, Depends(get_proxy_service)],
     context: Annotated[TokenContext, Depends(get_token_context)],
     model_resolver: Annotated[ModelResolver, Depends(get_model_resolver)],
     authorization: Annotated[str | None, Header()] = None,
@@ -590,33 +596,46 @@ async def count_tokens(
 ) -> CountTokensResponse:
     """Count tokens for a messages request.
 
-    This is an estimate based on the request content.
+    This is an estimate based on the translated Bedrock request body.
     """
     try:
+        try:
+            count_request = CountTokensRequest.model_validate(request)
+        except ValidationError as exc:
+            if any(error["type"] == "extra_forbidden" for error in exc.errors()):
+                field = next(error["loc"][-1] for error in exc.errors() if error["type"] == "extra_forbidden")
+                raise HTTPException(status_code=400, detail=f"Unknown field: {field}") from exc
+            raise HTTPException(status_code=422, detail=exc.errors()) from exc
+
         # Resolve model and check access
-        bedrock_model_id = model_resolver.resolve_model(request.model)
+        bedrock_model_id = model_resolver.resolve_model(count_request.model)
         model_resolver.check_model_access(bedrock_model_id, context)
 
-        # Estimate token count
-        # This is a simple estimation - actual count would require API call
-        total_chars = 0
-        for msg in request.messages:
-            if isinstance(msg.content, str):
-                total_chars += len(msg.content)
-            else:
-                for block in msg.content:
-                    if hasattr(block, "text"):
-                        total_chars += len(block.text)
-
-        if request.system:
-            if isinstance(request.system, str):
-                total_chars += len(request.system)
+        bedrock_body = FormatTranslator().anthropic_to_bedrock(count_request).model_dump(exclude_none=True)
+        total_chars = len(json.dumps(bedrock_body, ensure_ascii=False))
 
         # Rough estimate: ~4 chars per token
         estimated_tokens = max(1, total_chars // 4)
+        try:
+            exact_tokens = await proxy_service.count_bedrock_tokens(bedrock_model_id, bedrock_body, context)
+        except ClientError as exc:
+            error = exc.response.get("Error", {})
+            if error.get("Code") in {"AccessDenied", "AccessDeniedException"}:
+                now = time.monotonic()
+                if now - _count_denied_logged_at.get(bedrock_model_id, -3600) >= 3600:
+                    logger.warning("Bedrock CountTokens denied for model %s; using estimate", bedrock_model_id)
+                    _count_denied_logged_at[bedrock_model_id] = now
+                exact_tokens = None
+            elif error.get("Code") == "ValidationException":
+                raise HTTPException(status_code=400, detail=error.get("Message", "Invalid count request")) from exc
+            else:
+                raise
 
-        return CountTokensResponse(input_tokens=estimated_tokens)
+        response.headers["X-ADP-Token-Count-Mode"] = "exact" if exact_tokens is not None else "estimate"
+        return CountTokensResponse(input_tokens=exact_tokens if exact_tokens is not None else estimated_tokens)
 
+    except HTTPException:
+        raise
     except BedrockGatewayError as e:
         raise handle_proxy_error(e)
     except Exception as e:

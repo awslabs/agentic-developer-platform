@@ -21,7 +21,7 @@ dependencies = [
     "alembic==1.14.1",
     "pydantic==2.12.5",
     "pydantic-settings==2.14.2",
-    "boto3==1.36.0",
+    "boto3==1.43.111",
     "httpx==0.28.1",
     "urllib3==2.8.0",
     "redis==5.2.1",

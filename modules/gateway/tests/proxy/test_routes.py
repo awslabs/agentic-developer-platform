@@ -5,14 +5,19 @@ from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
+from botocore.stub import Stubber
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
+from src.pool.simple_pool import AsyncBedrockClient
+from src.proxy.format_translator import FormatTranslator
 from src.proxy.model_resolver import ModelResolver
 from src.proxy.routes import get_proxy_service, get_token_context, router, set_model_resolver, set_proxy_service
+from src.proxy.schemas import AnthropicMessagesRequest
 from src.proxy.service import ProxyService
 from src.shared.schemas.auth import TokenContext
 from tests.proxy.conftest import MockBedrockClient, MockPoolService
@@ -434,6 +439,161 @@ class TestAnthropicRoutes:
         assert "input_tokens" in data
         assert data["input_tokens"] > 0
 
+    @pytest.mark.parametrize("system", [None, "Keep replies short", [{"type": "text", "text": "Keep replies short"}]])
+    def test_count_tokens_simple_request_keeps_anthropic_json_shape(self, client: TestClient, system) -> None:
+        payload = {"model": "claude-3-5-sonnet", "messages": [{"role": "user", "content": "Hello"}]}
+        if system is not None:
+            payload["system"] = system
+
+        response = client.post("/v1/messages/count_tokens", json=payload)
+
+        assert response.status_code == 200
+        assert set(response.json()) == {"input_tokens"}
+        assert isinstance(response.json()["input_tokens"], int)
+        assert response.json()["input_tokens"] > 0
+        assert response.headers["X-ADP-Token-Count-Mode"] == "estimate"
+
+    def test_count_tokens_translates_tools_and_tool_results(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+        payload = {
+            "model": "claude-3-5-sonnet",
+            "max_tokens": 1024,
+            "system": [{"type": "text", "text": "Use the weather tool."}],
+            "messages": [
+                {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_1", "name": "weather", "input": {"city": "Paris"}}]},
+                {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "sunny"}]},
+            ],
+            "tools": [{"name": "weather", "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}}}],
+            "tool_choice": {"type": "tool", "name": "weather"},
+            "thinking": {"type": "enabled", "budget_tokens": 512},
+        }
+        expected = FormatTranslator().anthropic_to_bedrock(AnthropicMessagesRequest.model_validate(payload)).model_dump(exclude_none=True)
+        captured = []
+        translate = FormatTranslator.anthropic_to_bedrock
+
+        def capture(translator, request, *args, **kwargs):
+            result = translate(translator, request, *args, **kwargs)
+            captured.append(result.model_dump(exclude_none=True))
+            return result
+
+        monkeypatch.setattr(FormatTranslator, "anthropic_to_bedrock", capture)
+        response = client.post("/v1/messages/count_tokens", json=payload)
+
+        assert response.status_code == 200
+        assert captured == [expected]
+        assert captured[0]["tools"] == expected["tools"]
+        assert captured[0]["messages"][1]["content"][0]["type"] == "tool_result"
+        assert response.json() == {"input_tokens": max(1, len(json.dumps(expected, ensure_ascii=False)) // 4)}
+
+    def test_count_tokens_rejects_unknown_fields(self, client: TestClient) -> None:
+        response = client.post(
+            "/v1/messages/count_tokens",
+            json={"model": "claude-3-5-sonnet", "messages": [], "unexpected": "value"},
+        )
+
+        assert response.status_code == 400
+        assert "unexpected" in response.json()["detail"]
+
+    def test_count_tokens_access_denied_falls_back_to_estimate(
+        self, client: TestClient, mock_pool_service: MockPoolService, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        bedrock_client = mock_pool_service._client
+        bedrock_client.count_tokens = AsyncMock(
+            side_effect=ClientError({"Error": {"Code": "AccessDeniedException", "Message": "Denied"}}, "CountTokens")
+        )
+        payload = {
+            "model": "claude-3-5-sonnet",
+            "messages": [{"role": "user", "content": "Check Paris weather"}],
+            "tools": [{"name": "weather", "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}}}],
+        }
+
+        first = client.post("/v1/messages/count_tokens", json=payload)
+        second = client.post("/v1/messages/count_tokens", json=payload)
+
+        for response in (first, second):
+            assert response.status_code == 200
+            assert response.headers["X-ADP-Token-Count-Mode"] == "estimate"
+            assert response.json() == first.json()
+            assert set(response.json()) == {"input_tokens"}
+        assert bedrock_client.count_tokens.await_count == 2
+        assert mock_pool_service.get_client_calls == 2
+        assert sum("CountTokens denied" in record.message for record in caplog.records) == 1
+
+    @pytest.mark.parametrize("model", ["claude-sonnet-4-us", "claude-sonnet-4-global", "claude-sonnet-4-eu"])
+    def test_count_tokens_returns_exact_for_supported_profile(self, client: TestClient, mock_pool_service: MockPoolService, model: str) -> None:
+        bedrock_client = mock_pool_service._client
+        bedrock_client.count_tokens = AsyncMock(return_value={"inputTokens": 123})
+        payload = {
+            "model": model,
+            "messages": [{"role": "user", "content": "What is the weather?"}],
+            "tools": [{"name": "weather", "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}}}],
+        }
+        response = client.post("/v1/messages/count_tokens", json=payload)
+
+        assert response.status_code == 200
+        assert response.json() == {"input_tokens": 123}
+        assert response.headers["X-ADP-Token-Count-Mode"] == "exact"
+        call = bedrock_client.count_tokens.await_args.kwargs
+        assert call["modelId"] == "anthropic.claude-sonnet-4-20250514-v1:0"
+        translated_body = json.loads(call["input"]["invokeModel"]["body"])
+        assert translated_body["tools"][0]["input_schema"] == payload["tools"][0]["input_schema"]
+        assert mock_pool_service.get_client_calls == 1
+
+    def test_count_tokens_denied_for_inference_profile(self, client: TestClient, mock_pool_service: MockPoolService) -> None:
+        bedrock_client = mock_pool_service._client
+        bedrock_client.count_tokens = AsyncMock(side_effect=ClientError({"Error": {"Code": "AccessDenied", "Message": "Denied"}}, "CountTokens"))
+        response = client.post(
+            "/v1/messages/count_tokens", json={"model": "claude-sonnet-4-global", "messages": [{"role": "user", "content": "Hello"}]}
+        )
+
+        assert response.status_code == 200
+        assert response.headers["X-ADP-Token-Count-Mode"] == "estimate"
+        assert response.json()["input_tokens"] > 0
+        assert bedrock_client.count_tokens.await_args.kwargs["modelId"] == "anthropic.claude-sonnet-4-20250514-v1:0"
+
+    def test_count_tokens_mode_header_contract(self, client: TestClient, mock_pool_service: MockPoolService) -> None:
+        count = AsyncMock(
+            side_effect=[
+                {"inputTokens": 123},
+                ClientError({"Error": {"Code": "AccessDeniedException", "Message": "Denied"}}, "CountTokens"),
+            ]
+        )
+        mock_pool_service._client.count_tokens = count
+        payload = {"model": "claude-sonnet-4-us", "messages": [{"role": "user", "content": "Hello"}]}
+
+        exact = client.post("/v1/messages/count_tokens", json=payload)
+        estimate = client.post("/v1/messages/count_tokens", json=payload)
+
+        assert exact.status_code == estimate.status_code == 200
+        assert exact.headers["X-ADP-Token-Count-Mode"] == "exact"
+        assert exact.json() == {"input_tokens": 123}
+        assert estimate.headers["X-ADP-Token-Count-Mode"] == "estimate"
+        assert set(estimate.json()) == {"input_tokens"}
+        assert isinstance(estimate.json()["input_tokens"], int)
+        assert count.await_count == 2
+
+    def test_count_tokens_validation_exception_returns_bedrock_message(self, client: TestClient, mock_pool_service: MockPoolService) -> None:
+        mock_pool_service._client.count_tokens = AsyncMock(
+            side_effect=ClientError(
+                {"Error": {"Code": "ValidationException", "Message": "Model does not support counting tokens"}},
+                "CountTokens",
+            )
+        )
+        response = client.post("/v1/messages/count_tokens", json={"model": "claude-sonnet-4-us", "messages": [{"role": "user", "content": "Hello"}]})
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Model does not support counting tokens"
+
+    @pytest.mark.asyncio
+    async def test_count_tokens_sdk_operation_uses_async_wrapper(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        sdk_client = boto3.client("bedrock-runtime", region_name="us-east-1", aws_access_key_id="testing", aws_secret_access_key="testing")
+        assert "CountTokens" in sdk_client.meta.service_model.operation_names
+        monkeypatch.setattr("src.pool.simple_pool.boto3.client", lambda *args, **kwargs: sdk_client)
+        client = AsyncBedrockClient(region="us-east-1")
+        request = {"modelId": "anthropic.claude-sonnet-4-20250514-v1:0", "input": {"invokeModel": {"body": "{}"}}}
+        with Stubber(sdk_client) as stubber:
+            stubber.add_response("count_tokens", {"inputTokens": 123}, request)
+            assert await client.count_tokens(**request) == {"inputTokens": 123}
+
 
 class TestBedrockRoutes:
     """Test Bedrock pass-through routes (US-4.3)."""
@@ -603,6 +763,42 @@ class TestModelNotAllowed:
         )
 
         assert response.status_code == 403
+
+    def test_count_tokens_rejects_disallowed_model_before_bedrock(self, restricted_app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+        service = get_proxy_service()
+        count = AsyncMock(return_value=123)
+        monkeypatch.setattr(service, "count_bedrock_tokens", count)
+        client = TestClient(restricted_app)
+
+        response = client.post(
+            "/v1/messages/count_tokens",
+            json={"model": "claude-3-5-sonnet", "messages": [{"role": "user", "content": "Hello"}]},
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"]["error"] == "model_not_allowed"
+        assert count.await_count == 0
+        assert service._pool_service.get_client_calls == 0
+
+    @pytest.mark.parametrize("model", ["claude-3-5-sonnet", "unknown.internal.model"])
+    def test_count_tokens_denial_matches_inference_without_translating(
+        self, restricted_app: FastAPI, monkeypatch: pytest.MonkeyPatch, model: str
+    ) -> None:
+        service = get_proxy_service()
+        count = AsyncMock(return_value=123)
+        monkeypatch.setattr(service, "count_bedrock_tokens", count)
+        translate = AsyncMock(side_effect=AssertionError("Disallowed models must not be translated"))
+        monkeypatch.setattr(FormatTranslator, "anthropic_to_bedrock", translate)
+        client = TestClient(restricted_app)
+        payload = {"model": model, "messages": [{"role": "user", "content": "Hello"}]}
+
+        inference = client.post("/v1/messages", json={**payload, "max_tokens": 1024})
+        counted = client.post("/v1/messages/count_tokens", json=payload)
+
+        assert inference.status_code == counted.status_code == 403
+        assert counted.json() == inference.json()
+        assert count.await_count == 0
+        assert translate.call_count == 0
 
     def test_model_not_allowed_bedrock(self, restricted_app: FastAPI) -> None:
         """Test model not allowed error for Bedrock endpoint."""

@@ -96,6 +96,9 @@ class AsyncBedrockClient:
     async def invoke_model_with_response_stream(self, **kwargs) -> dict:
         return await asyncio.to_thread(self._streaming_client.invoke_model_with_response_stream, **kwargs)
 
+    async def count_tokens(self, **kwargs) -> dict:
+        return await asyncio.to_thread(self._invoke_client.count_tokens, **kwargs)
+
 
 class SimplePoolService(IPoolService):
     """Single-account Bedrock pool using default credentials (IRSA).

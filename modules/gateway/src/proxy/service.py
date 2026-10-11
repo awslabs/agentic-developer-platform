@@ -767,6 +767,18 @@ class ProxyService(IProxyService):
         else:
             return response.model_dump()
 
+    async def count_bedrock_tokens(self, model_id: str, body: dict[str, Any], context: TokenContext) -> int | None:
+        """Count with the same selected Bedrock identity used for inference."""
+        decision = await resolve_routing_decision(context)
+        client = await self._client_for_request(decision, context)
+        if not hasattr(client, "count_tokens"):
+            return None
+        count_model_id = model_id
+        if model_id.startswith(("global.anthropic.", "us.anthropic.", "eu.anthropic.")):
+            count_model_id = model_id.split(".", 1)[1]
+        result = await client.count_tokens(modelId=count_model_id, input={"invokeModel": {"body": json.dumps(body)}})
+        return result["inputTokens"]
+
     async def _client_for_request(self, decision: RoutingDecision, context: TokenContext) -> Any:
         # SDK retries can repeat a billed invocation after an ambiguous response.
         # A bounded request reserves exactly one attempt; retries must return to

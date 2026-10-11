@@ -507,12 +507,12 @@ class ModelNotAllowedErrorResponse(BaseModel):
 # ============================================================================
 
 
-class CountTokensRequest(BaseModel):
+class CountTokensRequest(AnthropicMessagesRequest):
     """Request for token counting endpoint."""
 
-    model: str
-    messages: list[AnthropicMessage]
-    system: str | list[dict[str, Any]] | None = None
+    max_tokens: int = Field(default=1024, ge=1)
+
+    model_config = {"extra": "forbid"}
 
 
 class CountTokensResponse(BaseModel):
