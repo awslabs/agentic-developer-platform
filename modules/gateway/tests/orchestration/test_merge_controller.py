@@ -363,6 +363,44 @@ async def test_merged_pr_successful_rollup_cannot_hide_unmet_check_policy(merge,
     assert not await merge_actions(merge)
 
 
+async def test_external_merge_with_running_checks_waits_instead_of_blocking_then_completes(merge):
+    """A controller that merges before current-head CI finishes leaves nothing for a human to do (#6850 flow, PR #7359)."""
+    check = merge.remote["checks"]["check_runs"][0]
+    check.update(status="in_progress", conclusion=None)
+    merge.merge_remote()
+
+    result = await tick(merge)
+    execution, _, node, _ = await state(merge)
+    assert node.state == "running" and execution.phase == "merge_ready", result
+    assert execution.status != "blocked" and execution.block_code is None and execution.block_detail is None
+    assert execution.progress_note and "waiting for the merged head" in execution.progress_note
+    assert check["name"] in execution.progress_note
+    assert execution.next_check_at is not None
+    assert merge.mutations == [] and not await merge_actions(merge)
+
+    check.update(status="completed", conclusion="success")
+    result = await tick(merge)
+    execution, _, node, _ = await state(merge)
+    assert node.state == "passed", (result, execution.block_detail)
+    assert MergeReceipt.model_validate((await merge_actions(merge))[0].detail["merge_receipt"]).verification_kind == "post_merge_verification"
+
+
+@pytest.mark.parametrize("defect", ["failed", "missing"])
+async def test_external_merge_with_failed_or_missing_checks_still_blocks_with_an_owner(merge, defect):
+    if defect == "failed":
+        merge.remote["checks"]["check_runs"][0]["conclusion"] = "failure"
+    else:
+        merge.remote["checks"] = {"total_count": 0, "check_runs": []}
+    merge.merge_remote()
+
+    result = await tick(merge)
+    execution, _, node, _ = await state(merge)
+    assert node.state == "running" and execution.phase == "merge_ready", result
+    assert execution.status == "blocked" and execution.block_detail == "merged_pr_checks_not_successful"
+    assert execution.block_owner == "orchestration-owner"
+    assert "failed or is missing" in (execution.block_required_input or "")
+
+
 @pytest.mark.parametrize("defect", ["checks", "review", "stale_review", "head", "repository", "merge_sha", "review_artifact", "timestamp"])
 async def test_external_merge_requires_real_matching_review_checks_and_provider_evidence(merge, defect):
     merge.merge_remote()

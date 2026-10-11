@@ -158,6 +158,19 @@ class MergeObservation(HandlerObservation):
     receipt: MergeReceipt | None = None
 
 
+class MergeVerificationPendingError(Exception):
+    """Post-merge verification cannot conclude yet, but nobody has to act.
+
+    Raised instead of `CycleBlockedError` when the only thing missing on the
+    merged head is a required check that is still running. A block names an
+    owner who must do something; here the engine simply needs to look again.
+    """
+
+    def __init__(self, detail: str):
+        self.detail = detail
+        super().__init__(detail)
+
+
 class MergeServices:
     def __init__(self, factory, *, authority=None, provider=None, storage=None):
         self.factory = factory
@@ -286,6 +299,14 @@ class MergeServices:
             raise CycleBlockedError("merge_evidence_bound_exceeded")
         check_reasons, checks = evaluate_required_checks(observation)
         if check_reasons:
+            if set(check_reasons) == {EligibilityReason.REQUIRED_CHECK_PENDING}:
+                # Merged with required checks still running (for example a
+                # controller that merged before current-head CI finished). The
+                # story is not delivered yet, but this is a wait, not a block.
+                running = sorted(check.name for check in checks if check.state == "pending")
+                raise MergeVerificationPendingError(
+                    "Merged; waiting for the merged head's required checks to finish before recording delivery: " + ", ".join(running)[:500]
+                )
             raise CycleBlockedError("merged_pr_checks_not_successful")
         if not evidence.review_approved:
             raise CycleBlockedError("merged_pr_review_not_approved")
@@ -552,7 +573,10 @@ class MergeController:
             if state.merged:
                 verification = None
                 if latest is None:
-                    receipt, verification = await self.services.completed_elsewhere(session, context, node, binding, run, state)
+                    try:
+                        receipt, verification = await self.services.completed_elsewhere(session, context, node, binding, run, state)
+                    except MergeVerificationPendingError as pending:
+                        return MergeObservation(ObservationKind.WAITING, detail=pending.detail)
                 else:
                     receipt = self.services.receipt(context, binding, state, latest)
                 return MergeObservation(

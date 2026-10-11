@@ -63,6 +63,10 @@ def block(reason: str, code: BlockCode = BlockCode.DEPENDENCY_UNSATISFIED) -> Bl
         ),
         "protected_authority_required": "Have the platform operator restore protected execution support before resuming this flow.",
         "continuation_mode_unrecognized": "Reconcile the accepted continuation contract; no alternate authority mode will be selected.",
+        "merged_pr_checks_not_successful": (
+            "The PR is merged but a required repository check on the merged head failed or is missing. "
+            "Repair or rerun the checks on that head; the engine re-verifies and records delivery once they pass."
+        ),
     }.get(reason, f"Resolve review cycle condition: {reason}")
     return BlockRecord(
         code=code,
