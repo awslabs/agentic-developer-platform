@@ -225,8 +225,13 @@ async def test_inflight_provider_check_honors_authenticated_credential_overlap(c
         # attempt supersession and workload drift still fail before comparison.
         try:
             evaluate_execution_state(
-                record=record, invocation_id="run", attempt=1, tenant_id="tenant", credential_epoch=1,
-                now=datetime.now(UTC), presented_workload_binding="pod",
+                record=record,
+                invocation_id="run",
+                attempt=1,
+                tenant_id="tenant",
+                credential_epoch=1,
+                now=datetime.now(UTC),
+                presented_workload_binding="pod",
             )
         except ExecutionStateError as error:
             raise HTTPException(403, "credential refused") from error
