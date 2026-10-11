@@ -375,17 +375,22 @@ async def _observed_spend(
         if eval_ids
         else set()
     )
-    dispatched_evals = (
+    # Nodes that may legitimately have no usage row without ever having run: an
+    # evaluation (machine-verified ones conclude without a worker) and a node a
+    # plan revision superseded. For both, the engine's own dispatch decision is
+    # the fact that distinguishes "never ran" from "ran and is unreconciled".
+    undispatchable_ids = eval_ids + [node.id for node in nodes if node.state == NodeState.SUPERSEDED.value]
+    dispatched = (
         set(
             await session.scalars(
                 select(OrchestrationDecision.node_id).where(
                     OrchestrationDecision.org_id == org_id,
-                    OrchestrationDecision.node_id.in_(eval_ids),
+                    OrchestrationDecision.node_id.in_(undispatchable_ids),
                     OrchestrationDecision.kind == DecisionKind.NODE_DISPATCHED.value,
                 )
             )
         )
-        if eval_ids
+        if undispatchable_ids
         else set()
     )
 
@@ -409,11 +414,17 @@ async def _observed_spend(
         # ever ran, and on whether it is the kind of node that bills at all.
         if node.kind == NodeKind.GATE.value or node.id in observers:
             continue
-        if node.kind == NodeKind.EVAL.value and node.id not in dispatched_evals:
+        if node.kind == NodeKind.EVAL.value and node.id not in dispatched:
             # A machine-verified evaluation (repository evidence under an accepted
             # contract) concludes without dispatching a worker: no run, no model
             # call, no usage row by construction. Only an eval the engine actually
             # dispatched a worker for must account for its spend.
+            continue
+        if node.state == NodeState.SUPERSEDED.value and node.id not in dispatched:
+            # A plan revision superseded this node before the engine ever dispatched
+            # it: no run, no model call, no usage row by construction. Reading that
+            # absence as unknown spend blocked every flow on its first revision
+            # approval (#7408). A superseded node that did dispatch keeps the rule.
             continue
         if node.state == NodeState.RUNNING.value:
             unreported_running.append(node)

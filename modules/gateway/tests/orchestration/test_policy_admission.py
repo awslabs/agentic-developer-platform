@@ -801,6 +801,38 @@ class TestSpendAbsenceIsReadCorrectly:
         assert not decision.permitted
         assert decision.reason is DenyReason.SPEND_UNKNOWN
 
+    async def test_a_story_superseded_before_dispatch_does_not_make_spend_unknown(self, session: AsyncSession) -> None:
+        """A plan revision replaced this story before the engine ever dispatched it.
+
+        No run, no model call, no usage row by construction. Reading that absence
+        as unknown spend refused every dispatch of two real flows the moment their
+        owners approved a revision (#7408).
+        """
+        flow, node = await _fixture(session, policy=_policy())
+        await _make_node(session, flow, node_ref="s11", state=NodeState.SUPERSEDED)
+        assert (await _authorize(session, node)).permitted
+
+    async def test_a_superseded_story_that_ran_without_a_usage_row_still_blocks(self, session: AsyncSession) -> None:
+        """Only a never-dispatched superseded node is exempt; one that ran must still account for its spend."""
+        flow, node = await _fixture(session, policy=_policy())
+        ran = await _make_node(session, flow, node_ref="s12", state=NodeState.SUPERSEDED, attempts=1)
+        session.add(
+            OrchestrationDecision(
+                org_id=flow.org_id,
+                flow_id=flow.id,
+                node_id=ran.id,
+                kind=DecisionKind.NODE_DISPATCHED.value,
+                actor_id="system:orchestration-dispatch",
+                actor_role="engine",
+                actor_kind=ActorKind.SERVICE.value,
+                reason="story worker dispatched before the revision superseded it",
+            )
+        )
+        await session.flush()
+        decision = await _authorize(session, node)
+        assert not decision.permitted
+        assert decision.reason is DenyReason.SPEND_UNKNOWN
+
     async def test_a_sibling_still_pending_does_not_make_spend_unknown(self, session: AsyncSession) -> None:
         flow, node = await _fixture(session, policy=_policy())
         await _make_node(session, flow, node_ref="s9", state=NodeState.PENDING)
