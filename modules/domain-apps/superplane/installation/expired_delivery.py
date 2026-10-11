@@ -189,7 +189,7 @@ async def maintain(
         ConsistentRead=True,
     ).get("Item")
     require(current and current["document"]["S"] == schema.canonical(authority))
-    cache = set()
+    cache = {}
 
     def receive(count):
         quiescent()
@@ -210,10 +210,8 @@ async def maintain(
                 and len(result) == 1
                 and isinstance(result[0], bool)
             )
-            if not result[0]:
-                return False
-            cache.add(envelope_digest)
-        return True
+            cache[envelope_digest] = result[0]
+        return cache[envelope_digest]
 
     def record(message_id, body_digest, invocation, phase):
         key = "spqd1:" + schema.digest(
