@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException, Response
 
+from src.agentauth.execution import ExecutionRecord, ExecutionStatus
 from src.domain_proxy import superplane as proxy
 from src.internal import domain_provider_authority as authority
 from src.internal import domain_provider_session as broker
@@ -433,7 +434,8 @@ async def test_full_paid_broker_uses_governed_preflight_and_retains_final_fence_
         fence_token=1,
         runtime_deadline=future,
     )
-    state = (Binding(), "run#1", "record", SimpleNamespace(expires_at=future), operation, lease)
+    record = ExecutionRecord("run", "tenant", 1, ExecutionStatus.ACTIVE, 1, 1, workload_binding="pod")
+    state = (Binding(), "run#1", record, SimpleNamespace(expires_at=future), operation, lease)
     monkeypatch.setattr(broker, "current", AsyncMock(return_value=state))
     monkeypatch.setattr(broker, "sealed_target", lambda *args: ((handle(ROLE), "aws", context.value["label"]), ACCOUNT))
     personal = AsyncMock(side_effect=AssertionError("governed handles must not use personal delivery"))
@@ -484,7 +486,8 @@ async def test_minted_session_near_deadline_uses_actual_expiry_and_still_recheck
         fence_token=1,
         runtime_deadline=deadline,
     )
-    state = (Binding(), "run#1", "record", SimpleNamespace(expires_at=deadline), operation, lease)
+    record = ExecutionRecord("run", "tenant", 1, ExecutionStatus.ACTIVE, 1, 1, workload_binding="pod")
+    state = (Binding(), "run#1", record, SimpleNamespace(expires_at=deadline), operation, lease)
     monkeypatch.setattr(broker, "current", AsyncMock(return_value=state))
     monkeypatch.setattr(broker, "sealed_target", lambda *args: ((handle(ROLE), "aws", context.value["label"]), ACCOUNT))
     monkeypatch.setattr(authority, "read_report", lambda *args: datetime.now(UTC))
