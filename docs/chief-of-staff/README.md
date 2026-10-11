@@ -14,3 +14,5 @@ remain pending; unresolved decisions and their owners are recorded there.
 
 [Manual Dev Box setup](devbox-setup.md) is the historical Kiro installation
 runbook. It does not establish managed EC2 service readiness.
+
+[Crew dashboard edge](crew-dashboard-edge.md) documents its opt-in hostname, activation gate and operator-owned live checks.

@@ -381,6 +381,24 @@ variable "frontend_acm_certificate_arn" {
   default     = ""
 }
 
+variable "crew_dashboard_enabled" {
+  type        = bool
+  description = "Create a dedicated public Crew dashboard ingress, certificate, and DNS record. Enable only after the authenticated Crew proxy is deployed."
+  default     = false
+}
+
+variable "crew_dashboard_hostname" {
+  type        = string
+  description = "Dedicated Crew dashboard hostname within crew_dashboard_zone_id."
+  default     = ""
+}
+
+variable "crew_dashboard_zone_id" {
+  type        = string
+  description = "Route 53 public hosted zone ID for the Crew dashboard hostname and ACM validation."
+  default     = ""
+}
+
 variable "cloudfront_waf_web_acl_arn" {
   type        = string
   description = "ARN of a WAFv2 web ACL (scope CLOUDFRONT, created in us-east-1) to associate with the frontend distribution. Empty string (the default) leaves the distribution unassociated, which is the prior behaviour."

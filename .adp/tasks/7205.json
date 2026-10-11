@@ -1,0 +1,500 @@
+{
+  "version": 2,
+  "issue": 7205,
+  "updated_at": "2026-10-11T23:27:59.550Z",
+  "node_address": "cos-runtime-7197/epic-7197/dashboard/dashboard-host",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "crew-routing",
+      "title": "Give Crew a gateway-backed hostname without a frontend fallback",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S11-AC01-c1",
+        "COS-S11-AC01-c-wire",
+        "COS-S11-AC01-t1",
+        "COS-S11-AC01-t2",
+        "COS-S11-AC01-t3",
+        "COS-S11-AC01-c-alb-lookup",
+        "COS-S11-AC01-t-alb-lookup"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "crew-https",
+      "title": "Make the Crew address private in transit",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S11-AC02-c1",
+        "COS-S11-AC02-t1",
+        "COS-S11-AC02-t2",
+        "COS-S11-AC02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "crew-streaming",
+      "title": "Keep Crew live updates connected",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S11-AC03-c1",
+        "COS-S11-AC03-c-wire",
+        "COS-S11-AC03-t1",
+        "COS-S11-AC03-t2",
+        "COS-S11-AC03-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "existing-routes",
+      "title": "Preserve the existing frontend and API experience",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S11-AC04-c1",
+        "COS-S11-AC04-t1",
+        "COS-S11-AC04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S11-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S11-AC01",
+      "title": "Route the configured Crew hostname to the gateway instead of the frontend",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/infra/crew-dashboard.tf",
+        "modules/gateway/infra/variables.tf"
+      ],
+      "note": "Preserved through the base merge; local routing tests pass.",
+      "planStep": {
+        "id": "crew-routing",
+        "title": "Give Crew a gateway-backed hostname without a frontend fallback"
+      },
+      "commits": [
+        "cb60165"
+      ],
+      "started_at": "2026-10-11T22:28:10.197Z",
+      "finished_at": "2026-10-11T22:31:02.341Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Preserved through the base merge; local routing tests pass."
+    },
+    {
+      "id": "COS-S11-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S11-AC01",
+      "title": "Publish the Crew origin for the gateway proxy integration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/infra/crew-dashboard.tf"
+      ],
+      "note": "Conditional SSM origin configuration remains intact; local contract test passes.",
+      "planStep": {
+        "id": "crew-routing",
+        "title": "Give Crew a gateway-backed hostname without a frontend fallback"
+      },
+      "started_at": "2026-10-11T22:31:02.341Z",
+      "finished_at": "2026-10-11T22:31:02.341Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Conditional SSM origin configuration remains intact; local contract test passes."
+    },
+    {
+      "id": "COS-S11-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S11-AC01",
+      "title": "Run local infrastructure routing and origin-parameter contract tests",
+      "status": "done",
+      "covers": [
+        "COS-S11-AC01-c1",
+        "COS-S11-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/infra/tests/test_crew_dashboard.py"
+      ],
+      "note": "Focused tests and Terraform validation pass on the repaired working tree.",
+      "planStep": {
+        "id": "crew-routing",
+        "title": "Give Crew a gateway-backed hostname without a frontend fallback"
+      },
+      "started_at": "2026-10-11T22:31:02.341Z",
+      "finished_at": "2026-10-11T22:31:02.341Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Focused tests and Terraform validation pass on the repaired working tree."
+    },
+    {
+      "id": "COS-S11-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S11-AC01",
+      "title": "Reject the frontend HTML fallback in a local routing regression test",
+      "status": "done",
+      "covers": [
+        "COS-S11-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/infra/tests/test_crew_dashboard.py"
+      ],
+      "note": "Local configuration regression passes; no live request was made.",
+      "planStep": {
+        "id": "crew-routing",
+        "title": "Give Crew a gateway-backed hostname without a frontend fallback"
+      },
+      "started_at": "2026-10-11T22:31:02.341Z",
+      "finished_at": "2026-10-11T22:31:02.341Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Local configuration regression passes; no live request was made."
+    },
+    {
+      "id": "COS-S11-AC01-t3",
+      "kind": "test",
+      "criterion": "COS-S11-AC01",
+      "title": "Record the operator’s live gateway health-response transcript",
+      "status": "blocked",
+      "covers": [
+        "COS-S11-AC01-c1",
+        "COS-S11-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Operator-owned post-deployment check, pending the approved hostname and authenticated Crew proxy. Not performed in this repair.",
+      "planStep": {
+        "id": "crew-routing",
+        "title": "Give Crew a gateway-backed hostname without a frontend fallback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned post-deployment check, pending the approved hostname and authenticated Crew proxy. Not performed in this repair."
+    },
+    {
+      "id": "COS-S11-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S11-AC02",
+      "title": "Provide certificate, DNS, and HTTP-to-HTTPS routing when enabled",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/infra/crew-dashboard.tf"
+      ],
+      "note": "TLS and redirect configuration preserved; ALB name lookup corrected for DNS alias creation.",
+      "planStep": {
+        "id": "crew-https",
+        "title": "Make the Crew address private in transit"
+      },
+      "started_at": "2026-10-11T22:31:02.341Z",
+      "finished_at": "2026-10-11T22:32:25.920Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "TLS and redirect configuration preserved; ALB name lookup corrected for DNS alias creation."
+    },
+    {
+      "id": "COS-S11-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S11-AC02",
+      "title": "Run local certificate, DNS, and redirect configuration tests",
+      "status": "done",
+      "covers": [
+        "COS-S11-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/infra/tests/test_crew_dashboard.py"
+      ],
+      "note": "Local configuration tests and Terraform validation pass.",
+      "planStep": {
+        "id": "crew-https",
+        "title": "Make the Crew address private in transit"
+      },
+      "commits": [
+        "22a8452"
+      ],
+      "started_at": "2026-10-11T22:32:25.920Z",
+      "finished_at": "2026-10-11T22:32:25.920Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Local configuration tests and Terraform validation pass."
+    },
+    {
+      "id": "COS-S11-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S11-AC02",
+      "title": "Reject an HTTP-only Crew listener in a local regression test",
+      "status": "done",
+      "covers": [
+        "COS-S11-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/infra/tests/test_crew_dashboard.py"
+      ],
+      "note": "HTTPS listener, certificate binding, and redirect assertions pass.",
+      "planStep": {
+        "id": "crew-https",
+        "title": "Make the Crew address private in transit"
+      },
+      "started_at": "2026-10-11T22:32:25.920Z",
+      "finished_at": "2026-10-11T22:32:25.920Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "HTTPS listener, certificate binding, and redirect assertions pass."
+    },
+    {
+      "id": "COS-S11-AC02-t3",
+      "kind": "test",
+      "criterion": "COS-S11-AC02",
+      "title": "Record the operator’s live HTTP-to-HTTPS redirect transcript",
+      "status": "blocked",
+      "covers": [
+        "COS-S11-AC02-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned post-deployment check; DNS confirmation, authorized deployment, and live probe remain pending.",
+      "planStep": {
+        "id": "crew-https",
+        "title": "Make the Crew address private in transit"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned post-deployment check; DNS confirmation, authorized deployment, and live probe remain pending."
+    },
+    {
+      "id": "COS-S11-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S11-AC03",
+      "title": "Keep Crew streaming connections open for at least 300 seconds of idle time",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/infra/crew-dashboard.tf"
+      ],
+      "note": "Crew-only 300-second idle-timeout configuration preserved; live behavior remains unverified.",
+      "planStep": {
+        "id": "crew-streaming",
+        "title": "Keep Crew live updates connected"
+      },
+      "commits": [
+        "148f827"
+      ],
+      "started_at": "2026-10-11T22:32:25.920Z",
+      "finished_at": "2026-10-11T22:34:59.477Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Crew-only 300-second idle-timeout configuration preserved; live behavior remains unverified."
+    },
+    {
+      "id": "COS-S11-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-S11-AC03",
+      "title": "Forward Crew cookies and WebSocket upgrade requests without caching",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/infra/crew-dashboard.tf"
+      ],
+      "note": "Direct ALB routing and Host preservation remain unchanged; local configuration tests pass.",
+      "planStep": {
+        "id": "crew-streaming",
+        "title": "Keep Crew live updates connected"
+      },
+      "started_at": "2026-10-11T22:34:59.477Z",
+      "finished_at": "2026-10-11T22:34:59.477Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Direct ALB routing and Host preservation remain unchanged; local configuration tests pass."
+    },
+    {
+      "id": "COS-S11-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S11-AC03",
+      "title": "Run local streaming timeout and forwarding contract tests",
+      "status": "done",
+      "covers": [
+        "COS-S11-AC03-c1",
+        "COS-S11-AC03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/infra/tests/test_crew_dashboard.py"
+      ],
+      "note": "Focused configuration tests pass; no live streaming test was performed.",
+      "planStep": {
+        "id": "crew-streaming",
+        "title": "Keep Crew live updates connected"
+      },
+      "started_at": "2026-10-11T22:34:59.477Z",
+      "finished_at": "2026-10-11T22:34:59.477Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Focused configuration tests pass; no live streaming test was performed."
+    },
+    {
+      "id": "COS-S11-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S11-AC03",
+      "title": "Reject a 60-second Crew streaming cutoff in a local regression test",
+      "status": "done",
+      "covers": [
+        "COS-S11-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/infra/tests/test_crew_dashboard.py"
+      ],
+      "note": "Regression requiring the 300-second class attribute passes.",
+      "planStep": {
+        "id": "crew-streaming",
+        "title": "Keep Crew live updates connected"
+      },
+      "started_at": "2026-10-11T22:34:59.477Z",
+      "finished_at": "2026-10-11T22:34:59.477Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Regression requiring the 300-second class attribute passes."
+    },
+    {
+      "id": "COS-S11-AC03-t3",
+      "kind": "test",
+      "criterion": "COS-S11-AC03",
+      "title": "Record the operator’s 240-second live SSE or WebSocket probe",
+      "status": "blocked",
+      "covers": [
+        "COS-S11-AC03-c1",
+        "COS-S11-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Operator-owned post-deployment probe remains pending the authenticated Crew proxy.",
+      "planStep": {
+        "id": "crew-streaming",
+        "title": "Keep Crew live updates connected"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned post-deployment probe remains pending the authenticated Crew proxy."
+    },
+    {
+      "id": "COS-S11-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S11-AC04",
+      "title": "Leave existing frontend and API routes unchanged when Crew is disabled",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/infra/crew-dashboard.tf",
+        "modules/gateway/infra/variables.tf",
+        "docs/chief-of-staff/crew-dashboard-edge.md"
+      ],
+      "note": "Default-off behavior and existing frontend/API configuration preserved through the merge and repair.",
+      "planStep": {
+        "id": "existing-routes",
+        "title": "Preserve the existing frontend and API experience"
+      },
+      "started_at": "2026-10-11T22:34:59.477Z",
+      "finished_at": "2026-10-11T22:37:00.477Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "Default-off behavior and existing frontend/API configuration preserved through the merge and repair."
+    },
+    {
+      "id": "COS-S11-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S11-AC04",
+      "title": "Run local disabled-by-default and existing-route regression tests",
+      "status": "done",
+      "covers": [
+        "COS-S11-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/infra/tests/test_crew_dashboard.py"
+      ],
+      "note": "All ten Crew resource gates and existing-route configuration assertions pass.",
+      "planStep": {
+        "id": "existing-routes",
+        "title": "Preserve the existing frontend and API experience"
+      },
+      "commits": [
+        "86edbd6"
+      ],
+      "started_at": "2026-10-11T22:37:00.477Z",
+      "finished_at": "2026-10-11T22:37:00.477Z",
+      "run_id": "orch:4b87c615-488c-5dbc-ab29-a3dca54ac65e",
+      "attempt": 1,
+      "checkpoint_note": "All ten Crew resource gates and existing-route configuration assertions pass."
+    },
+    {
+      "id": "COS-S11-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S11-AC04",
+      "title": "Record the operator’s live frontend and API smoke results",
+      "status": "blocked",
+      "covers": [
+        "COS-S11-AC04-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned post-deployment compatibility checks remain pending.",
+      "planStep": {
+        "id": "existing-routes",
+        "title": "Preserve the existing frontend and API experience"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned post-deployment compatibility checks remain pending."
+    },
+    {
+      "id": "COS-S11-AC01-c-alb-lookup",
+      "kind": "code",
+      "criterion": "COS-S11-AC01",
+      "title": "Resolve the actual ALB name before creating the Crew DNS alias",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/infra/crew-dashboard.tf"
+      ],
+      "note": "Mechanical repair strips only the generated numeric DNS suffix. Local change is uncommitted; controller publication remains pending.",
+      "planStep": {
+        "id": "crew-routing",
+        "title": "Give Crew a gateway-backed hostname without a frontend fallback"
+      },
+      "started_at": "2026-10-11T23:27:59.550Z",
+      "finished_at": "2026-10-11T23:27:59.550Z",
+      "run_id": "028881f3-3eb6-5dfd-af1e-0608c64030d8",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair strips only the generated numeric DNS suffix. Local change is uncommitted; controller publication remains pending."
+    },
+    {
+      "id": "COS-S11-AC01-t-alb-lookup",
+      "kind": "test",
+      "criterion": "COS-S11-AC01",
+      "title": "Verify ALB name extraction with Terraform-evaluated regression cases",
+      "status": "done",
+      "covers": [
+        "COS-S11-AC01-c-alb-lookup"
+      ],
+      "files": [
+        "modules/gateway/infra/tests/test_crew_dashboard.py"
+      ],
+      "note": "Both synthetic cases reproduced the original failure and pass after repair. All 11 Crew tests pass with no skips.",
+      "planStep": {
+        "id": "crew-routing",
+        "title": "Give Crew a gateway-backed hostname without a frontend fallback"
+      },
+      "started_at": "2026-10-11T23:27:59.550Z",
+      "finished_at": "2026-10-11T23:27:59.550Z",
+      "run_id": "028881f3-3eb6-5dfd-af1e-0608c64030d8",
+      "attempt": 1,
+      "checkpoint_note": "Both synthetic cases reproduced the original failure and pass after repair. All 11 Crew tests pass with no skips."
+    }
+  ]
+}
