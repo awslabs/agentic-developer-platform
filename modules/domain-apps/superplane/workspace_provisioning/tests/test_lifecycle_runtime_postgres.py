@@ -66,6 +66,7 @@ def harness(tmp_path_factory, request):
                 "047_provider_recovery",
                 "048_planning_recovery",
                 "049_planning_budget",
+                "050_planning_budget_confirmation",
             ):
                 path = (
                     Path(__file__).resolve().parents[2]

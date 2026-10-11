@@ -272,7 +272,14 @@ def collect(
         else:
             # Complete source/pod/volume verification below before accepting this
             # narrower initialized boundary. Never relabel it as pre-init.
-            boundary = {"kind": "incomplete-provider-install-v1", "entries": entries}
+            boundary = {
+                "kind": (
+                    "provider-lock-refusal-v1"
+                    if report.get("provider_lock_refusal") is not None
+                    else "incomplete-provider-install-v1"
+                ),
+                "entries": entries,
+            }
     extension = descriptor.get("attempt_extension")
     if extension is not None:
         require(
@@ -357,8 +364,14 @@ def collect(
             if not k.startswith("_data/")
         }
     )
-    if boundary and boundary["kind"] == "incomplete-provider-install-v1":
-        from workspace_provisioning.planning_boundary import verify_incomplete_init
+    if boundary and boundary["kind"] in {
+        "incomplete-provider-install-v1",
+        "provider-lock-refusal-v1",
+    }:
+        from workspace_provisioning.planning_boundary import (
+            verify_incomplete_init,
+            verify_provider_lock_refusal,
+        )
 
         settings = original["environment"]["paid_worker"]
         policy = obj("configmap", settings["lifecycle_policy_configmap"])
@@ -397,12 +410,19 @@ def collect(
             "org_id": value["org_id"],
             "workspace_id": value["workspace_id"],
         }
-        boundary["sha256"] = verify_incomplete_init(
+        verifier = verify_incomplete_init
+        extra = {}
+        if boundary["kind"] == "provider-lock-refusal-v1":
+            verifier = verify_provider_lock_refusal
+            boundary["provider_lock_refusal"] = report["provider_lock_refusal"]
+            extra["observation"] = report["provider_lock_refusal"]
+        boundary["sha256"] = verifier(
             boundary["entries"],
             root.parent / "infra" / "workspaces",
             report.get("initialization_documents"),
             target=target,
             backend=config["backend"],
+            **extra,
         )
         boundary["backend_observation"] = empty_initial_backend(
             session, config["backend"], target

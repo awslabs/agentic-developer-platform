@@ -34,3 +34,27 @@ history and a separate scope with a unique approved-amendment constraint. The
 existing immutable-history trigger protects the terms and decision. Upgrade API
 and worker together through the installer. Downgrade refuses after any budget
 amendment history has been recorded.
+
+### Confirming the same cap during a later recovery
+
+A later recovery may occur after the original amendment expires. The original
+amendment remains immutable, including its expiry. A fresh `unstarted-planning`
+review explicitly displays `planning_budget_confirmation`: the original budget
+amendment ID and unchanged daily limit. Its selected human decision requires
+current `workspace:administer` authority as well as ordinary recovery authority.
+It cannot change the amount or workspace projection. Withdrawal of the original
+budget decision or approval, changed operation/version or a lowered workspace
+budget refuses confirmation.
+
+The worker accepts this confirmation only through the latest immutable Harness
+provider-retry receipt, bound to the same operation, digest, original approval,
+requester, approver and reviewed version. A pending or even approved but unconsumed
+recovery ticket gives no budget authority. The confirmation's own expiry and
+revocation remain enforced. Saved artifacts retain its ID and decision timestamp;
+subsequent artifact checks must find the same current authority. Exact-plan apply
+approval remains separate.
+
+Migration `050_planning_budget_confirmation` permits immutable terms on planning
+recovery rows while preserving the one-approved-budget-amendment constraint. It
+refuses downgrade after a confirmation has been recorded. Install API, worker and
+schema together before reviewing or consuming confirmations.

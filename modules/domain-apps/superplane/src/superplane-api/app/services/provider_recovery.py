@@ -1,5 +1,7 @@
 """Fresh decisions for the original planning call rejected before credentials."""
 
+import json
+from decimal import Decimal
 from datetime import UTC, datetime
 
 from harness_jobs.provider_retry import active_call_rows
@@ -67,3 +69,37 @@ class UnstartedPlanningRecoveryService(ProviderRecoveryService):
         "may add at most five attempts, with a total ceiling of ten. Pre-init files "
         "are preserved under the recovery receipt. This decision does not approve infrastructure apply."
     )
+
+    async def request(self, workspace_id, *, expected_version, idempotency_key):
+        from app.services.planning_budget_confirmation import confirmation_terms
+
+        _, operation = await self.original(workspace_id)
+        binding = {**operation, "original_approval_id": operation["approval_id"]}
+        async with self.sessions() as session:
+            terms = await confirmation_terms(session, binding)
+        return await super().request(
+            workspace_id,
+            expected_version=expected_version,
+            idempotency_key=idempotency_key,
+            review_terms=terms,
+        )
+
+    @classmethod
+    def ticket(cls, row, original, subject):
+        ticket = super().ticket(row, original, subject)
+        if row.amendment_json is not None:
+            terms = json.loads(row.amendment_json)
+            ticket["planning_budget_confirmation"] = {
+                **terms,
+                "daily_usd": str(Decimal(terms["daily_micros"]) / 1000000),
+                "operation_id": row.operation_id,
+                "original_plan_digest": row.plan_digest,
+                "description": "Confirm this unchanged daily cap for this recovery only. "
+                "The original budget decision is retained; exact-plan apply approval is separate.",
+            }
+        return ticket
+
+    async def before_decision(self, session, row, result):
+        from app.services.planning_budget_confirmation import confirm_decision
+
+        await confirm_decision(self, session, row, result)

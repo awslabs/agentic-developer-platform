@@ -5,7 +5,33 @@ import json
 import os
 import re
 import stat
+import subprocess
 from pathlib import Path
+
+
+ARCHIVE_ONLY_LOCK_SHA256 = (
+    "bed5e8ec7d123f506ef69516786ae87829b1442215e3a542aff470eabdc35506"
+)
+READONLY_INIT_RECIPE_SHA256 = (
+    "df93a7e7a31729675adc4f430991637f75d531734ccb0db9f6135bde60365538"
+)
+AWS_PACKAGE = (
+    "module/.terraform/providers/registry.terraform.io/hashicorp/aws/6.65.0/linux_amd64"
+)
+TLS_PACKAGE = (
+    "module/.terraform/providers/registry.terraform.io/hashicorp/tls/4.4.1/linux_amd64"
+)
+LOCKED_PACKAGES = {
+    "registry.terraform.io/hashicorp/aws": "6.65.0",
+    "registry.terraform.io/hashicorp/tls": "4.4.1",
+}
+
+
+def file_sha256(path):
+    # The AWS provider exceeds the inert probe's memory limit. Hash bounded
+    # files incrementally, without executing or copying retained providers.
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def snapshot(directory):
@@ -23,16 +49,98 @@ def snapshot(directory):
         if stat.S_ISDIR(info.st_mode):
             entries[name] = {"kind": "directory"}
         elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-            total += info.st_size
+            if name == AWS_PACKAGE + "/terraform-provider-aws_v6.65.0_x5":
+                if info.st_size > 1 << 30:
+                    raise ValueError("retained AWS package exceeds inspection bound")
+            else:
+                total += info.st_size
             if total > 32 << 20:
                 raise ValueError("retained preparation exceeds inspection bound")
             entries[name] = {
                 "kind": "file",
-                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "sha256": file_sha256(path),
             }
         else:
             raise ValueError("retained preparation contains an unsafe entry")
     return entries
+
+
+def provider_lock_refusal(directory):
+    """Observe Terraform's mandatory package check, never execute a provider.
+
+    This is restricted to the exact historical archive-only lock. Terraform
+    1.9.8 cannot accept an unpacked cache against its zh-only identities, so
+    validation must refuse both packages before loading any provider schema.
+    A repaired/different lock is ineligible, including an otherwise failed plan.
+    The caller's inert Job has no AWS, Kubernetes, database or worker authority.
+    """
+    directory = Path(directory)
+    lock = directory / "module/.terraform.lock.hcl"
+    if not lock.is_file() or file_sha256(lock) != ARCHIVE_ONLY_LOCK_SHA256:
+        return None
+    if not (directory / AWS_PACKAGE / "terraform-provider-aws_v6.65.0_x5").is_file():
+        return None
+    environment = {
+        "PATH": "/usr/local/bin:/bin",
+        "HOME": "/nonexistent",
+        "AWS_CONFIG_FILE": "/dev/null",
+        "AWS_SHARED_CREDENTIALS_FILE": "/dev/null",
+        "AWS_EC2_METADATA_DISABLED": "true",
+        "CHECKPOINT_DISABLE": "1",
+        "TF_IN_AUTOMATION": "1",
+    }
+    binary = "/usr/local/bin/terraform"
+    version = subprocess.run(
+        [binary, "version", "-json"],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    if json.loads(version.stdout).get("terraform_version") != "1.9.8":
+        raise ValueError("provider lock refusal requires the qualified Terraform")
+    result = subprocess.run(
+        [binary, "validate", "-json"],
+        cwd=directory / "module",
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if result.returncode != 1 or result.stderr or len(result.stdout.encode()) > 16384:
+        raise ValueError("provider lock refusal was not observed")
+    value = json.loads(result.stdout)
+    diagnostics = value.get("diagnostics", [])
+    expected = {
+        f"- {name}: the cached package for {name} {version} (in .terraform/providers) "
+        "does not match any of the checksums recorded in the dependency lock file"
+        for name, version in LOCKED_PACKAGES.items()
+    }
+    if (
+        value.get("valid") is not False
+        or value.get("error_count") != 1
+        or value.get("warning_count") != 0
+        or len(diagnostics) != 1
+        or diagnostics[0].get("severity") != "error"
+        or diagnostics[0].get("detail") != ""
+    ):
+        raise ValueError("unexpected retained provider validation result")
+    lines = diagnostics[0].get("summary", "").splitlines()
+    if (
+        len(lines) != 3
+        or lines[0] != "missing or corrupted provider plugins:"
+        or {line.strip() for line in lines[1:]} != expected
+    ):
+        raise ValueError("retained providers did not reach the exact lock refusal")
+    return {
+        "version": 1,
+        "terraform_version": "1.9.8",
+        "terraform_sha256": file_sha256(binary),
+        "lock_sha256": ARCHIVE_ONLY_LOCK_SHA256,
+        "rejected_packages": dict(LOCKED_PACKAGES),
+        "diagnostic_sha256": hashlib.sha256(result.stdout.encode()).hexdigest(),
+    }
 
 
 def verify_pre_init(entries, source):
@@ -246,6 +354,70 @@ def verify_incomplete_init(entries, source, documents, *, target, backend):
     ).hexdigest()
 
 
+def verify_provider_lock_refusal(
+    entries, source, documents, observation, *, target, backend
+):
+    """A complete cache blocked by the exact historical lock, not a failed plan."""
+    if (
+        not isinstance(observation, dict)
+        or set(observation)
+        != {
+            "version",
+            "terraform_version",
+            "terraform_sha256",
+            "lock_sha256",
+            "rejected_packages",
+            "diagnostic_sha256",
+        }
+        or type(observation["version"]) is not int
+        or observation["version"] != 1
+        or observation["terraform_version"] != "1.9.8"
+        or observation["lock_sha256"] != ARCHIVE_ONLY_LOCK_SHA256
+        or observation["rejected_packages"] != LOCKED_PACKAGES
+        or any(
+            not isinstance(observation[key], str)
+            or not re.fullmatch(r"[a-f0-9]{64}", observation[key])
+            for key in ("terraform_sha256", "diagnostic_sha256")
+        )
+        or file_sha256(Path(source) / ".terraform.lock.hcl") != ARCHIVE_ONLY_LOCK_SHA256
+        or file_sha256(Path(source) / "scripts/prepare_workspace_plan.py")
+        != READONLY_INIT_RECIPE_SHA256
+    ):
+        raise ValueError("historical provider lock refusal evidence differs")
+    aws_files = {
+        AWS_PACKAGE + "/LICENSE.txt",
+        AWS_PACKAGE + "/terraform-provider-aws_v6.65.0_x5",
+    }
+    tls_files = {
+        TLS_PACKAGE + "/LICENSE.txt",
+        TLS_PACKAGE + "/terraform-provider-tls_v4.4.1_x5",
+    }
+    for name in aws_files | tls_files:
+        entry = entries.get(name, {})
+        if set(entry) != {"kind", "sha256"} or entry["kind"] != "file":
+            raise ValueError("exact retained provider package is incomplete")
+        if not re.fullmatch(r"[a-f0-9]{64}", entry["sha256"]):
+            raise ValueError("retained provider package identity is invalid")
+    aws_directories = {
+        "/".join(AWS_PACKAGE.split("/")[:i])
+        for i in range(6, len(AWS_PACKAGE.split("/")) + 1)
+    }
+    for name in aws_directories:
+        if entries.get(name) != {"kind": "directory"}:
+            raise ValueError("retained provider cache layout differs")
+    projected = {
+        name: entry
+        for name, entry in entries.items()
+        if name not in aws_files | aws_directories
+    }
+    # Reuse all exact module, empty-review, metadata, target and backend checks.
+    # No arbitrary AWS path, alternate platform or provider output is removed.
+    verify_incomplete_init(projected, source, documents, target=target, backend=backend)
+    return hashlib.sha256(
+        json.dumps(entries, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 def archive_preparation(root, identity, receipt):
     """Preserve exact inspected bytes under the immutable recovery receipt's key."""
     proof = json.loads(receipt["proof"])
@@ -255,6 +427,7 @@ def archive_preparation(root, identity, receipt):
     if boundary.get("kind") not in {
         "before-terraform-init-v1",
         "incomplete-provider-install-v1",
+        "provider-lock-refusal-v1",
     }:
         raise ValueError("unsupported retained preparation boundary")
     name = hashlib.sha256(

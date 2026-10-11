@@ -50,20 +50,30 @@ async def approved_budget(
     terms = json.loads(row["amendment_json"])
     async with operation_connect() as connection:
         original = await connection.fetchrow(
-            "SELECT c.approval_id,c.requester,c.approved_by,o.plan_digest "
+            "SELECT c.approval_id,c.requester,c.approved_by,o.plan_digest,o.version "
             "FROM harness_approval_consumption c JOIN harness_operations o USING(operation_id) "
             "WHERE c.operation_id=$1 AND o.org_id=$2 AND o.workspace_id=$3",
             operation_id,
             org_id,
             workspace_id,
         )
+        receipt = await connection.fetchrow(
+            "SELECT * FROM harness_provider_retries WHERE operation_id=$1 "
+            "ORDER BY source_fence DESC LIMIT 1",
+            operation_id,
+        )
+    confirmation = await _consumed_confirmation(
+        domain_connect, row, terms, original, receipt
+    )
+    now = datetime.now(UTC)
     if (
         original is None
         or row["revoked"]
         or row["original_revoked"]
         or row["original_result"] != "allowed-once"
         or row["decided_at"] is None
-        or not row["decided_at"] <= datetime.now(UTC) < row["expires_at"]
+        or row["decided_at"] > now
+        or (now >= row["expires_at"] and confirmation is None)
         or row["plan_digest"] != plan_digest
         or row["original_digest"] != plan_digest
         or original["plan_digest"] != plan_digest
@@ -97,6 +107,65 @@ async def approved_budget(
         "approved_by": row["approved_by"],
         "decided_at": row["decided_at"].isoformat(),
         **terms,
+        **({"planning_budget_confirmation": confirmation} if confirmation else {}),
+    }
+
+
+async def _consumed_confirmation(domain_connect, budget, terms, original, receipt):
+    # Pending/reviewed decisions cannot confer worker authority. Only the latest
+    # immutable provider-retry receipt identifies the recovery actually consumed.
+    if receipt is None or receipt["recovery_scope"] != "unstarted-planning":
+        return None
+    async with domain_connect() as connection:
+        confirmation = await connection.fetchrow(
+            "SELECT * FROM operation_reauthorizations WHERE reauthorization_id=$1",
+            receipt["reauthorization_id"],
+        )
+    if confirmation is None or confirmation["amendment_json"] is None:
+        return None
+    expected = {
+        "version": 1,
+        "budget_reauthorization_id": budget["reauthorization_id"],
+        "daily_micros": terms["daily_micros"],
+    }
+    reviewed = json.loads(confirmation["amendment_json"])
+    now = datetime.now(UTC)
+    if (
+        original is None
+        or confirmation["scope"] != "unstarted-planning"
+        or confirmation["revoked"]
+        or confirmation["result"] != "allowed-once"
+        or confirmation["decided_at"] is None
+        or not confirmation["created_at"]
+        <= confirmation["decided_at"]
+        <= now
+        < confirmation["expires_at"]
+        or reviewed != expected
+        or type(reviewed.get("version")) is not int
+        or type(reviewed.get("daily_micros")) is not int
+        or confirmation["expected_version"] != receipt["expected_version"]
+        or receipt["restored_version"] != receipt["expected_version"] + 1
+        or original["version"] < receipt["restored_version"]
+        or any(
+            confirmation[key] != budget[key] or receipt[key] != budget[key]
+            for key in (
+                "operation_id",
+                "org_id",
+                "workspace_id",
+                "plan_digest",
+                "original_approval_id",
+                "requester",
+                "approved_by",
+            )
+        )
+    ):
+        raise LifecycleRefused(
+            "consumed planning budget confirmation is not current authority"
+        )
+    return {
+        "reauthorization_id": confirmation["reauthorization_id"],
+        "decided_at": confirmation["decided_at"].isoformat(),
+        **expected,
     }
 
 

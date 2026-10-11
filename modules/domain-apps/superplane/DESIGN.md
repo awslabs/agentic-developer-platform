@@ -1145,3 +1145,15 @@ updates the workspace budget projection and preserves the original request,
 approval, reservation, lease and attempt history. Planning consumes that bound
 amendment; the exact saved-plan continuation still requires its own approval and
 shared spend admission. See [daily budget amendments](docs/planning-budget-amendments.md).
+
+The historical archive-only provider lock has a distinct checksum-refusal
+recovery boundary. An inert native probe must reproduce Terraform's exact
+mandatory package rejection before provider schema loading; original source,
+policy, storage and empty backend checks still apply. Recovery archives every
+byte. Corrected locks include authenticated Linux package hashes and the native
+fixture validates after read-only initialization. A fresh planning-recovery
+review can explicitly confirm the original unchanged daily cap, requiring current
+administration authority. Only its consumed immutable retry receipt confers
+worker authority; original decisions, expiry, attempt limits and exact-plan apply
+approval remain intact. See [planning recovery](docs/planning-start-recovery.md)
+and [budget confirmation](docs/planning-budget-amendments.md).

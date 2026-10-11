@@ -277,7 +277,7 @@ def collection(setup, monkeypatch):
     def kube(*args):
         return json.dumps(report if args[2] == "logs" else objects[args[3]])
 
-    def collect():
+    def collect(**kwargs):
         return owner.collect(
             setup.doc,
             original,
@@ -286,6 +286,7 @@ def collection(setup, monkeypatch):
             setup.session,
             read_kube=kube,
             image_sources=lambda _: dict(hashes),
+            **kwargs,
         )
 
     return SimpleNamespace(
@@ -496,8 +497,9 @@ def test_backend_observation_does_not_convert_uncertainty_to_absence(
         owner.empty_initial_backend(session, backend, target)
 
 
+@pytest.mark.parametrize("lock_refusal", [False, True])
 def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
-    collection, tmp_path, monkeypatch
+    collection, tmp_path, monkeypatch, lock_refusal
 ):
     from workspace_provisioning.terraform import copy_source
     from workspace_provisioning.planning_boundary import snapshot, inspection_documents
@@ -566,6 +568,51 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
         retained_entries=snapshot(directory),
         initialization_documents=inspection_documents(directory),
     )
+    kwargs = {}
+    if lock_refusal:
+        import shutil
+        from workspace_provisioning.planning_boundary import (
+            AWS_PACKAGE,
+            TLS_PACKAGE,
+            ARCHIVE_ONLY_LOCK_SHA256,
+            LOCKED_PACKAGES,
+        )
+
+        root = Path(owner.__file__).resolve().parents[1]
+        historical = tmp_path / "historical"
+        shutil.copytree(
+            root / "workspace_provisioning", historical / "workspace_provisioning"
+        )
+        shutil.copytree(directory / "module", historical / "infra/workspaces")
+        lock = (
+            root
+            / "workspace_provisioning/tests/fixtures/provider-lock-archive-only.hcl"
+        )
+        shutil.copyfile(lock, directory / "module/.terraform.lock.hcl")
+        shutil.copyfile(lock, historical / "infra/workspaces/.terraform.lock.hcl")
+        for package, version, name in (
+            (AWS_PACKAGE, "6.65.0", "aws"),
+            (TLS_PACKAGE, "4.4.1", "tls"),
+        ):
+            path = directory / package
+            path.mkdir(parents=True)
+            (path / "LICENSE.txt").write_text("fixture license")
+            (path / f"terraform-provider-{name}_v{version}_x5").write_text(
+                "fixture package"
+            )
+        c.report["retained_entries"] = snapshot(directory)
+        c.report["provider_lock_refusal"] = {
+            "version": 1,
+            "terraform_version": "1.9.8",
+            "terraform_sha256": "a" * 64,
+            "lock_sha256": ARCHIVE_ONLY_LOCK_SHA256,
+            "rejected_packages": LOCKED_PACKAGES,
+            "diagnostic_sha256": "b" * 64,
+        }
+        kwargs["source_root"] = historical / "workspace_provisioning"
+        monkeypatch.setattr(
+            owner.subprocess, "check_output", lambda *args, **kw: "same-revision"
+        )
     checked = []
 
     def observe(session, backend, selected):
@@ -574,12 +621,14 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
         return {"versions_absent": True}
 
     monkeypatch.setattr(owner, "empty_initial_backend", observe)
-    proof = c.run()
+    proof = c.run(**kwargs)
     assert checked == [True]
-    assert proof["preparation_boundary"]["kind"] == "incomplete-provider-install-v1"
+    assert proof["preparation_boundary"]["kind"] == (
+        "provider-lock-refusal-v1" if lock_refusal else "incomplete-provider-install-v1"
+    )
     assert proof["preparation_boundary"]["entries"] == snapshot(directory)
     assert proof["planning_started"] is False
     c.objects["configmap"]["metadata"]["uid"] = "replacement"
     with pytest.raises(ValueError):
-        c.run()
+        c.run(**kwargs)
     assert checked == [True]

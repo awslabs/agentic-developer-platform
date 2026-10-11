@@ -125,3 +125,25 @@ All existing grant/session expiry barriers, fresh human decision, attempt ceilin
 original budget and original-operation checks remain required. Install the
 compatible worker before publishing this boundary; no budget increase or attempt
 extension is implied by incomplete provider installation.
+
+### Historical provider checksum refusal
+
+The `provider-lock-refusal-v1` boundary covers only the historical archive-only
+lock for AWS 6.65.0 and TLS 4.4.1, with the exact reviewed read-only initialization
+recipe and complete Linux amd64 provider cache. Terraform 1.9.8 accepts the signed
+ZIP identities during installation but rejects the unpacked cache before loading
+provider schemas when no package hashes are recorded. The inert read-only probe
+runs credential-free validation and requires the exact checksum refusal for both
+packages. A repaired lock, arbitrary validation error, successful validation,
+altered recipe, saved plan or unexpected file is ineligible.
+
+Original source/image/pod and policy provenance, empty versioned backend and
+lock observations, all session expiry barriers and a fresh recovery decision
+remain mandatory. The owner records the native binary and diagnostic hashes.
+Inspection streams the one known large AWS binary with a one-GiB bound; other
+files retain the existing aggregate bound. Recovery preserves every inspected
+byte under the immutable receipt before any new preparation. Compatible workers
+use the authenticated package hashes in the maintained lock and validate the
+native fixture after read-only initialization. This boundary neither approves
+apply nor adds attempts. Any unchanged daily-cap confirmation is explicit in the
+fresh recovery review; see [budget confirmations](planning-budget-amendments.md).

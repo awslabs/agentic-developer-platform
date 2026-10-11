@@ -56,7 +56,7 @@ async def test_reauthorization_history_is_immutable(isolated_database):
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "049_planning_budget"
+        ).scalar_one() == "050_planning_budget_confirmation"
 
 
 async def test_provider_scope_preserves_history_and_refuses_downgrade(
@@ -105,7 +105,7 @@ async def test_provider_scope_preserves_history_and_refuses_downgrade(
         ).scalar_one() == 2
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "049_planning_budget"
+        ).scalar_one() == "050_planning_budget_confirmation"
 
 
 async def test_daily_budget_amendment_terms_and_decision_are_immutable(
@@ -171,4 +171,66 @@ async def test_daily_budget_amendment_terms_and_decision_are_immutable(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "049_planning_budget"
+        ).scalar_one() == "050_planning_budget_confirmation"
+
+
+async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
+    isolated_database,
+):
+    _, engine, url, _, schema, _ = isolated_database
+    result = migrate(url, schema, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    insert = """INSERT INTO operation_reauthorizations
+      (reauthorization_id,idempotency_key,original_approval_id,operation_id,org_id,workspace_id,
+       requester,approved_by,plan_digest,expected_version,expires_at,created_at,scope,amendment_json)
+      VALUES (:id,:id,'original','operation','org','workspace','human','approver','digest',8,
+        now()+interval '1 hour',now(),:scope,:terms)"""
+    terms = '{"version":1,"budget_reauthorization_id":"original-budget","daily_micros":1000000000}'
+    async with engine.begin() as db:
+        await db.execute(
+            text(insert),
+            {"id": "confirmation", "scope": "unstarted-planning", "terms": terms},
+        )
+        await db.execute(
+            text(
+                "UPDATE operation_reauthorizations SET result='allowed-once',decided_at=now() WHERE reauthorization_id='confirmation'"
+            )
+        )
+    for scope, value in (
+        ("undispatched", terms),
+        ("uncredentialed-planning", terms),
+        ("planning-budget", None),
+    ):
+        with pytest.raises(Exception, match="planning_budget_terms"):
+            async with engine.begin() as db:
+                await db.execute(
+                    text(insert), {"id": "invalid", "scope": scope, "terms": value}
+                )
+    for update in (
+        "amendment_json='{}'",
+        "expires_at=now()+interval '2 hours'",
+        "expected_version=9",
+    ):
+        with pytest.raises(Exception, match="immutable"):
+            async with engine.begin() as db:
+                await db.execute(
+                    text(
+                        "UPDATE operation_reauthorizations SET "
+                        + update
+                        + " WHERE reauthorization_id='confirmation'"
+                    )
+                )
+    result = migrate(url, schema, "downgrade", "049_planning_budget")
+    assert (
+        result.returncode != 0
+        and "cannot discard reviewed budget confirmation history" in result.stderr
+    )
+    async with engine.connect() as db:
+        assert (
+            await db.execute(
+                text("SELECT amendment_json FROM operation_reauthorizations")
+            )
+        ).scalar_one() == terms
+        assert (
+            await db.execute(text("SELECT version_num FROM alembic_version"))
+        ).scalar_one() == "050_planning_budget_confirmation"

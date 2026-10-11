@@ -313,3 +313,167 @@ async def test_amended_artifact_still_needs_its_own_apply_approval(interrupted):
         parent["request_payload"] == original["request_payload"]
         and parent["plan_digest"] == original["plan_digest"]
     )
+
+
+async def confirmed_recovery(interrupted):
+    from app.services.provider_recovery import UnstartedPlanningRecoveryService
+
+    lifecycle, workspace, original, service = interrupted
+    ticket = await review(interrupted)
+    with lifecycle.actor("approver", workspace.id):
+        await service.decide(
+            str(workspace.id), ticket["reauthorization_id"], "allowed-once"
+        )
+    # This disposable fixture has no immutable trigger: simulate time passing,
+    # never renew the original row in production.
+    async with lifecycle.connections.connect() as db:
+        await db.execute(
+            "UPDATE operation_reauthorizations SET expires_at=now()-interval '1 second'"
+        )
+        before = dict(await db.fetchrow("SELECT * FROM operation_reauthorizations"))
+    recovery = UnstartedPlanningRecoveryService(
+        lifecycle.sessions, lifecycle.composition
+    )
+    with lifecycle.actor(workspace_id=workspace.id):
+        fresh = await recovery.request(
+            str(workspace.id),
+            expected_version=original["version"],
+            idempotency_key=str(uuid.uuid4()),
+        )
+    assert fresh["planning_budget_confirmation"]["daily_usd"] == "1000"
+    assert (
+        fresh["planning_budget_confirmation"]["budget_reauthorization_id"]
+        == ticket["reauthorization_id"]
+    )
+    return recovery, fresh, before
+
+
+async def consume_fixture_recovery(lifecycle, original, fresh):
+    async with lifecycle.connections.connect() as db:
+        await db.execute(
+            """INSERT INTO harness_provider_retries
+            (operation_id,org_id,workspace_id,plan_digest,reauthorization_id,
+             original_approval_id,requester,approved_by,expected_version,restored_version,
+             original_key,replacement_key,source_fence,source_attempt_id,source_intent,proof,recovery_scope)
+            SELECT o.operation_id,o.org_id,o.workspace_id,o.plan_digest,$2,c.approval_id,
+             c.requester,c.approved_by,o.version,o.version+1,'original-step','retry-step',11,
+             'worker#1','{}','{}','unstarted-planning'
+            FROM harness_operations o JOIN harness_approval_consumption c USING(operation_id)
+            WHERE o.operation_id=$1""",
+            original["operation_id"],
+            fresh["reauthorization_id"],
+        )
+        await db.execute(
+            "UPDATE harness_operations SET version=version+1 WHERE operation_id=$1",
+            original["operation_id"],
+        )
+
+
+async def test_expired_budget_needs_fresh_explicit_decision_and_consumed_receipt(
+    interrupted,
+):
+    lifecycle, workspace, original, _ = interrupted
+    recovery, fresh, before = await confirmed_recovery(interrupted)
+    with pytest.raises(LifecycleRefused):
+        await read_budget(lifecycle, original)
+    with lifecycle.actor("approver", workspace.id):
+        await recovery.decide(
+            str(workspace.id), fresh["reauthorization_id"], "allowed-once"
+        )
+    # A decision alone cannot restore worker budget authority.
+    with pytest.raises(LifecycleRefused):
+        await read_budget(lifecycle, original)
+    await consume_fixture_recovery(lifecycle, original, fresh)
+    approved = await read_budget(lifecycle, original)
+    assert approved["daily_micros"] == 1_000_000_000
+    assert (
+        approved["planning_budget_confirmation"]["reauthorization_id"]
+        == fresh["reauthorization_id"]
+    )
+    async with lifecycle.connections.connect() as db:
+        after = dict(
+            await db.fetchrow(
+                "SELECT * FROM operation_reauthorizations WHERE reauthorization_id=$1",
+                before["reauthorization_id"],
+            )
+        )
+    assert before == after
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "revoked",
+        "expired",
+        "terms",
+        "budget-revoked",
+        "source-revoked",
+        "quota-lowered",
+        "version",
+    ],
+)
+async def test_consumed_confirmation_refuses_withdrawal_or_binding_drift(
+    interrupted, change
+):
+    lifecycle, workspace, original, _ = interrupted
+    recovery, fresh, before = await confirmed_recovery(interrupted)
+    with lifecycle.actor("approver", workspace.id):
+        await recovery.decide(
+            str(workspace.id), fresh["reauthorization_id"], "allowed-once"
+        )
+    await consume_fixture_recovery(lifecycle, original, fresh)
+    assert await read_budget(lifecycle, original)
+    async with lifecycle.connections.connect() as db:
+        if change in {"revoked", "expired", "terms"}:
+            update = {
+                "revoked": "revoked=true",
+                "expired": "expires_at=now()-interval '1 second'",
+                "terms": "amendment_json='{}'",
+            }[change]
+            await db.execute(
+                "UPDATE operation_reauthorizations SET "
+                + update
+                + " WHERE reauthorization_id=$1",
+                fresh["reauthorization_id"],
+            )
+        elif change == "budget-revoked":
+            await db.execute(
+                "UPDATE operation_reauthorizations SET revoked=true WHERE reauthorization_id=$1",
+                before["reauthorization_id"],
+            )
+        elif change == "source-revoked":
+            await db.execute("UPDATE operation_approvals SET revoked=true")
+        elif change == "quota-lowered":
+            await db.execute("UPDATE workspaces SET budget_max_daily_usd=1")
+        else:
+            await db.execute("UPDATE harness_operations SET version=version-1")
+    with pytest.raises(LifecycleRefused):
+        await read_budget(lifecycle, original)
+
+
+async def test_confirmation_requires_current_admin_authority(interrupted, monkeypatch):
+    lifecycle, workspace, _, _ = interrupted
+    recovery, fresh, _ = await confirmed_recovery(interrupted)
+    resolve = recovery.authority.resolve
+
+    async def without_admin(**kwargs):
+        if kwargs["permission"] == "workspace:administer":
+            return None
+        return await resolve(**kwargs)
+
+    monkeypatch.setattr(recovery.authority, "resolve", without_admin)
+    with (
+        lifecycle.actor("approver", workspace.id),
+        pytest.raises(ApprovalDenied, match="administration"),
+    ):
+        await recovery.decide(
+            str(workspace.id), fresh["reauthorization_id"], "allowed-once"
+        )
+    async with lifecycle.connections.connect() as db:
+        assert (
+            await db.fetchval(
+                "SELECT result FROM operation_reauthorizations WHERE reauthorization_id=$1",
+                fresh["reauthorization_id"],
+            )
+            is None
+        )

@@ -240,3 +240,217 @@ def test_initialized_binding_refuses_drift(incomplete_init, change):
             target=target,
             backend=backend,
         )
+
+
+@pytest.fixture
+def lock_refusal(incomplete_init, tmp_path):
+    import hashlib
+    from pathlib import Path
+    from workspace_provisioning.planning_boundary import (
+        ARCHIVE_ONLY_LOCK_SHA256,
+        LOCKED_PACKAGES,
+    )
+
+    root, identity, directory, target, backend, documents = incomplete_init
+    original_source = tmp_path / "original-source"
+    copy_source(original_source)
+    legacy = (
+        Path(__file__).parent / "fixtures/provider-lock-archive-only.hcl"
+    ).read_bytes()
+    assert hashlib.sha256(legacy).hexdigest() == ARCHIVE_ONLY_LOCK_SHA256
+    (original_source / ".terraform.lock.hcl").write_bytes(legacy)
+    (directory / "module/.terraform.lock.hcl").write_bytes(legacy)
+    provider = (
+        directory
+        / "module/.terraform/providers/registry.terraform.io/hashicorp/aws/6.65.0/linux_amd64"
+    )
+    provider.mkdir(parents=True)
+    (provider / "LICENSE.txt").write_text("retained license")
+    (provider / "terraform-provider-aws_v6.65.0_x5").write_bytes(
+        b"retained AWS package"
+    )
+    observation = {
+        "version": 1,
+        "terraform_version": "1.9.8",
+        "terraform_sha256": "a" * 64,
+        "lock_sha256": ARCHIVE_ONLY_LOCK_SHA256,
+        "rejected_packages": dict(LOCKED_PACKAGES),
+        "diagnostic_sha256": "b" * 64,
+    }
+    return (
+        root,
+        identity,
+        directory,
+        target,
+        backend,
+        documents,
+        original_source,
+        observation,
+    )
+
+
+def test_exact_lock_refusal_preserves_complete_provider_cache(lock_refusal):
+    from workspace_provisioning.planning_boundary import verify_provider_lock_refusal
+
+    root, identity, directory, target, backend, documents, source, observation = (
+        lock_refusal
+    )
+    entries = snapshot(directory)
+    digest = verify_provider_lock_refusal(
+        entries, source, documents, observation, target=target, backend=backend
+    )
+    receipt = {
+        "reauthorization_id": "separate-lock-refusal-decision",
+        "proof": json.dumps(
+            {
+                "preparation_boundary": {
+                    "kind": "provider-lock-refusal-v1",
+                    "entries": entries,
+                    "sha256": digest,
+                }
+            }
+        ),
+    }
+    archive_preparation(root, identity, receipt)
+    (archive,) = directory.parent.glob(directory.name + ".recovered-*")
+    assert snapshot(archive) == entries and not directory.exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "repaired-lock",
+        "changed-recipe",
+        "no-observation",
+        "another-refusal",
+        "another-terraform",
+        "missing-package",
+        "extra-package-output",
+        "plan",
+        "backend-drift",
+    ],
+)
+def test_lock_refusal_does_not_admit_general_initialized_or_failed_planning(
+    lock_refusal, change
+):
+    from workspace_provisioning.planning_boundary import (
+        verify_provider_lock_refusal,
+        AWS_PACKAGE,
+    )
+
+    _, _, directory, target, backend, documents, source, observation = lock_refusal
+    if change == "repaired-lock":
+        (source / ".terraform.lock.hcl").write_bytes(
+            (workspace_source() / ".terraform.lock.hcl").read_bytes()
+        )
+    elif change == "changed-recipe":
+        (source / "scripts/prepare_workspace_plan.py").write_text("unreviewed producer")
+    elif change == "no-observation":
+        observation = None
+    elif change == "another-refusal":
+        observation["rejected_packages"].pop("registry.terraform.io/hashicorp/tls")
+    elif change == "another-terraform":
+        observation["terraform_version"] = "1.10.0"
+    elif change == "missing-package":
+        (directory / AWS_PACKAGE / "LICENSE.txt").unlink()
+    elif change == "extra-package-output":
+        (directory / AWS_PACKAGE / "extra").write_text("unknown")
+    elif change == "plan":
+        (directory / "review/workspace.tfplan").write_text("plan")
+    else:
+        backend["bucket"] = "another-bucket"
+    with pytest.raises(ValueError):
+        verify_provider_lock_refusal(
+            snapshot(directory),
+            source,
+            documents,
+            observation,
+            target=target,
+            backend=backend,
+        )
+
+
+def test_retained_aws_package_hashing_is_streamed_and_still_bounded(
+    preparation, monkeypatch
+):
+    from pathlib import Path
+    from workspace_provisioning.planning_boundary import AWS_PACKAGE
+
+    _, _, directory = preparation
+    path = directory / AWS_PACKAGE / "terraform-provider-aws_v6.65.0_x5"
+    path.parent.mkdir(parents=True)
+    with path.open("wb") as stream:
+        stream.truncate(48 << 20)
+    monkeypatch.setattr(
+        Path,
+        "read_bytes",
+        lambda self: pytest.fail("snapshot must stream retained bytes"),
+    )
+    assert snapshot(directory)[str(path.relative_to(directory))]["kind"] == "file"
+    with path.open("wb") as stream:
+        stream.truncate((1 << 30) + 1)
+    with pytest.raises(ValueError, match="AWS package exceeds"):
+        snapshot(directory)
+
+
+@pytest.mark.parametrize(
+    "change", [None, "valid", "other-error", "exit-code", "stderr"]
+)
+def test_probe_observes_exact_native_lock_refusal_without_credentials(
+    lock_refusal, monkeypatch, change
+):
+    from types import SimpleNamespace
+    import workspace_provisioning.planning_boundary as boundary
+
+    _, _, directory, _, _, _, _, _ = lock_refusal
+    seen = []
+    real_hash = boundary.file_sha256
+    monkeypatch.setattr(
+        boundary,
+        "file_sha256",
+        lambda path: "a" * 64
+        if str(path) == "/usr/local/bin/terraform"
+        else real_hash(path),
+    )
+
+    def run(argv, **kwargs):
+        seen.append(argv)
+        assert kwargs["env"]["AWS_EC2_METADATA_DISABLED"] == "true"
+        assert kwargs["env"]["AWS_SHARED_CREDENTIALS_FILE"] == "/dev/null"
+        assert not any(
+            k in kwargs["env"]
+            for k in ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"]
+        )
+        if argv[1] == "version":
+            return SimpleNamespace(stdout='{"terraform_version":"1.9.8"}')
+        assert argv == ["/usr/local/bin/terraform", "validate", "-json"]
+        summary = "missing or corrupted provider plugins:\n" + "\n".join(
+            f"  - {name}: the cached package for {name} {version} (in .terraform/providers) does not match any of the checksums recorded in the dependency lock file"
+            for name, version in boundary.LOCKED_PACKAGES.items()
+        )
+        payload = {
+            "valid": change == "valid",
+            "error_count": 1,
+            "warning_count": 0,
+            "diagnostics": [
+                {
+                    "severity": "error",
+                    "summary": "other error" if change == "other-error" else summary,
+                    "detail": "",
+                }
+            ],
+        }
+        return SimpleNamespace(
+            returncode=2 if change == "exit-code" else 1,
+            stdout=json.dumps(payload),
+            stderr="unexpected" if change == "stderr" else "",
+        )
+
+    monkeypatch.setattr(boundary.subprocess, "run", run)
+    if change:
+        with pytest.raises(ValueError):
+            boundary.provider_lock_refusal(directory)
+    else:
+        result = boundary.provider_lock_refusal(directory)
+        assert result["rejected_packages"] == boundary.LOCKED_PACKAGES
+    assert len(seen) == 2
