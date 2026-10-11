@@ -1839,6 +1839,32 @@
       "required_capabilities": []
     },
     {
+      "command": "adp claude-desktop setup",
+      "helper": "adp",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "",
+      "flags": [
+        "--check",
+        "--json"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "local",
+        "methods": [],
+        "paths": [],
+        "schema": "local CLI contract"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope or documented local output"
+      },
+      "tests": [
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": []
+    },
+    {
       "command": "adp codex",
       "helper": "adp",
       "status": "shipped",

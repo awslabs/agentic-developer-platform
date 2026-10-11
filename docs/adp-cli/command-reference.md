@@ -19,6 +19,7 @@ a Python command's options. Codex and Claude arguments belong to those tools.
 | `adp token` | None | Prints a valid access token for a tool's auth helper; keep stdout private |
 | `adp codex setup` | None | Writes ADP's Codex configuration |
 | `adp claude setup` | None | Writes ADP's Claude Code configuration |
+| `adp claude-desktop setup` | `--check`, `--json`; optional global `--deployment NAME` | Installs a deployment-pinned token helper, prints Desktop connection details without writing Desktop settings; `--check` tests the gateway's entitled model list |
 | `adp hermes setup` | None | Writes ADP's Hermes configuration |
 | `adp codex` | Any Codex arguments | Starts the auth proxy if needed, then launches Codex |
 | `adp claude` | Any Claude Code arguments | Checks the ADP session, then launches Claude Code |

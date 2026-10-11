@@ -1,0 +1,704 @@
+{
+  "version": 2,
+  "issue": 6855,
+  "updated_at": "2026-10-11T15:52:46.299Z",
+  "node_address": "claude-desktop-6850-v2/epic-6850/client/desktop-setup",
+  "flow_id": "f968d2b3-27dc-45e9-a58c-8130b476f835",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Establish what Desktop publicly supports before configuring it",
+      "status": "done",
+      "taskIds": [
+        "AC-00-c1",
+        "AC-00-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P2",
+      "title": "Install a safe credential helper without disturbing existing settings",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P3",
+      "title": "Give Desktop connection details while protecting user preferences",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Verify the selected gateway without exposing credentials",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P5",
+      "title": "Validate and publish the ready change",
+      "status": "blocked",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-t1",
+        "AC-06-t2"
+      ],
+      "completed": 1,
+      "total": 3
+    },
+    {
+      "id": "P6",
+      "title": "Hand off deployed-client verification to the named owner",
+      "status": "blocked",
+      "taskIds": [
+        "AC-07-c1",
+        "AC-07-t1",
+        "AC-07-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P7",
+      "title": "Repair credential compatibility and GUI dependency resolution",
+      "status": "done",
+      "taskIds": [
+        "R1-c1",
+        "R1-t1",
+        "R2-c1",
+        "R2-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-00-c1",
+      "kind": "code",
+      "criterion": "AC-00",
+      "title": "Record six Desktop contract findings from public documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/research/claude-desktop-6850/desktop-contract.md"
+      ],
+      "note": "Prior completion preserved; file remains identical to the PR head.",
+      "planStep": {
+        "id": "P1",
+        "title": "Establish what Desktop publicly supports before configuring it"
+      },
+      "commits": [
+        "8ff8252"
+      ],
+      "started_at": "2026-10-11T14:42:38.365Z",
+      "finished_at": "2026-10-11T14:43:53.847Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; file remains identical to the PR head."
+    },
+    {
+      "id": "AC-00-t1",
+      "kind": "test",
+      "criterion": "AC-00",
+      "title": "Review six documented-or-not-documented rows and run the public-docs check",
+      "status": "done",
+      "covers": [
+        "AC-00-c1"
+      ],
+      "files": [
+        "docs/research/claude-desktop-6850/desktop-contract.md"
+      ],
+      "note": "Prior completion preserved; unchanged documentation was not revalidated in this merge check.",
+      "planStep": {
+        "id": "P1",
+        "title": "Establish what Desktop publicly supports before configuring it"
+      },
+      "started_at": "2026-10-11T14:43:53.847Z",
+      "finished_at": "2026-10-11T14:43:53.847Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged documentation was not revalidated in this merge check."
+    },
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Add repeatable Desktop setup command and helper installation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Implementation preserved unchanged; focused fixture passes on the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Install a safe credential helper without disturbing existing settings"
+      },
+      "commits": [
+        "8c87f2b"
+      ],
+      "started_at": "2026-10-11T14:43:53.847Z",
+      "finished_at": "2026-10-11T14:46:18.880Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved unchanged; focused fixture passes on the prepared merge."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run shell fixture for two setups and unchanged helper hash",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Helper hash, timestamp, permissions, and stable output assertions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Install a safe credential helper without disturbing existing settings"
+      },
+      "started_at": "2026-10-11T14:46:18.880Z",
+      "finished_at": "2026-10-11T14:46:18.880Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Helper hash, timestamp, permissions, and stable output assertions passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Use absolute CLI path and existing refresh for token-only helper output",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Existing refresh, scoped-credential validation, and dependency-resolution repairs preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Install a safe credential helper without disturbing existing settings"
+      },
+      "commits": [
+        "1ea11b3"
+      ],
+      "started_at": "2026-10-11T14:46:18.880Z",
+      "finished_at": "2026-10-11T14:47:25.132Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Existing refresh, scoped-credential validation, and dependency-resolution repairs preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run shell fixture for one token line on valid session",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Legacy and scoped credential output assertions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Install a safe credential helper without disturbing existing settings"
+      },
+      "started_at": "2026-10-11T14:47:25.132Z",
+      "finished_at": "2026-10-11T14:47:25.132Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Legacy and scoped credential output assertions passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run shell fixture for expired-unrefreshable session with empty stdout and secret-free stderr",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Exit status, empty stdout, and credential-free stderr assertions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Install a safe credential helper without disturbing existing settings"
+      },
+      "started_at": "2026-10-11T14:47:25.132Z",
+      "finished_at": "2026-10-11T14:47:25.132Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Exit status, empty stdout, and credential-free stderr assertions passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run helper with restricted PATH and unrelated working directory",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Minimal-environment and nonstandard dependency-path assertions passed; actual macOS GUI execution remains untested.",
+      "planStep": {
+        "id": "P2",
+        "title": "Install a safe credential helper without disturbing existing settings"
+      },
+      "started_at": "2026-10-11T14:47:25.132Z",
+      "finished_at": "2026-10-11T14:47:25.132Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Minimal-environment and nonstandard dependency-path assertions passed; actual macOS GUI execution remains untested."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Pin selected deployment in installed token helper",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Deployment pinning preserved unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Install a safe credential helper without disturbing existing settings"
+      },
+      "started_at": "2026-10-11T14:47:25.132Z",
+      "finished_at": "2026-10-11T14:48:30.828Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Deployment pinning preserved unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run shell fixture switching default deployment after setup",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Deployment-switch assertions passed on the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Install a safe credential helper without disturbing existing settings"
+      },
+      "commits": [
+        "054f366"
+      ],
+      "started_at": "2026-10-11T14:48:30.828Z",
+      "finished_at": "2026-10-11T14:48:30.828Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Deployment-switch assertions passed on the prepared merge."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Preserve unrelated Desktop settings or use print-only mode",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Print-only behavior preserved unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Give Desktop connection details while protecting user preferences"
+      },
+      "commits": [
+        "8faadda"
+      ],
+      "started_at": "2026-10-11T14:48:30.828Z",
+      "finished_at": "2026-10-11T14:49:19.892Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Print-only behavior preserved unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run shell fixture with pre-existing unrelated Desktop settings",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Desktop and Claude Code settings-preservation assertions passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Give Desktop connection details while protecting user preferences"
+      },
+      "started_at": "2026-10-11T14:49:19.892Z",
+      "finished_at": "2026-10-11T14:49:19.892Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Desktop and Claude Code settings-preservation assertions passed."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Add optional credential-safe models endpoint check and structured output",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Existing models check and scoped-credential repair preserved unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the selected gateway without exposing credentials"
+      },
+      "commits": [
+        "d6df119"
+      ],
+      "started_at": "2026-10-11T14:49:19.892Z",
+      "finished_at": "2026-10-11T14:51:10.883Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Existing models check and scoped-credential repair preserved unchanged."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Connect helper credential and selected gateway to the live models request",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Authenticated local stub verification passed; no deployed gateway was contacted.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the selected gateway without exposing credentials"
+      },
+      "started_at": "2026-10-11T14:51:10.883Z",
+      "finished_at": "2026-10-11T14:51:10.883Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Authenticated local stub verification passed; no deployed gateway was contacted."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run shell fixture against stub gateway and assert status, count and secret-free output",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "HTTP status, model count, request count, JSON, and secret-free output assertions passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the selected gateway without exposing credentials"
+      },
+      "started_at": "2026-10-11T14:51:10.883Z",
+      "finished_at": "2026-10-11T14:51:10.883Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "HTTP status, model count, request count, JSON, and secret-free output assertions passed."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run shell fixture for failed helper or gateway check without token disclosure",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Denial, malformed envelopes, multiline credentials, and control-character cases passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Verify the selected gateway without exposing credentials"
+      },
+      "started_at": "2026-10-11T14:51:10.883Z",
+      "finished_at": "2026-10-11T14:51:10.883Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Denial, malformed envelopes, multiline credentials, and control-character cases passed."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Expose Desktop verb in help and document installation behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp",
+        "docs/adp-cli/getting-started.md",
+        "docs/adp-cli/command-reference.md"
+      ],
+      "note": "Help assertion passed. Documentation and the existing command-manifest repair remain unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Validate and publish the ready change"
+      },
+      "commits": [
+        "2dbe308"
+      ],
+      "started_at": "2026-10-11T14:51:10.883Z",
+      "finished_at": "2026-10-11T14:55:35.273Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Help assertion passed. Documentation and the existing command-manifest repair remain unchanged."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run bash syntax, shellcheck warning level, focused setup test and help assertion",
+      "status": "open",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/gateway/cli/adp",
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Both Bash syntax checks, focused fixture, and help assertion passed on the prepared merge. ShellCheck remains unavailable and was not run.",
+      "planStep": {
+        "id": "P5",
+        "title": "Validate and publish the ready change"
+      },
+      "commits": [
+        "e5d0cc2"
+      ],
+      "started_at": "2026-10-11T14:55:35.273Z",
+      "finished_at": null,
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Both Bash syntax checks, focused fixture, and help assertion passed on the prepared merge. ShellCheck remains unavailable and was not run."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Keep setup available through existing gateway CLI bundle and update path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Distribution paths preserved; focused static assertions passed.",
+      "planStep": {
+        "id": "P6",
+        "title": "Hand off deployed-client verification to the named owner"
+      },
+      "started_at": "2026-10-11T14:55:35.273Z",
+      "finished_at": "2026-10-11T14:55:35.273Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Distribution paths preserved; focused static assertions passed."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Verify served version and clean-pod setup after deployment",
+      "status": "blocked",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [],
+      "note": "Deferred to the #7348 qualification owner after deployment; not performed and outside this merge decision.",
+      "planStep": {
+        "id": "P6",
+        "title": "Hand off deployed-client verification to the named owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the #7348 qualification owner after deployment; not performed and outside this merge decision."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Confirm Gateway CI green on ready PR head",
+      "status": "blocked",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Unfinished status preserved. No current-head CI result was obtained; the controller owns publication and required checks. No historical logs were collected.",
+      "planStep": {
+        "id": "P5",
+        "title": "Validate and publish the ready change"
+      },
+      "started_at": "2026-10-11T14:55:35.273Z",
+      "finished_at": null,
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Unfinished status preserved. No current-head CI result was obtained; the controller owns publication and required checks. No historical logs were collected."
+    },
+    {
+      "id": "AC-07-t2",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Run focused static assertion for existing CLI bundle distribution",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Image, download route, installer, and CI-filter assertions passed.",
+      "planStep": {
+        "id": "P6",
+        "title": "Hand off deployed-client verification to the named owner"
+      },
+      "commits": [
+        "1a398a6"
+      ],
+      "started_at": "2026-10-11T14:55:35.273Z",
+      "finished_at": "2026-10-11T14:55:35.273Z",
+      "run_id": "orch:631f4537-d47c-574c-af5b-153be5c1c747",
+      "attempt": 1,
+      "checkpoint_note": "Image, download route, installer, and CI-filter assertions passed."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Accept tenant-scoped credentials without removing tenant context",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Existing repair preserved unchanged; no additional correction needed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Repair credential compatibility and GUI dependency resolution"
+      },
+      "started_at": "2026-10-11T15:32:33.277Z",
+      "finished_at": "2026-10-11T15:32:33.277Z",
+      "run_id": "48023cfa-dc45-5230-99fc-410dd8759c7b",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair preserved unchanged; no additional correction needed."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify the real tenant-resolution path and authenticated models check",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Real tenant-resolution and authenticated stub models regression passed on the prepared merge.",
+      "planStep": {
+        "id": "P7",
+        "title": "Repair credential compatibility and GUI dependency resolution"
+      },
+      "started_at": "2026-10-11T15:32:33.277Z",
+      "finished_at": "2026-10-11T15:32:33.277Z",
+      "run_id": "48023cfa-dc45-5230-99fc-410dd8759c7b",
+      "attempt": 1,
+      "checkpoint_note": "Real tenant-resolution and authenticated stub models regression passed on the prepared merge."
+    },
+    {
+      "id": "R2-c1",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Preserve supported dependency locations for GUI helper execution",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Existing dependency-path repair preserved unchanged.",
+      "planStep": {
+        "id": "P7",
+        "title": "Repair credential compatibility and GUI dependency resolution"
+      },
+      "started_at": "2026-10-11T15:32:33.277Z",
+      "finished_at": "2026-10-11T15:32:33.277Z",
+      "run_id": "48023cfa-dc45-5230-99fc-410dd8759c7b",
+      "attempt": 1,
+      "checkpoint_note": "Existing dependency-path repair preserved unchanged."
+    },
+    {
+      "id": "R2-t1",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify nonstandard dependencies under a minimal GUI environment",
+      "status": "done",
+      "covers": [
+        "R2-c1"
+      ],
+      "files": [
+        "cli/tests/test-claude-desktop-setup.sh"
+      ],
+      "note": "Nonstandard Python and jq dependency-path regression passed. This is a Linux simulation, not a macOS GUI smoke test.",
+      "planStep": {
+        "id": "P7",
+        "title": "Repair credential compatibility and GUI dependency resolution"
+      },
+      "started_at": "2026-10-11T15:32:33.277Z",
+      "finished_at": "2026-10-11T15:32:33.277Z",
+      "run_id": "48023cfa-dc45-5230-99fc-410dd8759c7b",
+      "attempt": 1,
+      "checkpoint_note": "Nonstandard Python and jq dependency-path regression passed. This is a Linux simulation, not a macOS GUI smoke test."
+    }
+  ]
+}

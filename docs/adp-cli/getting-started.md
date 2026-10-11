@@ -133,6 +133,36 @@ service so bare `codex` can work; `adp daemon uninstall` removes that service.
 The daemon commands are not supported on Linux. `adp serve` runs the proxy in
 the foreground and stops with Ctrl-C.
 
+### Claude Desktop
+
+After signing in, install a credential helper tied to the selected ADP deployment:
+
+```bash
+adp claude-desktop setup
+adp claude-desktop setup --check
+```
+
+The first command prints the proposed provider (ADP gateway), Anthropic Messages
+base URL (`<your gateway>/api`), bearer authentication scheme, absolute helper
+path (`~/.adp/bin/adp-claude-desktop-token`), and the endpoint listing models
+available to your deployment and account. The helper uses ADP's existing login
+and refreshes tokens as needed. A subsequent `adp deployment use` does not
+retarget it; rerun setup under a new selection to change its target. Setup is
+repeatable and does not modify Claude Desktop or Claude Code settings. Use
+`--json` for `helper_path`, `base_url`, `deployment`, and `settings_written`
+(`false`).
+
+`--check` makes one authenticated request to the selected gateway's models
+endpoint and prints only the HTTP status and number of entitled models. It does
+not print a token; a failed login requires `adp login`. This checks ADP gateway
+authentication, **not** whether a particular Claude Desktop build accepts a
+custom gateway or invokes a credential helper. Anthropic has not publicly
+documented a writable Desktop gateway settings format; apply the printed
+values only if your Desktop build exposes compatible settings. Do not paste a
+short-lived access token into Desktop settings. See the
+[Desktop contract research](../research/claude-desktop-6850/desktop-contract.md)
+for the public documentation checked and the remaining GUI uncertainty.
+
 ### Hermes Agent
 
 [Hermes Agent](https://github.com/NousResearch/hermes-agent) (Nous Research)
