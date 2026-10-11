@@ -315,8 +315,11 @@ async def test_amended_artifact_still_needs_its_own_apply_approval(interrupted):
     )
 
 
-async def confirmed_recovery(interrupted):
-    from app.services.provider_recovery import UnstartedPlanningRecoveryService
+async def confirmed_recovery(interrupted, *, completion=False):
+    from app.services.provider_recovery import (
+        UnstartedPlanningRecoveryService,
+        SavedPlanCompletionService,
+    )
 
     lifecycle, workspace, original, service = interrupted
     ticket = await review(interrupted)
@@ -331,9 +334,9 @@ async def confirmed_recovery(interrupted):
             "UPDATE operation_reauthorizations SET expires_at=now()-interval '1 second'"
         )
         before = dict(await db.fetchrow("SELECT * FROM operation_reauthorizations"))
-    recovery = UnstartedPlanningRecoveryService(
-        lifecycle.sessions, lifecycle.composition
-    )
+    recovery = (
+        SavedPlanCompletionService if completion else UnstartedPlanningRecoveryService
+    )(lifecycle.sessions, lifecycle.composition)
     with lifecycle.actor(workspace_id=workspace.id):
         fresh = await recovery.request(
             str(workspace.id),
@@ -357,11 +360,12 @@ async def consume_fixture_recovery(lifecycle, original, fresh):
              original_key,replacement_key,source_fence,source_attempt_id,source_intent,proof,recovery_scope)
             SELECT o.operation_id,o.org_id,o.workspace_id,o.plan_digest,$2,c.approval_id,
              c.requester,c.approved_by,o.version,o.version+1,'original-step','retry-step',11,
-             'worker#1','{}','{}','unstarted-planning'
+             'worker#1','{}','{}',$3
             FROM harness_operations o JOIN harness_approval_consumption c USING(operation_id)
             WHERE o.operation_id=$1""",
             original["operation_id"],
             fresh["reauthorization_id"],
+            fresh["reauthorization_scope"],
         )
         await db.execute(
             "UPDATE harness_operations SET version=version+1 WHERE operation_id=$1",
@@ -369,11 +373,15 @@ async def consume_fixture_recovery(lifecycle, original, fresh):
         )
 
 
+@pytest.mark.parametrize("completion", [False, True])
 async def test_expired_budget_needs_fresh_explicit_decision_and_consumed_receipt(
     interrupted,
+    completion,
 ):
     lifecycle, workspace, original, _ = interrupted
-    recovery, fresh, before = await confirmed_recovery(interrupted)
+    recovery, fresh, before = await confirmed_recovery(
+        interrupted, completion=completion
+    )
     with pytest.raises(LifecycleRefused):
         await read_budget(lifecycle, original)
     with lifecycle.actor("approver", workspace.id):

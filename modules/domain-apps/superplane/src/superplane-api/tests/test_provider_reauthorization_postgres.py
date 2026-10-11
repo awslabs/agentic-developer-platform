@@ -12,6 +12,7 @@ from harness_jobs.store import _record
 from app.services.operation_approvals import ApprovalDenied
 from app.services.provider_recovery import (
     ProviderRecoveryService,
+    SavedPlanCompletionService,
     UnstartedPlanningRecoveryService,
 )
 from tests.test_dispatch_reauthorization_postgres import recovery as recovery
@@ -89,19 +90,27 @@ async def test_retry_review_and_decision_preserve_old_approval(planning_recovery
         assert await db.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
 
 
+@pytest.mark.parametrize(
+    "service_type", [UnstartedPlanningRecoveryService, SavedPlanCompletionService]
+)
 async def test_start_barrier_decision_is_separate_and_retains_original(
     planning_recovery,
+    service_type,
 ):
     context, old_service, _, workspace_id, operation, old = planning_recovery
-    service = UnstartedPlanningRecoveryService(context.sessions, context.composition)
+    service = service_type(context.sessions, context.composition)
     with context.actor(workspace_id=workspace_id):
         ticket = await service.request(
             workspace_id,
             expected_version=operation.version,
             idempotency_key=str(uuid.uuid4()),
         )
-        assert ticket["reauthorization_scope"] == "unstarted-planning"
-        assert "issued AWS sessions expired" in ticket["recovery_scope"]
+        assert ticket["reauthorization_scope"] == service_type.recovery_scope
+        assert (
+            "issued AWS sessions expired"
+            if service_type is UnstartedPlanningRecoveryService
+            else "No Terraform plan or apply is replayed"
+        ) in ticket["recovery_scope"]
         assert ticket["result"] == "pending"
     with context.actor("approver", workspace_id):
         with pytest.raises(ApprovalDenied):

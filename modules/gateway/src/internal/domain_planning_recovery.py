@@ -14,24 +14,24 @@ from src.shared.domain_provider_contract import digest
 from src.shared.models.audit import AuditLog
 
 
-def read_evidence(identity):
+def read_evidence(identity, *, completion=False):
     table, _ = tables()
     key = record_id(identity)
     item = aws_client("dynamodb").get_item(TableName=table, Key={"record_id": {"S": key}}, ConsistentRead=True).get("Item")
     if item is None or set(item) != {"record_id", "document", "revision"}:
         raise ValueError("protected planning evidence unavailable")
-    value = validate(json.loads(item["document"]["S"]))
+    value = validate(json.loads(item["document"]["S"]), completion=completion)
     if item["revision"]["S"] != digest(value) or value["record_id"] != key or any(value[k] != identity[k] for k in IDENTITY):
         raise ValueError("protected planning evidence differs")
     return value
 
 
-async def prove_unstarted(db, store, binding, operation, lease, call, *, credential_id, account, region, mappings):
+async def prove_unstarted(db, store, binding, operation, lease, call, *, credential_id, account, region, mappings, completion=False):
     from src.internal.domain_provider_recovery import require
 
     identity = {key: operation[key] for key in ("org_id", "workspace_id", "operation_id", "plan_digest")}
     identity.update(source_key=call["idempotency_key"], source_fence=lease["fence_token"])
-    evidence = await run_in_threadpool(read_evidence, identity)
+    evidence = await run_in_threadpool(read_evidence, identity, completion=completion)
     authority = await run_in_threadpool(read_authority, credential_id)
     now = datetime.now(UTC)
     checked = datetime.fromisoformat(evidence["checked_at"])
@@ -78,11 +78,12 @@ async def prove_unstarted(db, store, binding, operation, lease, call, *, credent
             and expiry.tzinfo is not None
             and expiry <= checked <= now
         )
-    require(await run_in_threadpool(read_evidence, identity) == evidence)
+    require(await run_in_threadpool(read_evidence, identity, completion=completion) == evidence)
     require(await run_in_threadpool(read_authority, credential_id) == authority)
     return {
-        "evidence_kind": "planning-start-barrier-v1",
-        "planning_started": False,
+        "evidence_kind": "saved-plan-finalization-v1" if completion else "planning-start-barrier-v1",
+        "planning_started": completion,
+        **({"apply_started": False} if completion else {}),
         "original_authority_expired": True,
         "issued_sessions_expired": True,
         "owner_evidence_id": evidence["record_id"],

@@ -592,3 +592,105 @@ async def test_attempt_extension_refuses_unbound_or_unapproved_changes(pool, cha
             await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
             == 0
         )
+
+
+async def completion_proof(operation, lease, call):
+    return {
+        "evidence_kind": "saved-plan-finalization-v1",
+        "planning_started": True,
+        "apply_started": False,
+        "original_authority_expired": True,
+        "issued_sessions_expired": True,
+        "owner_evidence_id": "protected-saved-plan",
+        "preparation_boundary": {
+            "kind": "saved-plan-finalization-v1",
+            "observation": {"offline_guard_passed": True},
+        },
+    }
+
+
+async def test_saved_plan_completion_preserves_final_attempt_and_rejects_repeat(pool):
+    record, source_lease, _ = await source(pool)
+    async with pool.acquire() as connection:
+        await connection.execute(
+            "UPDATE harness_operation_leases SET attempts=9,max_attempts=10"
+        )
+        original = dict(await connection.fetchrow("SELECT * FROM harness_operations"))
+        args = dict(
+            recovery_scope="saved-plan-completion", prove_not_started=completion_proof
+        )
+        receipt = await recover(connection, record, **args)
+        assert await recover(connection, record, **args) == receipt
+        next_lease = await acquire(
+            connection,
+            operation_id=record.operation_id,
+            holder="completion",
+            attempt_id="completion",
+        )
+        assert (next_lease.attempts, next_lease.max_attempts) == (10, 10)
+        assert next_lease.fence_token == source_lease.fence_token + 2
+        current = dict(await connection.fetchrow("SELECT * FROM harness_operations"))
+        for field in (
+            "request_payload",
+            "plan_digest",
+            "job_id",
+            "attempt_id",
+            "operation_id",
+        ):
+            assert current[field] == original[field]
+        with pytest.raises(OperationRefused, match="already consumed"):
+            await recover(
+                connection,
+                record,
+                reauthorization_id="another",
+                expected_version=record.version + 1,
+                **args,
+            )
+        with pytest.raises(Exception, match="cannot discard saved plan"):
+            async with connection.transaction():
+                await downgrade(connection, target=13)
+
+
+@pytest.mark.parametrize(
+    "change", ["scope", "guard", "started", "applied", "sessions", "extension"]
+)
+async def test_saved_completion_cannot_use_an_unstarted_proof_or_extend_attempts(
+    pool, change
+):
+    record, _, _ = await source(pool)
+
+    async def invalid(*args):
+        value = await completion_proof(*args)
+        if change == "scope":
+            value["evidence_kind"] = "planning-start-barrier-v1"
+        elif change == "guard":
+            value["preparation_boundary"]["observation"]["offline_guard_passed"] = False
+        elif change == "started":
+            value["planning_started"] = False
+        elif change == "applied":
+            value["apply_started"] = True
+        elif change == "sessions":
+            value["issued_sessions_expired"] = False
+        else:
+            value["attempt_extension"] = {"additional_attempts": 1}
+        return value
+
+    async with pool.acquire() as connection:
+        before = dict(
+            await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        )
+        with pytest.raises(OperationRefused):
+            await recover(
+                connection,
+                record,
+                recovery_scope="saved-plan-completion",
+                prove_not_started=invalid,
+            )
+        assert (
+            dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+            == before
+        )
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
+            == 0
+        )

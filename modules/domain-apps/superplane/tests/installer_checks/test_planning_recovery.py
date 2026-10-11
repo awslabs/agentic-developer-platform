@@ -505,7 +505,7 @@ def test_backend_observation_does_not_convert_uncertainty_to_absence(
         owner.empty_initial_backend(session, backend, target)
 
 
-@pytest.mark.parametrize("lock_refusal", [False, True, "socket"])
+@pytest.mark.parametrize("lock_refusal", [False, True, "socket", "saved"])
 def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
     collection, tmp_path, monkeypatch, lock_refusal
 ):
@@ -647,6 +647,44 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
                 "temporary_path_length": 122,
                 "diagnostic_sha256": "b" * 64,
             }
+        if lock_refusal == "saved":
+            from workspace_provisioning import saved_plan_validation as saved
+
+            kwargs["completion"] = True
+            del c.report["provider_lock_refusal"]
+            for name in saved.SAVED_PLAN_FILES:
+                (directory / "review" / name).write_text("fixture " + name)
+            c.report["retained_entries"] = saved.saved_plan_snapshot(directory)
+            c.report["saved_plan"] = {
+                "offline_guard_passed": True,
+                "initial_create_only": True,
+                "target": {**target, "workspace_name": "fixture"},
+                "files": {
+                    name: c.report["retained_entries"]["review/" + name]["sha256"]
+                    for name in saved.SAVED_PLAN_FILES
+                },
+            }
+            monkeypatch.setattr(
+                saved,
+                "SAVED_PLAN_RUNTIME",
+                {
+                    name: hashlib.sha256(
+                        (historical / "workspace_provisioning" / name).read_bytes()
+                    ).hexdigest()
+                    for name in saved.SAVED_PLAN_RUNTIME
+                },
+            )
+            template = c.objects["scaledjob"]["spec"]["jobTargetRef"]["template"][
+                "spec"
+            ]
+            c.objects["job"]["spec"] = probe_job(
+                template,
+                namespace=c.original["environment"]["namespace"],
+                claim_name="state",
+                identity=c.report["identity"],
+                run_id="a" * 16,
+                completion=True,
+            )["spec"]
         kwargs["source_root"] = historical / "workspace_provisioning"
         monkeypatch.setattr(
             owner.subprocess, "check_output", lambda *args, **kw: "same-revision"
@@ -662,14 +700,18 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
     proof = c.run(**kwargs)
     assert checked == [True]
     assert proof["preparation_boundary"]["kind"] == (
-        "provider-socket-refusal-v1"
+        "saved-plan-finalization-v1"
+        if lock_refusal == "saved"
+        else "provider-socket-refusal-v1"
         if lock_refusal == "socket"
         else "provider-lock-refusal-v1"
         if lock_refusal
         else "incomplete-provider-install-v1"
     )
     assert proof["preparation_boundary"]["entries"] == snapshot(directory)
-    assert proof["planning_started"] is False
+    assert proof["planning_started"] is (lock_refusal == "saved")
+    if lock_refusal == "saved":
+        assert proof["apply_started"] is False
     c.objects["configmap"]["metadata"]["uid"] = "replacement"
     with pytest.raises(ValueError):
         c.run(**kwargs)

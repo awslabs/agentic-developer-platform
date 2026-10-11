@@ -13,7 +13,11 @@ def test_create_operation_migration_is_the_single_head():
 
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["050_planning_budget_confirmation"]
+    assert scripts.get_heads() == ["051_saved_plan_completion"]
+    assert (
+        scripts.get_revision("051_saved_plan_completion").down_revision
+        == "050_planning_budget_confirmation"
+    )
     assert (
         scripts.get_revision("050_planning_budget_confirmation").down_revision
         == "049_planning_budget"

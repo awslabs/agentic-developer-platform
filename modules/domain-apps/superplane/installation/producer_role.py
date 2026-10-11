@@ -129,6 +129,7 @@ def documents(env, oidc):
                     prefix + "recover-undispatched",
                     prefix + "recover-uncredentialed",
                     prefix + "recover-unstarted-planning",
+                    prefix + "complete-saved-plan",
                 ],
             }
         ],
