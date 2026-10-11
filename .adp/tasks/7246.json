@@ -1,0 +1,493 @@
+{
+  "version": 2,
+  "issue": 7246,
+  "updated_at": "2026-10-11T23:35:19.353Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-c01",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "selection",
+      "title": "Select supported components and reject unknown tools paths",
+      "status": "done",
+      "taskIds": [
+        "TLS-C01-AC01-c1",
+        "TLS-C01-AC01-t1",
+        "TLS-C01-AC01-t2",
+        "TLS-C01-AC02-c1",
+        "TLS-C01-AC02-t1",
+        "TLS-C01-AC02-t2"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "manifest",
+      "title": "Resolve each selected component to a reviewed deployment workflow",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C01-AC03-c1",
+        "TLS-C01-AC03-c-wire",
+        "TLS-C01-AC03-t1",
+        "TLS-C01-AC03-t2",
+        "TLS-C01-AC03-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "release",
+      "title": "Deploy a reviewed context revision and record its image digest",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C01-AC04-c1",
+        "TLS-C01-AC04-t1",
+        "TLS-C01-AC04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "docs",
+      "title": "Explain how tools deployments are selected and verified",
+      "status": "done",
+      "taskIds": [
+        "TLS-C01-AC05-c1",
+        "TLS-C01-AC05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Preserve deployment trust checks with engine-selected revisions",
+      "status": "done",
+      "taskIds": [
+        "TLS-C01-CI-c1",
+        "TLS-C01-CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-C01-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-C01-AC01",
+      "title": "Map supported tools paths to their deployment components",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_workflows.py"
+      ],
+      "note": "Prior completion preserved; component-selection implementation is unchanged by this CI repair.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select supported components and reject unknown tools paths"
+      },
+      "commits": [
+        "9ec9616"
+      ],
+      "started_at": "2026-10-11T22:26:40.481Z",
+      "finished_at": "2026-10-11T22:28:13.205Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; component-selection implementation is unchanged by this CI repair."
+    },
+    {
+      "id": "TLS-C01-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-C01-AC01",
+      "title": "Run unit path-selection tests for platform, interceptor, facade and door paths",
+      "status": "done",
+      "covers": [
+        "TLS-C01-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py"
+      ],
+      "note": "Prior prepared-merge test evidence retained; unchanged paths were not retested in this workflow-only repair.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select supported components and reject unknown tools paths"
+      },
+      "started_at": "2026-10-11T22:28:13.205Z",
+      "finished_at": "2026-10-11T22:28:13.205Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Prior prepared-merge test evidence retained; unchanged paths were not retested in this workflow-only repair."
+    },
+    {
+      "id": "TLS-C01-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-C01-AC01",
+      "title": "Run unit test that platform changes are not skipped or rejected",
+      "status": "done",
+      "covers": [
+        "TLS-C01-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py"
+      ],
+      "note": "Prior passing mixed documentation/platform selection evidence retained.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select supported components and reject unknown tools paths"
+      },
+      "started_at": "2026-10-11T22:28:13.205Z",
+      "finished_at": "2026-10-11T22:28:13.205Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing mixed documentation/platform selection evidence retained."
+    },
+    {
+      "id": "TLS-C01-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-C01-AC02",
+      "title": "Preserve rejection for unmapped tools paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_workflows.py"
+      ],
+      "note": "Previously verified fail-closed implementation remains unchanged.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select supported components and reject unknown tools paths"
+      },
+      "commits": [
+        "b06ffd2"
+      ],
+      "started_at": "2026-10-11T22:28:13.205Z",
+      "finished_at": "2026-10-11T22:29:27.020Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Previously verified fail-closed implementation remains unchanged."
+    },
+    {
+      "id": "TLS-C01-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-C01-AC02",
+      "title": "Run unit rejection test for an unsupported tools path",
+      "status": "done",
+      "covers": [
+        "TLS-C01-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py"
+      ],
+      "note": "Prior passing unsupported-path rejection evidence retained.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select supported components and reject unknown tools paths"
+      },
+      "started_at": "2026-10-11T22:29:27.020Z",
+      "finished_at": "2026-10-11T22:29:27.020Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing unsupported-path rejection evidence retained."
+    },
+    {
+      "id": "TLS-C01-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-C01-AC02",
+      "title": "Run negative-path test that unsupported tools changes fail rather than skip",
+      "status": "done",
+      "covers": [
+        "TLS-C01-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py"
+      ],
+      "note": "Prior passing mixed supported/unsupported-path rejection evidence retained.",
+      "planStep": {
+        "id": "selection",
+        "title": "Select supported components and reject unknown tools paths"
+      },
+      "started_at": "2026-10-11T22:29:27.020Z",
+      "finished_at": "2026-10-11T22:29:27.020Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing mixed supported/unsupported-path rejection evidence retained."
+    },
+    {
+      "id": "TLS-C01-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-C01-AC03",
+      "title": "Add three deployable entries to the packaged manifest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_manifest.py",
+        "modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml"
+      ],
+      "note": "Existing entries remain unchanged and unresolved pending verified targets and immutable approvals.",
+      "planStep": {
+        "id": "manifest",
+        "title": "Resolve each selected component to a reviewed deployment workflow"
+      },
+      "commits": [
+        "3eb22a7"
+      ],
+      "started_at": "2026-10-11T22:29:27.020Z",
+      "finished_at": "2026-10-11T22:32:11.767Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Existing entries remain unchanged and unresolved pending verified targets and immutable approvals."
+    },
+    {
+      "id": "TLS-C01-AC03-c-wire",
+      "kind": "code",
+      "criterion": "TLS-C01-AC03",
+      "title": "Connect selected components to manifest workflow and verification contracts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_workflows.py"
+      ],
+      "note": "Prior completion and integration-test evidence retained; implementation unchanged.",
+      "planStep": {
+        "id": "manifest",
+        "title": "Resolve each selected component to a reviewed deployment workflow"
+      },
+      "commits": [
+        "9e40fab"
+      ],
+      "started_at": "2026-10-11T22:32:11.767Z",
+      "finished_at": "2026-10-11T22:33:17.231Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and integration-test evidence retained; implementation unchanged."
+    },
+    {
+      "id": "TLS-C01-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-C01-AC03",
+      "title": "Run manifest unit tests for unique dev entry, workflow, target and adapter",
+      "status": "done",
+      "covers": [
+        "TLS-C01-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py"
+      ],
+      "note": "Prior manifest test evidence retained; registered-connection resolution remains unverified.",
+      "planStep": {
+        "id": "manifest",
+        "title": "Resolve each selected component to a reviewed deployment workflow"
+      },
+      "started_at": "2026-10-11T22:32:11.767Z",
+      "finished_at": "2026-10-11T22:32:11.767Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Prior manifest test evidence retained; registered-connection resolution remains unverified."
+    },
+    {
+      "id": "TLS-C01-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-C01-AC04",
+      "title": "Accept guarded engine inputs and publish the knowledge-door release artifact",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/agent-context-deploy.yml",
+        "modules/agent-context/scripts/door_release_evidence.py"
+      ],
+      "note": "Restored triggering-commit ancestry verification alongside engine checks. Release-artifact behavior remains covered by passing focused tests.",
+      "planStep": {
+        "id": "release",
+        "title": "Deploy a reviewed context revision and record its image digest"
+      },
+      "commits": [
+        "5626411"
+      ],
+      "started_at": "2026-10-11T22:33:17.231Z",
+      "finished_at": "2026-10-11T22:36:21.585Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Restored triggering-commit ancestry verification alongside engine checks. Release-artifact behavior remains covered by passing focused tests."
+    },
+    {
+      "id": "TLS-C01-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-C01-AC04",
+      "title": "Run local workflow contract checks for revision guard and release artifact",
+      "status": "done",
+      "covers": [
+        "TLS-C01-AC04-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/unit/test_door_release_evidence.py"
+      ],
+      "note": "Focused context/workflow suite now passes 87 tests, including eight new source-verification shell cases.",
+      "planStep": {
+        "id": "release",
+        "title": "Deploy a reviewed context revision and record its image digest"
+      },
+      "started_at": "2026-10-11T22:36:21.585Z",
+      "finished_at": "2026-10-11T22:36:21.585Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Focused context/workflow suite now passes 87 tests, including eight new source-verification shell cases."
+    },
+    {
+      "id": "TLS-C01-AC04-t2",
+      "kind": "test",
+      "criterion": "TLS-C01-AC04",
+      "title": "Verify digest-bearing artifact from protected-environment workflow run",
+      "status": "blocked",
+      "covers": [
+        "TLS-C01-AC04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: engine and protected-environment reviewer own the post-merge L1 deployment and artifact verification. No live deployment was attempted.",
+      "planStep": {
+        "id": "release",
+        "title": "Deploy a reviewed context revision and record its image digest"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engine and protected-environment reviewer own the post-merge L1 deployment and artifact verification. No live deployment was attempted."
+    },
+    {
+      "id": "TLS-C01-AC05-c1",
+      "kind": "code",
+      "criterion": "TLS-C01-AC05",
+      "title": "Explain the deployment mapping and release contract in public tools documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Previously completed documentation remains unchanged.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain how tools deployments are selected and verified"
+      },
+      "commits": [
+        "09fc6ab"
+      ],
+      "started_at": "2026-10-11T22:36:21.585Z",
+      "finished_at": "2026-10-11T22:37:24.715Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed documentation remains unchanged."
+    },
+    {
+      "id": "TLS-C01-AC05-t1",
+      "kind": "test",
+      "criterion": "TLS-C01-AC05",
+      "title": "Check public docs safety and review the documentation diff",
+      "status": "done",
+      "covers": [
+        "TLS-C01-AC05-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Prior public-doc result retained: 1,496 files, zero findings. No documentation changed in this repair.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain how tools deployments are selected and verified"
+      },
+      "started_at": "2026-10-11T22:37:24.715Z",
+      "finished_at": "2026-10-11T22:37:24.715Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Prior public-doc result retained: 1,496 files, zero findings. No documentation changed in this repair."
+    },
+    {
+      "id": "TLS-C01-AC03-t2",
+      "kind": "test",
+      "criterion": "TLS-C01-AC03",
+      "title": "Run unit integration test from changed paths to packaged manifest selection",
+      "status": "done",
+      "covers": [
+        "TLS-C01-AC03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py"
+      ],
+      "note": "Prior passing entry-selection and facade-rejection evidence retained.",
+      "planStep": {
+        "id": "manifest",
+        "title": "Resolve each selected component to a reviewed deployment workflow"
+      },
+      "started_at": "2026-10-11T22:33:17.231Z",
+      "finished_at": "2026-10-11T22:33:17.231Z",
+      "run_id": "orch:515614fd-251f-592e-a52f-8ddc181b095c",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing entry-selection and facade-rejection evidence retained."
+    },
+    {
+      "id": "TLS-C01-AC03-t3",
+      "kind": "test",
+      "criterion": "TLS-C01-AC03",
+      "title": "Verify tools-platform resolution against the registered dev connection",
+      "status": "blocked",
+      "covers": [
+        "TLS-C01-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py"
+      ],
+      "note": "Unchanged acceptance item: operator verification of connection/targets and platform-owner approval of immutable pins remain outstanding, outside this CI repair.",
+      "planStep": {
+        "id": "manifest",
+        "title": "Resolve each selected component to a reviewed deployment workflow"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged acceptance item: operator verification of connection/targets and platform-owner approval of immutable pins remain outstanding, outside this CI repair."
+    },
+    {
+      "id": "TLS-C01-CI-c1",
+      "kind": "code",
+      "criterion": "Required policies-and-workflows check",
+      "title": "Restore triggering-commit ancestry verification before deployment authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/agent-context-deploy.yml"
+      ],
+      "note": "Mechanical repair restores the existing reviewed-history guard and its triggering-commit ancestor check without removing engine checks or modifying required policy tests.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Preserve deployment trust checks with engine-selected revisions"
+      },
+      "started_at": "2026-10-11T23:35:19.353Z",
+      "finished_at": "2026-10-11T23:35:19.353Z",
+      "run_id": "c4037502-442f-5bae-b71e-9d433b8702bb",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair restores the existing reviewed-history guard and its triggering-commit ancestor check without removing engine checks or modifying required policy tests."
+    },
+    {
+      "id": "TLS-C01-CI-t1",
+      "kind": "test",
+      "criterion": "Required policies-and-workflows check",
+      "title": "Verify trust contracts and refusal before deployment authority",
+      "status": "done",
+      "covers": [
+        "TLS-C01-CI-c1"
+      ],
+      "files": [
+        "modules/agent-context/tests/unit/test_door_release_evidence.py",
+        "platform/automation-infra/tests/test_trust_contract.py"
+      ],
+      "note": "Reproduced the failure before repair. CI-pinned Python automation suite: 182 passed. Focused context/workflow suite: 87 passed. Ruff and diff checks passed. Terraform tests and remote required-check completion remain with the controller.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Preserve deployment trust checks with engine-selected revisions"
+      },
+      "started_at": "2026-10-11T23:35:19.353Z",
+      "finished_at": "2026-10-11T23:35:19.353Z",
+      "run_id": "c4037502-442f-5bae-b71e-9d433b8702bb",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the failure before repair. CI-pinned Python automation suite: 182 passed. Focused context/workflow suite: 87 passed. Ruff and diff checks passed. Terraform tests and remote required-check completion remain with the controller."
+    }
+  ]
+}

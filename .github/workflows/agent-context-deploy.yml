@@ -11,6 +11,7 @@
 # =============================================================================
 
 name: Agent Context Deploy
+run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || '' }}
 
 on:
   # Auto-deploy: chain off a successful image build on main so a merge that
@@ -24,6 +25,21 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      adp_correlation:
+        description: 'Engine delivery correlation; empty for manual operation.'
+        required: false
+        default: ''
+        type: string
+      adp_source_revision:
+        description: 'Engine-approved immutable source commit.'
+        required: false
+        default: ''
+        type: string
+      adp_definition_revision:
+        description: 'Expected workflow definition revision.'
+        required: false
+        default: ''
+        type: string
       customer_account_id:
         description: 'Target AWS account ID (12 digits). Overrides config file.'
         required: false
@@ -104,14 +120,42 @@ jobs:
       id-token: write
 
     steps:
-      - uses: actions/checkout@v7
-
-      - name: Verify source belongs to reviewed main history
-        shell: bash
+      - name: Guard engine delivery inputs
+        env:
+          ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
+          ADP_SOURCE: ${{ inputs.adp_source_revision || '' }}
+          ADP_DEFINITION: ${{ inputs.adp_definition_revision || '' }}
+          ACTUAL_DEFINITION: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
+          if [ -n "$ADP_CORRELATION$ADP_SOURCE$ADP_DEFINITION" ]; then
+            [[ "$ADP_CORRELATION" =~ ^[0-9a-f]{64}$ ]]
+            [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
+            test "$ADP_DEFINITION" = "$ACTUAL_DEFINITION"
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.adp_source_revision || github.sha }}
+          fetch-depth: 0
+
+      - name: Verify source belongs to reviewed main history
+        env:
+          ADP_SOURCE: ${{ inputs.adp_source_revision || github.sha }}
+          ADP_DEFINITION: ${{ github.workflow_sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$ADP_SOURCE"
           git fetch --no-tags origin "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$ADP_DEFINITION"
+          git merge-base --is-ancestor "$ADP_SOURCE" "origin/$DEFAULT_BRANCH"
+          git merge-base --is-ancestor "$ADP_DEFINITION" "$GITHUB_SHA"
+          git show "$ADP_DEFINITION:.github/workflows/agent-context-deploy.yml" | cmp - .github/workflows/agent-context-deploy.yml
 
       - name: Establish trusted deployment identity
         uses: ./.github/actions/trusted-deployment
@@ -433,6 +477,8 @@ jobs:
           fi
 
       - name: Deploy Context MCP Server (Door)
+        env:
+          ADP_ENGINE_SOURCE: ${{ inputs.adp_source_revision || '' }}
         run: |
           cd modules/agent-context
           source scripts/_common.sh
@@ -441,15 +487,23 @@ jobs:
           # Resolve context-mcp image from ECR (same pattern as LiteLLM)
           CONTEXT_MCP_REPO="adp-${ENVIRONMENT}-agent-context-context-mcp"
           CONTEXT_MCP_ECR="${ECR_REGISTRY}/${CONTEXT_MCP_REPO}"
-          LATEST_TAG=$(aws ecr describe-images --repository-name "${CONTEXT_MCP_REPO}" \
-            --region ${{ env.AWS_REGION }} --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageTags[0]' \
-            --output text 2>/dev/null || echo "")
-          if [ -n "$LATEST_TAG" ] && [ "$LATEST_TAG" != "None" ]; then
-            export CONTEXT_MCP_IMAGE="${CONTEXT_MCP_ECR}:${LATEST_TAG}"
-            echo "Using ECR image: ${CONTEXT_MCP_IMAGE}"
+          if [ -n "$ADP_ENGINE_SOURCE" ]; then
+            DIGEST=$(aws ecr describe-images --repository-name "$CONTEXT_MCP_REPO" \
+              --image-ids "imageTag=$ADP_ENGINE_SOURCE" --region "$AWS_REGION" \
+              --query 'imageDetails[0].imageDigest' --output text)
+            [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+            export CONTEXT_MCP_IMAGE="${CONTEXT_MCP_ECR}@${DIGEST}"
           else
-            echo "::warning::No ECR image found for context-mcp. Using default: ${CONTEXT_MCP_IMAGE}"
-            echo "Run the images-build workflow to build the context-mcp image first."
+            LATEST_TAG=$(aws ecr describe-images --repository-name "${CONTEXT_MCP_REPO}" \
+              --region "$AWS_REGION" --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageTags[0]' \
+              --output text 2>/dev/null || echo "")
+            if [ -n "$LATEST_TAG" ] && [ "$LATEST_TAG" != "None" ]; then
+              export CONTEXT_MCP_IMAGE="${CONTEXT_MCP_ECR}:${LATEST_TAG}"
+              echo "Using ECR image: ${CONTEXT_MCP_IMAGE}"
+            else
+              echo "::warning::No ECR image found for context-mcp. Using default: ${CONTEXT_MCP_IMAGE}"
+              echo "Run the images-build workflow to build the context-mcp image first."
+            fi
           fi
 
           DOOR_VERIFICATION_KEYS_SHA256=$(python3 scripts/ensure-door-identity.py --namespace "${NAMESPACE}")
@@ -611,9 +665,39 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Record bounded knowledge-door release and context
+        if: github.event_name == 'workflow_dispatch' && inputs.adp_correlation != ''
+        env:
+          ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+          ADP_INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          ADP_INPUT_CUSTOMER_ACCOUNT_ID: ${{ inputs.customer_account_id || '' }}
+          ADP_INPUT_CUSTOMER_AWS_LABEL: ${{ inputs.customer_aws_label || '' }}
+          ADP_INPUT_CUSTOMER_USER_ID: ${{ inputs.customer_user_id || '' }}
+        run: python3 modules/agent-context/scripts/door_release_evidence.py
+
+      - name: Publish knowledge-door deployment context
+        if: github.event_name == 'workflow_dispatch' && inputs.adp_correlation != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: adp-deployment-context-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/adp-deployment-context/deployment-context.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish knowledge-door release
+        if: github.event_name == 'workflow_dispatch' && inputs.adp_correlation != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: adp-release-knowledge-door-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/adp-release-knowledge-door/release.json
+          if-no-files-found: error
+          retention-days: 7
+
   promote-deepwiki:
     name: Promote DeepWiki image only
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.deepwiki_only == true && inputs.ingestion_only != true
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.deepwiki_only == true && inputs.ingestion_only != true && inputs.adp_correlation == '' && inputs.adp_source_revision == '' && inputs.adp_definition_revision == ''
     runs-on: arc-runner-org
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 15
@@ -663,7 +747,7 @@ jobs:
 
   promote-ingestion:
     name: Promote ingestion image only
-    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ingestion_only == true && inputs.deepwiki_only != true
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.ingestion_only == true && inputs.deepwiki_only != true && inputs.adp_correlation == '' && inputs.adp_source_revision == '' && inputs.adp_definition_revision == ''
     runs-on: arc-runner-org
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 15

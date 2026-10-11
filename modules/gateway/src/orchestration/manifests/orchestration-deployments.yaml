@@ -225,3 +225,78 @@ entries:
     rollback_adapter: ~
 
     docs_only: false
+
+  - entry_id: adp-dev-tools-platform
+    status: unresolved
+    unresolved_reason: >-
+      Environment owner must verify the dev connection and physical AgentCore gateway
+      target; platform owner must deliver and review tools-platform-deploy.yml,
+      then pin its definition and exact release revision before enabling.
+    connection_id: ~
+    component_selectors:
+      - tools-platform
+    resource_kind: ~
+    resource_id: ~
+    workflow:
+      path: .github/workflows/tools-platform-deploy.yml
+      definition_revision: ~
+      allowed_inputs:
+        environment:
+          - dev
+        customer_account_id: ~
+        customer_user_id: ~
+        customer_aws_label: ~
+    artifact_revision: ~
+    verification_adapter: agentcore-gateway-verification
+    rollback_adapter: ~
+    docs_only: false
+
+  - entry_id: adp-dev-tools-interceptor
+    status: unresolved
+    unresolved_reason: >-
+      Environment owner must verify the dev connection and physical Lambda target;
+      platform owner must deliver and review tools-interceptor-deploy.yml, then
+      pin its definition and exact release revision before enabling.
+    connection_id: ~
+    component_selectors:
+      - tools-interceptor
+    resource_kind: ~
+    resource_id: ~
+    workflow:
+      path: .github/workflows/tools-interceptor-deploy.yml
+      definition_revision: ~
+      allowed_inputs:
+        environment:
+          - dev
+        customer_account_id: ~
+        customer_user_id: ~
+        customer_aws_label: ~
+    artifact_revision: ~
+    verification_adapter: lambda-version-verification
+    rollback_adapter: ~
+    docs_only: false
+
+  - entry_id: adp-dev-knowledge-door
+    status: unresolved
+    unresolved_reason: >-
+      Environment owner must verify the dev connection and physical Door target;
+      platform owner must review the updated agent-context-deploy.yml and pin its
+      definition and exact Door release revision before enabling.
+    connection_id: ~
+    component_selectors:
+      - knowledge-door
+    resource_kind: ~
+    resource_id: ~
+    workflow:
+      path: .github/workflows/agent-context-deploy.yml
+      definition_revision: ~
+      allowed_inputs:
+        environment:
+          - dev
+        customer_account_id: ~
+        customer_user_id: ~
+        customer_aws_label: ~
+    artifact_revision: ~
+    verification_adapter: door-identity-verification
+    rollback_adapter: ~
+    docs_only: false

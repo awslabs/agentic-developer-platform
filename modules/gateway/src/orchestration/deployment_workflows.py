@@ -106,6 +106,14 @@ def components_for_paths(paths):
             components.add("gateway-frontend")
         elif path.startswith("modules/gateway/alembic/") or path == ".github/workflows/run-gateway-migrations.yml":
             components.add("gateway-migrations")
+        elif path.startswith("modules/tools/platform/"):
+            components.add("tools-platform")
+        elif path.startswith("modules/tools/facade/"):
+            components.add("tools-facade")
+        elif path.startswith("modules/tools/interceptor/"):
+            components.add("tools-interceptor")
+        elif path.startswith("modules/agent-context/door/"):
+            components.add("knowledge-door")
         elif path.startswith("modules/gateway/tests/") or path.startswith(("tests/", "docs/", "aidlc/")) or path.endswith(".md"):
             continue
         elif path.startswith("modules/gateway/") or path == ".github/workflows/gateway-deploy.yml":
@@ -117,6 +125,20 @@ def components_for_paths(paths):
         else:
             raise CycleBlockedError("deployment_component_unmapped", BlockCode.HUMAN_INPUT_REQUIRED)
     return tuple(sorted(components or {"documentation"}))
+
+
+def select_deployment_entries(manifest, components, connection_ids):
+    entries = {
+        entry.entry_id: entry
+        for component in components
+        for entry in manifest.entries
+        if entry.covers(component) and (entry.connection_id in connection_ids or entry.connection_id is None)
+    }
+    if len(entries) > 32:
+        raise CycleBlockedError("deployment_manifest_selection_limit", BlockCode.HUMAN_INPUT_REQUIRED)
+    if any(not any(entry.covers(component) for entry in entries.values()) for component in components):
+        raise CycleBlockedError("deployment_component_has_no_approved_manifest", BlockCode.HUMAN_INPUT_REQUIRED)
+    return entries
 
 
 @dataclass(frozen=True)
@@ -229,16 +251,7 @@ class WorkflowServices:
             manifest = self.manifest_loader()
             paths = await self.provider.changed_files(binding)
             components = components_for_paths(paths)
-            entries = {
-                entry.entry_id: entry
-                for component in components
-                for entry in manifest.entries
-                if entry.covers(component) and (entry.connection_id in policy.environment_connection_ids or entry.connection_id is None)
-            }
-            if len(entries) > 32:
-                raise CycleBlockedError("deployment_manifest_selection_limit", BlockCode.HUMAN_INPUT_REQUIRED)
-            if any(not any(entry.covers(component) for entry in entries.values()) for component in components):
-                raise CycleBlockedError("deployment_component_has_no_approved_manifest", BlockCode.HUMAN_INPUT_REQUIRED)
+            entries = select_deployment_entries(manifest, components, policy.environment_connection_ids)
             completed = {(row.detail or {}).get("manifest_entry_id") for row in rows if (row.detail or {}).get("runtime_verified") is True}
             remaining = [entry for key, entry in sorted(entries.items()) if key not in completed]
             if not remaining:

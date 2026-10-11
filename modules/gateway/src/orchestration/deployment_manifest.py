@@ -201,13 +201,16 @@ class TargetBlockCode(StrEnum):
 
 @dataclass(frozen=True)
 class WorkflowRef:
-    """An approved pipeline, pinned by path **and** immutable definition revision.
+    """A pipeline path, pinned to an immutable definition when approved.
 
-    Both halves are required and they do different jobs. `path` says where the
+    Both halves are required to enable an entry. `path` says where the
     definition lives; `definition_revision` says *which version of it* was
     approved. Only the second is immutable, and it is the one that makes the
     approval meaningful — see the module docstring on why a path alone approves a
     filename rather than a pipeline.
+
+    An unresolved entry may leave the revision unset until that workflow exists;
+    such an entry cannot dispatch.
 
     `allowed_inputs` maps an input name to the exact set of values permitted for
     it. An empty value set is meaningful and is **not** "any value": it means the
@@ -220,7 +223,7 @@ class WorkflowRef:
     """
 
     path: str
-    definition_revision: str
+    definition_revision: str | None
     allowed_inputs: dict[str, frozenset[str]] = field(default_factory=dict)
     correlation_input: str | None = None
 
@@ -234,7 +237,7 @@ class WorkflowRef:
                 "invalid_workflow_path",
                 f"A workflow path must be a repository-relative .github/workflows/*.yml file; got {self.path!r}.",
             )
-        if not _FULL_SHA.match(str(self.definition_revision or "")):
+        if self.definition_revision is not None and not _FULL_SHA.match(str(self.definition_revision)):
             # Refused rather than normalized. An abbreviation cannot be expanded
             # here without reading the repository, and this module makes no such
             # call — so accepting one would store an approval whose subject this
@@ -543,6 +546,8 @@ class ManifestEntry:
                 # exact failure this check exists to prevent.
                 required.append("artifact_revision")
             missing = [name for name in required if not getattr(self, name)]
+            if self.workflow is not None and self.workflow.definition_revision is None:
+                missing.append("workflow.definition_revision")
             if missing:
                 raise ManifestError(
                     "incomplete_manifest_entry",
@@ -978,7 +983,7 @@ def _parse_workflow(raw: object) -> WorkflowRef | None:
 
     return WorkflowRef(
         path=str(raw.get("path") or ""),
-        definition_revision=str(raw.get("definition_revision") or ""),
+        definition_revision=raw.get("definition_revision", ""),
         allowed_inputs=allowed,
         correlation_input=raw.get("correlation_input"),
     )

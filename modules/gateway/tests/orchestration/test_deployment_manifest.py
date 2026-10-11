@@ -927,8 +927,8 @@ class TestShippedManifest:
             else:
                 assert entry.unresolved_reason, entry.entry_id
 
-    def test_every_shipped_workflow_path_exists_in_this_repository(self):
-        """A pinned path that does not exist is an approval for nothing.
+    def test_every_enabled_workflow_exists_and_pending_workflows_are_unpinned(self):
+        """Missing workflows may be recorded as unresolved, never enabled.
 
         Only the path is checked here, not the revision: resolving a SHA needs git
         history the test environment may not have, and #5151 owns the
@@ -943,7 +943,11 @@ class TestShippedManifest:
         for entry in manifest.entries:
             if entry.workflow is None:
                 continue
-            assert (repo_root / entry.workflow.path).is_file(), f"{entry.entry_id} pins a missing workflow: {entry.workflow.path}"
+            if (repo_root / entry.workflow.path).is_file():
+                continue
+            assert entry.status is EntryStatus.UNRESOLVED, entry.entry_id
+            assert entry.workflow.definition_revision is None, entry.entry_id
+            assert entry.workflow.path.rsplit("/", 1)[-1] in entry.unresolved_reason, entry.entry_id
 
     def test_no_shipped_entry_approves_a_non_dev_environment(self):
         """The pilot manifest approves dev only.
@@ -957,3 +961,37 @@ class TestShippedManifest:
             if entry.workflow is None:
                 continue
             assert entry.workflow.allowed_inputs.get("environment", frozenset()) <= frozenset({"dev"}), entry.entry_id
+
+    @pytest.mark.parametrize(
+        ("component", "workflow_path", "adapter"),
+        [
+            ("tools-platform", ".github/workflows/tools-platform-deploy.yml", "agentcore-gateway-verification"),
+            ("tools-interceptor", ".github/workflows/tools-interceptor-deploy.yml", "lambda-version-verification"),
+            ("knowledge-door", ".github/workflows/agent-context-deploy.yml", "door-identity-verification"),
+        ],
+    )
+    def test_new_dev_component_has_one_safe_entry(self, component, workflow_path, adapter):
+        manifest = load_packaged_manifest()
+        matches = [entry for entry in manifest.entries if entry.covers(component)]
+        assert len(matches) == 1
+        entry = matches[0]
+        assert entry.workflow.path == workflow_path
+        assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
+        assert entry.verification_adapter == adapter
+        assert entry.status is EntryStatus.UNRESOLVED
+        assert entry.connection_id is None
+        assert entry.workflow.definition_revision is None
+        assert entry.artifact_revision is None
+        resolution = resolve_manifest_entry(
+            manifest,
+            entry_id=entry.entry_id,
+            component=component,
+            policy_connection_ids=frozenset(),
+            target_lookup=lambda _: None,
+        )
+        assert resolution.block.code is TargetBlockCode.TARGET_UNRESOLVED
+
+    def test_unpinned_workflow_can_only_be_recorded_as_unresolved(self):
+        pending = WorkflowRef(path=".github/workflows/tools-platform-deploy.yml", definition_revision=None)
+        with pytest.raises(ManifestError, match="workflow.definition_revision"):
+            _enabled_entry(workflow=pending)

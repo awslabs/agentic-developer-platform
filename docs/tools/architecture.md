@@ -340,14 +340,12 @@ route [TLS-S10], consent toggles [TLS-S08] and tenant entitlements [TLS-S17]; th
 because they are gateway changes. The one shared artefact is the `adp mcp` shim, which ships in the adp CLI
 bundle under `modules/gateway/cli` and therefore runs the CLI tests in gateway CI when it changes.
 
-**Continuous deployment to dev.** Every tools workflow has two triggers: `push` to `main`, path-filtered to its
-component, which deploys to dev on every merge under the GitHub environment `adp-tools-deploy-dev` with no manual
-reviewer; and `workflow_dispatch` with the engine inputs for correlated or manual runs. Prod is dispatch-only
-behind a reviewer. The tools component has no assistant protected paths, so the assistant deploy-boundary guard
-does not apply to it; what guards it is `main`-only push, digest-pinned artifacts and D3 health verification after
-each roll. The engine's D1 manifest (verified environment connection + reviewed, pinned `artifact_revision` per
-entry) is an approval-per-release model and is therefore not used for dev CD; it can be enabled later for
-engine-dispatched deploys without changing the workflows.
+**Planned continuous deployment to dev.** TLS-C02/C03 own the tools deploy workflows and their triggers;
+this foundation story does not add them. Future path-filtered `push` runs on `main` and manual
+`workflow_dispatch` runs remain distinct from engine delivery. An engine dispatch requires an enabled,
+reviewed D1 manifest entry, the exact approved release revision, and a verified environment connection
+and physical target; the entries added here are unresolved, so they cannot dispatch yet. Protected GitHub
+environments control deployment authority and required reviewers; agents do not acquire an AWS role.
 
 **Who runs the pipelines: an agent, through GitHub Actions only.** Each live wave opens with a deployment-execution
 story (`TLS-X01`–`X05`) in which an engine agent dispatches that wave's workflows to dev with the engine inputs,
@@ -359,10 +357,12 @@ environments or secrets, and never dispatches `gateway-deploy.yml` with the huma
 changes in this epic are released by the environment reviewer, and the agent verifies that run like any other.
 The live gate that follows is then a human decision on verified evidence, not a deployment step.
 
-Every component ships through a workflow implementing the engine deployment contract — inputs
-`adp_correlation`, `adp_source_revision`, `adp_definition_revision`, a bounded context, an
-`adp-release-<component>` artifact — running on `arc-runner-org`, released by the protected GitHub environment's
-reviewer, and verified by a registered D3 adapter before the engine counts it as deployed.
+The engine deployment contract calls for inputs `adp_correlation`, `adp_source_revision` and
+`adp_definition_revision`, a bounded context and an `adp-release-<component>-<attempt>` artifact. The
+named workflow runs on `arc-runner-org` under its protected GitHub environment; its reviewer releases
+that job and a registered D3 adapter must verify the deployed target before the engine counts it as
+runtime-verified. This story adapts the existing Door workflow; the two tools workflows and D3
+adapters are owned by TLS-C02/C03/C04.
 
 | Component | Paths → component (`components_for_paths`) | Deploy workflow | D3 adapter | Story |
 |---|---|---|---|---|
@@ -375,10 +375,25 @@ reviewer, and verified by a registered D3 adapter before the engine counts it as
 | frontend | `modules/gateway/frontend/**` | `gateway-frontend-deploy.yml` | `gateway-health-verification` | existing |
 | live evidence | — | `tools-live-evaluation.yml` (dispatch-only; headless MCP client as test users) | — | TLS-C06 |
 
-**Current:** `components_for_paths` has no entry for `modules/tools/**` or `modules/agent-context/**`
-(`deployment_component_unmapped`), and the packaged D1 manifest holds only two gateway entries, both
-`unresolved`. Resolving the dev environment connection is a platform-admin prerequisite for granting the
-engine's `deploy` action; until then the environment reviewer dispatches the same workflows with the engine inputs.
+**TLS-C01 foundation state (not a deployment claim):** Changes under `modules/tools/platform/**`,
+`modules/tools/interceptor/**` and `modules/agent-context/door/**` now map to their respective components;
+`modules/tools/facade/**` maps to the separate `tools-facade` component, whose manifest and workflow
+belong to TLS-C07. Other tools paths still fail with `deployment_component_unmapped` rather than being
+silently ignored. The packaged D1 manifest adds one dev entry each for tools-platform, tools-interceptor
+and knowledge-door, with the workflow and D3 adapter names in the table. All three entries are
+`unresolved`: no dev connection ID, physical target, immutable workflow pin or approved release has
+been invented. Tools-platform and tools-interceptor workflows do not exist yet (TLS-C02/C03). The
+engine identifies these entries but refuses dispatch until the environment owner verifies the dev
+connection and target and the platform owner reviews and pins each workflow and release.
+
+For an engine-triggered Door run, `agent-context-deploy.yml` validates the complete engine input triplet
+and a reviewed main-ancestor source, deploys the context-mcp image from the approved source tag by ECR
+digest, and reads back the deployment and running replicas before recording bounded context and
+`adp-release-knowledge-door-<attempt>/release.json` with the digest. A mismatch fails the job instead
+of producing a release. Manual and image-build deployments retain their previous paths; those runs do
+not publish this engine receipt. This local contract does not prove a live deployment: the engine and
+protected-environment reviewer own the L1 workflow run and artifact, and the D3 adapter (TLS-C04)
+checks the deployed target against that release.
 
 ### Lifecycle rollout and rollback
 
