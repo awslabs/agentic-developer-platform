@@ -166,6 +166,138 @@ class TestOpenAIRoutes:
             assert "object" in model
             assert model["object"] == "model"
 
+    @pytest.fixture
+    def legacy_models_snapshot(self, model_resolver: ModelResolver, monkeypatch: pytest.MonkeyPatch) -> bytes:
+        monkeypatch.setattr(
+            model_resolver,
+            "_aliases",
+            {
+                "sonnet5": "global.anthropic.claude-sonnet-5",
+                "titan-text-express": "amazon.titan-text-express-v1",
+            },
+        )
+        monkeypatch.setattr("time.time", lambda: 1_700_000_000)
+        return (
+            b'{"object":"list","data":['
+            b'{"id":"sonnet5","object":"model","created":1700000000,"owned_by":"unknown"},'
+            b'{"id":"titan-text-express","object":"model","created":1700000000,"owned_by":"amazon"}'
+            b"]}"
+        )
+
+    def test_models_default_response_bytes_match_legacy_fixture(self, client: TestClient, legacy_models_snapshot: bytes) -> None:
+        response = client.get("/v1/models", headers={"Authorization": "Bearer bg-test-token"})
+
+        assert response.status_code == 200
+        assert response.content == legacy_models_snapshot
+
+    @pytest.mark.parametrize("requested_client", ["codex", "claude-code", "Claude-Desktop", ""])
+    def test_models_other_clients_keep_legacy_bytes(self, client: TestClient, legacy_models_snapshot: bytes, requested_client: str) -> None:
+        response = client.get("/v1/models", params={"client": requested_client}, headers={"Authorization": "Bearer bg-test-token"})
+
+        assert response.status_code == 200
+        assert response.content == legacy_models_snapshot
+
+    def test_models_openapi_documents_desktop_client(self, client: TestClient) -> None:
+        response = client.get("/openapi.json")
+
+        assert response.status_code == 200
+        parameters = response.json()["paths"]["/v1/models"]["get"]["parameters"]
+        assert any(parameter["name"] == "client" and parameter["in"] == "query" for parameter in parameters)
+
+    def test_models_desktop_filters_mixed_team_policy(self, client: TestClient, model_resolver: ModelResolver) -> None:
+        model_resolver.set_allowed_models(
+            "test-org-456:test-team-789",
+            [
+                "global.anthropic.claude-sonnet-5",
+                "global.moonshotai.kimi-k3",
+            ],
+        )
+
+        response = client.get("/v1/models?client=claude-desktop", headers={"Authorization": "Bearer bg-test-token"})
+
+        assert response.status_code == 200
+        assert response.json()["data"] == [
+            {
+                "id": "global.anthropic.claude-sonnet-5",
+                "object": "model",
+                "created": response.json()["data"][0]["created"],
+                "owned_by": "anthropic",
+            }
+        ]
+
+    def test_models_desktop_excludes_non_claude_and_disallowed(self, client: TestClient, model_resolver: ModelResolver) -> None:
+        model_resolver.set_allowed_models(
+            "test-org-456:test-team-789",
+            [
+                "global.moonshotai.kimi-k3",
+                "anthropic.claude-3-5-sonnet-20241022-v2:0",
+            ],
+        )
+
+        response = client.get("/v1/models?client=claude-desktop", headers={"Authorization": "Bearer bg-test-token"})
+
+        assert response.status_code == 200
+        assert response.json() == {"object": "list", "data": []}
+
+    @pytest.fixture
+    def isolated_models(self, model_resolver: ModelResolver) -> None:
+        model_resolver.set_allowed_models("test-org-456", ["global.anthropic.claude-*"])
+        model_resolver.set_allowed_models("test-org-456:test-team-789", ["global.anthropic.claude-sonnet-5"])
+        model_resolver.set_allowed_models("another-org", ["global.anthropic.claude-opus-5-5"])
+
+    def test_models_desktop_hides_other_org_only_profile(self, client: TestClient, isolated_models: None) -> None:
+        response = client.get("/v1/models?client=claude-desktop", headers={"Authorization": "Bearer bg-test-token"})
+
+        assert response.status_code == 200
+        assert [model["id"] for model in response.json()["data"]] == ["global.anthropic.claude-sonnet-5"]
+
+    def test_models_desktop_other_org_profile_still_denied_on_invoke(
+        self, client: TestClient, isolated_models: None, mock_pool_service: MockPoolService
+    ) -> None:
+        response = client.post(
+            "/v1/messages",
+            json={
+                "model": "global.anthropic.claude-opus-5-5",
+                "messages": [{"role": "user", "content": "Hello"}],
+                "max_tokens": 8,
+            },
+            headers={"Authorization": "Bearer bg-test-token"},
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"]["error"] == "model_not_allowed"
+        assert mock_pool_service.get_client_calls == 0
+
+    def test_models_desktop_listed_profiles_invoke_by_id_locally(
+        self, client: TestClient, model_resolver: ModelResolver, mock_bedrock_client: MockBedrockClient
+    ) -> None:
+        model_resolver.set_allowed_models(
+            "test-org-456:test-team-789",
+            [
+                "global.anthropic.claude-sonnet-5",
+                "global.anthropic.claude-opus-5-5",
+            ],
+        )
+        headers = {"Authorization": "Bearer bg-test-token"}
+
+        models = client.get("/v1/models?client=claude-desktop", headers=headers)
+
+        assert models.status_code == 200
+        listed_ids = [model["id"] for model in models.json()["data"]]
+        assert listed_ids == ["global.anthropic.claude-opus-5-5", "global.anthropic.claude-sonnet-5"]
+        for model_id in listed_ids:
+            response = client.post(
+                "/v1/messages",
+                json={"model": model_id, "messages": [{"role": "user", "content": "Hello"}], "max_tokens": 8},
+                headers=headers,
+            )
+
+            assert response.status_code == 200
+            assert response.json()["model"] == model_id
+            assert mock_bedrock_client.invoke_calls[-1]["modelId"] == model_id
+
+        assert len(mock_bedrock_client.invoke_calls) == len(listed_ids)
+
 
 class TestAnthropicRoutes:
     """Test Anthropic Messages routes (US-4.2)."""

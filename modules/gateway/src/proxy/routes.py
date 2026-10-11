@@ -450,13 +450,18 @@ async def list_models(
     context: Annotated[TokenContext, Depends(get_token_context)],
     model_resolver: Annotated[ModelResolver, Depends(get_model_resolver)],
     authorization: Annotated[str | None, Header()] = None,
+    client: str | None = None,
 ) -> ModelsListResponse:
     """List available models (OpenAI-compatible).
 
-    Returns models filtered by the caller's org/team permissions.
+    Only ``client=claude-desktop`` selects full, entitled Claude profiles;
+    other requests retain the original alias list. Authentication is unchanged.
     """
     try:
-        models = model_resolver.get_available_models(context)
+        if client == "claude-desktop":
+            models = model_resolver.get_claude_desktop_models(context)
+        else:
+            models = model_resolver.get_available_models(context)
         return ModelsListResponse(object="list", data=models)
 
     except Exception as e:

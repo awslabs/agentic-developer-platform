@@ -5,6 +5,7 @@ Implements US-9.6: Model Not Allowed - ensures users can only access permitted m
 
 import fnmatch
 import logging
+import re
 from typing import Any
 
 from src.shared.config import Settings, get_settings
@@ -264,6 +265,35 @@ class ModelResolver:
                     break
 
         return models
+
+    def get_claude_desktop_models(self, context: TokenContext) -> list[dict[str, Any]]:
+        """List distinct, allowed Claude inference profiles for this caller."""
+        import time
+
+        candidates = {*self._aliases.values(), *self._get_allowed_patterns(context)}
+        profile_ids: set[str] = set()
+        for candidate in candidates:
+            model_id = self.resolve_model(candidate, context.org_id)
+            if not re.fullmatch(r"[a-z][a-z0-9-]*\.anthropic\.claude-[a-z0-9][a-z0-9.:-]*", model_id):
+                continue
+            if self.resolve_model(model_id, context.org_id) != model_id:
+                continue
+            if self.is_model_allowed(model_id, context):
+                profile_ids.add(model_id)
+
+        def version_key(model_id: str) -> tuple[int, int, tuple[int, ...], str]:
+            numbers = [int(part) for part in re.findall(r"\d+", model_id.split(".claude-", 1)[1])]
+            major = numbers[0] if numbers else 0
+            minor = numbers[1] if len(numbers) > 1 and numbers[1] < 100 else 0
+            return major, minor, tuple(numbers[1:]), model_id
+
+        ordered_ids = sorted(
+            profile_ids,
+            key=version_key,
+            reverse=True,
+        )
+        created = int(time.time())
+        return [{"id": model_id, "object": "model", "created": created, "owned_by": "anthropic"} for model_id in ordered_ids]
 
     def _get_allowed_patterns(self, context: TokenContext) -> list[str]:
         """Get allowed model patterns for the given context.

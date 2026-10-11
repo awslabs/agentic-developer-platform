@@ -1,0 +1,526 @@
+{
+  "version": 2,
+  "issue": 6854,
+  "updated_at": "2026-10-11T12:51:18.933Z",
+  "node_address": "claude-desktop-6850-v2/epic-6850/gateway/model-discovery",
+  "flow_id": "f968d2b3-27dc-45e9-a58c-8130b476f835",
+  "plan": [
+    {
+      "id": "desktop-selection",
+      "title": "Show Desktop only Claude profiles the caller can use",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "compatibility",
+      "title": "Preserve existing clients’ model lists",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "isolation",
+      "title": "Prevent cross-organization disclosure and denied selections",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "selectable-ids",
+      "title": "Make every listed choice resolve to an allowed profile",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "verification",
+      "title": "Verify the gateway change locally and in CI",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-t1",
+        "AC-06-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "live-qualification",
+      "title": "Hand off post-deployment invocation qualification",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Select only allowed Claude inference profiles from aliases and configured policy",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/model_resolver.py"
+      ],
+      "note": "Preserved in the prepared merge; selector tests pass.",
+      "planStep": {
+        "id": "desktop-selection",
+        "title": "Show Desktop only Claude profiles the caller can use"
+      },
+      "commits": [
+        "ebfd43f"
+      ],
+      "started_at": "2026-10-11T12:07:48.539Z",
+      "finished_at": "2026-10-11T12:09:43.307Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Preserved in the prepared merge; selector tests pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect Desktop list requests to caller-scoped profile selection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/routes.py"
+      ],
+      "note": "Desktop route behavior revalidated by passing route tests.",
+      "planStep": {
+        "id": "desktop-selection",
+        "title": "Show Desktop only Claude profiles the caller can use"
+      },
+      "started_at": "2026-10-11T12:09:43.307Z",
+      "finished_at": "2026-10-11T12:09:43.307Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Desktop route behavior revalidated by passing route tests."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run proxy unit tests with mixed Claude and non-Claude team patterns",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "desktop-selection",
+        "title": "Show Desktop only Claude profiles the caller can use"
+      },
+      "started_at": "2026-10-11T12:09:43.307Z",
+      "finished_at": "2026-10-11T12:09:43.307Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run proxy negative test excluding non-Claude and disallowed profiles",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "desktop-selection",
+        "title": "Show Desktop only Claude profiles the caller can use"
+      },
+      "started_at": "2026-10-11T12:09:43.307Z",
+      "finished_at": "2026-10-11T12:09:43.307Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve default list and document the optional Desktop query parameter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/routes.py"
+      ],
+      "note": "Legacy branch remains unchanged; OpenAPI assertion passes.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Preserve existing clients’ model lists"
+      },
+      "started_at": "2026-10-11T12:09:43.307Z",
+      "finished_at": "2026-10-11T12:10:54.408Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Legacy branch remains unchanged; OpenAPI assertion passes."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run proxy route test comparing default response bytes to the pre-change fixture",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "Fixed-time legacy byte snapshot passes on the prepared merge.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Preserve existing clients’ model lists"
+      },
+      "commits": [
+        "3444755"
+      ],
+      "started_at": "2026-10-11T12:10:54.408Z",
+      "finished_at": "2026-10-11T12:10:54.408Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Fixed-time legacy byte snapshot passes on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run proxy route test that other client values keep the legacy list",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "All four alternative client values match legacy response bytes.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Preserve existing clients’ model lists"
+      },
+      "started_at": "2026-10-11T12:10:54.408Z",
+      "finished_at": "2026-10-11T12:10:54.408Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "All four alternative client values match legacy response bytes."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Use the caller’s organization and team policy to exclude other tenants’ models",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/model_resolver.py"
+      ],
+      "note": "Existing caller policy lookup preserved; isolation tests pass.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent cross-organization disclosure and denied selections"
+      },
+      "started_at": "2026-10-11T12:10:54.408Z",
+      "finished_at": "2026-10-11T12:11:47.817Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Existing caller policy lookup preserved; isolation tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run proxy unit tests showing other-org-only profiles are absent",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent cross-organization disclosure and denied selections"
+      },
+      "commits": [
+        "28d8048"
+      ],
+      "started_at": "2026-10-11T12:11:47.817Z",
+      "finished_at": "2026-10-11T12:11:47.817Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run proxy negative route test showing other-org-only invocation still returns 403",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "403-before-client-acquisition assertion passes.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent cross-organization disclosure and denied selections"
+      },
+      "started_at": "2026-10-11T12:11:47.817Z",
+      "finished_at": "2026-10-11T12:11:47.817Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "403-before-client-acquisition assertion passes."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Return distinct full profile IDs in newest-first order without unresolved aliases",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/model_resolver.py"
+      ],
+      "note": "Ordering, deduplication, and resolution assertions pass.",
+      "planStep": {
+        "id": "selectable-ids",
+        "title": "Make every listed choice resolve to an allowed profile"
+      },
+      "commits": [
+        "69e8316"
+      ],
+      "started_at": "2026-10-11T12:11:47.817Z",
+      "finished_at": "2026-10-11T12:13:38.681Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Ordering, deduplication, and resolution assertions pass."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run proxy unit tests checking resolution and authorization of every returned ID",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_model_resolver.py"
+      ],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "selectable-ids",
+        "title": "Make every listed choice resolve to an allowed profile"
+      },
+      "started_at": "2026-10-11T12:13:38.681Z",
+      "finished_at": "2026-10-11T12:13:38.681Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run proxy negative tests for alias-only and unmatched configured entries",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_model_resolver.py"
+      ],
+      "note": "Alias-only, bare, wildcard, shadowed-ID, and empty-policy cases pass.",
+      "planStep": {
+        "id": "selectable-ids",
+        "title": "Make every listed choice resolve to an allowed profile"
+      },
+      "started_at": "2026-10-11T12:13:38.681Z",
+      "finished_at": "2026-10-11T12:13:38.681Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Alias-only, bare, wildcard, shadowed-ID, and empty-policy cases pass."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Keep the new Desktop route covered by existing gateway models regression checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "The models selector runs the Desktop and OpenAPI regression tests successfully.",
+      "planStep": {
+        "id": "verification",
+        "title": "Verify the gateway change locally and in CI"
+      },
+      "commits": [
+        "fb8a503"
+      ],
+      "started_at": "2026-10-11T12:13:38.681Z",
+      "finished_at": "2026-10-11T12:15:01.550Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "The models selector runs the Desktop and OpenAPI regression tests successfully."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run named local proxy tests and test_routes.py -q -k models",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py",
+        "modules/gateway/tests/proxy/test_model_resolver.py"
+      ],
+      "note": "Revalidated: 12 models-route tests and all 83 tests across both named files pass.",
+      "planStep": {
+        "id": "verification",
+        "title": "Verify the gateway change locally and in CI"
+      },
+      "started_at": "2026-10-11T12:15:01.550Z",
+      "finished_at": "2026-10-11T12:15:01.550Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated: 12 models-route tests and all 83 tests across both named files pass."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Confirm Gateway CI passes on the ready PR head",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Prior board completion retained for 3a125ec6fa7548412a8b9af8372f19661a4f1b69; not independently rechecked here. Controller must verify CI on the finalized merge revision.",
+      "planStep": {
+        "id": "verification",
+        "title": "Verify the gateway change locally and in CI"
+      },
+      "commits": [
+        "3a125ec"
+      ],
+      "started_at": "2026-10-11T12:17:07.583Z",
+      "finished_at": "2026-10-11T12:36:48.713Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Prior board completion retained for 3a125ec6fa7548412a8b9af8372f19661a4f1b69; not independently rechecked here. Controller must verify CI on the finalized merge revision."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Keep Desktop-listed IDs compatible with the existing authorized invocation path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/model_resolver.py"
+      ],
+      "note": "Listed-ID compatibility revalidated with stubbed invocation; live availability remains unverified.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Hand off post-deployment invocation qualification"
+      },
+      "started_at": "2026-10-11T12:15:01.550Z",
+      "finished_at": "2026-10-11T12:17:07.583Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Listed-ID compatibility revalidated with stubbed invocation; live availability remains unverified."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Invoke each listed model and a denied control against the deployed gateway",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Deferred to #7348 after deployment with max_tokens: 8. Not performed and not a merge blocker.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Hand off post-deployment invocation qualification"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to #7348 after deployment with max_tokens: 8. Not performed and not a merge blocker."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Exercise listed profile IDs through a stubbed Anthropic invoke route locally",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "Passed: both listed profile IDs reach the stubbed Bedrock client unchanged.",
+      "planStep": {
+        "id": "live-qualification",
+        "title": "Hand off post-deployment invocation qualification"
+      },
+      "commits": [
+        "e02412b"
+      ],
+      "started_at": "2026-10-11T12:17:07.583Z",
+      "finished_at": "2026-10-11T12:17:07.583Z",
+      "run_id": "orch:82dccc30-13e9-5f64-8a84-fadc03f1f3d5",
+      "attempt": 1,
+      "checkpoint_note": "Passed: both listed profile IDs reach the stubbed Bedrock client unchanged."
+    }
+  ]
+}
