@@ -186,7 +186,16 @@ class ApprovalService:
                 max_resource_units=envelope.max_resource_units,
                 max_runtime_seconds=envelope.max_runtime_seconds,
                 max_cost_micros=envelope.max_cost_micros,
-                expires_at=datetime.now(UTC) + timedelta(minutes=15),
+                # STS requires a 900-second session inside the recorded authority.
+                # A 15-minute ticket is already too short when execution starts.
+                # New native tickets cover their approved runtime plus dispatch
+                # headroom; the existing-ticket branch above never renews expiry.
+                expires_at=datetime.now(UTC)
+                + timedelta(
+                    seconds=max(3600, envelope.max_runtime_seconds + 900)
+                    if request.parameters.get("lifecycle_request")
+                    else 900
+                ),
                 revoked=False,
                 organization_scope=organization_scope,
                 requires_distinct_approver=require_distinct,

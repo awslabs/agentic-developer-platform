@@ -1118,3 +1118,38 @@ async def test_strict_ticket_retains_policy_after_flag_disabled(authority, monke
     assert not (await authority.approvals.read(ticket["approval_id"]))["can_decide"]
     with pytest.raises(ApprovalDenied):
         await authority.approvals.decide(ticket["approval_id"], "allowed-once")
+
+
+@pytest.mark.parametrize("native,runtime", [(False, 3600), (True, 1800), (True, 7200)])
+async def test_new_native_ticket_covers_sts_and_runtime_without_renewing_existing(
+    authority, monkeypatch, native, runtime
+):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "superplane_require_distinct_approver", False)
+    org, requester = await authority.organization()
+    workspace = uuid.uuid4()
+    await authority.ask(org, requester, workspace)
+    parameters = {"max_runtime_seconds": str(runtime)}
+    if native:
+        parameters["lifecycle_request"] = '{"mode":"existing-account-managed"}'
+    request = await _request(**parameters)
+    before = datetime.now(timezone.utc)
+    ticket = await authority.approvals.issue(
+        workspace_id=str(workspace), request=request
+    )
+    duration = (ticket["expires_at"] - before).total_seconds()
+    if native:
+        assert duration >= max(3600, runtime + 900)
+        assert duration - 120 > 900  # A two-minute dispatch delay still permits STS.
+    else:
+        assert 900 <= duration < 905
+    assert ticket["result"] == "pending"
+    # Re-issuing the exact request preserves the recorded expiry and identity.
+    replay = await authority.approvals.issue(
+        workspace_id=str(workspace), request=request
+    )
+    assert (replay["approval_id"], replay["expires_at"]) == (
+        ticket["approval_id"],
+        ticket["expires_at"],
+    )

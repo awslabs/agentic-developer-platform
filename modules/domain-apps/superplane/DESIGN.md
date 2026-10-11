@@ -1122,3 +1122,10 @@ never raises a ceiling. Before-init retained preparation may be recovered only
 from exact qualified source/empty-review evidence; its files are preserved under
 the recovery receipt before a fresh private directory is created. See the
 [planning recovery procedure](docs/planning-start-recovery.md).
+
+New native lifecycle approval tickets cover their approved runtime plus fifteen
+minutes of dispatch headroom, with a minimum validity of one hour. This lets the
+broker issue its minimum fifteen-minute STS session inside current authority.
+Other tickets retain fifteen-minute validity. Issuing or retrying an existing
+request never extends its recorded expiry; every new ticket still requires an
+explicit decision and keeps its original resource, runtime and cost bounds.
