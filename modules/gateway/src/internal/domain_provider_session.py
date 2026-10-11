@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
@@ -93,10 +94,16 @@ async def current(request, operation_id):
 
 def snapshot(state):
     binding, principal, record, grant, operation, lease = state
+    # current() reauthenticates this request against the live credential epoch
+    # and its bounded rotation overlap on every read. Rotation metadata is not
+    # a change of execution authority; comparing it would kill a valid in-flight
+    # check whenever the worker renews its credential. Preserve every other
+    # execution field, including status, attempt, workload and lineage.
+    execution = replace(record, current_credential_epoch=0, min_acceptable_credential_epoch=0, epoch_overlap_expires_at=None)
     return (
         binding,
         principal,
-        record,
+        execution,
         grant,
         operation["requester"],
         operation["plan_digest"],
