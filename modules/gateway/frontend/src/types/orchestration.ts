@@ -196,6 +196,7 @@ export interface DeliveryProgress {
   scheduled_action?: string | null;
   next_check_at?: string | null;
   observed_at?: string | null;
+  /** engine | not_started | paused | blocked | reconciliation_only | not_initialized | not_configured | not_applicable */
   automation: string;
   head_sha?: string | null;
   checks_state?: string | null;

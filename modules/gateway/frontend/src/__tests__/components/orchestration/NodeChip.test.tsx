@@ -307,6 +307,29 @@ describe('actionable delivery status', () => {
     expect(screen.queryByText('Review requested changes')).not.toBeInTheDocument();
   });
 
+  it('describes an undispatched story as not started instead of unconfigured automation', () => {
+    render(card({ ...story, state: 'pending', attempts: 0, run_id: null, delivery_progress: {
+      ...diagnostic, stage: 'pending', actor: 'engine', automation: 'not_started', blockers: [], blocker: null,
+      detail: "Waiting for this story's dependencies and admission requirements.",
+      next_action: 'Reassess readiness when prerequisites complete.', checks_state: null, review_state: null, observed_at: null,
+    } }));
+    expect(screen.getByTestId('node-stage-u1')).toHaveTextContent('Pending');
+    expect(screen.getByText(/Not started\. The engine dispatches this story/)).toBeVisible();
+    expect(screen.queryByText('Automatic review and repair are not configured for this flow.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No automatic action is scheduled.')).not.toBeInTheDocument();
+  });
+
+  it('flags an attempt the engine has not initialized without calling the flow unconfigured', () => {
+    render(card({ ...story, delivery_progress: {
+      ...diagnostic, stage: 'merge', actor: 'operator', automation: 'not_initialized',
+      blocker: 'execution_not_initialized', blockers: ['execution_not_initialized'],
+      detail: 'Checks and approval are verified and GitHub reports the PR mergeable.',
+    } }));
+    expect(screen.getByText('Automatic delivery is not initialized')).toBeVisible();
+    expect(screen.getByText(/has not initialized delivery tracking for this attempt/)).toBeVisible();
+    expect(screen.queryByText('Automatic review and repair are not configured for this flow.')).not.toBeInTheDocument();
+  });
+
   it('shows adopted historical delivery without claiming a worker ran or is scheduled', () => {
     render(card({ ...story, attempts: 0, run_id: null, delivery_progress: {
       ...diagnostic, stage: 'historical_delivery', actor: 'engine', automation: 'reconciliation_only',

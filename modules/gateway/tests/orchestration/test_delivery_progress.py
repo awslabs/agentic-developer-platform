@@ -336,3 +336,29 @@ def test_unavailable_retry_evidence_is_rechecked_without_requesting_approval():
     assert progress.actor == "engine"
     assert progress.automation == "reconciliation_only"
     assert progress.scheduled_action == "Recheck recovery eligibility"
+
+
+def test_undispatched_story_under_accepted_policy_is_not_started_rather_than_unconfigured():
+    """A queued story in an accepted autonomous flow must not read as unautomated (#6850 flow UI)."""
+    progress = node_progress(node=node(state="pending", attempts=0), binding=None, dispatch={}, result={}, policy_enabled=True, plan_version=2)
+    assert progress.stage == "pending" and progress.automation == "not_started"
+    assert progress.blockers == [] and progress.scheduled_action is None and progress.next_check_at is None
+
+
+def test_undispatched_story_without_accepted_policy_stays_not_configured():
+    progress = node_progress(node=node(state="pending", attempts=0), binding=None, dispatch={}, result={}, policy_enabled=False)
+    assert progress.stage == "pending" and progress.automation == "not_configured"
+
+
+def test_dispatched_story_without_execution_is_engine_owned_only_under_policy():
+    enabled = node_progress(node=node(state="running"), binding=None, dispatch={}, result={}, policy_enabled=True, plan_version=2)
+    legacy = node_progress(node=node(state="running"), binding=None, dispatch={}, result={}, policy_enabled=False)
+    assert enabled.stage == legacy.stage == "development"
+    assert enabled.automation == "engine" and legacy.automation == "not_configured"
+
+
+def test_awaiting_merge_without_execution_under_policy_is_not_initialized_rather_than_unconfigured():
+    bound = binding()
+    result = observation(bound, provider_progress(bound, evidence()))
+    progress = node_progress(node=node(), binding=bound, dispatch={}, result=result, policy_enabled=True, plan_version=2)
+    assert progress.blockers == ["execution_not_initialized"] and progress.automation == "not_initialized"

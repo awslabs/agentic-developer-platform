@@ -21,6 +21,19 @@ const blockerLabels: Record<string, string> = {
   execution_stale: 'Execution belongs to a previous attempt or plan', execution_not_initialized: 'Automatic delivery is not initialized',
   execution_policy_reconciliation: 'Delivery policy obligations need reconciliation', flow_held: 'Flow is held',
 };
+/**
+ * What `delivery_progress.automation` means to a reader. Amber marks a flow or
+ * attempt the engine will not drive; gray explains an expected quiet state. An
+ * undispatched story under an accepted policy is `not_started`, never
+ * `not_configured` — the old default made every queued story look unautomated.
+ */
+const automationNotes: Record<string, { tone: 'amber' | 'gray'; text: string }> = {
+  not_configured: { tone: 'amber', text: 'Automatic review and repair are not configured for this flow.' },
+  not_initialized: { tone: 'amber', text: 'The engine has not initialized delivery tracking for this attempt yet.' },
+  not_started: { tone: 'gray', text: 'Not started. The engine dispatches this story once its dependencies and admission requirements are met.' },
+  reconciliation_only: { tone: 'gray', text: 'Historical delivery; no worker was dispatched. The engine rechecks evidence and predecessor requirements.' },
+};
+const quietAutomation = new Set(['not_applicable', 'not_started']);
 function words(value: string) {
   const text = value.replace(/[_-]/g, ' ');
   return text.charAt(0).toUpperCase() + text.slice(1);
@@ -38,11 +51,14 @@ function DeliveryDiagnosis({ progress }: { progress: DeliveryProgress }) {
         {progress.next_action && <div><dt className="inline font-medium">Next action: </dt><dd className="inline">{progress.next_action}</dd></div>}
         {progress.scheduled_action && progress.next_check_at ? <div>
           <dt className="inline font-medium">Scheduled check: </dt><dd className="inline">{progress.scheduled_action} · <time dateTime={progress.next_check_at}>{new Date(progress.next_check_at).toLocaleString()}</time></dd>
-        </div> : progress.automation !== 'not_applicable' && <div><dt className="inline font-medium">Schedule: </dt><dd className="inline">No automatic action is scheduled.</dd></div>}
+        </div> : !quietAutomation.has(progress.automation) && <div><dt className="inline font-medium">Schedule: </dt><dd className="inline">No automatic action is scheduled.</dd></div>}
         {progress.observed_at && <div><dt className="inline font-medium">Evidence recorded: </dt><dd className="inline"><time dateTime={progress.observed_at}>{new Date(progress.observed_at).toLocaleString()}</time></dd></div>}
       </dl>
-      {progress.automation === 'not_configured' && <p className="mt-2 text-amber-700 dark:text-amber-300">Automatic review and repair are not configured for this flow.</p>}
-      {progress.automation === 'reconciliation_only' && <p className="mt-2 text-gray-600 dark:text-gray-400">Historical delivery; no worker was dispatched. The engine rechecks evidence and predecessor requirements.</p>}
+      {automationNotes[progress.automation] && (
+        <p className={automationNotes[progress.automation].tone === 'amber' ? 'mt-2 text-amber-700 dark:text-amber-300' : 'mt-2 text-gray-600 dark:text-gray-400'}>
+          {automationNotes[progress.automation].text}
+        </p>
+      )}
     </section>
   );
 }

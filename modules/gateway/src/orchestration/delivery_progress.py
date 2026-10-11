@@ -21,6 +21,13 @@ class DeliveryProgress(BaseModel):
     scheduled_action: str | None = None
     next_check_at: str | None = None
     observed_at: str | None = None
+    # Who drives the next step. "engine" = a controller execution owns it;
+    # "not_started" = an accepted policy will dispatch it once ready; "paused" /
+    # "blocked" = a human or admission hold; "reconciliation_only" = historical
+    # delivery; "not_initialized" = policy accepted but no execution recorded
+    # for this attempt; "not_configured" = no accepted autonomous policy.
+    # The default is only correct for provider snapshots of legacy flows and is
+    # overridden for every node path below that knows the policy state.
     automation: str = "not_configured"
     head_sha: str | None = None
     checks_state: str | None = None
@@ -350,6 +357,7 @@ def node_progress(
                 actor="developer",
                 detail="The current attempt was dispatched; check worker activity for its live status.",
                 next_action="Finish the work and acknowledge its PR handoff.",
+                automation="engine" if policy_enabled else "not_configured",
             )
         elif node.state == "awaiting_merge" and not current:
             progress = DeliveryProgress(
@@ -370,11 +378,14 @@ def node_progress(
                 next_action="Recheck the bound PR.",
             )
         else:
+            # Not dispatched yet. Under an accepted policy the engine starts it when
+            # its predecessors pass; only a flow without that policy is unconfigured.
             progress = DeliveryProgress(
                 stage="pending",
                 actor="engine",
                 detail="Waiting for this story's dependencies and admission requirements.",
                 next_action="Reassess readiness when prerequisites complete.",
+                automation="not_started" if policy_enabled else "not_configured",
             )
     # Legacy completion checks are not scheduled reviewer, repair or merge jobs.
     # Provider snapshots cannot supply controller scheduling fields.
@@ -386,5 +397,5 @@ def node_progress(
             progress.blockers.append(code)
         if progress.blocker is None:
             progress.blocker = code
-        progress.automation = "not_configured"
+        progress.automation = "not_initialized" if policy_enabled else "not_configured"
     return progress
