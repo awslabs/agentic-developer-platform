@@ -197,7 +197,6 @@ async def recover_uncredentialed(
                 or lease["runtime_deadline"] is None
                 or lease["runtime_deadline"] > now
                 or lease["expires_at"] > now
-                or lease["attempts"] >= lease["max_attempts"]
             ):
                 raise OperationRefused(
                     "original execution is not eligible for credential recovery"
@@ -260,6 +259,32 @@ async def recover_uncredentialed(
                 raise OperationRefused(
                     "fresh authority or protected credential refusal proof unavailable"
                 )
+            ceiling = lease["max_attempts"]
+            extension = proof.get("attempt_extension")
+            if extension is not None:
+                if (
+                    recovery_scope != "unstarted-planning"
+                    or not proof.get("owner_evidence_id")
+                    or not isinstance(extension, dict)
+                    or type(extension.get("additional_attempts")) is not int
+                    or not 1 <= extension["additional_attempts"] <= 5
+                    or type(extension.get("previous_limit")) is not int
+                    or type(extension.get("recorded_attempts")) is not int
+                    or extension["previous_limit"] != ceiling
+                    or extension["recorded_attempts"] != lease["attempts"]
+                    or extension.get("authorized_by") != principal.subject
+                    or not isinstance(extension.get("authorization"), str)
+                    or not extension["authorization"].strip()
+                    or ceiling + extension["additional_attempts"] > 10
+                ):
+                    raise OperationRefused(
+                        "protected attempt extension differs from authorization"
+                    )
+                ceiling += extension["additional_attempts"]
+            if lease["attempts"] >= ceiling:
+                raise OperationRefused(
+                    "original operation exhausted its recorded attempt ceiling"
+                )
             # Protected owners have established the exact unstarted boundary.
             # Preserve this original key/producer; the next worker uses a distinct,
             # receipt-bound key, never a deleted or rewritten original intent.
@@ -309,8 +334,9 @@ async def recover_uncredentialed(
                 "UPDATE harness_operation_leases SET "
                 "fence_token=fence_token+1,holder=NULL,attempt_id=NULL,"
                 "expires_at=NULL,runtime_deadline=NULL,acquired_at=NULL,"
-                "updated_at=clock_timestamp() WHERE operation_id=$1",
+                "max_attempts=$2,updated_at=clock_timestamp() WHERE operation_id=$1",
                 operation_id,
+                ceiling,
             )
             await connection.execute(
                 "UPDATE harness_operations SET version=version+1,detail='Original "
@@ -318,6 +344,24 @@ async def recover_uncredentialed(
                 "updated_at=clock_timestamp() WHERE operation_id=$1",
                 operation_id,
             )
+            if extension is not None:
+                await audit(
+                    connection,
+                    operation_id=operation_id,
+                    org_id=record.org_id,
+                    workspace_id=record.workspace_id,
+                    attempt_id=call["attempt_id"],
+                    fence_token=lease["fence_token"] + 1,
+                    event="execution-attempt-limit-extended",
+                    actor=principal.subject,
+                    allowed=True,
+                    detail=(
+                        f"Explicit protected authorization: limit "
+                        f"{lease['max_attempts']} to {ceiling}; "
+                        f"{lease['attempts']} recorded attempts retained; "
+                        f"receipt {reauthorization_id}"
+                    ),
+                )
             await audit(
                 connection,
                 operation_id=operation_id,

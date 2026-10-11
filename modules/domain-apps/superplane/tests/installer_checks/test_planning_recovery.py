@@ -289,7 +289,12 @@ def collection(setup, monkeypatch):
         )
 
     return SimpleNamespace(
-        run=collect, setup=setup, objects=objects, report=report, pod=pod
+        run=collect,
+        setup=setup,
+        objects=objects,
+        report=report,
+        pod=pod,
+        descriptor=descriptor,
     )
 
 
@@ -346,3 +351,63 @@ def test_collection_refuses_storage_or_authority_drift(collection, change):
     with pytest.raises(ValueError):
         c.run()
     assert c.setup.state.writes == before
+
+
+def test_owner_records_explicit_extension_without_changing_live_state(collection):
+    c = collection
+    c.descriptor["attempt_extension"] = {
+        "authorized_by": c.setup.doc["authority"]["subject"],
+        "authorization": "5 more additional attempts are authorized",
+        "previous_limit": 5,
+        "recorded_attempts": 5,
+        "additional_attempts": 5,
+    }
+    before = c.setup.state.writes
+    result = c.run()
+    assert result["attempt_extension"] == c.descriptor["attempt_extension"]
+    assert c.setup.state.writes == before
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("authorized_by", "another-user"),
+        ("additional_attempts", 6),
+        ("additional_attempts", True),
+        ("authorization", ""),
+        ("previous_limit", 6),
+    ],
+)
+def test_owner_refuses_unbound_extension(collection, key, value):
+    c = collection
+    c.descriptor["attempt_extension"] = {
+        "authorized_by": c.setup.doc["authority"]["subject"],
+        "authorization": "Five extra attempts",
+        "previous_limit": 5,
+        "recorded_attempts": 5,
+        "additional_attempts": 5,
+    }
+    c.descriptor["attempt_extension"][key] = value
+    with pytest.raises(ValueError):
+        c.run()
+
+
+def test_owner_accepts_only_exact_before_init_preparation(collection, tmp_path):
+    from workspace_provisioning.terraform import copy_source
+    from workspace_provisioning.planning_boundary import snapshot
+
+    directory = tmp_path / "original"
+    directory.mkdir()
+    copy_source(directory / "module")
+    (directory / "review").mkdir()
+    (directory / "workspace.tfvars.json").write_text("{}")
+    collection.report.update(
+        operation_directory_exists=True, retained_entries=snapshot(directory)
+    )
+    proof = collection.run()
+    assert proof["preparation_boundary"]["kind"] == "before-terraform-init-v1"
+    assert proof["preparation_boundary"]["entries"] == snapshot(directory)
+    (directory / "review/workspace.tfplan").write_text("started")
+    collection.report["retained_entries"] = snapshot(directory)
+    with pytest.raises(ValueError):
+        collection.run()

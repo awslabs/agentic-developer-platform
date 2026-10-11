@@ -1108,3 +1108,17 @@ The app owns `cli/adp-superplane-lifecycle.py`, loaded by the shared Superplane 
 The adapter adds reviewed workspace deletion, credential-reference connection create/show/validate/rotate/revoke, eligible-cluster discovery, installed deployment profiles and cursor-based workspace audit events. [Command semantics and examples](../../../docs/adp-cli/superplane.md#lifecycle-review-and-scoped-events-5638) describe mutation receipts, revision fences and bounded follow. Snapshot reads do not reconcile teardown or probe provider resources. Revisions fence mutations under the existing workspace/connection locks; uncertain mutations are never automatically replayed.
 
 Namespace flags are assertions against server-owned workspace isolation, not overrides. Connection validation retains vault attestation of exact caller readings; disablement retains its explicit issued-credential limitation. Default protection and protected retirement's staged-cleanup admission remain authoritative. Cluster home region and allocation compute region remain independent. E39 qualifies only authenticated preview/event reads, not live inference, provider cleanup or stopped billing.
+
+### Explicit initial-planning attempt extensions
+
+A separately recorded human authorization may extend an original planning
+operation by one to five attempts, up to a total ceiling of ten. The protected
+installation owner binds that authorization to the original requester, exact
+count and prior ceiling. Fresh scoped recovery authority and the existing
+expired-session/start-barrier proofs remain required. Harness atomically appends
+an immutable recovery receipt and audit while changing only the ceiling; recorded
+attempts and all original admission/budget history survive. Ordinary recovery
+never raises a ceiling. Before-init retained preparation may be recovered only
+from exact qualified source/empty-review evidence; its files are preserved under
+the recovery receipt before a fresh private directory is created. See the
+[planning recovery procedure](docs/planning-start-recovery.md).

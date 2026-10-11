@@ -126,6 +126,7 @@ def collect(
     *,
     read_kube=kubectl,
     image_sources=source_hashes,
+    source_root=None,
 ):
     schema = contract()
     value = schema.validate(enrollment["authority"])
@@ -227,8 +228,13 @@ def collect(
     identity = [descriptor[k] for k in ("org_id", "workspace_id", "operation_id")]
     require(identity[:2] == [value["org_id"], value["workspace_id"]])
     job = obj("job", probe_name)
+    template = json.loads(
+        json.dumps(scaled["spec"]["jobTargetRef"]["template"]["spec"])
+    )
+    if descriptor.get("source_image"):
+        template["containers"][0]["image"] = descriptor["source_image"]
     expected = probe_job(
-        scaled["spec"]["jobTargetRef"]["template"]["spec"],
+        template,
         namespace=namespace,
         claim_name=claim_name,
         identity=identity,
@@ -243,9 +249,53 @@ def collect(
         )
     )
     report = json.loads(read_kube("-n", namespace, "logs", "job/" + probe_name).strip())
-    root = Path(__file__).resolve().parents[1] / "workspace_provisioning"
+    root = (
+        Path(source_root)
+        if source_root is not None
+        else Path(__file__).resolve().parents[1] / "workspace_provisioning"
+    )
     verify_report(report, identity, root)
-    require(report["operation_directory_exists"] is False)
+    boundary = None
+    if report["operation_directory_exists"]:
+        from workspace_provisioning.planning_boundary import verify_pre_init
+
+        entries = report.get("retained_entries")
+        require(isinstance(entries, dict))
+        source = root.parent / "infra" / "workspaces"
+        boundary = {
+            "kind": "before-terraform-init-v1",
+            "entries": entries,
+            "sha256": verify_pre_init(entries, source),
+        }
+    extension = descriptor.get("attempt_extension")
+    if extension is not None:
+        require(
+            isinstance(extension, dict)
+            and set(extension)
+            == {
+                "authorized_by",
+                "authorization",
+                "previous_limit",
+                "recorded_attempts",
+                "additional_attempts",
+            }
+        )
+        require(extension["authorized_by"] == value["subject"])
+        require(
+            isinstance(extension["authorization"], str)
+            and 1 <= len(extension["authorization"].strip()) <= 2048
+        )
+        require(
+            all(
+                type(extension[k]) is int
+                for k in ("previous_limit", "recorded_attempts", "additional_attempts")
+            )
+        )
+        require(
+            1 <= extension["additional_attempts"] <= 5
+            and 1 <= extension["recorded_attempts"] <= extension["previous_limit"]
+        )
+        require(extension["previous_limit"] + extension["additional_attempts"] <= 10)
     now = datetime.now(timezone.utc)
     acquired = datetime.fromisoformat(descriptor["source_acquired_at"])
     pod, provenance = source_pod(
@@ -272,6 +322,26 @@ def collect(
         ]
         == ["/run/state"]
     )
+    require(
+        not descriptor.get("source_image")
+        or descriptor["source_image"] == container["image"]
+    )
+    if source_root is not None:
+        revision = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+        ).strip()
+        image_revision = subprocess.check_output(
+            [
+                "docker",
+                "image",
+                "inspect",
+                "--format",
+                '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+                container["image"],
+            ],
+            text=True,
+        ).strip()
+        require(revision == image_revision)
     source = image_sources(container["image"])
     require(
         source
@@ -309,6 +379,8 @@ def collect(
         "record_id": "sppr1:" + schema.digest(key),
         "evidence_kind": "planning-start-barrier-v1",
         "planning_started": False,
+        **({"preparation_boundary": boundary} if boundary else {}),
+        **({"attempt_extension": extension} if extension else {}),
         "credential_id": value["credential_id"],
         "installation_id": value["installation_id"],
         "adp_org_id": value["adp_org_id"],
@@ -359,13 +431,23 @@ def _publish(enrollment, evidence, session):
 
 
 def record(
-    installer, enrollment, original, descriptor, probe_name, session, *, check_only=True
+    installer,
+    enrollment,
+    original,
+    descriptor,
+    probe_name,
+    session,
+    *,
+    check_only=True,
+    source_root=None,
 ):
     require(
         installer.receipt.get("remote_lock")
         and installer.owner == enrollment["authority"]["installation_id"]
     )
-    evidence = collect(enrollment, original, descriptor, probe_name, session)
+    evidence = collect(
+        enrollment, original, descriptor, probe_name, session, source_root=source_root
+    )
     if check_only:
         return {
             "state": "planning-evidence-reviewed",

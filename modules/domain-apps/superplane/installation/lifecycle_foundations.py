@@ -279,6 +279,7 @@ def probe_job(installer, claim_uid):
                     "nodeSelector": copy.deepcopy(config["node_selector"]),
                     "securityContext": {
                         "fsGroup": 65532,
+                        "fsGroupChangePolicy": "OnRootMismatch",
                         "seccompProfile": {"type": "RuntimeDefault"},
                     },
                     "containers": [

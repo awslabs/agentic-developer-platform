@@ -234,6 +234,35 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             session = await delivery_session(
                 current, context, account_id, request.region
             )
+        if phase == "prepare-infrastructure" and row is None:
+            from harness_jobs.provider_retry import receipt_for
+            from .planning_boundary import archive_preparation
+
+            async with context.connect() as connection:
+                receipt = await receipt_for(connection, lease.operation_id)
+            if receipt is not None and json.loads(receipt["proof"]).get(
+                "preparation_boundary"
+            ):
+                if (
+                    receipt["replacement_key"] != call.idempotency_key
+                    or receipt["source_fence"] >= lease.fence_token
+                    or receipt["recovery_scope"] != "unstarted-planning"
+                    or any(
+                        receipt[k] != getattr(lease, k)
+                        for k in ("org_id", "workspace_id", "operation_id")
+                    )
+                ):
+                    raise LifecycleRefused(
+                        "retained preparation recovery differs from current call"
+                    )
+                await current_operation(current, context)
+                await asyncio.to_thread(
+                    archive_preparation,
+                    context.state_root,
+                    (lease.org_id, lease.workspace_id, lease.operation_id),
+                    dict(receipt),
+                )
+                await current_operation(current, context)
         directory = operation_directory(
             context.state_root,
             lease.org_id,

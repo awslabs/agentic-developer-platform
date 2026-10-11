@@ -64,3 +64,34 @@ authority. Domain migration 048 adds the distinct decision scope. Coordinate
 Gateway/tick, API and worker consumers with these schemas under the installer
 maintenance lock; old consumers cannot safely read receipt chains. Downgrade
 refuses after a start-barrier recovery has been recorded.
+
+An initial preparation that stopped before Terraform initialization can also
+establish the start barrier. The inert inspection must find the exact maintained
+module sources, one variables file and an empty review directory, with no backend
+metadata, state, plan or unexpected output. Only the known AWS CLI session-cache
+and Terraform checkpoint paths may accompany these files. Every retained file is
+hashed; symlinks, hard links, foreign ownership and oversized trees refuse.
+Original pod/image provenance and expired session checks remain mandatory.
+The worker consumes the immutable receipt, verifies the inspected bytes again,
+and preserves the directory under a receipt-derived archive name before creating
+a fresh private preparation directory. It never deletes or overwrites the archive.
+
+An explicitly authorized attempt extension may accompany that protected owner
+record. It names the actual authorizing requester, the authorization, exact prior
+ceiling and recorded count, and one to five additional attempts (total at most ten).
+The original requester must still make the fresh recovery decision. Harness checks
+those bindings under the original operation lock, appends the extension in the
+immutable recovery proof and audit, and changes the ceiling atomically with
+recovery. Counts, admission, approvals, reservation and prior receipts remain
+unchanged. Replaying a decision cannot add attempts again. No extension is inferred
+from a worker restart or an ordinary recovery request.
+
+Planning probes use supplemental groups rather than fsGroup so inspection cannot
+recursively change retained file permissions. Worker and initial storage mounts use
+OnRootMismatch. Recovery tightens its own private directory to0700; it never
+relaxes permissions or changes the shared volume owner. A source-image review may
+select the original qualified source checkout explicitly; its Git revision must
+match the original image's OCI label and every source hash must match the image.
+Deploy compatible Gateway/Harness and worker behavior together before publishing
+new owner evidence. These optional proof fields use the existing immutable
+Harness13 receipts; no existing receipt or approval is rewritten.

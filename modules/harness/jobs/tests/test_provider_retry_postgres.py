@@ -466,3 +466,129 @@ async def test_changed_original_refusal_cannot_be_excluded_from_execution(pool, 
         )
         with pytest.raises(OperationRefused, match="evidence changed"):
             await confirmed_plan_progress(connection, record.operation_id)
+
+
+async def test_explicit_owner_extension_preserves_five_attempts_and_replay(pool):
+    record, _, _ = await source(pool)
+    async with pool.acquire() as connection:
+        await connection.execute("UPDATE harness_operation_leases SET attempts=5")
+        original = dict(
+            await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+        )
+
+        async def extended(operation, lease, call):
+            return {
+                "evidence_kind": "planning-start-barrier-v1",
+                "planning_started": False,
+                "original_authority_expired": True,
+                "issued_sessions_expired": True,
+                "owner_evidence_id": "protected-owner-record",
+                "attempt_extension": {
+                    "authorized_by": principal().subject,
+                    "authorization": "5 more additional attempts are authorized",
+                    "previous_limit": 5,
+                    "recorded_attempts": 5,
+                    "additional_attempts": 5,
+                },
+            }
+
+        args = dict(recovery_scope="unstarted-planning", prove_not_started=extended)
+        receipt = await recover(connection, record, **args)
+        assert await recover(connection, record, **args) == receipt
+        lease = await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        assert (lease["attempts"], lease["max_attempts"]) == (5, 10)
+        assert (
+            dict(
+                await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+            )
+            == original
+        )
+        next_lease = await acquire(
+            connection,
+            operation_id=record.operation_id,
+            holder="sixth",
+            attempt_id="sixth",
+        )
+        assert (next_lease.attempts, next_lease.max_attempts) == (6, 10)
+        assert await recover(connection, record, **args) == receipt
+        assert (
+            await connection.fetchval("SELECT attempts FROM harness_operation_leases")
+            == 6
+        )
+        with pytest.raises(Exception, match="immutable"):
+            await connection.execute("UPDATE harness_provider_retries SET proof='{}'")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "missing",
+        "foreign-human",
+        "stale-count",
+        "stale-limit",
+        "too-many",
+        "boolean",
+        "empty-authorization",
+        "wrong-scope",
+    ],
+)
+async def test_attempt_extension_refuses_unbound_or_unapproved_changes(pool, change):
+    record, _, _ = await source(pool)
+    async with pool.acquire() as connection:
+        await connection.execute("UPDATE harness_operation_leases SET attempts=5")
+        before = dict(
+            await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        )
+
+        async def extended(operation, lease, call):
+            ext = dict(
+                authorized_by=principal().subject,
+                authorization="Five additional attempts authorized",
+                previous_limit=5,
+                recorded_attempts=5,
+                additional_attempts=5,
+            )
+            mutations = {
+                "foreign-human": ("authorized_by", "someone-else"),
+                "stale-count": ("recorded_attempts", 4),
+                "stale-limit": ("previous_limit", 4),
+                "too-many": ("additional_attempts", 6),
+                "boolean": ("additional_attempts", True),
+                "empty-authorization": ("authorization", ""),
+            }
+            if change in mutations:
+                k, v = mutations[change]
+                ext[k] = v
+            result = dict(
+                evidence_kind="planning-start-barrier-v1",
+                planning_started=False,
+                original_authority_expired=True,
+                issued_sessions_expired=True,
+                owner_evidence_id="protected-owner-record",
+            )
+            if change != "missing":
+                result["attempt_extension"] = ext
+            if change == "wrong-scope":
+                result.update(
+                    evidence_kind="credential-delivery-barrier-v1",
+                    credentials_delivered=False,
+                )
+            return result
+
+        with pytest.raises(OperationRefused):
+            await recover(
+                connection,
+                record,
+                recovery_scope="uncredentialed-planning"
+                if change == "wrong-scope"
+                else "unstarted-planning",
+                prove_not_started=extended,
+            )
+        assert (
+            dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+            == before
+        )
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
+            == 0
+        )

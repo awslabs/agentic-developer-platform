@@ -93,5 +93,7 @@ async def prove_unstarted(db, store, binding, operation, lease, call, *, credent
         "account_id": account,
         "region": region,
         "source_key": call["idempotency_key"],
+        **({"attempt_extension": evidence["attempt_extension"]} if "attempt_extension" in evidence else {}),
+        **({"preparation_boundary": evidence["preparation_boundary"]} if "preparation_boundary" in evidence else {}),
         "checked_at": now.isoformat(),
     }

@@ -60,5 +60,7 @@ class UnstartedPlanningRecoveryService(ProviderRecoveryService):
         "installation owner proves planning did not start on the original retained "
         "volume and the credential owner proves all prior grants and issued AWS "
         "sessions expired. Credential issuance, intents, approvals, budget and "
-        "attempt limits are retained. This decision does not approve infrastructure apply."
+        "attempt counts are retained. A separately authorized, protected owner record "
+        "may add at most five attempts, with a total ceiling of ten. Pre-init files "
+        "are preserved under the recovery receipt. This decision does not approve infrastructure apply."
     )

@@ -8,6 +8,7 @@ admitted phase. In particular, a missing directory alone proves no cloud fact.
 import copy
 import hashlib
 import re
+from pathlib import Path
 
 
 def probe_program(org_id, workspace_id, operation_id):
@@ -17,8 +18,14 @@ def probe_program(org_id, workspace_id, operation_id):
         ):
             raise ValueError("explicit operation identity required")
     identity = [org_id, workspace_id, operation_id]
+    boundary_source = (
+        Path(__file__).resolve().parents[1]
+        / "workspace_provisioning/planning_boundary.py"
+    ).read_text()
     return (
-        """import hashlib, importlib.util, json, os, stat
+        boundary_source
+        + "\n"
+        + """import hashlib, importlib.util, json, os, stat
 from pathlib import Path
 identity = """
         + repr(identity)
@@ -31,15 +38,17 @@ assert not private.is_symlink()
 if private.exists():
     info = private.stat()
     assert stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
-    assert not info.st_mode & 0o077
+    assert not info.st_mode & 0o007
+    assert info.st_gid == 65532 or not info.st_mode & 0o070
 key = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
 target = private / key
 assert not target.is_symlink()
+entries = snapshot(target) if target.exists() else None
 package = Path(importlib.util.find_spec('workspace_provisioning').origin).parent
 sources = {str(p.relative_to(package)): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in sorted(package.rglob('*.py')) if 'tests' not in p.parts}
 print(json.dumps({'version': 1, 'identity': identity, 'read_only': True,
-                 'private_directory_exists': private.exists(),
+                 'private_directory_exists': private.exists(), 'retained_entries': entries,
                  'operation_directory_exists': target.exists(),
                  'operation_directory_name': key, 'runtime_sources': sources}, sort_keys=True))
 """
@@ -70,7 +79,7 @@ def probe_job(template, *, namespace, claim_name, identity, run_id):
                     "restartPolicy": "Never",
                     "nodeSelector": copy.deepcopy(template["nodeSelector"]),
                     "securityContext": {
-                        "fsGroup": 65532,
+                        "supplementalGroups": [65532],
                         "seccompProfile": {"type": "RuntimeDefault"},
                     },
                     "containers": [
