@@ -286,7 +286,8 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
             )
             observed.update(resources)
     require(
-        observed in (original_three, original_six, original_seven, original_eight, original_nine)
+        observed
+        in (original_three, original_six, original_seven, original_eight, original_nine)
         if legacy_routes
         else observed == allowed,
         "API producer role lacks required producer routes",
