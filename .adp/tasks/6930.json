@@ -1,0 +1,675 @@
+{
+  "version": 2,
+  "issue": 6930,
+  "updated_at": "2026-10-11T23:27:33.423Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/architecture-contracts",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "source",
+      "title": "Ground the proposed architecture in the current system",
+      "status": "done",
+      "taskIds": [
+        "D01-c1",
+        "D01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "boundaries",
+      "title": "Make isolation and recovery failures explicit before implementation",
+      "status": "done",
+      "taskIds": [
+        "D02-c1",
+        "D02-t1",
+        "D02-t2",
+        "D02-t3",
+        "D02-t4",
+        "D02-t5",
+        "D02-t6",
+        "D02-t7"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "delivery",
+      "title": "Keep delivery dependencies and product acceptance honest",
+      "status": "done",
+      "taskIds": [
+        "D03-c1",
+        "D03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "registration",
+      "title": "Register a safe revision without executing the flow",
+      "status": "blocked",
+      "taskIds": [
+        "D04-c1",
+        "D04-c-wire",
+        "D04-t1"
+      ],
+      "completed": 0,
+      "total": 3
+    },
+    {
+      "id": "runtime",
+      "title": "Keep each Crew session isolated and safely fenced",
+      "status": "done",
+      "taskIds": [
+        "ARC-01-c1",
+        "ARC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "memory",
+      "title": "Separate shared memory from recoverable Crew working state",
+      "status": "done",
+      "taskIds": [
+        "ARC-03-c1",
+        "ARC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "governance",
+      "title": "Prevent stale or private content from becoming shared memory",
+      "status": "done",
+      "taskIds": [
+        "ARC-04-c1",
+        "ARC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "providers",
+      "title": "Make provider and performance prerequisites verifiable",
+      "status": "done",
+      "taskIds": [
+        "ARC-05-c1",
+        "ARC-05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ownership",
+      "title": "Avoid duplicate work and preserve full-product obligations",
+      "status": "done",
+      "taskIds": [
+        "ARC-07-c1",
+        "ARC-07-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "D01-c1",
+      "kind": "code",
+      "criterion": "D01",
+      "title": "Trace pinned architecture against current identity, model, data and workflow paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/chief-of-staff/source-audit-6930.md"
+      ],
+      "note": "Prior completion preserved; all nine source hashes still match the merged tree.",
+      "planStep": {
+        "id": "source",
+        "title": "Ground the proposed architecture in the current system"
+      },
+      "commits": [
+        "78811c2"
+      ],
+      "started_at": "2026-10-11T22:28:01.026Z",
+      "finished_at": "2026-10-11T22:30:30.174Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; all nine source hashes still match the merged tree."
+    },
+    {
+      "id": "D01-t1",
+      "kind": "test",
+      "criterion": "D01",
+      "title": "Manually review source and claim matrix against pinned revision and repository paths",
+      "status": "done",
+      "covers": [
+        "D01-c1"
+      ],
+      "files": [
+        "docs/chief-of-staff/source-audit-6930.md"
+      ],
+      "note": "Prior completion preserved; source hashes and local links rechecked during merge validation.",
+      "planStep": {
+        "id": "source",
+        "title": "Ground the proposed architecture in the current system"
+      },
+      "started_at": "2026-10-11T22:30:30.174Z",
+      "finished_at": "2026-10-11T22:30:30.174Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; source hashes and local links rechecked during merge validation."
+    },
+    {
+      "id": "D02-c1",
+      "kind": "code",
+      "criterion": "D02",
+      "title": "Specify enforcement and transactional boundaries for identity, turns, backups and memory edits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/chief-of-staff/boundary-walkthrough-6930.md"
+      ],
+      "note": "Prior completion preserved; contract artifact unchanged by the merge.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Make isolation and recovery failures explicit before implementation"
+      },
+      "commits": [
+        "1919cc3"
+      ],
+      "started_at": "2026-10-11T22:30:30.174Z",
+      "finished_at": "2026-10-11T22:31:39.940Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; contract artifact unchanged by the merge."
+    },
+    {
+      "id": "D02-t1",
+      "kind": "test",
+      "criterion": "D02",
+      "title": "Manually walk successful owner session and coherent save contract",
+      "status": "done",
+      "covers": [
+        "D02-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no live test claimed.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Make isolation and recovery failures explicit before implementation"
+      },
+      "started_at": "2026-10-11T22:31:39.940Z",
+      "finished_at": "2026-10-11T22:31:39.940Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no live test claimed."
+    },
+    {
+      "id": "D02-t2",
+      "kind": "test",
+      "criterion": "D02",
+      "title": "Manually walk forged owner or helper identity denial",
+      "status": "done",
+      "covers": [
+        "D02-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no live test claimed.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Make isolation and recovery failures explicit before implementation"
+      },
+      "started_at": "2026-10-11T22:31:39.940Z",
+      "finished_at": "2026-10-11T22:31:39.940Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no live test claimed."
+    },
+    {
+      "id": "D02-t3",
+      "kind": "test",
+      "criterion": "D02",
+      "title": "Manually walk competing turns and canceled session fencing",
+      "status": "done",
+      "covers": [
+        "D02-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no live test claimed.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Make isolation and recovery failures explicit before implementation"
+      },
+      "started_at": "2026-10-11T22:31:39.940Z",
+      "finished_at": "2026-10-11T22:31:39.940Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no live test claimed."
+    },
+    {
+      "id": "D02-t4",
+      "kind": "test",
+      "criterion": "D02",
+      "title": "Manually walk old writer after generation change",
+      "status": "done",
+      "covers": [
+        "D02-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no live test claimed.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Make isolation and recovery failures explicit before implementation"
+      },
+      "started_at": "2026-10-11T22:31:39.940Z",
+      "finished_at": "2026-10-11T22:31:39.940Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no live test claimed."
+    },
+    {
+      "id": "D02-t5",
+      "kind": "test",
+      "criterion": "D02",
+      "title": "Manually walk lost upload or failed metadata commit",
+      "status": "done",
+      "covers": [
+        "D02-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no live test claimed.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Make isolation and recovery failures explicit before implementation"
+      },
+      "started_at": "2026-10-11T22:31:39.940Z",
+      "finished_at": "2026-10-11T22:31:39.940Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no live test claimed."
+    },
+    {
+      "id": "D02-t6",
+      "kind": "test",
+      "criterion": "D02",
+      "title": "Manually walk restart with incomplete checkpoint",
+      "status": "done",
+      "covers": [
+        "D02-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no live test claimed.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Make isolation and recovery failures explicit before implementation"
+      },
+      "started_at": "2026-10-11T22:31:39.940Z",
+      "finished_at": "2026-10-11T22:31:39.940Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no live test claimed."
+    },
+    {
+      "id": "D02-t7",
+      "kind": "test",
+      "criterion": "D02",
+      "title": "Manually walk correction or deletion against late ingestion and restored content",
+      "status": "done",
+      "covers": [
+        "D02-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no live test claimed.",
+      "planStep": {
+        "id": "boundaries",
+        "title": "Make isolation and recovery failures explicit before implementation"
+      },
+      "started_at": "2026-10-11T22:31:39.940Z",
+      "finished_at": "2026-10-11T22:31:39.940Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no live test claimed."
+    },
+    {
+      "id": "D03-c1",
+      "kind": "code",
+      "criterion": "D03",
+      "title": "Reconcile blockers, schema ownership, qualification evidence and remaining product scope",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/chief-of-staff/delivery-reconciliation-6930.md"
+      ],
+      "note": "Prior completion preserved; six product gaps remain non-executable.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Keep delivery dependencies and product acceptance honest"
+      },
+      "commits": [
+        "2e11a15"
+      ],
+      "started_at": "2026-10-11T22:31:39.940Z",
+      "finished_at": "2026-10-11T22:33:41.008Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; six product gaps remain non-executable."
+    },
+    {
+      "id": "D03-t1",
+      "kind": "test",
+      "criterion": "D03",
+      "title": "Audit native blockers and plan graph against retained criteria",
+      "status": "done",
+      "covers": [
+        "D03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion preserved; 47-node/147-edge acyclic graph and unchanged v6 nodes/edges rechecked. External blocker records were not queried.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Keep delivery dependencies and product acceptance honest"
+      },
+      "started_at": "2026-10-11T22:33:41.008Z",
+      "finished_at": "2026-10-11T22:33:41.008Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; 47-node/147-edge acyclic graph and unchanged v6 nodes/edges rechecked. External blocker records were not queried."
+    },
+    {
+      "id": "D04-c1",
+      "kind": "code",
+      "criterion": "D04",
+      "title": "Prepare a new bounded and inert runtime-flow revision from the actual saved base",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "docs/delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-contracts/"
+      ],
+      "note": "Unchanged: candidate remains unregistered and needs repinning, actual server-base verification and an authorized human planning actor.",
+      "planStep": {
+        "id": "registration",
+        "title": "Register a safe revision without executing the flow"
+      },
+      "commits": [
+        "fa3e90c"
+      ],
+      "started_at": "2026-10-11T22:33:41.008Z",
+      "finished_at": null,
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: candidate remains unregistered and needs repinning, actual server-base verification and an authorized human planning actor."
+    },
+    {
+      "id": "D04-c-wire",
+      "kind": "code",
+      "criterion": "D04",
+      "title": "Align saved flow addresses and dependencies with revised issue contracts",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "docs/delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-contracts/"
+      ],
+      "note": "Unchanged: saved graph reconciliation requires authorized server readback.",
+      "planStep": {
+        "id": "registration",
+        "title": "Register a safe revision without executing the flow"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: saved graph reconciliation requires authorized server readback."
+    },
+    {
+      "id": "D04-t1",
+      "kind": "test",
+      "criterion": "D04",
+      "title": "Run local validator, public-doc/link checks, server preview and saved-plan readback",
+      "status": "blocked",
+      "covers": [
+        "D04-c1",
+        "D04-c-wire"
+      ],
+      "files": [],
+      "note": "Local graph, policy, link and public-doc checks passed. Native validator cannot load without PyYAML. Server preview/save/readback was not performed.",
+      "planStep": {
+        "id": "registration",
+        "title": "Register a safe revision without executing the flow"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Local graph, policy, link and public-doc checks passed. Native validator cannot load without PyYAML. Server preview/save/readback was not performed."
+    },
+    {
+      "id": "ARC-01-c1",
+      "kind": "code",
+      "criterion": "ARC-01",
+      "title": "Resolve helper credentials, private sandbox compatibility and per-owner session fencing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/chief-of-staff/runtime-boundaries-6930.md"
+      ],
+      "note": "Prior completion preserved, including ARC-02; native interoperability remains an implementation prerequisite.",
+      "planStep": {
+        "id": "runtime",
+        "title": "Keep each Crew session isolated and safely fenced"
+      },
+      "commits": [
+        "a92542f"
+      ],
+      "started_at": "2026-10-11T22:35:44.267Z",
+      "finished_at": "2026-10-11T22:37:51.218Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved, including ARC-02; native interoperability remains an implementation prerequisite."
+    },
+    {
+      "id": "ARC-01-t1",
+      "kind": "test",
+      "criterion": "ARC-01",
+      "title": "Review runtime contract against helper, sandbox and owner-admission sources",
+      "status": "done",
+      "covers": [
+        "ARC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no new interoperability result claimed.",
+      "planStep": {
+        "id": "runtime",
+        "title": "Keep each Crew session isolated and safely fenced"
+      },
+      "started_at": "2026-10-11T22:37:51.218Z",
+      "finished_at": "2026-10-11T22:37:51.218Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no new interoperability result claimed."
+    },
+    {
+      "id": "ARC-03-c1",
+      "kind": "code",
+      "criterion": "ARC-03",
+      "title": "Define gateway memory adapter and independent coherent Crew backup contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/chief-of-staff/memory-backup-contract-6930.md"
+      ],
+      "note": "Prior completion preserved; target resource and visibility remain prerequisites.",
+      "planStep": {
+        "id": "memory",
+        "title": "Separate shared memory from recoverable Crew working state"
+      },
+      "commits": [
+        "978ced8"
+      ],
+      "started_at": "2026-10-11T22:37:51.218Z",
+      "finished_at": "2026-10-11T22:39:29.841Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; target resource and visibility remain prerequisites."
+    },
+    {
+      "id": "ARC-03-t1",
+      "kind": "test",
+      "criterion": "ARC-03",
+      "title": "Review memory and checkpoint contract against native providers and shared schema owners",
+      "status": "done",
+      "covers": [
+        "ARC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no new provider test claimed.",
+      "planStep": {
+        "id": "memory",
+        "title": "Separate shared memory from recoverable Crew working state"
+      },
+      "started_at": "2026-10-11T22:39:29.841Z",
+      "finished_at": "2026-10-11T22:39:29.841Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no new provider test claimed."
+    },
+    {
+      "id": "ARC-04-c1",
+      "kind": "code",
+      "criterion": "ARC-04",
+      "title": "Define provenance, correction, deletion and late-ingestion safeguards",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/chief-of-staff/memory-governance-6930.md"
+      ],
+      "note": "Prior completion preserved; remote deletion does not claim to erase unseen local files.",
+      "planStep": {
+        "id": "governance",
+        "title": "Prevent stale or private content from becoming shared memory"
+      },
+      "commits": [
+        "487b93f"
+      ],
+      "started_at": "2026-10-11T22:39:29.841Z",
+      "finished_at": "2026-10-11T22:40:28.567Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; remote deletion does not claim to erase unseen local files."
+    },
+    {
+      "id": "ARC-04-t1",
+      "kind": "test",
+      "criterion": "ARC-04",
+      "title": "Review ambiguous/private and restored-deleted-content scenarios",
+      "status": "done",
+      "covers": [
+        "ARC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no live deletion test claimed.",
+      "planStep": {
+        "id": "governance",
+        "title": "Prevent stale or private content from becoming shared memory"
+      },
+      "started_at": "2026-10-11T22:40:28.567Z",
+      "finished_at": "2026-10-11T22:40:28.567Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no live deletion test claimed."
+    },
+    {
+      "id": "ARC-05-c1",
+      "kind": "code",
+      "criterion": "ARC-05",
+      "title": "Pin upstream versions and record provider and latency prerequisites",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/chief-of-staff/native-compatibility-6930.md"
+      ],
+      "note": "Prior completion preserved, including ARC-06; package interoperability remains untested.",
+      "planStep": {
+        "id": "providers",
+        "title": "Make provider and performance prerequisites verifiable"
+      },
+      "commits": [
+        "78101d4"
+      ],
+      "started_at": "2026-10-11T22:40:28.567Z",
+      "finished_at": "2026-10-11T22:42:42.007Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved, including ARC-06; package interoperability remains untested."
+    },
+    {
+      "id": "ARC-05-t1",
+      "kind": "test",
+      "criterion": "ARC-05",
+      "title": "Review pinned native configuration and provider/latency evidence boundaries",
+      "status": "done",
+      "covers": [
+        "ARC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior documentary review preserved; no new provider or latency result claimed.",
+      "planStep": {
+        "id": "providers",
+        "title": "Make provider and performance prerequisites verifiable"
+      },
+      "started_at": "2026-10-11T22:42:42.007Z",
+      "finished_at": "2026-10-11T22:42:42.007Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentary review preserved; no new provider or latency result claimed."
+    },
+    {
+      "id": "ARC-07-c1",
+      "kind": "code",
+      "criterion": "ARC-07",
+      "title": "Map migration, evaluation, workflows and product gaps to independent owners",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/chief-of-staff/ownership-handoff-6930.md",
+        "docs/chief-of-staff/architecture.md"
+      ],
+      "note": "Prior completion preserved; artifacts remain unchanged by the merge.",
+      "planStep": {
+        "id": "ownership",
+        "title": "Avoid duplicate work and preserve full-product obligations"
+      },
+      "commits": [
+        "9db93ab"
+      ],
+      "started_at": "2026-10-11T22:42:42.007Z",
+      "finished_at": "2026-10-11T22:47:45.569Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; artifacts remain unchanged by the merge."
+    },
+    {
+      "id": "ARC-07-t1",
+      "kind": "test",
+      "criterion": "ARC-07",
+      "title": "Review owner map, dependency graph and retained criteria against source issues",
+      "status": "done",
+      "covers": [
+        "ARC-07-c1"
+      ],
+      "files": [
+        "docs/chief-of-staff/ownership-handoff-6930.md"
+      ],
+      "note": "Prior completion preserved; local links, candidate graph and public-doc scan rechecked. External issue bodies were not queried.",
+      "planStep": {
+        "id": "ownership",
+        "title": "Avoid duplicate work and preserve full-product obligations"
+      },
+      "started_at": "2026-10-11T22:47:45.569Z",
+      "finished_at": "2026-10-11T22:47:45.569Z",
+      "run_id": "orch:1b22a7db-f2bb-549a-8013-832efa1f0a8a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; local links, candidate graph and public-doc scan rechecked. External issue bodies were not queried."
+    }
+  ]
+}

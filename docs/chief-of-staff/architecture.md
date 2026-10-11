@@ -102,6 +102,11 @@ sketch. ARC-03/04 still require concrete coverage, durability and governance
 contracts; ARC-07 must reconcile the existing issues and flow before execution.
 Dependent stories remain blocked through the epic's dependency graph.
 
+**ARC-01/02 decision:** keep Crew model execution role-free and isolate its
+direct-S3 backup helper. The [owner-session/workload contract](runtime-boundaries-6930.md)
+specifies the trust, volume, fairness and SES mapping. #7198/#7200 must replace
+their proposed in-pod IRSA/proxy before implementation; native compatibility is pending ARC-05.
+
 | Decision | Conflict / required output | Consumers and verification |
 |---|---|---|
 | ARC-01: Crew workload identity | Foundation model pods have no AWS role. #7198/#7200 propose in-pod IRSA and a signing proxy. Choose/document the Crew trust boundary, reachable credentials, route authority, run binding and stolen-token behavior. A proxy or hidden environment variable cannot isolate credentials from shell tools. | #7198/#7199/#7200; #7214 repository, #7217 EP-03/04. Ephemeral isolation is unchanged. |
@@ -424,9 +429,9 @@ contracts owned by existing stories, not evidence that a Crew is installed.
 | Owner | Contract |
 |---|---|
 | #7221: executor inventory | Upstream target/resolver contract: tenant/user, `target_kind` (`eks-pod` or `ec2-instance`), target reference, executor key and generation. Validate inventory and lease generations together; target IDs and caller-supplied tags are not authority. |
-| #7198: Crew workload | Separate admission/egress/workload class with bounded resources. Proposed requests 500m/1Gi, limits 2 CPU/6Gi/4Gi ephemeral, scratch 2Gi, termination grace 120 s. Crew home uses the owner-scoped EBS PVC described below; scratch limits are not persistent-home sizing. No fixed 900 s deadline for the persistent Crew; leases/idle/budgets remain bounded. Validate the existing deadline mismatch and ARC-01 before adopting IRSA. Deny label/service-account substitution and preserve the ephemeral template. |
+| #7198: Crew workload | Separate role-free Crew admission/egress/workload class with bounded resources. Proposed requests 500m/1Gi, limits 2 CPU/6Gi/4Gi ephemeral, scratch 2Gi, termination grace 120 s. Crew home uses an owner-scoped EBS PVC; scratch is not persistent-home sizing. No fixed 900 s Crew deadline; leases/idle/budgets remain bounded. A separate role-free backup helper obtains checkpoint-scoped direct-S3 upload authorization from the gateway. Resolve the deadline mismatch and actual CSI/quiesce compatibility; deny label/service-account/volume substitution and preserve the ephemeral template. Amend the older in-pod IRSA proposal under ARC-01. |
 | #7199: run binding | Trusted admission mints a human-rooted run bound to tenant, owner, target and current lease/machine generation. Revoke on end/fence/expiry; every gateway call checks current authority, including cached resolver behavior. TTL cleanup is not revocation. #7371 supplies EC2 machine integration. |
-| #7200: proxy and executor switch | Proposed loopback SigV4 proxy on 9090, fixed gateway destination and injected registered run ID; executor selector with fail-closed unknown values. It uses workload credentials under ARC-01 and must not be described as credential-free. #7208, not this switch, owns the turn runner. |
+| #7200: gateway transport and executor switch | Replace the proposed in-pod SigV4 signer/IRSA with run-scoped gateway model transport; fail closed if the pinned Crew/Claude Code client cannot use the trusted route. Unknown or unavailable executor selections fail at startup, never silently fall back to a different runtime. #7208, not this switch, owns the turn runner; #7201 validates Crew native compatibility. Amend the older #7200 issue contract under ARC-01. |
 | #7208: Claude Code executor | Executes scoped filesystem tools, streams AG-UI events and routes all model calls through owner-attributed gateway budgets. Preserve the existing ≤64 KB ephemeral `model/invoke` contract and per-session behavior. |
 | #7201: Crew image | Pin Python/upstream Crew/ACP/Claude Code/config/embedding artifacts; bake the ~610 MB Qwen model into the restricted image. Render owner configuration, start headlessly and check health within the story's 30 s bound. No first-run network download or provider-key fallback. |
 | #7209: turn bridge | Map ADP turns/session IDs to Crew, stream results and track cancellation. Coordinate bounded native consolidation and an external checkpoint before normal stop; the three-hour native idle trigger is too late. Do not add a Crew memory hook. Crash recovery uses the last acknowledged checkpoint. |
@@ -495,6 +500,12 @@ flowchart TD
   S --> V
   V --> N[Start Crew on container or EC2]
 ```
+
+The [#6930 AgentCore and Crew checkpoint contract](memory-backup-contract-6930.md)
+pins the SDK-shaped adapter, identity/visibility and latency obligations, approved
+home inventory, single migration owner and transactional cross-store fence. It
+records target/resource/strategy and native-compatibility facts still requiring
+operator or implementation evidence; the selected direction is not a live claim.
 
 ### Gateway capture, recall and learning
 
@@ -700,6 +711,12 @@ superseded; it is not an additional required deployment component.
 
 ### Corrections, deletion and independent memory authority
 
+The [#6930 governance contract](memory-governance-6930.md) selects a durable
+owner/subject correction epoch and deletion tombstone at the gateway, with
+capture-source eligibility, inspect/export/forget status and late-ingestion
+filtering. It states which managed stores can be checked and which unseen Crew
+files cannot be erased through gateway memory controls.
+
 AgentCore shared memory is independent of Crew checkpoint versions. Restoring an
 old checkpoint must not roll back shared corrections or republish deleted memory.
 The gateway must enforce deletion/correction generations across pending capture,
@@ -776,6 +793,12 @@ Required verification includes:
   stated policy. Shared-memory deletion does not falsely report local-file erasure.
 
 ### Kiro source behavior and compatibility baseline
+
+The [#6930 native-compatibility and provider pin](native-compatibility-6930.md)
+records candidate Crew/ACP/Claude/embedding/checkpoint versions and distinguishes
+verified upstream source from untested binaries, #6935's installed-record provider
+gap and #7175's missing matched live latency baseline. No runtime is admitted
+on a version number or manual installation alone.
 
 The following is the retained Kiro source analysis, not an ADP tenancy or managed
 installation certificate. Upstream paths and numbers refer to the named Kiro
@@ -1095,6 +1118,10 @@ reimplemented solely because live qualification is pending.
 
 GitHub native blockers are hard implementation/repository dependencies; independent
 branches can progress after their own prerequisites. Deploy/live gates are distinct.
+#6930's [native-blocker and full-product audit](delivery-reconciliation-6930.md)
+maps current blocker edges to the inert graph and lists bounded product gaps that
+must become reviewed children before any later product-flow amendment. An edge
+or source receipt alone is not product acceptance.
 #7221 precedes #7199/#7203; #7207 precedes #7222 with no reverse UI dependency.
 The revised #7202 blockers are #6930/#7221/#7201; #7209 consumes its checkpoint
 contract, and #7203 consumes #7209. #7210 is independent of checkpoint capture.
@@ -1127,6 +1154,12 @@ schema and workflow revisions, implemented scenarios, budget and cleanup before 
 run. Missing bindings block live work; repository evidence cannot substitute.
 
 ### Registered flow reconciliation
+
+The [#6930 ownership and evaluation handoff](ownership-handoff-6930.md) records
+updated story/evaluator body hashes, one migration owner, proposed versus existing
+selectors, workflow guards and budget/registration limits. These issue edits are
+reviewable contracts; the unregistered candidate remains separate from the v6
+submission and cannot activate a workflow or close the full product scope.
 
 The 11 October product-review amendment saved `cos-runtime-7197`
 (`9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5`) as **v6** from v5. It has 48 effective nodes:
@@ -1760,6 +1793,14 @@ The original review used source `4f1c627dfd73c8fa2d92d256f99378d11f75cb1f`.
 Preserve its receipt with the PR, and keep the deployed security/fault checks in
 #6937. Subsequent runtime/EC2 qualification must use the actual new target and
 revision; neither this source audit nor green repository tests activate a runtime.
+
+The [#6930 pinned source/claim matrix](source-audit-6930.md) separates native
+identity, model, data and workflow paths from proposed AgentCore/Crew integration
+and the separately required deployed evidence.
+
+The [#6930 boundary walkthrough](boundary-walkthrough-6930.md) maps successful
+save and forged identity, concurrent turn, stale writer, partial backup, restart
+and late-memory failures to enforcement points, observable outcomes and owners.
 
 ## Provenance and maintenance
 
