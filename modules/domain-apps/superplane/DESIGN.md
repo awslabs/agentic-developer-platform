@@ -75,6 +75,17 @@ budget are checked again before dispatch and execution. This requires coordinate
 Harness schema 12, domain migration 047, API, worker, Gateway and tick deployment.
 See [credential-refusal recovery](docs/provider-recovery.md).
 
+A separately scoped `unstarted-planning` recovery handles recorded credential
+issuance only when the protected installation owner establishes the original
+planning start barrier from qualified source, original pod audit provenance,
+retained volume identity and an inert read-only inspection. Gateway separately
+proves all source grants and possible AWS sessions expired, retains every
+issuance audit and checks fresh human authority. Missing state alone is never
+proof. Harness 13 appends immutable linked receipts without resetting attempt
+limits; domain migration 048 keeps this decision separate from credential
+non-issuance recovery. It cannot replay started planning or later lifecycle
+phases. See [planning start recovery](docs/planning-start-recovery.md).
+
 The UI observes authenticated control-plane health, workspace cluster health and
 heartbeat, and workspace-bound provider validation independently. Workspace
 details use the domain organization from the authenticated listing; the ADP

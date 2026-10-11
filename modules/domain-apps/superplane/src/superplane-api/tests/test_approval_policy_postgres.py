@@ -63,4 +63,4 @@ async def test_policy_migration_preserves_legacy_and_refuses_loss(isolated_datab
         ).scalar_one() is False
         assert (
             await connection.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "047_provider_recovery"
+        ).scalar_one() == "048_planning_recovery"

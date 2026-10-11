@@ -10,7 +10,10 @@ from harness_jobs.leases import acquire
 from harness_jobs.store import _record
 
 from app.services.operation_approvals import ApprovalDenied
-from app.services.provider_recovery import ProviderRecoveryService
+from app.services.provider_recovery import (
+    ProviderRecoveryService,
+    UnstartedPlanningRecoveryService,
+)
 from tests.test_dispatch_reauthorization_postgres import recovery as recovery
 from tests.test_lifecycle_api_postgres import (
     installation_postgres_url as installation_postgres_url,
@@ -68,6 +71,38 @@ async def test_retry_review_and_decision_preserve_old_approval(planning_recovery
             await service.decide(
                 workspace_id, ticket["reauthorization_id"], "allowed-once"
             )
+    with context.actor("approver", workspace_id):
+        with pytest.raises(ApprovalDenied):
+            await old_service.decide(
+                workspace_id, ticket["reauthorization_id"], "allowed-once"
+            )
+        decided = await service.decide(
+            workspace_id, ticket["reauthorization_id"], "allowed-once"
+        )
+        assert decided["result"] == "allowed-once"
+    async with context.connections.connect() as db:
+        assert dict(await db.fetchrow("SELECT * FROM operation_approvals")) == old
+        assert (
+            await db.fetchval("SELECT stage FROM harness_provider_call_intent")
+            == "intended"
+        )
+        assert await db.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+
+
+async def test_start_barrier_decision_is_separate_and_retains_original(
+    planning_recovery,
+):
+    context, old_service, _, workspace_id, operation, old = planning_recovery
+    service = UnstartedPlanningRecoveryService(context.sessions, context.composition)
+    with context.actor(workspace_id=workspace_id):
+        ticket = await service.request(
+            workspace_id,
+            expected_version=operation.version,
+            idempotency_key=str(uuid.uuid4()),
+        )
+        assert ticket["reauthorization_scope"] == "unstarted-planning"
+        assert "issued AWS sessions expired" in ticket["recovery_scope"]
+        assert ticket["result"] == "pending"
     with context.actor("approver", workspace_id):
         with pytest.raises(ApprovalDenied):
             await old_service.decide(

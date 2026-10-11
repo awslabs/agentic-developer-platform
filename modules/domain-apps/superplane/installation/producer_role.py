@@ -128,6 +128,7 @@ def documents(env, oidc):
                     + "credential-evidence",
                     prefix + "recover-undispatched",
                     prefix + "recover-uncredentialed",
+                    prefix + "recover-unstarted-planning",
                 ],
             }
         ],

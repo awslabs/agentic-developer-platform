@@ -401,10 +401,22 @@
   ],
   [
     "POST",
+    "/workspaces/{workspace_id}/planning-recovery/decision"
+  ],
+  [
+    "POST",
     "/workspaces/{workspace_id}/provider-recovery/resume"
   ],
   [
     "POST",
+    "/workspaces/{workspace_id}/planning-recovery/resume"
+  ],
+  [
+    "POST",
     "/workspaces/{workspace_id}/provider-recovery/review"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/planning-recovery/review"
   ]
 ]

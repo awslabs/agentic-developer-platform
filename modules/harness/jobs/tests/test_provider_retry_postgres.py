@@ -98,6 +98,107 @@ async def recover(connection, record, **overrides):
     return await recover_uncredentialed(connection, **args)
 
 
+async def test_owner_proven_restart_appends_chain_and_preserves_attempt_budget(pool):
+    from harness_jobs.provider_retry import effective_step_key
+    from harness_jobs.store import _record
+
+    record, source_lease, step = await source(pool)
+    async with pool.acquire() as connection:
+        admission = dict(
+            await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+        )
+        first = await recover(connection, record)
+        lease = await acquire(
+            connection,
+            operation_id=record.operation_id,
+            holder="retry",
+            attempt_id="retry",
+        )
+        current = _record(await connection.fetchrow("SELECT * FROM harness_operations"))
+    executor = OperationExecutor(lease, connect=pool.acquire)
+    await executor.record_intent(
+        idempotency_key=first["replacement_key"],
+        provider=step.provider,
+        operation_kind=step.operation_kind,
+        target=step.target,
+    )
+    async with pool.acquire() as connection:
+        await connection.execute(
+            "UPDATE harness_operation_leases SET "
+            "expires_at=clock_timestamp()-interval '1 second',"
+            "runtime_deadline=clock_timestamp()-interval '1 second'"
+        )
+
+        async def start_barrier(operation, expired, call):
+            assert expired["fence_token"] == lease.fence_token
+            assert call["idempotency_key"] == first["replacement_key"]
+            return {
+                "evidence_kind": "planning-start-barrier-v1",
+                "planning_started": False,
+                "original_authority_expired": True,
+                "issued_sessions_expired": True,
+                "owner_evidence_id": "protected-owner-record",
+                "issuance_audit_ids": ["retained-audit"],
+            }
+
+        second = await recover(
+            connection,
+            current,
+            reauthorization_id="second-human-decision",
+            recovery_scope="unstarted-planning",
+            prove_not_started=start_barrier,
+        )
+        assert second["original_key"] == first["replacement_key"]
+        assert (
+            dict(
+                await connection.fetchrow(
+                    "SELECT * FROM harness_provider_retries WHERE source_fence=$1",
+                    source_lease.fence_token,
+                )
+            )
+            == first
+        )
+        assert (
+            dict(
+                await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+            )
+            == admission
+        )
+        assert (
+            await recover(connection, record) == first
+        )  # Old response replay remains immutable.
+        assert (
+            await effective_step_key(connection, current, step)
+            == second["replacement_key"]
+        )
+        assert (
+            await confirmed_plan_progress(connection, record.operation_id)
+            is PlanProgress.PREFIX
+        )
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
+            == 2
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent "
+                "WHERE stage='reconciled'"
+            )
+            == 2
+        )
+        fresh = await acquire(
+            connection,
+            operation_id=record.operation_id,
+            holder="third",
+            attempt_id="third",
+        )
+        assert fresh.attempts == source_lease.attempts + 2
+        assert fresh.max_attempts == source_lease.max_attempts
+        with pytest.raises(Exception, match="cannot discard planning recovery history"):
+            async with connection.transaction():
+                await downgrade(connection, target=12)
+
+
 async def test_original_intent_and_admission_survive_one_successful_retry(pool):
     record, lease, step = await source(pool)
     async with pool.acquire() as connection:

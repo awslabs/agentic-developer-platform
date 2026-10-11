@@ -124,6 +124,110 @@ async def interrupted(recovery, db_session, monkeypatch):
     return paid, body, credential, lease, db_session
 
 
+@pytest.fixture
+async def unstarted(interrupted, monkeypatch):
+    from src.internal import domain_planning_recovery as planning
+    from src.internal.domain_operation_dispatch import paid_operation
+    from src.internal.domain_operation_store import binding_for
+    from src.shared.domain_planning_recovery import record_id, validate
+
+    paid, body, _, lease, db = interrupted
+    async with paid.connect() as connection:
+        await connection.execute("UPDATE operation_reauthorizations SET scope='unstarted-planning'")
+        current_lease = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+    operation = await paid_operation(binding_for("superplane", ORG), body["operation_id"])
+    raw = paid.store._read("TENANT#tenant", "EXEC#" + lease.holder.rsplit("#", 1)[0])
+    record = paid.store.authority.load_execution(invocation_id=lease.holder.rsplit("#", 1)[0], tenant_id="tenant")
+    async with paid.connect() as connection:
+        key = await connection.fetchval("SELECT idempotency_key FROM harness_provider_call_intent")
+    now = datetime.now(UTC)
+    evidence = {k: operation[k] for k in ("org_id", "workspace_id", "operation_id", "plan_digest")}
+    evidence.update(
+        version=1,
+        evidence_kind="planning-start-barrier-v1",
+        planning_started=False,
+        source_key=key,
+        source_fence=lease.fence_token,
+        source_principal=lease.holder,
+        workload_binding=record.workload_binding,
+        source_pod_name=raw["pod_name"]["S"],
+        source_acquired_at=current_lease["acquired_at"].isoformat(),
+        storage_uid="original-claim",
+        volume_uid="original-volume",
+        inspection_sha256="a" * 64,
+        source_image="qualified@sha256:" + "b" * 64,
+        checked_at=now.isoformat(),
+        expires_at=(now + timedelta(minutes=30)).isoformat(),
+        credential_id="spda1:10000000-0000-0000-0000-000000000001",
+        installation_id="installation",
+        adp_org_id="tenant",
+        account_id="123456789012",
+        region="us-east-1",
+    )
+    evidence["record_id"] = record_id(evidence)
+    authority = {k: evidence[k] for k in ("installation_id", "account_id", "region", "org_id", "workspace_id")}
+    authority["subject"] = operation["requester"]
+    monkeypatch.setattr(planning, "read_evidence", lambda _: validate(evidence))
+    monkeypatch.setattr(planning, "read_authority", lambda _: authority)
+    audit = AuditLog(
+        org_id="tenant",
+        event_type="paid_domain_provider_session_issued",
+        actor_id=lease.holder,
+        details={
+            "operation_id": body["operation_id"],
+            "credential_id": evidence["credential_id"],
+            "expires_at": (now - timedelta(minutes=30)).isoformat(),
+        },
+    )
+    db.add(audit)
+    await db.commit()
+    return paid, body, evidence, audit, db
+
+
+async def test_issued_session_can_only_recover_with_independent_start_barrier(unstarted):
+    paid, body, evidence, audit, db = unstarted
+    response = await paid.post("/recover-unstarted-planning", body, role="producer")
+    assert response.status_code == 200, response.text
+    async with paid.connect() as connection:
+        row = await connection.fetchrow("SELECT * FROM harness_provider_retries")
+        proof = json.loads(row["proof"])
+        assert row["recovery_scope"] == "unstarted-planning"
+        assert proof["issuance_audit_ids"] == [str(audit.id)]
+        assert proof["owner_evidence_id"] == evidence["record_id"]
+        assert "credentials_delivered" not in proof
+    assert await db.get(AuditLog, audit.id) is not None
+
+
+@pytest.mark.parametrize(
+    "change", ["expired-evidence", "wrong-pod", "wrong-acquisition", "wrong-volume-proof", "session-live", "expiry-missing", "wrong-credential"]
+)
+async def test_issued_recovery_refuses_incomplete_or_inconsistent_proof(unstarted, change):
+    paid, body, evidence, audit, db = unstarted
+    if change == "expired-evidence":
+        evidence["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    elif change == "wrong-pod":
+        evidence["workload_binding"] = "replaced-pod"
+    elif change == "wrong-acquisition":
+        evidence["source_acquired_at"] = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    elif change == "wrong-volume-proof":
+        evidence["planning_started"] = True
+    else:
+        details = dict(audit.details)
+        if change == "session-live":
+            details["expires_at"] = (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+        elif change == "expiry-missing":
+            del details["expires_at"]
+        else:
+            details["credential_id"] = "another-provider"
+        audit.details = details
+        await db.commit()
+    response = await paid.post("/recover-unstarted-planning", body, role="producer")
+    assert response.status_code == 409, response.text
+    async with paid.connect() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+        assert await connection.fetchval("SELECT stage FROM harness_provider_call_intent") == "intended"
+
+
 @pytest.mark.parametrize("paid", [True, False], indirect=True)
 async def test_recovery_retains_original_and_dispatches_fresh_bound_attempt(interrupted):
     paid, body, old_credential, lease, _ = interrupted

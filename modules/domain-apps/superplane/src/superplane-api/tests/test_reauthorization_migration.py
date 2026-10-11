@@ -56,7 +56,7 @@ async def test_reauthorization_history_is_immutable(isolated_database):
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "047_provider_recovery"
+        ).scalar_one() == "048_planning_recovery"
 
 
 async def test_provider_scope_preserves_history_and_refuses_downgrade(
@@ -104,4 +104,4 @@ async def test_provider_scope_preserves_history_and_refuses_downgrade(
         ).scalar_one() == 2
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "047_provider_recovery"
+        ).scalar_one() == "048_planning_recovery"
