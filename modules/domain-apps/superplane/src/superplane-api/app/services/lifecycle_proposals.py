@@ -78,7 +78,7 @@ async def preview_continuation(
 
     workspace, principal = await workspace_scope(db, org_id, workspace_id)
     artifact = await verified_proposal(composition, org_id, workspace_id, artifact_id)
-    policy = policy_for(org_id)
+    policy = policy_for(org_id, workspace_id)
     parameters = continuation_parameters(artifact)
     original_request = json.loads(parameters["lifecycle_request"])
     mode = {

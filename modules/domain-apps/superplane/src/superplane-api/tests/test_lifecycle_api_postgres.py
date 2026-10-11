@@ -824,3 +824,59 @@ async def test_lifecycle_proposals_read_domain_artifacts_with_shared_admission(
                 f'ALTER TABLE "{artifact_schema}".workspace_lifecycle_artifacts SET SCHEMA "{shared_schema}"'
             )
             await connection.execute(f'DROP SCHEMA "{artifact_schema}"')
+
+
+async def test_workspace_profile_selects_regional_recipe_and_preserves_existing_preview(
+    lifecycle,
+):
+    from copy import deepcopy
+    from workspace_provisioning.lifecycle_policy import policy_digest
+
+    original = CreateWorkspaceRequest(
+        name="original",
+        mode="managed",
+        account="target",
+        region="us-west-2",
+        isolation_mode="dedicated",
+        operation_id=uuid.uuid4(),
+    )
+    alternate = original.model_copy(
+        update={"name": "regional", "region": "us-east-2", "operation_id": uuid.uuid4()}
+    )
+    workspace = onboarding.workspace_id_for(lifecycle.org_id, alternate.operation_id)
+    with lifecycle.actor():
+        async with lifecycle.sessions() as db:
+            prior = await onboarding.preview(db, lifecycle.org_id, original)
+    profile = deepcopy(lifecycle.document["tenants"][str(lifecycle.org_id)])
+    profile["permitted_regions"] = ["us-east-2"]
+    profile["workspace_defaults"]["availability_zones"] = ["us-east-2a", "us-east-2b"]
+    profile["runtime"]["workspace_variables"][
+        "workspace_role_permissions_boundary_arn"
+    ] = "arn:aws:iam::000000000002:policy/fixture-child-boundary"
+    reference = profile["credential_references"]["000000000002"]
+    reference["credential_id"] = "spda1:" + str(
+        uuid.uuid5(uuid.NAMESPACE_URL, "regional-provider")
+    )
+    lifecycle.document["workspace_policies"] = {
+        str(lifecycle.org_id): {str(workspace): profile}
+    }
+    lifecycle.config.write_text(canonical(lifecycle.document))
+    with lifecycle.actor():
+        async with lifecycle.sessions() as db:
+            current = await onboarding.preview(db, lifecycle.org_id, original)
+            regional = await onboarding.preview(db, lifecycle.org_id, alternate)
+    assert current == prior
+    params = regional["approval_request"]["parameters"]
+    request = json.loads(params["lifecycle_request"])
+    assert request["region"] == "us-east-2"
+    assert request["availability_zones"] == ["us-east-2a", "us-east-2b"]
+    assert params["credential_id"] == reference["credential_id"]
+    assert params["lifecycle_policy_sha256"] == policy_digest(profile)
+    assert params["runtime_config_sha256"] == digest(profile["runtime"])
+    # A personal vault handle still needs its independent account registration.
+    reference["credential_id"] = "unregistered-personal-credential"
+    lifecycle.config.write_text(canonical(lifecycle.document))
+    with lifecycle.actor():
+        async with lifecycle.sessions() as db:
+            with pytest.raises(ProvisioningRefused, match="not registered"):
+                await onboarding.preview(db, lifecycle.org_id, alternate)

@@ -297,3 +297,52 @@ def test_installation_provider_cannot_admit_without_owned_network_and_boundary(
         match="reviewed same-account role boundary and owned networking",
     ):
         LifecyclePolicy.model_validate(configured)
+
+
+def test_workspace_policy_selection_preserves_original_digest_and_isolation(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from workspace_provisioning.lifecycle_policy import select_policy
+    from workspace_provisioning.authority import load_policy
+
+    original = policy()
+    prior_digest = policy_digest(original)
+    workspace = "00000000-0000-5000-8000-000000000002"
+    alternate = deepcopy(original)
+    alternate["permitted_regions"] = ["us-east-2"]
+    alternate["workspace_defaults"] = {
+        "availability_zones": ["us-east-2a", "us-east-2b"]
+    }
+    doc = {
+        "version": 1,
+        "tenants": {"org": original},
+        "workspace_policies": {"org": {workspace: alternate}},
+    }
+    path = tmp_path / "policy.json"
+    path.write_text(json.dumps(doc))
+    context = SimpleNamespace(policy_file=path)
+    assert policy_digest(load_policy(context, "org", "another")) == prior_digest
+    assert policy_digest(load_policy(context, "org", workspace)) == policy_digest(
+        alternate
+    )
+    assert select_policy(doc, "org", workspace).permitted_regions == {"us-east-2"}
+    with pytest.raises(ValueError):
+        select_policy(doc, "foreign-org", workspace)
+    doc["workspace_policies"]["org"][workspace]["management_account_id"] = (
+        "000000000003"
+    )
+    with pytest.raises(ValueError, match="management identity"):
+        select_policy(doc, "org", workspace)
+
+
+@pytest.mark.parametrize(
+    "bad", [None, [], {"foreign": {}}, {"org": {"not-a-uuid": {}}}]
+)
+def test_malformed_workspace_policy_refuses(bad):
+    from workspace_provisioning.lifecycle_policy import select_policy
+
+    with pytest.raises((ValueError, TypeError)):
+        select_policy(
+            {"version": 1, "tenants": {"org": policy()}, "workspace_policies": bad},
+            "org",
+        )

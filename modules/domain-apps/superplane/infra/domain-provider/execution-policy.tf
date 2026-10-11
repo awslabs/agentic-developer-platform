@@ -5,12 +5,14 @@ locals {
     network          = concat(range(2, 6), range(37, 45), [47])
     identity         = range(13, 23)
     lifecycle        = concat(range(6, 13), [23, 24, 25, 45, 46])
-    state-validation = concat([0, 1], range(26, 37))
+    state-validation = concat([0, 1], range(26, 37), local.cross_region_management ? [48] : [])
   }
 
-  ec2_resources = "${local.ec2_prefix}:*/*"
-  ec2_creates   = ["CreateVpc", "CreateSubnet", "CreateInternetGateway", "AllocateAddress", "CreateNatGateway", "CreateRouteTable", "CreateSecurityGroup", "CreateVpcEndpoint", "CreateLaunchTemplate", "AuthorizeSecurityGroupIngress", "AuthorizeSecurityGroupEgress"]
-  ec2_mutators  = ["ModifyVpcAttribute", "ModifySubnetAttribute", "AttachInternetGateway", "DetachInternetGateway", "DeleteInternetGateway", "ReleaseAddress", "DeleteNatGateway", "CreateRoute", "DeleteRoute", "ReplaceRoute", "AssociateRouteTable", "DisassociateRouteTable", "DeleteRouteTable", "DeleteSubnet", "DeleteVpc", "DeleteSecurityGroup", "RevokeSecurityGroupIngress", "RevokeSecurityGroupEgress", "DeleteVpcEndpoints", "ModifyVpcEndpoint", "CreateLaunchTemplateVersion", "DeleteLaunchTemplateVersions", "ModifyLaunchTemplate", "DeleteLaunchTemplate"]
+  cross_region_management = var.management_region != null && var.management_region != var.aws_region
+  state_region            = coalesce(var.state_region, var.aws_region)
+  ec2_resources           = "${local.ec2_prefix}:*/*"
+  ec2_creates             = ["CreateVpc", "CreateSubnet", "CreateInternetGateway", "AllocateAddress", "CreateNatGateway", "CreateRouteTable", "CreateSecurityGroup", "CreateVpcEndpoint", "CreateLaunchTemplate", "AuthorizeSecurityGroupIngress", "AuthorizeSecurityGroupEgress"]
+  ec2_mutators            = ["ModifyVpcAttribute", "ModifySubnetAttribute", "AttachInternetGateway", "DetachInternetGateway", "DeleteInternetGateway", "ReleaseAddress", "DeleteNatGateway", "CreateRoute", "DeleteRoute", "ReplaceRoute", "AssociateRouteTable", "DisassociateRouteTable", "DeleteRouteTable", "DeleteSubnet", "DeleteVpc", "DeleteSecurityGroup", "RevokeSecurityGroupIngress", "RevokeSecurityGroupEgress", "DeleteVpcEndpoints", "ModifyVpcEndpoint", "CreateLaunchTemplateVersion", "DeleteLaunchTemplateVersions", "ModifyLaunchTemplate", "DeleteLaunchTemplate"]
   provider_reads = distinct(concat(local.child_reads, [
     "ec2:DescribeVpcAttribute", "ec2:DescribeNatGateways", "ec2:DescribeNetworkAcls", "ec2:DescribeVpcEndpoints",
     "ec2:DescribeSecurityGroupRules", "ec2:DescribeLaunchTemplates", "ec2:DescribeLaunchTemplateVersions",
@@ -100,13 +102,15 @@ locals {
       { Effect = "Allow", Action = ["s3:GetBucketVersioning", "s3:GetBucketLocation"], Resource = "arn:aws:s3:::${var.execution.state_bucket}" },
       { Effect = "Allow", Action = ["s3:ListBucket"], Resource = "arn:aws:s3:::${var.execution.state_bucket}", Condition = { StringLike = { "s3:prefix" = [local.state_key, "${dirname(local.state_key)}/workspaces/*"] } } },
       { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = "arn:aws:s3:::${var.execution.state_bucket}/${local.state_key}", Condition = { StringEquals = local.operation } },
-      { Effect = "Allow", Action = ["dynamodb:DescribeTable"], Resource = "arn:aws:dynamodb:${var.aws_region}:${var.account_id}:table/${var.execution.lock_table}" },
-      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"], Resource = "arn:aws:dynamodb:${var.aws_region}:${var.account_id}:table/${var.execution.lock_table}", Condition = { StringEquals = local.operation, "ForAllValues:StringEquals" = { "dynamodb:LeadingKeys" = ["${var.execution.state_bucket}/${local.state_key}", "${var.execution.state_bucket}/${local.state_key}-md5"] } } },
+      { Effect = "Allow", Action = ["dynamodb:DescribeTable"], Resource = "arn:aws:dynamodb:${local.state_region}:${var.account_id}:table/${var.execution.lock_table}" },
+      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"], Resource = "arn:aws:dynamodb:${local.state_region}:${var.account_id}:table/${var.execution.lock_table}", Condition = { StringEquals = local.operation, "ForAllValues:StringEquals" = { "dynamodb:LeadingKeys" = ["${var.execution.state_bucket}/${local.state_key}", "${var.execution.state_bucket}/${local.state_key}-md5"] } } },
       # Prevent boundary replacement/removal even if another policy is attached
       # later. No managed-policy writer is granted to the provider.
       { Effect = "Deny", Action = ["iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicyVersion"], Resource = "*" },
       { Effect = "Deny", Action = ["ec2:DeleteTags", "iam:UntagOpenIDConnectProvider", "eks:UntagResource"], Resource = "*", Condition = { "ForAnyValue:StringEquals" = { "aws:TagKeys" = ["OrgId", "WorkspaceId"] } } },
-    ], local.validation_statements, local.ec2_create_statements)))
+      ], local.validation_statements, local.ec2_create_statements, local.cross_region_management ? [
+      { Effect = "Allow", Action = ["ec2:DescribeNatGateways"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.management_region } } }
+    ] : [])))
   }
   # Never combine all create actions with all resource kinds: request tags on
   # the new subnet must not also authorize its existing parent VPC. Each new

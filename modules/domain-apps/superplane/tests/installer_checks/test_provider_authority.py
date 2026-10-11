@@ -701,3 +701,36 @@ def test_owner_renewal_requires_explicit_mode_and_exact_predecessor(setup):
     setup.state.conflict = True
     with pytest.raises(Exception):
         setup.run(previous_document=previous, renew=True, check_only=False)
+
+
+def test_regional_provider_enrolls_in_management_region(setup):
+    document, session = copy.deepcopy(setup.doc), setup.session
+
+    def config_reader(*args):
+        return setup.config
+
+    document["management_region"] = "us-east-1"
+    document["authority"]["region"] = "us-west-2"
+    document["authority"]["validation_profile"]["region"] = "us-west-2"
+    document["authority"]["secret_arn"] = document["authority"]["secret_arn"].replace(
+        "us-east-1", "us-west-2"
+    )
+    original = session.client
+    calls = []
+
+    def client(service, *, region_name):
+        calls.append((service, region_name))
+        assert region_name == (
+            "us-east-1" if service in {"dynamodb", "s3", "eks", "ssm"} else "us-west-2"
+        )
+        return original(service, region_name=region_name)
+
+    session.client = client
+    result = owner.enroll(
+        document, session, config_reader=config_reader, check_only=False
+    )
+    assert result["state"] == "configured"
+    assert ("dynamodb", "us-east-1") in calls and (
+        "secretsmanager",
+        "us-west-2",
+    ) in calls
