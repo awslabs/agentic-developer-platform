@@ -110,6 +110,18 @@ orchestration_dispatch_repo = "aws-e/adp"
 # silently disables the bridge until an operator re-sets the env var by hand.
 orchestration_engine_enabled = true
 
+# 2026-10-11: run the engine tick every minute in dev. Delivery flows lost 9-14
+# minutes between a developer hand-off and the reviewer starting, and similar
+# multiples at every other handoff, purely from the 5-minute schedule quantum
+# (the review cycle's own re-check interval is already 60s). The tick is built to
+# overlap and retry safely: guarded `UPDATE ... WHERE state = :observed` node
+# transitions, revision-fenced execution advances, unique operation keys on
+# actions and SKIP LOCKED dispatch selection (see tick.py). Runs take ~20s of a
+# 120s timeout, so overlap is rare and harmless. Applied live via `aws events
+# put-rule` at 17:12 UTC; this pin keeps the next gateway-infra apply from
+# reverting it to the module default of rate(5 minutes).
+orchestration_tick_schedule = "rate(1 minute)"
+
 # Prepare a Bedrock-only destination for bounded PMM qualification. Paid probe
 # admission and its recurring schedule remain disabled separately.
 persona_model_probe_destination_enabled = true
