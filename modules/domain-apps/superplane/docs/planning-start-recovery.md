@@ -31,8 +31,9 @@ planning process. The lifecycle runtime does not remove that directory.
 
 The qualified source, original pod/volume provenance, quiescence and retained
 directory observation together establish an unstarted planning phase. If the
-directory exists or provenance is uncertain, this owner refuses; it does not
-archive state or permit replay of started work. The evidence is written once
+directory contains unknown output or provenance is uncertain, this owner refuses.
+The separately bounded retained-preparation cases below preserve their exact
+files; they do not permit replay of a started Terraform plan. The evidence is written once
 under a distinct `sppr1:` key in the existing protected provider-authority table.
 Gateway and app runtimes cannot write that table. Evidence is valid for one hour;
 publish it only after the repaired runtime is installed and ready for recovery.
@@ -95,3 +96,32 @@ match the original image's OCI label and every source hash must match the image.
 Deploy compatible Gateway/Harness and worker behavior together before publishing
 new owner evidence. These optional proof fields use the existing immutable
 Harness13 receipts; no existing receipt or approval is rewritten.
+
+### Interrupted provider installation
+
+The `incomplete-provider-install-v1` boundary is distinct from pre-init recovery.
+It accepts only the maintained Linux amd64 recipe with AWS 6.65.0 and TLS 4.4.1,
+exact original module/lock bytes, an empty review directory and initialization-only
+S3 backend metadata. The AWS provider directory must be absent; only the known
+TLS package files may accompany the metadata. The qualified source runs checked
+initialization before planning, creates the operation directory exclusively and
+never removes installed providers. Together with original pod/image provenance,
+this establishes that the Terraform plan command was not reached. A complete
+provider installation, any plan/state output, an unexpected file, modified source,
+or uncertain provenance refuses. This is not general initialized-state recovery.
+
+The inert probe emits bounded backend metadata only after rejecting credentials,
+endpoint overrides and state content. The owner binds its exact bytes and selected
+workspace identity to the original immutable lifecycle policy, verifies the source
+pod's policy mount and hash, then reads the exact versioned backend key and both
+DynamoDB lock/checksum records. Existing versions, delete markers, locks, a disabled
+version history, wrong account or any read error refuse. These reads corroborate
+the source barrier; they are not a general proof that AWS resources are absent.
+
+The recovery receipt retains the full file inventory, source and backend evidence.
+The compatible worker verifies every retained byte before archiving the original
+directory under that receipt. It never executes or deletes the archived providers.
+All existing grant/session expiry barriers, fresh human decision, attempt ceiling,
+original budget and original-operation checks remain required. Install the
+compatible worker before publishing this boundary; no budget increase or attempt
+extension is implied by incomplete provider installation.

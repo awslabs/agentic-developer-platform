@@ -7,6 +7,7 @@ expired grants/sessions and a fresh human decision under its operation lock.
 """
 
 import json
+import hashlib
 import re
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -262,11 +263,16 @@ def collect(
         entries = report.get("retained_entries")
         require(isinstance(entries, dict))
         source = root.parent / "infra" / "workspaces"
-        boundary = {
-            "kind": "before-terraform-init-v1",
-            "entries": entries,
-            "sha256": verify_pre_init(entries, source),
-        }
+        if "module/.terraform/terraform.tfstate" not in entries:
+            boundary = {
+                "kind": "before-terraform-init-v1",
+                "entries": entries,
+                "sha256": verify_pre_init(entries, source),
+            }
+        else:
+            # Complete source/pod/volume verification below before accepting this
+            # narrower initialized boundary. Never relabel it as pre-init.
+            boundary = {"kind": "incomplete-provider-install-v1", "entries": entries}
     extension = descriptor.get("attempt_extension")
     if extension is not None:
         require(
@@ -351,6 +357,57 @@ def collect(
             if not k.startswith("_data/")
         }
     )
+    if boundary and boundary["kind"] == "incomplete-provider-install-v1":
+        from workspace_provisioning.planning_boundary import verify_incomplete_init
+
+        settings = original["environment"]["paid_worker"]
+        policy = obj("configmap", settings["lifecycle_policy_configmap"])
+        raw = policy["data"]["lifecycle.json"]
+        require(
+            policy.get("immutable") is True
+            and hashlib.sha256(raw.encode()).hexdigest()
+            == settings["lifecycle_policy_sha256"]
+            and policy["metadata"]["uid"]
+            == original["lifecycle_foundations"]["ConfigMap"]["uid"]
+        )
+        policy_mount = next(
+            m for m in container["volumeMounts"] if m["mountPath"] == "/run/policy"
+        )
+        policy_volume = next(
+            v for v in pod["spec"]["volumes"] if v["name"] == policy_mount["name"]
+        )
+        require(
+            policy_mount.get("readOnly") is True
+            and not policy_mount.get("subPath")
+            and not policy_mount.get("subPathExpr")
+            and policy_volume["configMap"]["name"]
+            == settings["lifecycle_policy_configmap"]
+            and [
+                e.get("value")
+                for e in container["env"]
+                if e["name"] == "SUPERPLANE_LIFECYCLE_POLICY_FILE"
+            ]
+            == ["/run/policy/lifecycle.json"]
+        )
+        config = json.loads(raw)["tenants"][value["org_id"]]["runtime"]
+        target = {
+            "account_id": account,
+            "aws_region": region,
+            "environment": config["environment"],
+            "org_id": value["org_id"],
+            "workspace_id": value["workspace_id"],
+        }
+        boundary["sha256"] = verify_incomplete_init(
+            boundary["entries"],
+            root.parent / "infra" / "workspaces",
+            report.get("initialization_documents"),
+            target=target,
+            backend=config["backend"],
+        )
+        boundary["backend_observation"] = empty_initial_backend(
+            session, config["backend"], target
+        )
+        boundary["lifecycle_policy_sha256"] = settings["lifecycle_policy_sha256"]
     # External audit/image reads take time. Refuse drift before returning a fact
     # that can be published under the installation owner's exclusive lock.
     latest = obj("scaledjob", "superplane-paid-worker")
@@ -399,6 +456,59 @@ def collect(
         "inspection_sha256": schema.digest(report),
         "checked_at": now.isoformat(),
         "expires_at": (now + timedelta(hours=1)).isoformat(),
+    }
+
+
+def empty_initial_backend(session, backend, target):
+    """Read exact versioned backend and lock identities; errors never mean absent.
+
+    This is corroboration for the source/start barrier, not a claim that an
+    arbitrary AWS listing can establish absence of infrastructure resources.
+    """
+    bucket, region = backend["bucket"], backend["region"]
+    account = target["account_id"]
+    key = (
+        f"{target['environment']}/modules/superplane-workspaces/v2/"
+        f"{target['org_id']}/{target['workspace_id']}/terraform.tfstate"
+    )
+    s3 = session.client("s3", region_name=region)
+    require(
+        s3.get_bucket_versioning(Bucket=bucket, ExpectedBucketOwner=account).get(
+            "Status"
+        )
+        == "Enabled"
+    )
+    versions = s3.list_object_versions(
+        Bucket=bucket, Prefix=key, ExpectedBucketOwner=account, MaxKeys=1
+    )
+    require(
+        not versions.get("Versions")
+        and not versions.get("DeleteMarkers")
+        and not versions.get("IsTruncated")
+    )
+    ddb = session.client("dynamodb", region_name=region)
+    table = backend["lock_table"]
+    require(
+        ddb.describe_table(TableName=table)["Table"]["TableArn"]
+        == (f"arn:aws:dynamodb:{region}:{account}:table/{table}")
+    )
+    for suffix in ("", "-md5"):
+        require(
+            not ddb.get_item(
+                TableName=table,
+                Key={"LockID": {"S": f"{bucket}/{key}{suffix}"}},
+                ConsistentRead=True,
+            ).get("Item")
+        )
+    return {
+        "bucket": bucket,
+        "key": key,
+        "region": region,
+        "lock_table": table,
+        "versioning": "Enabled",
+        "versions_absent": True,
+        "delete_markers_absent": True,
+        "lock_and_checksum_absent": True,
     }
 
 

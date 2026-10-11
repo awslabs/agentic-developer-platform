@@ -44,11 +44,13 @@ key = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(',', ':'),
 target = private / key
 assert not target.is_symlink()
 entries = snapshot(target) if target.exists() else None
+documents = inspection_documents(target) if target.exists() else None
 package = Path(importlib.util.find_spec('workspace_provisioning').origin).parent
 sources = {str(p.relative_to(package)): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in sorted(package.rglob('*.py')) if 'tests' not in p.parts}
 print(json.dumps({'version': 1, 'identity': identity, 'read_only': True,
                  'private_directory_exists': private.exists(), 'retained_entries': entries,
+                 'initialization_documents': documents,
                  'operation_directory_exists': target.exists(),
                  'operation_directory_name': key, 'runtime_sources': sources}, sort_keys=True))
 """

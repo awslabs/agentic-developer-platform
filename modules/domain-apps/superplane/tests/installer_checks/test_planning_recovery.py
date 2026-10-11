@@ -295,6 +295,7 @@ def collection(setup, monkeypatch):
         report=report,
         pod=pod,
         descriptor=descriptor,
+        original=original,
     )
 
 
@@ -411,3 +412,174 @@ def test_owner_accepts_only_exact_before_init_preparation(collection, tmp_path):
     collection.report["retained_entries"] = snapshot(directory)
     with pytest.raises(ValueError):
         collection.run()
+
+
+@pytest.fixture
+def backend_observation():
+    state = SimpleNamespace(versioning="Enabled", versions={}, item={}, calls=[])
+    backend = {
+        "bucket": "fixture-state",
+        "region": "us-east-1",
+        "lock_table": "fixture-lock",
+    }
+    target = {
+        "account_id": "111122223333",
+        "environment": "dev",
+        "org_id": "org",
+        "workspace_id": "workspace",
+    }
+
+    def get_item(**kwargs):
+        state.calls.append(kwargs)
+        return state.item
+
+    clients = {
+        "s3": SimpleNamespace(
+            get_bucket_versioning=lambda **kw: {"Status": state.versioning},
+            list_object_versions=lambda **kw: state.versions,
+        ),
+        "dynamodb": SimpleNamespace(
+            describe_table=lambda **kw: {
+                "Table": {
+                    "TableArn": "arn:aws:dynamodb:us-east-1:111122223333:table/fixture-lock"
+                }
+            },
+            get_item=get_item,
+        ),
+    }
+    return (
+        state,
+        SimpleNamespace(client=lambda name, **kw: clients[name]),
+        backend,
+        target,
+    )
+
+
+def test_backend_observation_checks_both_exact_lock_records(backend_observation):
+    state, session, backend, target = backend_observation
+    result = owner.empty_initial_backend(session, backend, target)
+    assert result["versions_absent"] is True
+    assert [call["Key"]["LockID"]["S"] for call in state.calls] == [
+        "fixture-state/dev/modules/superplane-workspaces/v2/org/workspace/terraform.tfstate",
+        "fixture-state/dev/modules/superplane-workspaces/v2/org/workspace/terraform.tfstate-md5",
+    ]
+    assert all(call["ConsistentRead"] is True for call in state.calls)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["unversioned", "state", "delete-marker", "truncated", "lock", "account", "denied"],
+)
+def test_backend_observation_does_not_convert_uncertainty_to_absence(
+    backend_observation, change
+):
+    state, session, backend, target = backend_observation
+    if change == "unversioned":
+        state.versioning = "Suspended"
+    elif change == "state":
+        state.versions = {"Versions": [{"VersionId": "existing"}]}
+    elif change == "delete-marker":
+        state.versions = {"DeleteMarkers": [{"VersionId": "deleted"}]}
+    elif change == "truncated":
+        state.versions = {"IsTruncated": True}
+    elif change == "lock":
+        state.item = {"Item": {"LockID": {"S": "owned"}}}
+    elif change == "account":
+        target["account_id"] = "444455556666"
+    else:
+
+        def denied(*args, **kwargs):
+            raise PermissionError("AccessDenied")
+
+        session.client = denied
+    with pytest.raises((ValueError, PermissionError)):
+        owner.empty_initial_backend(session, backend, target)
+
+
+def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
+    collection, tmp_path, monkeypatch
+):
+    from workspace_provisioning.terraform import copy_source
+    from workspace_provisioning.planning_boundary import snapshot, inspection_documents
+
+    c = collection
+    directory = tmp_path / "original"
+    directory.mkdir()
+    copy_source(directory / "module")
+    (directory / "review").mkdir()
+    authority = c.setup.doc["authority"]
+    target = {k: authority[k] for k in ("account_id", "org_id", "workspace_id")}
+    target.update(aws_region=authority["region"], environment="dev")
+    (directory / "workspace.tfvars.json").write_text(json.dumps(target))
+    config = {
+        "environment": "dev",
+        "backend": {
+            "bucket": "fixture-state",
+            "region": "us-east-1",
+            "lock_table": "fixture-lock",
+        },
+    }
+    backend = dict(config["backend"])
+    backend["dynamodb_table"] = backend.pop("lock_table")
+    backend.update(
+        encrypt=True,
+        key=f"dev/modules/superplane-workspaces/v2/{target['org_id']}/{target['workspace_id']}/terraform.tfstate",
+    )
+    path = directory / "module/.terraform/terraform.tfstate"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(
+            {
+                "version": 3,
+                "terraform_version": "1.9.8",
+                "backend": {"type": "s3", "config": backend, "hash": 123},
+            }
+        )
+    )
+    raw = json.dumps({"version": 1, "tenants": {target["org_id"]: {"runtime": config}}})
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    c.original["environment"]["paid_worker"].update(
+        lifecycle_policy_configmap="original-policy",
+        lifecycle_policy_sha256=digest,
+    )
+    c.original["lifecycle_foundations"]["ConfigMap"] = {"uid": "original-policy-uid"}
+    c.pod["spec"]["volumes"].append(
+        {"name": "policy", "configMap": {"name": "original-policy"}}
+    )
+    container = c.pod["spec"]["containers"][0]
+    container["volumeMounts"].append(
+        {"name": "policy", "mountPath": "/run/policy", "readOnly": True}
+    )
+    container["env"].append(
+        {
+            "name": "SUPERPLANE_LIFECYCLE_POLICY_FILE",
+            "value": "/run/policy/lifecycle.json",
+        }
+    )
+    c.objects["configmap"] = {
+        "metadata": {"uid": "original-policy-uid"},
+        "immutable": True,
+        "data": {"lifecycle.json": raw},
+    }
+    c.report.update(
+        operation_directory_exists=True,
+        retained_entries=snapshot(directory),
+        initialization_documents=inspection_documents(directory),
+    )
+    checked = []
+
+    def observe(session, backend, selected):
+        assert selected == target and backend == config["backend"]
+        checked.append(True)
+        return {"versions_absent": True}
+
+    monkeypatch.setattr(owner, "empty_initial_backend", observe)
+    proof = c.run()
+    assert checked == [True]
+    assert proof["preparation_boundary"]["kind"] == "incomplete-provider-install-v1"
+    assert proof["preparation_boundary"]["entries"] == snapshot(directory)
+    assert proof["planning_started"] is False
+    c.objects["configmap"]["metadata"]["uid"] = "replacement"
+    with pytest.raises(ValueError):
+        c.run()
+    assert checked == [True]

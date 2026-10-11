@@ -1129,3 +1129,12 @@ broker issue its minimum fifteen-minute STS session inside current authority.
 Other tickets retain fifteen-minute validity. Issuing or retrying an existing
 request never extends its recorded expiry; every new ticket still requires an
 explicit decision and keeps its original resource, runtime and cost bounds.
+
+An initial Terraform provider download interrupted before the required AWS
+provider is installed has a separate, bounded retained-preparation proof. It
+requires original source/pod provenance, exact module and lock bytes, an empty
+review, bound initialization-only backend metadata and absent versioned state and
+lock records. Complete initialization and arbitrary failed plans remain
+ineligible. The recovery receipt preserves all retained files and normal current
+budget, approval, session expiry and attempt checks. See the
+[planning recovery procedure](docs/planning-start-recovery.md#interrupted-provider-installation).
