@@ -13,6 +13,9 @@ original PVC mounted read-only in the container. CSI staging retains normal
 ownership and security-label handling. The process independently verifies the
 mount's read-only flag and inspects only the exact original operation directory.
 It does not create, remove, rename or repair retained state.
+The bounded job requests 256 MiB and permits 512 MiB for the collector,
+Terraform and native provider startup. An OOM-killed probe supplies no evidence;
+retain its failure and collect a fresh completed probe before recovery.
 
 Under the maintained installation lock, `installation.planning_recovery.record`
 collects evidence itself. Select the original verified installation receipt,

@@ -323,6 +323,7 @@ def test_collection_rechecks_live_evidence_without_publishing_or_approving(colle
         "replaced-volume",
         "writable-probe",
         "extra-credentials",
+        "unreviewed-resources",
         "directory-exists",
         "wrong-owner",
         "source-user",
@@ -352,6 +353,8 @@ def test_collection_refuses_storage_or_authority_drift(collection, change):
         container = c.objects["job"]["spec"]["template"]["spec"]["containers"][0]
         if change == "writable-probe":
             container["volumeMounts"][0]["readOnly"] = False
+        elif change == "unreviewed-resources":
+            container["resources"]["limits"]["memory"] = "1Gi"
         else:
             container["envFrom"] = [{"secretRef": {"name": "credentials"}}]
     before = c.setup.state.writes

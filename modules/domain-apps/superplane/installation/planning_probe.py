@@ -113,8 +113,11 @@ def probe_job(template, *, namespace, claim_name, identity, run_id):
                                 "capabilities": {"drop": ["ALL"]},
                             },
                             "resources": {
-                                "requests": {"cpu": "50m", "memory": "64Mi"},
-                                "limits": {"cpu": "250m", "memory": "128Mi"},
+                                # Native provider startup plus Terraform and
+                                # the collector can exceed 128 MiB before the
+                                # expected socket refusal is emitted.
+                                "requests": {"cpu": "50m", "memory": "256Mi"},
+                                "limits": {"cpu": "250m", "memory": "512Mi"},
                             },
                             "volumeMounts": [
                                 {
