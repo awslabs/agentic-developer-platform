@@ -1,6 +1,14 @@
 """Fresh decisions for an original admission; its approval is never edited."""
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, String, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    DateTime,
+    String,
+    Text,
+    UniqueConstraint,
+)
 
 from app.database import Base
 
@@ -25,6 +33,7 @@ class OperationReauthorization(Base):
         default="undispatched",
         server_default="undispatched",
     )
+    amendment_json = Column(Text, nullable=True)
     result = Column(String(32), nullable=True)
     decided_at = Column(DateTime(timezone=True), nullable=True)
     expires_at = Column(DateTime(timezone=True), nullable=False)

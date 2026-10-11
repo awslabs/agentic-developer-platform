@@ -59,7 +59,14 @@ def harness(tmp_path_factory, request):
             dialect_name="postgresql", opts={"as_sql": True, "output_buffer": output}
         )
         with Operations.context(context):
-            for name in ("019_lifecycle_artifacts", "020_lifecycle_effects"):
+            for name in (
+                "019_lifecycle_artifacts",
+                "020_lifecycle_effects",
+                "046_dispatch_reauthorization",
+                "047_provider_recovery",
+                "048_planning_recovery",
+                "049_planning_budget",
+            ):
                 path = (
                     Path(__file__).resolve().parents[2]
                     / "src/superplane-api/alembic/versions"

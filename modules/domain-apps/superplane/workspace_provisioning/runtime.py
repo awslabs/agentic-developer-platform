@@ -83,6 +83,9 @@ async def validate_phase(operation, context, *, require_fresh=True):
             workspace_id=lease.workspace_id,
             require_fresh=require_fresh,
         )
+        from .planning_budget import verify_budget_artifact
+
+        await verify_budget_artifact(row, context.connect, context.domain_connect)
         expected = continuation_parameters(row)
         if dict(parameters) != expected:
             raise LifecycleRefused(
@@ -203,6 +206,19 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             else request.target_account_id or request.management_account_id
         )
         lineage = {}
+        amendment = None
+        if phase == "prepare-infrastructure" and row is None:
+            from .planning_budget import approved_budget
+
+            amendment = await approved_budget(
+                context.connect,
+                context.domain_connect,
+                operation_id=lease.operation_id,
+                org_id=lease.org_id,
+                workspace_id=lease.workspace_id,
+                plan_digest=current.plan_digest,
+                parameters=current.request.parameters,
+            )
         if request.mode.value == "new-account-managed":
             from dataclasses import asdict
             from .account_registration import created_account_registration
@@ -281,8 +297,33 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             from .terraform import prepare
 
             target, metadata = await asyncio.to_thread(
-                prepare, current, context, config, request, account_id, process
+                prepare,
+                current,
+                context,
+                config,
+                request,
+                account_id,
+                process,
+                daily_budget_micros=amendment["daily_micros"] if amendment else None,
             )
+            if amendment is not None:
+                from .planning_budget import approved_budget, amended_review
+
+                await current_operation(current, context)
+                latest = await approved_budget(
+                    context.connect,
+                    context.domain_connect,
+                    operation_id=lease.operation_id,
+                    org_id=lease.org_id,
+                    workspace_id=lease.workspace_id,
+                    plan_digest=current.plan_digest,
+                    parameters=current.request.parameters,
+                )
+                if latest != amendment:
+                    raise LifecycleRefused("planning budget changed during preparation")
+                metadata["daily_budget_amendment"] = amended_review(
+                    current.request.parameters, amendment, request, authorization
+                )
         elif phase == "prepare-adoption" and row is None:
             from .adoption import prepare_adoption
 

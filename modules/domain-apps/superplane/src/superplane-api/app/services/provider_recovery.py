@@ -18,7 +18,9 @@ class ProviderRecoveryService(DispatchRecoveryService):
         "AWS session was delivered. Original intent, approvals and budget are retained."
     )
 
-    async def request(self, workspace_id, *, expected_version, idempotency_key):
+    async def request(
+        self, workspace_id, *, expected_version, idempotency_key, review_terms=None
+    ):
         _, operation = await self.original(workspace_id)
         async with self.composition.operation_connect() as connection:
             lease = await connection.fetchrow(
@@ -29,7 +31,7 @@ class ProviderRecoveryService(DispatchRecoveryService):
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 operation["operation_id"],
             )
-            if self.recovery_scope == "unstarted-planning":
+            if self.recovery_scope in {"unstarted-planning", "planning-budget"}:
                 calls = await active_call_rows(
                     connection, operation["operation_id"], calls
                 )
@@ -49,6 +51,7 @@ class ProviderRecoveryService(DispatchRecoveryService):
             workspace_id,
             expected_version=expected_version,
             idempotency_key=idempotency_key,
+            review_terms=review_terms,
         )
 
 

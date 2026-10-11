@@ -418,5 +418,13 @@
   [
     "POST",
     "/workspaces/{workspace_id}/planning-recovery/review"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/planning-budget/review"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/planning-budget/decision"
   ]
 ]

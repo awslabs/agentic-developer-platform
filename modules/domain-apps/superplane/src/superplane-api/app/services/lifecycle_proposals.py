@@ -61,6 +61,11 @@ async def verified_proposal(composition, org_id, workspace_id, artifact_id):
         or dict(source.parameters) != json.loads(artifact["parameters_json"])
     ):
         raise ProvisioningRefused("lifecycle proposal original admission mismatch")
+    from workspace_provisioning.planning_budget import verify_budget_artifact
+
+    await verify_budget_artifact(
+        artifact, composition.operation_connect, composition.domain_connect
+    )
     return artifact
 
 

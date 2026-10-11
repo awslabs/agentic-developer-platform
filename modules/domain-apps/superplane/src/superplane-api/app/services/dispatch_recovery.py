@@ -1,6 +1,7 @@
 """Human review, decision and resume for the original undelivered initial phase."""
 
 import uuid
+import json
 from datetime import UTC, datetime, timedelta
 
 from harness_jobs.identity import OperationRefused, decode_payload
@@ -61,8 +62,15 @@ class DispatchRecoveryService(ApprovalService):
             )
         return principal, dict(row)
 
-    async def request(self, workspace_id, *, expected_version, idempotency_key):
+    async def request(
+        self, workspace_id, *, expected_version, idempotency_key, review_terms=None
+    ):
         principal, operation = await self.original(workspace_id)
+        amendment_json = (
+            json.dumps(review_terms, sort_keys=True, separators=(",", ":"))
+            if review_terms is not None
+            else None
+        )
         if (
             operation["state"] != self.recoverable_state
             or operation["version"] != expected_version
@@ -104,6 +112,7 @@ class DispatchRecoveryService(ApprovalService):
                     plan_digest=original.plan_digest,
                     expected_version=expected_version,
                     scope=self.recovery_scope,
+                    amendment_json=amendment_json,
                     created_at=now,
                     expires_at=now
                     + timedelta(seconds=min(3600, original.max_runtime_seconds)),
@@ -115,18 +124,23 @@ class DispatchRecoveryService(ApprovalService):
                 except IntegrityError:
                     await session.rollback()
                     row = (await session.execute(query)).scalar_one_or_none()
-            if row is None or (
-                row.operation_id,
-                row.workspace_id,
-                row.requester,
-                row.expected_version,
-                row.scope,
-            ) != (
-                operation["operation_id"],
-                workspace_id,
-                principal.subject,
-                expected_version,
-                self.recovery_scope,
+            if (
+                row is None
+                or (
+                    row.operation_id,
+                    row.workspace_id,
+                    row.requester,
+                    row.expected_version,
+                    row.scope,
+                )
+                != (
+                    operation["operation_id"],
+                    workspace_id,
+                    principal.subject,
+                    expected_version,
+                    self.recovery_scope,
+                )
+                or getattr(row, "amendment_json", None) != amendment_json
             ):
                 raise ApprovalDenied("recovery request key names a different admission")
             return self.ticket(row, original, principal.subject)
@@ -197,9 +211,13 @@ class DispatchRecoveryService(ApprovalService):
             if row.result is not None and row.result != result:
                 raise ApprovalDenied("reauthorization decision is immutable")
             if row.result is None:
+                await self.before_decision(session, row, result)
                 row.result, row.decided_at = result, datetime.now(UTC)
             await session.flush()
             return self.ticket(row, original, principal.subject)
+
+    async def before_decision(self, session, row, result):
+        """Scoped decisions may atomically update their own domain projection."""
 
     async def resume(self, workspace_id, reauthorization_id):
         principal, operation = await self.original(workspace_id)

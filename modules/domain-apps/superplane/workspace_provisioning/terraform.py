@@ -115,7 +115,17 @@ def require_owned_networking(config):
         )
 
 
-def prepare(operation, context, config, request, account_id, process, *, destroy=False):
+def prepare(
+    operation,
+    context,
+    config,
+    request,
+    account_id,
+    process,
+    *,
+    destroy=False,
+    daily_budget_micros=None,
+):
     require_owned_networking(config)
     lease = operation.grant.lease
     target = {
@@ -180,12 +190,16 @@ def prepare(operation, context, config, request, account_id, process, *, destroy
         * Decimal(24)
         / Decimal(730)
     )
-    if not destroy and fixed_daily_micros > int(
-        operation.request.parameters["lifecycle_allocation_max_cost_micros"]
-    ):
-        raise LifecycleRefused(
-            "prepared infrastructure exceeds the admitted daily cost limit"
+    if not destroy:
+        limit = (
+            int(operation.request.parameters["lifecycle_allocation_max_cost_micros"])
+            if daily_budget_micros is None
+            else daily_budget_micros
         )
+        if fixed_daily_micros > limit:
+            raise LifecycleRefused(
+                "prepared infrastructure exceeds the admitted daily cost limit"
+            )
     files = (
         "workspace.tfplan",
         "workspace-plan.json",

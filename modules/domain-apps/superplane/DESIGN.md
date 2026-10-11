@@ -1138,3 +1138,10 @@ lock records. Complete initialization and arbitrary failed plans remain
 ineligible. The recovery receipt preserves all retained files and normal current
 budget, approval, session expiry and attempt checks. See the
 [planning recovery procedure](docs/planning-start-recovery.md#interrupted-provider-installation).
+
+A separately reviewed daily-budget amendment can raise an expired original
+initial plan's future allocation cap. It appends immutable human decision terms,
+updates the workspace budget projection and preserves the original request,
+approval, reservation, lease and attempt history. Planning consumes that bound
+amendment; the exact saved-plan continuation still requires its own approval and
+shared spend admission. See [daily budget amendments](docs/planning-budget-amendments.md).
