@@ -1,0 +1,582 @@
+{
+  "version": 2,
+  "issue": 6856,
+  "updated_at": "2026-10-11T17:18:06.541Z",
+  "node_address": "claude-desktop-6850-v2/epic-6850/client/cloud-harness",
+  "flow_id": "f968d2b3-27dc-45e9-a58c-8130b476f835",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Detect broken Desktop conversations and identify the failing layer",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Validate changes safely and dispatch a revision-pinned dev evaluation",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-06-c1",
+        "AC-06-c-wire",
+        "AC-06-t1",
+        "AC-02-t2"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Keep authentication and evidence safe in the live run",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 2,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Leave no evaluation pod or temporary fixtures behind",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Make the evaluation reproducible without regressing existing harnesses",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Implement bounded phase-by-phase clean-room Desktop exchange",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/evals/claude-desktop-gateway/run-eval.sh",
+        "platform/evals/claude-desktop-gateway/conversation.py"
+      ],
+      "note": "Existing implementation preserved. F2 repaired: the synthetic control is denied by the default resolver, and the harness requires a matching gateway model_not_allowed response.",
+      "planStep": {
+        "id": "P1",
+        "title": "Detect broken Desktop conversations and identify the failing layer"
+      },
+      "commits": [
+        "04454bb"
+      ],
+      "started_at": "2026-10-11T16:32:21.977Z",
+      "finished_at": "2026-10-11T16:35:42.669Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved. F2 repaired: the synthetic control is denied by the default resolver, and the harness requires a matching gateway model_not_allowed response."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Prove clean dry-run phases with fixture-backed shell tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "platform/evals/claude-desktop-gateway/tests/test-run-eval-dry-run.sh",
+        "platform/evals/claude-desktop-gateway/tests/test-live-contracts.py"
+      ],
+      "note": "Focused suite passes, including seven new offline tests exercising live command paths.",
+      "planStep": {
+        "id": "P1",
+        "title": "Detect broken Desktop conversations and identify the failing layer"
+      },
+      "started_at": "2026-10-11T16:35:42.669Z",
+      "finished_at": "2026-10-11T16:35:42.669Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Focused suite passes, including seven new offline tests exercising live command paths."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject credential-contaminated pod fixture in dry run",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "platform/evals/claude-desktop-gateway/tests/test-run-eval-dry-run.sh"
+      ],
+      "note": "Contamination and inherited-AWS-credential fixtures pass again.",
+      "planStep": {
+        "id": "P1",
+        "title": "Detect broken Desktop conversations and identify the failing layer"
+      },
+      "started_at": "2026-10-11T16:35:42.669Z",
+      "finished_at": "2026-10-11T16:35:42.669Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Contamination and inherited-AWS-credential fixtures pass again."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject missing tool delta and wrong tool ID despite successful HTTP fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "platform/evals/claude-desktop-gateway/tests/test-run-eval-dry-run.sh"
+      ],
+      "note": "Both injected failures still produce the expected client-layer failure.",
+      "planStep": {
+        "id": "P1",
+        "title": "Detect broken Desktop conversations and identify the failing layer"
+      },
+      "started_at": "2026-10-11T16:35:42.669Z",
+      "finished_at": "2026-10-11T16:35:42.669Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Both injected failures still produce the expected client-layer failure."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Add PR-only workflow validation and isolated live job",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/eval-claude-desktop-gateway.yml"
+      ],
+      "note": "Prior completion preserved; workflow unchanged by this repair. Structural isolation checks pass again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Validate changes safely and dispatch a revision-pinned dev evaluation"
+      },
+      "commits": [
+        "c5ea21d",
+        "fee7498"
+      ],
+      "started_at": "2026-10-11T16:35:42.669Z",
+      "finished_at": "2026-10-11T16:38:07.082Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; workflow unchanged by this repair. Structural isolation checks pass again."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect workflow jobs to the harness without running live phases on pull requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/eval-claude-desktop-gateway.yml"
+      ],
+      "note": "PR-only validation and dispatch-only live-job assertions pass again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Validate changes safely and dispatch a revision-pinned dev evaluation"
+      },
+      "started_at": "2026-10-11T16:38:07.082Z",
+      "finished_at": "2026-10-11T16:38:07.082Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "PR-only validation and dispatch-only live-job assertions pass again."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Lint workflow and assert PR event cannot enter live job",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "platform/evals/claude-desktop-gateway/tests/test-run-eval-dry-run.sh"
+      ],
+      "note": "Prior actionlint evidence preserved, not rerun locally. Structural isolation and current ShellCheck checks pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Validate changes safely and dispatch a revision-pinned dev evaluation"
+      },
+      "started_at": "2026-10-11T16:38:07.082Z",
+      "finished_at": "2026-10-11T16:38:07.082Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Prior actionlint evidence preserved, not rerun locally. Structural isolation and current ShellCheck checks pass."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Restrict dispatch inputs and produce exact deployment context artifact",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/eval-claude-desktop-gateway.yml",
+        "platform/evals/claude-desktop-gateway/context.py"
+      ],
+      "note": "Three-input and single-file artifact contract tests pass again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Validate changes safely and dispatch a revision-pinned dev evaluation"
+      },
+      "commits": [
+        "20453be"
+      ],
+      "started_at": "2026-10-11T16:38:07.082Z",
+      "finished_at": "2026-10-11T16:39:45.800Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Three-input and single-file artifact contract tests pass again."
+    },
+    {
+      "id": "AC-06-c-wire",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Bind source and definition revisions to workflow checkout and context upload",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/eval-claude-desktop-gateway.yml"
+      ],
+      "note": "Implementation unchanged; context revision-drift rejection passes again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Validate changes safely and dispatch a revision-pinned dev evaluation"
+      },
+      "started_at": "2026-10-11T16:39:45.800Z",
+      "finished_at": "2026-10-11T16:39:45.800Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; context revision-drift rejection passes again."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Assert exactly three dispatch inputs and required artifact name in shell tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [
+        "platform/evals/claude-desktop-gateway/tests/test-run-eval-dry-run.sh"
+      ],
+      "note": "Dispatch inputs, artifact name/schema, and revision-drift checks pass again.",
+      "planStep": {
+        "id": "P2",
+        "title": "Validate changes safely and dispatch a revision-pinned dev evaluation"
+      },
+      "started_at": "2026-10-11T16:39:45.800Z",
+      "finished_at": "2026-10-11T16:39:45.800Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Dispatch inputs, artifact name/schema, and revision-drift checks pass again."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Secure live dev identity, refresh, usage and summary phases",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/evals/claude-desktop-gateway/run-eval.sh"
+      ],
+      "note": "F1 and F3 repaired locally: explicit AWS binary encoding and authoritative validated scoped tenant attribution. Offline regressions pass; live behavior remains deferred.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep authentication and evidence safe in the live run"
+      },
+      "commits": [
+        "9db3757"
+      ],
+      "started_at": "2026-10-11T16:39:45.800Z",
+      "finished_at": "2026-10-11T16:44:28.343Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "F1 and F3 repaired locally: explicit AWS binary encoding and authoritative validated scoped tenant attribution. Offline regressions pass; live behavior remains deferred."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Exercise refresh failure and safe summary with dry-run fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "platform/evals/claude-desktop-gateway/tests/test-run-eval-dry-run.sh",
+        "platform/evals/claude-desktop-gateway/tests/test-live-contracts.py"
+      ],
+      "note": "Existing refresh, usage, estimate-mode, and redaction checks pass. New tests verify unsigned AWS serialization, scoped tenant selection/validation, and legacy compatibility.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep authentication and evidence safe in the live run"
+      },
+      "started_at": "2026-10-11T16:44:28.343Z",
+      "finished_at": "2026-10-11T16:44:28.343Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Existing refresh, usage, estimate-mode, and redaction checks pass. New tests verify unsigned AWS serialization, scoped tenant selection/validation, and legacy compatibility."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify live phases, context and no token patterns in logs",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred to #7348 operations owner after deployment and authorized dispatch; not performed in this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep authentication and evidence safe in the live run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to #7348 operations owner after deployment and authorized dispatch; not performed in this repair."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify live pod has no inherited ARC or AWS credentials",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred to #7348 operations owner; live credential-isolation evidence remains pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep authentication and evidence safe in the live run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to #7348 operations owner; live credential-isolation evidence remains pending."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify live workflow logs contain no token or prompt material",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred to #7348 operations owner; offline redaction checks do not establish live log safety.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep authentication and evidence safe in the live run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to #7348 operations owner; offline redaction checks do not establish live log safety."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Clean up the eval pod on success and failure and check leftovers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/evals/claude-desktop-gateway/run-eval.sh"
+      ],
+      "note": "Implementation preserved; cleanup-only and injected-leftover checks pass again.",
+      "planStep": {
+        "id": "P4",
+        "title": "Leave no evaluation pod or temporary fixtures behind"
+      },
+      "commits": [
+        "00ae232"
+      ],
+      "started_at": "2026-10-11T16:44:28.343Z",
+      "finished_at": "2026-10-11T16:47:05.296Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; cleanup-only and injected-leftover checks pass again."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Prove injected cleanup-leftover failure in dry run",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "platform/evals/claude-desktop-gateway/tests/test-run-eval-dry-run.sh"
+      ],
+      "note": "Leftover injection still returns a CLI-layer failure and nonzero exit.",
+      "planStep": {
+        "id": "P4",
+        "title": "Leave no evaluation pod or temporary fixtures behind"
+      },
+      "started_at": "2026-10-11T16:47:05.296Z",
+      "finished_at": "2026-10-11T16:47:05.296Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Leftover injection still returns a CLI-layer failure and nonzero exit."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Check no labeled pod remains after the live run",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Deferred to #7348 operations owner; no live pod was created or checked in this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Leave no evaluation pod or temporary fixtures behind"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to #7348 operations owner; no live pod was created or checked in this repair."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Document manual execution, recovery and bounded limits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/evals/claude-desktop-gateway/README.md"
+      ],
+      "note": "Runbook updated with offline-test prerequisites and the gateway-specific denial assertion; public-doc check reports zero findings.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the evaluation reproducible without regressing existing harnesses"
+      },
+      "commits": [
+        "47a3665"
+      ],
+      "started_at": "2026-10-11T16:47:05.296Z",
+      "finished_at": "2026-10-11T16:53:13.282Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Runbook updated with offline-test prerequisites and the gateway-specific denial assertion; public-doc check reports zero findings."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run three named legacy eval dry-run scripts and public-docs check",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "platform/evals/claude-desktop-gateway/README.md"
+      ],
+      "note": "Reverified: bedrock-routing 19 groups, budget-ratelimit 19, cli-onboarding 17; public-doc check scans 1486 files with zero findings.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the evaluation reproducible without regressing existing harnesses"
+      },
+      "started_at": "2026-10-11T16:53:13.282Z",
+      "finished_at": "2026-10-11T16:53:13.282Z",
+      "run_id": "orch:339918b5-d0db-5581-b05c-02f89043cb32",
+      "attempt": 1,
+      "checkpoint_note": "Reverified: bedrock-routing 19 groups, budget-ratelimit 19, cli-onboarding 17; public-doc check scans 1486 files with zero findings."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Confirm PR-head workflow lint and dry-run CI result",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Controller-owned current-head CI remains pending. Local checks are not reported as CI evidence.",
+      "planStep": {
+        "id": "P2",
+        "title": "Validate changes safely and dispatch a revision-pinned dev evaluation"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Controller-owned current-head CI remains pending. Local checks are not reported as CI evidence."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Confirm PR-head Gateway CI regression result",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Controller-owned Gateway CI remains pending. The full gateway suite was not run in this worker.",
+      "planStep": {
+        "id": "P5",
+        "title": "Make the evaluation reproducible without regressing existing harnesses"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Controller-owned Gateway CI remains pending. The full gateway suite was not run in this worker."
+    }
+  ]
+}
