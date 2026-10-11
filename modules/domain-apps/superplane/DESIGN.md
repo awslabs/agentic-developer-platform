@@ -86,6 +86,15 @@ limits; domain migration 048 keeps this decision separate from credential
 non-issuance recovery. It cannot replay started planning or later lifecycle
 phases. See [planning start recovery](docs/planning-start-recovery.md).
 
+The historical long-temporary-path recovery is limited to a pinned runner and
+complete provider cache for which an inert owner probe reproduces both providers'
+Unix socket bind failures before schema service startup. It retains original
+source/pod/storage provenance, an empty versioned backend, expired authority,
+fresh human confirmation and unchanged attempt accounting. Retained files are
+archived before retry. Corrected workers keep downloads on disk through a short
+private temporary-path alias; native verification uses the production directory
+layout. This does not authorize recovery of arbitrary failed plans.
+
 The UI observes authenticated control-plane health, workspace cluster health and
 heartbeat, and workspace-bound provider validation independently. Workspace
 details use the domain organization from the authenticated listing; the ADP

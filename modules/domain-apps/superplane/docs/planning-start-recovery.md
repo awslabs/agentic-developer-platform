@@ -147,3 +147,33 @@ use the authenticated package hashes in the maintained lock and validate the
 native fixture after read-only initialization. This boundary neither approves
 apply nor adds attempts. Any unchanged daily-cap confirmation is explicit in the
 fresh recovery review; see [budget confirmations](planning-budget-amendments.md).
+
+### Historical provider socket refusal
+
+The separate `provider-socket-refusal-v1` boundary requires the exact historical
+process runner, Terraform adapter, preparation recipe and repaired package lock.
+That runner sets `TMPDIR` beneath the hashed operation directory. Its 122-byte
+path exceeds Linux's Unix socket address limit before the provider appends its
+socket name. Neither pinned provider can start its schema service there.
+
+The owner verifies original pod/source/volume/policy provenance and the exact
+complete provider cache with an empty review directory. A credential-free probe
+mounts retained state read-only and reproduces both providers' explicit socket
+bind failures using an equally long path in separate private tmpfs. It runs
+`terraform validate`, never plan, apply or a cloud operation. Other diagnostics,
+different source, successful schema loading, any saved plan or unexpected file
+refuse. The owner also requires the empty versioned backend and lock observations,
+expired source grants/sessions and a fresh unchanged-plan recovery decision.
+Every retained byte is archived under the immutable receipt; attempts remain
+counted. This is not general recovery of failed Terraform plans.
+
+The corrected runner creates disk-backed scratch under the private operation
+directory and exposes it through a short symlink inside a separate mode-0700
+`/tmp` directory. Downloads remain on the operation volume; provider socket
+addresses remain short. Both directories are removed after child processes stop.
+The native fixture uses the real hashed directory layout, a 64-MiB `/tmp`,
+read-only provider initialization and successful schema validation.
+Failed checked commands retain their bounded output in separate mode-0700
+directories with mode-0600 files on the private operation volume. Public errors
+and worker logs remain generic. These diagnostics are for owner investigation;
+their presence does not authorize another attempt or fit an older boundary.

@@ -384,6 +384,13 @@ def verify_provider_lock_refusal(
         != READONLY_INIT_RECIPE_SHA256
     ):
         raise ValueError("historical provider lock refusal evidence differs")
+    return verify_complete_cache(
+        entries, source, documents, target=target, backend=backend
+    )
+
+
+def verify_complete_cache(entries, source, documents, *, target, backend):
+    """Exact initialized two-provider cache, with no review/state outputs."""
     aws_files = {
         AWS_PACKAGE + "/LICENSE.txt",
         AWS_PACKAGE + "/terraform-provider-aws_v6.65.0_x5",
@@ -428,6 +435,7 @@ def archive_preparation(root, identity, receipt):
         "before-terraform-init-v1",
         "incomplete-provider-install-v1",
         "provider-lock-refusal-v1",
+        "provider-socket-refusal-v1",
     }:
         raise ValueError("unsupported retained preparation boundary")
     name = hashlib.sha256(

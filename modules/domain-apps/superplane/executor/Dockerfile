@@ -54,6 +54,7 @@ COPY modules/domain-apps/superplane /build/modules/domain-apps/superplane
 # bootstrap assets into their own distributions. No API package is installed.
 RUN bash modules/domain-apps/superplane/src/superplane-api/scripts/stage-domain-auth.sh
 RUN python -m venv /opt/executor && /opt/executor/bin/pip install --no-cache-dir \
+    --constraint /build/modules/domain-apps/superplane/executor/runtime-constraints.txt \
     /build/modules/domain-apps/superplane/src/superplane-api/vendor/harness-jobs \
     /build/modules/domain-apps/superplane/src/superplane-api/vendor/superplane-contracts \
     /build/modules/domain-apps/superplane/src/superplane-api/vendor/account-factory \

@@ -148,6 +148,7 @@ class WorkerProcesses:
             tempfile.TemporaryDirectory(
                 prefix=".provider-tmp-", dir=self.directory
             ) as scratch,
+            tempfile.TemporaryDirectory(prefix="sp-", dir="/tmp") as alias,
             credential_environment(
                 self.session, self.verify, directory=self.directory
             ) as credential_env,
@@ -162,7 +163,13 @@ class WorkerProcesses:
             # Provider archives exceed the worker's small memory-backed /tmp.
             # Keep command scratch private on its existing state volume and
             # remove it after the owned process group stops.
-            environment["TMPDIR"] = scratch
+            # Go providers bind Unix sockets inside TMPDIR. The immutable
+            # operation directory plus scratch name exceeds Linux's socket
+            # path limit. A short private alias keeps downloads on disk while
+            # preserving a usable socket address; /tmp holds only the symlink.
+            short_scratch = Path(alias) / "p"
+            short_scratch.symlink_to(scratch, target_is_directory=True)
+            environment["TMPDIR"] = str(short_scratch)
             process = subprocess.Popen(
                 command,
                 cwd=cwd or self.directory,
@@ -221,5 +228,17 @@ class WorkerProcesses:
     def checked(self, argv, *, cwd=None, timeout=120):
         result = self.run(argv, cwd=cwd, timeout=timeout)
         if result.returncode:
+            # Preserve the already bounded output for the installation owner.
+            # Terraform errors can contain sensitive values: never include them
+            # in public exceptions or worker logs, and never overwrite evidence.
+            diagnostic = Path(
+                tempfile.mkdtemp(prefix="command-failure-", dir=self.directory)
+            )
+            for name, output in (("stdout", result.stdout), ("stderr", result.stderr)):
+                descriptor = os.open(
+                    diagnostic / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+                )
+                with os.fdopen(descriptor, "w") as stream:
+                    stream.write(output)
             raise LifecycleRefused("reviewed lifecycle command refused or failed")
         return result.stdout

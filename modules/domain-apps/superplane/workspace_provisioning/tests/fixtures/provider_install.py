@@ -10,11 +10,10 @@ import hashlib
 import shutil
 import tempfile
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 
 from workspace_provisioning.process import WorkerProcesses
-from workspace_provisioning.terraform import workspace_source
+from workspace_provisioning.terraform import operation_directory, workspace_source
 
 
 def main():
@@ -27,7 +26,15 @@ def main():
         ),
     )
     with tempfile.TemporaryDirectory(dir="/work") as directory:
-        root = Path(directory)
+        # Exercise the real hashed layout, whose path exceeds the Linux Unix
+        # socket limit when used directly as the provider's TMPDIR.
+        root = operation_directory(
+            directory,
+            "fixture-org",
+            "fixture-workspace",
+            "fixture-operation",
+            create=True,
+        )
         module = root / "module"
         module.mkdir()
         for name in ("versions.tf", ".terraform.lock.hcl"):

@@ -77,22 +77,27 @@ def test_real_child_scratch_uses_private_volume_and_is_removed(
     import sys
 
     monkeypatch.setenv("TMPDIR", "/unrelated-host-scratch")
-    process = worker(tmp_path)
+    root = tmp_path / "superplane-worker-65531" / ("a" * 64)
+    root.mkdir(parents=True)
+    process = worker(root)
     process.binaries = {"python": sys.executable}
-    script = """import json,os,stat,sys,tempfile
+    script = """import json,os,socket,stat,sys,tempfile
 from pathlib import Path
 scratch=Path(tempfile.gettempdir())
 assert scratch == Path(os.environ['TMPDIR'])
-assert scratch.parent == Path(os.environ['HOME'])
+assert scratch.resolve().parent == Path(os.environ['HOME'])
 assert stat.S_IMODE(scratch.stat().st_mode) == 0o700
+assert stat.S_IMODE(scratch.parent.stat().st_mode) == 0o700
 (scratch/'provider-download').write_bytes(b'x' * (1 << 20))
+with socket.socket(socket.AF_UNIX) as listener:
+    listener.bind(str(scratch/'plugin1234567890'))
 print(json.dumps(str(scratch)))
 sys.exit(int(sys.argv[1]))
 """
     result = process.run(["python", "-c", script, str(exit_code)])
     assert result.returncode == exit_code, result.stderr
     assert not Path(json.loads(result.stdout)).exists()
-    assert list(tmp_path.iterdir()) == []
+    assert list(root.iterdir()) == []
 
 
 def test_authority_loss_kills_children_even_after_parent_has_exited(
@@ -257,3 +262,33 @@ print('slow-authority-verified')
     assert result.stdout.strip() == "slow-authority-verified"
     assert len(calls) >= 4
     assert list(tmp_path.iterdir()) == []
+
+
+def test_failed_command_keeps_private_output_without_exposing_it(tmp_path):
+    import stat
+    import sys
+
+    process = worker(tmp_path)
+    process.binaries = {"python": sys.executable}
+    for number in range(2):
+        with pytest.raises(LifecycleRefused) as failure:
+            process.checked(
+                [
+                    "python",
+                    "-c",
+                    f'import sys; print("private-output-{number}"); print("private-error", file=sys.stderr); sys.exit(7)',
+                ]
+            )
+        assert "private-output" not in str(failure.value)
+        assert "private-error" not in str(failure.value)
+    directories = list(tmp_path.glob("command-failure-*"))
+    assert len(directories) == 2
+    assert {p.joinpath("stdout").read_text() for p in directories} == {
+        "private-output-0\n",
+        "private-output-1\n",
+    }
+    for directory in directories:
+        assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+        assert directory.joinpath("stderr").read_text() == "private-error\n"
+        assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in directory.iterdir())
+    assert set(tmp_path.iterdir()) == set(directories)

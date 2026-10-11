@@ -276,6 +276,8 @@ def collect(
                 "kind": (
                     "provider-lock-refusal-v1"
                     if report.get("provider_lock_refusal") is not None
+                    else "provider-socket-refusal-v1"
+                    if report.get("provider_socket_refusal") is not None
                     else "incomplete-provider-install-v1"
                 ),
                 "entries": entries,
@@ -367,6 +369,7 @@ def collect(
     if boundary and boundary["kind"] in {
         "incomplete-provider-install-v1",
         "provider-lock-refusal-v1",
+        "provider-socket-refusal-v1",
     }:
         from workspace_provisioning.planning_boundary import (
             verify_incomplete_init,
@@ -416,6 +419,20 @@ def collect(
             verifier = verify_provider_lock_refusal
             boundary["provider_lock_refusal"] = report["provider_lock_refusal"]
             extra["observation"] = report["provider_lock_refusal"]
+        elif boundary["kind"] == "provider-socket-refusal-v1":
+            from workspace_provisioning.provider_socket_boundary import (
+                verify_provider_socket_refusal,
+            )
+
+            verifier = verify_provider_socket_refusal
+            boundary["provider_socket_refusal"] = report["provider_socket_refusal"]
+            extra = {
+                "observation": report["provider_socket_refusal"],
+                "runtime_source": root,
+                "operation_directory_name": hashlib.sha256(
+                    json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest(),
+            }
         boundary["sha256"] = verifier(
             boundary["entries"],
             root.parent / "infra" / "workspaces",

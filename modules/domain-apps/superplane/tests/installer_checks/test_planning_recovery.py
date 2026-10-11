@@ -38,11 +38,16 @@ def test_probe_cannot_inherit_worker_credentials_or_write_state():
     spec = job["spec"]["template"]["spec"]
     assert spec["automountServiceAccountToken"] is False
     assert spec["serviceAccountName"] == "superplane-state-probe"
-    assert len(spec["volumes"]) == len(spec["containers"]) == 1
+    assert len(spec["containers"]) == 1
+    assert spec["volumes"] == [
+        {"name": "state", "persistentVolumeClaim": {"claimName": "original-state"}},
+        {"name": "temporary", "emptyDir": {"medium": "Memory", "sizeLimit": "1Mi"}},
+    ]
     container = spec["containers"][0]
     assert "env" not in container and "envFrom" not in container
     assert container["volumeMounts"] == [
-        {"name": "state", "mountPath": "/run/state", "readOnly": True}
+        {"name": "state", "mountPath": "/run/state", "readOnly": True},
+        {"name": "temporary", "mountPath": "/tmp"},
     ]
     assert "os.ST_RDONLY" in container["command"][-1]
     actual = copy.deepcopy(spec)
@@ -497,7 +502,7 @@ def test_backend_observation_does_not_convert_uncertainty_to_absence(
         owner.empty_initial_backend(session, backend, target)
 
 
-@pytest.mark.parametrize("lock_refusal", [False, True])
+@pytest.mark.parametrize("lock_refusal", [False, True, "socket"])
 def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
     collection, tmp_path, monkeypatch, lock_refusal
 ):
@@ -588,8 +593,9 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
             root
             / "workspace_provisioning/tests/fixtures/provider-lock-archive-only.hcl"
         )
-        shutil.copyfile(lock, directory / "module/.terraform.lock.hcl")
-        shutil.copyfile(lock, historical / "infra/workspaces/.terraform.lock.hcl")
+        if lock_refusal is True:
+            shutil.copyfile(lock, directory / "module/.terraform.lock.hcl")
+            shutil.copyfile(lock, historical / "infra/workspaces/.terraform.lock.hcl")
         for package, version, name in (
             (AWS_PACKAGE, "6.65.0", "aws"),
             (TLS_PACKAGE, "4.4.1", "tls"),
@@ -609,6 +615,35 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
             "rejected_packages": LOCKED_PACKAGES,
             "diagnostic_sha256": "b" * 64,
         }
+        if lock_refusal == "socket":
+            from workspace_provisioning.provider_socket_boundary import (
+                SOCKET_LOCK_SHA256,
+                SOCKET_RUNTIME_HASHES,
+            )
+
+            shutil.copyfile(
+                root
+                / "workspace_provisioning/tests/fixtures/process-long-scratch.py.txt",
+                historical / "workspace_provisioning/process.py",
+            )
+            c.report["runtime_sources"]["process.py"] = SOCKET_RUNTIME_HASHES[
+                "process.py"
+            ]
+            del c.report["provider_lock_refusal"]
+            c.report["provider_socket_refusal"] = {
+                "version": 1,
+                "terraform_version": "1.9.8",
+                "terraform_sha256": "a" * 64,
+                "lock_sha256": SOCKET_LOCK_SHA256,
+                "runtime_sources": dict(SOCKET_RUNTIME_HASHES),
+                "operation_directory_name": hashlib.sha256(
+                    json.dumps(
+                        c.report["identity"], sort_keys=True, separators=(",", ":")
+                    ).encode()
+                ).hexdigest(),
+                "temporary_path_length": 122,
+                "diagnostic_sha256": "b" * 64,
+            }
         kwargs["source_root"] = historical / "workspace_provisioning"
         monkeypatch.setattr(
             owner.subprocess, "check_output", lambda *args, **kw: "same-revision"
@@ -624,7 +659,11 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
     proof = c.run(**kwargs)
     assert checked == [True]
     assert proof["preparation_boundary"]["kind"] == (
-        "provider-lock-refusal-v1" if lock_refusal else "incomplete-provider-install-v1"
+        "provider-socket-refusal-v1"
+        if lock_refusal == "socket"
+        else "provider-lock-refusal-v1"
+        if lock_refusal
+        else "incomplete-provider-install-v1"
     )
     assert proof["preparation_boundary"]["entries"] == snapshot(directory)
     assert proof["planning_started"] is False

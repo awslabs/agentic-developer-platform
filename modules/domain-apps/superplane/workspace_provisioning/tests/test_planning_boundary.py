@@ -454,3 +454,164 @@ def test_probe_observes_exact_native_lock_refusal_without_credentials(
         result = boundary.provider_lock_refusal(directory)
         assert result["rejected_packages"] == boundary.LOCKED_PACKAGES
     assert len(seen) == 2
+
+
+@pytest.fixture
+def socket_refusal(lock_refusal, tmp_path):
+    import shutil
+    from pathlib import Path
+    from workspace_provisioning.terraform import workspace_source
+    from workspace_provisioning.provider_socket_boundary import (
+        SOCKET_LOCK_SHA256,
+        SOCKET_RUNTIME_HASHES,
+    )
+
+    root, identity, directory, target, backend, documents, source, _ = lock_refusal
+    for destination in (source, directory / "module"):
+        shutil.copyfile(
+            workspace_source() / ".terraform.lock.hcl",
+            destination / ".terraform.lock.hcl",
+        )
+    runtime = tmp_path / "historical-runtime"
+    runtime.mkdir()
+    shutil.copyfile(
+        Path(__file__).parent / "fixtures/process-long-scratch.py.txt",
+        runtime / "process.py",
+    )
+    shutil.copyfile(
+        workspace_source().parents[1] / "workspace_provisioning/terraform.py",
+        runtime / "terraform.py",
+    )
+    observation = {
+        "version": 1,
+        "terraform_version": "1.9.8",
+        "terraform_sha256": "a" * 64,
+        "lock_sha256": SOCKET_LOCK_SHA256,
+        "runtime_sources": dict(SOCKET_RUNTIME_HASHES),
+        "operation_directory_name": directory.name,
+        "temporary_path_length": 122,
+        "diagnostic_sha256": "b" * 64,
+    }
+    return (
+        root,
+        identity,
+        directory,
+        target,
+        backend,
+        documents,
+        source,
+        runtime,
+        observation,
+    )
+
+
+def test_exact_socket_refusal_archives_every_retained_byte(socket_refusal):
+    from workspace_provisioning.provider_socket_boundary import (
+        verify_provider_socket_refusal,
+    )
+
+    (
+        root,
+        identity,
+        directory,
+        target,
+        backend,
+        documents,
+        source,
+        runtime,
+        observation,
+    ) = socket_refusal
+    entries = snapshot(directory)
+    digest = verify_provider_socket_refusal(
+        entries,
+        source,
+        documents,
+        observation,
+        target=target,
+        backend=backend,
+        runtime_source=runtime,
+        operation_directory_name=directory.name,
+    )
+    archive_preparation(
+        root,
+        identity,
+        {
+            "reauthorization_id": "socket-recovery-decision",
+            "proof": json.dumps(
+                {
+                    "preparation_boundary": {
+                        "kind": "provider-socket-refusal-v1",
+                        "entries": entries,
+                        "sha256": digest,
+                    }
+                }
+            ),
+        },
+    )
+    (archive,) = directory.parent.glob(directory.name + ".recovered-*")
+    assert snapshot(archive) == entries and not directory.exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "different-process",
+        "different-layout",
+        "different-lock",
+        "different-recipe",
+        "different-terraform",
+        "short-path",
+        "missing-proof",
+        "extra-proof",
+        "plan",
+        "provider-output",
+        "missing-provider",
+        "backend-drift",
+    ],
+)
+def test_socket_refusal_is_not_general_failed_plan_recovery(socket_refusal, change):
+    from workspace_provisioning.provider_socket_boundary import (
+        verify_provider_socket_refusal,
+    )
+
+    _, _, directory, target, backend, documents, source, runtime, observation = (
+        socket_refusal
+    )
+    if change == "different-process":
+        (runtime / "process.py").write_text("changed source")
+    elif change == "different-layout":
+        observation["operation_directory_name"] = "f" * 64
+    elif change == "different-lock":
+        (source / ".terraform.lock.hcl").write_text("changed lock")
+    elif change == "different-recipe":
+        (source / "scripts/prepare_workspace_plan.py").write_text("changed recipe")
+    elif change == "different-terraform":
+        observation["terraform_version"] = "1.10.0"
+    elif change == "short-path":
+        observation["temporary_path_length"] = 50
+    elif change == "missing-proof":
+        observation = None
+    elif change == "extra-proof":
+        observation["allowed"] = True
+    elif change == "plan":
+        (directory / "review/workspace.tfplan").write_bytes(b"retained plan")
+    elif change == "provider-output":
+        (directory / "module/terraform.tfstate").write_text("{}")
+    elif change == "missing-provider":
+        (
+            directory
+            / "module/.terraform/providers/registry.terraform.io/hashicorp/aws/6.65.0/linux_amd64/LICENSE.txt"
+        ).unlink()
+    elif change == "backend-drift":
+        backend["bucket"] = "different-state"
+    with pytest.raises(ValueError):
+        verify_provider_socket_refusal(
+            snapshot(directory),
+            source,
+            documents,
+            observation,
+            target=target,
+            backend=backend,
+            runtime_source=runtime,
+            operation_directory_name=directory.name,
+        )
