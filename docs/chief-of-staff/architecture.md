@@ -430,7 +430,7 @@ contracts owned by existing stories, not evidence that a Crew is installed.
 | #7208: Claude Code executor | Executes scoped filesystem tools, streams AG-UI events and routes all model calls through owner-attributed gateway budgets. Preserve the existing ≤64 KB ephemeral `model/invoke` contract and per-session behavior. |
 | #7201: Crew image | Pin Python/upstream Crew/ACP/Claude Code/config/embedding artifacts; bake the ~610 MB Qwen model into the restricted image. Render owner configuration, start headlessly and check health within the story's 30 s bound. No first-run network download or provider-key fallback. |
 | #7209: turn bridge | Map ADP turns/session IDs to Crew, stream results and track cancellation. Coordinate bounded native consolidation and an external checkpoint before normal stop; the three-hour native idle trigger is too late. Do not add a Crew memory hook. Crash recovery uses the last acknowledged checkpoint. |
-| #7202/#7210: memory | Selected replacement scope: #7210 owns gateway-mediated AgentCore capture/recall/governance; #7202 owns external checkpoint/restore from native Crew block storage directly to S3 and its gateway-owned metadata. Reuse existing scoped gateway interfaces, with an explicit legacy-provider migration. No Kiro fork, memory plugin, custom MCP tool or application-side publishing hook. Issue bodies and inert flow v4 reflect this scope; unresolved ARC-07 contracts remain. |
+| #7202/#7210: memory | Selected replacement scope: #7210 owns gateway-mediated AgentCore capture/recall/governance; #7202 owns external checkpoint/restore from native Crew block storage directly to S3 and its gateway-owned metadata. Reuse existing scoped gateway interfaces, with an explicit legacy-provider migration. No Kiro fork, memory plugin, custom MCP tool or application-side publishing hook. Issue bodies and inert flow v6 retain this scope with implemented-product reviews; unresolved ARC-07 contracts remain. |
 | #7203: per-owner lease | One Crew lease per `(tenant, user)`, up to the proposed 20 sessions. Keep per-session ordering, fair progress, output routing and cancellation, with one fenced generation. Last-session idle and explicit end follow ARC-02. Never reuse the runtime across users/tenants. |
 | #7204/#7205/#7206: dashboard | Custody endpoint, edge hostname and authenticated gateway proxy. Existing dashboard listener is 5476; 5477 is a proposed custody service, not a stock Kiro feature. Bind browser access to the current owner/target/generation; protect HTTP/WebSocket/streaming and deny direct cross-user access. |
 | #7207: access UI | Generic target/EKS UI first, with truthful Starting → Restoring memory → Opening/failure states. Backend readiness governs display. #7222 extends this contract for EC2 without a reverse dependency. |
@@ -740,7 +740,7 @@ AgentCore credentials.
 | #7198 / #7201 / #7222 / #7370 / #7372 | Configure EKS PVC and EC2 EBS storage, helper lifecycle, scoped upload access, retention/cost and recovery using existing workload/host owners; no S3 Files deployment or duplicate host controller. |
 | #7215 / #7217 / #7223 | Repository and live memory/checkpoint qualification, including EC2 integration. |
 
-The 11 October issue amendments and inert flow v4 record this scope; see
+The 11 October memory issue amendments recorded this scope in v4; v6 adds product reviews. See
 [delivery revision](../delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-memory/README.md)
 for issue hashes, dependencies and explicit retired-to-replacement criterion mappings.
 Existing owners remain; prior fork/event-store passes do not accept the new guarantees.
@@ -1053,15 +1053,15 @@ workspace, compatible cleanup and revocation; it does not release a user's box.
 
 ## Delivery order and ownership
 
-The table reflects the 11 October memory delivery amendment: 16 existing issues
-and four native blocker sets were revised, and the existing runtime flow was saved
-inertly as v4. See the [revision record](../delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-memory/README.md).
-Unresolved ARC contracts remain #6930 prerequisites; registration is not acceptance.
+The table retains the memory delivery order; the
+[v6 product-review revision](../delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-product-reviews/README.md)
+adds deployed, hands-on checkpoints between its implementation milestones. The
+same flow is registered inertly; unresolved ARC contracts remain #6930 prerequisites.
 
 Status reviewed 11 October 2026: #7197 is the single active epic; #4964 and #6929
 are closed as superseded, not delivered. Their full product/foundation requirements
-remain. There are 41 native children, with eight completed implementation stories
-and 33 open design/implementation/evaluation items. Consult GitHub for subsequent
+remain. There are 45 native children, with eight completed implementation stories
+and 37 open design/implementation/evaluation items. Consult GitHub for subsequent
 changes; these counts are not readiness evidence.
 
 | Completed foundation implementation | Merged evidence |
@@ -1101,33 +1101,58 @@ contract, and #7203 consumes #7209. #7210 is independent of checkpoint capture.
 #7214 now also requires #6930 and #7172–#7175 repository driver evidence.
 #7370 owns all EC2 mutations and #7371 the machine binding; #7222 installs and consumes those services.
 
+### Implemented-product review checkpoints
+
+The product owner reviews working behaviour, not a design document or code-merge
+report. Each milestone follows **repository evidence → operator deployment handoff
+→ live evaluation → human product review**. No design-review gate is added.
+
+| Human checkpoint | Live evidence | What can be tried | Dependent work held |
+|---|---|---|---|
+| 1. Review working chat | #7400 after #7214 | Persistent chat, actual tools, reconnect and owner isolation | #7201 Crew profile and #7210 shared memory |
+| 2. Review memory and recovery | #7401 after #7215 | Cross-client memory, correction/deletion, restart and checkpoint failure/recovery | #7206 dashboard integration |
+| 3. Review container and Crew dashboard | #7402 after #7216 | Open my Crew, native dashboard, sync state and idle/reopen | #7222 EC2 integration |
+| 4. Review EC2 assistant | #7403 after #7223 | Fresh installation, stopped-box wake, container/EC2 handoff, costs and access | Final live readiness |
+| 5. Accept integrated chat/container/EC2 journey | Existing #7217 EP-01–EP-06 | Integrated deployed experience, failure cases and cleanup | Runtime journey acceptance |
+
+Every review requires private ordinary-user access, exact deployed release, a short
+walkthrough, live evidence, limitations and review expiry/cleanup. Request changes
+holds dependent work. Independent preparation may continue with concurrency five.
+
+Deployment nodes are explicit **operator handoff gates**: an authorized operator
+uses existing workflows and confirms observed deployment/access. A gate does not
+deploy, and this code-only replan grants no cloud authority. The subsequent live
+evaluation independently checks the release and behaviour. Bind target, source/profile/
+schema and workflow revisions, implemented scenarios, budget and cleanup before each
+run. Missing bindings block live work; repository evidence cannot substitute.
+
 ### Registered flow reconciliation
 
-The 11 October amendment saved runtime flow `cos-runtime-7197`
-(`9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5`) as **v4**, with 31 issue-bound nodes and
-three gates, initial acceptance still pending. Its plan hash is
-`1c1dd59780a085da0c00f125ad9f4568782fd3ee1fd5d69d6309b79c47380fea`.
-Execution remains paused, no work is eligible and no execution policy is active.
-The v3 proposed code limits remain $1,500 / seven days / three attempts /
-concurrency two, expiring `2026-10-22T11:30:42Z`; this adds no deployment or cloud
-spending authority. Existing host, deployment and foundation-driver issues are
-included without recreating completed implementation.
+The 11 October product-review amendment saved `cos-runtime-7197`
+(`9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5`) as **v6** from v5. It has 48 effective nodes:
+26 implementation stories, nine evaluations and 13 gates, including five product
+reviews and five deployment handoffs. Its plan hash is
+`7723b67171ec4e8db8bd3b208436578a1a00b9356476b811778f3aa38d16473f`.
+The original acceptance gate remains pending, execution paused and policy inactive.
+
+The proposed v5 bounds remain $1,500 / seven days / three attempts / concurrency
+five, expiring `2026-10-22T11:30:42Z`. Only four human evaluation entries were added.
+No operations action, environment connection or cloud budget was granted. Existing
+host stories are reused; four run-only intermediate evaluations #7400–#7403 add
+feedback before existing final #7217 qualification.
 
 Foundation flow `adp-assistant-6929`
-(`7e5ddb5d-0fc2-40e8-abbc-553a7db2bed8`) retains 11 passed nodes, its waiting
-live-readiness gate and pending #6937. Qualification ownership stays there.
-The primary flow's new foundation-receipt gate consumes compatible accepted
-#6937 evidence and requires resolution of #6935's provider gap; it never dispatches
-a duplicate #6937. Historical receipts and costs remain intact. No transfer or
-retirement of the foundation flow is implied.
+(`7e5ddb5d-0fc2-40e8-abbc-553a7db2bed8`) retains its 11 passed nodes, waiting
+live-readiness gate and pending #6937. The primary foundation-receipt gate consumes
+compatible accepted #6937 evidence and requires resolution of #6935's provider gap.
+It never redispatches #6937 or inherits that flow's budget. No retirement is implied.
 
-The checked-in [foundation plan](../delivery-flow/plans/adp-assistant-6929/README.md)
-and original runtime JSON artifacts remain historical snapshots. The
-[v4 revision](../delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-memory/README.md)
-records the authored proposal, unchanged proposed bounds, actual submission and
-issue/criterion mappings, pinned to merged architecture PR #7394. #6930 remains
-open for ARC-01–07, concrete implementation/evaluation bindings and remaining
-full-product decomposition; this runtime/host slice alone cannot close #7197.
+The [v6 revision record](../delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-product-reviews/README.md)
+contains the exact graph, review contracts, issue mappings, policy and actual
+registration. [v4 memory artifacts](../delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-memory/README.md)
+and earlier [foundation](../delivery-flow/plans/adp-assistant-6929/README.md)/runtime
+snapshots remain historical. #6930 stays open for ARC-01–07, executable bindings and
+broader product decomposition. Final runtime review alone cannot close #7197.
 
 ## Deployment boundary
 
