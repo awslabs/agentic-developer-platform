@@ -110,7 +110,7 @@ Dependent stories remain blocked through the epic's dependency graph.
 | ARC-04: memory governance | Define interaction eligibility, provenance, correction precedence, private-session controls and inspect/export/delete across AgentCore, capture queues, caches and retained checkpoints. Prevent stale requests or restored local content from re-learning deleted shared memory without modifying Crew. Do not claim gateway deletion erases unseen local files. V1 eviction is not V2 retention. | #7210 with #7202 checkpoint retention and product memory controls; stale-content/correction/deletion negatives in #7215/#7217. |
 | ARC-05: runtime compatibility | Manual installation verified Crew 0.7.2; memory analysis uses source 68d920b (0.9.0). Pin compatible upstream Crew/ACP/Claude Code/config/embedding and checkpoint versions and upgrade behavior; memory integration must not require a Crew fork. Resolve private-V2 requirements versus the proposed pod sandbox configuration. | #7201/#7209/#7222; real container/tool behavior and fresh install/upgrade evidence. |
 | ARC-06: external prerequisites | Identify the real installed-record provider for #6935 and #7175's matched latency baseline/limits. Design #6927 alone is not provider implementation. | #6935/#6937 and affected runtime/product criteria. |
-| ARC-07: complete delivery contract | Decompose remaining product work; bind criteria, shared migration/file ownership, evaluation adapters, deployment targets and budgets. Prepare the full inert flow amendment and explicit transfer of pending foundation qualification. | #6930; all waves. No duplicated dispatch or discarded receipts. |
+| ARC-07: complete delivery contract | Decompose remaining product work; bind criteria, shared migration/file ownership, evaluation adapters, deployment targets and budgets. Keep the registered runtime amendment aligned; retain foundation qualification ownership and consume its evidence without duplicate dispatch. | #6930; all waves. No duplicated dispatch or discarded receipts. |
 
 ## Foundation architecture
 
@@ -430,7 +430,7 @@ contracts owned by existing stories, not evidence that a Crew is installed.
 | #7208: Claude Code executor | Executes scoped filesystem tools, streams AG-UI events and routes all model calls through owner-attributed gateway budgets. Preserve the existing ≤64 KB ephemeral `model/invoke` contract and per-session behavior. |
 | #7201: Crew image | Pin Python/upstream Crew/ACP/Claude Code/config/embedding artifacts; bake the ~610 MB Qwen model into the restricted image. Render owner configuration, start headlessly and check health within the story's 30 s bound. No first-run network download or provider-key fallback. |
 | #7209: turn bridge | Map ADP turns/session IDs to Crew, stream results and track cancellation. Coordinate bounded native consolidation and an external checkpoint before normal stop; the three-hour native idle trigger is too late. Do not add a Crew memory hook. Crash recovery uses the last acknowledged checkpoint. |
-| #7202/#7210: memory | Selected replacement scope: #7210 owns gateway-mediated AgentCore capture/recall/governance; #7202 owns external checkpoint/restore from native Crew block storage directly to S3 and its gateway-owned metadata. Reuse existing scoped gateway interfaces, with an explicit legacy-provider migration. No Kiro fork, memory plugin, custom MCP tool or application-side publishing hook. Issue bodies and flow require ARC-07 amendment. |
+| #7202/#7210: memory | Selected replacement scope: #7210 owns gateway-mediated AgentCore capture/recall/governance; #7202 owns external checkpoint/restore from native Crew block storage directly to S3 and its gateway-owned metadata. Reuse existing scoped gateway interfaces, with an explicit legacy-provider migration. No Kiro fork, memory plugin, custom MCP tool or application-side publishing hook. Issue bodies and inert flow v4 reflect this scope; unresolved ARC-07 contracts remain. |
 | #7203: per-owner lease | One Crew lease per `(tenant, user)`, up to the proposed 20 sessions. Keep per-session ordering, fair progress, output routing and cancellation, with one fenced generation. Last-session idle and explicit end follow ARC-02. Never reuse the runtime across users/tenants. |
 | #7204/#7205/#7206: dashboard | Custody endpoint, edge hostname and authenticated gateway proxy. Existing dashboard listener is 5476; 5477 is a proposed custody service, not a stock Kiro feature. Bind browser access to the current owner/target/generation; protect HTTP/WebSocket/streaming and deny direct cross-user access. |
 | #7207: access UI | Generic target/EKS UI first, with truthful Starting → Restoring memory → Opening/failure states. Backend readiness governs display. #7222 extends this contract for EC2 without a reverse dependency. |
@@ -740,9 +740,10 @@ AgentCore credentials.
 | #7198 / #7201 / #7222 / #7370 / #7372 | Configure EKS PVC and EC2 EBS storage, helper lifecycle, scoped upload access, retention/cost and recovery using existing workload/host owners; no S3 Files deployment or duplicate host controller. |
 | #7215 / #7217 / #7223 | Repository and live memory/checkpoint qualification, including EC2 integration. |
 
-These are required issue amendments, not a claim that GitHub bodies, blockers or
-registered flow have already changed. Preserve existing owners and stable criterion
-IDs; map old tests to the new guarantees rather than silently dropping coverage.
+The 11 October issue amendments and inert flow v4 record this scope; see
+[delivery revision](../delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-memory/README.md)
+for issue hashes, dependencies and explicit retired-to-replacement criterion mappings.
+Existing owners remain; prior fork/event-store passes do not accept the new guarantees.
 Required verification includes:
 
 - Unmodified Crew and another supported assistant use the same owner memory via
@@ -1052,9 +1053,10 @@ workspace, compatible cleanup and revocation; it does not release a user's box.
 
 ## Delivery order and ownership
 
-The table retains the recorded delivery order. The selected memory architecture
-requires the scope and criterion amendments listed above before memory work is
-admitted; this document does not update GitHub blockers or register a new flow.
+The table reflects the 11 October memory delivery amendment: 16 existing issues
+and four native blocker sets were revised, and the existing runtime flow was saved
+inertly as v4. See the [revision record](../delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-memory/README.md).
+Unresolved ARC contracts remain #6930 prerequisites; registration is not acceptance.
 
 Status reviewed 11 October 2026: #7197 is the single active epic; #4964 and #6929
 are closed as superseded, not delivered. Their full product/foundation requirements
@@ -1084,7 +1086,7 @@ reimplemented solely because live qualification is pending.
 | 0: contracts | #6930 resolves ARC-01–07; #7221 defines inventory before consumers. Prepare #7283 deployment contract in parallel. | Reviewed contracts, source/criterion map and acyclic proposed flow. |
 | 1: foundation qualification preparation | Reuse merged foundation; #7172 streaming/source, #7173 isolation, #7174 lifecycle/fault, #7175 latency/cost; finish #6935 when its provider exists. | #6937 qualification against a verified authorized revision, including baseline, cleanup and rollback. |
 | 2: Claude Code | #7198 → #7199 (also #7221) → #7200 → #7208. | #7214 repository; #7283 deployment evidence; #7217 EP-01/03/04 live. |
-| 3: Crew and memory | After scope reconciliation: #7200 → #7201 → #7209; #7210 supplies gateway AgentCore memory; #7202 supplies external checkpoints; #7203 integrates owner leases (also #7208/#7221). Reconcile the recorded blockers before execution. | #7215 repository; EP-02 shared-memory and checkpoint evidence, plus concurrency/fencing live. |
+| 3: Crew and memory | #7210 gateway AgentCore follows #6930/completed #6932 independently. #7200 → #7214 → #7201 → #7202 checkpoints/metadata → #7209 bridge → #7203 owner leases (also #7208/#7221). | #7215 repository; EP-02 shared-memory and checkpoint evidence, plus concurrency/fencing live. |
 | 4a: dashboard / EKS | #7204 after #7198/#7201, #7205 independently; #7206 after both and #7203/#7221 → #7207. | #7216 repository; EP-05 dashboard/streaming/wake. |
 | 4b: shared host branch | #7368 → #7369 → #7370 → #7371 (also #7199) and #7372. May progress alongside runtime after its own prerequisites. | Host repository checks, then #7223/#7217 managed-host proof. |
 | 4c: EC2 assistant | #7222 consumes #7370/#7371/#7372, #7221, #7209/#7202 and #7206/#7207. | #7223 integrated repository → #7217 EP-06 fresh installation, replacement, identity, cost and cleanup. |
@@ -1094,32 +1096,38 @@ reimplemented solely because live qualification is pending.
 GitHub native blockers are hard implementation/repository dependencies; independent
 branches can progress after their own prerequisites. Deploy/live gates are distinct.
 #7221 precedes #7199/#7203; #7207 precedes #7222 with no reverse UI dependency.
-The recorded #7202 blockers are #7209 and #7210; #6930 must review them for the
-new external-checkpoint scope rather than assume a Crew-event dependency. #7370
-owns all EC2 mutations and #7371 the machine binding; #7222 installs and consumes those services.
+The revised #7202 blockers are #6930/#7221/#7201; #7209 consumes its checkpoint
+contract, and #7203 consumes #7209. #7210 is independent of checkpoint capture.
+#7214 now also requires #6930 and #7172–#7175 repository driver evidence.
+#7370 owns all EC2 mutations and #7371 the machine binding; #7222 installs and consumes those services.
 
 ### Registered flow reconciliation
 
-The 11 October review recorded runtime flow `cos-runtime-7197`
-(`9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5`) at v3, with 20 issue-bound nodes and two
-gates, initial acceptance pending. Its recorded hash is
-`43977b1ae6751aa05f5e26a8591a1c7094baa365081329f26010236216d54d6b`.
-The proposed code policy was $1,500 / seven days / three attempts / concurrency two;
-those values do not authorize expanded delivery, deployment or cloud spend.
+The 11 October amendment saved runtime flow `cos-runtime-7197`
+(`9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5`) as **v4**, with 31 issue-bound nodes and
+three gates, initial acceptance still pending. Its plan hash is
+`1c1dd59780a085da0c00f125ad9f4568782fd3ee1fd5d69d6309b79c47380fea`.
+Execution remains paused, no work is eligible and no execution policy is active.
+The v3 proposed code limits remain $1,500 / seven days / three attempts /
+concurrency two, expiring `2026-10-22T11:30:42Z`; this adds no deployment or cloud
+spending authority. Existing host, deployment and foundation-driver issues are
+included without recreating completed implementation.
 
 Foundation flow `adp-assistant-6929`
-(`7e5ddb5d-0fc2-40e8-abbc-553a7db2bed8`) had 11 passed nodes, its live-readiness
-gate waiting and #6937 pending. Preserve its historical nodes, receipts and cost.
-#6930 must prepare the complete inert amendment to the primary flow, incorporating
-host/product/deployment/provider/driver work and concrete evaluation bindings,
-and explicitly transfer pending qualification before retiring its old path.
-No duplicate dispatch. Repository consolidation does not amend either graph.
+(`7e5ddb5d-0fc2-40e8-abbc-553a7db2bed8`) retains 11 passed nodes, its waiting
+live-readiness gate and pending #6937. Qualification ownership stays there.
+The primary flow's new foundation-receipt gate consumes compatible accepted
+#6937 evidence and requires resolution of #6935's provider gap; it never dispatches
+a duplicate #6937. Historical receipts and costs remain intact. No transfer or
+retirement of the foundation flow is implied.
 
 The checked-in [foundation plan](../delivery-flow/plans/adp-assistant-6929/README.md)
-and [runtime plan](../delivery-flow/plans/cos-runtime-7197/README.md) preserve
-historical authoring snapshots; their pinned JSON contracts are unchanged. A new
-reviewed plan must pin the revision of this document, not rewrite historical
-source manifests or imply an earlier plan delivered the expanded epic.
+and original runtime JSON artifacts remain historical snapshots. The
+[v4 revision](../delivery-flow/plans/cos-runtime-7197/revisions/2026-10-11-memory/README.md)
+records the authored proposal, unchanged proposed bounds, actual submission and
+issue/criterion mappings, pinned to merged architecture PR #7394. #6930 remains
+open for ARC-01–07, concrete implementation/evaluation bindings and remaining
+full-product decomposition; this runtime/host slice alone cannot close #7197.
 
 ## Deployment boundary
 

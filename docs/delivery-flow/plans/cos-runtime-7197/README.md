@@ -1,9 +1,10 @@
 # Engine plan proposal: Chief-of-Staff runtime on the persistent chat worker (#7197)
 
 Current architecture: [Chief of Staff / ADP Assistant](../../../chief-of-staff/architecture.md).
-This directory preserves historical plan-authoring artifacts, not the consolidated
-scope or current registered execution state. Keep pinned contracts unchanged;
-#6930 owns the reviewed flow amendment.
+The current registered revision is [v4: gateway memory and Crew recovery](revisions/2026-10-11-memory/README.md),
+saved inertly on 11 October 2026. Its acceptance gate remains pending.
+The root-level artifacts below preserve historical v2 authoring; their pinned
+contracts are unchanged. #6930 retains unresolved architecture and product work.
 
 Prepared 2026-10-08 from epic #7197 (parent #4964; builds on #6929 children #6931 and #147), its
 thirteen stories #7198–#7210 and four evaluation issues #7214–#7217. **Plan v2** (replanned the same
