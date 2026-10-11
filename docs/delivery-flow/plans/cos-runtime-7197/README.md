@@ -1,5 +1,10 @@
 # Engine plan proposal: Chief-of-Staff runtime on the persistent chat worker (#7197)
 
+Current architecture: [Chief of Staff / ADP Assistant](../../../chief-of-staff/architecture.md).
+This directory preserves historical plan-authoring artifacts, not the consolidated
+scope or current registered execution state. Keep pinned contracts unchanged;
+#6930 owns the reviewed flow amendment.
+
 Prepared 2026-10-08 from epic #7197 (parent #4964; builds on #6929 children #6931 and #147), its
 thirteen stories #7198–#7210 and four evaluation issues #7214–#7217. **Plan v2** (replanned the same
 day) passes `.github/scripts/validate_loop_proposal.py`: 18 nodes as written — 13 stories, 4 evals,

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Assistant rollout boundary (design: docs/architecture/adp-assistant-6929.md,
-# inventory: docs/architecture/assistant-deploy-boundary.md).
+# Assistant rollout boundary (design and inventory:
+# docs/chief-of-staff/architecture.md#deployment-boundary).
 #
 # Runs inside a deployment job before any AWS credential or kubeconfig step and
 # decides whether this candidate may roll protected assistant files onto the

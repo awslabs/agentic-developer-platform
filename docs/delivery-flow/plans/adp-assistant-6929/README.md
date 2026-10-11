@@ -1,15 +1,21 @@
 # Execution proposal: user-scoped ADP assistant (#6929)
 
+Current architecture: [Chief of Staff / ADP Assistant](../../../chief-of-staff/architecture.md).
+This directory preserves historical plan-authoring artifacts, not the consolidated
+scope or current registered execution state. Keep pinned contracts unchanged;
+#6930 owns the reviewed flow amendment.
+
 Status: **historical plan-authoring snapshots, not current execution state**.
 The submission and budget sections record observations at their stated revisions;
 consult the engine for current plan, authority and progress. Operational identifiers
 and receipt hashes in these public copies are illustrative, not usable provenance.
 
 Prepared from the
-[unified design](../../../architecture/adp-assistant-6929.md) at revision
+[original unified design](https://github.com/aws-e/adp/blob/6db1df61a63cf7ce36ca4e58d491956d12f474a7/docs/architecture/adp-assistant-6929.md) at revision
 `6db1df61a63cf7ce36ca4e58d491956d12f474a7` and the current ten non-design children.
-Design acceptance is recorded by the merge of PR #6938. Use the merged repository
-document for implementation; this bundle preserves the earlier authoring snapshot.
+Design acceptance is recorded by the merge of PR #6938. Use the canonical
+architecture linked above for new implementation; this bundle preserves the
+earlier authoring snapshot.
 
 **#6930 is excluded from the graph.** It is only an external design prerequisite;
 there is no design node, design gate, duplicate agent assignment or new engine

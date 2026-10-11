@@ -11,9 +11,9 @@ import yaml
 GUARD = Path(__file__).resolve().parents[4] / "scripts/check-assistant-deploy-boundary.sh"
 REPO = GUARD.parents[1]
 WORKFLOWS = REPO / ".github/workflows"
-INVENTORY = REPO / "docs/architecture/assistant-deploy-boundary.md"
+INVENTORY = REPO / "docs/chief-of-staff/architecture.md"
 
-# Source roots of the components audited by docs/architecture/assistant-deploy-boundary.md.
+# Source roots of the components audited by docs/chief-of-staff/architecture.md.
 COMPONENT_ROOTS = {
     "gateway": ["modules/gateway/src"],
     "chat-worker": ["modules/agent-factory/agent"],
@@ -535,7 +535,7 @@ def test_frontend_publishers_guard_both_events_before_credentials(workflow, job,
 
 def test_previous_push_revision_is_no_longer_a_baseline_anywhere():
     retired = ("ADP_PUSH_" + "BEFORE", "event." + "before")
-    sources = [GUARD, Path(__file__), REPO / "docs/architecture/adp-assistant-6929.md", INVENTORY]
+    sources = [GUARD, Path(__file__), REPO / "docs/chief-of-staff/architecture.md", INVENTORY]
     sources += [WORKFLOWS / workflow for workflow, _, _, _ in GUARDED_WORKFLOWS]
     sources += [WORKFLOWS / workflow for workflow, _, _ in FRONTEND_PUBLISHERS]
     for source in sources:

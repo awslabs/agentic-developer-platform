@@ -118,3 +118,9 @@ After a full deployment including the cloud agent stack, follow the [first-run g
 ## Contributing and license
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow. ADP is licensed under the [Apache License 2.0](LICENSE).
+
+## Architecture in development
+
+[Chief of Staff / ADP Assistant](docs/chief-of-staff/) contains the consolidated
+product, runtime, memory and managed Dev Box design for epic #7197, including
+remaining design decisions and required live verification.

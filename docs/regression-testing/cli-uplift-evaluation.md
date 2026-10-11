@@ -558,7 +558,7 @@ E43–E49 retain the future feature contracts. They remain failed/unimplemented
 until their feature-story drivers exist; E48 also needs the installed ledger.
 They cannot pass merely because E50 passes. Missing ordinary-user fixtures block
 the cases. Nightly defaults and schedules remain unchanged. The approved design
-is [the merged epic design](../architecture/adp-assistant-6929.md#story-6939);
+is [the canonical assistant architecture](../chief-of-staff/architecture.md#story-6939);
 #6937 owns final live qualification. Synthetic E43/E44 oracle events describe
 future requirements, not claims about the currently deployed wire protocol.
 
