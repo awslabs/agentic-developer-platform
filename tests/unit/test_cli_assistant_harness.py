@@ -255,6 +255,36 @@ def test_stream_checks_order_replay_and_secret():
         )
 
 
+def test_empty_source_window_passes_only_with_independent_empty_fixture():
+    page = {
+        "status": "empty",
+        "cursor": None,
+        "next_cursor": None,
+        "records": [],
+        "citations": [],
+    }
+    assert (
+        assistant_oracles.sources(
+            [page],
+            expected_ids=[],
+            allowed_ids=[],
+            expected_timestamps={},
+            window=source_fixture()["window"],
+            canary="synthetic-secret",
+        )["source_count"]
+        == 0
+    )
+    with pytest.raises(assistant_oracles.EvidenceError, match="coverage"):
+        assistant_oracles.sources(
+            [page],
+            expected_ids=["activity-1"],
+            allowed_ids=["activity-1"],
+            expected_timestamps={"activity-1": "2026-01-01T10:00:00+00:00"},
+            window=source_fixture()["window"],
+            canary="synthetic-secret",
+        )
+
+
 def pages():
     return [
         {
@@ -867,6 +897,56 @@ def test_ordinary_client_environment_has_no_controller_identity():
         "LANG": "C.UTF-8",
         "AWS_EC2_METADATA_DISABLED": "true",
     }
+
+
+def test_isolated_assistant_process_never_receives_controller_credentials(monkeypatch):
+    for key in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_PROFILE",
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "GITLAB_TOKEN",
+        "ADP_INTERNAL_TOKEN",
+        "LD_PRELOAD",
+        "PYTHONPATH",
+    ):
+        monkeypatch.setenv(key, "controller-private")
+
+    class InspectedEnvironment(Exception):
+        pass
+
+    def inspect(_argv, **kwargs):
+        child = kwargs["env"]
+        assert child["AWS_EC2_METADATA_DISABLED"] == "true"
+        assert child["HOME"] != os.environ["HOME"]
+        assert "controller-private" not in json.dumps(child)
+        assert not (
+            {
+                "AWS_ACCESS_KEY_ID",
+                "AWS_SECRET_ACCESS_KEY",
+                "AWS_SESSION_TOKEN",
+                "AWS_PROFILE",
+                "ANTHROPIC_API_KEY",
+                "OPENAI_API_KEY",
+                "GITLAB_TOKEN",
+                "ADP_INTERNAL_TOKEN",
+                "LD_PRELOAD",
+                "PYTHONPATH",
+            }
+            & child.keys()
+        )
+        raise InspectedEnvironment
+
+    monkeypatch.setattr(assistant_process.subprocess, "Popen", inspect)
+    local, peer = socket.socketpair()
+    try:
+        with pytest.raises(InspectedEnvironment):
+            assistant_process.ProcessClient(local)
+    finally:
+        local.close()
+        peer.close()
 
 
 def test_ordinary_client_cannot_call_fault_route_or_follow_redirect():
@@ -2106,6 +2186,413 @@ def test_registered_baseline_dispatch_and_resume(baseline_dispatch, tmp_path):
     assert cases.accept(matrix, ("assistant",), cleanup_ok=True)[0] != cases.PASSED
 
 
+@pytest.mark.parametrize(
+    "purpose,mutation",
+    [
+        ("assistant_stream", "valid"),
+        ("assistant_stream", "reordered"),
+        ("assistant_stream", "duplicated"),
+        ("assistant_stream", "missing"),
+        ("assistant_stream", "repeated_cursor"),
+        ("assistant_stream", "leaked_canary"),
+        ("assistant_stream", "answer_canary"),
+        ("assistant_stream", "paginated_replay"),
+        ("assistant_stream", "unsupported_envelope"),
+        ("assistant_stream", "missing_ack"),
+        ("assistant_stream", "missing_history"),
+        ("assistant_sources", "valid"),
+        ("assistant_sources", "paginated"),
+        ("assistant_sources", "wrong_citation"),
+        ("assistant_sources", "unauthorized"),
+        ("assistant_sources", "missing_source"),
+        ("assistant_sources", "incomplete"),
+        ("assistant_sources", "denied_provider"),
+        ("assistant_sources", "missing_provider"),
+        ("assistant_sources", "wrong_timestamp"),
+        ("assistant_sources", "wrong_answer"),
+        ("assistant_sources", "missing_capability"),
+        ("assistant_sources", "legacy_ag_ui"),
+        ("assistant_sources", "leaked_canary"),
+        ("assistant_sources", "answer_canary"),
+    ],
+)
+def test_assistant_purposes_ship_and_dispatch(
+    tmp_path, monkeypatch, users, capsys, purpose, mutation
+):
+    import tarfile
+
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load(purpose)
+    assert purpose in bundle.purposes()
+    with tarfile.open(fileobj=io.BytesIO(bundle.archive()), mode="r:gz") as archive:
+        assert "remote/" + purpose + ".py" in archive.getnames()
+    monkeypatch.setattr(module.common, "assert_owned_instance", lambda config: None)
+    monkeypatch.setattr(
+        module.common,
+        "fixture_secret",
+        lambda *_args: {
+            "access_token": "ordinary-access",
+            "id_token": "ordinary-id",
+            "expires_at": 4000000000,
+        },
+    )
+    cfg = {
+        "evaluation_id": "assistant-dispatch",
+        "region": "us-east-1",
+        "sts_endpoint": "https://sts.example.invalid",
+        "work_dir": str(tmp_path),
+        "gateway_url": "https://example.invalid",
+        "websocket_url": "wss://example.invalid/ws",
+        "assistant_users": users,
+        "assistant_provider_activity": provider_fixture(),
+    }
+    payload = tmp_path / "assistant.json"
+    payload.write_text(json.dumps(cfg))
+    state = {"sent": [], "replayed": False}
+    fixture = cfg["assistant_provider_activity"]
+    identifiers = list(fixture["events"])
+    source_pages = [
+        {
+            "status": "complete",
+            "cursor": None,
+            "next_cursor": None,
+            "records": [
+                {
+                    "id": identifier,
+                    "timestamp": fixture["events"][identifier]["timestamp"],
+                }
+                for identifier in identifiers
+            ],
+            "citations": identifiers.copy(),
+        }
+    ]
+    response = provider_response()
+    if purpose == "assistant_sources":
+        if mutation == "paginated":
+            second = source_pages[0]["records"].pop()
+            source_pages[0]["citations"].pop()
+            source_pages[0]["next_cursor"] = "page-2"
+            source_pages.append(
+                {
+                    "status": "complete",
+                    "cursor": "page-2",
+                    "next_cursor": None,
+                    "records": [second],
+                    "citations": [second["id"]],
+                }
+            )
+        elif mutation == "wrong_citation":
+            source_pages[0]["citations"][0] = "unknown-citation"
+        elif mutation == "unauthorized":
+            source_pages[0]["records"].append(
+                {
+                    "id": "private-source",
+                    "timestamp": fixture["from"],
+                }
+            )
+        elif mutation == "missing_source":
+            source_pages[0]["records"].pop()
+            source_pages[0]["citations"].pop()
+        elif mutation == "incomplete":
+            source_pages[0]["status"] = "partial"
+        elif mutation == "denied_provider":
+            response["external_events"][0]["repository"] = "org/private"
+        elif mutation == "missing_provider":
+            response["external_events"].pop()
+        elif mutation == "wrong_timestamp":
+            response["external_events"][0]["occurred_at"] = fixture["to"]
+        elif mutation in {"leaked_canary", "answer_canary"}:
+            monkeypatch.setattr(
+                module.secrets, "token_urlsafe", lambda *_args: "marker"
+            )
+            if mutation == "leaked_canary":
+                source_pages[0]["records"][0]["text"] = "synthetic-assistant-marker"
+    source_stream = [
+        *[("source_page", page) for page in source_pages],
+        ("gateway_work", response),
+        ("completed", None),
+    ]
+    if mutation == "missing_capability":
+        source_stream = [("completed", None)]
+
+    def http(url, session):
+        assert session.token() == "ordinary-access"
+        if url.endswith("/auth/me"):
+            return {
+                "account_type": "human",
+                "is_admin": False,
+                "org_id": "tenant-a",
+                "user_id": users["a1"]["canonical_user_id"],
+            }
+        if "/events?cursor=" in url:
+            assert state["closed"] is True
+            state["replayed"] = True
+            state["page_count"] = state.get("page_count", 0) + 1
+            if mutation == "paginated_replay":
+                trace = (
+                    state["trace"][1:4] if url.endswith("%3A0") else state["trace"][4:]
+                )
+            else:
+                assert url.endswith("%3A0")
+                trace = state["trace"][1:]
+            records = [
+                {
+                    "sequence": event["cursor"],
+                    "cursor": "a" * 32 + ":" + str(event["cursor"]),
+                    "kind": "ag_ui",
+                    "payload": event,
+                }
+                for event in trace
+            ]
+            if mutation == "unsupported_envelope":
+                records[0]["payload"] = {"event": {"event_type": "RUN_STARTED"}}
+            return {
+                "status": "ok",
+                "has_more": mutation == "paginated_replay" and url.endswith("%3A0"),
+                "events": records,
+                "cursor": "a" * 32 + ":" + str(trace[-1]["cursor"]),
+            }
+        assert url.endswith("/chat/sessions/server-session")
+        history = []
+        if len(state["sent"]) == 2:
+            history = [
+                {"role": "user", "content": state["sent"][1]["text"]},
+                {
+                    "role": "assistant",
+                    "content": "synthetic-assistant-marker"
+                    if mutation == "answer_canary"
+                    else "synthetic answer"
+                    if purpose == "assistant_stream"
+                    else "unrelated answer"
+                    if mutation == "wrong_answer"
+                    else " ".join(
+                        event["source_url"] for event in fixture["events"].values()
+                    ),
+                },
+            ]
+            if mutation == "missing_history":
+                history.pop(0)
+        return {
+            "user_id": users["a1"]["canonical_user_id"],
+            "tenant_id": "tenant-a",
+            "session_id": "server-session",
+            "messages": history,
+        }
+
+    class Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            state["closed"] = True
+
+        def send(self, value):
+            if purpose == "assistant_sources" and value["action"] == "message":
+                assert all(
+                    fixture[key] in value["text"] for key in ("from", "to", "timezone")
+                )
+            state["sent"].append(value)
+
+        def receive(self):
+            if len(state["sent"]) == 1:
+                return {
+                    "request_id": state["sent"][0]["request_id"],
+                    "session_id": "server-session",
+                }
+            request_id = state["sent"][1]["request_id"]
+            if purpose == "assistant_stream":
+                if mutation == "missing_ack":
+                    return {
+                        "type": "notification",
+                        "status": "notification",
+                        "task_id": "task-1",
+                    }
+                return state["trace"][0]
+            if mutation == "legacy_ag_ui":
+                return {
+                    "type": "ag_ui",
+                    "task_id": "task-1",
+                    "event": {"event_type": "TOOL_CALL_END"},
+                }
+            index = state.setdefault("index", 0)
+            state["index"] += 1
+            kind, value = source_stream[index]
+            return {
+                "type": kind,
+                "request_id": request_id,
+                "session_id": "server-session",
+                "page": value if kind == "source_page" else None,
+                "response": value if kind == "gateway_work" else None,
+            }
+
+    monkeypatch.setattr(module.assistant_client, "http_json", http)
+    monkeypatch.setattr(module.assistant_client, "connect", lambda *_args: Client())
+    if purpose == "assistant_stream":
+        trace = events()
+        for event in trace:
+            event.update(
+                request_id=module.hashlib.sha256(
+                    json.dumps(
+                        [cfg["evaluation_id"], users["a1"]["canonical_user_id"], "E43"]
+                    ).encode()
+                ).hexdigest(),
+                session_id="server-session",
+            )
+        if mutation == "reordered":
+            trace[2], trace[3] = trace[3], trace[2]
+        elif mutation == "duplicated":
+            trace.insert(5, {**trace[4]})
+        elif mutation == "missing":
+            trace.pop(4)
+        elif mutation == "repeated_cursor":
+            trace[2]["cursor"] = trace[1]["cursor"]
+        elif mutation in {"leaked_canary", "answer_canary"}:
+            monkeypatch.setattr(
+                module.secrets, "token_urlsafe", lambda *_args: "marker"
+            )
+            if mutation == "leaked_canary":
+                trace[5]["text"] = "synthetic-assistant-marker"
+        if mutation in {"reordered", "duplicated", "missing"}:
+            for cursor, event in enumerate(trace):
+                event["cursor"] = cursor
+        trace[0]["cursor"] = "a" * 32 + ":0"
+        monkeypatch.setitem(state, "trace", trace)
+    code = dispatcher.main([purpose, str(payload)])
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    failed_in_driver = {
+        "leaked_canary",
+        "answer_canary",
+        "repeated_cursor",
+        "unsupported_envelope",
+        "missing_ack",
+        "missing_history",
+        "wrong_answer",
+        "missing_capability",
+        "legacy_ag_ui",
+    }
+    assert code == int(mutation in failed_in_driver), result
+    assert result["success"] is (mutation not in failed_in_driver)
+    assert len(state["sent"]) == 2
+    assert "ordinary-access" not in json.dumps(result)
+    if purpose == "assistant_stream":
+        assert state["replayed"] is (mutation != "missing_ack")
+        if mutation == "paginated_replay":
+            assert state["page_count"] == 2
+    elif mutation not in {
+        "answer_canary",
+        "wrong_answer",
+        "missing_capability",
+        "legacy_ag_ui",
+    }:
+        assert result["expected_ids"] == identifiers
+    matrix = cases.new_matrix(("assistant",))
+    dispatched = []
+    monkeypatch.setattr(live, "_journey_payload", lambda *_args: cfg)
+    monkeypatch.setattr(
+        live,
+        "_run_worker",
+        lambda *_args: lambda instance, requested, payload, **kwargs: (
+            dispatched.append((instance, requested, kwargs)),
+            result,
+        )[1],
+    )
+    context = stage_context(matrix)
+    context["manifest"] = object()
+    stages.journeys_stage(
+        {"assistant_provider_activity": fixture},
+        {"journey": live._journey(None, cfg, lambda *_args: None)},
+    )(context)
+    case_id = "E43" if purpose == "assistant_stream" else "E44"
+    if mutation in {"valid", "paginated", "paginated_replay"}:
+        assert matrix[case_id]["status"] == cases.PASSED, matrix[case_id]
+    else:
+        assert matrix[case_id]["status"] == cases.FAILED, matrix[case_id]
+        if mutation in {
+            "missing_ack",
+            "missing_history",
+            "wrong_answer",
+            "missing_capability",
+            "legacy_ag_ui",
+        }:
+            reason = {
+                "missing_ack": "durable acknowledgement",
+                "missing_history": "owned history",
+                "wrong_answer": "does not cite",
+                "missing_capability": "lacks observable structured source pages",
+                "legacy_ag_ui": "lacks observable structured source pages",
+            }[mutation]
+            assert reason in matrix[case_id]["detail"]["error"]
+        else:
+            assert matrix[case_id]["detail"]["oracle_error"]
+    assert ("i-synthetic", purpose, {"manifest": context["manifest"]}) in dispatched
+    with pytest.raises(bundle.BundleError):
+        bundle.require_purpose("assistant_not_registered")
+
+
+@pytest.mark.parametrize("purpose", ["assistant_stream", "assistant_sources"])
+@pytest.mark.parametrize("denial", ["expired", "other_user"])
+def test_assistant_drivers_refuse_invalid_ordinary_identity(
+    tmp_path, monkeypatch, users, capsys, purpose, denial
+):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load(purpose)
+    monkeypatch.setattr(module.common, "assert_owned_instance", lambda *_args: None)
+    monkeypatch.setattr(
+        module.common,
+        "fixture_secret",
+        lambda *_args: {
+            "access_token": "ordinary-access",
+            "id_token": "ordinary-id",
+            "expires_at": 1 if denial == "expired" else 4000000000,
+        },
+    )
+    calls = []
+
+    def http(url, session):
+        calls.append(url)
+        assert denial == "other_user"
+        assert session.token() == "ordinary-access"
+        return {
+            "account_type": "human",
+            "is_admin": False,
+            "org_id": "tenant-a",
+            "user_id": "another-user-in-the-same-tenant",
+        }
+
+    monkeypatch.setattr(module.assistant_client, "http_json", http)
+    monkeypatch.setattr(
+        module.assistant_client,
+        "connect",
+        lambda *_args: pytest.fail("Denied user must not open an assistant WebSocket"),
+    )
+    payload = tmp_path / "assistant.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "evaluation_id": "ordinary-denial",
+                "region": "us-east-1",
+                "sts_endpoint": "https://sts.example.invalid",
+                "work_dir": str(tmp_path),
+                "gateway_url": "https://example.invalid",
+                "websocket_url": "wss://example.invalid/ws",
+                "assistant_users": users,
+                "assistant_provider_activity": provider_fixture(),
+            }
+        )
+    )
+    assert dispatcher.main([purpose, str(payload)]) == 1
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert result["success"] is False
+    assert result["error_type"] == "RemoteError"
+    assert ("expired" if denial == "expired" else "expected ordinary user") in result[
+        "error"
+    ]
+    assert calls == ([] if denial == "expired" else ["https://example.invalid/auth/me"])
+    assert "ordinary-access" not in json.dumps(result)
+
+
 @pytest.mark.parametrize("provider_available", [True, False])
 @pytest.mark.parametrize("worker_complete", [True, False])
 def test_provider_and_worker_stage_requirements_remain_independent(
@@ -2290,8 +2777,11 @@ def test_baseline_lost_journal_refuses_prior_dispatch(baseline_dispatch, tmp_pat
     assert len(state["sends"]) == 2
 
 
+@pytest.mark.parametrize(
+    "purpose", ["assistant_baseline", "assistant_stream", "assistant_sources"]
+)
 @pytest.mark.parametrize("sink_failure", [False, True])
-def test_baseline_durable_intent_before_dispatch(tmp_path, sink_failure):
+def test_assistant_durable_intent_before_dispatch(tmp_path, sink_failure, purpose):
     from tests.e2e.cli_uplift import cleanup, live
 
     calls = []
@@ -2307,21 +2797,50 @@ def test_baseline_durable_intent_before_dispatch(tmp_path, sink_failure):
 
     class Ssm:
         def json_result(self, instance, commands, **kwargs):
-            assert durable[-1]["diagnostic_intents"]["assistant_baseline:baseline"]
+            intent = durable[-1]["diagnostic_intents"][purpose + ":baseline"]
+            if purpose == "assistant_sources":
+                assert intent["provider_activity_sha256"]
+                assert "provider-fixture-private" not in json.dumps(intent)
             calls.append(commands)
             return None, {}
 
     worker = live._run_worker(Ssm(), {}, lambda *a: None)
-    payload = {"evaluation_id": "baseline", "gateway_url": "https://example.invalid"}
+    payload = {
+        "evaluation_id": "baseline",
+        "gateway_url": "https://example.invalid",
+        "assistant_provider_activity": {"fixture": "provider-fixture-private"},
+    }
     if sink_failure:
         with pytest.raises(RuntimeError, match="storage unavailable"):
-            worker("i-owned", "assistant_baseline", payload, manifest=manifest)
+            worker("i-owned", purpose, payload, manifest=manifest)
         assert not calls
     else:
-        worker("i-owned", "assistant_baseline", payload, manifest=manifest)
-        worker("i-replacement", "assistant_baseline", payload, manifest=manifest)
+        worker("i-owned", purpose, payload, manifest=manifest)
+        worker("i-replacement", purpose, payload, manifest=manifest)
         assert '"prior_dispatch": false' in "\n".join(calls[0])
         assert '"prior_dispatch": true' in "\n".join(calls[1])
+
+
+@pytest.mark.parametrize("purpose", ["assistant_stream", "assistant_sources"])
+def test_assistant_journey_passes_manifest_to_remote_worker(monkeypatch, purpose):
+    calls = []
+    manifest = object()
+    monkeypatch.setattr(
+        live, "_journey_payload", lambda *_args: {"evaluation_id": "test"}
+    )
+    monkeypatch.setattr(
+        live,
+        "_run_worker",
+        lambda *_args: lambda instance, name, payload, **kwargs: calls.append(
+            (instance, name, payload, kwargs)
+        ),
+    )
+    driver = live._journey(None, {}, lambda *_args: None)(purpose)
+    assert driver is not None
+    driver("i-synthetic", {"manifest": manifest})
+    assert calls == [
+        ("i-synthetic", purpose, {"evaluation_id": "test"}, {"manifest": manifest})
+    ]
 
 
 def test_isolated_python_handles_relocated_installation(tmp_path, monkeypatch):

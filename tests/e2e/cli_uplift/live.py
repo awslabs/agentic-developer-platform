@@ -13,6 +13,7 @@ stage logic it is trying to exercise.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -306,10 +307,10 @@ def _run_worker(ssm, cfg, install):
                 if plan != recovery_plan(payload):
                     raise ports_module.PortError("Budget recovery plan mismatch")
             manifest.record_diagnostic(purpose, plan)
-        if purpose == "assistant_baseline":
+        if purpose in {"assistant_baseline", "assistant_stream", "assistant_sources"}:
             if manifest is None:
                 raise ports_module.PortError(
-                    "Assistant baseline requires a durable manifest"
+                    "Assistant journey requires a durable manifest"
                 )
             plan = {
                 key: payload.get(key)
@@ -320,6 +321,12 @@ def _run_worker(ssm, cfg, install):
                     "assistant_users",
                 )
             }
+            if purpose == "assistant_sources":
+                plan["provider_activity_sha256"] = hashlib.sha256(
+                    json.dumps(
+                        payload.get("assistant_provider_activity") or {}, sort_keys=True
+                    ).encode()
+                ).hexdigest()
             intent_key = purpose + ":" + str(payload.get("evaluation_id"))
             prior = intent_key in manifest.read().get("diagnostic_intents", {})
             manifest.record_diagnostic(purpose, plan)
@@ -621,7 +628,11 @@ def _journey(ssm, cfg, install, journeys=None):
                     from .remote.hierarchy_plan import recovery_plan
                 payload["recovery_plan"] = recovery_plan(payload)
                 return worker(instance_id, purpose, payload, manifest=ctx["manifest"])
-            if purpose == "assistant_baseline":
+            if purpose in {
+                "assistant_baseline",
+                "assistant_stream",
+                "assistant_sources",
+            }:
                 return worker(instance_id, purpose, payload, manifest=ctx["manifest"])
             return worker(instance_id, purpose, payload)
 

@@ -4141,7 +4141,11 @@ def test_assistant_only_reports_gaps_without_allocating_ec2(
     monkeypatch.setattr(
         bundle,
         "purposes",
-        lambda: tuple(k for k in purposes if k != "assistant_baseline"),
+        lambda: tuple(
+            k
+            for k in purposes
+            if k not in {"assistant_baseline", "assistant_stream", "assistant_sources"}
+        ),
     )
     users = {
         label: {
@@ -4164,13 +4168,17 @@ def test_assistant_only_reports_gaps_without_allocating_ec2(
     assert document["stages"]["ec2"] != "complete"
     for case_id in (f"E{number}" for number in range(43, 51)):
         entry = document["matrix"][case_id]
-        if configured and case_id != "E48":
+        if configured and case_id not in {"E44", "E48"}:
             assert entry["status"] == cases.FAILED
             assert entry["detail"]["unimplemented"] is True
         else:
             assert entry["status"] == cases.BLOCKED
             expected = (
-                [cases.ASSISTANT_LEDGER] if configured else [cases.ASSISTANT_USERS]
+                ["assistant_provider_activity"]
+                if configured and case_id == "E44"
+                else [cases.ASSISTANT_LEDGER]
+                if configured
+                else [cases.ASSISTANT_USERS]
             )
             if case_id == "E48" and not configured:
                 expected = sorted((cases.ASSISTANT_LEDGER, cases.ASSISTANT_USERS))
@@ -5105,7 +5113,7 @@ def test_every_purpose_a_stage_can_ask_for_is_shipped_or_named_as_missing():
             raised.value
         )
     # Today's honest state, asserted so shipping a script has to update it.
-    # E13's `api_parity` has left this list: it is implemented and registered.
+    # E13's `api_parity` and E43/E44 have left this list: they are registered.
     # The five pre-existing purposes need fixtures that are still BLOCKED (a second
     # destination account, an isolated GitHub App/repo, a hosted queue), and each
     # must be reported as an implementation gap rather than a skip.
@@ -5116,8 +5124,6 @@ def test_every_purpose_a_stage_can_ask_for_is_shipped_or_named_as_missing():
         "assistant_isolation",
         "assistant_latency",
         "assistant_sessions",
-        "assistant_sources",
-        "assistant_stream",
         "bedrock_rungs",
         "github_app",
         "github_login",

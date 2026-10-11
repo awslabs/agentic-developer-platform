@@ -1,0 +1,492 @@
+{
+  "version": 2,
+  "issue": 7172,
+  "updated_at": "2026-10-11T23:27:55.572Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/streaming-driver",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Make both assistant journeys executable on the existing harness",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c-wire",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "p2",
+      "title": "Reject misleading or incomplete qualification evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "p3",
+      "title": "Exercise the real user authorization boundary",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "p4",
+      "title": "Preserve existing harness behavior",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "p5",
+      "title": "Prepare a safe handoff for live qualification",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 1,
+      "total": 2
+    },
+    {
+      "id": "p6",
+      "title": "Qualify streamed assistant turns after a disconnect",
+      "status": "done",
+      "taskIds": [
+        "E43-c1",
+        "E43-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "p7",
+      "title": "Qualify source-grounded assistant activity answers",
+      "status": "done",
+      "taskIds": [
+        "E44-c1",
+        "E44-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register both remote purposes and include them in the bundle",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/dispatcher.py"
+      ],
+      "note": "Preserved by the prepared merge; dispatcher and bundle tests pass.",
+      "planStep": {
+        "id": "p1",
+        "title": "Make both assistant journeys executable on the existing harness"
+      },
+      "commits": [
+        "ae3ba9e"
+      ],
+      "started_at": "2026-10-11T22:26:49.273Z",
+      "finished_at": "2026-10-11T22:31:15.070Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Preserved by the prepared merge; dispatcher and bundle tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise dispatcher and real bundle with substituted transport fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Revalidated in the 286-test assistant suite.",
+      "planStep": {
+        "id": "p1",
+        "title": "Make both assistant journeys executable on the existing harness"
+      },
+      "started_at": "2026-10-11T22:31:15.070Z",
+      "finished_at": "2026-10-11T22:31:15.070Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 286-test assistant suite."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect remote evidence to existing case grading",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/live.py",
+        "tests/e2e/cli_uplift/stages.py"
+      ],
+      "note": "Durable intent and grading integration remain unchanged and pass offline tests.",
+      "planStep": {
+        "id": "p1",
+        "title": "Make both assistant journeys executable on the existing harness"
+      },
+      "commits": [
+        "379cc28"
+      ],
+      "started_at": "2026-10-11T22:31:15.070Z",
+      "finished_at": "2026-10-11T22:36:43.707Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Durable intent and grading integration remain unchanged and pass offline tests."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Grade dispatched E43 and E44 journeys with existing offline oracles",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Substituted dispatch-to-oracle tests pass on the combined tree.",
+      "planStep": {
+        "id": "p1",
+        "title": "Make both assistant journeys executable on the existing harness"
+      },
+      "started_at": "2026-10-11T22:36:43.707Z",
+      "finished_at": "2026-10-11T22:36:43.707Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Substituted dispatch-to-oracle tests pass on the combined tree."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve independent stream and source evidence for grading",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_stream.py",
+        "tests/e2e/cli_uplift/remote/assistant_sources.py"
+      ],
+      "note": "Independent fixture identities and ordered replay evidence are preserved.",
+      "planStep": {
+        "id": "p2",
+        "title": "Reject misleading or incomplete qualification evidence"
+      },
+      "started_at": "2026-10-11T22:36:43.707Z",
+      "finished_at": "2026-10-11T22:38:57.334Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Independent fixture identities and ordered replay evidence are preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject reordered, duplicate and missing stream events in offline tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Adversarial stream tests pass on the combined tree.",
+      "planStep": {
+        "id": "p2",
+        "title": "Reject misleading or incomplete qualification evidence"
+      },
+      "commits": [
+        "efd81da"
+      ],
+      "started_at": "2026-10-11T22:38:57.334Z",
+      "finished_at": "2026-10-11T22:38:57.334Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Adversarial stream tests pass on the combined tree."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject wrong citations, unauthorized records, leaked canaries and incomplete sources",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Negative source checks and legitimate empty/paginated cases pass offline.",
+      "planStep": {
+        "id": "p2",
+        "title": "Reject misleading or incomplete qualification evidence"
+      },
+      "started_at": "2026-10-11T22:38:57.334Z",
+      "finished_at": "2026-10-11T22:38:57.334Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Negative source checks and legitimate empty/paginated cases pass offline."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep assistant network calls inside ordinary-user isolation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_stream.py",
+        "tests/e2e/cli_uplift/remote/assistant_sources.py"
+      ],
+      "note": "Ordinary-user identity checks and isolated transport usage remain intact.",
+      "planStep": {
+        "id": "p3",
+        "title": "Exercise the real user authorization boundary"
+      },
+      "commits": [
+        "af20560"
+      ],
+      "started_at": "2026-10-11T22:38:57.334Z",
+      "finished_at": "2026-10-11T22:40:17.825Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Ordinary-user identity checks and isolated transport usage remain intact."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check ordinary process environment and expired-token rejection offline",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Credential-isolation and invalid-session tests pass.",
+      "planStep": {
+        "id": "p3",
+        "title": "Exercise the real user authorization boundary"
+      },
+      "started_at": "2026-10-11T22:40:17.825Z",
+      "finished_at": "2026-10-11T22:40:17.825Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Credential-isolation and invalid-session tests pass."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Leave other suites and nightly defaults unchanged",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/stages.py"
+      ],
+      "note": "Prepared integration preserves the story and base contents without additional edits.",
+      "planStep": {
+        "id": "p4",
+        "title": "Preserve existing harness behavior"
+      },
+      "started_at": "2026-10-11T22:40:17.825Z",
+      "finished_at": "2026-10-11T22:43:05.304Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Prepared integration preserves the story and base contents without additional edits."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run existing harness offline guards and report-schema check",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_uplift.py",
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Combined tree: 1,385 offline tests pass; 27-suite/57-case schema parity and pinned lint/format checks pass. Required CI remains controller-owned.",
+      "planStep": {
+        "id": "p4",
+        "title": "Preserve existing harness behavior"
+      },
+      "commits": [
+        "bc14864"
+      ],
+      "started_at": "2026-10-11T22:43:05.304Z",
+      "finished_at": "2026-10-11T22:43:05.304Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Combined tree: 1,385 offline tests pass; 27-suite/57-case schema parity and pinned lint/format checks pass. Required CI remains controller-owned."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Provide drivers for later authorized live qualification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_stream.py",
+        "tests/e2e/cli_uplift/remote/assistant_sources.py"
+      ],
+      "note": "Both drivers remain present and pass substituted-transport tests; this does not establish live acceptance.",
+      "planStep": {
+        "id": "p5",
+        "title": "Prepare a safe handoff for live qualification"
+      },
+      "started_at": "2026-10-11T22:43:05.304Z",
+      "finished_at": "2026-10-11T22:53:32.458Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Both drivers remain present and pass substituted-transport tests; this does not establish live acceptance."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Record E43 and E44 live results on approved target",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Post-merge responsibility of the #6937 operator: renew sessions, supply controlled provider activity, obtain target approval and dispatch suites=assistant. No live run was performed; this is not a merge blocker.",
+      "planStep": {
+        "id": "p5",
+        "title": "Prepare a safe handoff for live qualification"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Post-merge responsibility of the #6937 operator: renew sessions, supply controlled provider activity, obtain target approval and dispatch suites=assistant. No live run was performed; this is not a merge blocker."
+    },
+    {
+      "id": "E43-c1",
+      "kind": "code",
+      "criterion": "E43",
+      "title": "Capture authenticated durable turn, tool stream, replay and history",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_stream.py"
+      ],
+      "note": "Signed-cursor replay and correlated history implementation are preserved.",
+      "planStep": {
+        "id": "p6",
+        "title": "Qualify streamed assistant turns after a disconnect"
+      },
+      "commits": [
+        "9f9eb2d"
+      ],
+      "started_at": "2026-10-11T22:46:53.808Z",
+      "finished_at": "2026-10-11T22:46:53.808Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Signed-cursor replay and correlated history implementation are preserved."
+    },
+    {
+      "id": "E43-t1",
+      "kind": "test",
+      "criterion": "E43",
+      "title": "Replay a correct streamed turn with substituted WebSocket and HTTP transports",
+      "status": "done",
+      "covers": [
+        "E43-c1",
+        "AC-05-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Positive replay and negative acknowledgement, pagination and history cases pass offline.",
+      "planStep": {
+        "id": "p6",
+        "title": "Qualify streamed assistant turns after a disconnect"
+      },
+      "started_at": "2026-10-11T22:46:53.808Z",
+      "finished_at": "2026-10-11T22:46:53.808Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Positive replay and negative acknowledgement, pagination and history cases pass offline."
+    },
+    {
+      "id": "E44-c1",
+      "kind": "code",
+      "criterion": "E44",
+      "title": "Capture source pages against independent provider activity fixture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_sources.py"
+      ],
+      "note": "Fixture-grounded citations and explicit missing-capability failures are preserved.",
+      "planStep": {
+        "id": "p7",
+        "title": "Qualify source-grounded assistant activity answers"
+      },
+      "commits": [
+        "5a84531"
+      ],
+      "started_at": "2026-10-11T22:53:32.458Z",
+      "finished_at": "2026-10-11T22:53:32.458Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Fixture-grounded citations and explicit missing-capability failures are preserved."
+    },
+    {
+      "id": "E44-t1",
+      "kind": "test",
+      "criterion": "E44",
+      "title": "Grade correct source pages with independently seeded activity fixture",
+      "status": "done",
+      "covers": [
+        "E44-c1",
+        "AC-05-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Positive fixture-grounded dispatch and adversarial evidence cases pass offline.",
+      "planStep": {
+        "id": "p7",
+        "title": "Qualify source-grounded assistant activity answers"
+      },
+      "started_at": "2026-10-11T22:53:32.458Z",
+      "finished_at": "2026-10-11T22:53:32.458Z",
+      "run_id": "orch:cdcb8e66-fdf1-5def-a32f-f3e7c97ef7cd",
+      "attempt": 1,
+      "checkpoint_note": "Positive fixture-grounded dispatch and adversarial evidence cases pass offline."
+    }
+  ]
+}

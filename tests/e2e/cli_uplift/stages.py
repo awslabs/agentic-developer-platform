@@ -345,6 +345,14 @@ def preflight_stage(cfg, ports):
         record["fixture_classes"] = sorted(available)
         record["missing_fixtures"] = preflight.missing_fixture_report(cfg, available)
         blocked = cases.block_missing_fixtures(ctx["matrix"], available)
+        if selected(ctx, "E44") and not cfg.get("assistant_provider_activity"):
+            record_selected(
+                ctx,
+                "E44",
+                cases.BLOCKED,
+                {"missing_fixtures": ["assistant_provider_activity"]},
+            )
+            blocked["E44"] = ["assistant_provider_activity"]
         record["blocked_cases"] = {k: v for k, v in sorted(blocked.items())}
         if set(ctx["document"].get("suites") or []) == {"assistant"}:
             for case_id in ctx["matrix"]:
