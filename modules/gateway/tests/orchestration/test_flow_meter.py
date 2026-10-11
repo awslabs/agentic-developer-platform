@@ -71,6 +71,24 @@ async def test_existing_work_without_a_meter_requires_reconciliation(meter):
     )
 
 
+async def test_a_node_superseded_before_its_first_attempt_does_not_block_meter_creation(meter):
+    """A plan revision approved before anything ran must not strand the flow (#7408).
+
+    The superseded node never dispatched, so nothing was spent; the meter can start
+    at zero exactly as it would for a flow of only pending nodes.
+    """
+    never_ran = SimpleNamespace(attempts=0, kind="story", state="superseded")
+    pending = SimpleNamespace(attempts=0, kind="story", state="pending")
+    assert await flow_meter.prepare_flow_meter(org_id=meter.policy.org_id, flow_id="revised-flow", policy=meter.policy, nodes=[never_ran, pending])
+
+
+async def test_a_superseded_node_that_did_run_still_requires_reconciliation(meter):
+    ran_then_superseded = SimpleNamespace(attempts=1, kind="story", state="superseded")
+    assert not await flow_meter.prepare_flow_meter(
+        org_id=meter.policy.org_id, flow_id="revised-old-flow", policy=meter.policy, nodes=[ran_then_superseded]
+    )
+
+
 async def test_unknown_usage_retains_reservation_and_receipt_restores_only_valid_headroom(meter):
     await meter.store.reserve("call", Decimal(20), [meter.target])
     await meter.store.mark_unknown("call", meter.target)

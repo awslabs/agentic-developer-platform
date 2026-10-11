@@ -62,8 +62,13 @@ async def prepare_flow_meter(*, org_id: str, flow_id: str, policy: ExecutionPoli
         fresh = await _claim_initialization(
             org_id=org_id,
             flow_id=flow_id,
+            # A flow may create its meter only while nothing has run. A node a plan
+            # revision superseded before its first attempt has not run either; it
+            # must not keep a never-dispatched flow from ever getting a meter (#7408).
             allow_create=all(
-                n.attempts == 0 and (n.kind == NodeKind.GATE.value or n.state in {NodeState.PENDING.value, NodeState.READY.value}) for n in nodes
+                n.attempts == 0
+                and (n.kind == NodeKind.GATE.value or n.state in {NodeState.PENDING.value, NodeState.READY.value, NodeState.SUPERSEDED.value})
+                for n in nodes
             ),
         )
         target = meter_target(org_id=org_id, flow_id=flow_id, policy=policy)
