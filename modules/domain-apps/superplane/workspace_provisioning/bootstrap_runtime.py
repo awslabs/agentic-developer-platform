@@ -321,9 +321,12 @@ def bootstrap(
 
         def read(service, method, **arguments):
             verify()
-            result = getattr(
-                session.client(service, region_name=request.region), method
-            )(**arguments)
+            region = request.region
+            if (service, method) == ("ec2", "describe_nat_gateways"):
+                region = config["management_public_access"].get("region", region)
+            result = getattr(session.client(service, region_name=region), method)(
+                **arguments
+            )
             verify()
             return result
 
