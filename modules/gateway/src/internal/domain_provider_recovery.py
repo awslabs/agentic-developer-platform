@@ -79,7 +79,7 @@ async def expired_execution_proof(store, binding, operation, lease):
     return checked
 
 
-async def prove_no_credentials(db, store, binding, operation, lease, call, *, unstarted=False):
+async def prove_no_credentials(db, store, binding, operation, lease, call, *, unstarted=False, completion=False):
     request = harness("identity").decode_payload(operation["request_payload"])
     steps = harness("execution_descriptors").parse_execution_steps(request.parameters.get("execution_steps", ""))
     lifecycle = json.loads(request.parameters.get("lifecycle_request", "{}"))
@@ -113,7 +113,7 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
             )
         )
     mappings = await expired_execution_proof(store, binding, operation, lease)
-    if unstarted:
+    if unstarted or completion:
         from src.internal.domain_planning_recovery import prove_unstarted
 
         return await prove_unstarted(
@@ -127,6 +127,7 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
             account=account,
             region=lifecycle["region"],
             mappings=mappings,
+            completion=completion,
         )
     # All prior grants are now proven expired. The issuing handler commits this
     # audit before returning credentials, and rechecks the grant after commit.
@@ -154,8 +155,9 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
     }
 
 
-async def recover(binding, body, store, db, *, authorize_producer, unstarted=False):
-    require(binding.current_identity_enforced)
+async def recover(binding, body, store, db, *, authorize_producer, unstarted=False, completion=False):
+    require(binding.current_identity_enforced and not (unstarted and completion))
+    scope = "saved-plan-completion" if completion else "unstarted-planning" if unstarted else "uncredentialed-planning"
     principal = harness("identity").ResolvedPrincipal(body.org_id, body.workspace_id, body.requester, frozenset({"workspace:provision"}))
 
     async def authorize(operation, paid):
@@ -165,7 +167,7 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
         current.update(
             reauthorization_id=body.reauthorization_id,
             recovery_expected_version=body.expected_version,
-            recovery_scope="unstarted-planning" if unstarted else "uncredentialed-planning",
+            recovery_scope=scope,
         )
         async with domain_connect(binding) as domain:
             deadline = await current_approval(domain, current, harness("identity").decode_payload(operation["request_payload"]))
@@ -174,7 +176,7 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
 
     async def prove(operation, lease, call):
         current = await paid_operation(binding, body.operation_id)
-        return await prove_no_credentials(db, store, binding, current, lease, call, unstarted=unstarted)
+        return await prove_no_credentials(db, store, binding, current, lease, call, unstarted=unstarted, completion=completion)
 
     async with operation_connect(binding) as connection:
         receipt = await harness("provider_retry").recover_uncredentialed(
@@ -185,7 +187,7 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
             reauthorization_id=body.reauthorization_id,
             authorize=authorize,
             prove_not_started=prove,
-            recovery_scope="unstarted-planning" if unstarted else "uncredentialed-planning",
+            recovery_scope=scope,
         )
     return {
         "operation_id": receipt["operation_id"],
@@ -236,6 +238,12 @@ async def recovered_delivery(binding, envelope, store):
             and proof.get("credentials_delivered") is False
             or proof.get("evidence_kind") == "planning-start-barrier-v1"
             and proof.get("planning_started") is False
+            and proof.get("issued_sessions_expired") is True
+            and proof.get("owner_evidence_id")
+            or proof.get("evidence_kind") == "saved-plan-finalization-v1"
+            and receipt["recovery_scope"] == "saved-plan-completion"
+            and proof.get("planning_started") is True
+            and proof.get("apply_started") is False
             and proof.get("issued_sessions_expired") is True
             and proof.get("owner_evidence_id")
         )

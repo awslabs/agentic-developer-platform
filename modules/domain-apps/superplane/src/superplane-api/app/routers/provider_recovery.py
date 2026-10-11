@@ -9,6 +9,7 @@ from app.routers.dispatch_recovery import Decision, Resume, Review, call
 from app.routers.onboarding import _composition
 from app.services.provider_recovery import (
     ProviderRecoveryService,
+    SavedPlanCompletionService,
     UnstartedPlanningRecoveryService,
 )
 
@@ -85,6 +86,48 @@ async def planning_decide(workspace_id: uuid.UUID, body: Decision, request: Requ
 async def planning_resume(workspace_id: uuid.UUID, body: Resume, request: Request):
     return await call(
         planning_service(request).resume(
+            str(workspace_id),
+            str(body.reauthorization_id),
+        )
+    )
+
+
+completion_router = APIRouter(
+    prefix="/workspaces/{workspace_id}/saved-plan-completion",
+    tags=["workspace-recovery"],
+)
+
+
+def completion_service(request):
+    return SavedPlanCompletionService(async_session_factory, _composition(request))
+
+
+@completion_router.post("/review")
+async def completion_review(workspace_id: uuid.UUID, body: Review, request: Request):
+    return await call(
+        completion_service(request).request(
+            str(workspace_id),
+            expected_version=body.expected_version,
+            idempotency_key=str(body.idempotency_key),
+        )
+    )
+
+
+@completion_router.post("/decision")
+async def completion_decide(workspace_id: uuid.UUID, body: Decision, request: Request):
+    return await call(
+        completion_service(request).decide(
+            str(workspace_id),
+            str(body.reauthorization_id),
+            body.result,
+        )
+    )
+
+
+@completion_router.post("/resume")
+async def completion_resume(workspace_id: uuid.UUID, body: Resume, request: Request):
+    return await call(
+        completion_service(request).resume(
             str(workspace_id),
             str(body.reauthorization_id),
         )

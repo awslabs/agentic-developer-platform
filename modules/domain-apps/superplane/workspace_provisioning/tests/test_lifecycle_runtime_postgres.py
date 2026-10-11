@@ -674,3 +674,176 @@ def test_lost_api_ingress_reply_keeps_intent_and_does_not_replay(
         assert not scenario.ledger.released
 
     harness.run(run())
+
+
+def test_saved_plan_completion_publishes_original_bytes_without_replanning(
+    harness, tmp_path, monkeypatch
+):
+    from datetime import UTC, datetime, timedelta
+    from harness_jobs.provider_retry import recover_uncredentialed
+    from harness_jobs.leases import acquire
+    from workspace_provisioning.saved_plan_validation import (
+        SAVED_PLAN_FILES,
+        saved_plan_snapshot,
+    )
+
+    scenario = Scenario(
+        harness, tmp_path, monkeypatch, OwnershipMode.EXISTING_ACCOUNT_MANAGED
+    )
+    original_process = runtime.WorkerProcesses
+    completed = []
+
+    class InterruptedProcess(original_process):
+        def checked(self, argv, **kwargs):
+            if "workspace_provisioning.saved_plan_completion" in argv:
+                self.verify()
+                completed.append(tuple(argv))
+                review = self.directory / "review"
+                (review / "workspace-authorization.proposed.json").write_text(
+                    '{"final-preflights":"fixture"}'
+                )
+                (review / "workspace-backend.json").write_text("{}")
+                return ""
+            result = super().checked(argv, **kwargs)
+            if "prepare_workspace_plan.py" in argv[1]:
+                (self.directory / "review/workspace-backend.json").unlink()
+                raise OSError("source worker stopped after producing its plan")
+            return result
+
+    monkeypatch.setattr(runtime, "WorkerProcesses", InterruptedProcess)
+
+    async def run():
+        operation = await scenario.admit(scenario.parameters)
+        # The direct facade fixture omits the dispatcher that marks a real
+        # admitted delivery running before handing it to the worker.
+        async with harness.connect() as connection:
+            await connection.execute("UPDATE harness_operations SET state='running'")
+        with pytest.raises(Exception):
+            await runtime.run_lifecycle(operation, scenario.context)
+        lease = operation.grant.lease
+        directory = terraform.operation_directory(
+            scenario.context.state_root,
+            lease.org_id,
+            lease.workspace_id,
+            lease.operation_id,
+        )
+        snapshot = saved_plan_snapshot(directory)
+        variables = json.loads((directory / "workspace.tfvars.json").read_text())
+        observation = {
+            "offline_guard_passed": True,
+            "target": {
+                k: variables[k]
+                for k in (
+                    "account_id",
+                    "aws_region",
+                    "environment",
+                    "workspace_name",
+                    "org_id",
+                    "workspace_id",
+                )
+            },
+            "files": {
+                name: terraform.sha(directory / "review" / name)
+                for name in SAVED_PLAN_FILES
+            },
+        }
+
+        async def proof(*args):
+            return {
+                "evidence_kind": "saved-plan-finalization-v1",
+                "planning_started": True,
+                "apply_started": False,
+                "original_authority_expired": True,
+                "issued_sessions_expired": True,
+                "owner_evidence_id": "fixture-owner-proof",
+                "preparation_boundary": {
+                    "kind": "saved-plan-finalization-v1",
+                    "entries": snapshot,
+                    "sha256": digest(snapshot),
+                    "observation": observation,
+                },
+            }
+
+        async def authorize(*args):
+            return datetime.now(UTC) + timedelta(hours=1)
+
+        async with harness.connect() as connection:
+            original = dict(
+                await connection.fetchrow("SELECT * FROM harness_operations")
+            )
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM workspace_lifecycle_artifacts"
+                )
+                == 0
+            )
+            await connection.execute(
+                "UPDATE harness_operation_leases SET expires_at=now()-interval '1 second',runtime_deadline=now()-interval '1 second',attempts=9,max_attempts=10"
+            )
+            receipt = await recover_uncredentialed(
+                connection,
+                principal=_principal(),
+                operation_id=lease.operation_id,
+                expected_version=original["version"],
+                reauthorization_id="saved-plan-decision",
+                authorize=authorize,
+                prove_not_started=proof,
+                recovery_scope="saved-plan-completion",
+            )
+            current_lease = await acquire(
+                connection,
+                operation_id=lease.operation_id,
+                holder="completer",
+                attempt_id="completer",
+            )
+        current = SimpleNamespace(
+            **{
+                **vars(operation),
+                "grant": ExecutionGrant(_principal("completer"), current_lease),
+            }
+        )
+        scenario.operations[lease.operation_id] = current
+        result = await runtime.run_lifecycle(current, scenario.context)
+        row = await scenario.row(result["artifact_id"])
+        metadata = json.loads(row["artifact_metadata_json"])
+        assert len(scenario.process_calls) == 1 and len(completed) == 1
+        assert not scenario.creates and not scenario.bootstrap_calls
+        assert metadata["plan_file_sha256"] == observation["files"]["workspace.tfplan"]
+        assert metadata["saved_plan_completion"]["source_fence"] == lease.fence_token
+        assert (
+            metadata["saved_plan_completion"]["original_key"] == receipt["original_key"]
+        )
+        assert row["producer_fence_token"] == current_lease.fence_token
+        (archive,) = directory.parent.glob(directory.name + ".completed-from-*")
+        assert saved_plan_snapshot(archive) == snapshot
+        async with harness.connect() as connection:
+            final = dict(await connection.fetchrow("SELECT * FROM harness_operations"))
+            assert final["state"] == "succeeded"
+            for field in (
+                "request_payload",
+                "plan_digest",
+                "operation_id",
+                "job_id",
+                "attempt_id",
+            ):
+                assert final[field] == original[field]
+            assert dict(
+                await connection.fetchrow(
+                    "SELECT attempts,max_attempts FROM harness_operation_leases"
+                )
+            ) == {"attempts": 10, "max_attempts": 10}
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM workspace_lifecycle_artifacts"
+                )
+                == 1
+            )
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM harness_provider_call_intent"
+                )
+                == 2
+            )
+        assert result["status"] == "awaiting_plan_approval"
+
+    harness.run(run())

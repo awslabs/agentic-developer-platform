@@ -413,6 +413,18 @@
   ],
   [
     "POST",
+    "/workspaces/{workspace_id}/saved-plan-completion/decision"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/saved-plan-completion/resume"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/saved-plan-completion/review"
+  ],
+  [
+    "POST",
     "/workspaces/{workspace_id}/provider-recovery/review"
   ],
   [

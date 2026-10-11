@@ -95,6 +95,25 @@ archived before retry. Corrected workers keep downloads on disk through a short
 private temporary-path alias; native verification uses the production directory
 layout. This does not authorize recovery of arbitrary failed plans.
 
+An interrupted initial proposal with a real saved Terraform plan has a separate
+`saved-plan-completion` scope. The protected installation owner verifies qualified
+historical source, original pod and volume provenance, the exact five retained
+proposal files, create-only changes, absence of prior managed state, independently
+reproduced offline reports, and an empty versioned backend. It truthfully records
+that planning started. Unstarted-plan evidence cannot authorize this path.
+Gateway additionally requires expired source grants and all possible sessions,
+a fresh decision from the original selected human, and unchanged budget confirmation.
+One receipt-bound execution may preserve the original directory, copy only the
+verified module and proposal files, revalidate the original inputs and current
+provider prerequisites, and publish the resulting immutable proposal. It never
+runs Terraform init, plan or apply. Original credentials are neither opened by
+the inert probe nor copied into the new execution. Attempt counts and ceilings
+are retained; this scope cannot extend attempts or be consumed twice. The actual
+completion lease is recorded as the producer, with the original plan hashes and
+source fence retained in metadata. Apply still requires its ordinary exact-plan
+approval. Coordinated Harness schema 14, domain migration 051, and compatible
+Gateway, API and paid-worker consumers are required before activation.
+
 The UI observes authenticated control-plane health, workspace cluster health and
 heartbeat, and workspace-bound provider validation independently. Workspace
 details use the domain organization from the authenticated listing; the ADP

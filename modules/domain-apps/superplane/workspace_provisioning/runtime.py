@@ -250,6 +250,8 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             session = await delivery_session(
                 current, context, account_id, request.region
             )
+        completion_receipt = None
+        directory = None
         if phase == "prepare-infrastructure" and row is None:
             from harness_jobs.provider_retry import receipt_for
             from .planning_boundary import archive_preparation
@@ -262,7 +264,8 @@ async def _run_validated_lifecycle(operation, context, phase_state):
                 if (
                     receipt["replacement_key"] != call.idempotency_key
                     or receipt["source_fence"] >= lease.fence_token
-                    or receipt["recovery_scope"] != "unstarted-planning"
+                    or receipt["recovery_scope"]
+                    not in {"unstarted-planning", "saved-plan-completion"}
                     or any(
                         receipt[k] != getattr(lease, k)
                         for k in ("org_id", "workspace_id", "operation_id")
@@ -272,14 +275,25 @@ async def _run_validated_lifecycle(operation, context, phase_state):
                         "retained preparation recovery differs from current call"
                     )
                 await current_operation(current, context)
-                await asyncio.to_thread(
-                    archive_preparation,
-                    context.state_root,
-                    (lease.org_id, lease.workspace_id, lease.operation_id),
-                    dict(receipt),
-                )
+                if receipt["recovery_scope"] == "saved-plan-completion":
+                    from .saved_plan_completion import stage_saved_plan
+
+                    completion_receipt = dict(receipt)
+                    directory = await asyncio.to_thread(
+                        stage_saved_plan,
+                        context.state_root,
+                        (lease.org_id, lease.workspace_id, lease.operation_id),
+                        completion_receipt,
+                    )
+                else:
+                    await asyncio.to_thread(
+                        archive_preparation,
+                        context.state_root,
+                        (lease.org_id, lease.workspace_id, lease.operation_id),
+                        dict(receipt),
+                    )
                 await current_operation(current, context)
-        directory = operation_directory(
+        directory = directory or operation_directory(
             context.state_root,
             lease.org_id,
             lease.workspace_id,
@@ -296,6 +310,10 @@ async def _run_validated_lifecycle(operation, context, phase_state):
         if phase == "prepare-infrastructure":
             from .terraform import prepare
 
+            if completion_receipt is not None:
+                from .saved_plan_completion import finish
+
+                prepare = finish
             target, metadata = await asyncio.to_thread(
                 prepare,
                 current,
@@ -305,6 +323,11 @@ async def _run_validated_lifecycle(operation, context, phase_state):
                 account_id,
                 process,
                 daily_budget_micros=amendment["daily_micros"] if amendment else None,
+                **(
+                    {"receipt": completion_receipt}
+                    if completion_receipt is not None
+                    else {}
+                ),
             )
             if amendment is not None:
                 from .planning_budget import approved_budget, amended_review

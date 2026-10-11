@@ -114,7 +114,10 @@ async def approved_budget(
 async def _consumed_confirmation(domain_connect, budget, terms, original, receipt):
     # Pending/reviewed decisions cannot confer worker authority. Only the latest
     # immutable provider-retry receipt identifies the recovery actually consumed.
-    if receipt is None or receipt["recovery_scope"] != "unstarted-planning":
+    if receipt is None or receipt["recovery_scope"] not in {
+        "unstarted-planning",
+        "saved-plan-completion",
+    }:
         return None
     async with domain_connect() as connection:
         confirmation = await connection.fetchrow(
@@ -132,7 +135,7 @@ async def _consumed_confirmation(domain_connect, budget, terms, original, receip
     now = datetime.now(UTC)
     if (
         original is None
-        or confirmation["scope"] != "unstarted-planning"
+        or confirmation["scope"] != receipt["recovery_scope"]
         or confirmation["revoked"]
         or confirmation["result"] != "allowed-once"
         or confirmation["decided_at"] is None

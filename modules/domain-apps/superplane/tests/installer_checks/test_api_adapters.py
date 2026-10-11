@@ -225,6 +225,7 @@ def test_dedicated_role_does_not_accept_worker_or_wildcard_authority(adapters):
     policy["Statement"][0]["Resource"].append(prefix + "recover-undispatched")
     policy["Statement"][0]["Resource"].append(prefix + "recover-uncredentialed")
     policy["Statement"][0]["Resource"].append(prefix + "recover-unstarted-planning")
+    policy["Statement"][0]["Resource"].append(prefix + "complete-saved-plan")
     verify_role(adapters, role, [policy], "https://" + issuer)
     policy["Statement"][0]["Resource"].append("*")
     with pytest.raises(Refusal):
@@ -388,7 +389,8 @@ def test_snapshot_refuses_different_cluster_before_role_lookup(adapters, monkeyp
     [
         (3, True, True),
         (6, True, True),
-        (10, False, True),
+        (11, False, True),
+        (10, False, False),
         (8, False, False),
         (7, True, True),
         (7, False, False),
@@ -397,7 +399,8 @@ def test_snapshot_refuses_different_cluster_before_role_lookup(adapters, monkeyp
         (8, True, True),
         (9, True, True),
         (9, False, False),
-        (10, True, False),
+        (10, True, True),
+        (11, True, False),
         (4, True, False),
         (5, True, False),
     ],

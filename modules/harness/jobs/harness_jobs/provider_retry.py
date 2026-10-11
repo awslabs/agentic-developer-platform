@@ -119,7 +119,12 @@ async def recover_uncredentialed(
     from .store import _record
 
     if (
-        recovery_scope not in {"uncredentialed-planning", "unstarted-planning"}
+        recovery_scope
+        not in {
+            "uncredentialed-planning",
+            "unstarted-planning",
+            "saved-plan-completion",
+        }
         or connection.is_in_transaction()
         or "workspace:provision" not in principal.permissions
     ):
@@ -174,6 +179,10 @@ async def recover_uncredentialed(
                 raise OperationRefused(
                     "original operation already used its credential recovery"
                 )
+            if recovery_scope == "saved-plan-completion" and any(
+                item["recovery_scope"] == "saved-plan-completion" for item in receipts
+            ):
+                raise OperationRefused("saved plan completion was already consumed")
             lease = await connection.fetchrow(
                 (
                     "SELECT * FROM harness_operation_leases WHERE "
@@ -253,6 +262,18 @@ async def recover_uncredentialed(
                     and proof.get("planning_started") is False
                     and proof.get("issued_sessions_expired") is True
                     and proof.get("owner_evidence_id")
+                    or recovery_scope == "saved-plan-completion"
+                    and proof.get("evidence_kind") == "saved-plan-finalization-v1"
+                    and proof.get("planning_started") is True
+                    and proof.get("apply_started") is False
+                    and proof.get("issued_sessions_expired") is True
+                    and proof.get("owner_evidence_id")
+                    and proof.get("preparation_boundary", {}).get("kind")
+                    == "saved-plan-finalization-v1"
+                    and proof.get("preparation_boundary", {})
+                    .get("observation", {})
+                    .get("offline_guard_passed")
+                    is True
                 )
                 or deadline <= datetime.now(UTC) + timedelta(seconds=900)
             ):
@@ -285,7 +306,8 @@ async def recover_uncredentialed(
                 raise OperationRefused(
                     "original operation exhausted its recorded attempt ceiling"
                 )
-            # Protected owners have established the exact unstarted boundary.
+            # The owner established either the start barrier or the saved-plan
+            # completion boundary. Neither permits replay of arbitrary planning.
             # Preserve this original key/producer; the next worker uses a distinct,
             # receipt-bound key, never a deleted or rewritten original intent.
             await reconcile(
@@ -293,7 +315,10 @@ async def recover_uncredentialed(
                 idempotency_key=call["idempotency_key"],
                 outcome=CallOutcome.FAILED,
                 detail=(
-                    "Protected owner proved initial planning did not start "
+                    "Protected owner verified the retained initial proposal; "
+                    "only final validation remains"
+                    if recovery_scope == "saved-plan-completion"
+                    else "Protected owner proved initial planning did not start "
                     "before source authority expired"
                 ),
             )

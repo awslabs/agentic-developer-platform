@@ -128,6 +128,7 @@ def collect(
     read_kube=kubectl,
     image_sources=source_hashes,
     source_root=None,
+    completion=False,
 ):
     schema = contract()
     value = schema.validate(enrollment["authority"])
@@ -240,6 +241,7 @@ def collect(
         claim_name=claim_name,
         identity=identity,
         run_id=probe_name.rsplit("-", 1)[1],
+        completion=completion,
     )
     spec = job["spec"]["template"]["spec"]
     require(probe_matches(spec, expected["spec"]["template"]["spec"]))
@@ -257,7 +259,24 @@ def collect(
     )
     verify_report(report, identity, root)
     boundary = None
-    if report["operation_directory_exists"]:
+    if completion:
+        from workspace_provisioning.saved_plan_validation import SAVED_PLAN_RUNTIME
+
+        require(report["operation_directory_exists"] and report.get("saved_plan"))
+        require(not descriptor.get("attempt_extension"))
+        require(
+            {
+                name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+                for name in SAVED_PLAN_RUNTIME
+            }
+            == SAVED_PLAN_RUNTIME
+        )
+        boundary = {
+            "kind": "saved-plan-finalization-v1",
+            "entries": report["retained_entries"],
+            "observation": report["saved_plan"],
+        }
+    elif report["operation_directory_exists"]:
         from workspace_provisioning.planning_boundary import verify_pre_init
 
         entries = report.get("retained_entries")
@@ -370,6 +389,7 @@ def collect(
         "incomplete-provider-install-v1",
         "provider-lock-refusal-v1",
         "provider-socket-refusal-v1",
+        "saved-plan-finalization-v1",
     }:
         from workspace_provisioning.planning_boundary import (
             verify_incomplete_init,
@@ -415,7 +435,26 @@ def collect(
         }
         verifier = verify_incomplete_init
         extra = {}
-        if boundary["kind"] == "provider-lock-refusal-v1":
+        if completion:
+            from workspace_provisioning.saved_plan_validation import (
+                verify_saved_entries,
+            )
+
+            verifier = verify_saved_entries
+            observation = boundary["observation"]
+            require(
+                observation.get("offline_guard_passed") is True
+                and observation.get("initial_create_only") is True
+            )
+            require(all(observation["target"].get(k) == v for k, v in target.items()))
+            require(
+                all(
+                    boundary["entries"].get("review/" + name)
+                    == {"kind": "file", "sha256": digest}
+                    for name, digest in observation["files"].items()
+                )
+            )
+        elif boundary["kind"] == "provider-lock-refusal-v1":
             verifier = verify_provider_lock_refusal
             boundary["provider_lock_refusal"] = report["provider_lock_refusal"]
             extra["observation"] = report["provider_lock_refusal"]
@@ -471,8 +510,11 @@ def collect(
         **key,
         "version": 1,
         "record_id": "sppr1:" + schema.digest(key),
-        "evidence_kind": "planning-start-barrier-v1",
-        "planning_started": False,
+        "evidence_kind": "saved-plan-finalization-v1"
+        if completion
+        else "planning-start-barrier-v1",
+        "planning_started": completion,
+        **({"apply_started": False} if completion else {}),
         **({"preparation_boundary": boundary} if boundary else {}),
         **({"attempt_extension": extension} if extension else {}),
         "credential_id": value["credential_id"],
@@ -587,13 +629,20 @@ def record(
     *,
     check_only=True,
     source_root=None,
+    completion=False,
 ):
     require(
         installer.receipt.get("remote_lock")
         and installer.owner == enrollment["authority"]["installation_id"]
     )
     evidence = collect(
-        enrollment, original, descriptor, probe_name, session, source_root=source_root
+        enrollment,
+        original,
+        descriptor,
+        probe_name,
+        session,
+        source_root=source_root,
+        completion=completion,
     )
     if check_only:
         return {

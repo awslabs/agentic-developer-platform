@@ -167,7 +167,7 @@ async def unstarted(interrupted, monkeypatch):
     evidence["record_id"] = record_id(evidence)
     authority = {k: evidence[k] for k in ("installation_id", "account_id", "region", "org_id", "workspace_id")}
     authority["subject"] = operation["requester"]
-    monkeypatch.setattr(planning, "read_evidence", lambda _: validate(evidence))
+    monkeypatch.setattr(planning, "read_evidence", lambda _, **options: validate(evidence, **options))
     monkeypatch.setattr(planning, "read_authority", lambda _: authority)
     audit = AuditLog(
         org_id="tenant",
@@ -347,3 +347,77 @@ async def test_only_exact_expired_delivery_in_retained_recovery_proof_can_drain(
         item = next(row for row in paid.store.client.scan(TableName=paid.store.table)["Items"] if row["sk"]["S"].startswith("DOMAIN_OPERATION#"))
         paid.store.client.delete_item(TableName=paid.store.table, Key={k: item[k] for k in ("pk", "sk")})
     assert await owner.recovered_delivery(binding_for("superplane", ORG), envelope, paid.store) is False
+
+
+@pytest.fixture
+async def saved_completion(unstarted):
+    paid, body, evidence, audit, db = unstarted
+    async with paid.connect() as connection:
+        await connection.execute("UPDATE operation_reauthorizations SET scope='saved-plan-completion'")
+    names = {
+        "workspace.tfplan",
+        "workspace-plan.json",
+        "workspace-inventory.json",
+        "workspace-estimate.json",
+        "workspace-authorization.proposed.json",
+    }
+    files = {name: "c" * 64 for name in names}
+    evidence.update(evidence_kind="saved-plan-finalization-v1", planning_started=True, apply_started=False)
+    evidence["preparation_boundary"] = {
+        "kind": "saved-plan-finalization-v1",
+        "entries": {"review/" + name: {"kind": "file", "sha256": value} for name, value in files.items()},
+        "observation": {
+            "version": 1,
+            "terraform_version": "1.9.8",
+            "initial_create_only": True,
+            "offline_guard_passed": True,
+            "files": files,
+            "target": {**{k: evidence[k] for k in ("account_id", "org_id", "workspace_id")}, "aws_region": evidence["region"]},
+        },
+    }
+    return paid, body, evidence, audit, db
+
+
+async def test_saved_plan_completion_has_separate_truthful_proof(saved_completion):
+    paid, body, evidence, audit, db = saved_completion
+    assert (await paid.post("/recover-unstarted-planning", body, role="producer")).status_code != 200
+    response = await paid.post("/complete-saved-plan", body, role="producer")
+    assert response.status_code == 200, response.text
+    async with paid.connect() as connection:
+        row = await connection.fetchrow("SELECT * FROM harness_provider_retries")
+        proof = json.loads(row["proof"])
+        assert row["recovery_scope"] == "saved-plan-completion"
+        assert proof["planning_started"] is True and proof["apply_started"] is False
+        assert proof["issuance_audit_ids"] == [str(audit.id)]
+        assert proof["preparation_boundary"] == evidence["preparation_boundary"]
+    assert await db.get(AuditLog, audit.id) is not None
+
+
+@pytest.mark.parametrize(
+    "change", ["plan-hash", "report-missing", "no-guard", "applied", "attempt-extension", "expired", "live-session", "wrong-scope"]
+)
+async def test_saved_plan_completion_refuses_uncertain_evidence(saved_completion, change):
+    paid, body, evidence, audit, db = saved_completion
+    if change == "plan-hash":
+        evidence["preparation_boundary"]["entries"]["review/workspace.tfplan"]["sha256"] = "d" * 64
+    elif change == "report-missing":
+        evidence["preparation_boundary"]["observation"]["files"].pop("workspace-inventory.json")
+    elif change == "no-guard":
+        evidence["preparation_boundary"]["observation"]["offline_guard_passed"] = False
+    elif change == "applied":
+        evidence["apply_started"] = True
+    elif change == "attempt-extension":
+        evidence["attempt_extension"] = {"additional_attempts": 1}
+    elif change == "expired":
+        evidence["expires_at"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    elif change == "live-session":
+        audit.details = {**audit.details, "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+        await db.commit()
+    else:
+        async with paid.connect() as connection:
+            await connection.execute("UPDATE operation_reauthorizations SET scope='unstarted-planning'")
+    response = await paid.post("/complete-saved-plan", body, role="producer")
+    assert response.status_code in {403, 409}, response.text
+    async with paid.connect() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+        assert await connection.fetchval("SELECT stage FROM harness_provider_call_intent") == "intended"

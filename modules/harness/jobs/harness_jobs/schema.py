@@ -131,7 +131,7 @@ from .identity import MAX_ALLOCATION_ID_LENGTH
 # returned. That is the safe direction, but it fails quietly as "nothing to release"
 # rather than loudly as "the schema is behind", which is exactly what
 # `check_schema_version` exists to convert into the latter.
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 
 class SupportsExecute(Protocol):
@@ -1816,7 +1816,30 @@ UPGRADES[13] = (
     "ALTER TABLE harness_provider_retries ADD UNIQUE(operation_id, expected_version)",
 )
 
+# A saved proposal may be completed only through its own owner-attested scope.
+UPGRADES[14] = (
+    "ALTER TABLE harness_provider_retries DROP CONSTRAINT "
+    "harness_provider_retries_recovery_scope_check",
+    "ALTER TABLE harness_provider_retries ADD CONSTRAINT "
+    "harness_provider_retries_recovery_scope_check "
+    "CHECK(recovery_scope IN ('uncredentialed-planning','unstarted-planning',"
+    "'saved-plan-completion'))",
+)
+
 DOWNGRADES: dict[int, tuple[str, ...]] = {
+    14: (
+        """DO $$ BEGIN
+            IF EXISTS (SELECT 1 FROM harness_provider_retries
+                       WHERE recovery_scope='saved-plan-completion') THEN
+                RAISE EXCEPTION 'cannot discard saved plan completion history';
+            END IF;
+        END $$""",
+        "ALTER TABLE harness_provider_retries DROP CONSTRAINT "
+        "harness_provider_retries_recovery_scope_check",
+        "ALTER TABLE harness_provider_retries ADD CONSTRAINT "
+        "harness_provider_retries_recovery_scope_check "
+        "CHECK(recovery_scope IN ('uncredentialed-planning','unstarted-planning'))",
+    ),
     13: (
         """DO $$ BEGIN
             IF EXISTS (SELECT 1 FROM harness_provider_retries

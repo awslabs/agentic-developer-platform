@@ -33,7 +33,11 @@ class ProviderRecoveryService(DispatchRecoveryService):
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 operation["operation_id"],
             )
-            if self.recovery_scope in {"unstarted-planning", "planning-budget"}:
+            if self.recovery_scope in {
+                "unstarted-planning",
+                "planning-budget",
+                "saved-plan-completion",
+            }:
                 calls = await active_call_rows(
                     connection, operation["operation_id"], calls
                 )
@@ -103,3 +107,16 @@ class UnstartedPlanningRecoveryService(ProviderRecoveryService):
         from app.services.planning_budget_confirmation import confirm_decision
 
         await confirm_decision(self, session, row, result)
+
+
+class SavedPlanCompletionService(UnstartedPlanningRecoveryService):
+    recovery_scope = "saved-plan-completion"
+    recovery_endpoint = "/complete-saved-plan"
+    recovery_description = (
+        "Finish validation and publication of the original saved initial plan only. "
+        "The protected owner must verify its original source, pod, volume and exact "
+        "artifact bytes, and all source grants and sessions must have expired. "
+        "No Terraform plan or apply is replayed. Original files, approvals, history, "
+        "budget and attempt counts are retained; no attempt extension is accepted. "
+        "Infrastructure apply requires a separate exact-plan approval."
+    )

@@ -11,13 +11,17 @@ import re
 from pathlib import Path
 
 
-def probe_program(org_id, workspace_id, operation_id):
+def probe_program(org_id, workspace_id, operation_id, *, completion=False):
     for value in (org_id, workspace_id, operation_id):
         if not isinstance(value, str) or not re.fullmatch(
             r"[a-zA-Z0-9][a-zA-Z0-9-]{0,127}", value
         ):
             raise ValueError("explicit operation identity required")
     identity = [org_id, workspace_id, operation_id]
+    if completion:
+        from .saved_plan_probe import saved_plan_program
+
+        return saved_plan_program(identity)
     boundary_source = (
         Path(__file__).resolve().parents[1]
         / "workspace_provisioning/planning_boundary.py"
@@ -67,7 +71,7 @@ print(json.dumps({'version': 1, 'identity': identity, 'read_only': True,
     )
 
 
-def probe_job(template, *, namespace, claim_name, identity, run_id):
+def probe_job(template, *, namespace, claim_name, identity, run_id, completion=False):
     """Reuse only scheduling/image settings; no worker authority or DB mounts."""
     if not re.fullmatch(r"[a-f0-9]{16}", run_id):
         raise ValueError("installation run identity required")
@@ -102,7 +106,7 @@ def probe_job(template, *, namespace, claim_name, identity, run_id):
                                 "/opt/executor/bin/python",
                                 "-B",
                                 "-c",
-                                probe_program(*identity),
+                                probe_program(*identity, completion=completion),
                             ],
                             "securityContext": {
                                 "runAsNonRoot": True,

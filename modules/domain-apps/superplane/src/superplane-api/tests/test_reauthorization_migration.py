@@ -56,7 +56,7 @@ async def test_reauthorization_history_is_immutable(isolated_database):
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "050_planning_budget_confirmation"
+        ).scalar_one() == "051_saved_plan_completion"
 
 
 async def test_provider_scope_preserves_history_and_refuses_downgrade(
@@ -105,7 +105,7 @@ async def test_provider_scope_preserves_history_and_refuses_downgrade(
         ).scalar_one() == 2
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "050_planning_budget_confirmation"
+        ).scalar_one() == "051_saved_plan_completion"
 
 
 async def test_daily_budget_amendment_terms_and_decision_are_immutable(
@@ -171,7 +171,7 @@ async def test_daily_budget_amendment_terms_and_decision_are_immutable(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "050_planning_budget_confirmation"
+        ).scalar_one() == "051_saved_plan_completion"
 
 
 async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
@@ -233,4 +233,32 @@ async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
         ).scalar_one() == terms
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "050_planning_budget_confirmation"
+        ).scalar_one() == "051_saved_plan_completion"
+
+
+async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgraded(
+    isolated_database,
+):
+    _, engine, url, _, schema, _ = isolated_database
+    result = migrate(url, schema, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    async with engine.begin() as db:
+        await db.execute(
+            text("""INSERT INTO operation_reauthorizations
+        (reauthorization_id,idempotency_key,original_approval_id,operation_id,org_id,workspace_id,
+         requester,approved_by,plan_digest,expected_version,expires_at,created_at,scope,amendment_json)
+        VALUES ('completion','completion-review','original','operation','org','workspace',
+                'human','approver','digest',10,now()+interval '1 hour',now(),'saved-plan-completion','{}')""")
+        )
+    result = migrate(url, schema, "downgrade", "050_planning_budget_confirmation")
+    assert (
+        result.returncode != 0
+        and "cannot discard saved plan completion authority" in result.stderr
+    )
+    async with engine.connect() as db:
+        assert (
+            await db.execute(text("SELECT version_num FROM alembic_version"))
+        ).scalar_one() == "051_saved_plan_completion"
+        assert (
+            await db.execute(text("SELECT scope FROM operation_reauthorizations"))
+        ).scalar_one() == "saved-plan-completion"
