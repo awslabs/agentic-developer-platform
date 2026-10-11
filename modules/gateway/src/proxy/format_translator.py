@@ -8,15 +8,12 @@ Handles bidirectional conversion between:
 
 import logging
 import time
-import uuid
 from typing import Any
 
 from src.proxy.schemas import (
     AnthropicMessagesRequest,
     AnthropicMessagesResponse,
-    AnthropicResponseContent,
     AnthropicTextContent,
-    AnthropicToolUseContent,
     AnthropicUsage,
     BedrockInvokeRequest,
     BedrockInvokeResponse,
@@ -260,6 +257,27 @@ class FormatTranslator:
             if request.stop_sequences:
                 bedrock_request.stop_sequences = request.stop_sequences
 
+            if request.tools is not None:
+                bedrock_request.tools = [tool.model_dump(exclude_none=True) for tool in request.tools]
+
+            if request.tool_choice is not None:
+                bedrock_request.tool_choice = request.tool_choice
+
+            for field in ("thinking", "output_config", "metadata"):
+                value = getattr(request, field)
+                if value is not None:
+                    setattr(bedrock_request, field, value)
+
+            beta_values = list(request.anthropic_beta or [])
+            for value in anthropic_beta or []:
+                if value not in beta_values:
+                    beta_values.append(value)
+            if beta_values:
+                bedrock_request.anthropic_beta = beta_values
+
+            for field, value in (request.model_extra or {}).items():
+                setattr(bedrock_request, field, value)
+
             return bedrock_request
 
         except Exception as e:
@@ -281,30 +299,16 @@ class FormatTranslator:
             Anthropic messages response
         """
         try:
-            # Convert content blocks
-            content: list[AnthropicResponseContent | AnthropicToolUseContent] = []
-            for block in response.content:
-                if block.get("type") == "text":
-                    content.append(AnthropicResponseContent(type="text", text=block.get("text", "")))
-                elif block.get("type") == "tool_use":
-                    content.append(
-                        AnthropicToolUseContent(
-                            type="tool_use",
-                            id=block.get("id", str(uuid.uuid4())),
-                            name=block.get("name", ""),
-                            input=block.get("input", {}),
-                        )
-                    )
-
             return AnthropicMessagesResponse(
                 id=response.id,
                 type="message",
                 role="assistant",
-                content=content,
+                content=response.content,
                 model=request_model,
                 stop_reason=response.stop_reason,
                 stop_sequence=response.stop_sequence,
                 usage=AnthropicUsage(**response.usage),
+                **(response.model_extra or {}),
             )
 
         except Exception as e:
@@ -398,21 +402,10 @@ class FormatTranslator:
         # Anthropic streaming format is very similar to Bedrock's
         # Just pass through with minor adjustments
         if chunk_type == "message_start":
-            message = chunk.get("message", {})
-            message["model"] = model
-            message["id"] = response_id
-            return {"type": "message_start", "message": message}
+            message = {**chunk.get("message", {}), "model": model, "id": response_id}
+            return {**chunk, "message": message}
 
-        elif chunk_type in ["content_block_start", "content_block_delta", "content_block_stop"]:
-            return chunk
-
-        elif chunk_type == "message_delta":
-            return chunk
-
-        elif chunk_type == "message_stop":
-            return {"type": "message_stop"}
-
-        return None
+        return chunk if chunk_type else None
 
     # =========================================================================
     # Helper Methods

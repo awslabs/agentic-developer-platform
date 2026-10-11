@@ -1,5 +1,11 @@
 """Tests for FormatTranslator component."""
 
+import json
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
 from src.proxy.format_translator import FormatTranslator
 from src.proxy.schemas import (
     AnthropicMessage,
@@ -213,6 +219,88 @@ class TestBedrockToOpenAI:
 class TestAnthropicToBedrock:
     """Test Anthropic to Bedrock format conversion."""
 
+    def test_text_only_body_matches_prechange_fixture(self, format_translator: FormatTranslator) -> None:
+        request = AnthropicMessagesRequest(
+            model="claude-test",
+            messages=[AnthropicMessage(role=AnthropicRole.USER, content="Hello")],
+            max_tokens=128,
+            system="Be concise",
+            temperature=0.3,
+        )
+        result = format_translator.anthropic_to_bedrock(request)
+        fixture = Path(__file__).parent / "fixtures" / "anthropic_text_request_bedrock.json"
+
+        assert json.dumps(result.model_dump(exclude_none=True)).encode() == fixture.read_bytes().rstrip(b"\n")
+
+    def test_nested_tool_schema_survives_validation_and_translation(self, format_translator: FormatTranslator) -> None:
+        input_schema = {
+            "type": "object",
+            "$defs": {"item": {"type": "string", "enum": ["red", "blue"]}},
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {"type": "object", "properties": {"color": {"$ref": "#/$defs/item"}}, "additionalProperties": False},
+                }
+            },
+            "additionalProperties": False,
+        }
+        request = AnthropicMessagesRequest.model_validate(
+            {
+                "model": "claude-test",
+                "max_tokens": 128,
+                "messages": [{"role": "user", "content": "Choose colors"}],
+                "tools": [{"name": "choose", "input_schema": input_schema}],
+            }
+        )
+
+        result = format_translator.anthropic_to_bedrock(request)
+        assert json.dumps(result.tools[0]["input_schema"], separators=(",", ":")) == json.dumps(input_schema, separators=(",", ":"))
+
+    def test_tool_schema_requires_object(self) -> None:
+        with pytest.raises(ValidationError, match="tool input_schema must have type: object"):
+            AnthropicMessagesRequest.model_validate(
+                {
+                    "model": "claude-test",
+                    "max_tokens": 128,
+                    "messages": [{"role": "user", "content": "Choose colors"}],
+                    "tools": [{"name": "choose", "input_schema": {"type": "array"}}],
+                }
+            )
+
+    def test_tool_request_preserves_bedrock_options(self, format_translator: FormatTranslator) -> None:
+        request = AnthropicMessagesRequest.model_validate(
+            {
+                "model": "claude-test",
+                "messages": [
+                    {"role": "user", "content": "Add 2 and 3"},
+                    {"role": "assistant", "content": [{"type": "tool_use", "id": "tool_1", "name": "add", "input": {"a": 2, "b": 3}}]},
+                    {
+                        "role": "user",
+                        "content": [{"type": "tool_result", "tool_use_id": "tool_1", "content": [{"type": "text", "text": "5"}], "is_error": False}],
+                    },
+                ],
+                "max_tokens": 128,
+                "stream": True,
+                "tools": [
+                    {
+                        "name": "add",
+                        "description": "Add two numbers",
+                        "input_schema": {"type": "object", "properties": {"a": {"type": "number"}, "b": {"type": "number"}}, "required": ["a", "b"]},
+                        "cache_control": {"type": "ephemeral"},
+                    }
+                ],
+                "tool_choice": {"type": "tool", "name": "add"},
+                "thinking": {"type": "adaptive"},
+                "output_config": {"effort": "high"},
+                "metadata": {"user_id": "example-user"},
+                "anthropic_beta": ["body-beta"],
+            }
+        )
+
+        result = format_translator.anthropic_to_bedrock(request, anthropic_beta=["header-beta", "body-beta"])
+        fixture = Path(__file__).parent / "fixtures" / "anthropic_tool_bedrock.json"
+        assert result.model_dump(exclude_none=True) == json.loads(fixture.read_text())
+
     def test_basic_conversion(
         self,
         format_translator: FormatTranslator,
@@ -286,6 +374,19 @@ class TestAnthropicToBedrock:
 class TestBedrockToAnthropic:
     """Test Bedrock to Anthropic format conversion."""
 
+    def test_text_only_response_matches_prechange_fixture(self, format_translator: FormatTranslator) -> None:
+        response = BedrockInvokeResponse(
+            id="msg_baseline",
+            model="provider-model",
+            content=[{"type": "text", "text": "Hello"}],
+            stop_reason="end_turn",
+            usage={"input_tokens": 4, "output_tokens": 2},
+        )
+        result = format_translator.bedrock_to_anthropic(response, "claude-test")
+        fixture = Path(__file__).parent / "fixtures" / "anthropic_text_response.json"
+
+        assert result.model_dump_json().encode() == fixture.read_bytes().rstrip(b"\n")
+
     def test_basic_conversion(
         self,
         format_translator: FormatTranslator,
@@ -308,8 +409,8 @@ class TestBedrockToAnthropic:
         result = format_translator.bedrock_to_anthropic(sample_bedrock_response, "claude-3-5-sonnet-20241022")
 
         assert len(result.content) > 0
-        assert result.content[0].type == "text"
-        assert "Hello" in result.content[0].text
+        assert result.content[0]["type"] == "text"
+        assert "Hello" in result.content[0]["text"]
 
     def test_usage_mapping(
         self,

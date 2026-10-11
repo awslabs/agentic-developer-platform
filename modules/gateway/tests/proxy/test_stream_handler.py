@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,6 +23,29 @@ class TestStreamHandler:
         """Create a mock stream from chunks."""
         for chunk in chunks:
             yield json.dumps(chunk).encode("utf-8")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("upstream_stop", [True, False])
+    async def test_stream_fixture_tool_loop_preserves_events(self, stream_handler: StreamHandler, upstream_stop: bool) -> None:
+        fixture = Path(__file__).parent / "fixtures" / "tool_loop_stream.json"
+        events = json.loads(fixture.read_text())
+        source_events = events + [{"type": "message_stop"}] if upstream_stop else events[:-1]
+        frames = [
+            chunk.decode()
+            async for chunk in stream_handler.create_sse_response(
+                self._create_mock_stream(source_events), "anthropic", "client-model", "client-response-id"
+            )
+        ]
+
+        expected_events = json.loads(fixture.read_text())
+        expected_events[0]["message"].update({"id": "client-response-id", "model": "client-model"})
+        assert [json.loads(frame.split("\ndata: ", 1)[1]) for frame in frames] == expected_events
+        assert [frame.split("\n", 1)[0] for frame in frames] == [f"event: {event['type']}" for event in expected_events]
+        assert sum(frame.startswith("event: message_stop\n") for frame in frames) == 1
+        assert [event["delta"]["partial_json"] for event in expected_events if event["type"] == "content_block_delta"] == [
+            '{"a":2,',
+            '"b":3}',
+        ]
 
     @pytest.mark.asyncio
     async def test_create_sse_response_openai(

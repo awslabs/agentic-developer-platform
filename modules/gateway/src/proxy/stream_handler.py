@@ -159,6 +159,7 @@ class StreamHandler:
         """
         response_id = response_id or str(uuid.uuid4())
         chunk_index = 0
+        upstream_finished = False
 
         try:
             async for chunk in stream:
@@ -179,6 +180,10 @@ class StreamHandler:
                     if formatted:
                         yield formatted
 
+                    if api_format == "anthropic" and bedrock_chunk.get("type") in ("message_stop", "error"):
+                        upstream_finished = True
+                        break
+
                     chunk_index += 1
 
                 except json.JSONDecodeError as e:
@@ -186,7 +191,7 @@ class StreamHandler:
                     continue
 
             # Send final SSE based on format
-            final = await self._create_final_sse(api_format, model, response_id)
+            final = None if api_format == "anthropic" and upstream_finished else await self._create_final_sse(api_format, model, response_id)
             if final:
                 yield final
 

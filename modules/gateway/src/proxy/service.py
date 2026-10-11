@@ -1089,6 +1089,11 @@ class ProxyService(IProxyService):
             # Issue #4180: raw dict, no default — preserves unreported-vs-zero
             cache_read, cache_creation = self._cache_tokens_from_usage(bedrock_response.usage)
             return self._translator.bedrock_to_anthropic(bedrock_response, model)
+        except BedrockInvocationError as error:
+            status_code = 500
+            if error.details and error.details.get("bedrock_error_code") == "ValidationException":
+                raise BedrockInvocationError(error.message, bedrock_error_code="ValidationException", status_code=400) from error
+            raise
         except Exception:
             status_code = 500
             raise
@@ -1130,6 +1135,7 @@ class ProxyService(IProxyService):
         start_time = time.time()
         usage: dict[str, int] = {"input_tokens": 0, "output_tokens": 0}
         status_code = 200
+        stream_started = False
         # Issue #4744: see `invoke_stream` — set before the try so the `finally`
         # settlement path always has a decision to record, even if resolution failed.
         decision = RoutingDecision()
@@ -1144,10 +1150,19 @@ class ProxyService(IProxyService):
 
             async for chunk in self._stream_handler.create_sse_response(bedrock_stream, "anthropic", model, response_id):
                 self._extract_usage_from_sse_chunk(chunk, usage)
+                stream_started = True
+                if chunk.startswith(b"event: error\n"):
+                    status_code = 500
                 yield chunk
+                if status_code == 500:
+                    break
         except Exception:
             status_code = 500
-            raise
+            if not stream_started:
+                raise
+            logger.exception("Anthropic stream interrupted after output started")
+            error = {"type": "error", "error": {"type": "api_error", "message": "Upstream stream interrupted"}}
+            yield f"event: error\ndata: {json.dumps(error)}\n\n".encode()
         finally:
             latency_ms = (time.time() - start_time) * 1000
             await self._log_usage(

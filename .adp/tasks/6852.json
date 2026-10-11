@@ -1,0 +1,599 @@
+{
+  "version": 2,
+  "issue": 6852,
+  "updated_at": "2026-10-11T10:15:45.244Z",
+  "node_address": "claude-desktop-6850-v2/epic-6850/gateway/tool-fidelity",
+  "flow_id": "f968d2b3-27dc-45e9-a58c-8130b476f835",
+  "plan": [
+    {
+      "id": "requests",
+      "title": "Deliver complete tool requests to Bedrock without losing options",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "validation",
+      "title": "Make unsupported inputs fail explicitly without pre-rejecting compatible clients",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "responses",
+      "title": "Return complete model responses to Anthropic clients",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "streams",
+      "title": "Preserve stream events and signal a single successful ending",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "stream_failure",
+      "title": "Tell clients and usage accounting when a stream fails",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "compatibility",
+      "title": "Protect existing clients and explain the gateway contract",
+      "status": "blocked",
+      "taskIds": [
+        "AC-07-c1",
+        "AC-07-t1",
+        "AC-09-c1",
+        "AC-09-t1",
+        "AC-09-t2"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "live",
+      "title": "Leave deployed reproduction to its assigned validation owner",
+      "status": "blocked",
+      "taskIds": [
+        "AC-08-c1",
+        "AC-08-t1",
+        "AC-08-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Forward Anthropic tool and request options to Bedrock",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/format_translator.py",
+        "modules/gateway/src/proxy/schemas.py"
+      ],
+      "note": "Existing implementation preserved; proxy suite passed.",
+      "planStep": {
+        "id": "requests",
+        "title": "Deliver complete tool requests to Bedrock without losing options"
+      },
+      "commits": [
+        "364f0aa"
+      ],
+      "started_at": "2026-10-11T08:17:33.552Z",
+      "finished_at": "2026-10-11T08:19:44.163Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; proxy suite passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Compare tool-rich unit request against a Bedrock body fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_format_translator.py",
+        "modules/gateway/tests/proxy/fixtures/anthropic_tool_bedrock.json"
+      ],
+      "note": "Revalidated in the 683 passing proxy tests.",
+      "planStep": {
+        "id": "requests",
+        "title": "Deliver complete tool requests to Bedrock without losing options"
+      },
+      "started_at": "2026-10-11T08:19:44.163Z",
+      "finished_at": "2026-10-11T08:19:44.163Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 683 passing proxy tests."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve full JSON Schema objects in tool definitions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/schemas.py"
+      ],
+      "note": "Existing implementation preserved; proxy suite passed.",
+      "planStep": {
+        "id": "requests",
+        "title": "Deliver complete tool requests to Bedrock without losing options"
+      },
+      "commits": [
+        "18f6e7d"
+      ],
+      "started_at": "2026-10-11T08:19:44.163Z",
+      "finished_at": "2026-10-11T08:21:39.180Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; proxy suite passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Round-trip nested tool schemas in unit tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_format_translator.py",
+        "modules/gateway/tests/proxy/test_cache_control_passthrough.py"
+      ],
+      "note": "Revalidated in the 683 passing proxy tests.",
+      "planStep": {
+        "id": "requests",
+        "title": "Deliver complete tool requests to Bedrock without losing options"
+      },
+      "started_at": "2026-10-11T08:21:39.180Z",
+      "finished_at": "2026-10-11T08:21:39.180Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 683 passing proxy tests."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Forward unknown request fields for Bedrock validation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/schemas.py",
+        "modules/gateway/src/proxy/format_translator.py",
+        "modules/gateway/src/proxy/service.py",
+        "modules/gateway/src/proxy/exceptions.py"
+      ],
+      "note": "Existing implementation preserved; proxy suite passed.",
+      "planStep": {
+        "id": "validation",
+        "title": "Make unsupported inputs fail explicitly without pre-rejecting compatible clients"
+      },
+      "commits": [
+        "02f74b9"
+      ],
+      "started_at": "2026-10-11T08:21:39.180Z",
+      "finished_at": "2026-10-11T08:23:11.159Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; proxy suite passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert unknown field reaches fake Bedrock in route tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "Revalidated in the 683 passing proxy tests.",
+      "planStep": {
+        "id": "validation",
+        "title": "Make unsupported inputs fail explicitly without pre-rejecting compatible clients"
+      },
+      "started_at": "2026-10-11T08:23:11.159Z",
+      "finished_at": "2026-10-11T08:23:11.159Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 683 passing proxy tests."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert Bedrock ValidationException becomes field-naming HTTP 400",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "Revalidated in the 683 passing proxy tests.",
+      "planStep": {
+        "id": "validation",
+        "title": "Make unsupported inputs fail explicitly without pre-rejecting compatible clients"
+      },
+      "started_at": "2026-10-11T08:23:11.159Z",
+      "finished_at": "2026-10-11T08:23:11.159Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 683 passing proxy tests."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Preserve all response content blocks and completion fields",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/format_translator.py",
+        "modules/gateway/src/proxy/schemas.py"
+      ],
+      "note": "Existing implementation preserved; proxy suite passed.",
+      "planStep": {
+        "id": "responses",
+        "title": "Return complete model responses to Anthropic clients"
+      },
+      "commits": [
+        "e911614"
+      ],
+      "started_at": "2026-10-11T08:23:11.159Z",
+      "finished_at": "2026-10-11T08:24:52.896Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; proxy suite passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Exercise mixed text, tool and thinking response through fake Bedrock",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py",
+        "modules/gateway/tests/proxy/test_format_translator.py"
+      ],
+      "note": "Revalidated in the 683 passing proxy tests.",
+      "planStep": {
+        "id": "responses",
+        "title": "Return complete model responses to Anthropic clients"
+      },
+      "started_at": "2026-10-11T08:24:52.896Z",
+      "finished_at": "2026-10-11T08:24:52.896Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 683 passing proxy tests."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Forward SSE events and avoid a duplicate message stop",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/format_translator.py",
+        "modules/gateway/src/proxy/stream_handler.py"
+      ],
+      "note": "Existing implementation preserved; proxy suite passed.",
+      "planStep": {
+        "id": "streams",
+        "title": "Preserve stream events and signal a single successful ending"
+      },
+      "commits": [
+        "f13ed91"
+      ],
+      "started_at": "2026-10-11T08:24:52.896Z",
+      "finished_at": "2026-10-11T08:27:03.697Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; proxy suite passed."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Replay a tool-loop stream fixture with ping and exact tool fragments",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_stream_handler.py",
+        "modules/gateway/tests/proxy/fixtures/tool_loop_stream.json"
+      ],
+      "note": "Representative fixture test revalidated in the passing proxy suite; no live replay performed.",
+      "planStep": {
+        "id": "streams",
+        "title": "Preserve stream events and signal a single successful ending"
+      },
+      "started_at": "2026-10-11T08:27:03.697Z",
+      "finished_at": "2026-10-11T08:27:03.697Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Representative fixture test revalidated in the passing proxy suite; no live replay performed."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Emit an SSE error and log failure on interrupted streams",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/service.py"
+      ],
+      "note": "Existing implementation preserved; proxy suite passed.",
+      "planStep": {
+        "id": "stream_failure",
+        "title": "Tell clients and usage accounting when a stream fails"
+      },
+      "commits": [
+        "a85032a"
+      ],
+      "started_at": "2026-10-11T08:27:03.697Z",
+      "finished_at": "2026-10-11T08:28:55.592Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; proxy suite passed."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Raise after first chunk and assert error event, no stop and status 500",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "Revalidated in the 683 passing proxy tests.",
+      "planStep": {
+        "id": "stream_failure",
+        "title": "Tell clients and usage accounting when a stream fails"
+      },
+      "started_at": "2026-10-11T08:28:55.592Z",
+      "finished_at": "2026-10-11T08:28:55.592Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 683 passing proxy tests."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Replace obsolete not-forwarded tool assertion and document passthrough",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_cache_control_passthrough.py",
+        "modules/gateway/docs/openapi.yaml"
+      ],
+      "note": "Existing changes preserved; proxy tests and public-documentation check passed.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Protect existing clients and explain the gateway contract"
+      },
+      "commits": [
+        "b025ac3"
+      ],
+      "started_at": "2026-10-11T09:28:55.823Z",
+      "finished_at": "2026-10-11T09:28:55.823Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 2,
+      "checkpoint_note": "Existing changes preserved; proxy tests and public-documentation check passed."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Run full gateway suite and public-documentation check",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_cache_control_passthrough.py",
+        "modules/gateway/docs/openapi.yaml"
+      ],
+      "note": "Prior completion retained from supplied CI evidence, not independently rechecked here. This run passed proxy tests and the public-docs check; the full suite was not rerun. Controller owns merged-head CI.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Protect existing clients and explain the gateway contract"
+      },
+      "started_at": "2026-10-11T09:28:55.823Z",
+      "finished_at": "2026-10-11T09:28:55.823Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained from supplied CI evidence, not independently rechecked here. This run passed proxy tests and the public-docs check; the full suite was not rerun. Controller owns merged-head CI."
+    },
+    {
+      "id": "AC-09-c1",
+      "kind": "code",
+      "criterion": "AC-09",
+      "title": "Keep native invoke routes unchanged and text-only translation compatible",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/format_translator.py"
+      ],
+      "note": "Native routes have no diff against the target base; compatibility tests passed.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Protect existing clients and explain the gateway contract"
+      },
+      "started_at": "2026-10-11T09:00:40.872Z",
+      "finished_at": "2026-10-11T09:02:34.762Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Native routes have no diff against the target base; compatibility tests passed."
+    },
+    {
+      "id": "AC-09-t1",
+      "kind": "test",
+      "criterion": "AC-09",
+      "title": "Compare text-only body fixture and native-handler diff",
+      "status": "done",
+      "covers": [
+        "AC-09-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_format_translator.py",
+        "modules/gateway/tests/proxy/fixtures/anthropic_text_request_bedrock.json",
+        "modules/gateway/tests/proxy/fixtures/anthropic_text_response.json"
+      ],
+      "note": "Text fixtures passed in the proxy suite; native routes diff is empty.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Protect existing clients and explain the gateway contract"
+      },
+      "commits": [
+        "defbdcc"
+      ],
+      "started_at": "2026-10-11T09:02:34.762Z",
+      "finished_at": "2026-10-11T09:02:34.762Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Text fixtures passed in the proxy suite; native routes diff is empty."
+    },
+    {
+      "id": "AC-09-t2",
+      "kind": "test",
+      "criterion": "AC-09",
+      "title": "Confirm existing live model-invoke checks",
+      "status": "blocked",
+      "covers": [
+        "AC-09-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: requires the protected live-check owner and an authorized deployed target. Not run and not a merge-repair blocker.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Protect existing clients and explain the gateway contract"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires the protected live-check owner and an authorized deployed target. Not run and not a merge-repair blocker."
+    },
+    {
+      "id": "AC-08-c1",
+      "kind": "code",
+      "criterion": "AC-08",
+      "title": "Connect tool request handling to the deployed messages path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/format_translator.py",
+        "modules/gateway/src/proxy/service.py"
+      ],
+      "note": "Local route wiring revalidated by fake-Bedrock tests; deployment is not established.",
+      "planStep": {
+        "id": "live",
+        "title": "Leave deployed reproduction to its assigned validation owner"
+      },
+      "started_at": "2026-10-11T09:02:34.762Z",
+      "finished_at": "2026-10-11T09:28:55.823Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Local route wiring revalidated by fake-Bedrock tests; deployment is not established."
+    },
+    {
+      "id": "AC-08-t1",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Reproduce add-tool call and input token usage against dev",
+      "status": "blocked",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: #7348 owns this check after merge and deployment. No live reproduction performed.",
+      "planStep": {
+        "id": "live",
+        "title": "Leave deployed reproduction to its assigned validation owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #7348 owns this check after merge and deployment. No live reproduction performed."
+    },
+    {
+      "id": "AC-08-t2",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Exercise tool-bearing Messages invocation through fake Bedrock locally",
+      "status": "done",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_routes.py"
+      ],
+      "note": "Revalidated in the 683 passing proxy tests.",
+      "planStep": {
+        "id": "live",
+        "title": "Leave deployed reproduction to its assigned validation owner"
+      },
+      "commits": [
+        "8d2fd6f",
+        "f6c577a"
+      ],
+      "started_at": "2026-10-11T09:28:55.823Z",
+      "finished_at": "2026-10-11T09:28:55.823Z",
+      "run_id": "orch:1a1b486e-f0b5-5f10-86d1-20ae38a9d46e",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the 683 passing proxy tests."
+    }
+  ]
+}

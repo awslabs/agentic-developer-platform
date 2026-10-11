@@ -6,7 +6,7 @@ Defines request/response models for OpenAI, Anthropic, and Bedrock API formats.
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 # ============================================================================
 # Common Enums and Types
@@ -225,6 +225,7 @@ class AnthropicToolResultContent(AnthropicCacheControlMixin):
     type: Literal["tool_result"] = "tool_result"
     tool_use_id: str
     content: str | list[dict[str, Any]]
+    is_error: bool | None = None
 
 
 AnthropicContent = AnthropicTextContent | AnthropicImageContent | AnthropicToolUseContent | AnthropicToolResultContent
@@ -241,27 +242,20 @@ class AnthropicMessage(BaseModel):
     content: str | list[AnthropicContentType]
 
 
-class AnthropicToolInput(BaseModel):
-    """Anthropic tool input schema."""
-
-    type: Literal["object"] = "object"
-    properties: dict[str, Any] | None = None
-    required: list[str] | None = None
-
-
 class AnthropicTool(BaseModel):
     """Anthropic tool definition."""
 
     name: str
     description: str | None = None
-    input_schema: AnthropicToolInput
-    # Issue #4180: tool definitions are one of the highest-value breakpoint
-    # positions (a large, stable tool list is exactly what you want cached), so
-    # the marker must survive validation here too. Note that `tools` is not yet
-    # forwarded to Bedrock at all (#790 / EPIC #745, deliberately out of scope
-    # for this PR) — preserving it here is what makes the marker already correct
-    # on the day #790 wires the field through.
+    input_schema: dict[str, Any]
     cache_control: AnthropicCacheControl | None = None
+
+    @field_validator("input_schema")
+    @classmethod
+    def validate_input_schema(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if value.get("type") != "object":
+            raise ValueError("tool input_schema must have type: object")
+        return value
 
 
 class AnthropicMessagesRequest(BaseModel):
@@ -279,6 +273,11 @@ class AnthropicMessagesRequest(BaseModel):
     tools: list[AnthropicTool] | None = None
     tool_choice: dict[str, Any] | None = None
     metadata: dict[str, Any] | None = None
+    thinking: dict[str, Any] | None = None
+    output_config: dict[str, Any] | None = None
+    anthropic_beta: list[str] | None = None
+
+    model_config = {"extra": "allow"}
 
 
 class AnthropicResponseContent(BaseModel):
@@ -313,11 +312,13 @@ class AnthropicMessagesResponse(BaseModel):
     id: str
     type: Literal["message"] = "message"
     role: Literal["assistant"] = "assistant"
-    content: list[AnthropicResponseContent | AnthropicToolUseContent]
+    content: list[dict[str, Any]]
     model: str
     stop_reason: str | None = None
     stop_sequence: str | None = None
     usage: AnthropicUsage
+
+    model_config = {"extra": "allow"}
 
 
 # ============================================================================
@@ -409,6 +410,8 @@ class BedrockInvokeResponse(BaseModel):
     stop_reason: str | None = None
     stop_sequence: str | None = None
     usage: dict[str, Any]
+
+    model_config = {"extra": "allow"}
 
 
 class BedrockStreamChunk(BaseModel):
