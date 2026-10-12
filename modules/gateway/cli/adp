@@ -1205,7 +1205,13 @@ pinned_token_helper() {
     if [ -n "${ADP_DEPLOYMENT_ID:-}" ]; then
         deployments helper-command "$(adp_path)"
     else
-        python3 -c 'import shlex,sys; print(shlex.join([sys.argv[1], "token"]))' "$(adp_path)"
+        # Legacy single-gateway layout: still pin the tenant resolved at setup
+        # time (#7426), so a helper never asks a multi-tenant user to pick one.
+        python3 - "$(adp_path)" <<'PINNED'
+import os, shlex, sys
+pins = [f"{key}={os.environ[key]}" for key in ("ADP_TENANT_ID", "ADP_TENANT_SUB", "ADP_TENANT_SOURCE", "ADP_TENANT_MODE", "ADP_TENANT_MEMBERSHIP") if key in os.environ]
+print(shlex.join(["env", *pins, sys.argv[1], "token"]) if pins else shlex.join([sys.argv[1], "token"]))
+PINNED
     fi
 }
 
@@ -1223,6 +1229,24 @@ cmd_claude_desktop_setup() {
     if [ ! -f "${CONFIG_FILE}" ] || [ ! -f "${TOKEN_FILE}" ] || ! core token >/dev/null 2>&1; then
         print_error "Not signed in. Run 'adp --deployment ${ADP_DEPLOYMENT_NAME:-default} login' first."
         return 3
+    fi
+
+    # The helper runs `adp token`, which needs one tenant. Resolve it now, with
+    # the login that is signed in, so the helper is pinned to the tenant selected
+    # at setup time (like its deployment) and a multi-tenant user gets a tenant
+    # error here rather than a misleading "run adp login" from the helper (#7426).
+    if [ -z "${ADP_TENANT_ID:-}" ] && [ -f "$(adp_dir)/adp-tenant.py" ]; then
+        local tenant_exports tenant_status=0 tenant_errors
+        tenant_errors="$(mktemp)"
+        tenant_exports="$(python3 "$(adp_dir)/adp-tenant.py" --resolve-env "${ADP_TENANT:-}" 2>"${tenant_errors}")" || tenant_status=$?
+        if [ "${tenant_status}" -ne 0 ]; then
+            print_error "No tenant is selected for this login: $(tail -n 1 "${tenant_errors}" | sed 's/^\[ERROR\] //')"
+            print_warning "Run 'adp tenant list', then 'adp tenant use TENANT_ID' (or 'adp --tenant TENANT_ID claude-desktop setup'), and rerun setup."
+            rm -f "${tenant_errors}"
+            return 4
+        fi
+        rm -f "${tenant_errors}"
+        eval "${tenant_exports}"
     fi
 
     local gateway_url
@@ -1290,12 +1314,15 @@ HELPER
 
     local http_status model_count
     if [ "${check}" = true ]; then
-        local token response curl_status=0
-        if ! token="$("${helper_path}" 2>/dev/null)" \
+        local token response curl_status=0 helper_errors
+        helper_errors="$(mktemp)"
+        if ! token="$("${helper_path}" 2>"${helper_errors}")" \
             || [[ ! "${token}" =~ ${credential_pattern} ]]; then
-            print_error "Credential check failed. Run adp login and retry."
+            print_error "Credential check failed: $(tail -n 1 "${helper_errors}" 2>/dev/null || printf 'the helper printed no credential')"
+            rm -f "${helper_errors}"
             return 1
         fi
+        rm -f "${helper_errors}"
         response="$(printf 'header = "Authorization: Bearer %s"\n' "${token}" \
             | curl -sS -K - --max-time 10 -w '\n%{http_code}' \
                 "${gateway_url}/v1/models?client=claude-desktop" 2>/dev/null)" || curl_status=$?
@@ -1316,13 +1343,13 @@ HELPER
     if [ "${json}" = true ]; then
         if [ "${check}" = true ]; then
             jq -n --arg helper_path "${helper_path}" --arg base_url "${gateway_url}" \
-                --arg deployment "${ADP_DEPLOYMENT_NAME:-default}" --arg http_status "${http_status}" \
+                --arg deployment "${ADP_DEPLOYMENT_NAME:-default}" --arg tenant "${ADP_TENANT_ID:-}" --arg http_status "${http_status}" \
                 --argjson model_count "${model_count}" \
-                '{helper_path: $helper_path, base_url: $base_url, deployment: $deployment, settings_written: false, http_status: ($http_status | tonumber), model_count: $model_count}'
+                '{helper_path: $helper_path, base_url: $base_url, deployment: $deployment, tenant: (if $tenant == "" then null else $tenant end), settings_written: false, http_status: ($http_status | tonumber), model_count: $model_count}'
         else
             jq -n --arg helper_path "${helper_path}" --arg base_url "${gateway_url}" \
-                --arg deployment "${ADP_DEPLOYMENT_NAME:-default}" \
-                '{helper_path: $helper_path, base_url: $base_url, deployment: $deployment, settings_written: false}'
+                --arg deployment "${ADP_DEPLOYMENT_NAME:-default}" --arg tenant "${ADP_TENANT_ID:-}" \
+                '{helper_path: $helper_path, base_url: $base_url, deployment: $deployment, tenant: (if $tenant == "" then null else $tenant end), settings_written: false}'
         fi
         return 0
     fi
@@ -1335,6 +1362,7 @@ HELPER
     printf 'Base URL: %s\n' "${gateway_url}"
     printf 'Authentication: Bearer token\n'
     printf 'Credential helper: %s\n' "${helper_path}"
+    printf 'Tenant: %s (pinned in the helper; rerun setup after adp tenant use to change it)\n' "${ADP_TENANT_ID:-single-tenant login}"
     printf 'Models: %s/v1/models?client=claude-desktop (deployment-entitled profiles)\n' "${gateway_url}"
     printf 'Claude Desktop gateway settings are not publicly documented; no Desktop settings were changed.\n'
 }

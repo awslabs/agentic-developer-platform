@@ -146,8 +146,11 @@ The first command prints the proposed provider (ADP gateway), Anthropic Messages
 base URL (`<your gateway>/api`), bearer authentication scheme, absolute helper
 path (`~/.adp/bin/adp-claude-desktop-token`), and the endpoint listing models
 available to your deployment and account. The helper uses ADP's existing login
-and refreshes tokens as needed. A subsequent `adp deployment use` does not
-retarget it; rerun setup under a new selection to change its target. Setup is
+and refreshes tokens as needed. Setup also resolves your tenant (`adp tenant
+use TENANT_ID` first if your login can see more than one) and pins it in the
+helper beside the deployment. A subsequent `adp deployment use` or `adp tenant
+use` does not retarget it; rerun setup under a new selection to change its
+target. Setup is
 repeatable and does not modify Claude Desktop or Claude Code settings. Use
 `--json` for `helper_path`, `base_url`, `deployment`, and `settings_written`
 (`false`).
