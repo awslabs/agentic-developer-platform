@@ -18,7 +18,7 @@ from src.agentauth.chat_data_routes import bearer, contract_errors
 from src.agentauth.chat_data_routes import runtime as sandbox_runtime
 from src.agentauth.chat_delivery import ChatDeliveryRelay
 from src.agentauth.chat_history_store import ChatHistoryStore
-from src.agentauth.chat_model_execution import ChatModelExecution
+from src.agentauth.chat_model_execution import ChatModelExecution, CrewModelIdentity
 from src.agentauth.chat_model_stream import MEDIA_TYPE, model_stream_response
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_user_turn import load_user_turn, verify_user_turn
@@ -29,6 +29,7 @@ from src.agentauth.store import AuthorityStoreError
 from src.agentauth.task_runtime_routes import SdkRequest
 from src.agentauth.workload import WORKLOAD_HEADER, KubernetesWorkloadVerifier, WorkloadRefusedError
 from src.orchestration.chat_data_migration import _owns_context_row
+from src.proxy.bedrock_principal import read_routing_run
 from src.shared.database import get_db
 
 
@@ -94,7 +95,16 @@ class SandboxModelKeysRequest(BaseModel):
     session_id: Identifier
 
 
-async def _sandbox_launch(request: Request, token: str, services, run_id: str, session_id: str, operation: str = "model.invoke"):
+async def _sandbox_launch(
+    request: Request,
+    token: str,
+    services,
+    run_id: str,
+    session_id: str,
+    operation: str = "model.invoke",
+    *,
+    crew_run: bool = False,
+):
     authority, capabilities = services
     pod = await run_in_threadpool(authority.workloads.verify, request.headers.get(WORKLOAD_HEADER, ""))
     if pod.namespace != "adp-gateway-agents" or pod.service_account != "adp-chat-sandbox":
@@ -104,7 +114,39 @@ async def _sandbox_launch(request: Request, token: str, services, run_id: str, s
     require_sandbox_run(pod, launch.session_run_id or launch.run_id)
     if pod.uid != launch.sandbox_uid or pod.image_digest != launch.image_digest:
         raise WorkloadRefusedError("chat sandbox binding refused")
-    return authority, launch, now
+    crew_identity = None
+    if crew_run:
+        asserted = request.headers.get("x-agent-runid")
+        if not launch.session_run_id:
+            if asserted:
+                raise ChatAuthorizationRefusedError("chat crew run refused")
+        else:
+            if not asserted:
+                raise ChatAuthorizationRefusedError("chat crew run required")
+            try:
+                row = await read_routing_run(
+                    asserted,
+                    expected_sandbox_uid=pod.uid,
+                    expected_session_run_id=launch.session_run_id,
+                )
+            except Exception as exc:
+                raise ChatAuthorizationUnavailableError("chat crew run unavailable") from exc
+            if (
+                not row
+                or row.get("kind") != "crew"
+                or row.get("status") != "active"
+                or row.get("is_human_rooted") is not True
+                or row.get("tenant_id") != launch.tenant_id
+                or row.get("user_id") != launch.user_id
+                or row.get("root_human_id") != launch.user_id
+                or row.get("session_id") != launch.session_id
+                or row.get("lease_generation") != launch.lease_generation
+                or row.get("target_kind") != "eks-pod"
+                or row.get("target_ref") != pod.name
+            ):
+                raise ChatAuthorizationRefusedError("chat crew run refused")
+            crew_identity = CrewModelIdentity(run_id=asserted, root_human_id=row["root_human_id"])
+    return authority, launch, now, crew_identity
 
 
 @router.post("/v1/chat/model/keys")
@@ -128,7 +170,7 @@ async def sandbox_model_decision(
     services=Depends(sandbox_runtime),
     db: AsyncSession = Depends(get_db),
 ) -> JSONResponse:
-    authority, launch, now = await _sandbox_launch(request, token, services, body.run_id, body.session_id)
+    authority, launch, now, _ = await _sandbox_launch(request, token, services, body.run_id, body.session_id)
     _, capabilities = services
     record = await run_in_threadpool(authority.store.authority.load_execution, invocation_id=launch.run_id, tenant_id=launch.tenant_id)
     grant = await run_in_threadpool(
@@ -211,7 +253,7 @@ async def sandbox_model_invoke(
     services=Depends(sandbox_runtime),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    authority, launch, _ = await _sandbox_launch(request, token, services, body.run_id, body.session_id)
+    authority, launch, _, crew_identity = await _sandbox_launch(request, token, services, body.run_id, body.session_id, crew_run=True)
     selected = await sandbox_model_decision(
         SandboxModelRequest(run_id=body.run_id, session_id=body.session_id, nonce=secrets.token_hex(32), model_policy_contract=1),
         request,
@@ -224,8 +266,8 @@ async def sandbox_model_invoke(
         raise ChatAuthorizationRefusedError("chat model lease changed")
 
     async def authorize():
-        _, current, _ = await _sandbox_launch(request, token, services, body.run_id, body.session_id)
-        if current != launch:
+        _, current, _, current_crew = await _sandbox_launch(request, token, services, body.run_id, body.session_id, crew_run=True)
+        if current != launch or current_crew != crew_identity:
             raise ChatAuthorizationRefusedError("chat model lease changed")
         await run_in_threadpool(_accepted_turn, authority, launch)
 
@@ -234,6 +276,7 @@ async def sandbox_model_invoke(
         await authorize()
         return model_stream_response(
             ChatModelExecution(authority, db),
+            crew_identity=crew_identity,
             launch=launch,
             operation_id=body.operation_id,
             model_id=result["model_policy"]["decision"]["resolved_model_id"],
@@ -243,6 +286,7 @@ async def sandbox_model_invoke(
         )
 
     receipt = await ChatModelExecution(authority, db).execute(
+        crew_identity=crew_identity,
         launch=launch,
         operation_id=body.operation_id,
         model_id=result["model_policy"]["decision"]["resolved_model_id"],
@@ -299,7 +343,7 @@ async def sandbox_turn_next(
     token: str = Depends(bearer),
     services=Depends(sandbox_runtime),
 ) -> JSONResponse:
-    authority, launch, now = await _sandbox_launch(request, token, services, body.run_id, body.session_id, "turn.next")
+    authority, launch, now, _ = await _sandbox_launch(request, token, services, body.run_id, body.session_id, "turn.next")
     message_ref, protected = await run_in_threadpool(_accepted_turn, authority, launch)
     _, capabilities = services
     history = ChatHistoryStore(authority.context_table, capabilities)

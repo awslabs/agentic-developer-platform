@@ -3,6 +3,7 @@
 from botocore.exceptions import BotoCoreError, ClientError
 
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError, ChatLaunchStore
+from src.agentauth.chat_crew_run import CrewRunConflictError, current_crew_store
 from src.agentauth.chat_delivery import load_registered_delivery
 from src.agentauth.chat_history_write import ChatHistoryConflictError
 from src.agentauth.chat_pre_admission_cleanup import recover_bound_cleanup
@@ -49,7 +50,7 @@ def resume_supervisor_turn(authority, capabilities, body, role, bindings, *, now
                     delivery.session_id,
                 ):
                     raise ChatAuthorizationRefusedError("chat predecessor owner changed")
-                if not fence_expired_session(authority, capabilities, owner, now=now):
+                if not fence_expired_session(authority, capabilities, owner, now=now, crew_store=current_crew_store()):
                     return {**response, "state": "session_pending", "session_mode": "persistent"}
                 previous_delivery = load_registered_delivery(authority, owner.run_id, owner.tenant_id)
                 previous = store._read(f"TENANT#{owner.tenant_id}", f"EXEC#{owner.run_id}") or {}
@@ -84,6 +85,19 @@ def resume_supervisor_turn(authority, capabilities, body, role, bindings, *, now
                 raise ChatAuthorizationRefusedError("chat cleanup pod refused")
             cleanup = recover_bound_cleanup(authority, delivery, pointer, execution, removed=removed, now=now, creation=creation)
             if cleanup["removed"]:
+                if creation is not None and "crew_run_id" in creation:
+                    crew_store = current_crew_store()
+                    crew_run_id = creation["crew_run_id"]["S"]
+                    try:
+                        crew_store.revoke_for_lease(
+                            tenant_id=delivery.tenant_id,
+                            session_id=delivery.session_id,
+                            lease_generation=int(creation["crew_lease_generation"]["N"]),
+                            expected_run_id=crew_run_id,
+                        )
+                    except CrewRunConflictError:
+                        if crew_store.read_run(crew_run_id) is not None:
+                            raise ChatHistoryConflictError("crew creation binding changed; retry") from None
                 publish_pre_admission_terminal_delivery(authority, delivery)
             return {**response, **cleanup}
         if removed:
@@ -129,7 +143,7 @@ def resume_supervisor_turn(authority, capabilities, body, role, bindings, *, now
         )
         if launch.session_run_id:
             response.update(session_mode="persistent", session_run_id=launch.session_run_id)
-            if fence_expired_session(authority, capabilities, launch, now=now):
+            if fence_expired_session(authority, capabilities, launch, now=now, crew_store=current_crew_store()):
                 response["recovery_required"] = True
                 execution = store._read(f"TENANT#{tenant}", f"EXEC#{body.run_id}")
                 checks[1] = {"ConditionCheck": evidence._unchanged(execution)}

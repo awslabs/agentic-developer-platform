@@ -108,7 +108,7 @@ def publish_notification(authority, sessions, item, *, now, transport=input_tran
     return "published"
 
 
-def recover_notification_page(authority, sessions, *, now, cursor=None, transport=input_transport, capabilities=None):
+def recover_notification_page(authority, sessions, *, now, cursor=None, transport=input_transport, capabilities=None, crew_store=None):
     page = authority.context_table.query(
         KeyConditionExpression=Key("PK").eq("chat-notifications"),
         ConsistentRead=True,
@@ -120,7 +120,16 @@ def recover_notification_page(authority, sessions, *, now, cursor=None, transpor
             if item["SK"].startswith("cleanup#"):
                 if capabilities is None:
                     raise ChatAuthorizationRefusedError("chat cleanup authority unavailable")
-                publish_session_cleanup(authority, capabilities, item, now=now, transport=transport)
+                from src.agentauth.chat_crew_run import current_crew_store
+
+                publish_session_cleanup(
+                    authority,
+                    capabilities,
+                    item,
+                    now=now,
+                    transport=transport,
+                    crew_store=crew_store if crew_store is not None else current_crew_store(),
+                )
                 continue
             publish_notification(authority, sessions, item, now=now, transport=transport)
         except Exception:

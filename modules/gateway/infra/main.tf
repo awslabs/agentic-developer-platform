@@ -1806,6 +1806,30 @@ module "github_auth_broker" {
   depends_on = [module.cognito, module.cloudfront]
 }
 
+# Persistent chat run bindings share the worker run table, but only the gateway
+# writes their lease-scoped rows; the supervisor has no direct table permission.
+resource "aws_iam_role_policy" "gateway_crew_run_binding" {
+  count = local.worker_events_table != "" && local.worker_events_key != "" ? 1 : 0
+  name  = "${local.name_prefix}-gateway-crew-run-binding"
+  role  = local.gateway_service_irsa_role_name
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query"]
+        Resource = ["arn:aws:dynamodb:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:table/${local.worker_events_table}"]
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"]
+        Resource = [local.worker_events_key]
+      }
+    ]
+  })
+}
+
 # IAM policy for Gateway IRSA role to access identity-index table
 resource "aws_iam_role_policy" "gateway_identity_index" {
   name = "${local.name_prefix}-policy-gateway-identity-index"

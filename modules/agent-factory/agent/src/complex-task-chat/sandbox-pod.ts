@@ -13,6 +13,7 @@ export interface SandboxPodInput {
   sessionId?: string;
   sessionMode?: 'ephemeral' | 'persistent';
   ownerKey?: string;
+  runBindingId?: string;
 }
 
 export function sandboxCreationName(runId: string): string {
@@ -40,6 +41,9 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
   const persistent = input.sessionMode === 'persistent';
   if (persistent && !/^[a-f0-9]{52}$/.test(input.ownerKey ?? '')) {
     throw new Error('Persistent Crew requires a trusted owner-bound volume key');
+  }
+  if (persistent && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(input.runBindingId ?? '')) {
+    throw new Error('Persistent Crew requires a minted run binding');
   }
   return {
     apiVersion: 'v1',
@@ -104,7 +108,8 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
           { name: 'ADP_WORKLOAD_TOKEN_FILE', value: '/var/run/adp-model/token' },
           { name: 'CLAUDE_CONFIG_DIR', value: '/tmp/workspace/.claude' },
           { name: 'HOME', value: '/tmp/workspace' },
-          ...(persistent ? [{ name: 'KIROCREW_HOME', value: '/tmp/workspace' }] : []),
+          ...(persistent ? [{ name: 'KIROCREW_HOME', value: '/tmp/workspace' },
+            { name: 'ADP_RUN_ID', value: input.runBindingId! }] : []),
         ],
         volumeMounts: [
           { name: 'sandbox-identity', mountPath: '/var/run/adp-model', readOnly: true },

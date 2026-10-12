@@ -86,11 +86,11 @@ spec:
         object.spec.containers[0].resources.limits['ephemeral-storage'] == '4Gi'
       message: Crew pod resources must stay within the reviewed budget
     - expression: >-
-        size(object.spec.containers[0].env) == 11 &&
+        size(object.spec.containers[0].env) == 12 &&
         object.spec.containers[0].env.all(e, has(e.value) && !has(e.valueFrom) &&
           e.name in ['ADP_CHAT_MODEL_POLICY_ENABLED', 'ADP_CHAT_DATA_ENABLED',
             'ADP_CHAT_DATA_URL', 'CONTEXT_STRATEGY', 'MEMORY_STRATEGY',
-            'ARTIFACT_STRATEGY', 'ADP_WORKLOAD_TOKEN_FILE', 'CLAUDE_CONFIG_DIR', 'HOME', 'NODE_EXTRA_CA_CERTS', 'KIROCREW_HOME']) &&
+            'ARTIFACT_STRATEGY', 'ADP_WORKLOAD_TOKEN_FILE', 'CLAUDE_CONFIG_DIR', 'HOME', 'NODE_EXTRA_CA_CERTS', 'KIROCREW_HOME', 'ADP_RUN_ID']) &&
         object.spec.containers[0].env.exists_one(entry, entry.name == 'NODE_EXTRA_CA_CERTS' && entry.value == '/var/run/adp-chat-ca/ca.crt') &&
         object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CHAT_MODEL_POLICY_ENABLED' && e.value == 'true') &&
         object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CHAT_DATA_ENABLED' && e.value == 'true') &&
@@ -101,6 +101,7 @@ spec:
         object.spec.containers[0].env.exists_one(e, e.name == 'CLAUDE_CONFIG_DIR' && e.value == '/tmp/workspace/.claude') &&
         object.spec.containers[0].env.exists_one(e, e.name == 'HOME' && e.value == '/tmp/workspace') &&
         object.spec.containers[0].env.exists_one(e, e.name == 'KIROCREW_HOME' && e.value == '/tmp/workspace') &&
+        object.spec.containers[0].env.exists_one(e, e.name == 'ADP_RUN_ID' && e.value.matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) &&
         object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CHAT_DATA_URL' && e.value == 'https://chat-sandbox-gateway.adp-gateway.svc:8443')
       message: Chat Crew podes cannot inherit service credentials or configuration
     - expression: >-

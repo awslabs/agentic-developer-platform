@@ -1,0 +1,474 @@
+{
+  "version": 2,
+  "issue": 7199,
+  "updated_at": "2026-10-12T11:05:21.855Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/run-binding",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "binding",
+      "title": "Give each admitted session a trusted human-rooted model identity",
+      "status": "done",
+      "taskIds": [
+        "COS-S02-AC01-c1",
+        "COS-S02-AC01-c-wire",
+        "COS-S02-AC01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "revocation",
+      "title": "Stop old session identities from authorizing model calls",
+      "status": "done",
+      "taskIds": [
+        "COS-S02-AC02-c1",
+        "COS-S02-AC02-t1",
+        "COS-S02-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "isolation",
+      "title": "Keep another user’s pod from spending against this session",
+      "status": "done",
+      "taskIds": [
+        "COS-S02-AC03-c1",
+        "COS-S02-AC03-t1",
+        "COS-S02-AC03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "authorization",
+      "title": "Prevent untrusted callers from forging or revoking attribution",
+      "status": "done",
+      "taskIds": [
+        "COS-S02-AC04-c1",
+        "COS-S02-AC04-t1",
+        "COS-S02-AC04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "visibility",
+      "title": "Make the attributed session visible after rollout",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S02-AC05-c1",
+        "COS-S02-AC05-t1",
+        "COS-S02-AC05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S02-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S02-AC01",
+      "title": "Mint a lease-scoped human-rooted crew run in the gateway",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_crew_run.py",
+        "modules/gateway/src/agentauth/chat_data_routes.py"
+      ],
+      "note": "Prior completion retained. Minting implementation is unchanged; creation-receipt and Crew-store tests pass in the 138-test run.",
+      "planStep": {
+        "id": "binding",
+        "title": "Give each admitted session a trusted human-rooted model identity"
+      },
+      "commits": [
+        "a3cc627"
+      ],
+      "started_at": "2026-10-12T07:22:01.808Z",
+      "finished_at": "2026-10-12T07:38:33.037Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained. Minting implementation is unchanged; creation-receipt and Crew-store tests pass in the 138-test run."
+    },
+    {
+      "id": "COS-S02-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S02-AC01",
+      "title": "Mint before pod creation and pass the run ID into the pod",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-admission.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-completion.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts"
+      ],
+      "note": "Prior completion retained. Worker implementation was neither changed nor retested in this repair.",
+      "planStep": {
+        "id": "binding",
+        "title": "Give each admitted session a trusted human-rooted model identity"
+      },
+      "commits": [
+        "06c5859"
+      ],
+      "started_at": "2026-10-12T07:38:33.037Z",
+      "finished_at": "2026-10-12T07:38:33.037Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Worker implementation was neither changed nor retested in this repair."
+    },
+    {
+      "id": "COS-S02-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S02-AC01",
+      "title": "Prove mint, pod environment and resolver attribution with emulator and supervisor tests",
+      "status": "done",
+      "covers": [
+        "COS-S02-AC01-c1",
+        "COS-S02-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_crew_run.py",
+        "modules/gateway/tests/agentauth/test_chat_sandbox_creation.py",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-admission.test.ts"
+      ],
+      "note": "Gateway creation and Crew tests passed. Prior worker-test status is retained, not freshly verified.",
+      "planStep": {
+        "id": "binding",
+        "title": "Give each admitted session a trusted human-rooted model identity"
+      },
+      "commits": [
+        "639a024"
+      ],
+      "started_at": "2026-10-12T07:38:33.037Z",
+      "finished_at": "2026-10-12T07:38:33.037Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Gateway creation and Crew tests passed. Prior worker-test status is retained, not freshly verified."
+    },
+    {
+      "id": "COS-S02-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S02-AC02",
+      "title": "Revoke crew runs when their leases fence, expire or end",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_crew_run.py",
+        "modules/gateway/src/agentauth/chat_session_cleanup.py",
+        "modules/gateway/src/agentauth/chat_session_recovery.py",
+        "modules/gateway/src/agentauth/chat_teardown.py",
+        "modules/gateway/src/agentauth/chat_supervisor_resume.py",
+        "modules/gateway/src/proxy/bedrock_principal.py"
+      ],
+      "note": "Repaired COS-S02-R1: confirmed pre-admission removal revokes the protected receipt's run and generation using expected_run_id. Resume retries finish cleanup without deleting a successor binding. Local changes are uncommitted.",
+      "planStep": {
+        "id": "revocation",
+        "title": "Stop old session identities from authorizing model calls"
+      },
+      "commits": [
+        "0d21eb6"
+      ],
+      "started_at": "2026-10-12T07:38:33.037Z",
+      "finished_at": "2026-10-12T07:54:44.085Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Repaired COS-S02-R1: confirmed pre-admission removal revokes the protected receipt's run and generation using expected_run_id. Resume retries finish cleanup without deleting a successor binding. Local changes are uncommitted."
+    },
+    {
+      "id": "COS-S02-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S02-AC02",
+      "title": "Prove a revoked ID is refused by an uncached resolver in emulator tests",
+      "status": "done",
+      "covers": [
+        "COS-S02-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_crew_run.py"
+      ],
+      "note": "Crew-run emulator suite passed within the 138-test verification run.",
+      "planStep": {
+        "id": "revocation",
+        "title": "Stop old session identities from authorizing model calls"
+      },
+      "commits": [
+        "15b0692"
+      ],
+      "started_at": "2026-10-12T07:54:44.085Z",
+      "finished_at": "2026-10-12T07:54:44.085Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Crew-run emulator suite passed within the 138-test verification run."
+    },
+    {
+      "id": "COS-S02-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S02-AC02",
+      "title": "Prove lease fencing and expiry cannot leave a spendable binding",
+      "status": "done",
+      "covers": [
+        "COS-S02-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_session_cleanup.py",
+        "modules/gateway/tests/agentauth/test_chat_session_recovery.py",
+        "modules/gateway/tests/agentauth/test_chat_crew_run.py",
+        "modules/gateway/tests/agentauth/test_chat_turn_mailbox.py",
+        "modules/gateway/tests/agentauth/test_chat_sandbox_creation.py"
+      ],
+      "note": "Added three regression cases proving confirmed removal clears the run and marker, replacement minting succeeds at the same generation, failures before/after revocation are retryable, and stale cleanup preserves the replacement. Reproduced failure before the fix. Relevant recovery and teardown suites pass; unchanged mailbox evidence is retained.",
+      "planStep": {
+        "id": "revocation",
+        "title": "Stop old session identities from authorizing model calls"
+      },
+      "commits": [
+        "bf86b1e"
+      ],
+      "started_at": "2026-10-12T07:54:44.085Z",
+      "finished_at": "2026-10-12T07:54:44.085Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Added three regression cases proving confirmed removal clears the run and marker, replacement minting succeeds at the same generation, failures before/after revocation are retryable, and stale cleanup preserves the replacement. Reproduced failure before the fix. Relevant recovery and teardown suites pass; unchanged mailbox evidence is retained."
+    },
+    {
+      "id": "COS-S02-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S02-AC03",
+      "title": "Bind crew attribution to the owning caller and tenant",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_model.py",
+        "modules/gateway/src/proxy/bedrock_principal.py",
+        "modules/gateway/src/budget/run_binding.py"
+      ],
+      "note": "Prior completion retained. Model authorization and routing implementation remain unchanged.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep another user’s pod from spending against this session"
+      },
+      "commits": [
+        "b4297be",
+        "46bd728"
+      ],
+      "started_at": "2026-10-12T08:10:32.275Z",
+      "finished_at": "2026-10-12T08:27:03.917Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained. Model authorization and routing implementation remain unchanged."
+    },
+    {
+      "id": "COS-S02-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S02-AC03",
+      "title": "Prove matching ownership resolves in gateway emulator tests",
+      "status": "done",
+      "covers": [
+        "COS-S02-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_crew_run.py"
+      ],
+      "note": "Matching-owner Crew resolution tests passed within the current verification run.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep another user’s pod from spending against this session"
+      },
+      "commits": [
+        "127e57b"
+      ],
+      "started_at": "2026-10-12T07:57:51.013Z",
+      "finished_at": "2026-10-12T07:57:51.013Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Matching-owner Crew resolution tests passed within the current verification run."
+    },
+    {
+      "id": "COS-S02-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S02-AC03",
+      "title": "Prove cross-user and cross-tenant reuse fails in gateway emulator tests",
+      "status": "done",
+      "covers": [
+        "COS-S02-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_crew_model.py",
+        "modules/gateway/tests/agentauth/test_chat_model_execution.py",
+        "modules/gateway/tests/budget/test_run_binding.py"
+      ],
+      "note": "Prior completion retained. These unchanged scoped-model and budget suites were not rerun in this bounded cleanup repair.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep another user’s pod from spending against this session"
+      },
+      "commits": [
+        "a86aa98"
+      ],
+      "started_at": "2026-10-12T08:27:03.917Z",
+      "finished_at": "2026-10-12T08:27:03.917Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. These unchanged scoped-model and budget suites were not rerun in this bounded cleanup repair."
+    },
+    {
+      "id": "COS-S02-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S02-AC04",
+      "title": "Restrict crew-run create and revoke routes to the supervisor",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_data_routes.py",
+        "modules/gateway/src/agentauth/chat_crew_run.py"
+      ],
+      "note": "Existing supervisor authorization remains unchanged. Inspected the repair's use of validated creation/removal receipts and conditional revocation; no new caller-selected authority is introduced.",
+      "planStep": {
+        "id": "authorization",
+        "title": "Prevent untrusted callers from forging or revoking attribution"
+      },
+      "commits": [
+        "a330636"
+      ],
+      "started_at": "2026-10-12T07:57:51.013Z",
+      "finished_at": "2026-10-12T08:02:31.415Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Existing supervisor authorization remains unchanged. Inspected the repair's use of validated creation/removal receipts and conditional revocation; no new caller-selected authority is introduced."
+    },
+    {
+      "id": "COS-S02-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S02-AC04",
+      "title": "Prove supervisor authorization on crew-run routes with gateway tests",
+      "status": "done",
+      "covers": [
+        "COS-S02-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_data_routes.py",
+        "modules/gateway/tests/agentauth/test_chat_sandbox_creation.py",
+        "modules/gateway/tests/auth/test_mounted_route_identity_coverage.py"
+      ],
+      "note": "Route and creation authorization suites passed, including foreign-pod cleanup rejection with an active Crew binding. Prior authentication-inventory evidence is retained; that inventory suite was not rerun.",
+      "planStep": {
+        "id": "authorization",
+        "title": "Prevent untrusted callers from forging or revoking attribution"
+      },
+      "commits": [
+        "eae7f08"
+      ],
+      "started_at": "2026-10-12T08:02:31.415Z",
+      "finished_at": "2026-10-12T08:02:31.415Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Route and creation authorization suites passed, including foreign-pod cleanup rejection with an active Crew binding. Prior authentication-inventory evidence is retained; that inventory suite was not rerun."
+    },
+    {
+      "id": "COS-S02-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S02-AC04",
+      "title": "Prove sandbox capability and human JWT cannot call the writer",
+      "status": "done",
+      "covers": [
+        "COS-S02-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_data_routes.py"
+      ],
+      "note": "Route rejection tests passed using synthetic credentials and substituted identity responses; this is not live authentication evidence.",
+      "planStep": {
+        "id": "authorization",
+        "title": "Prevent untrusted callers from forging or revoking attribution"
+      },
+      "commits": [
+        "5e64ce6"
+      ],
+      "started_at": "2026-10-12T08:02:31.415Z",
+      "finished_at": "2026-10-12T08:02:31.415Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Route rejection tests passed using synthetic credentials and substituted identity responses; this is not live authentication evidence."
+    },
+    {
+      "id": "COS-S02-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S02-AC05",
+      "title": "Ensure usage and activity read crew rows as human-rooted",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_model.py",
+        "modules/gateway/src/agentauth/chat_model_execution.py",
+        "modules/gateway/src/agentauth/chat_model_stream.py",
+        "modules/gateway/src/usage/service.py",
+        "modules/gateway/alembic/versions/090_crew_usage_root.py"
+      ],
+      "note": "Prior completion retained. Usage, activity, and migration implementation remain unchanged.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Make the attributed session visible after rollout"
+      },
+      "commits": [
+        "26ad3b3"
+      ],
+      "started_at": "2026-10-12T08:02:31.415Z",
+      "finished_at": "2026-10-12T08:10:32.275Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Usage, activity, and migration implementation remain unchanged."
+    },
+    {
+      "id": "COS-S02-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S02-AC05",
+      "title": "Prove usage and activity mapping of crew rows with local tests",
+      "status": "done",
+      "covers": [
+        "COS-S02-AC05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_crew_model.py",
+        "modules/gateway/tests/agentauth/test_chat_crew_run.py",
+        "modules/gateway/tests/usage/test_service.py",
+        "modules/gateway/tests/migrations/test_090_crew_usage_root.py"
+      ],
+      "note": "Prior completion and PostgreSQL-specific limitations retained. This repair does not freshly establish the full usage/activity/migration criterion.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Make the attributed session visible after rollout"
+      },
+      "commits": [
+        "905079a"
+      ],
+      "started_at": "2026-10-12T08:10:32.275Z",
+      "finished_at": "2026-10-12T08:10:32.275Z",
+      "run_id": "orch:66a0065a-1569-5b3d-bb6e-a4db8822c904",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and PostgreSQL-specific limitations retained. This repair does not freshly establish the full usage/activity/migration criterion."
+    },
+    {
+      "id": "COS-S02-AC05-t2",
+      "kind": "test",
+      "criterion": "COS-S02-AC05",
+      "title": "Verify one live turn in dev through usage logs and activity UI",
+      "status": "blocked",
+      "covers": [
+        "COS-S02-AC05-c1"
+      ],
+      "files": [],
+      "note": "Unchanged, operator-owned post-deployment acceptance. Not attempted; outside the code-merge decision.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Make the attributed session visible after rollout"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged, operator-owned post-deployment acceptance. Not attempted; outside the code-merge decision."
+    }
+  ]
+}

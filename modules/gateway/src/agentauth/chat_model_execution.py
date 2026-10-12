@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import time
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
@@ -47,6 +47,12 @@ _RECEIPT_FIELDS = frozenset(
         "error_code",
     }
 )
+
+
+@dataclass(frozen=True)
+class CrewModelIdentity:
+    run_id: str
+    root_human_id: str
 
 
 async def resolve_chat_provider(db, launch, model_id):
@@ -152,7 +158,11 @@ class ChatModelExecution:
                 except asyncio.CancelledError:
                     pass
 
-    async def execute(self, *, launch, operation_id, model_id, request, authorize, on_event=None):
+    async def execute(self, *, launch, operation_id, model_id, request, authorize, on_event=None, crew_identity=None):
+        if bool(launch.session_run_id) != (crew_identity is not None) or (
+            crew_identity is not None and crew_identity.root_human_id != launch.user_id
+        ):
+            raise ChatAuthorizationRefusedError("chat model crew identity refused")
         try:
             encoded = canonical_model_json(request)
         except rfc8785.CanonicalizationError as error:
@@ -187,6 +197,9 @@ class ChatModelExecution:
         started = time.monotonic()
         try:
             context, target = await self.readiness(self.db, launch, model_id)
+            if crew_identity is not None:
+                context._crew_root_human_id = crew_identity.root_human_id
+                context._crew_root_run_id = crew_identity.run_id
             binding = {"model_id": model_id, "transport": "anthropic_messages"}
             quote = await quote_request(json.dumps({"model": model_id, **request}, separators=(",", ":")).encode(), "/v1/messages")
             posture = await self.enforcement.prepare_enforcement_context(context, launch.run_id)
@@ -272,7 +285,7 @@ class ChatModelExecution:
                 latency_ms=latency_ms,
                 status_code=200,
                 request_id=accounting_id,
-                agent_run_id=launch.run_id,
+                agent_run_id=crew_identity.run_id if crew_identity is not None else launch.run_id,
                 pricing_decision=decision,
                 provider_request_id=result["provider_request_id"],
                 bedrock_account_id=target.account_id,

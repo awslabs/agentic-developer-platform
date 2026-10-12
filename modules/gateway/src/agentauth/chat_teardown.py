@@ -7,10 +7,11 @@ from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAut
 
 
 class ChatTeardown:
-    def __init__(self, authority, launches):
+    def __init__(self, authority, launches, crew_store=None):
         self.authority = authority
         self.store = authority.store
         self.launches = launches
+        self.crew_store = crew_store
 
     def observe(self, body, role, bindings, *, removed, now):
         pointer = self.store._read(f"INVOCATION#{body.run_id}", "DISPATCH") or {}
@@ -57,6 +58,8 @@ class ChatTeardown:
         field = "removed_at" if removed else "exited_at"
         if previous is not None and field in previous:
             self._persist(previous, previous, pointer, metadata, launch)
+            if removed:
+                self._revoke_crew(launch)
             return True
         observed = (
             self.authority.workloads.is_absent(name=body.pod_name)
@@ -79,7 +82,13 @@ class ChatTeardown:
         if fenced_absence:
             receipt.update(exit_evidence={"S": "lease_fenced_absence"}, removed_at={"N": str(now)})
         self._persist(receipt, previous, pointer, metadata, launch)
+        if removed:
+            self._revoke_crew(launch)
         return True
+
+    def _revoke_crew(self, launch):
+        if self.crew_store is not None and launch.session_run_id:
+            self.crew_store.revoke_for_lease(tenant_id=launch.tenant_id, session_id=launch.session_id, lease_generation=launch.lease_generation)
 
     def _unchanged(self, item):
         fields = [field for field in item if field not in {"pk", "sk"}]

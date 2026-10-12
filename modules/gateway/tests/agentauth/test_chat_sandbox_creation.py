@@ -6,6 +6,7 @@ import os
 from dataclasses import replace
 from datetime import UTC, datetime
 
+import boto3
 import pytest
 from botocore.exceptions import EndpointConnectionError
 
@@ -13,6 +14,7 @@ from src.agentauth.bootstrap import BootstrapRefusedError, envelope_digest
 from src.agentauth.chat_admission import admit
 from src.agentauth.chat_cancellation import CancelTurn, ChatCancellation
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError
+from src.agentauth.chat_crew_run import CrewRunStore
 from src.agentauth.chat_session_mailbox import AcceptedTurn, ChatSessionMailbox
 from src.agentauth.workload import VerifiedPod
 from tests.agentauth import test_chat_pre_admission_cleanup as cleanup
@@ -28,6 +30,140 @@ transport = cleanup.transport
 fixtures = cleanup.fixtures
 recovery = cleanup.recovery
 RESERVE = "/internal/v1/agent/chat/data/reserve"
+
+
+@pytest.fixture
+def crew_store(runtime, unbound, monkeypatch):
+    registry = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName="crew-creation-runs",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"}, {"AttributeName": "arrived_at", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "arrived_at", "AttributeType": "S"}],
+    )
+    crew = CrewRunStore(registry)
+    monkeypatch.setattr("src.agentauth.chat_data_routes.current_crew_store", lambda: crew)
+    monkeypatch.setattr("src.agentauth.chat_session_recovery.current_crew_store", lambda: crew)
+    monkeypatch.setattr("src.agentauth.chat_supervisor_resume.current_crew_store", lambda: crew)
+    monkeypatch.setattr("src.agentauth.chat_data_routes._get_context_table", lambda: runtime[2])
+    monkeypatch.setattr(runtime[1].workloads, "find_reserved_sandbox", lambda **_: None)
+    mailbox = ChatSessionMailbox(runtime[2])
+    owner = ("tenant", "team", "human")
+    mailbox.select_mode(session_id="session-a", owner=owner, mode="persistent", now=runtime[-1])
+    mailbox.accept(session_id="session-a", owner=owner, turn=AcceptedTurn(turn_id="run-write", message=unbound[2]["message"]), now=runtime[-1])
+    return crew
+
+
+@pytest.mark.parametrize("created", [False, True])
+@pytest.mark.parametrize("lost_reply", [False, True])
+async def test_crew_mint_receipt_survives_lost_response_and_creation_retry(client, runtime, unbound, crew_store, monkeypatch, created, lost_reply):
+    crew = crew_store
+    assert (await reserve(client, unbound)).status_code == 200
+    body = {
+        "session_id": "session-a",
+        "target_kind": "eks-pod",
+        "target_ref": unbound[0].name,
+        "run_id": "run-write",
+        "envelope_digest": envelope_digest(unbound[2]),
+    }
+    headers = {"X-Adp-Producer-Proof": proof(envelope_digest(body))}
+    original_mint = crew.mint
+
+    def mint(**arguments):
+        run_id = original_mint(**arguments)
+        if lost_reply:
+            raise EndpointConnectionError(endpoint_url="https://dynamodb.test")
+        return run_id
+
+    monkeypatch.setattr(crew, "mint", mint)
+    minted = await client.post("/internal/v1/agent/chat/crew-run", json=body, headers=headers)
+    assert minted.status_code == (503 if lost_reply else 201), minted.text
+    run_id = creation(runtime)["crew_run_id"]["S"]
+    if not lost_reply:
+        assert run_id == minted.json()["run_id"]
+    assert (await client.post("/internal/v1/agent/chat/crew-run", json=body, headers=headers)).status_code == 409
+    monkeypatch.setattr(runtime[1].workloads, "find_reserved_sandbox", lambda **_: unbound[0] if created else None)
+    for _restart in range(2):
+        resumed = await recovery.resume(client, runtime)
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["crew_run_id"] == run_id
+        assert resumed.json().get("sandbox_uid") == (unbound[0].uid if created else None)
+    assert crew.table.scan()["Count"] == 2
+    assert crew.revoke_for_lease(tenant_id="tenant", session_id="session-a", lease_generation=1)
+    assert (await recovery.resume(client, runtime)).status_code == 409
+
+
+@pytest.mark.parametrize("revoke_failure", [None, "before", "after"])
+async def test_pre_admission_removal_revokes_crew_and_preserves_replacement(
+    client, runtime, unbound, crew_store, transport, monkeypatch, revoke_failure
+):
+    assert (await reserve(client, unbound)).status_code == 200
+    body = {
+        "session_id": "session-a",
+        "target_kind": "eks-pod",
+        "target_ref": unbound[0].name,
+        "run_id": "run-write",
+        "envelope_digest": envelope_digest(unbound[2]),
+    }
+    minted = await client.post("/internal/v1/agent/chat/crew-run", json=body, headers={"X-Adp-Producer-Proof": proof(envelope_digest(body))})
+    assert minted.status_code == 201, minted.text
+    run_id = minted.json()["run_id"]
+    saved_creation = creation(runtime)
+    assert saved_creation["crew_run_id"] == {"S": run_id}
+    assert saved_creation["crew_lease_generation"] == {"N": "1"}
+    replacement_body = {"session_id": "session-a", "target_kind": "eks-pod", "target_ref": "replacement-pod"}
+    replacement_headers = {"X-Adp-Producer-Proof": proof(envelope_digest(replacement_body))}
+    assert (await client.post("/internal/v1/agent/chat/crew-run", json=replacement_body, headers=replacement_headers)).status_code == 409
+
+    unbound[1]["exited"] = True
+    resumed = await recovery.resume(client, runtime)
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["state"] == "pre_admission_cleanup"
+    assert (await cleanup.removal(client, runtime, unbound, pod_uid="foreign-pod-uid")).status_code == 404
+    assert (await cleanup.removal(client, runtime, unbound)).json()["removed"] is False
+    assert crew_store.read_run(run_id)["status"] == "active"
+    assert crew_store.table.scan()["Count"] == 2
+    transport.client.send_message.assert_not_called()
+
+    unbound[1]["absent"] = True
+    original_revoke = crew_store.revoke_for_lease
+    if revoke_failure is not None:
+
+        def unavailable(**arguments):
+            if revoke_failure == "after":
+                original_revoke(**arguments)
+            raise EndpointConnectionError(endpoint_url="https://dynamodb.test")
+
+        monkeypatch.setattr(crew_store, "revoke_for_lease", unavailable)
+        removed = await cleanup.removal(client, runtime, unbound)
+        assert removed.status_code == 503, removed.text
+        assert "removed_at" in cleanup.receipt(runtime)
+        transport.client.send_message.assert_not_called()
+        monkeypatch.setattr(crew_store, "revoke_for_lease", original_revoke)
+        retried = await recovery.resume(client, runtime)
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["removed"] is True
+
+    removed = await cleanup.removal(client, runtime, unbound)
+    assert removed.status_code == 200, removed.text
+    assert removed.json()["removed"] is True
+    assert crew_store.read_run(run_id) is None
+    assert crew_store.table.scan()["Count"] == 0
+    assert runtime[1].store._read("CHAT-LAUNCH#run-write", "LAUNCH") is None
+    assert creation(runtime) == saved_creation
+    assert transport.client.send_message.call_count == 1
+
+    replacement = await client.post("/internal/v1/agent/chat/crew-run", json=replacement_body, headers=replacement_headers)
+    assert replacement.status_code == 201, replacement.text
+    assert replacement.json()["lease_generation"] == minted.json()["lease_generation"]
+    replacement_run_id = replacement.json()["run_id"]
+    assert replacement_run_id != run_id
+    replacement_rows = crew_store.table.scan()["Items"]
+    for response in (await recovery.resume(client, runtime), await cleanup.removal(client, runtime, unbound)):
+        assert response.status_code == 200, response.text
+        assert response.json()["removed"] is True
+    assert crew_store.table.scan()["Items"] == replacement_rows
+    assert crew_store.read_run(replacement_run_id)["status"] == "active"
+    assert transport.client.send_message.call_count == 1
 
 
 @pytest.fixture

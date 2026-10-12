@@ -215,6 +215,16 @@ async def reserved_amount(model):
     return Decimal(value.decode().split(":")[0])
 
 
+async def test_ephemeral_model_call_rejects_asserted_crew_run(model):
+    response = await model.client.post(
+        "/v1/chat/model/invoke",
+        json={"run_id": "run-user", "session_id": "session-a", "operation_id": "call-1", "request": REQUEST},
+        headers={"x-agent-runid": "foreign-crew-run"},
+    )
+    assert response.status_code == 404, response.text
+    model.provider.assert_not_awaited()
+
+
 async def test_owner_route_calls_provider_once_and_settles_measured_usage(model):
     response = await invoke(model)
     assert response.status_code == 200, response.text

@@ -56,7 +56,7 @@ def test_upgrade_from_either_inventory_preserves_rows_and_rolls_back(pg_url, ini
                 connection.execute(
                     text("INSERT INTO crew_executors (id,tenant_id,user_id,generation) VALUES ('merge-executor','merge-org','merge-owner',1)")
                 )
-        upgrade(pg_url, "head")
+        upgrade(pg_url, "089_merge_dev_box_crew")
         with engine.connect() as connection:
             schema = inspect(connection)
             assert {"dev_boxes", "crew_executors"} <= set(schema.get_table_names())

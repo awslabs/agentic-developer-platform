@@ -15,6 +15,7 @@ class UsageLog(Base, TenantMixin):
     department_id: Mapped[str] = mapped_column(String(255), nullable=False)
     team_id: Mapped[str] = mapped_column(String(255), nullable=False)
     user_id: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    root_human_id: Mapped[str | None] = mapped_column(String(255))
     account_type: Mapped[str] = mapped_column(String(20), nullable=False, default="human")  # human/service
     model: Mapped[str] = mapped_column(String(255), nullable=False)
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False)

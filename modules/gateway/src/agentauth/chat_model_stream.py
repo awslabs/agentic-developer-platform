@@ -26,7 +26,7 @@ class ModelStreamingResponse(StreamingResponse):
                 await self.body_iterator.aclose()
 
 
-def model_stream_response(service, *, launch, operation_id, model_id, request, authorize, on_event=None):
+def model_stream_response(service, *, launch, operation_id, model_id, request, authorize, on_event=None, crew_identity=None):
     try:
         encoded = canonical_model_json(request)
     except rfc8785.CanonicalizationError as error:
@@ -69,7 +69,13 @@ def model_stream_response(service, *, launch, operation_id, model_id, request, a
         async def produce():
             try:
                 receipt = await service.execute(
-                    launch=launch, operation_id=operation_id, model_id=model_id, request=request, authorize=authorize, on_event=emit
+                    launch=launch,
+                    operation_id=operation_id,
+                    model_id=model_id,
+                    request=request,
+                    authorize=authorize,
+                    on_event=emit,
+                    crew_identity=crew_identity,
                 )
                 await queue.put({"type": "receipt", "receipt": receipt})
             except Exception as error:

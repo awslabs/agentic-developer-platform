@@ -976,7 +976,7 @@ class TestJoinKeyIsEventIdNotTheRowRunIdAttribute:
 
         await resolver.resolve(RUN_ID)
 
-        assert table.queries[-1]["ExpressionAttributeNames"] == {"#status": "status"}
+        assert table.queries[-1]["ExpressionAttributeNames"] == run_binding_module._PROJECTION_NAMES
         assert "#status" in table.queries[-1]["ProjectionExpression"]
 
     @pytest.mark.asyncio

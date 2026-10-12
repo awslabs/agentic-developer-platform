@@ -259,8 +259,11 @@ _CACHE_PREFIX = "runbind"
 # ever bound, and no attribution ever published, silently, in every environment
 # (found live during the #4591 smoke). It must travel through the ``#status``
 # alias in _PROJECTION_NAMES below.
-_PROJECTION = "user_id, tenant_id, root_human_id, is_human_rooted, correlation_id, #status, arrived_at"
-_PROJECTION_NAMES = {"#status": "status"}
+_PROJECTION = (
+    "user_id, tenant_id, root_human_id, is_human_rooted, correlation_id, #status, arrived_at, #kind, "
+    "lease_expires_at, session_id, lease_generation, expires_at, target_kind, target_ref"
+)
+_PROJECTION_NAMES = {"#status": "status", "#kind": "kind"}
 
 # The two principal kinds ``root_human_id`` can name. Issue #4337 D4: DERIVED from
 # the row's ``is_human_rooted`` flag, never a new column and never a value any
@@ -495,6 +498,8 @@ class RunBindingResolver:
             # the ingress-write race pin "unknown" for the whole run lifetime,
             # turning a millisecond race into a run-long outage.
             return None
+        if row.get("kind") == "crew":
+            return row
 
         # Issue #4346: `correlation_id` normalizes to "" for chat-originated runs —
         # the chat row writer (agent-factory ingest `invocation_logger`) never writes
@@ -617,6 +622,14 @@ def verify_row_matches_caller(
     row_user = str(row.get("user_id") or "")
     row_root_human = str(row.get("root_human_id") or "")
     row_status = str(row.get("status") or "")
+
+    if row.get("kind") == "crew":
+        import time
+
+        if row_status != "active" or int(row.get("expires_at") or 0) <= time.time():
+            raise RunBindingError("terminal_run", "Crew lease is no longer active.")
+        if not row_root_human or row_user != row_root_human or row.get("is_human_rooted") is not True:
+            raise RunBindingError("missing_run_owner", "Crew run owner is invalid.")
 
     # Property 2 (B1): the row is the authority, the caller merely asserts.
     if not row_tenant or row_tenant != caller_org_id:

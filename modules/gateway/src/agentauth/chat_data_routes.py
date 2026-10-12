@@ -6,11 +6,13 @@ import json
 import os
 import time
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from functools import lru_cache
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -25,7 +27,7 @@ from starlette.responses import JSONResponse, Response
 from src.activity.chat_work import read_work
 from src.activity.routes import get_activity_service
 from src.agentauth.bootstrap import BootstrapRefusedError, envelope_digest
-from src.agentauth.chat_admission import admit, renew_lease, root_identity
+from src.agentauth.chat_admission import PERSISTENT_LEASE_SECONDS, admit, renew_lease, root_identity
 from src.agentauth.chat_artifact import (
     MAX_ARTIFACT_BYTES,
     ArtifactCreate,
@@ -44,6 +46,7 @@ from src.agentauth.chat_capability import (
     ChatCapabilityInvalidError,
     Identifier,
 )
+from src.agentauth.chat_crew_run import CrewRunConflictError, CrewRunStore, current_crew_store
 from src.agentauth.chat_draft import ChatDraftConflictError, ChatDraftStore, DraftWrite
 from src.agentauth.chat_followup_activation import activate_followup
 from src.agentauth.chat_followup_admission import claim_followup, pending_mailbox_root, previous_delivery_complete
@@ -79,6 +82,7 @@ from src.agentauth.workload import WORKLOAD_HEADER, KubernetesWorkloadVerifier, 
 from src.auth.dependencies import get_current_user
 from src.orchestration import chat_history
 from src.orchestration.intake_wiring import _get_context_table
+from src.proxy.bedrock_principal import routing_user
 from src.shared.database import get_db, get_session_factory
 from src.shared.identity.workspaces import primary_team_for_workspace
 from src.shared.models.organization import User
@@ -796,6 +800,150 @@ async def download_artifact(
     )
 
 
+class CrewRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    session_id: Identifier
+    target_kind: Literal["eks-pod", "ec2-instance"]
+    target_ref: Identifier
+    run_id: Identifier | None = None
+    envelope_digest: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+
+
+def crew_run_store():
+    return current_crew_store()
+
+
+@router.post("/internal/v1/agent/chat/crew-run", dependencies=[Depends(enabled)])
+@contract_errors
+async def mint_crew_run(
+    body: CrewRunRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    store: CrewRunStore = Depends(crew_run_store),
+    services=Depends(runtime),
+):
+    bindings = [binding for binding in root_bindings() if binding.source == "chat" and binding.chat_supervisor_role]
+    role = await verify_producer(
+        request.headers.get(PROOF_HEADER, ""),
+        envelope_digest(body.model_dump(exclude_none=True)),
+        allowed_roles={binding.chat_supervisor_role for binding in bindings},
+    )
+    context_table = _get_context_table()
+    if context_table is None:
+        raise HTTPException(503, detail={"error": "chat_authority_unavailable"})
+    header = await run_in_threadpool(
+        lambda: context_table.get_item(Key={"PK": f"session#{body.session_id}", "SK": "header"}, ConsistentRead=True).get("Item")
+    )
+    now = clock()
+    if (
+        not header
+        or header.get("status") != "active"
+        or header.get("sessionMode") != "persistent"
+        or header.get("sessionState") in {"ending", "ended", "recovering"}
+        or not isinstance(header.get("tenantId"), str)
+        or not isinstance(header.get("ownerUserId"), str)
+        or isinstance(header.get("ttl"), bool)
+        or not isinstance(header.get("ttl"), int | Decimal)
+        or header["ttl"] <= now
+    ):
+        raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
+    tenant_id, user_id = header["tenantId"], header["ownerUserId"]
+    if role not in {binding.chat_supervisor_role for binding in bindings if binding.tenant_id == tenant_id}:
+        raise HTTPException(403, "forbidden")
+    user = await routing_user(db, user_id)
+    if user is None or user.user_kind != "human" or user.org_id != tenant_id:
+        raise HTTPException(404, detail={"error": "chat_member_unavailable"})
+    previous = header.get("chatLease")
+    previous_generation = previous.get("generation") if isinstance(previous, dict) else 0
+    if (
+        isinstance(previous_generation, bool)
+        or not isinstance(previous_generation, int | Decimal)
+        or int(previous_generation) != previous_generation
+        or previous_generation < 0
+    ):
+        raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
+    generation = int(previous_generation) + 1
+    if generation < 1:
+        raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
+    lease_expires_at = min(now + PERSISTENT_LEASE_SECONDS, int(header["ttl"]))
+    creation_update = None
+    if (body.run_id is None) != (body.envelope_digest is None):
+        raise ChatAuthorizationRefusedError("crew creation identity required")
+    if body.run_id is not None:
+        authority, capabilities = services
+        resumed = await run_in_threadpool(resume_supervisor_turn, authority, capabilities, body, role, bindings, now=now)
+        if (
+            resumed.get("state") != "creation_reserved"
+            or resumed.get("session_id") != body.session_id
+            or resumed.get("pod_name") != body.target_ref
+            or body.target_kind != "eks-pod"
+            or resumed.get("sandbox_uid")
+            or resumed.get("crew_run_id")
+        ):
+            raise ChatHistoryConflictError("crew creation already bound or changed")
+        creation = await run_in_threadpool(authority.store._read, f"CHAT-LAUNCH#{body.run_id}", "CREATION")
+        if not creation or any(
+            creation["binding"]["M"].get(field) != {"S": value}
+            for field, value in (
+                ("tenant_id", tenant_id),
+                ("user_id", user_id),
+                ("session_id", body.session_id),
+                ("pod_name", body.target_ref),
+            )
+        ):
+            raise ChatAuthorizationRefusedError("crew creation owner changed")
+        creation_update = ChatTeardown(authority, capabilities.launches)._unchanged(creation)
+        creation_update["ConditionExpression"] += " AND attribute_not_exists(crew_run_id)"
+        for field in ("Key", "ExpressionAttributeValues"):
+            creation_update[field] = TypeDeserializer().deserialize({"M": creation_update[field]})
+    try:
+        run_id = await run_in_threadpool(
+            store.mint,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            session_id=body.session_id,
+            lease_generation=generation,
+            lease_expires_at=lease_expires_at,
+            target_kind=body.target_kind,
+            target_ref=body.target_ref,
+            now=now,
+            creation_update=creation_update,
+        )
+    except CrewRunConflictError:
+        raise HTTPException(409, detail={"error": "crew_lease_already_bound"}) from None
+    return JSONResponse({"run_id": run_id, "lease_generation": generation}, status_code=201, headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/internal/v1/agent/chat/crew-run/{run_id}", dependencies=[Depends(enabled)])
+@contract_errors
+async def revoke_crew_run(run_id: Identifier, request: Request, store: CrewRunStore = Depends(crew_run_store)):
+    bindings = [binding for binding in root_bindings() if binding.source == "chat" and binding.chat_supervisor_role]
+    role = await verify_producer(
+        request.headers.get(PROOF_HEADER, ""),
+        envelope_digest({"run_id": run_id}),
+        allowed_roles={binding.chat_supervisor_role for binding in bindings},
+    )
+    item = await run_in_threadpool(store.read_run, run_id)
+    if not item or item.get("kind") != "crew":
+        raise HTTPException(404, detail={"error": "unknown_run"})
+    if role not in {binding.chat_supervisor_role for binding in bindings if binding.tenant_id == item.get("tenant_id")}:
+        raise HTTPException(403, "forbidden")
+    try:
+        revoked = await run_in_threadpool(
+            store.revoke_for_lease,
+            tenant_id=item["tenant_id"],
+            session_id=item["session_id"],
+            lease_generation=int(item["lease_generation"]),
+            expected_run_id=run_id,
+        )
+    except CrewRunConflictError:
+        raise HTTPException(409, detail={"error": "crew_lease_changed"}) from None
+    if not revoked:
+        raise HTTPException(409, detail={"error": "crew_lease_changed"})
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/internal/v1/agent/chat/data/admit", dependencies=[Depends(enabled)])
 @contract_errors
 async def admit_chat(body: AdmissionRequest, request: Request, services=Depends(runtime), db: AsyncSession = Depends(get_db)):
@@ -919,7 +1067,7 @@ async def observe_teardown(body, request, services, *, removed):
         receipt = await run_in_threadpool(resume_supervisor_turn, authority, capabilities, body, role, bindings, now=clock(), removed=True)
         return receipt.get("removed") is True
     return await run_in_threadpool(
-        ChatTeardown(authority, capabilities.launches).observe,
+        ChatTeardown(authority, capabilities.launches, crew_store=current_crew_store() if removed else None).observe,
         body,
         role,
         bindings,

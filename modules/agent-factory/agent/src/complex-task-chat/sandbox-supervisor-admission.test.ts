@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import type { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
+import { canonicalJson } from '../invocability-probe/canonical-json';
 import { admitSandboxPod, registeredSandboxAssignment, sandboxPodExited, waitForSandboxExit, withAdmittedSandboxPod } from './sandbox-supervisor-admission';
-import { buildSandboxPod } from './sandbox-pod';
+import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
 import { gatewayBinding } from './sandbox-gateway.fixture';
 import type { SandboxPodApi } from './sandbox-launcher';
+import { reconcileSupervisorDelivery } from './sandbox-supervisor-completion';
 
 const assignment = {
   runId: 'run-a', sessionId: 'session-a', envelopeDigest: 'a'.repeat(64), gatewayUrl: 'https://gateway.example.test',
@@ -19,6 +21,61 @@ const load = jest.fn(() => async () => ({ accessKeyId: 'TESTKEY', secretAccessKe
 const send = jest.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(receipt))) as jest.MockedFunction<typeof fetch>;
 
 beforeEach(() => { load.mockClear(); send.mockClear(); });
+
+test.each(['gateway', 'create', 'mint-response', 'create-response'])('recovers the reserved Crew binding after a lost %s handoff', async failure => {
+  const crewRunId = '00000000-0000-4000-8000-000000000001';
+  const name = sandboxCreationName(assignment.runId);
+  const persistent = { ...assignment, sessionMode: 'persistent' as const, ownerKey: 'a'.repeat(52), taskId: 'task-a', sessionGeneration: 1 };
+  let reserved = false;
+  let minted = false;
+  let created = false;
+  let failed = false;
+  const fail = (point: string) => {
+    if (point === failure && !failed) { failed = true; throw new Error('transient handoff failure'); }
+  };
+  const api: jest.Mocked<SandboxPodApi> = {
+    resolveGateway: jest.fn(async () => { fail('gateway'); return gatewayBinding; }),
+    create: jest.fn(async requested => {
+      fail('create');
+      expect(created).toBe(false);
+      expect(requested.spec.containers[0].env).toContainEqual({ name: 'ADP_RUN_ID', value: crewRunId });
+      created = true;
+      fail('create-response');
+      return { metadata: { ...requested.metadata, name, uid: pod.uid }, spec: requested.spec };
+    }),
+    remove: jest.fn(async (_name: string, _uid: string) => {}),
+  };
+  const terminal = { ...receipt, attempt: 1, sandbox_uid: pod.uid, outcome: 'completed', message_id: 'message-a', retryable: false,
+    automatic_replay_permitted: false, accounting_status: 'not_used', terminal: true, finalized_at: 1_800_000_000 };
+  const completion = { ...receipt, task_id: 'task-a', session_generation: 1, attempt: 1, sandbox_uid: pod.uid,
+    processing_lock_released: true, input_acknowledgement_ready: true, completed_at: terminal.finalized_at,
+    delivery_id: `chat-terminal-${createHash('sha256').update(canonicalJson(terminal)).digest('hex')}` };
+  const scope = { run_id: assignment.runId, session_id: assignment.sessionId, task_id: 'task-a', session_generation: 1 };
+  const creation = { ...scope, state: 'creation_reserved', session_mode: 'persistent', pod_name: name,
+    image_digest: assignment.image.split('@')[1], attempt: 1 };
+  const request = jest.fn(async (url: string | URL | Request) => {
+    const path = String(url).split('/').pop();
+    if (path === 'resume') return new Response(JSON.stringify(reserved ? { ...creation,
+      ...(minted ? { crew_run_id: crewRunId } : {}), ...(created ? { sandbox_uid: pod.uid } : {}) } : { ...scope, state: 'unstarted' }));
+    if (path === 'reserve') { reserved = true; return new Response(JSON.stringify({ ...creation, state: 'create' })); }
+    if (path === 'crew-run') {
+      if (minted) return new Response('{}', { status: 409 });
+      minted = true;
+      fail('mint-response');
+      return new Response(JSON.stringify({ run_id: crewRunId, lease_generation: receipt.lease_generation }));
+    }
+    if (path === 'admit') return new Response(JSON.stringify(receipt));
+    if (path === 'commit') return new Response(JSON.stringify({ terminal, completion }));
+    throw new Error('Unexpected operation');
+  }) as unknown as jest.MockedFunction<typeof fetch>;
+  const run = () => reconcileSupervisorDelivery(persistent, api, identity, request, load, {});
+  await expect(run()).rejects.toThrow('transient handoff failure');
+  expect(api.remove).not.toHaveBeenCalled();
+  await expect(run()).resolves.toBeUndefined();
+  expect(request.mock.calls.filter(([url]) => String(url).endsWith('/crew-run'))).toHaveLength(1);
+  expect(request.mock.calls.filter(([url]) => String(url).endsWith('/admit'))).toHaveLength(1);
+  expect(api.create).toHaveBeenCalledTimes(failure === 'create' ? 2 : 1);
+});
 
 test('binds supervisor assignment to the exact gateway-registered queue bytes', () => {
   const raw = '{"message_id":"run-a","session_id":"session-a","task_id":"task-a","session_generation":1,"score":1.0}';
@@ -185,4 +242,43 @@ test('missing terminal proof fails closed at the supervisor deadline', async () 
   await expect(waitForSandboxExit(assignment, pod, identity, poll, load,
     { now: () => elapsed, sleep: async () => { elapsed = 780_001; } })).rejects.toThrow('exit unverified');
   expect(poll).toHaveBeenCalledTimes(1);
+});
+
+
+test('mints persistent identity before pod creation and injects only the returned run ID', async () => {
+  const minted = '00000000-0000-4000-8000-000000000001';
+  const name = sandboxCreationName(assignment.runId);
+  const persistent = { ...assignment, podName: name, sessionMode: 'persistent' as const, ownerKey: 'a'.repeat(52) };
+  const events: string[] = [];
+  const api: jest.Mocked<SandboxPodApi> = {
+    resolveGateway: jest.fn(async () => gatewayBinding),
+    create: jest.fn(async requested => {
+      events.push('create');
+      expect(requested.spec.containers[0].env).toContainEqual({ name: 'ADP_RUN_ID', value: minted });
+      return { metadata: { ...requested.metadata, name, uid: pod.uid }, spec: requested.spec };
+    }),
+    remove: jest.fn(async (_name: string, _uid: string) => {}),
+  };
+  const signed = jest.fn(async (url: string | URL | Request, options?: RequestInit) => {
+    const body = JSON.parse(options!.body as string);
+    if (String(url).endsWith('/crew-run')) {
+      events.push('mint');
+      expect(body).toEqual({ run_id: assignment.runId, envelope_digest: assignment.envelopeDigest,
+        session_id: assignment.sessionId, target_kind: 'eks-pod', target_ref: name });
+      const headers = options!.headers as Record<string, string>;
+      const proof = JSON.parse(Buffer.from(headers['X-Adp-Producer-Proof'], 'base64').toString());
+      expect(proof['x-adp-work-invocation']).toBe(createHash('sha256').update(JSON.stringify(body, Object.keys(body).sort())).digest('hex'));
+      return new Response(JSON.stringify({ run_id: minted, lease_generation: 1 }));
+    }
+    events.push('admit');
+    return new Response(JSON.stringify(receipt));
+  }) as unknown as typeof fetch;
+  await withAdmittedSandboxPod(persistent, api, identity, async () => {}, signed, load);
+  expect(events).toEqual(['mint', 'create', 'admit']);
+  const denied = jest.fn(async () => new Response('refused', { status: 403 })) as unknown as typeof fetch;
+  await expect(withAdmittedSandboxPod(persistent, api, identity, async () => {}, denied, load)).rejects.toThrow('admission refused');
+  expect(api.create).toHaveBeenCalledTimes(1);
+  const bad = jest.fn(async () => new Response(JSON.stringify({ run_id: 'forged', lease_generation: 1 }))) as unknown as typeof fetch;
+  await expect(withAdmittedSandboxPod(persistent, api, identity, async () => {}, bad, load)).rejects.toThrow('mint response invalid');
+  expect(api.create).toHaveBeenCalledTimes(1);
 });

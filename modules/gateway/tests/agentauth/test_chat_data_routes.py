@@ -6,6 +6,7 @@ import os
 from datetime import UTC, datetime
 
 import httpx
+import jwt
 import pytest
 from botocore.exceptions import EndpointConnectionError
 from fastapi import FastAPI
@@ -300,3 +301,86 @@ async def test_supervisor_role_still_requires_body_bound_proof_and_correct_pod(c
     sts["role"] = "worker"
     assert (await admit(client, runtime)).status_code == 403
     assert runtime[1].store._read("CHAT-LAUNCH#run-a", "LAUNCH") is None
+
+
+async def test_crew_writer_requires_supervisor_and_persistent_human_session(client, runtime, sts, monkeypatch):
+    import boto3
+
+    bindings = json.loads(os.environ["ADP_MODEL_ROOT_BINDINGS"])
+    bindings[0]["chat_supervisor_role"] = SUPERVISOR_ROLE
+    monkeypatch.setenv("ADP_MODEL_ROOT_BINDINGS", json.dumps(bindings))
+    table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName="crew-run-test",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"}, {"AttributeName": "arrived_at", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "arrived_at", "AttributeType": "S"}],
+    )
+    monkeypatch.setattr(chat_data_routes, "current_crew_store", lambda: chat_data_routes.CrewRunStore(table))
+    monkeypatch.setattr(chat_data_routes, "_get_context_table", lambda: runtime[2])
+    runtime[2].put_item(
+        Item={
+            "PK": "session#session-a",
+            "SK": "header",
+            "tenantId": "tenant",
+            "ownerUserId": "human",
+            "sessionMode": "persistent",
+            "sessionState": "idle",
+            "status": "active",
+            "ttl": runtime[-1] + 600,
+        }
+    )
+    body = {"session_id": "session-a", "target_kind": "eks-pod", "target_ref": "chat-pod"}
+    path = "/internal/v1/agent/chat/crew-run"
+    headers = {"X-Adp-Producer-Proof": proof(envelope_digest(body))}
+    human_token = jwt.encode({"sub": "human", "token_use": "access"}, "synthetic-test-key", algorithm="HS256")
+    assert (await client.post(path, json=body, headers={"Authorization": f"Bearer {human_token}"})).status_code == 403
+    sts["role"] = "worker"
+    assert (await client.post(path, json=body, headers={**headers, "Authorization": "Bearer sandbox-capability"})).status_code == 403
+    sts["role"] = "webhook"
+    assert (await client.post(path, json=body, headers=headers)).status_code == 403
+    sts["role"] = "chat-supervisor"
+    assert (await client.post(path, json=body, headers={"X-Adp-Producer-Proof": proof("other-request")})).status_code == 403
+    assert (await client.post(path, json=body, headers={"X-Adp-Producer-Proof": proof(envelope_digest(body), signed=False)})).status_code == 403
+    assert table.scan()["Count"] == 0
+    bindings[0]["tenant_id"] = "tenant-other"
+    monkeypatch.setenv("ADP_MODEL_ROOT_BINDINGS", json.dumps(bindings))
+    assert (await client.post(path, json=body, headers=headers)).status_code == 403
+    bindings[0]["tenant_id"] = "tenant"
+    monkeypatch.setenv("ADP_MODEL_ROOT_BINDINGS", json.dumps(bindings))
+    created = await client.post(path, json=body, headers=headers)
+    assert created.status_code == 201, created.text
+    assert chat_data_routes.CrewRunStore(table).read_run(created.json()["run_id"])["root_human_id"] == "human"
+    assert (await client.post(path, json=body, headers=headers)).status_code == 409
+    runtime[2].update_item(
+        Key={"PK": "session#session-a", "SK": "header"},
+        UpdateExpression="SET chatLease = :lease",
+        ExpressionAttributeValues={":lease": {"generation": 1}},
+    )
+    renewed = await client.post(path, json=body, headers=headers)
+    assert renewed.status_code == 201, renewed.text
+    assert renewed.json()["lease_generation"] == 2
+    run_id = renewed.json()["run_id"]
+    delete_headers = {"X-Adp-Producer-Proof": proof(envelope_digest({"run_id": run_id}))}
+    assert (await client.delete(f"{path}/{run_id}", headers={"Authorization": f"Bearer {human_token}"})).status_code == 403
+    sts["role"] = "worker"
+    assert (await client.delete(f"{path}/{run_id}", headers={**delete_headers, "Authorization": "Bearer sandbox-capability"})).status_code == 403
+    sts["role"] = "webhook"
+    assert (await client.delete(f"{path}/{run_id}", headers=delete_headers)).status_code == 403
+    sts["role"] = "chat-supervisor"
+    assert (await client.delete(f"{path}/{run_id}", headers={"X-Adp-Producer-Proof": proof(envelope_digest(body))})).status_code == 403
+    assert chat_data_routes.CrewRunStore(table).read_run(run_id) is not None
+    bindings[0]["tenant_id"] = "tenant-other"
+    monkeypatch.setenv("ADP_MODEL_ROOT_BINDINGS", json.dumps(bindings))
+    assert (await client.delete(f"{path}/{run_id}", headers=delete_headers)).status_code == 403
+    bindings[0]["tenant_id"] = "tenant"
+    monkeypatch.setenv("ADP_MODEL_ROOT_BINDINGS", json.dumps(bindings))
+    stale_id = "old-crew-run"
+    table.put_item(
+        Item={"event_id": stale_id, "arrived_at": "crew", "kind": "crew", "tenant_id": "tenant", "session_id": "session-a", "lease_generation": 2}
+    )
+    stale_proof = {"X-Adp-Producer-Proof": proof(envelope_digest({"run_id": stale_id}))}
+    assert (await client.delete(f"{path}/{stale_id}", headers=stale_proof)).status_code == 409
+    assert chat_data_routes.CrewRunStore(table).read_run(run_id) is not None
+    assert (await client.delete(f"{path}/{run_id}", headers=delete_headers)).status_code == 204
+    assert chat_data_routes.CrewRunStore(table).read_run(run_id) is None
+    assert (await client.post(path, json=body, headers=headers)).status_code == 201

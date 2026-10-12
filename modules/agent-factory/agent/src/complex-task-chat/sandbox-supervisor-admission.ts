@@ -5,7 +5,7 @@ import { SignatureV4 } from '@smithy/signature-v4';
 import { canonicalJson } from '../invocability-probe/canonical-json';
 import { validateBaseUrl } from '../lib/url-guard';
 import { withSandboxPod, type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher';
-import { validateSandboxAssignment, type SandboxPodInput } from './sandbox-pod';
+import { sandboxCreationName, validateSandboxAssignment, type SandboxPodInput } from './sandbox-pod';
 
 type Credentials = { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
 export type Admission = { run_id: string; session_id: string; lease_generation: number; session_mode?: 'ephemeral' | 'persistent' };
@@ -30,6 +30,7 @@ export type SandboxTerminalReceipt = {
 
 const STS_BODY = 'Action=GetCallerIdentity&Version=2011-06-15';
 const ADMIT_PATH = '/internal/v1/agent/chat/data/admit';
+const CREW_RUN_PATH = '/internal/v1/agent/chat/crew-run';
 const EXIT_PATH = '/internal/v1/agent/chat/data/exit';
 const TEARDOWN_PATH = '/internal/v1/agent/chat/data/teardown';
 const FINALIZE_PATH = '/internal/v1/agent/chat/data/finalize';
@@ -79,21 +80,23 @@ export async function supervisorRequest(
   assignment: Assignment,
   pod: SandboxPodIdentity | null,
   identity: SupervisorIdentity,
-  path: typeof ADMIT_PATH | typeof EXIT_PATH | typeof TEARDOWN_PATH | typeof FINALIZE_PATH | typeof COMPLETE_PATH | typeof RESUME_PATH | typeof RESERVE_PATH | typeof SESSION_COMMIT_PATH,
+  path: typeof ADMIT_PATH | typeof EXIT_PATH | typeof TEARDOWN_PATH | typeof FINALIZE_PATH | typeof COMPLETE_PATH | typeof RESUME_PATH | typeof RESERVE_PATH | typeof SESSION_COMMIT_PATH | typeof CREW_RUN_PATH,
   send: typeof fetch,
   load: typeof fromTokenFile,
 ): Promise<unknown> {
   const url = new URL(assignment.gatewayUrl);
   if (validateBaseUrl(assignment.gatewayUrl) !== assignment.gatewayUrl || url.pathname !== '/' || url.search || url.hash ||
       !RUN.test(assignment.runId) || !RUN.test(assignment.sessionId) || !DIGEST.test(assignment.envelopeDigest) ||
-      (pod === null ? path !== RESUME_PATH && path !== RESERVE_PATH :
+      (pod === null ? path !== RESUME_PATH && path !== RESERVE_PATH && path !== CREW_RUN_PATH :
         !/^chat-turn-[0-9a-f]{12}-[a-z0-9]{1,20}$/.test(pod.name) ||
         !pod.name.startsWith(`chat-turn-${createHash('sha256').update(assignment.sessionRunId ?? assignment.runId).digest('hex').slice(0, 12)}-`) || !/^[a-z0-9-]{8,128}$/.test(pod.uid)) ||
       !ROLE.test(identity.roleArn) || identity.roleArn === identity.workerRoleArn ||
       !identity.tokenFile.startsWith('/var/run/secrets/') || !/^[/][A-Za-z0-9_./-]+$/.test(identity.tokenFile) || identity.tokenFile.split('/').includes('..') || !/^[a-z0-9-]+$/.test(identity.region)) {
     throw new Error('Chat supervisor assignment or dedicated identity unavailable');
   }
-  const body = {
+  const body = path === CREW_RUN_PATH ? { run_id: assignment.runId, envelope_digest: assignment.envelopeDigest,
+    session_id: assignment.sessionId, target_kind: 'eks-pod',
+    target_ref: assignment.podName ?? sandboxCreationName(assignment.runId) } : {
     run_id: assignment.runId,
     envelope_digest: assignment.envelopeDigest,
     ...(path === RESERVE_PATH ? { image_digest: assignment.image.split('@')[1] } : {}),
@@ -139,6 +142,23 @@ export async function supervisorRequest(
   } finally { await reader.cancel(); }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
   catch { throw new Error('Chat sandbox admission response invalid'); }
+}
+
+export async function mintCrewRun(
+  assignment: Assignment,
+  identity: SupervisorIdentity,
+  send: typeof fetch = fetch,
+  load: typeof fromTokenFile = fromTokenFile,
+): Promise<{ run_id: string; lease_generation: number }> {
+  if (assignment.sessionMode !== 'persistent' || !/^[a-f0-9]{52}$/.test(assignment.ownerKey ?? '')) {
+    throw new Error('Persistent Crew requires a trusted owner-bound volume key');
+  }
+  const receipt = await supervisorRequest(assignment, null, identity, CREW_RUN_PATH, send, load) as Record<string, unknown> | null;
+  if (!receipt || typeof receipt.run_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(receipt.run_id) ||
+      !Number.isSafeInteger(receipt.lease_generation) || (receipt.lease_generation as number) < 1) {
+    throw new Error('Crew run mint response invalid');
+  }
+  return receipt as { run_id: string; lease_generation: number };
 }
 
 export async function admitSandboxPod(
@@ -290,7 +310,9 @@ export async function withAdmittedSandboxPod<Result>(
   cleanupOnFailure = true,
 ): Promise<Result> {
   let completed = false;
-  return withSandboxPod(assignment, api, async pod => {
+  const podAssignment = assignment.sessionMode === 'persistent' ?
+    { ...assignment, runBindingId: assignment.runBindingId ?? (await mintCrewRun(assignment, identity, send, load)).run_id } : assignment;
+  return withSandboxPod(podAssignment, api, async pod => {
     const result = await run(pod, await admitSandboxPod(assignment, pod, identity, send, load));
     completed = true;
     return result;

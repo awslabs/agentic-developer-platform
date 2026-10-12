@@ -4,10 +4,12 @@ import hashlib
 from datetime import UTC, datetime
 from types import SimpleNamespace
 
+import boto3
 import pytest
 
 from src.agentauth import chat_data_routes, chat_model
 from src.agentauth.bootstrap import envelope_digest
+from src.agentauth.chat_crew_run import CrewRunStore
 from src.agentauth.chat_session_mailbox import AcceptedTurn, ChatSessionMailbox
 from src.agentauth.external_roots import provision_root
 from src.agentauth.workload import VerifiedPod, WorkloadRefusedError
@@ -27,6 +29,17 @@ store = store_fixture
 sts = sts_fixture
 retained_input_table = retained_input_table_fixture
 PATH = "/v1/chat/turn/next"
+
+
+@pytest.fixture(autouse=True)
+def crew_registry(runtime, monkeypatch):
+    table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName="mailbox-crew-runs",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"}, {"AttributeName": "arrived_at", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "arrived_at", "AttributeType": "S"}],
+    )
+    monkeypatch.setattr(chat_data_routes, "current_crew_store", lambda: CrewRunStore(table))
 
 
 @pytest.fixture

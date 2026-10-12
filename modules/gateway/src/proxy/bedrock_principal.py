@@ -6,10 +6,15 @@ the same tenant verification as run binding. Budget shadow/degraded state is
 never credential authority.
 """
 
+import asyncio
+import time
+from decimal import Decimal
+
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.budget.run_binding import RunBindingError, RunBindingResolver, verify_row_matches_caller
+from src.orchestration.intake_wiring import _get_context_table
 from src.shared.config import get_settings
 from src.shared.exceptions import BedrockGatewayError
 from src.shared.models.organization import User
@@ -31,12 +36,43 @@ async def routing_user(db: AsyncSession, subject: str) -> User | None:
     return await db.scalar(select(User).where(or_(User.id == subject, User.cognito_sub == subject)))
 
 
-async def read_routing_run(run_id: str) -> dict | None:
+async def read_routing_run(run_id: str, *, expected_sandbox_uid: str | None = None, expected_session_run_id: str | None = None) -> dict | None:
     settings = get_settings()
     resolver = RunBindingResolver(table_name=settings.webhook_events_table, aws_region=settings.aws_region)
     # Credential authority needs current lifecycle state, not the budget cache's
     # run-lifetime snapshot. Keep the blocking SDK read off the event loop.
-    return await resolver.read_current(run_id)
+    row = await resolver.read_current(run_id)
+    if row is None or row.get("kind") != "crew":
+        return row
+    table = _get_context_table()
+    if table is None:
+        raise RuntimeError("crew lease context unavailable")
+    header = await asyncio.to_thread(
+        lambda: table.get_item(Key={"PK": f"session#{row.get('session_id')}", "SK": "header"}, ConsistentRead=True).get("Item")
+    )
+    lease = (header or {}).get("chatLease")
+    now = time.time()
+    if (
+        not header
+        or header.get("status") != "active"
+        or header.get("sessionMode") != "persistent"
+        or header.get("sessionState") in {"ending", "ended", "recovering"}
+        or header.get("tenantId") != row.get("tenant_id")
+        or header.get("ownerUserId") != row.get("root_human_id")
+        or header.get("ownerUserId") != row.get("user_id")
+        or not isinstance(lease, dict)
+        or lease.get("generation") != row.get("lease_generation")
+        or not lease.get("sandbox_uid")
+        or not lease.get("run_id")
+        or (expected_sandbox_uid is not None and lease.get("sandbox_uid") != expected_sandbox_uid)
+        or (expected_session_run_id is not None and lease.get("run_id") != expected_session_run_id)
+        or (isinstance(lease.get("expires_at"), bool) or not isinstance(lease.get("expires_at"), int | Decimal))
+        or lease["expires_at"] <= now
+        or (isinstance(header.get("ttl"), bool) or not isinstance(header.get("ttl"), int | Decimal))
+        or header["ttl"] <= now
+    ):
+        return None
+    return row
 
 
 async def resolve_routing_principal(db: AsyncSession, context: TokenContext, *, agent_run_id: str | None = None) -> tuple[TokenContext, str | None]:
@@ -74,6 +110,11 @@ async def resolve_routing_principal(db: AsyncSession, context: TokenContext, *, 
         return context, None
     if user.user_kind != "human":
         raise BedrockRoutingIdentityError("owner_is_not_human")
+    if hosted and row.get("kind") == "crew":
+        if user.id != binding.root_human_id or user.org_id != binding.tenant_id:
+            raise BedrockRoutingIdentityError("run_owner_mismatch")
+        context._crew_root_human_id = user.id
+        context._crew_root_run_id = agent_run_id
     # The person's own hierarchy also governs cloud calls made in another repo
     # workspace. Do not modify the original authentication/attribution context.
     return context.model_copy(update={"user_id": user.id, "org_id": user.org_id, "team_id": user.team_id}), user.id

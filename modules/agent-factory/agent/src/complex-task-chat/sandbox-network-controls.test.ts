@@ -19,7 +19,7 @@ const assignment = {
   gatewayUrl: 'https://gateway.example.test',
 };
 const template = buildSandboxPod(assignment, gatewayBinding);
-const crewTemplate = buildSandboxPod({ ...assignment, sessionId: 'session-a', sessionMode: 'persistent', ownerKey: 'a'.repeat(52) }, gatewayBinding);
+const crewTemplate = buildSandboxPod({ ...assignment, sessionId: 'session-a', sessionMode: 'persistent', ownerKey: 'a'.repeat(52), runBindingId: '00000000-0000-4000-8000-000000000001' }, gatewayBinding);
 
 type Policy = { metadata: { name: string }; spec: NetworkPolicySpec };
 

@@ -66,7 +66,7 @@ test('fresh pod binds the role-free account, short-lived workload token and boun
 });
 
 test('persistent pod selects only Crew without changing ephemeral', () => {
-  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey: 'a'.repeat(52) }, gatewayBinding);
+  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey: 'a'.repeat(52), runBindingId: '00000000-0000-4000-8000-000000000001' }, gatewayBinding);
   const ephemeral = buildSandboxPod(assignment, gatewayBinding);
   expect(crew.metadata.labels).toHaveProperty(['adp.io/crew-pod'], 'true');
   expect(crew.metadata.labels).not.toHaveProperty(['adp.io/chat-sandbox']);
@@ -85,16 +85,18 @@ test('persistent pod selects only Crew without changing ephemeral', () => {
 
 test('Crew home uses only the supplied owner-bound claim, separate from bounded scratch', () => {
   const ownerKey = 'a'.repeat(52);
-  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey }, gatewayBinding);
+  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey, runBindingId: '00000000-0000-4000-8000-000000000001' }, gatewayBinding);
   expect(crew.metadata.labels).toHaveProperty(['adp.io/owner-key'], ownerKey);
   expect(crew.spec.volumes).toContainEqual({ name: 'crew-home',
     persistentVolumeClaim: { claimName: `crew-home-${ownerKey}` } });
   expect(crew.spec.volumes).toContainEqual({ name: 'scratch', emptyDir: { sizeLimit: '2Gi' } });
   expect(crew.spec.containers[0].volumeMounts).toContainEqual({ name: 'crew-home', mountPath: '/tmp/workspace' });
   expect(crew.spec.containers[0].env).toContainEqual({ name: 'KIROCREW_HOME', value: '/tmp/workspace' });
+  expect(crew.spec.containers[0].env).toContainEqual({ name: 'ADP_RUN_ID', value: '00000000-0000-4000-8000-000000000001' });
   const ephemeral = buildSandboxPod({ ...assignment, ownerKey }, gatewayBinding);
   expect(ephemeral.spec.volumes).not.toContainEqual(expect.objectContaining({ name: 'crew-home' }));
   expect(ephemeral.spec.containers[0].env).not.toContainEqual(expect.objectContaining({ name: 'KIROCREW_HOME' }));
+  expect(ephemeral.spec.containers[0].env).not.toContainEqual(expect.objectContaining({ name: 'ADP_RUN_ID' }));
 });
 
 test.each([undefined, '', 'b'.repeat(51), 'z'.repeat(52), 'B'.repeat(52), '../foreign'])
@@ -125,7 +127,7 @@ test('both workload templates bind claims to the owner key and restrict helper m
 
 test('owner claim fixture rejects foreign label, foreign claim and helper write access', () => {
   const ownerKey = 'a'.repeat(52);
-  const crew: any = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey }, gatewayBinding);
+  const crew: any = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey, runBindingId: '00000000-0000-4000-8000-000000000001' }, gatewayBinding);
   const ownerClaimBound = (pod: any) => pod.spec.volumes.filter((volume: any) => volume.name === 'crew-home').length === 1 &&
     pod.spec.volumes.find((volume: any) => volume.name === 'crew-home').persistentVolumeClaim.claimName ===
       `crew-home-${pod.metadata.labels['adp.io/owner-key']}`;
@@ -161,7 +163,7 @@ test('retained EBS class and owner PVC template require explicit owner provision
 
 test('Crew and sandbox select separate admission policies before supervisor permits Crew', () => {
   const manifests = (name: string): any[] => yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s', name), 'utf8'));
-  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey: 'a'.repeat(52) }, gatewayBinding);
+  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey: 'a'.repeat(52), runBindingId: '00000000-0000-4000-8000-000000000001' }, gatewayBinding);
   const sandbox = buildSandboxPod(assignment, gatewayBinding);
   const [crewPolicy, binding] = manifests('chat-crew-pod-admission.yaml');
   const [sandboxPolicy] = manifests('chat-sandbox-admission.yaml');

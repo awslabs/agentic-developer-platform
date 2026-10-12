@@ -7,13 +7,14 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from src.agentauth.chat_admission import _encoded, root_identity
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError, ChatLaunchStore
+from src.agentauth.chat_crew_run import current_crew_store
 from src.agentauth.chat_history_store import ChatHistoryStore
 from src.agentauth.chat_history_write import ChatHistoryConflictError, ChatHistoryWriter
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_teardown import ChatTeardown
 
 
-def fence_expired_session(authority, capabilities, launch, *, now):
+def fence_expired_session(authority, capabilities, launch, *, now, crew_store=None):
     if not launch.session_run_id:
         return False
     store = authority.store
@@ -22,6 +23,8 @@ def fence_expired_session(authority, capabilities, launch, *, now):
     if "chat_session_lost" in metadata:
         if metadata["chat_session_lost"] != {"M": binding}:
             raise ChatAuthorizationRefusedError("chat recovery fence changed")
+        if crew_store is not None:
+            crew_store.revoke_for_lease(tenant_id=launch.tenant_id, session_id=launch.session_id, lease_generation=launch.lease_generation)
         return True
     mailbox = ChatSessionMailbox(authority.context_table)
     header = mailbox._header(launch.session_id, (launch.tenant_id, launch.team_id, launch.user_id), now)
@@ -55,6 +58,8 @@ def fence_expired_session(authority, capabilities, launch, *, now):
             {"ConditionCheck": evidence._unchanged(ChatLaunchStore.item(launch))},
         ],
     )
+    if crew_store is not None:
+        crew_store.revoke_for_lease(tenant_id=launch.tenant_id, session_id=launch.session_id, lease_generation=launch.lease_generation)
     return True
 
 
@@ -81,6 +86,26 @@ def resume_persistent_creation(authority, capabilities, delivery, pointer, execu
         image_digest=binding["image_digest"]["S"],
         session_hash=hashlib.sha256(delivery.session_id.encode()).hexdigest(),
     )
+    crew_receipt = {}
+    if "crew_run_id" in creation:
+        run_id = creation["crew_run_id"]["S"]
+        row = current_crew_store().read_run(run_id)
+        generation = int(creation["crew_lease_generation"]["N"])
+        if (
+            row is None
+            or row.get("kind") != "crew"
+            or row.get("status") != "active"
+            or row.get("is_human_rooted") is not True
+            or row.get("root_human_id") != delivery.user_id
+            or any(row.get(field) != getattr(delivery, field) for field in ("tenant_id", "user_id", "session_id"))
+            or row.get("target_kind") != "eks-pod"
+            or row.get("target_ref") != binding["pod_name"]["S"]
+            or row.get("lease_generation") != generation
+            or row.get("expires_at", 0) <= now
+            or generation != header.get("chatLease", {}).get("generation", 0) + 1
+        ):
+            raise ChatHistoryConflictError("crew creation binding changed")
+        crew_receipt["crew_run_id"] = run_id
     store = authority.store
     _, grant, _ = root_identity(authority, delivery.run_id, pointer["envelope_digest"]["S"], now)
     evidence = ChatTeardown(authority, capabilities.launches)
@@ -113,6 +138,7 @@ def resume_persistent_creation(authority, capabilities, delivery, pointer, execu
         "pod_name": binding["pod_name"]["S"],
         "image_digest": binding["image_digest"]["S"],
         "attempt": int(binding["attempt"]["N"]),
+        **crew_receipt,
         **({"sandbox_uid": pod.uid} if pod is not None else {}),
     }
 

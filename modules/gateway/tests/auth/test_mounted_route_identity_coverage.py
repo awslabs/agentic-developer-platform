@@ -84,6 +84,8 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
         (frozenset({"POST"}), "/internal/v1/agent/chat/data/session/commit"),
         (frozenset({"POST"}), "/internal/v1/agent/chat/data/resume"),
         (frozenset({"POST"}), "/internal/v1/agent/chat/data/reserve"),
+        (frozenset({"POST"}), "/internal/v1/agent/chat/crew-run"),
+        (frozenset({"DELETE"}), "/internal/v1/agent/chat/crew-run/{run_id}"),
         # persona_model_selection.py: STS SigV4 proof via require_agent_transport
         (frozenset({"POST"}), "/internal/v1/agent/persona-model/resolve"),
         # chat_model.py: Kubernetes TokenReview pod identity + live grant + bound dispatch
@@ -231,16 +233,20 @@ class TestReviewedExceptionsAreStable:
         approved image and original pod name. Persistent turn completion uses
         the same body-bound STS supervisor proof and registered tenant/persona
         checks, verifies the original run/attempt/pod binding, and requires a
-        sealed result and owner delivery without removing the live pod, for a
-        total of 23.
+        sealed result and owner delivery without removing the live pod. Crew-run
+        creation verifies body-bound STS supervisor proof and the registered
+        tenant against the active persistent session's human owner. Revocation
+        binds the supervisor proof to the requested run ID, checks its tenant,
+        and conditionally revokes only the matching lease marker, for a total of 25.
         Negative authentication cases live in test_chat_sandbox_exit.py,
         test_chat_teardown.py, test_chat_turn_finalization.py, test_chat_turn_completion.py,
         test_chat_supervisor_resume.py, test_chat_sandbox_creation.py and
-        test_chat_persistent_completion.py.
+        test_chat_persistent_completion.py. Crew-run creation and revocation
+        rejection cases live in test_chat_data_routes.py.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 23, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 23. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 25, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 25. If a new exception was reviewed and added, update this count."
         )
 
     def test_every_exception_exists_in_the_app(self, internal_routes):

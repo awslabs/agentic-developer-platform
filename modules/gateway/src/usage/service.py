@@ -101,6 +101,11 @@ class UsageService(IUsageService):
             department_id=context.department_id,
             team_id=context.team_id,
             user_id=context.user_id,
+            root_human_id=(
+                getattr(context, "_crew_root_human_id", None)
+                if agent_run_id and agent_run_id == getattr(context, "_crew_root_run_id", None)
+                else None
+            ),
             account_type=context.account_type,
             model=model,
             input_tokens=input_tokens,
@@ -387,6 +392,7 @@ class UsageService(IUsageService):
                 "department_id": log.department_id,
                 "team_id": log.team_id,
                 "user_id": log.user_id,
+                "root_human_id": log.root_human_id,
                 "account_type": log.account_type,
                 "model": log.model,
                 "input_tokens": log.input_tokens,

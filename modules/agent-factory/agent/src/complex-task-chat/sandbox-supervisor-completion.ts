@@ -1,17 +1,17 @@
 import { createHash } from 'node:crypto';
 import { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { canonicalJson } from '../invocability-probe/canonical-json';
-import { withSandboxPod, type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher';
+import { type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher';
 import { sandboxCreationName } from './sandbox-pod';
 import {
   COMPLETE_PATH, RESUME_PATH, RESERVE_PATH, SESSION_COMMIT_PATH, SupervisorResponseError, reconcileAdmittedSandbox, supervisorRequest, waitForSandboxRemoval,
-  admitSandboxPod, sandboxPodExited, validateSandboxTerminal,
+  admitSandboxPod, sandboxPodExited, validateSandboxTerminal, withAdmittedSandboxPod,
   type Admission, type RegisteredAssignment, type SandboxTerminalReceipt, type SupervisorIdentity, type SupervisorTiming,
 } from './sandbox-supervisor-admission';
 
 type Restored = ({ pod: SandboxPodIdentity; attempt: number; sessionRunId?: string } &
   ({ state: 'admitted'; admission: Admission; recoveryRequired?: boolean } | { state: 'pre_admission_cleanup' })) |
-  { state: 'queued_completed' } | { state: 'creation_reserved'; attempt: number; pod?: SandboxPodIdentity } |
+  { state: 'queued_completed' } | { state: 'creation_reserved'; attempt: number; pod?: SandboxPodIdentity; crewRunId?: string } |
   { state: 'session_recovery'; assignment: RegisteredAssignment };
 
 async function retrySupervisorRequest(
@@ -69,10 +69,13 @@ export async function restoreSupervisorTurn(
     if (receipt.session_mode !== 'persistent' || receipt.pod_name !== sandboxCreationName(assignment.runId) ||
         receipt.image_digest !== assignment.image.split('@')[1] || typeof receipt.attempt !== 'number' ||
         !Number.isSafeInteger(receipt.attempt) || receipt.attempt < 1 || 'lease_generation' in receipt ||
+        (receipt.crew_run_id !== undefined && (typeof receipt.crew_run_id !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(receipt.crew_run_id))) ||
         (receipt.sandbox_uid !== undefined && (typeof receipt.sandbox_uid !== 'string' || !/^[a-z0-9-]{8,128}$/.test(receipt.sandbox_uid)))) {
       throw new Error('Chat reserved creation recovery invalid');
     }
     return { state: 'creation_reserved', attempt: receipt.attempt,
+      ...(receipt.crew_run_id ? { crewRunId: receipt.crew_run_id as string } : {}),
       ...(receipt.sandbox_uid ? { pod: { name: receipt.pod_name as string, uid: receipt.sandbox_uid as string } } : {}) };
   }
   if (receipt.state === 'queued_completed') {
@@ -164,7 +167,8 @@ export async function reconcileSupervisorDelivery(
   let launchAssignment = resume?.state === 'admitted' && resume.sessionRunId ?
     { ...assignment, sessionMode: 'persistent' as const, sessionRunId: resume.sessionRunId } : assignment;
   if (resume?.state === 'creation_reserved') {
-    launchAssignment = { ...assignment, sessionMode: 'persistent', podName: sandboxCreationName(assignment.runId) };
+    launchAssignment = { ...assignment, sessionMode: 'persistent', podName: sandboxCreationName(assignment.runId),
+      ...(resume.crewRunId ? { runBindingId: resume.crewRunId } : {}) };
     resume = resume.pod ? { state: 'admitted', pod: resume.pod, attempt: resume.attempt,
       admission: await admitSandboxPod(launchAssignment, resume.pod, identity, send, load) } : undefined;
   } else if (!resume) {
@@ -218,9 +222,7 @@ export async function reconcileSupervisorDelivery(
       throw new Error('Chat persistent turn reconciliation deadline exceeded');
     };
     if (resume) await observe(resume.pod, resume.admission);
-    else await withSandboxPod(launchAssignment, api, async pod => {
-      await observe(pod, await admitSandboxPod(launchAssignment, pod, identity, send, load));
-    }, () => false);
+    else await withAdmittedSandboxPod(launchAssignment, api, identity, observe, send, load, false);
     return;
   }
   await reconcileAdmittedSandbox(launchAssignment, api, identity, send, load, timing, {
