@@ -720,6 +720,14 @@ async def _continuation_clock(session, candidate):
 
     if await ancestor_plan(session, plan, execution.accepted_plan_version, node_id=candidate.node_id) is None:
         return False, None
+    if execution.status == "blocked":
+        # A blocked execution has no worker in flight: the runner is waiting on the
+        # input its block names (a human, the budget meter, a provider), not on a
+        # pod. Measuring that wait against the pod deadline failed stories whose
+        # reviewer had exited hours earlier while the engine's own meter was
+        # unreadable (#7467). The runner re-evaluates a block on its own schedule;
+        # a worker that is actually running keeps its clock below.
+        return True, None
     row = await session.get(OrchestrationRunReport, claim.active_run_id)
     if row is None:
         # Protected workers have no SQL run report. Their committed dispatch

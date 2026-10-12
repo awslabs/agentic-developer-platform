@@ -447,6 +447,7 @@ class DispatchPassReport:
     nodes_examined: int = 0
     dispatches_attempted: int = 0
     dispatched: int = 0
+    continued: int = 0  # A stalled, resumed story re-entered its live execution (#7467)
     # A `GenesisRefusedError`: no approval row could root this dispatch. Fail-closed
     # and counted, never a downgrade to an unrooted dispatch.
     genesis_refused: int = 0
@@ -520,6 +521,7 @@ class DispatchPassReport:
                 "nodes_examined": 0,
                 "dispatches_attempted": 0,
                 "dispatched": 0,
+                "continued": 0,
                 "genesis_refused": 0,
                 "undispatchable": 0,
                 "publish_failed": 0,
@@ -1605,6 +1607,83 @@ async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None
             raise _AdmissionUnusedError()
 
 
+async def _continue_stalled_execution(session, node, *, report) -> bool:
+    """Re-enter a live execution the stall watchdog interrupted instead of starting attempt N+1.
+
+    A story the watchdog failed on the engine's clock, and a human then resumed,
+    still owns its execution: the claim is held by this flow and the K2 record is
+    not terminal (awaiting review, merge-ready, deploying). Admitting a new attempt
+    here is refused anyway — the lane is held — and would repeat development that
+    already produced a reviewed pull request. The honest move is the one
+    `resume-continuation` makes for a failed node: put the node back to `running`
+    so the execution runner continues exactly where it was. Only the
+    `node_stalled -> failed`, `node_resumed -> ready` history qualifies; a human
+    who sent a running story back to `ready` asked for a fresh attempt and gets one.
+    """
+    if node.kind != NodeKind.STORY.value or node.attempts < 1:
+        return False
+    recent = (
+        await session.scalars(
+            select(OrchestrationDecision)
+            .where(
+                OrchestrationDecision.org_id == node.org_id,
+                OrchestrationDecision.node_id == node.id,
+                OrchestrationDecision.to_state.is_not(None),
+                OrchestrationDecision.rejection_reason.is_(None),
+            )
+            .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+            .limit(2)
+        )
+    ).all()
+    # The resume route records `failed -> ready` under the kind its table maps for
+    # a failed node (historically `node_stalled`, the kind of the failure it clears),
+    # so the edge and the human actor identify the resume, not the kind. The stall
+    # itself is the engine's `node_stalled` to `failed`.
+    if (
+        len(recent) != 2
+        or (recent[0].from_state, recent[0].to_state, recent[0].actor_kind) != (NodeState.FAILED.value, NodeState.READY.value, ActorKind.HUMAN.value)
+        or recent[1].kind != DecisionKind.NODE_STALLED.value
+        or (recent[1].from_state, recent[1].to_state) != (NodeState.RUNNING.value, NodeState.FAILED.value)
+    ):
+        return False
+    from .execution_state import TERMINAL_EXECUTION_STATUSES, OutcomeKind
+    from .execution_store import load_execution
+    from .handoff import identity_for_attempt
+    from .models import OrchestrationWorkClaim
+
+    identity = await identity_for_attempt(session, org_id=node.org_id, node_id=node.id, attempt=node.attempts)
+    if identity is None:
+        return False
+    loaded = await load_execution(session, identity=identity)
+    if loaded is None or loaded.kind is not OutcomeKind.APPLIED or loaded.record is None or loaded.record.status in TERMINAL_EXECUTION_STATUSES:
+        return False
+    claim = await session.get(OrchestrationWorkClaim, identity.claim_id)
+    if (
+        claim is None
+        or claim.state != "held"
+        or claim.owner_kind != "engine_flow"
+        or claim.owner_ref != node.flow_id
+        or claim.generation != identity.claim_generation
+    ):
+        return False
+    from .dispatch import continue_node_execution
+
+    if not await continue_node_execution(
+        session,
+        node=node,
+        execution_id=loaded.record.id,
+        phase=str(loaded.record.phase),
+        claim_id=identity.claim_id,
+        claim_generation=identity.claim_generation,
+    ):
+        return False
+    report.record(node.org_id, "continued")
+    logger.info(
+        "orchestration dispatch: node %s re-enters execution %s at %s instead of a new attempt", node.id, loaded.record.id, loaded.record.phase
+    )
+    return True
+
+
 async def _dispatch_one(session, node, *, config, report) -> None:
     from .admission_diagnostics import description, safe_claim_code
     from .policy_admission import load_in_force_policy
@@ -1621,6 +1700,8 @@ async def _dispatch_one(session, node, *, config, report) -> None:
         "policy_hash": inputs.policy.policy_hash if inputs.policy else None,
     }
     try:
+        if await _continue_stalled_execution(session, node, report=report):
+            return
         await _dispatch_one_attempt(session, node, config=config, report=report, scope=scope)
     except _AdmissionUnusedError:
         return
