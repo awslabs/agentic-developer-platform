@@ -63,6 +63,7 @@ esac
             "gateway_arn": {"value": GATEWAY_ARN},
             "gateway_url": {"value": URL},
             "kms_key_arn": {"value": KEY_ARN},
+            "caller_role_arn": {"value": ROLE},
             "target_ids": {"value": {}},
         }))
         self.plan = self.directory / "plan.json"
@@ -113,11 +114,24 @@ esac
         release = json.loads((self.release_dir / "release.json").read_text())
         self.assertEqual(release["gateway_id"], "example")
         self.assertEqual(release["kms_key_arn"], KEY_ARN)
+        self.assertEqual(release["caller_role_arn"], ROLE)
         self.assertEqual(release["source_revision"], "a" * 40)
         writes = self.aws_log.read_text()
-        self.assertEqual(writes.count("ssm put-parameter"), 6)
+        self.assertEqual(writes.count("ssm put-parameter"), 7)
         self.assertIn("--name /adp/dev/tools/gateway-id --value example", writes)
+        self.assertIn(f"--name /adp/dev/tools/gateway-url --value {URL}", writes)
+        self.assertIn(f"--name /adp/dev/tools/gateway-arn --value {GATEWAY_ARN}", writes)
+        self.assertIn(f"--name /adp/dev/tools/caller-role-arn --value {ROLE}", writes)
         self.assertIn("--name /adp/dev/tools/release", writes)
+
+    def test_mismatched_caller_role_cannot_publish(self):
+        outputs = json.loads(self.outputs.read_text())
+        outputs["caller_role_arn"]["value"] = f"arn:aws:iam::{ACCOUNT}:role/other-role"
+        self.outputs.write_text(json.dumps(outputs))
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.aws_log.exists())
+        self.assertFalse(self.release_dir.exists())
 
     def test_plan_does_not_apply_or_publish(self):
         self.env["ADP_TOOLS_MODE"] = "plan"

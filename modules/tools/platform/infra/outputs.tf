@@ -10,6 +10,11 @@ output "gateway_url" {
   value = aws_bedrockagentcore_gateway.tools.gateway_url
 }
 
+output "caller_role_arn" {
+  description = "The ADP gateway role allowed to invoke this internal tools gateway."
+  value       = var.adp_gateway_role_arn
+}
+
 output "kms_key_arn" {
   value = aws_kms_key.gateway.arn
 }

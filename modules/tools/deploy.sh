@@ -76,6 +76,7 @@ gateway_id=$(jq -er '.gateway_id.value | select(type == "string" and length > 0)
 jq -e '.gateway_arn.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
 jq -e '.gateway_url.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
 jq -e '.kms_key_arn.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
+jq -e --arg caller "$(jq -r '.adp_gateway_role_arn' "$workdir/variables.tfvars.json")"   '.caller_role_arn.value == $caller' "$workdir/outputs.json" >/dev/null
 
 ready=false
 for attempt in {1..30}; do
@@ -94,9 +95,9 @@ mkdir -p "$release_dir"
 jq -n --slurpfile outputs "$workdir/outputs.json" \
   --arg environment "$environment" --arg source_revision "$ADP_SOURCE_REVISION" \
   --arg definition_revision "$ADP_DEFINITION_REVISION" --arg correlation "${ADP_CORRELATION:-}" \
-  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,targets:$outputs[0].target_ids.value}' > "$release_dir/release.json"
+  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,caller_role_arn:$outputs[0].caller_role_arn.value,targets:$outputs[0].target_ids.value}' > "$release_dir/release.json"
 
-for field in gateway_id gateway_arn gateway_url kms_key_arn targets; do
+for field in gateway_id gateway_arn gateway_url kms_key_arn caller_role_arn targets; do
   if [[ "$field" == targets ]]; then
     value=$(jq -c '.targets' "$release_dir/release.json")
   else

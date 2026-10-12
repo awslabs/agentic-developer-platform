@@ -13,8 +13,8 @@ mock_provider "aws" {
   }
   mock_resource "aws_bedrockagentcore_gateway" {
     defaults = {
-      gateway_arn = "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example"
-      gateway_id  = "example"
+      gateway_arn = "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/adp-tools-example"
+      gateway_id  = "adp-tools-example"
       gateway_url = "https://tools.example.invalid/mcp"
     }
   }
@@ -38,6 +38,27 @@ run "gateway_without_targets" {
   }
   assert {
     condition = (
+      aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].search_type == "SEMANTIC" &&
+      aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].session_configuration[0].session_timeout_in_seconds == 900 &&
+      aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].streaming_configuration[0].enable_response_streaming &&
+      length(aws_bedrockagentcore_gateway.tools.interceptor_configuration) == 0 &&
+      length(aws_iam_role_policy.gateway_interceptor) == 0 &&
+      output.caller_role_arn == var.adp_gateway_role_arn
+    )
+    error_message = "The gateway must enable semantic search, sessions and streaming without a future interceptor."
+  }
+  assert {
+    condition = (
+      jsondecode(aws_iam_role.gateway.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == var.aws_account_id &&
+      jsondecode(aws_iam_role.gateway.assume_role_policy).Statement[0].Condition.ArnLike["aws:SourceArn"] == "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:gateway/adp-tools-*" &&
+      startswith(aws_bedrockagentcore_gateway.tools.gateway_arn, "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:gateway/adp-tools-") &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.adp_gateway_role_arn &&
+      !contains(keys(jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0]), "Condition")
+    )
+    error_message = "Only this account's AgentCore tools gateway may assume its role; direct calls allow only the ADP gateway role."
+  }
+  assert {
+    condition = (
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.adp_gateway_role_arn &&
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Effect == "Deny" &&
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] == var.adp_gateway_role_arn
@@ -48,6 +69,49 @@ run "gateway_without_targets" {
     condition     = length(aws_bedrockagentcore_gateway_target.tools) == 0 && length(aws_iam_role_policy.gateway_targets) == 0
     error_message = "No target or Lambda permission may be created by default."
   }
+}
+
+run "deny_crew_pod_role" {
+  command = apply
+  variables {
+    adp_gateway_role_arn = "arn:aws:iam::123456789012:role/adp-gateway-service"
+  }
+  assert {
+    condition = (
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.adp_gateway_role_arn &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Principal == "*" &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Effect == "Deny" &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Action == "bedrock-agentcore:InvokeGateway" &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Resource == aws_bedrockagentcore_gateway.tools.gateway_arn &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] == var.adp_gateway_role_arn &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] != "arn:aws:iam::123456789012:role/crew-pod"
+    )
+    error_message = "The gateway must explicitly deny InvokeGateway to a different role, including crew pods."
+  }
+}
+
+run "configured_interceptor" {
+  command = apply
+  variables {
+    interceptor_lambda_arn = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+  }
+  assert {
+    condition = (
+      aws_bedrockagentcore_gateway.tools.interceptor_configuration[0].interception_points == toset(["REQUEST", "RESPONSE"]) &&
+      aws_bedrockagentcore_gateway.tools.interceptor_configuration[0].interceptor[0].lambda[0].arn == var.interceptor_lambda_arn &&
+      aws_bedrockagentcore_gateway.tools.interceptor_configuration[0].input_configuration[0].pass_request_headers &&
+      jsondecode(aws_iam_role_policy.gateway_interceptor[0].policy).Statement[0].Resource == var.interceptor_lambda_arn
+    )
+    error_message = "Only the configured interceptor may run at request and response points with forwarded headers."
+  }
+}
+
+run "deny_other_account_interceptor" {
+  command = plan
+  variables {
+    interceptor_lambda_arn = "arn:aws:lambda:us-east-1:000000000000:function:example-interceptor"
+  }
+  expect_failures = [var.interceptor_lambda_arn]
 }
 
 run "explicit_target" {

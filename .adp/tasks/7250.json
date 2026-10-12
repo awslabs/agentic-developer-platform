@@ -1,0 +1,416 @@
+{
+  "version": 2,
+  "issue": 7250,
+  "updated_at": "2026-10-12T01:30:09.266Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-s02",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "foundation",
+      "title": "Create one secure tools gateway without changing login",
+      "status": "done",
+      "taskIds": [
+        "TLS-S02-AC01-c1",
+        "TLS-S02-AC01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "integration",
+      "title": "Make the gateway discoverable by its intended entry point",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S02-AC01-c-wire",
+        "TLS-S02-AC01-t2",
+        "TLS-S02-AC01-t3",
+        "TLS-S02-AC01-t4"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "authority",
+      "title": "Keep direct callers out of the tools gateway",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S02-AC02-c1",
+        "TLS-S02-AC02-t1",
+        "TLS-S02-AC02-t2",
+        "TLS-S02-AC03-c1",
+        "TLS-S02-AC03-t1",
+        "TLS-S02-AC02-t3",
+        "TLS-S02-AC03-t2"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "documentation",
+      "title": "Explain how the single gateway fits the tools architecture",
+      "status": "done",
+      "taskIds": [
+        "TLS-S02-AC04-c1",
+        "TLS-S02-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S02-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S02-AC01",
+      "title": "Define one IAM gateway with KMS, semantic search, and interceptor configuration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/main.tf",
+        "modules/tools/platform/infra/variables.tf"
+      ],
+      "note": "Existing implementation preserved unchanged; Terraform validation and eight mock-provider tests passed on the prepared integration.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Create one secure tools gateway without changing login"
+      },
+      "commits": [
+        "8231302"
+      ],
+      "started_at": "2026-10-12T01:08:37.032Z",
+      "finished_at": "2026-10-12T01:10:52.986Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved unchanged; Terraform validation and eight mock-provider tests passed on the prepared integration."
+    },
+    {
+      "id": "TLS-S02-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S02-AC01",
+      "title": "Publish the gateway connection details through the existing deployment path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/outputs.tf",
+        "modules/tools/deploy.sh"
+      ],
+      "note": "Existing URL, ARN and verified caller-role publication preserved unchanged; release-script tests passed.",
+      "planStep": {
+        "id": "integration",
+        "title": "Make the gateway discoverable by its intended entry point"
+      },
+      "commits": [
+        "8e3160e"
+      ],
+      "started_at": "2026-10-12T01:10:52.986Z",
+      "finished_at": "2026-10-12T01:12:13.064Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Existing URL, ARN and verified caller-role publication preserved unchanged; release-script tests passed."
+    },
+    {
+      "id": "TLS-S02-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S02-AC01",
+      "title": "Run offline Terraform gateway plan assertions with mock AWS provider",
+      "status": "done",
+      "covers": [
+        "TLS-S02-AC01-c1"
+      ],
+      "files": [
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Reran successfully: eight mock-provider tests using Terraform 1.14.6 and locked AWS provider 6.68.0. Not a real-state plan.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Create one secure tools gateway without changing login"
+      },
+      "started_at": "2026-10-12T01:10:52.986Z",
+      "finished_at": "2026-10-12T01:10:52.986Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Reran successfully: eight mock-provider tests using Terraform 1.14.6 and locked AWS provider 6.68.0. Not a real-state plan."
+    },
+    {
+      "id": "TLS-S02-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S02-AC01",
+      "title": "Verify the plan workflow fails rather than silently skipping plan evidence",
+      "status": "done",
+      "covers": [
+        "TLS-S02-AC01-c-wire"
+      ],
+      "files": [
+        ".github/workflows/tools-platform-ci.yml",
+        "modules/tools/platform/tests/test_plan_workflow.py"
+      ],
+      "note": "Plan-workflow regression tests passed as part of the 24-test platform suite.",
+      "planStep": {
+        "id": "integration",
+        "title": "Make the gateway discoverable by its intended entry point"
+      },
+      "commits": [
+        "cdd3d85"
+      ],
+      "started_at": "2026-10-12T01:12:13.064Z",
+      "finished_at": "2026-10-12T01:13:15.059Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Plan-workflow regression tests passed as part of the 24-test platform suite."
+    },
+    {
+      "id": "TLS-S02-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S02-AC02",
+      "title": "Permit gateway invocation exclusively by the ADP gateway role",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/main.tf"
+      ],
+      "note": "Existing policy preserved; offline assertions passed. Execution-role trust uses source-account and gateway-name-prefix restrictions, not an exact generated ARN.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep direct callers out of the tools gateway"
+      },
+      "commits": [
+        "1774fda"
+      ],
+      "started_at": "2026-10-12T01:13:15.059Z",
+      "finished_at": "2026-10-12T01:14:25.895Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Existing policy preserved; offline assertions passed. Execution-role trust uses source-account and gateway-name-prefix restrictions, not an exact generated ARN."
+    },
+    {
+      "id": "TLS-S02-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S02-AC02",
+      "title": "Run live SigV4 tools/list acceptance from the ADP gateway role",
+      "status": "blocked",
+      "covers": [
+        "TLS-S02-AC02-c1"
+      ],
+      "files": [],
+      "note": "Not run; engine-owned L1 acceptance after protected deployment.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep direct callers out of the tools gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run; engine-owned L1 acceptance after protected deployment."
+    },
+    {
+      "id": "TLS-S02-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S02-AC02",
+      "title": "Confirm live tools/list check uses the deployed release rather than a mock",
+      "status": "blocked",
+      "covers": [
+        "TLS-S02-AC02-c1"
+      ],
+      "files": [],
+      "note": "Not run; engine must bind live acceptance to the released gateway at L1.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep direct callers out of the tools gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run; engine must bind live acceptance to the released gateway at L1."
+    },
+    {
+      "id": "TLS-S02-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S02-AC03",
+      "title": "Deny invocation by all other IAM roles",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/main.tf"
+      ],
+      "note": "Existing explicit denial preserved unchanged; offline policy assertions passed.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep direct callers out of the tools gateway"
+      },
+      "started_at": "2026-10-12T01:14:25.895Z",
+      "finished_at": "2026-10-12T01:15:19.288Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Existing explicit denial preserved unchanged; offline policy assertions passed."
+    },
+    {
+      "id": "TLS-S02-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S02-AC03",
+      "title": "Run live SigV4 tools/list denial from a different role",
+      "status": "blocked",
+      "covers": [
+        "TLS-S02-AC03-c1"
+      ],
+      "files": [],
+      "note": "Not run; engine-owned L1 acceptance must establish AccessDenied after protected deployment.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep direct callers out of the tools gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run; engine-owned L1 acceptance must establish AccessDenied after protected deployment."
+    },
+    {
+      "id": "TLS-S02-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-S02-AC04",
+      "title": "Explain the single gateway and authentication boundary in public tools documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Existing documentation preserved byte-for-byte; no documentation edits required for this integration.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain how the single gateway fits the tools architecture"
+      },
+      "commits": [
+        "b462cfb"
+      ],
+      "started_at": "2026-10-12T01:15:19.288Z",
+      "finished_at": "2026-10-12T01:17:48.615Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Existing documentation preserved byte-for-byte; no documentation edits required for this integration."
+    },
+    {
+      "id": "TLS-S02-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-S02-AC04",
+      "title": "Check public documentation and verify architecture sections in the PR diff",
+      "status": "done",
+      "covers": [
+        "TLS-S02-AC04-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Public-docs scan passed: 1,509 files, zero findings. Story documentation changes remain intact; whitespace checks passed.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain how the single gateway fits the tools architecture"
+      },
+      "started_at": "2026-10-12T01:17:48.615Z",
+      "finished_at": "2026-10-12T01:17:48.615Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Public-docs scan passed: 1,509 files, zero findings. Story documentation changes remain intact; whitespace checks passed."
+    },
+    {
+      "id": "TLS-S02-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S02-AC01",
+      "title": "Verify published outputs reach the intended gateway consumer",
+      "status": "done",
+      "covers": [
+        "TLS-S02-AC01-c-wire"
+      ],
+      "files": [
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl",
+        "modules/tools/platform/tests/test_release_script.py"
+      ],
+      "note": "Offline output and SSM-publication tests passed. Later façade consumption remains outside this story.",
+      "planStep": {
+        "id": "integration",
+        "title": "Make the gateway discoverable by its intended entry point"
+      },
+      "started_at": "2026-10-12T01:12:13.064Z",
+      "finished_at": "2026-10-12T01:12:13.064Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Offline output and SSM-publication tests passed. Later façade consumption remains outside this story."
+    },
+    {
+      "id": "TLS-S02-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-S02-AC02",
+      "title": "Prove allowed caller policy and source restriction in offline Terraform tests",
+      "status": "done",
+      "covers": [
+        "TLS-S02-AC02-c1"
+      ],
+      "files": [
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Offline generated-policy assertions passed again; deployed IAM behavior remains unverified.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep direct callers out of the tools gateway"
+      },
+      "started_at": "2026-10-12T01:14:25.895Z",
+      "finished_at": "2026-10-12T01:14:25.895Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Offline generated-policy assertions passed again; deployed IAM behavior remains unverified."
+    },
+    {
+      "id": "TLS-S02-AC03-t2",
+      "kind": "test",
+      "criterion": "TLS-S02-AC03",
+      "title": "Verify explicit other-role denial in offline Terraform tests",
+      "status": "done",
+      "covers": [
+        "TLS-S02-AC03-c1"
+      ],
+      "files": [
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Other-role and crew-pod denial assertions passed again in the mock-provider suite.",
+      "planStep": {
+        "id": "authority",
+        "title": "Keep direct callers out of the tools gateway"
+      },
+      "commits": [
+        "7ff832d"
+      ],
+      "started_at": "2026-10-12T01:15:19.288Z",
+      "finished_at": "2026-10-12T01:15:19.288Z",
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Other-role and crew-pod denial assertions passed again in the mock-provider suite."
+    },
+    {
+      "id": "TLS-S02-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S02-AC01",
+      "title": "Verify the protected CI plan artifact against existing state",
+      "status": "blocked",
+      "covers": [
+        "TLS-S02-AC01-c1",
+        "TLS-S02-AC01-c-wire"
+      ],
+      "files": [
+        ".github/workflows/tools-platform-ci.yml"
+      ],
+      "note": "Remains unverified; protected real-state planning and current-head CI are controller/CI-owner work. No historical artifact collection attempted.",
+      "planStep": {
+        "id": "integration",
+        "title": "Make the gateway discoverable by its intended entry point"
+      },
+      "started_at": "2026-10-12T01:17:48.615Z",
+      "finished_at": null,
+      "run_id": "orch:1479c16f-c44a-59e7-bbd4-b65b4ef86ef2",
+      "attempt": 1,
+      "checkpoint_note": "Remains unverified; protected real-state planning and current-head CI are controller/CI-owner work. No historical artifact collection attempted."
+    }
+  ]
+}

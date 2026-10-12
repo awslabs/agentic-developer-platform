@@ -1,3 +1,6 @@
+import json
+import re
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -34,6 +37,25 @@ class PlanWorkflowTests(unittest.TestCase):
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/tools-platform-plan.json")
         self.assertEqual(upload["with"]["if-no-files-found"], "error")
         self.assertEqual(upload["with"]["retention-days"], 7)
+
+    def test_plan_artifact_requires_single_gateway_and_key_without_targets_or_cognito(self):
+        plan = next(step for step in self.job["steps"] if step.get("name") == "Validate and plan against the existing dev state")
+        expression = re.search(r"terraform show -json .*?\| jq -e '(.*?)' > ", plan["run"], re.DOTALL).group(1)
+        resource_types = ["aws_bedrockagentcore_gateway", "aws_kms_key", "aws_iam_role"]
+        for types, expected in [
+            (resource_types, True),
+            ([], False),
+            (resource_types + ["aws_bedrockagentcore_gateway"], False),
+            (resource_types + ["aws_bedrockagentcore_gateway_target"], False),
+            (resource_types + ["aws_cognito_user_pool"], False),
+        ]:
+            with self.subTest(types=types):
+                fixture = {"planned_values": {"root_module": {"resources": [{"type": kind} for kind in types]}}}
+                result = subprocess.run(["jq", "-e", expression], input=json.dumps(fixture), capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+        missing_plan = subprocess.run(["jq", "-e", expression], input="{}", capture_output=True, text=True)
+        self.assertNotEqual(missing_plan.returncode, 0)
+        self.assertIn('test -s "$RUNNER_TEMP/tools-platform-plan.json"', plan["run"])
 
     def test_evidence_retains_runner_identity_before_planning_role_replaces_credentials(self):
         steps = self.job["steps"]

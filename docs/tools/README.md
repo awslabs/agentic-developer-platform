@@ -16,9 +16,12 @@ Chief-of-Staff path yet.
 
 The [gateway foundation pipeline](architecture.md#gateway-foundation-pipeline-tls-c02) is a separate
 deployment step: PRs plan the AgentCore gateway without applying; reviewed main pushes deploy to dev,
-and production requires a protected dispatch. A release records gateway/KMS outputs and a drift job
-flags unreviewed infrastructure changes. Its code or an open PR does not mean the gateway is deployed,
-or that laptop tools work; those journeys require the façade, interceptor and live L1 verification.
+and production requires a protected dispatch. A release records the single internal gateway URL, ARN,
+caller role and KMS key in SSM; a drift job flags unreviewed infrastructure changes. The foundation enables
+semantic search, sessions and streaming, but an interceptor is attached only when a later release supplies
+its Lambda ARN. This does not add a second login, client ID or direct AgentCore URL for laptops or pods.
+Its code or an open PR does not mean the gateway is deployed, or that laptop tools work; those journeys
+require the façade, interceptor and live L1 verification.
 
 **After `TLS-E1` wave 1–2 (planned; commands will be verified at the L2 live gate and this section replaced by
 `TLS-D02`):**

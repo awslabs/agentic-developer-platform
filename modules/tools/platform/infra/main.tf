@@ -30,6 +30,10 @@ resource "aws_iam_role" "gateway" {
       Effect    = "Allow"
       Action    = "sts:AssumeRole"
       Principal = { Service = "bedrock-agentcore.amazonaws.com" }
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = var.aws_account_id }
+        ArnLike      = { "aws:SourceArn" = "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:gateway/adp-tools-*" }
+      }
     }]
   })
 }
@@ -61,6 +65,20 @@ resource "aws_iam_role_policy" "gateway_targets" {
   })
 }
 
+resource "aws_iam_role_policy" "gateway_interceptor" {
+  count = var.interceptor_lambda_arn != "" ? 1 : 0
+  name  = "adp-tools-gateway-interceptor"
+  role  = aws_iam_role.gateway.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = var.interceptor_lambda_arn
+    }]
+  })
+}
+
 resource "aws_bedrockagentcore_gateway" "tools" {
   name            = "adp-tools"
   description     = "ADP tools gateway (${var.environment})"
@@ -68,7 +86,32 @@ resource "aws_bedrockagentcore_gateway" "tools" {
   authorizer_type = "AWS_IAM"
   protocol_type   = "MCP"
   kms_key_arn     = aws_kms_key.gateway.arn
-  depends_on      = [aws_iam_role_policy.gateway_kms]
+  protocol_configuration {
+    mcp {
+      search_type = "SEMANTIC"
+      session_configuration {
+        session_timeout_in_seconds = 900
+      }
+      streaming_configuration {
+        enable_response_streaming = true
+      }
+    }
+  }
+  dynamic "interceptor_configuration" {
+    for_each = var.interceptor_lambda_arn != "" ? [var.interceptor_lambda_arn] : []
+    content {
+      interception_points = ["REQUEST", "RESPONSE"]
+      interceptor {
+        lambda {
+          arn = interceptor_configuration.value
+        }
+      }
+      input_configuration {
+        pass_request_headers = true
+      }
+    }
+  }
+  depends_on = [aws_iam_role_policy.gateway_kms]
   lifecycle {
     precondition {
       condition     = (var.cognito_user_pool_id == "") == (var.discovery_url == "")

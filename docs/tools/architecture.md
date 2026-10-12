@@ -352,20 +352,32 @@ environments control deployment authority and required reviewers; agents do not 
 ### Gateway foundation pipeline (TLS-C02)
 
 `modules/tools/platform/infra` defines one `adp-tools` AgentCore gateway with AWS_IAM authorization,
-a rotating customer-managed KMS key, a gateway execution role and only the explicitly configured Lambda
-targets. A provider-managed resource policy allows the one ADP gateway caller role and explicitly denies
-everyone else, including other callers whose same-account IAM policy might otherwise allow invocation.
-The AWS provider is locked to version 6.68.0 so policy changes remain visible to Terraform drift checks.
-The ADP gateway and tools façade still decide user-level authorization; this module does not create a
-Cognito pool, a JWT authorizer, an interceptor, a façade or a target handler. The optional existing-pool
-and discovery inputs are validated as a pair for later integration, not used to open another login path.
+a rotating customer-managed KMS key, semantic MCP tool search, 15-minute gateway sessions and response
+streaming. The default plan has one gateway, one key, no Cognito resources and no targets; Lambda targets
+are attached only when explicitly configured. A provider-managed resource policy allows only the ADP
+gateway's IRSA role to invoke the internal gateway and explicitly denies every other role. The role ARN
+comes from the shared platform's gateway IRSA output and is supplied in private Terraform variables.
+The AgentCore *execution* role trusts service requests only from the account and `adp-tools-*` gateway
+ARNs in the configured region (`aws:SourceAccount` and `aws:SourceArn`). Direct SigV4 IAM-role calls
+do not have `aws:SourceArn`, so the invocation policy instead checks `aws:PrincipalArn`. The service
+trust uses a gateway-name prefix because the exact gateway ARN is generated only after its execution
+role exists; it is not an exact ARN pin.
+
+A later interceptor release can supply one Lambda ARN: the gateway then invokes it at request and
+response points with forwarded request headers and permission scoped to that function. Without an ARN,
+no interceptor is attached or deployed. The AWS provider is locked to version 6.68.0 so policy changes
+remain visible to Terraform drift checks. The ADP gateway and tools façade still decide user-level
+authorization; this module does not implement an interceptor, a façade or a target handler, and creates
+no Cognito pool, clients or JWT authorizer. Optional existing-pool and discovery references do not open
+another login path.
 
 The `tools-platform-ci.yml` job is triggered by a PR changing this module, its shared script or either
 platform workflow. It checks Terraform formatting, validation and lint, then plans against the existing
 dev state with a separate read-only GitHub OIDC role. The uploaded `tools-platform-plan-<run-id>` artifact
-lists resource addresses and actions, not the sensitive binary plan or private variables. PRs never
-apply. A failed plan is a failed check, not an empty successful artifact. CI requires the privately
-configured `ADP_TOOLS_PLAN_ROLE_ARN`, `ADP_TOOLS_STATE_BUCKET`, optional `ADP_TOOLS_REGION`, and
+lists resource addresses and actions plus redacted planned resource counts, not the sensitive binary
+plan or private variables. It fails unless the plan contains one gateway, one KMS key, no Cognito
+resources and no targets. PRs never apply; a failed or empty plan is not a successful artifact.
+CI requires the privately configured `ADP_TOOLS_PLAN_ROLE_ARN`, `ADP_TOOLS_STATE_BUCKET`, optional `ADP_TOOLS_REGION`, and
 `ADP_TOOLS_PLAN_TFVARS_JSON`; their existence and an actual PR artifact still need confirmation.
 
 `tools-platform-deploy.yml` deploys on path-filtered `push` to `main` into `adp-tools-deploy-dev`, or on
@@ -377,15 +389,17 @@ environment must not require a manual reviewer for continuous deployment. Both j
 `arc-runner-org` and call `modules/tools/deploy.sh --infra --targets` with the same reviewed source.
 The script refuses apply outside main-branch CI, checks the assumed deployment role and account, saves
 and applies one plan, and verifies the live gateway is `READY` with its expected URL and KMS key.
-It then writes `/adp/<env>/tools/{gateway-id,gateway-arn,gateway-url,kms-key-arn,targets,release}` to
-SSM and uploads `release.json` in the `adp-release-tools-platform` artifact with the source and workflow revisions,
-gateway identifiers and target IDs. No SSM publication follows a failed readiness check.
+It then writes `/adp/<env>/tools/{gateway-id,gateway-arn,gateway-url,kms-key-arn,caller-role-arn,targets,release}`
+to SSM and uploads `release.json` in the `adp-release-tools-platform` artifact with the source and workflow
+revisions, gateway identifiers, the verified permitted caller role and target IDs. These SSM values
+identify one *internal* AgentCore endpoint for the later façade; they are not laptop/pod URLs or new
+Cognito client IDs. No SSM publication follows a failed readiness check.
 
 The protected environments must privately supply `ADP_DEPLOY_ROLE_ARN`, `ADP_TOOLS_ACCOUNT_ID`,
 `ADP_TOOLS_STATE_BUCKET`, optional `ADP_TOOLS_REGION`, and `ADP_TOOLS_DEPLOY_TFVARS_JSON`.
 The Terraform variables include the confirmed `aws_account_id`, the single `adp_gateway_role_arn`,
-optional `kms_key_alias`, and an initially empty `targets` list. Keep real account, login and target
-identifiers out of this repository. Operators and agents do not apply Terraform by hand; roll back by
+optional `kms_key_alias`, optional `interceptor_lambda_arn` from the later interceptor release, and an
+initially empty `targets` list. Keep real account, login and target identifiers out of this repository. Operators and agents do not apply Terraform by hand; roll back by
 dispatching an approved earlier main ancestor through the same protected pipeline.
 
 A daily scheduled dev drift job, or a `workflow_dispatch` with `mode=drift` and a reviewed

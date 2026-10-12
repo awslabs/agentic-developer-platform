@@ -29,6 +29,16 @@ variable "adp_gateway_role_arn" {
   }
 }
 
+variable "interceptor_lambda_arn" {
+  description = "Optional interceptor Lambda ARN; configured by the interceptor release when available."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.interceptor_lambda_arn == "" || can(regex("^arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)?$", var.interceptor_lambda_arn))
+    error_message = "Supply an interceptor Lambda function ARN in the target account and region."
+  }
+}
+
 variable "cognito_user_pool_id" {
   description = "Existing ADP login pool; retained for the later interceptor, not an AWS_IAM authorizer."
   type        = string
