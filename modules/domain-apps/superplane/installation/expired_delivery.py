@@ -187,13 +187,19 @@ async def maintain(
         require(all(p["status"]["phase"] in {"Succeeded", "Failed"} for p in pods))
 
     quiescent()
+    management_region = enrollment.get("management_region", authority["region"])
+    require(
+        management_region == original["environment"]["region"]
+        and authority["account_id"] == original["environment"]["account_id"]
+    )
     queue = original["environment"]["paid_worker"]["queue_url"]
     require(
         queue.startswith(
-            f"https://sqs.{authority['region']}.amazonaws.com/{authority['account_id']}/"
+            f"https://sqs.{management_region}.amazonaws.com/{authority['account_id']}/"
         )
     )
-    sqs, db = session.client("sqs"), session.client("dynamodb")
+    sqs = session.client("sqs", region_name=management_region)
+    db = session.client("dynamodb", region_name=management_region)
     table = f"adp-{enrollment['environment']}-superplane-provider-authorities"
     current = db.get_item(
         TableName=table,

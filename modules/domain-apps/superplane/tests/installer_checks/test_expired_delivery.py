@@ -144,3 +144,144 @@ def test_maintenance_refuses_unbounded_visibility_before_owner_io(seconds):
                 retained_visibility_seconds=seconds,
             )
         )
+
+
+@pytest.mark.parametrize(
+    "provider_region,management_region,queue_region,recorded_region,accepted",
+    [
+        ("us-east-1", None, "us-east-1", "us-east-1", True),
+        ("us-west-2", "us-east-1", "us-east-1", "us-east-1", True),
+        ("us-west-2", "us-east-1", "us-west-2", "us-east-1", False),
+        ("us-west-2", "us-west-1", "us-west-1", "us-east-1", False),
+    ],
+)
+def test_maintenance_uses_recorded_management_region(
+    monkeypatch,
+    provider_region,
+    management_region,
+    queue_region,
+    recorded_region,
+    accepted,
+):
+    from types import SimpleNamespace
+    from installation import expired_delivery, provider_authority
+
+    authority = dict(
+        installation_id="installation",
+        org_id="org",
+        workspace_id="workspace",
+        region=provider_region,
+        account_id="123456789012",
+        credential_id="provider",
+    )
+    enrollment = dict(
+        authority=authority, operator_role_id="AROAOWNER", environment="dev"
+    )
+    if management_region:
+        enrollment["management_region"] = management_region
+    schema = SimpleNamespace(
+        validate=lambda value: value,
+        canonical=lambda value: json.dumps(value, sort_keys=True),
+    )
+    monkeypatch.setattr(provider_authority, "contract", lambda: schema)
+    calls = []
+
+    class Session:
+        def client(self, service, **kwargs):
+            calls.append((service, kwargs))
+            if service == "sts":
+                return SimpleNamespace(
+                    get_caller_identity=lambda: dict(
+                        Account="123456789012", UserId="AROAOWNER:run"
+                    )
+                )
+            if service == "dynamodb":
+                return SimpleNamespace(
+                    get_item=lambda **kw: {
+                        "Item": {"document": {"S": schema.canonical(authority)}}
+                    }
+                )
+            assert service == "sqs"
+            return SimpleNamespace(receive_message=lambda **kw: {"Messages": []})
+
+    def read_kube(*args):
+        kind = args[3]
+        if kind == "scaledjob":
+            value = {
+                "metadata": {"annotations": {"autoscaling.keda.sh/paused": "true"}}
+            }
+        elif kind == "deployment":
+            value = {
+                "metadata": {"generation": 1},
+                "spec": {
+                    "replicas": 1,
+                    "template": {
+                        "spec": {
+                            "containers": [
+                                {
+                                    "name": "superplane-api",
+                                    "env": [
+                                        {
+                                            "name": "SUPERPLANE_OPERATION_DISPATCH_ENABLED",
+                                            "value": "false",
+                                        }
+                                    ],
+                                }
+                            ]
+                        }
+                    },
+                },
+                "status": {
+                    "observedGeneration": 1,
+                    "updatedReplicas": 1,
+                    "replicas": 1,
+                },
+            }
+        else:
+            assert kind == "pods"
+            value = {"items": []}
+        return json.dumps(value)
+
+    installer = SimpleNamespace(
+        receipt={"remote_lock": {"etag": "owned"}},
+        owner="installation",
+        run_id="run",
+        save=lambda: None,
+    )
+    original = dict(
+        installation_id="installation",
+        status="installed-and-verified",
+        environment={
+            "namespace": "superplane",
+            "region": recorded_region,
+            "account_id": "123456789012",
+            "paid_worker": {
+                "queue_url": f"https://sqs.{queue_region}.amazonaws.com/123456789012/queue"
+            },
+        },
+    )
+
+    async def proof_batch(envelopes):
+        raise AssertionError("empty queue must not request proof")
+
+    async def run():
+        return await expired_delivery.maintain(
+            installer,
+            enrollment,
+            original,
+            IDENTITY,
+            Session(),
+            proof_batch=proof_batch,
+            read_kube=read_kube,
+        )
+
+    if not accepted:
+        with pytest.raises((ValueError, SystemExit)):
+            asyncio.run(run())
+        assert [service for service, _ in calls] == ["sts"]
+    else:
+        assert asyncio.run(run()) == dict(examined=0, acknowledged=0, retained=0)
+        assert calls[-2:] == [
+            ("sqs", {"region_name": recorded_region}),
+            ("dynamodb", {"region_name": recorded_region}),
+        ]
