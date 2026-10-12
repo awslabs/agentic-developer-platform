@@ -118,7 +118,7 @@ resource "aws_iam_role_policy" "tools_deployment" {
     { Sid = "DenyKeyDestruction", Effect = "Deny", Action = ["kms:ScheduleKeyDeletion", "kms:DisableKey", "kms:DeleteImportedKeyMaterial"], Resource = "*" },
     { Sid = "DenyOtherRoles", Effect = "Deny", Action = "iam:*", NotResource = local.tools_roles },
     { Sid = "DenyPassRoleElsewhere", Effect = "Deny", Action = "iam:PassRole", Resource = "*",
-    Condition = { "ForAnyValue:StringNotEquals" = { "iam:PassedToService" = ["bedrock-agentcore.amazonaws.com", "lambda.amazonaws.com"] } } },
+    Condition = { "ForAnyValue:StringNotEquals" = { "iam:PassedToService" = ["bedrock-agentcore.amazonaws.com", "lambda.amazonaws.com", "codebuild.amazonaws.com"] } } },
     { Sid = "DenyGatewayDeletion", Effect = "Deny", Action = "bedrock-agentcore:DeleteGateway", Resource = "*" },
     { Sid = "DenyOtherFunctions", Effect = "Deny", Action = "lambda:*", NotResource = [local.tools_function, "${local.tools_function}:*"] },
     # logs:DescribeLogGroups is a list call with no resource ARN, so a blanket
