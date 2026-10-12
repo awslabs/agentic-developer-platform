@@ -1040,14 +1040,24 @@ async def test_owned_delivery_waiting_on_pending_checks_is_not_a_repair(cycle):
     assert execution.block_detail == "reviewer_delivery_blocked"
 
 
-async def test_owned_delivery_with_a_defect_beside_failed_checks_still_stops(cycle):
+async def test_owned_delivery_with_a_defect_beside_failed_checks_repairs_both(cycle):
+    """A classified defect is developer work (#7482); the red checks beside it ride along in the same repair."""
+    async with cycle.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, cycle.plan.id)
+        document = json.loads(json.dumps(plan.plan_document))
+        document["execution_policy"]["limits"]["max_attempts_per_node"] = 3
+        plan.plan_document = document
+        await db.commit()
     assert (await tick(cycle)).effects_succeeded == 1
     defect = {"finding_id": "F1", "stage": "functional", "severity": "blocking", "disposition": "open", "summary": "Null dereference"}
     await review(cycle, findings=[defect, _delivery_blocked("failed", [{"name": "Lint", "state": "failure"}])])
     result = await tick(cycle)
-    execution, _, _, _ = await state(cycle)
-    assert result.effects_attempted == 0 and len(cycle.calls) == 1
-    assert execution.block_detail == "reviewer_delivery_blocked"
+    execution, _, _, actions = await state(cycle)
+    assert result.effects_succeeded == 1, execution.block_detail
+    assert actions[-1].detail["action"] == "repair"
+    findings = cycle.calls[-1]["review_cycle_input"]["findings"]
+    assert [f["finding_id"] for f in findings] == ["F1", "required-checks-failed"]
+    assert "Lint: failure" in findings[1]["summary"]
 
 
 def test_failing_required_checks_parser_is_strict():
@@ -1084,3 +1094,30 @@ async def test_refused_publication_is_retried_not_treated_as_a_delivered_review(
     assert result.effects_succeeded == 1, execution.block_detail
     assert actions[-1].detail["review_retry_of"] == failed_run
     assert cycle.calls[-1]["message_id"] != failed_run and node.attempts == 1
+
+
+async def test_open_blocking_defect_after_reviewer_owned_pass_hands_off_to_bounded_repair(cycle):
+    """A classified defect the reviewer could not fix is developer work while repair attempts remain (#7482)."""
+    async with cycle.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, cycle.plan.id)
+        document = json.loads(json.dumps(plan.plan_document))
+        document["execution_policy"]["limits"]["max_attempts_per_node"] = 3
+        plan.plan_document = document
+        await db.commit()
+    assert (await tick(cycle)).effects_succeeded == 1
+    assert cycle.calls[-1]["review_cycle_input"]["reviewer_owned_delivery"] is True
+    defect = {
+        "finding_id": "COS-C01-REV-02",
+        "stage": "functional",
+        "severity": "blocking",
+        "disposition": "open",
+        "summary": "[P1] Reconcile engine connection inputs with the permitted deployment path",
+        "evidence_refs": [],
+    }
+    await review(cycle, findings=[defect])
+    result = await tick(cycle)
+    execution, _, node, actions = await state(cycle)
+    assert result.effects_succeeded == 1, execution.block_detail
+    assert actions[-1].detail["action"] == "repair"
+    assert cycle.calls[-1]["review_cycle_input"]["findings"][0]["finding_id"] == "COS-C01-REV-02"
+    assert node.attempts == 1

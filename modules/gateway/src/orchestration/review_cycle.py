@@ -84,6 +84,25 @@ class CycleObservation(HandlerObservation):
 FAILED_CHECK_STATES = frozenset({"failure", "failed", "error", "timed_out", "cancelled", "action_required", "startup_failure", "stale"})
 
 
+def open_blocking_findings(findings) -> list[dict]:
+    """The contract-shaped defects a developer repair can act on: open and blocking.
+
+    A finding that carries no disposition or severity is not a classified defect
+    (the shape external blockers and missing-evidence notes take) and is left for
+    a human; so is the required-checks shape, which has its own handoff.
+    """
+    if not isinstance(findings, list):
+        return []
+    return [
+        dict(finding)
+        for finding in findings
+        if isinstance(finding, dict)
+        and finding.get("disposition") == "open"
+        and finding.get("severity") == "blocking"
+        and finding.get("finding_id") not in {"delivery-blocked", "required-checks-failed"}
+    ]
+
+
 def failing_required_checks(findings) -> list[str] | None:
     """Failing required checks when they are the ONLY thing blocking an owned delivery.
 
@@ -333,11 +352,9 @@ class ReviewCycleHandler:
                         # failed required check (#7457). Pending checks, external
                         # blockers and open defects still stop here.
                         failing = failing_required_checks(data.get("findings"))
-                        if failing is None or facts.get("remaining_repair_attempts", 0) <= 0:
-                            raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
-                        snapshot.update(
-                            next_action=Action.REPAIR.value,
-                            findings=[
+                        remaining = facts.get("remaining_repair_attempts", 0)
+                        if failing is not None and remaining > 0:
+                            repair_findings = [
                                 {
                                     "finding_id": "required-checks-failed",
                                     "stage": "functional",
@@ -346,7 +363,37 @@ class ReviewCycleHandler:
                                     "summary": ("Repair the failing CI checks for this story and rerun validation: " + "; ".join(failing))[:2000],
                                     "evidence_refs": [],
                                 }
-                            ],
+                            ]
+                        else:
+                            # An open blocking defect the reviewer could not fix is
+                            # developer work too: the same bounded repair the
+                            # engine-owned path dispatches (#7482). Findings without a
+                            # contract disposition/severity (external blockers,
+                            # missing evidence) and an exhausted allowance still stop
+                            # here for a human.
+                            repair_findings = open_blocking_findings(data.get("findings"))
+                            if not repair_findings or remaining <= 0:
+                                raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
+                            ci_failures = failing_required_checks(
+                                [f for f in data.get("findings") or [] if isinstance(f, dict) and f.get("finding_id") == "delivery-blocked"]
+                            )
+                            if ci_failures:
+                                # Red checks beside the defect are the same repair's work.
+                                repair_findings.append(
+                                    {
+                                        "finding_id": "required-checks-failed",
+                                        "stage": "functional",
+                                        "severity": "blocking",
+                                        "disposition": "open",
+                                        "summary": ("Repair the failing CI checks for this story and rerun validation: " + "; ".join(ci_failures))[
+                                            :2000
+                                        ],
+                                        "evidence_refs": [],
+                                    }
+                                )
+                        snapshot.update(
+                            next_action=Action.REPAIR.value,
+                            findings=repair_findings,
                             review_artifact=review.artifact_ref,
                             author_run_id=latest.detail["author_run_id"],
                         )
