@@ -36,6 +36,14 @@ test('binds the selected session mode to gateway-registered envelope bytes', () 
     .toThrow('registered envelope');
 });
 
+test('untrusted notification cannot choose another owner claim', () => {
+  const raw = JSON.stringify({ message_id: 'run-a', session_id: 'session-a', task_id: 'task-a',
+    session_generation: 1, session_mode: 'persistent', ownerKey: 'b'.repeat(52) });
+  const parsed = registeredSandboxAssignment(raw, assignment.image, assignment.gatewayUrl);
+  expect(parsed.ownerKey).toBeUndefined();
+  expect(() => buildSandboxPod(parsed, gatewayBinding)).toThrow('trusted owner-bound volume key');
+});
+
 test.each([
   '{}', '[]', 'not-json', JSON.stringify({ message_id: '../other', session_id: 'session-a', task_id: 'task-a' }),
   JSON.stringify({ message_id: 'run-a', session_id: 1, task_id: 'task-a' }),

@@ -30,7 +30,7 @@ test('refuses renewal failure instead of using cached authority', async () => {
 });
 
 test('persistent pod is session-labelled without a hidden one-shot deadline', () => {
-  const pod = buildSandboxPod({ runId: 'run-a', sessionId: 'session-a', sessionMode: 'persistent',
+  const pod = buildSandboxPod({ runId: 'run-a', sessionId: 'session-a', sessionMode: 'persistent', ownerKey: 'a'.repeat(52),
     image: `registry.test/chat@sha256:${'a'.repeat(64)}`, gatewayUrl: 'https://gateway.example.test' },
     gatewayBinding);
   expect(pod.spec).not.toHaveProperty('activeDeadlineSeconds');

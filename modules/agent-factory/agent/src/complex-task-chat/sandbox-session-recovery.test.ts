@@ -10,8 +10,9 @@ import { gatewayBinding } from './sandbox-gateway.fixture';
 const image = `registry.example.test/chat@sha256:${'a'.repeat(64)}`;
 const identity = { roleArn: 'arn:aws:iam::000000000000:role/chat-supervisor', tokenFile: '/var/run/secrets/chat-supervisor/token', region: 'us-east-1' };
 const load = jest.fn(() => async () => ({ accessKeyId: 'TESTKEY', secretAccessKey: 'TESTSECRET', sessionToken: 'TESTSESSION' })) as unknown as typeof fromTokenFile;
-const assignment = (runId: string) => registeredSandboxAssignment(JSON.stringify({ message_id: runId, session_id: 'session-a',
-  task_id: `task-${runId}`, session_generation: 1, session_mode: 'persistent' }), image, 'https://gateway.example.test');
+const assignment = (runId: string) => ({ ...registeredSandboxAssignment(JSON.stringify({ message_id: runId, session_id: 'session-a',
+  task_id: `task-${runId}`, session_generation: 1, session_mode: 'persistent' }), image, 'https://gateway.example.test'),
+  ownerKey: 'a'.repeat(52) });
 const pod = (runId: string) => ({ name: sandboxCreationName(runId), uid: `pod-uid-${runId}` });
 const scope = (runId: string) => ({ run_id: runId, session_id: 'session-a', task_id: `task-${runId}`, session_generation: 1 });
 const reserved = (runId: string) => ({ ...scope(runId), state: 'creation_reserved', session_mode: 'persistent',

@@ -1,0 +1,644 @@
+{
+  "version": 2,
+  "issue": 7198,
+  "updated_at": "2026-10-12T02:18:50.584Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/crew-pod-class",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "crew-runtime",
+      "title": "Give persistent sessions their own safe pod specification",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S01-AC01-c1",
+        "COS-S01-AC01-c-wire",
+        "COS-S01-AC01-t1",
+        "COS-S01-AC01-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "admission-boundary",
+      "title": "Prevent one-shot pods from choosing persistent privileges",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S01-AC02-c1",
+        "COS-S01-AC02-t1",
+        "COS-S01-AC02-t2",
+        "COS-S01-AC02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "network-boundary",
+      "title": "Keep model traffic and checkpoint uploads on scoped routes",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S01-AC03-c1",
+        "COS-S01-AC03-t1",
+        "COS-S01-AC03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "credential-boundary",
+      "title": "Keep AWS credentials out of model and helper pods",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S01-AC04-c1",
+        "COS-S01-AC04-t1",
+        "COS-S01-AC04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "ephemeral-compatibility",
+      "title": "Leave one-shot sandbox behavior unchanged",
+      "status": "done",
+      "taskIds": [
+        "COS-S01-AC05-c1",
+        "COS-S01-AC05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "owned-storage",
+      "title": "Retain Crew storage without exposing another owner's data",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S01-AC06-c1",
+        "COS-S01-AC06-t1",
+        "COS-S01-AC06-t2",
+        "COS-S01-AC06-c-wire",
+        "COS-S01-AC06-t3"
+      ],
+      "completed": 2,
+      "total": 5
+    },
+    {
+      "id": "required-ci-repair",
+      "title": "Restore passing deployment-boundary checks without weakening deployment controls",
+      "status": "done",
+      "taskIds": [
+        "COS-S01-CI-c1",
+        "COS-S01-CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S01-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S01-AC01",
+      "title": "Render persistent Crew pods without the one-shot deadline",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts"
+      ],
+      "note": "Prior completion retained; pod implementation unchanged.",
+      "planStep": {
+        "id": "crew-runtime",
+        "title": "Give persistent sessions their own safe pod specification"
+      },
+      "commits": [
+        "bb0edea"
+      ],
+      "started_at": "2026-10-12T00:49:43.922Z",
+      "finished_at": "2026-10-12T00:56:44.604Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; pod implementation unchanged."
+    },
+    {
+      "id": "COS-S01-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S01-AC01",
+      "title": "Apply Crew admission and service accounts through the chat deploy workflow",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh",
+        ".github/workflows/chat-agent-deploy.yml"
+      ],
+      "note": "Prior completion retained. The build-only guard repair remains intact. No deployment performed.",
+      "planStep": {
+        "id": "crew-runtime",
+        "title": "Give persistent sessions their own safe pod specification"
+      },
+      "commits": [
+        "bcd97fa"
+      ],
+      "started_at": "2026-10-12T00:56:44.604Z",
+      "finished_at": "2026-10-12T00:56:44.604Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. The build-only guard repair remains intact. No deployment performed."
+    },
+    {
+      "id": "COS-S01-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S01-AC01",
+      "title": "Check persistent and ephemeral fixture admission with local policy tests and server dry-run when available",
+      "status": "done",
+      "covers": [
+        "COS-S01-AC01-c1",
+        "COS-S01-AC01-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.test.ts"
+      ],
+      "note": "Prior local-test completion retained; server evidence remains unfinished.",
+      "planStep": {
+        "id": "crew-runtime",
+        "title": "Give persistent sessions their own safe pod specification"
+      },
+      "started_at": "2026-10-12T00:53:04.337Z",
+      "finished_at": "2026-10-12T00:56:44.604Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local-test completion retained; server evidence remains unfinished."
+    },
+    {
+      "id": "COS-S01-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S01-AC02",
+      "title": "Bind mutually exclusive Crew and sandbox admissions to trusted pod identities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/k8s/chat-crew-pod-admission.yaml",
+        "modules/agent-factory/agent/k8s/chat-sandbox-admission.yaml",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-launcher.ts"
+      ],
+      "note": "Prior completion retained; admission controls unchanged.",
+      "planStep": {
+        "id": "admission-boundary",
+        "title": "Prevent one-shot pods from choosing persistent privileges"
+      },
+      "commits": [
+        "59f7f88"
+      ],
+      "started_at": "2026-10-12T00:56:44.604Z",
+      "finished_at": "2026-10-12T00:59:20.417Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; admission controls unchanged."
+    },
+    {
+      "id": "COS-S01-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S01-AC02",
+      "title": "Check legitimate Crew and sandbox admissions with local fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S01-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-network-controls.test.ts"
+      ],
+      "note": "Prior local-fixture completion retained; not rerun in this batch.",
+      "planStep": {
+        "id": "admission-boundary",
+        "title": "Prevent one-shot pods from choosing persistent privileges"
+      },
+      "started_at": "2026-10-12T00:59:20.417Z",
+      "finished_at": "2026-10-12T00:59:20.417Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local-fixture completion retained; not rerun in this batch."
+    },
+    {
+      "id": "COS-S01-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S01-AC02",
+      "title": "Reject relaxed ephemeral specs and label or service-account substitution",
+      "status": "done",
+      "covers": [
+        "COS-S01-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-network-controls.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.test.ts"
+      ],
+      "note": "Prior local-test completion retained; no server-side rejection evidence claimed.",
+      "planStep": {
+        "id": "admission-boundary",
+        "title": "Prevent one-shot pods from choosing persistent privileges"
+      },
+      "started_at": "2026-10-12T00:59:20.417Z",
+      "finished_at": "2026-10-12T00:59:20.417Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local-test completion retained; no server-side rejection evidence claimed."
+    },
+    {
+      "id": "COS-S01-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S01-AC03",
+      "title": "Restrict Crew egress to the gateway and helper egress to approved gateway and S3 destinations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/k8s/chat-crew-pod-egress.yaml",
+        "modules/agent-factory/agent/k8s/chat-crew-helper-egress.yaml",
+        "modules/agent-factory/agent/k8s/chat-crew-helper-s3-egress.yaml"
+      ],
+      "note": "Prior completion retained; network policies unchanged.",
+      "planStep": {
+        "id": "network-boundary",
+        "title": "Keep model traffic and checkpoint uploads on scoped routes"
+      },
+      "commits": [
+        "965baf1"
+      ],
+      "started_at": "2026-10-12T00:59:20.417Z",
+      "finished_at": "2026-10-12T01:02:56.632Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; network policies unchanged."
+    },
+    {
+      "id": "COS-S01-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S01-AC03",
+      "title": "Check Crew and helper network-policy selector and port fixtures locally",
+      "status": "done",
+      "covers": [
+        "COS-S01-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-network-controls.test.ts"
+      ],
+      "note": "Prior local-test completion retained; not rerun in this batch.",
+      "planStep": {
+        "id": "network-boundary",
+        "title": "Keep model traffic and checkpoint uploads on scoped routes"
+      },
+      "started_at": "2026-10-12T01:02:56.632Z",
+      "finished_at": "2026-10-12T01:02:56.632Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local-test completion retained; not rerun in this batch."
+    },
+    {
+      "id": "COS-S01-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S01-AC03",
+      "title": "Probe forbidden and permitted egress from deployed Crew and helper pods",
+      "status": "blocked",
+      "covers": [
+        "COS-S01-AC03-c1"
+      ],
+      "files": [],
+      "note": "Preserved unfinished: operator-owned qualification requires the selected target and approved S3 interface endpoint.",
+      "planStep": {
+        "id": "network-boundary",
+        "title": "Keep model traffic and checkpoint uploads on scoped routes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: operator-owned qualification requires the selected target and approved S3 interface endpoint."
+    },
+    {
+      "id": "COS-S01-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S01-AC04",
+      "title": "Keep both service accounts role-free and helper upload authority checkpoint-scoped",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/k8s/chat-crew-service-accounts.yaml",
+        "modules/agent-factory/agent/k8s/chat-crew-service-account-admission.yaml",
+        "modules/agent-factory/agent/k8s/chat-crew-helper-admission.yaml",
+        "modules/agent-factory/agent/k8s/chat-supervisor-rbac.yaml"
+      ],
+      "note": "Prior role-free boundary completion retained. Signed URL issuance and replay protection remain #7202 work.",
+      "planStep": {
+        "id": "credential-boundary",
+        "title": "Keep AWS credentials out of model and helper pods"
+      },
+      "commits": [
+        "8f8becf",
+        "5579177"
+      ],
+      "started_at": "2026-10-12T01:02:56.632Z",
+      "finished_at": "2026-10-12T01:05:20.445Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior role-free boundary completion retained. Signed URL issuance and replay protection remain #7202 work."
+    },
+    {
+      "id": "COS-S01-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S01-AC04",
+      "title": "Reject role annotations, credential mounts and helper credential injection in admission fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S01-AC04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.test.ts",
+        "modules/agent-factory/tests/k8s/test_chat_supervisor_pod_controls.py"
+      ],
+      "note": "Prior local-test completion retained; no live credential checks claimed.",
+      "planStep": {
+        "id": "credential-boundary",
+        "title": "Keep AWS credentials out of model and helper pods"
+      },
+      "started_at": "2026-10-12T01:05:20.445Z",
+      "finished_at": "2026-10-12T01:05:20.445Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local-test completion retained; no live credential checks claimed."
+    },
+    {
+      "id": "COS-S01-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S01-AC04",
+      "title": "Verify deployed identity and expired or foreign checkpoint URL rejection",
+      "status": "blocked",
+      "covers": [
+        "COS-S01-AC04-c1"
+      ],
+      "files": [],
+      "note": "Preserved unfinished: operator under #7217 after deployment; URL behavior depends on #7202.",
+      "planStep": {
+        "id": "credential-boundary",
+        "title": "Keep AWS credentials out of model and helper pods"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: operator under #7217 after deployment; URL behavior depends on #7202."
+    },
+    {
+      "id": "COS-S01-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S01-AC05",
+      "title": "Preserve the existing ephemeral pod specification and launcher behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts"
+      ],
+      "note": "Prior completion retained; pod construction and launcher behavior unchanged.",
+      "planStep": {
+        "id": "ephemeral-compatibility",
+        "title": "Leave one-shot sandbox behavior unchanged"
+      },
+      "started_at": "2026-10-12T01:05:20.445Z",
+      "finished_at": "2026-10-12T01:07:03.555Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; pod construction and launcher behavior unchanged."
+    },
+    {
+      "id": "COS-S01-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S01-AC05",
+      "title": "Run the existing sandbox pod and launcher unit suites unchanged for ephemeral mode",
+      "status": "done",
+      "covers": [
+        "COS-S01-AC05-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-launcher.test.ts"
+      ],
+      "note": "Prior 452-test sandbox result retained; unchanged suites were not rerun in this batch.",
+      "planStep": {
+        "id": "ephemeral-compatibility",
+        "title": "Leave one-shot sandbox behavior unchanged"
+      },
+      "commits": [
+        "550e00a"
+      ],
+      "started_at": "2026-10-12T01:07:03.555Z",
+      "finished_at": "2026-10-12T01:07:03.555Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior 452-test sandbox result retained; unchanged suites were not rerun in this batch."
+    },
+    {
+      "id": "COS-S01-AC06-c1",
+      "kind": "code",
+      "criterion": "COS-S01-AC06",
+      "title": "Mount only the Crew owner's persistent volume with bounded scratch and deny foreign or ephemeral volumes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts",
+        "modules/agent-factory/agent/k8s/chat-crew-pod-admission.yaml",
+        "modules/agent-factory/agent/k8s/chat-crew-helper-admission.yaml",
+        "modules/agent-factory/agent/k8s/chat-crew-ebs-storage.yaml",
+        "modules/agent-factory/agent/k8s/chat-crew-owner-pvc.yaml"
+      ],
+      "note": "Prior template completion retained. Authenticated owner issuance remains separately unfinished.",
+      "planStep": {
+        "id": "owned-storage",
+        "title": "Retain Crew storage without exposing another owner's data"
+      },
+      "commits": [
+        "d1bbae5"
+      ],
+      "started_at": "2026-10-12T01:07:03.555Z",
+      "finished_at": "2026-10-12T01:14:24.637Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior template completion retained. Authenticated owner issuance remains separately unfinished."
+    },
+    {
+      "id": "COS-S01-AC06-t1",
+      "kind": "test",
+      "criterion": "COS-S01-AC06",
+      "title": "Check own-PVC, foreign-PVC, helper-identity and ephemeral-PVC admission fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S01-AC06-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-admission.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-session-recovery.test.ts"
+      ],
+      "note": "Prior local-fixture completion retained; server admission and storage lifecycle remain unverified.",
+      "planStep": {
+        "id": "owned-storage",
+        "title": "Retain Crew storage without exposing another owner's data"
+      },
+      "commits": [
+        "254ee8e"
+      ],
+      "started_at": "2026-10-12T01:14:24.637Z",
+      "finished_at": "2026-10-12T01:14:24.637Z",
+      "run_id": "orch:d058ebad-8dc7-5b85-b266-db5c9c072cc8",
+      "attempt": 1,
+      "checkpoint_note": "Prior local-fixture completion retained; server admission and storage lifecycle remain unverified."
+    },
+    {
+      "id": "COS-S01-AC06-t2",
+      "kind": "test",
+      "criterion": "COS-S01-AC06",
+      "title": "Probe owner-volume retention and lost-volume recovery on deployed target",
+      "status": "blocked",
+      "covers": [
+        "COS-S01-AC06-c1"
+      ],
+      "files": [],
+      "note": "Preserved unfinished: operator under #7217 requires deployed owner volumes and a lifecycle test target.",
+      "planStep": {
+        "id": "owned-storage",
+        "title": "Retain Crew storage without exposing another owner's data"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: operator under #7217 requires deployed owner volumes and a lifecycle test target."
+    },
+    {
+      "id": "COS-S01-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S01-AC01",
+      "title": "Verify both pod classes with server-side admission dry-run on an existing authorized target",
+      "status": "blocked",
+      "covers": [
+        "COS-S01-AC01-c1",
+        "COS-S01-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved unfinished: requires an existing authorized Kubernetes target. Not attempted.",
+      "planStep": {
+        "id": "crew-runtime",
+        "title": "Give persistent sessions their own safe pod specification"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: requires an existing authorized Kubernetes target. Not attempted."
+    },
+    {
+      "id": "COS-S01-AC02-t3",
+      "kind": "test",
+      "criterion": "COS-S01-AC02",
+      "title": "Dry-run relaxed ephemeral and spoofed identities against installed admission",
+      "status": "blocked",
+      "covers": [
+        "COS-S01-AC02-c1"
+      ],
+      "files": [],
+      "note": "Preserved unfinished: requires an existing authorized Kubernetes fixture.",
+      "planStep": {
+        "id": "admission-boundary",
+        "title": "Prevent one-shot pods from choosing persistent privileges"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: requires an existing authorized Kubernetes fixture."
+    },
+    {
+      "id": "COS-S01-AC06-c-wire",
+      "kind": "code",
+      "criterion": "COS-S01-AC06",
+      "title": "Connect authenticated owner identity to Crew PVC selection and owner claim provisioning",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-admission.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts"
+      ],
+      "note": "Preserved unfinished: #7199 must supply verified owner binding and claim provisioning.",
+      "planStep": {
+        "id": "owned-storage",
+        "title": "Retain Crew storage without exposing another owner's data"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: #7199 must supply verified owner binding and claim provisioning."
+    },
+    {
+      "id": "COS-S01-AC06-t3",
+      "kind": "test",
+      "criterion": "COS-S01-AC06",
+      "title": "Prove authenticated owner binding and foreign PVC rejection on an existing admission target",
+      "status": "blocked",
+      "covers": [
+        "COS-S01-AC06-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved unfinished: requires #7199 verified owner binding and an existing authorized Kubernetes fixture.",
+      "planStep": {
+        "id": "owned-storage",
+        "title": "Retain Crew storage without exposing another owner's data"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished: requires #7199 verified owner binding and an existing authorized Kubernetes fixture."
+    },
+    {
+      "id": "COS-S01-CI-c1",
+      "kind": "code",
+      "criterion": "COS-S01-AC01",
+      "title": "Honor build-only mode when Crew controls are selected",
+      "status": "done",
+      "covers": [
+        "COS-S01-AC01-c-wire"
+      ],
+      "files": [
+        ".github/workflows/chat-agent-deploy.yml"
+      ],
+      "note": "Previous repair preserved exactly: Crew controls require skip_deploy != true; protected-environment, identity and rollout-exclusion boundaries remain intact.",
+      "planStep": {
+        "id": "required-ci-repair",
+        "title": "Restore passing deployment-boundary checks without weakening deployment controls"
+      },
+      "started_at": "2026-10-12T01:56:06.352Z",
+      "finished_at": "2026-10-12T01:56:06.352Z",
+      "run_id": "2198fb05-b156-56a3-83fc-4eb52886d2f7",
+      "attempt": 1,
+      "checkpoint_note": "Previous repair preserved exactly: Crew controls require skip_deploy != true; protected-environment, identity and rollout-exclusion boundaries remain intact."
+    },
+    {
+      "id": "COS-S01-CI-t1",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Verify Crew deployment guards and reproduce the failing gateway shard",
+      "status": "done",
+      "covers": [
+        "COS-S01-CI-c1",
+        "COS-S01-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_assistant_deploy_boundary.py"
+      ],
+      "note": "Prior 122-test boundary result and shard-7 repair retained. The supplied CI report confirms shard 7 succeeds at a737631. This does not establish shard-8 success.",
+      "planStep": {
+        "id": "required-ci-repair",
+        "title": "Restore passing deployment-boundary checks without weakening deployment controls"
+      },
+      "started_at": "2026-10-12T01:56:06.352Z",
+      "finished_at": "2026-10-12T01:56:06.352Z",
+      "run_id": "2198fb05-b156-56a3-83fc-4eb52886d2f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior 122-test boundary result and shard-7 repair retained. The supplied CI report confirms shard 7 succeeds at a737631. This does not establish shard-8 success."
+    }
+  ]
+}

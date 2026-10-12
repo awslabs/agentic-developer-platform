@@ -5,7 +5,11 @@ import { type NetworkPolicySpec } from './sandbox-gateway-network';
 
 const yaml = require('js-yaml');
 const sandboxAdmission = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-sandbox-admission.yaml'), 'utf8'))[0];
+const crewAdmission = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-crew-pod-admission.yaml'), 'utf8'))[0];
 const gatewayEgress = yaml.load(readFileSync(resolve(__dirname, '../../k8s/chat-sandbox-gateway-egress.yaml'), 'utf8'));
+const crewEgress = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-crew-pod-egress.yaml'), 'utf8'));
+const helperEgress = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-crew-helper-egress.yaml'), 'utf8'));
+const helperS3 = yaml.load(readFileSync(resolve(__dirname, '../../k8s/chat-crew-helper-s3-egress.yaml'), 'utf8'));
 import { buildSandboxPod } from './sandbox-pod';
 import { gatewayBinding, gatewayCa } from './sandbox-gateway.fixture';
 
@@ -15,6 +19,7 @@ const assignment = {
   gatewayUrl: 'https://gateway.example.test',
 };
 const template = buildSandboxPod(assignment, gatewayBinding);
+const crewTemplate = buildSandboxPod({ ...assignment, sessionId: 'session-a', sessionMode: 'persistent', ownerKey: 'a'.repeat(52) }, gatewayBinding);
 
 type Policy = { metadata: { name: string }; spec: NetworkPolicySpec };
 
@@ -22,6 +27,10 @@ function controls() {
   return {
     controller: { data: { 'enable-network-policy-controller': 'true' } },
     admission: { spec: structuredClone(sandboxAdmission.spec) },
+    crewAdmission: { spec: structuredClone(crewAdmission.spec) },
+    crewBinding: { spec: { policyName: 'adp-crew-pod-template', validationActions: ['Deny'], matchResources: {
+      namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'adp-gateway-agents' } },
+    } } },
     binding: { spec: { policyName: 'adp-chat-sandbox-template', validationActions: ['Deny'], matchResources: {
       namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'adp-gateway-agents' } },
     } } },
@@ -37,6 +46,7 @@ function controls() {
     policies: { items: [
       { metadata: { name: 'chat-sandbox-deny' }, spec: { podSelector: { matchLabels: { 'adp.io/chat-sandbox': 'true' } }, policyTypes: ['Ingress', 'Egress'], egress: [], ingress: [] } },
       structuredClone(gatewayEgress),
+      ...structuredClone(crewEgress),
     ] as Policy[] },
     gateway: {
       metadata: { name: 'chat-sandbox-gateway', namespace: 'adp-gateway' },
@@ -60,6 +70,8 @@ class FakeApi extends InClusterSandboxPodApi {
     if (path.endsWith('/configmaps/amazon-vpc-cni')) return this.state.controller;
     if (path.endsWith('/validatingadmissionpolicies/adp-chat-sandbox-template')) return this.state.admission;
     if (path.endsWith('/validatingadmissionpolicybindings/adp-chat-sandbox-template')) return this.state.binding;
+    if (path.endsWith('/validatingadmissionpolicies/adp-crew-pod-template')) return this.state.crewAdmission;
+    if (path.endsWith('/validatingadmissionpolicybindings/adp-crew-pod-template')) return this.state.crewBinding;
     if (path.endsWith('/validatingadmissionpolicies/adp-chat-supervisor-pods')) return this.state.supervisorAdmission;
     if (path.endsWith('/validatingadmissionpolicybindings/adp-chat-supervisor-pods')) return this.state.supervisorBinding;
     if (path.endsWith('/networkpolicies/chat-sandbox-deny')) return this.state.network;
@@ -75,6 +87,86 @@ test('launch requires admission, default deny, exact gateway egress and a dedica
   expect(api.calls).toContain('POST /api/v1/namespaces/adp-gateway-agents/pods');
   expect(api.calls.filter(call => call.startsWith('GET '))).toHaveLength(9);
   expect(api.calls.at(-1)).toBe('POST /api/v1/namespaces/adp-gateway-agents/pods');
+});
+
+test('Crew creation requires both pinned admission templates before POST', async () => {
+  const api = new FakeApi(controls());
+  await api.create(crewTemplate);
+  expect(api.calls).toContain('GET /apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/adp-crew-pod-template');
+  expect(api.calls.at(-1)).toBe('POST /api/v1/namespaces/adp-gateway-agents/pods');
+});
+
+test.each([
+  { name: 'Crew admission fail-open', mutate: (state: Controls) => { state.crewAdmission.spec.failurePolicy = 'Ignore'; } },
+  { name: 'Crew admission relaxed', mutate: (state: Controls) => { state.crewAdmission.spec.validations[0].expression = 'true'; } },
+  { name: 'Crew binding is not Deny', mutate: (state: Controls) => { state.crewBinding.spec.validationActions = ['Warn']; } },
+  { name: 'Crew binding selects another namespace', mutate: (state: Controls) => {
+    state.crewBinding.spec.matchResources.namespaceSelector.matchLabels['kubernetes.io/metadata.name'] = 'other';
+  } },
+])('Crew creation refuses $name', async ({ mutate }) => {
+  const state = controls();
+  mutate(state);
+  const api = new FakeApi(state);
+  await expect(api.create(crewTemplate)).rejects.toThrow('Chat Crew admission is not configured');
+  expect(api.calls.some(call => call.startsWith('POST '))).toBe(false);
+});
+
+test.each([
+  { original: template, labels: { 'adp.io/crew-pod': 'true' } },
+  { original: template, serviceAccountName: 'adp-crew-pod' },
+  { original: crewTemplate, labels: { 'adp.io/chat-sandbox': 'true' } },
+  { original: crewTemplate, serviceAccountName: 'adp-chat-sandbox' },
+])('refuses substituted class identity %# before POST', async substitution => {
+  const pod = structuredClone(substitution.original);
+  Object.assign(pod.metadata.labels, substitution.labels);
+  Object.assign(pod.spec, substitution.serviceAccountName ? { serviceAccountName: substitution.serviceAccountName } : {});
+  const api = new FakeApi(controls());
+  await expect(api.create(pod)).rejects.toThrow('Chat pod workload class refused');
+  expect(api.calls.some(call => call.startsWith('POST '))).toBe(false);
+});
+
+test.each([
+  { name: 'Crew default deny removed', mutate: (state: Controls) => {
+    state.policies.items = state.policies.items.filter(policy => policy.metadata.name !== 'chat-crew-deny');
+  } },
+  { name: 'Crew gateway broadened to the internet', mutate: (state: Controls) => {
+    state.policies.items[3].spec.egress = [{ to: [{ ipBlock: { cidr: '0.0.0.0/0' } }] }];
+  } },
+  { name: 'Crew gateway port changed', mutate: (state: Controls) => {
+    state.policies.items[3].spec.egress = [{ ...crewEgress[1].spec.egress[0], ports: [{ protocol: 'TCP', port: 443 }] }];
+  } },
+  { name: 'another policy widens Crew egress', mutate: (state: Controls) => {
+    state.policies.items.push({ metadata: { name: 'widen-crew' }, spec: {
+      podSelector: { matchLabels: { 'adp.io/crew-pod': 'true' } }, egress: [{}],
+    } });
+  } },
+  { name: 'another policy widens all egress', mutate: (state: Controls) => {
+    state.policies.items.push({ metadata: { name: 'widen-all' }, spec: { podSelector: {}, egress: [{}] } });
+  } },
+])('Crew creation refuses $name before POST', async ({ mutate }) => {
+  const state = controls();
+  mutate(state);
+  const api = new FakeApi(state);
+  await expect(api.create(crewTemplate)).rejects.toThrow('not configured');
+  expect(api.calls.some(call => call.startsWith('POST '))).toBe(false);
+});
+
+test('helper policy defaults to deny with gateway-only egress and opt-in private S3 destination', () => {
+  expect(helperEgress).toHaveLength(2);
+  expect(helperEgress[0].spec).toEqual({
+    podSelector: { matchLabels: { 'adp.io/crew-checkpoint-helper': 'true' } },
+    policyTypes: ['Ingress', 'Egress'], ingress: [], egress: [],
+  });
+  expect(helperEgress[1].spec).toEqual({
+    podSelector: helperEgress[0].spec.podSelector, policyTypes: ['Egress'],
+    egress: [{ to: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'adp-gateway' } },
+      podSelector: { matchLabels: { 'app.kubernetes.io/name': 'chat-sandbox-gateway' } } }],
+    ports: [{ protocol: 'TCP', port: 8443 }] }],
+  });
+  expect(helperS3.spec).toEqual({ podSelector: helperEgress[0].spec.podSelector, policyTypes: ['Egress'],
+    egress: [{ to: [{ ipBlock: { cidr: 'REPLACE_WITH_APPROVED_S3_INTERFACE_IP/32' } }],
+      ports: [{ protocol: 'TCP', port: 443 }] }],
+  });
 });
 
 test('refuses a hollow sandbox admission policy before creating a pod', async () => {
@@ -112,7 +204,7 @@ test.each([
   { name: 'another policy widens ingress', mutate: (state: Controls) => { state.policies.items.push({ metadata: { name: 'widen-inbound' }, spec: { podSelector: { matchLabels: {} }, ingress: [{}] } }); } },
   { name: 'deny policy not installed', mutate: (state: Controls) => { state.policies.items = []; } },
   { name: 'policy list is incomplete', mutate: (state: Controls) => { Object.assign(state.policies, { metadata: { continue: 'next-page' } }); } },
-  { name: 'gateway egress not installed', mutate: (state: Controls) => { state.policies.items.pop(); } },
+  { name: 'gateway egress not installed', mutate: (state: Controls) => { state.policies.items = state.policies.items.filter(policy => policy.metadata.name !== 'chat-sandbox-gateway-egress'); } },
   { name: 'gateway egress selects other pods', mutate: (state: Controls) => { state.policies.items[1].spec.podSelector = { matchLabels: { app: 'other' } }; } },
   { name: 'gateway egress does not enforce egress', mutate: (state: Controls) => { state.policies.items[1].spec.policyTypes = ['Ingress']; } },
   { name: 'gateway egress widens ingress', mutate: (state: Controls) => { state.policies.items[1].spec.ingress = [{}]; } },

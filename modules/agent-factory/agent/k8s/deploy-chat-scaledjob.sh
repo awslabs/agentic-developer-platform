@@ -15,6 +15,37 @@
 #
 set -euo pipefail
 
+if [[ "${ADP_CHAT_CREW_CONTROLS_ONLY:-false}" == true ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [[ -n "${ADP_CREW_S3_INTERFACE_IP:-}" ]]; then
+    python3 - "$ADP_CREW_S3_INTERFACE_IP" <<'PYTHON'
+import ipaddress
+import sys
+address = ipaddress.ip_address(sys.argv[1])
+if address.version != 4 or not (
+    address in ipaddress.ip_network('10.0.0.0/8') or
+    address in ipaddress.ip_network('172.16.0.0/12') or
+    address in ipaddress.ip_network('192.168.0.0/16')
+):
+    raise SystemExit('Crew S3 interface IP must be a private IPv4 address')
+PYTHON
+  fi
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-ebs-storage.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-service-account-admission.yaml"
+  kubectl delete networkpolicy chat-crew-helper-s3-egress -n adp-gateway-agents --ignore-not-found
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-service-accounts.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-egress.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-helper-egress.yaml"
+  if [[ -n "${ADP_CREW_S3_INTERFACE_IP:-}" ]]; then
+    sed "s/REPLACE_WITH_APPROVED_S3_INTERFACE_IP/${ADP_CREW_S3_INTERFACE_IP}/" \
+      "${SCRIPT_DIR}/chat-crew-helper-s3-egress.yaml" | kubectl apply -f -
+  fi
+  kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-admission.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-admission.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-helper-admission.yaml"
+  exit 0
+fi
+
 echo "[deploy-chat] Credentialed chat ScaledJob retired; delegated supervisor and model transport required." >&2
 exit 1
 

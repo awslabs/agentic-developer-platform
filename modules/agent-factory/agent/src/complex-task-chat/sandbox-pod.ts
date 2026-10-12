@@ -12,6 +12,7 @@ export interface SandboxPodInput {
   podName?: string;
   sessionId?: string;
   sessionMode?: 'ephemeral' | 'persistent';
+  ownerKey?: string;
 }
 
 export function sandboxCreationName(runId: string): string {
@@ -36,6 +37,10 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
   validateSandboxAssignment(input);
   validateGatewayBinding(binding);
   const runHash = createHash('sha256').update(input.runId).digest('hex');
+  const persistent = input.sessionMode === 'persistent';
+  if (persistent && !/^[a-f0-9]{52}$/.test(input.ownerKey ?? '')) {
+    throw new Error('Persistent Crew requires a trusted owner-bound volume key');
+  }
   return {
     apiVersion: 'v1',
     kind: 'Pod',
@@ -44,14 +49,15 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
       namespace: 'adp-gateway-agents',
       generateName: `chat-turn-${runHash.slice(0, 12)}-`,
       labels: {
-        'app.kubernetes.io/name': 'chat-turn-sandbox',
-        'adp.io/chat-sandbox': 'true',
+        'app.kubernetes.io/name': persistent ? 'chat-crew-pod' : 'chat-turn-sandbox',
+        ...(persistent ? { 'adp.io/crew-pod': 'true' } : { 'adp.io/chat-sandbox': 'true' }),
         'adp.io/run-hash': runHash,
         ...(input.sessionMode === 'persistent' ? { 'adp.io/session-hash': createHash('sha256').update(input.sessionId!).digest('hex') } : {}),
+        ...(persistent ? { 'adp.io/owner-key': input.ownerKey! } : {}),
       },
     },
     spec: {
-      serviceAccountName: 'adp-chat-sandbox',
+      serviceAccountName: persistent ? 'adp-crew-pod' : 'adp-chat-sandbox',
       automountServiceAccountToken: false,
       enableServiceLinks: false,
       shareProcessNamespace: false,
@@ -61,7 +67,7 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
       hostAliases: [{ ip: binding.clusterIP, hostnames: [SANDBOX_GATEWAY_HOST] }],
       restartPolicy: 'Never',
       ...(input.sessionMode === 'persistent' ? {} : { activeDeadlineSeconds: 900 }),
-      terminationGracePeriodSeconds: 10,
+      terminationGracePeriodSeconds: persistent ? 120 : 10,
       securityContext: {
         runAsNonRoot: true,
         runAsUser: 10001,
@@ -76,7 +82,8 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
             sources: [{ serviceAccountToken: { audience: 'adp-agent-bootstrap', expirationSeconds: 600, path: 'token' } }],
           },
         },
-        { name: 'scratch', emptyDir: { sizeLimit: '512Mi' } },
+        { name: 'scratch', emptyDir: { sizeLimit: persistent ? '2Gi' : '512Mi' } },
+        ...(persistent ? [{ name: 'crew-home', persistentVolumeClaim: { claimName: `crew-home-${input.ownerKey}` } }] : []),
         { name: 'gateway-ca', configMap: { name: binding.caConfigMap, defaultMode: 292,
           items: [{ key: 'ca.crt', path: 'ca.crt' }] } },
       ],
@@ -97,10 +104,12 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
           { name: 'ADP_WORKLOAD_TOKEN_FILE', value: '/var/run/adp-model/token' },
           { name: 'CLAUDE_CONFIG_DIR', value: '/tmp/workspace/.claude' },
           { name: 'HOME', value: '/tmp/workspace' },
+          ...(persistent ? [{ name: 'KIROCREW_HOME', value: '/tmp/workspace' }] : []),
         ],
         volumeMounts: [
           { name: 'sandbox-identity', mountPath: '/var/run/adp-model', readOnly: true },
           { name: 'scratch', mountPath: '/tmp' },
+          ...(persistent ? [{ name: 'crew-home', mountPath: '/tmp/workspace' }] : []),
           { name: 'gateway-ca', mountPath: '/var/run/adp-chat-ca', readOnly: true },
         ],
         securityContext: {
@@ -112,8 +121,8 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
           seccompProfile: { type: 'RuntimeDefault' },
         },
         resources: {
-          requests: { cpu: '200m', memory: '512Mi', 'ephemeral-storage': '256Mi' },
-          limits: { cpu: '2', memory: '4Gi', 'ephemeral-storage': '2Gi' },
+          requests: { cpu: persistent ? '500m' : '200m', memory: persistent ? '1Gi' : '512Mi', 'ephemeral-storage': '256Mi' },
+          limits: { cpu: '2', memory: persistent ? '6Gi' : '4Gi', 'ephemeral-storage': persistent ? '4Gi' : '2Gi' },
         },
       }],
     },

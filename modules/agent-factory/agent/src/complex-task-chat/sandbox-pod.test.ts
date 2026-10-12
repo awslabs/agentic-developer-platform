@@ -1,8 +1,21 @@
 import { buildSandboxPod } from './sandbox-pod';
+import { createHash } from 'node:crypto';
 import { gatewayBinding } from './sandbox-gateway.fixture';
+import { SUPERVISOR_POD_EXPRESSION } from './sandbox-launcher';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const yaml = require('js-yaml');
 
 const image = `registry.example.test/chat-sandbox@sha256:${'a'.repeat(64)}`;
 const assignment = { runId: 'run-a', image, gatewayUrl: 'https://gateway.example.test' };
+
+test.each([undefined, 'ephemeral'] as const)('one-shot spec remains byte-identical to the pre-Crew template (%s)', sessionMode => {
+  const fixedBinding = { clusterIP: '10.100.42.17', caConfigMap: 'chat-sandbox-gateway-ca-aaaaaaaaaaaaaaaa' };
+  const pod = buildSandboxPod({ ...assignment, ...(sessionMode === undefined ? {} : { sessionMode }) }, fixedBinding);
+  expect(createHash('sha256').update(JSON.stringify(pod)).digest('hex')).toBe(
+    'bf22c7dc15a7a0cbc8b53af478d2295e24f0194bb22fe3a9ea5552f92beda1d9');
+});
 
 test('fresh pod binds the role-free account, short-lived workload token and bounded scratch', () => {
   const pod = buildSandboxPod(assignment, gatewayBinding);
@@ -50,6 +63,188 @@ test('fresh pod binds the role-free account, short-lived workload token and boun
   expect(container.workingDir).toBe('/tmp');
   expect(container.env).toContainEqual({ name: 'HOME', value: '/tmp/workspace' });
   expect(container).not.toHaveProperty('args');
+});
+
+test('persistent pod selects only Crew without changing ephemeral', () => {
+  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey: 'a'.repeat(52) }, gatewayBinding);
+  const ephemeral = buildSandboxPod(assignment, gatewayBinding);
+  expect(crew.metadata.labels).toHaveProperty(['adp.io/crew-pod'], 'true');
+  expect(crew.metadata.labels).not.toHaveProperty(['adp.io/chat-sandbox']);
+  expect(crew.spec.serviceAccountName).toBe('adp-crew-pod');
+  expect(crew.spec).not.toHaveProperty('activeDeadlineSeconds');
+  expect(crew.spec.terminationGracePeriodSeconds).toBe(120);
+  expect(crew.spec.volumes.find(volume => volume.name === 'scratch')?.emptyDir?.sizeLimit).toBe('2Gi');
+  expect(crew.spec.containers[0].resources).toEqual({
+    requests: { cpu: '500m', memory: '1Gi', 'ephemeral-storage': '256Mi' },
+    limits: { cpu: '2', memory: '6Gi', 'ephemeral-storage': '4Gi' },
+  });
+  expect(ephemeral.spec.activeDeadlineSeconds).toBe(900);
+  expect(ephemeral.spec.terminationGracePeriodSeconds).toBe(10);
+  expect(ephemeral.metadata.labels).not.toHaveProperty(['adp.io/crew-pod']);
+});
+
+test('Crew home uses only the supplied owner-bound claim, separate from bounded scratch', () => {
+  const ownerKey = 'a'.repeat(52);
+  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey }, gatewayBinding);
+  expect(crew.metadata.labels).toHaveProperty(['adp.io/owner-key'], ownerKey);
+  expect(crew.spec.volumes).toContainEqual({ name: 'crew-home',
+    persistentVolumeClaim: { claimName: `crew-home-${ownerKey}` } });
+  expect(crew.spec.volumes).toContainEqual({ name: 'scratch', emptyDir: { sizeLimit: '2Gi' } });
+  expect(crew.spec.containers[0].volumeMounts).toContainEqual({ name: 'crew-home', mountPath: '/tmp/workspace' });
+  expect(crew.spec.containers[0].env).toContainEqual({ name: 'KIROCREW_HOME', value: '/tmp/workspace' });
+  const ephemeral = buildSandboxPod({ ...assignment, ownerKey }, gatewayBinding);
+  expect(ephemeral.spec.volumes).not.toContainEqual(expect.objectContaining({ name: 'crew-home' }));
+  expect(ephemeral.spec.containers[0].env).not.toContainEqual(expect.objectContaining({ name: 'KIROCREW_HOME' }));
+});
+
+test.each([undefined, '', 'b'.repeat(51), 'z'.repeat(52), 'B'.repeat(52), '../foreign'])
+('persistent mode fails closed without a valid trusted owner key: %s', ownerKey => {
+  expect(() => buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey },
+    gatewayBinding)).toThrow('trusted owner-bound volume key');
+});
+
+test('both workload templates bind claims to the owner key and restrict helper mounts', () => {
+  const load = (name: string): any[] => yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s', name), 'utf8'));
+  const [crew] = load('chat-crew-pod-admission.yaml');
+  const [helper] = load('chat-crew-helper-admission.yaml');
+  for (const policy of [crew, helper]) {
+    const expressions: string = policy.spec.validations.map((rule: any) => rule.expression).join(' ');
+    expect(expressions).toContain("object.metadata.labels['adp.io/owner-key'].matches('^[a-f0-9]{52}$')");
+    expect(expressions).toContain("v.persistentVolumeClaim.claimName == 'crew-home-' + object.metadata.labels['adp.io/owner-key']");
+    expect(expressions).toContain('size(object.spec.volumes) == 4');
+    expect(expressions).toContain('size(object.spec.containers[0].volumeMounts) == 4');
+    expect(expressions).not.toContain('hostPath');
+  }
+  const helperExpressions: string = helper.spec.validations.map((rule: any) => rule.expression).join(' ');
+  expect(helperExpressions).toContain('v.persistentVolumeClaim.readOnly == true');
+  expect(helperExpressions).toContain("m.mountPath == '/mnt/crew' && m.readOnly == true");
+  expect(helperExpressions).toContain("e.value == object.metadata.labels['adp.io/owner-key']");
+  expect(crew.spec.validations.map((rule: any) => rule.expression).join(' ')).toContain(
+    "m.name == 'crew-home' && m.mountPath == '/tmp/workspace'");
+});
+
+test('owner claim fixture rejects foreign label, foreign claim and helper write access', () => {
+  const ownerKey = 'a'.repeat(52);
+  const crew: any = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey }, gatewayBinding);
+  const ownerClaimBound = (pod: any) => pod.spec.volumes.filter((volume: any) => volume.name === 'crew-home').length === 1 &&
+    pod.spec.volumes.find((volume: any) => volume.name === 'crew-home').persistentVolumeClaim.claimName ===
+      `crew-home-${pod.metadata.labels['adp.io/owner-key']}`;
+  expect(ownerClaimBound(crew)).toBe(true);
+  const foreignClaim = structuredClone(crew);
+  foreignClaim.spec.volumes.find((volume: any) => volume.name === 'crew-home').persistentVolumeClaim.claimName =
+    `crew-home-${'b'.repeat(52)}`;
+  expect(ownerClaimBound(foreignClaim)).toBe(false);
+  const foreignLabel = structuredClone(crew);
+  foreignLabel.metadata.labels['adp.io/owner-key'] = 'b'.repeat(52);
+  expect(ownerClaimBound(foreignLabel)).toBe(false);
+  const helper: any = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-crew-helper-admission.yaml'), 'utf8'))[0];
+  const rules: string = helper.spec.validations.map((rule: any) => rule.expression).join(' ');
+  expect(rules).toContain('v.persistentVolumeClaim.readOnly == true');
+  expect(rules).toContain("m.mountPath == '/mnt/crew' && m.readOnly == true");
+  expect(rules).toContain("'adp.io/owner-key': object.metadata.labels['adp.io/owner-key']");
+  expect(rules).toContain("topologyKey == 'kubernetes.io/hostname'");
+});
+
+test('retained EBS class and owner PVC template require explicit owner provisioning', () => {
+  const read = (name: string): any => yaml.load(readFileSync(resolve(__dirname, '../../k8s', name), 'utf8'));
+  const storage = read('chat-crew-ebs-storage.yaml');
+  const claim = read('chat-crew-owner-pvc.yaml');
+  expect(storage).toMatchObject({ provisioner: 'ebs.csi.aws.com', reclaimPolicy: 'Retain',
+    volumeBindingMode: 'WaitForFirstConsumer' });
+  expect(claim.spec).toEqual({ accessModes: ['ReadWriteOnce'], storageClassName: storage.metadata.name,
+    resources: { requests: { storage: '20Gi' } } });
+  expect(claim.metadata.name).toBe('crew-home-REPLACE_WITH_TRUSTED_OWNER_KEY');
+  expect(claim.metadata.labels).toEqual({ 'adp.io/owner-key': 'REPLACE_WITH_TRUSTED_OWNER_KEY' });
+  const script = readFileSync(resolve(__dirname, '../../k8s/deploy-chat-scaledjob.sh'), 'utf8');
+  expect(script).not.toContain('chat-crew-owner-pvc.yaml');
+});
+
+test('Crew and sandbox select separate admission policies before supervisor permits Crew', () => {
+  const manifests = (name: string): any[] => yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s', name), 'utf8'));
+  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey: 'a'.repeat(52) }, gatewayBinding);
+  const sandbox = buildSandboxPod(assignment, gatewayBinding);
+  const [crewPolicy, binding] = manifests('chat-crew-pod-admission.yaml');
+  const [sandboxPolicy] = manifests('chat-sandbox-admission.yaml');
+  const [supervisorPolicy] = manifests('chat-supervisor-pod-policy.yaml');
+  const matches = (pod: typeof crew, policy: any) => {
+    const condition: string = policy.spec.matchConditions[0].expression;
+    const accounts = Array.from(condition.matchAll(/serviceAccountName == '([^']+)'/g), match => match[1]);
+    const labels = Array.from(condition.matchAll(/'([^']+)' in object.metadata.labels/g), match => match[1]);
+    return accounts.includes(pod.spec.serviceAccountName) || labels.some(label => label in pod.metadata.labels);
+  };
+  expect(matches(crew, crewPolicy)).toBe(true);
+  expect(matches(crew, sandboxPolicy)).toBe(false);
+  expect(matches(sandbox, crewPolicy)).toBe(false);
+  expect(matches(sandbox, sandboxPolicy)).toBe(true);
+  expect(sandboxPolicy.spec.validations[0].expression).toContain("!('adp.io/crew-pod' in object.metadata.labels)");
+  expect(crewPolicy.spec.validations[0].expression).toContain("!('adp.io/chat-sandbox' in object.metadata.labels)");
+  expect(crewPolicy.spec.validations.map((rule: any) => rule.expression).join(' ')).toContain('!has(object.spec.activeDeadlineSeconds)');
+  expect(sandboxPolicy.spec.validations.map((rule: any) => rule.expression).join(' ')).toContain('object.spec.activeDeadlineSeconds == 900');
+  expect(crewPolicy.spec.validations.map((rule: any) => rule.expression).join(' ')).toContain('request.userInfo.username ==');
+  expect(supervisorPolicy.spec.validations[0].expression.replace(/\s+/g, ' ').trim()).toBe(SUPERVISOR_POD_EXPRESSION);
+  expect(binding.spec.policyName).toBe(crewPolicy.metadata.name);
+});
+
+test('role-free Crew accounts reject role annotations and secret references', () => {
+  const load = (name: string): any[] => yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s', name), 'utf8'));
+  const [policy, binding] = load('chat-crew-service-account-admission.yaml');
+  const accounts = load('chat-crew-service-accounts.yaml');
+  expect(accounts.map(account => account.metadata.name)).toEqual(['adp-crew-pod', 'adp-crew-checkpoint-helper']);
+  for (const account of accounts) {
+    expect(account.automountServiceAccountToken).toBe(false);
+    expect(account.metadata.annotations).toBeUndefined();
+    expect(account.imagePullSecrets).toBeUndefined();
+    expect(account.secrets).toBeUndefined();
+  }
+  expect(policy.spec.matchConstraints.resourceRules[0]).toMatchObject({
+    operations: ['CREATE', 'UPDATE'], resources: ['serviceaccounts'],
+  });
+  expect(policy.spec.matchConditions[0].expression).toContain("'adp-crew-checkpoint-helper'");
+  const expression: string = policy.spec.validations[0].expression;
+  expect(expression).toContain('object.automountServiceAccountToken == false');
+  expect(expression).toContain("object.metadata.annotations.all(key, key == 'kubectl.kubernetes.io/last-applied-configuration')");
+  expect(expression).toContain('!has(object.imagePullSecrets) && !has(object.secrets)');
+  expect(binding.spec.validationActions).toEqual(['Deny']);
+  expect(binding.spec.matchResources.namespaceSelector.matchLabels).toEqual({
+    'kubernetes.io/metadata.name': 'adp-gateway-agents',
+  });
+});
+
+test('helper admission accepts only a separate, uncredentialed checkpoint workload class', () => {
+  const [policy, binding]: any[] = yaml.loadAll(readFileSync(
+    resolve(__dirname, '../../k8s/chat-crew-helper-admission.yaml'), 'utf8'));
+  expect(policy.spec.failurePolicy).toBe('Fail');
+  expect(policy.spec.matchConstraints.resourceRules[0].operations).toEqual(['CREATE', 'UPDATE']);
+  expect(policy.spec.matchConditions[0].expression).toContain("'adp.io/crew-checkpoint-helper' in object.metadata.labels");
+  const expressions: string[] = policy.spec.validations.map((rule: any) => rule.expression);
+  const constraints = expressions.join(' ');
+  for (const fragment of [
+    "request.userInfo.username == 'system:serviceaccount:adp-gateway-agents:adp-chat-supervisor'",
+    "object.spec.serviceAccountName == 'adp-crew-checkpoint-helper'",
+    "!('adp.io/crew-pod' in object.metadata.labels)",
+    "!('adp.io/chat-sandbox' in object.metadata.labels)",
+    'object.spec.automountServiceAccountToken == false',
+    '!has(object.spec.imagePullSecrets)',
+    'size(object.spec.volumes) == 4',
+    "serviceAccountToken.audience == 'adp-checkpoint-upload'",
+    "object.spec.containers[0].command == ['/app/chat-checkpoint-helper']",
+    'size(object.spec.containers[0].env) == 6',
+    '!has(object.spec.containers[0].envFrom)',
+    '!has(e.valueFrom)',
+    "e.name in ['ADP_WORKLOAD_TOKEN_FILE', 'ADP_CHAT_DATA_URL', 'NODE_EXTRA_CA_CERTS',",
+    "e.value == '/var/run/adp-checkpoint/token'",
+    'size(object.spec.containers[0].volumeMounts) == 4',
+    'object.spec.containers[0].securityContext.allowPrivilegeEscalation == false',
+  ]) expect(constraints).toContain(fragment);
+  expect(constraints).not.toContain('AWS_ROLE_ARN');
+  expect(binding.spec.validationActions).toEqual(['Deny']);
+  expect(binding.spec.policyName).toBe(policy.metadata.name);
+  expect(binding.spec.matchResources.namespaceSelector.matchLabels).toEqual({
+    'kubernetes.io/metadata.name': 'adp-gateway-agents',
+  });
+  const supervisor: any = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-supervisor-pod-policy.yaml'), 'utf8'))[0];
+  expect(supervisor.spec.validations[0].expression.replace(/\s+/g, ' ').trim()).toBe(SUPERVISOR_POD_EXPRESSION);
+  expect(SUPERVISOR_POD_EXPRESSION).toContain("object.spec.serviceAccountName == 'adp-crew-checkpoint-helper'");
 });
 
 test('template ignores injected pod authority, service account, mounts and environment', () => {

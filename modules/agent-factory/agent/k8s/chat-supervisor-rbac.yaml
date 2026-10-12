@@ -57,11 +57,11 @@ metadata:
 rules:
   - apiGroups: ["admissionregistration.k8s.io"]
     resources: ["validatingadmissionpolicies"]
-    resourceNames: ["adp-chat-sandbox-template", "adp-chat-supervisor-pods"]
+    resourceNames: ["adp-chat-sandbox-template", "adp-chat-supervisor-pods", "adp-crew-pod-template", "adp-crew-checkpoint-helper-template"]
     verbs: ["get"]
   - apiGroups: ["admissionregistration.k8s.io"]
     resources: ["validatingadmissionpolicybindings"]
-    resourceNames: ["adp-chat-sandbox-template", "adp-chat-supervisor-pods"]
+    resourceNames: ["adp-chat-sandbox-template", "adp-chat-supervisor-pods", "adp-crew-pod-template", "adp-crew-checkpoint-helper-template"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

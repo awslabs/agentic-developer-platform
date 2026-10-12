@@ -42,7 +42,10 @@ def test_supervisor_policy_matches_every_pod_mutation_by_that_actor():
         "object.metadata.generateName.matches('^chat-turn-",
     ):
         assert fragment in expression
-    assert "||" not in expression
+    for identity in ("adp-crew-pod", "adp-crew-checkpoint-helper"):
+        assert f"object.spec.serviceAccountName == '{identity}'" in expression
+        assert f"oldObject.spec.serviceAccountName == '{identity}'" in expression
+    assert "object.metadata.generateName.matches('^chat-checkpoint-" in expression
     launcher = (K8S.parent / "src/complex-task-chat/sandbox-launcher.ts").read_text()
     typescript_list = launcher.split("export const SUPERVISOR_POD_EXPRESSION = [", 1)[1].split(
         "].join(' ')", 1
@@ -97,7 +100,7 @@ def test_rbac_only_allows_pod_lifecycle_and_read_only_control_checks():
         {
             "apiGroups": ["admissionregistration.k8s.io"],
             "resources": [resource],
-            "resourceNames": ["adp-chat-sandbox-template", "adp-chat-supervisor-pods"],
+            "resourceNames": ["adp-chat-sandbox-template", "adp-chat-supervisor-pods", "adp-crew-pod-template", "adp-crew-checkpoint-helper-template"],
             "verbs": ["get"],
         }
         for resource in ("validatingadmissionpolicies", "validatingadmissionpolicybindings")

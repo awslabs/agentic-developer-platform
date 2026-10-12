@@ -477,7 +477,7 @@ def test_workflows_bind_guard_to_protected_target_before_credentials(workflow, j
     if workflow == "chat-agent-deploy.yml":
         expected.pop("ADP_DEPLOYED_BASELINE")
         rollout = next(step for step in steps if step.get("name") == "Update chat ScaledJob manifest")
-        assert rollout["if"] == "${{ inputs.skip_deploy != true }}"
+        assert rollout["if"] == "${{ inputs.skip_deploy != true && inputs.crew_controls_only != true }}"
     assert guard_step["env"] == expected
     credentials = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
     assert steps.index(checkout) < steps.index(guard_step) < steps.index(credentials)
@@ -490,6 +490,19 @@ def test_workflows_bind_guard_to_protected_target_before_credentials(workflow, j
     assert dispatch_input["type"] == "string"
     assert dispatch_input["default"] == ""
     assert dispatch_input["required"] is False
+
+
+def test_chat_crew_controls_respect_build_only_and_protected_deployment():
+    config, triggers = load_workflow("chat-agent-deploy.yml")
+    controls_input = triggers["workflow_dispatch"]["inputs"]["crew_controls_only"]
+    assert controls_input["type"] == "boolean"
+    assert controls_input["default"] is False
+    steps = config["jobs"]["build-and-deploy"]["steps"]
+    controls = next(step for step in steps if step.get("name") == "Apply reviewed Crew controls only")
+    assert controls["if"] == "${{ inputs.skip_deploy != true && inputs.crew_controls_only == true }}"
+    assert controls["env"]["ADP_CREW_S3_INTERFACE_IP"] == "${{ vars.ADP_CREW_S3_INTERFACE_IP }}"
+    credentials = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
+    assert steps.index(credentials) < steps.index(controls)
 
 
 @pytest.mark.parametrize("workflow,job,candidate", FRONTEND_PUBLISHERS)

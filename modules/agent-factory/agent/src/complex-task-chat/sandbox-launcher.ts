@@ -6,7 +6,7 @@ import { buildSandboxPod, validateSandboxAssignment, type SandboxPodInput } from
 import { bindSandboxGateway, SANDBOX_CA_NAME, SANDBOX_GATEWAY_HOST, type SandboxGatewayBinding } from './sandbox-gateway-binding';
 import {
   GATEWAY_SERVICE_PATH, GATEWAY_EGRESS_POLICY_NAME,
-  isGatewayEgress, isSandboxDeny, type NetworkPolicySpec,
+  isGatewayEgress, isSandboxDeny, isCrewDeny, isCrewGatewayEgress, type NetworkPolicySpec,
 } from './sandbox-gateway-network';
 
 type PodSpec = ReturnType<typeof buildSandboxPod>['spec'];
@@ -134,7 +134,8 @@ export async function withSandboxPod<Result>(
   }
 }
 
-const SANDBOX_ADMISSION_FINGERPRINT = 'd08af2b223d91a76ffb112e5facab7c12ceaf1e924e4edff2bae7e9687066435';
+const SANDBOX_ADMISSION_FINGERPRINT = '307a06b1d4401570bfced5fb7f0f6fd26575150028cf6edaad7aa5aa85641515';
+const CREW_ADMISSION_FINGERPRINT = 'bc225fc885fb9943a16e61aa3862e86f83056034d3928e3e4ffd5a0406bd6c76';
 
 export function sandboxAdmissionFingerprint(spec: KubernetesControl['spec']): string {
   const normalized = (expression?: string) => expression?.replace(/\s+/g, ' ').trim() ?? '';
@@ -151,13 +152,23 @@ const NAMESPACE = 'adp-gateway-agents';
 const SUPERVISOR_ACTOR = "request.userInfo.username == 'system:serviceaccount:adp-gateway-agents:adp-chat-supervisor'";
 export const SUPERVISOR_POD_EXPRESSION = [
   "request.operation == 'DELETE' ?",
-  "(oldObject != null && oldObject.spec.serviceAccountName == 'adp-chat-sandbox' &&",
-  "has(oldObject.metadata.labels) && oldObject.metadata.labels['adp.io/chat-sandbox'] == 'true' &&",
-  "oldObject.metadata.name.matches('^chat-turn-[a-f0-9]{12}-[a-z0-9]{1,20}$')) :",
-  "(object != null && object.spec.serviceAccountName == 'adp-chat-sandbox' &&",
-  "has(object.metadata.labels) && object.metadata.labels['adp.io/chat-sandbox'] == 'true' &&",
+  "(oldObject != null && ((oldObject.spec.serviceAccountName == 'adp-chat-sandbox' &&",
+  "has(oldObject.metadata.labels) && oldObject.metadata.labels['adp.io/chat-sandbox'] == 'true') ||",
+  "(oldObject.spec.serviceAccountName == 'adp-crew-pod' && has(oldObject.metadata.labels) &&",
+  "oldObject.metadata.labels['adp.io/crew-pod'] == 'true') ||",
+  "(oldObject.spec.serviceAccountName == 'adp-crew-checkpoint-helper' && has(oldObject.metadata.labels) &&",
+  "oldObject.metadata.labels['adp.io/crew-checkpoint-helper'] == 'true')) &&",
+  "(oldObject.metadata.name.matches('^chat-turn-[a-f0-9]{12}-[a-z0-9]{1,20}$') ||",
+  "oldObject.metadata.name.matches('^chat-checkpoint-[a-f0-9]{12}-[a-z0-9]{1,20}$'))) :",
+  "(object != null && ((object.spec.serviceAccountName == 'adp-chat-sandbox' &&",
+  "has(object.metadata.labels) && object.metadata.labels['adp.io/chat-sandbox'] == 'true') ||",
+  "(object.spec.serviceAccountName == 'adp-crew-pod' && has(object.metadata.labels) &&",
+  "object.metadata.labels['adp.io/crew-pod'] == 'true') ||",
+  "(object.spec.serviceAccountName == 'adp-crew-checkpoint-helper' && has(object.metadata.labels) &&",
+  "object.metadata.labels['adp.io/crew-checkpoint-helper'] == 'true')) &&",
   "has(object.metadata.generateName) &&",
-  "object.metadata.generateName.matches('^chat-turn-[a-f0-9]{12}-$'))",
+  "(object.metadata.generateName.matches('^chat-turn-[a-f0-9]{12}-$') ||",
+  "object.metadata.generateName.matches('^chat-checkpoint-[a-f0-9]{12}-$')))",
 ].join(' ');
 const TOKEN = '/var/run/secrets/kubernetes.io/serviceaccount/token';
 const CA = '/var/run/secrets/kubernetes.io/serviceaccount/ca.crt';
@@ -201,7 +212,14 @@ export class InClusterSandboxPodApi implements SandboxPodApi {
     if (template.metadata.namespace !== NAMESPACE) {
       throw new Error('Chat sandbox namespace refused');
     }
+    const labels: Record<string, string> = template.metadata.labels;
+    const crew = template.spec.serviceAccountName === 'adp-crew-pod' &&
+      labels['adp.io/crew-pod'] === 'true' && !('adp.io/chat-sandbox' in labels);
+    const sandbox = template.spec.serviceAccountName === 'adp-chat-sandbox' &&
+      labels['adp.io/chat-sandbox'] === 'true' && !('adp.io/crew-pod' in labels);
+    if (!crew && !sandbox) throw new Error('Chat pod workload class refused');
     await this.ensureSandboxControls(template);
+    if (crew) await this.ensureCrewAdmission();
     return await this.call('POST', PODS_PATH, template) as CreatedPod;
   }
 
@@ -251,11 +269,36 @@ export class InClusterSandboxPodApi implements SandboxPodApi {
       Boolean(policies.metadata?.continue) ||
       policies.items.filter(policy => policy.metadata?.name === 'chat-sandbox-deny' && isSandboxDeny(policy.spec)).length !== 1 ||
       policies.items.filter(policy => policy.metadata?.name === GATEWAY_EGRESS_POLICY_NAME && isGatewayEgress(policy.spec)).length !== 1 ||
-      policies.items.some(policy => selectsSandbox(policy.spec?.podSelector, template.metadata.labels) &&
+      (template.spec.serviceAccountName === 'adp-crew-pod' && (
+        policies.items.filter(policy => policy.metadata?.name === 'chat-crew-deny' && isCrewDeny(policy.spec)).length !== 1 ||
+        policies.items.filter(policy => policy.metadata?.name === 'chat-crew-gateway-egress' && isCrewGatewayEgress(policy.spec)).length !== 1 ||
+        policies.items.some(policy => selectsSandbox(policy.spec?.podSelector, template.metadata.labels) &&
+          !(policy.metadata?.name === 'chat-crew-gateway-egress' && isCrewGatewayEgress(policy.spec)) &&
+          ((policy.spec?.egress?.length ?? 0) > 0 || (policy.spec?.ingress?.length ?? 0) > 0))
+      )) ||
+      (template.spec.serviceAccountName === 'adp-chat-sandbox' && policies.items.some(policy =>
+        selectsSandbox(policy.spec?.podSelector, template.metadata.labels) &&
         !(policy.metadata?.name === GATEWAY_EGRESS_POLICY_NAME && isGatewayEgress(policy.spec)) &&
-        ((policy.spec?.egress?.length ?? 0) > 0 || (policy.spec?.ingress?.length ?? 0) > 0))
+        ((policy.spec?.egress?.length ?? 0) > 0 || (policy.spec?.ingress?.length ?? 0) > 0)))
     ) {
       throw new Error('Chat sandbox admission or effective network controller is not configured');
+    }
+  }
+
+  private async ensureCrewAdmission(): Promise<void> {
+    const [policy, binding] = await Promise.all([
+      this.call('GET', '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/adp-crew-pod-template'),
+      this.call('GET', '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/adp-crew-pod-template'),
+    ]) as KubernetesControl[];
+    if (policy?.spec?.failurePolicy !== 'Fail' ||
+        sandboxAdmissionFingerprint(policy.spec) !== CREW_ADMISSION_FINGERPRINT ||
+        (policy.spec.matchConstraints?.excludeResourceRules?.length ?? 0) !== 0 ||
+        policy.spec.matchConstraints?.objectSelector != null ||
+        policy.spec.matchConstraints?.namespaceSelector != null ||
+        binding?.spec?.policyName !== 'adp-crew-pod-template' ||
+        !isDeepStrictEqual(binding.spec.validationActions, ['Deny']) ||
+        !matchesSandboxNamespace(binding)) {
+      throw new Error('Chat Crew admission is not configured');
     }
   }
 

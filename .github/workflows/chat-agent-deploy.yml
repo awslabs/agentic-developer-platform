@@ -39,6 +39,10 @@ on:
         description: 'Validate the legacy gateway update server-side without applying'
         type: boolean
         default: true
+      crew_controls_only:
+        description: 'Apply reviewed Crew admission and role-free workload controls without reviving the retired worker.'
+        type: boolean
+        default: false
       skip_deploy:
         description: 'Only build the image; skip the ScaledJob update.'
         type: boolean
@@ -153,8 +157,18 @@ jobs:
           echo "registry=${REGISTRY}" >> "$GITHUB_OUTPUT"
 
       # ── 3. Update the chat ScaledJob to use the new image tag ───────────
+      - name: Apply reviewed Crew controls only
+        if: ${{ inputs.skip_deploy != true && inputs.crew_controls_only == true }}
+        env:
+          ADP_CREW_S3_INTERFACE_IP: ${{ vars.ADP_CREW_S3_INTERFACE_IP }}
+        run: |
+          aws eks update-kubeconfig --name "${EKS_CLUSTER}" --region "${AWS_REGION}"
+          ADP_CHAT_CREW_CONTROLS_ONLY=true bash modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh
+          kubectl apply -f modules/agent-factory/agent/k8s/chat-supervisor-pod-policy.yaml
+          kubectl apply -f modules/agent-factory/agent/k8s/chat-supervisor-rbac.yaml
+
       - name: Update chat ScaledJob manifest
-        if: ${{ inputs.skip_deploy != true }}
+        if: ${{ inputs.skip_deploy != true && inputs.crew_controls_only != true }}
         env:
           IMAGE_TAG: ${{ steps.build_info.outputs.image_tag }}
           REGISTRY: ${{ steps.build_info.outputs.registry }}
