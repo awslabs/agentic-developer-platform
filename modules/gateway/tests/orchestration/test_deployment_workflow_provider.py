@@ -423,3 +423,21 @@ async def test_s3_payload_must_match_verified_run(provider):
     ctx.provider.evidence_store = SimpleNamespace(read=lambda **_: (json.dumps(ctx.document).encode(), "a" * 64, "s3://version"))
     with pytest.raises(CycleBlockedError, match="deployment_context_identity_mismatch"):
         await observe(ctx)
+
+
+@pytest.mark.parametrize("write", [False, True])
+async def test_provider_token_can_read_pull_request_files(monkeypatch, write):
+    """`GET /pulls/{n}/files` needs `pull_requests: read`; without it changed-files
+    lookups answered 403 and every deployment phase blocked on evidence (#7452)."""
+    from src.orchestration.deployment_workflow_provider import WorkflowProvider
+
+    minted = AsyncMock(return_value=("token", (datetime.now(UTC) + timedelta(minutes=30)).isoformat()))
+    monkeypatch.setattr("src.orchestration.deployment_workflow_provider.resolve_tenant_app_credentials", AsyncMock(return_value=("app", "key")))
+    monkeypatch.setattr("src.orchestration.deployment_workflow_provider.mint_installation_token_with_expiry", minted)
+    binding = SimpleNamespace(org_id="org", installation_id=42, repo="org/repo")
+    assert await WorkflowProvider().token(binding, write=write) == "token"
+    permissions = minted.await_args.kwargs["permissions"]
+    assert permissions["pull_requests"] == "read"
+    assert permissions["contents"] == "read" and permissions["metadata"] == "read"
+    assert permissions["actions"] == ("write" if write else "read")
+    assert minted.await_args.kwargs["repositories"] == ["repo"]

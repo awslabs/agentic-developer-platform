@@ -86,7 +86,11 @@ class WorkflowProvider:
             key,
             binding.installation_id,
             repositories=[binding.repo.split("/", 1)[1]],
-            permissions={"actions": "write" if write else "read", "contents": "read", "metadata": "read"},
+            # `pull_requests: read` is what GitHub gates `GET /pulls/{n}/files` behind;
+            # without it `changed_files` answered 403 and every deployment phase
+            # blocked on evidence (#7452). Same read scope the activity and mediated
+            # GitHub paths already mint.
+            permissions={"actions": "write" if write else "read", "contents": "read", "metadata": "read", "pull_requests": "read"},
         )
         deadline = datetime.fromisoformat(expires.replace("Z", "+00:00"))
         if deadline.tzinfo is None or deadline <= self.clock():
