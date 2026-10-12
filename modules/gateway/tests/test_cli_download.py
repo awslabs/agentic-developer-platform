@@ -96,6 +96,7 @@ class TestCliScriptDownload:
             INSTALL_SCRIPT,
             HELPER_SCRIPT,
             PROXY_SCRIPT,
+            "adp-mcp.py",
             "adp_common.py",
             # Issue #5413: `adp` resolves the selected deployment through this at
             # entry, so an install without it has no working verbs. Names, URLs

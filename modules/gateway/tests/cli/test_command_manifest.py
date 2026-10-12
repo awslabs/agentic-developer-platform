@@ -243,7 +243,12 @@ def test_every_entry_declares_request_and_output_contract(commands) -> None:
                 "DELETE",
             }
             assert all(path.startswith("/") for path in row["request"]["paths"])
-        assert row["response"]["stream"] in {"single-json", "ndjson"}
+        if row["command"] == "adp mcp":
+            assert row["response"]["stream"] == "json-rpc-stdio"
+        elif row["command"] in {"adp tools status", "adp tools logout"}:
+            assert row["response"]["stream"] == "human-text"
+        else:
+            assert row["response"]["stream"] in {"single-json", "ndjson"}
         if row["command"] == "adp flow watch":
             assert row["response"]["stream"] == "ndjson"
 
@@ -426,9 +431,10 @@ def test_every_owning_test_file_exists(commands) -> None:
     the command.
     """
     root = Path(__file__).parents[2]
+    repo_root = Path(__file__).parents[4]
     for command in commands:
         for test_path in command["tests"]:
-            assert (root / test_path).is_file(), f"{command['command']} names missing test {test_path}"
+            assert (root / test_path).is_file() or (repo_root / test_path).is_file(), f"{command['command']} names missing test {test_path}"
 
 
 def test_the_two_new_commands_are_recorded_as_read_only(commands) -> None:
@@ -451,7 +457,9 @@ def test_manifest_itself_is_installed_updated_and_downloadable() -> None:
 def test_http_mutations_have_capabilities_and_setup_declares_provider_variants(commands):
     for row in commands:
         if row["mutates"] and row["request"]["kind"] == "http":
-            if row.get("capability_source") == "/activity/invocations/{invocation_id}/agent/state":
+            if row["command"] in {"adp mcp", "adp tools logout"}:
+                assert not row["required_capabilities"]
+            elif row.get("capability_source") == "/activity/invocations/{invocation_id}/agent/state":
                 assert row["command"] in {"adp agent " + action for action in ("pause", "resume", "steer", "abort")}
                 assert row["helper"] == "adp-agent.py"
                 assert not row["required_capabilities"]  # actual runtime capability, not invented global IDs

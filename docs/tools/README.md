@@ -14,7 +14,10 @@ in Chief-of-Staff pods and in engine workers — through one authenticated layer
 **Deployed availability is not yet verified.** Existing Task-based REST tools remain the known
 engine-worker path. The repository now includes a separate tools façade, but its image and policy
 configuration must be deployed and L1 evaluated before laptops or Chief-of-Staff pods can use it.
-The laptop `adp mcp` shim is separate work; the commands below are planned, not tested setup steps.
+The source now includes the bundled `adp mcp` stdio shim and client setup commands. Local fake-gateway
+and fresh-install tests exercise the CLI, but neither the published installer nor a deployed tools
+façade has been verified for laptops here. The commands below require an authorized gateway release;
+`claude mcp list` and live tool results still need client and L1 acceptance checks.
 
 The [gateway foundation pipeline](architecture.md#gateway-foundation-pipeline-tls-c02) is a separate
 deployment step: PRs plan the AgentCore gateway without applying; reviewed main pushes deploy to dev,
@@ -82,16 +85,29 @@ its full run fails closed rather than claiming those stages succeeded. Use
 private Terraform inputs to inspect tools removal; real removal requires typing the account ID and is
 not an alias rollback. These commands do not establish that laptop tools are live.
 
-**After `TLS-E1` wave 1–2 (planned; commands will be verified at the L2 live gate and this section replaced by
-`TLS-D02`):**
+**After a verified tools release (example only; not a live acceptance transcript):**
 
 ```sh
-adp login                                         # the one sign-in you already do for the model proxy
-adp claude setup                                  # or adp codex setup: wires models AND the ADP tools MCP server
-claude mcp list                                   # shows adp-tools
+adp login
+adp claude setup           # or adp codex setup; retains existing model settings
+claude mcp list            # expected: adp-tools; verify with your installed client
+adp tools status           # inspect the shared login token's expiry
 ```
 
-There is no separate tools login and no second URL: `adp claude setup` registers an MCP server whose command is `adp mcp` (shipped inside the adp CLI — nothing else to install). The shim talks to the same ADP gateway you use for models with your `adp login` token. `adp logout` ends the shared login and revokes its refresh credential; already-issued access tokens follow the gateway's revocation/expiry behavior. Logging out does not prove that an active provider session has stopped.
+If the client was configured elsewhere, run `adp mcp configure --client claude-code` or
+`adp mcp configure --client codex` to add only its tool entry. Each entry runs `adp mcp`
+from the installed CLI bundle; no MCP URL, additional package, token file or second browser login
+is needed. The stdio shim obtains a fresh `adp token` per request and sends it only to the
+selected ADP gateway's `/agent/tools/*` façade. Pods use the existing SigV4 proxy instead.
+Claude's user-scoped MCP entry lives in `~/.claude.json`; its model settings stay in
+`~/.claude/settings.json`. Proxy-mode `adp mcp` needs no laptop login or tenant selection.
+
+`adp tools logout` first asks the gateway to revoke the current CLI refresh credential, then
+removes local tokens and the `adp-tools` entries while preserving other client settings. If
+revocation cannot be confirmed, the command fails and keeps the credential so it can be retried.
+Legacy `adp logout` clears local tokens only; it does **not** revoke Cognito credentials remotely.
+Already-issued access tokens follow the gateway's revocation/expiry behavior, and neither logout
+command proves an active provider session has stopped.
 
 Then ask your agent to search the web, run code, drive a browser, query the knowledge layer, or use a
 credential you consented to in Settings → Credentials. Every call appears in your ADP activity with its cost.
@@ -103,6 +119,30 @@ third-party connections (GitHub, Jira, Slack) arrive with consent in wave 4.
 
 The [execution lifecycle](architecture.md#5-execution-lifecycle-and-recovery-target) is required by the
 2026-10-10 amendment to [#7245](https://github.com/aws-e/adp/issues/7245); it is not yet a live-support claim.
+
+The source-level shim saves each generated request ID and its exact input in a private local
+operation record **before** sending a tool call. `adp mcp operations` lists saved references without
+calling the gateway, even after a lost response or shim restart. When the gateway is available,
+`adp___operations_list` exposes those references to MCP clients; an explicit
+`adp___operation_retry` with a saved `request_id` reads the original receipt when its execution
+ID is known; if that ID was lost with the first reply, an explicitly requested retry reuses the
+saved input and ID. The record also binds the original login, gateway/deployment and, for pods,
+run identity before dispatch. A different account, tenant, deployment or run cannot resubmit it;
+refreshing the same identity is allowed. Records without a saved binding cannot be resubmitted
+safely; retain their reference and use read-only status when the execution ID is known.
+Repeating the original call after its execution ID was learned reads the existing receipt.
+Nothing retries a paid action automatically after a timeout. An explicit retry may submit a call for the first
+time if the original request never reached the gateway; the façade deduplicates calls that did.
+This mechanism has local fake-gateway tests, not a deployed lifecycle acceptance result.
+
+`adp___operation_status` reads an owned receipt by the saved request ID without retrying a call.
+`adp___artifact_read` returns at most 8192 bytes of a confirmed result per request as base64,
+with the full-result SHA256; for larger results, concatenate the chunks in offset order before
+checking the hash. `adp___execution_close` fences the owned execution and returns its actual
+cleanup state; `closing`/`unknown` is **not** confirmed termination. All three use the
+same gateway and refreshed `adp login` credential, and require a known execution ID.
+Without that ID, they return an unknown outcome instead of dispatching a new operation.
+The façade, not the local operation record, authorizes ownership on each read and close.
 
 - Keep the operation reference returned or persisted by the client. After a timeout or reconnect, recover
   that operation's status instead of submitting the same work as a new request. An unknown result may have

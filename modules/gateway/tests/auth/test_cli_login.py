@@ -589,3 +589,34 @@ class TestRefreshRoute:
         client, seen = _endpoint_app(db_session, lambda _r: _token_response())
         assert self._refresh(client).status_code == 200
         assert len(seen) == 1  # exactly one outbound call: the token endpoint
+
+
+class TestRevokeRoute:
+    def test_revoke_uses_cli_client_and_refresh_token_without_aws(self, db_session: AsyncSession) -> None:
+        from urllib.parse import parse_qs
+
+        client, seen = _endpoint_app(db_session, lambda _r: httpx.Response(200))
+        response = client.post("/auth/cli/revoke", json={"refresh_token": "temporary-fake-refresh-token"})
+        assert response.status_code == 200, response.text
+        assert response.json() == {"revoked": True}
+        assert len(seen) == 1
+        assert str(seen[0].url) == TOKEN_ENDPOINT.removesuffix("/token") + "/revoke"
+        assert parse_qs(seen[0].content.decode()) == {
+            "token": ["temporary-fake-refresh-token"],
+            "client_id": [CLI_CLIENT_ID],
+            "token_type_hint": ["refresh_token"],
+        }
+        assert "authorization" not in seen[0].headers
+
+    def test_failed_revoke_does_not_claim_logout(self, db_session: AsyncSession) -> None:
+        client, _ = _endpoint_app(db_session, lambda _r: httpx.Response(503))
+        response = client.post("/auth/cli/revoke", json={"refresh_token": "temporary-fake-refresh-token"})
+        assert response.status_code == 502
+        assert response.json()["detail"]["error"] == "revoke_failed"
+        assert "temporary-fake-refresh-token" not in response.text
+
+    def test_short_refresh_token_rejected_before_provider(self, db_session: AsyncSession) -> None:
+        client, seen = _endpoint_app(db_session, lambda _r: httpx.Response(200))
+        response = client.post("/auth/cli/revoke", json={"refresh_token": "short"})
+        assert response.status_code == 422
+        assert not seen

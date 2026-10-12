@@ -12,7 +12,9 @@ Terraform and release workflow [TLS-S02, TLS-C02], interceptor packaging and rel
 the independently packaged façade, internal gateway authorization route, IAM-scoped routing
 and signed-assertion verification. Unit tests use synthetic policy and identity; there is no
 production tools-policy/catalog writer, deployed façade release or live L1 acceptance evidence.
-The laptop `adp mcp` shim is separate work [TLS-S04]. The façade source now records owner-bound
+The `adp mcp` stdio shim and client registration are implemented in the CLI source [TLS-S04],
+with local install and fake-gateway tests; a published installer, installed Claude Code discovery
+and a deployed end-to-end tool call are not yet verified. The façade source now records owner-bound
 executions and UUID-keyed operations in a dedicated durable table. Same-ID retries return the
 original receipt, including an uncertain `unknown` outcome, without resubmitting a provider
 mutation. Source-level recovery reads now return authenticated operation receipts and bounded,
@@ -134,7 +136,10 @@ Deployment and Service, so tool traffic can scale independently of gateway pods.
 whose command is `adp mcp`. Each session the client launches the shim; the shim lists tools from the façade,
 forwards `tools/call`, and fetches a fresh bearer via `adp token` per request, exactly as Claude Code's model
 path does through its api-key helper. Consent and connections are toggled in Settings, not on the laptop;
-`adp logout` removes local access and revokes the shared refresh credential. Already-issued access tokens
+`adp tools logout` calls the gateway's CLI refresh-token revocation route before removing the
+local token and only the `adp-tools` entries in client settings. Revocation errors leave the local
+token for a retry; legacy `adp logout` removes local credentials without server-side revocation.
+Already-issued access tokens
 remain subject to the existing gateway revocation/expiry behavior; this design does not claim instant JWT
 invalidation. Current policy is rechecked per call, and the reconciler cleans up revoked or expired tool
 executions without relying on the client token. Logout or disconnection does not by itself prove a provider
@@ -143,9 +148,13 @@ session has stopped (§5).
 The resolved **principal** `{user_id, tenant_id, team_id, run_id?, persona?}` is what every downstream
 decision uses. Agents never choose their scope: the model cannot pass a user, tenant or namespace.
 
-**Current:** laptops authenticate to the model gateway with `adp token` (Cognito) and have no tool path;
-pods authenticate to the model path with IRSA + run binding (`proxy/bedrock_principal.py`). The tools layer
-extends the second mechanism rather than inventing a third.
+**Source now:** the bundled stdio shim translates `initialize`, `tools/list` and `tools/call` into
+façade requests; a laptop uses the selected CLI login token and an EKS pod uses the in-pod
+SigV4 proxy. Both clients' setup writers add `adp-tools` with command `adp mcp`, preserving other
+model settings. The existing installer and self-update lists include the shim; a fresh local
+install test verifies its help command without pip. No separate AgentCore URL or second tools
+credential is written to client configuration. These source and local-test results do not
+establish deployment or a successful live tool call.
 
 ## 4. Authorization — one decision per call
 
@@ -302,6 +311,21 @@ The shim preserves a caller-provided ID. If it generates an ID, it persists it b
 the recovery reference available even when the response is lost. Reconnect/retry uses that same ID and
 payload; diagnostics do not corrupt MCP protocol stdout. Both Claude Code and Codex must receive truthful
 pending/unknown/error results and a usable recovery reference [TLS-S04-AC06–AC07].
+
+**CLI source checkpoint:** For each tool call the shim writes the original UUID, tool name and
+input to a user-private operation record before dispatch. If a response is lost, it reports an
+unknown outcome with the saved reference; `adp mcp operations` lists local references without
+a network request. MCP `adp___operations_list` lists them after reconnection, and an explicit
+`adp___operation_retry` reads the original receipt by GET when the execution ID is known;
+otherwise an explicit retry sends the saved ID and identical input. Before dispatch the record
+also stores non-credential login, gateway/deployment and applicable run bindings. Retries refuse
+changed or missing bindings rather than making a new owner-scoped mutation. Token renewal may
+change the credential without changing this binding; the gateway still authorizes every request.
+Caller-supplied execution identity is stored separately from the learned execution ID, so an
+identical original call can recover by GET after reconnection. The shim never retries
+a mutation automatically. An explicit retry can make the first submission if the earlier
+request never arrived; the façade's same-ID claim prevents duplicate provider dispatch after
+admission. These local fault tests are not an L2 live proof.
 
 ### 5.3 Recovery and artifact operations
 

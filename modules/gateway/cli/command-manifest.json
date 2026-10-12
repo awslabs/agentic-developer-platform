@@ -10483,5 +10483,57 @@
         "tests/orchestration/test_chat_history.py"
       ]
     }
+    ,{
+      "command": "adp mcp",
+      "helper": "adp-mcp.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "tools.call",
+      "flags": ["--help"],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["GET", "POST"], "paths": ["/agent/tools", "/agent/tools/call"], "schema": "Gateway tools façade"},
+      "response": {"stream": "json-rpc-stdio", "schema": "MCP initialize, tools/list and tools/call"},
+      "tests": ["tests/cli/test_adp_mcp.py"],
+      "required_capabilities": []
+    }
+    ,{
+      "command": "adp tools logout",
+      "helper": "adp",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "auth.cli.revoke",
+      "flags": [],
+      "arguments": [],
+      "request": {"kind": "http", "methods": ["POST"], "paths": ["/auth/cli/revoke"], "schema": "CLI refresh-token revocation"},
+      "response": {"stream": "human-text", "schema": "Logout confirmation or retryable failure"},
+      "tests": ["tests/cli/test_adp_mcp.py", "modules/gateway/tests/auth/test_cli_login.py"],
+      "required_capabilities": []
+    },
+    {
+      "command": "adp tools status",
+      "helper": "adp",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": ["--json"],
+      "arguments": [],
+      "request": {"kind": "local", "methods": [], "paths": [], "schema": "Selected deployment CLI session"},
+      "response": {"stream": "human-text", "schema": "Token expiry"},
+      "tests": ["tests/cli/test_adp_mcp.py"],
+      "required_capabilities": []
+    }
+    ,{
+      "command": "adp mcp operations",
+      "helper": "adp-mcp.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": null,
+      "flags": [],
+      "arguments": [],
+      "request": {"kind": "local", "methods": [], "paths": [], "schema": "Private operation records"},
+      "response": {"stream": "single-json", "schema": "Stored operation references without tool inputs"},
+      "tests": ["tests/cli/test_adp_mcp.py"],
+      "required_capabilities": []
+    }
   ]
 }

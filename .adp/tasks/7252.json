@@ -1,0 +1,855 @@
+{
+  "version": 2,
+  "issue": 7252,
+  "updated_at": "2026-10-12T14:21:50.714Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-s04",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Connect one logged-in CLI to gateway tools",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S04-AC01-c1",
+        "TLS-S04-AC01-c-wire",
+        "TLS-S04-AC01-t1",
+        "TLS-S04-AC01-t2",
+        "TLS-S04-AC01-c2",
+        "TLS-S04-AC01-t3",
+        "TLS-S04-AC01-t4"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "p2",
+      "title": "Register tools without changing client model settings",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S04-AC02-c1",
+        "TLS-S04-AC02-t1",
+        "TLS-S04-AC02-t2",
+        "TLS-S04-AC02-t3",
+        "TLS-S04-AC02-t4"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "p3",
+      "title": "Keep sessions authenticated without replaying tool actions",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S04-AC03-c1",
+        "TLS-S04-AC03-t1",
+        "TLS-S04-AC03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "p4",
+      "title": "Ship and remove the bundled tool connection",
+      "status": "done",
+      "taskIds": [
+        "TLS-S04-AC04-c1",
+        "TLS-S04-AC04-t1",
+        "TLS-S04-AC04-c2",
+        "TLS-S04-AC04-t2",
+        "TLS-S04-AC04-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "p5",
+      "title": "Explain setup and validate public instructions",
+      "status": "done",
+      "taskIds": [
+        "TLS-S04-AC05-c1",
+        "TLS-S04-AC05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "p6",
+      "title": "Recover interrupted operations without duplicate execution",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S04-AC06-c1",
+        "TLS-S04-AC06-c2",
+        "TLS-S04-AC06-t1",
+        "TLS-S04-AC06-t2",
+        "TLS-S04-AC06-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "p7",
+      "title": "Preserve owner-scoped lifecycle results across login refresh",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S04-AC07-c1",
+        "TLS-S04-AC07-c-wire",
+        "TLS-S04-AC07-t1",
+        "TLS-S04-AC07-t2",
+        "TLS-S04-AC07-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S04-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S04-AC01",
+      "title": "Implement stdio initialization and gateway tool listing/calling",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Prior inspected implementation retained; runtime code unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Connect one logged-in CLI to gateway tools"
+      },
+      "commits": [
+        "e73d607"
+      ],
+      "started_at": "2026-10-12T12:44:21.305Z",
+      "finished_at": "2026-10-12T12:49:34.510Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior inspected implementation retained; runtime code unchanged."
+    },
+    {
+      "id": "TLS-S04-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S04-AC01",
+      "title": "Dispatch the bundled MCP verb through CLI and proxy paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Prior R3 repair retained unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Connect one logged-in CLI to gateway tools"
+      },
+      "started_at": "2026-10-12T12:49:34.510Z",
+      "finished_at": "2026-10-12T12:49:34.510Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior R3 repair retained unchanged."
+    },
+    {
+      "id": "TLS-S04-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S04-AC01",
+      "title": "Run stdio protocol tests with a fake gateway",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC01-c1",
+        "TLS-S04-AC01-c-wire"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior 38-test CLI result retained; this unchanged suite was not rerun for formatting-only repairs.",
+      "planStep": {
+        "id": "p1",
+        "title": "Connect one logged-in CLI to gateway tools"
+      },
+      "started_at": "2026-10-12T12:49:34.510Z",
+      "finished_at": "2026-10-12T12:49:34.510Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior 38-test CLI result retained; this unchanged suite was not rerun for formatting-only repairs."
+    },
+    {
+      "id": "TLS-S04-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S04-AC01",
+      "title": "Test configured-client listing and gateway failure paths",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC01-c1",
+        "TLS-S04-AC01-c-wire"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior local verification retained; deployed evidence remains separate.",
+      "planStep": {
+        "id": "p1",
+        "title": "Connect one logged-in CLI to gateway tools"
+      },
+      "commits": [
+        "8f6252f"
+      ],
+      "started_at": "2026-10-12T12:49:34.510Z",
+      "finished_at": "2026-10-12T12:49:34.510Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior local verification retained; deployed evidence remains separate."
+    },
+    {
+      "id": "TLS-S04-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S04-AC02",
+      "title": "Merge MCP registration into Claude and Codex setup and standalone configure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Prior R2 repair retained: Claude MCP uses ~/.claude.json separately from model settings.",
+      "planStep": {
+        "id": "p2",
+        "title": "Register tools without changing client model settings"
+      },
+      "commits": [
+        "d95b965"
+      ],
+      "started_at": "2026-10-12T12:49:34.510Z",
+      "finished_at": "2026-10-12T12:51:34.162Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior R2 repair retained: Claude MCP uses ~/.claude.json separately from model settings."
+    },
+    {
+      "id": "TLS-S04-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S04-AC02",
+      "title": "Test client settings preservation and repeatable setup",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC02-c1"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior passing setup and preservation evidence retained.",
+      "planStep": {
+        "id": "p2",
+        "title": "Register tools without changing client model settings"
+      },
+      "started_at": "2026-10-12T12:51:34.162Z",
+      "finished_at": "2026-10-12T12:51:34.162Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing setup and preservation evidence retained."
+    },
+    {
+      "id": "TLS-S04-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S04-AC02",
+      "title": "Test standalone Claude configuration when other settings exist",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC02-c1"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior passing configuration-preservation evidence retained.",
+      "planStep": {
+        "id": "p2",
+        "title": "Register tools without changing client model settings"
+      },
+      "started_at": "2026-10-12T12:51:34.162Z",
+      "finished_at": "2026-10-12T12:51:34.162Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing configuration-preservation evidence retained."
+    },
+    {
+      "id": "TLS-S04-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S04-AC03",
+      "title": "Refresh bearer per request and report login recovery on failed refresh",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Previously inspected token-snapshot behavior retained unchanged.",
+      "planStep": {
+        "id": "p3",
+        "title": "Keep sessions authenticated without replaying tool actions"
+      },
+      "commits": [
+        "f3bac3f"
+      ],
+      "started_at": "2026-10-12T12:51:34.162Z",
+      "finished_at": "2026-10-12T12:53:20.934Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected token-snapshot behavior retained unchanged."
+    },
+    {
+      "id": "TLS-S04-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S04-AC03",
+      "title": "Test token refresh and dead-refresh errors with fake token command",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC03-c1"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py",
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Façade refreshed-owner recovery reverified; prior CLI refresh/error evidence retained.",
+      "planStep": {
+        "id": "p3",
+        "title": "Keep sessions authenticated without replaying tool actions"
+      },
+      "started_at": "2026-10-12T12:53:20.934Z",
+      "finished_at": "2026-10-12T12:53:20.934Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Façade refreshed-owner recovery reverified; prior CLI refresh/error evidence retained."
+    },
+    {
+      "id": "TLS-S04-AC03-t2",
+      "kind": "test",
+      "criterion": "TLS-S04-AC03",
+      "title": "Verify mid-session expiry after deployment",
+      "status": "blocked",
+      "covers": [
+        "TLS-S04-AC03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: deployed verification belongs to the L1 tools live-evaluation owner.",
+      "planStep": {
+        "id": "p3",
+        "title": "Keep sessions authenticated without replaying tool actions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: deployed verification belongs to the L1 tools live-evaluation owner."
+    },
+    {
+      "id": "TLS-S04-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-S04-AC04",
+      "title": "Ship the shim in CLI install and self-update bundles",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously inspected packaging retained unchanged.",
+      "planStep": {
+        "id": "p4",
+        "title": "Ship and remove the bundled tool connection"
+      },
+      "commits": [
+        "fd17511"
+      ],
+      "started_at": "2026-10-12T12:53:20.934Z",
+      "finished_at": "2026-10-12T12:54:44.725Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected packaging retained unchanged."
+    },
+    {
+      "id": "TLS-S04-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-S04-AC04",
+      "title": "Test fresh local install and MCP help without pip",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC04-c1"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py"
+      ],
+      "note": "Prior passing installation/help evidence retained.",
+      "planStep": {
+        "id": "p4",
+        "title": "Ship and remove the bundled tool connection"
+      },
+      "started_at": "2026-10-12T12:54:44.725Z",
+      "finished_at": "2026-10-12T12:54:44.725Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing installation/help evidence retained."
+    },
+    {
+      "id": "TLS-S04-AC04-c2",
+      "kind": "code",
+      "criterion": "TLS-S04-AC04",
+      "title": "Remove MCP registration and revoke login with tools logout",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp"
+      ],
+      "note": "Previously inspected removal and revocation behavior retained unchanged.",
+      "planStep": {
+        "id": "p4",
+        "title": "Ship and remove the bundled tool connection"
+      },
+      "commits": [
+        "b475b72"
+      ],
+      "started_at": "2026-10-12T12:54:44.725Z",
+      "finished_at": "2026-10-12T13:01:14.121Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected removal and revocation behavior retained unchanged."
+    },
+    {
+      "id": "TLS-S04-AC04-t2",
+      "kind": "test",
+      "criterion": "TLS-S04-AC04",
+      "title": "Test logout unregisters tools and revokes credentials",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC04-c2"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py",
+        "modules/gateway/tests/auth/test_cli_login.py"
+      ],
+      "note": "Revocation test formatting corrected and gateway auth tests reverified; prior CLI logout evidence retained.",
+      "planStep": {
+        "id": "p4",
+        "title": "Ship and remove the bundled tool connection"
+      },
+      "started_at": "2026-10-12T13:01:14.121Z",
+      "finished_at": "2026-10-12T13:01:14.121Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Revocation test formatting corrected and gateway auth tests reverified; prior CLI logout evidence retained."
+    },
+    {
+      "id": "TLS-S04-AC05-c1",
+      "kind": "code",
+      "criterion": "TLS-S04-AC05",
+      "title": "Document bundled stdio setup and gateway boundary",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/README.md",
+        "docs/tools/architecture.md"
+      ],
+      "note": "Previously inspected documentation retained; no documentation changes in this batch.",
+      "planStep": {
+        "id": "p5",
+        "title": "Explain setup and validate public instructions"
+      },
+      "commits": [
+        "bfe7cf4"
+      ],
+      "started_at": "2026-10-12T13:01:14.121Z",
+      "finished_at": "2026-10-12T13:02:29.680Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected documentation retained; no documentation changes in this batch."
+    },
+    {
+      "id": "TLS-S04-AC05-t1",
+      "kind": "test",
+      "criterion": "TLS-S04-AC05",
+      "title": "Run public-docs checks against documentation changes",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC05-c1"
+      ],
+      "files": [],
+      "note": "Prior 1,510-file, zero-finding result retained; documentation is unchanged.",
+      "planStep": {
+        "id": "p5",
+        "title": "Explain setup and validate public instructions"
+      },
+      "started_at": "2026-10-12T13:02:29.680Z",
+      "finished_at": "2026-10-12T13:02:29.680Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior 1,510-file, zero-finding result retained; documentation is unchanged."
+    },
+    {
+      "id": "TLS-S04-AC06-c1",
+      "kind": "code",
+      "criterion": "TLS-S04-AC06",
+      "title": "Persist stable operation identity and payload before submission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Previously inspected R1 identity-binding repair retained unchanged.",
+      "planStep": {
+        "id": "p6",
+        "title": "Recover interrupted operations without duplicate execution"
+      },
+      "commits": [
+        "ccd10c2"
+      ],
+      "started_at": "2026-10-12T13:02:29.680Z",
+      "finished_at": "2026-10-12T13:10:36.670Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected R1 identity-binding repair retained unchanged."
+    },
+    {
+      "id": "TLS-S04-AC06-c2",
+      "kind": "code",
+      "criterion": "TLS-S04-AC06",
+      "title": "Recover pending operations without automatic mutation replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Previously inspected R1/R4 retry and receipt-recovery repairs retained unchanged.",
+      "planStep": {
+        "id": "p6",
+        "title": "Recover interrupted operations without duplicate execution"
+      },
+      "started_at": "2026-10-12T13:10:36.670Z",
+      "finished_at": "2026-10-12T13:10:36.670Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected R1/R4 retry and receipt-recovery repairs retained unchanged."
+    },
+    {
+      "id": "TLS-S04-AC06-t1",
+      "kind": "test",
+      "criterion": "TLS-S04-AC06",
+      "title": "Test restart and lost-response recovery with fake provider",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC06-c1",
+        "TLS-S04-AC06-c2"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py",
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Corrected façade test import grouping; façade recovery regressions pass with unchanged assertions.",
+      "planStep": {
+        "id": "p6",
+        "title": "Recover interrupted operations without duplicate execution"
+      },
+      "started_at": "2026-10-12T13:10:36.670Z",
+      "finished_at": "2026-10-12T13:10:36.670Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Corrected façade test import grouping; façade recovery regressions pass with unchanged assertions."
+    },
+    {
+      "id": "TLS-S04-AC06-t2",
+      "kind": "test",
+      "criterion": "TLS-S04-AC06",
+      "title": "Test changed-input conflict and no automatic paid replay",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC06-c1",
+        "TLS-S04-AC06-c2"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py",
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Façade replay-safety regressions reverified; prior unchanged CLI conflict evidence retained.",
+      "planStep": {
+        "id": "p6",
+        "title": "Recover interrupted operations without duplicate execution"
+      },
+      "started_at": "2026-10-12T13:10:36.670Z",
+      "finished_at": "2026-10-12T13:10:36.670Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Façade replay-safety regressions reverified; prior unchanged CLI conflict evidence retained."
+    },
+    {
+      "id": "TLS-S04-AC06-t3",
+      "kind": "test",
+      "criterion": "TLS-S04-AC06",
+      "title": "Verify interrupted operation recovery after deployment",
+      "status": "blocked",
+      "covers": [
+        "TLS-S04-AC06-c1",
+        "TLS-S04-AC06-c2"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 live-evaluation owner requires a deployed provider and client.",
+      "planStep": {
+        "id": "p6",
+        "title": "Recover interrupted operations without duplicate execution"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 live-evaluation owner requires a deployed provider and client."
+    },
+    {
+      "id": "TLS-S04-AC07-c1",
+      "kind": "code",
+      "criterion": "TLS-S04-AC07",
+      "title": "Forward owned status artifact and session-close lifecycle tools",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Previously inspected owner-scoped lifecycle implementation retained unchanged.",
+      "planStep": {
+        "id": "p7",
+        "title": "Preserve owner-scoped lifecycle results across login refresh"
+      },
+      "commits": [
+        "d888b91"
+      ],
+      "started_at": "2026-10-12T13:10:36.670Z",
+      "finished_at": "2026-10-12T13:16:07.993Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected owner-scoped lifecycle implementation retained unchanged."
+    },
+    {
+      "id": "TLS-S04-AC07-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S04-AC07",
+      "title": "Connect lifecycle calls to the authenticated gateway path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-mcp.py"
+      ],
+      "note": "Gateway ownership enforcement and local retry safeguards are unchanged.",
+      "planStep": {
+        "id": "p7",
+        "title": "Preserve owner-scoped lifecycle results across login refresh"
+      },
+      "started_at": "2026-10-12T13:16:07.993Z",
+      "finished_at": "2026-10-12T13:16:07.993Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Gateway ownership enforcement and local retry safeguards are unchanged."
+    },
+    {
+      "id": "TLS-S04-AC07-t1",
+      "kind": "test",
+      "criterion": "TLS-S04-AC07",
+      "title": "Test refreshed-token recovery artifact integrity and idempotent close",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC07-c1",
+        "TLS-S04-AC07-c-wire"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py",
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Façade lifecycle suite reverified; prior unchanged CLI lifecycle evidence retained.",
+      "planStep": {
+        "id": "p7",
+        "title": "Preserve owner-scoped lifecycle results across login refresh"
+      },
+      "started_at": "2026-10-12T13:16:07.993Z",
+      "finished_at": "2026-10-12T13:16:07.993Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Façade lifecycle suite reverified; prior unchanged CLI lifecycle evidence retained."
+    },
+    {
+      "id": "TLS-S04-AC07-t2",
+      "kind": "test",
+      "criterion": "TLS-S04-AC07",
+      "title": "Test foreign-owner denial and unknown/failed result mapping",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC07-c1",
+        "TLS-S04-AC07-c-wire"
+      ],
+      "files": [
+        "tests/cli/test_adp_mcp.py",
+        "modules/tools/facade/tests/test_cli_recovery.py"
+      ],
+      "note": "Façade ownership and recovery regressions reverified; prior unchanged CLI evidence retained.",
+      "planStep": {
+        "id": "p7",
+        "title": "Preserve owner-scoped lifecycle results across login refresh"
+      },
+      "started_at": "2026-10-12T13:16:07.993Z",
+      "finished_at": "2026-10-12T13:16:07.993Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Façade ownership and recovery regressions reverified; prior unchanged CLI evidence retained."
+    },
+    {
+      "id": "TLS-S04-AC07-t3",
+      "kind": "test",
+      "criterion": "TLS-S04-AC07",
+      "title": "Verify owner isolation and artifact recovery after deployment",
+      "status": "blocked",
+      "covers": [
+        "TLS-S04-AC07-c1",
+        "TLS-S04-AC07-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: deployed client/provider verification belongs to the L2 live-evaluation owner.",
+      "planStep": {
+        "id": "p7",
+        "title": "Preserve owner-scoped lifecycle results across login refresh"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: deployed client/provider verification belongs to the L2 live-evaluation owner."
+    },
+    {
+      "id": "TLS-S04-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S04-AC01",
+      "title": "Advertise MCP and tool commands in CLI help and the checked manifest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp",
+        "modules/gateway/cli/command-manifest.json"
+      ],
+      "note": "Implementation unchanged; manifest tests reverified.",
+      "planStep": {
+        "id": "p1",
+        "title": "Connect one logged-in CLI to gateway tools"
+      },
+      "commits": [
+        "d466997"
+      ],
+      "started_at": "2026-10-12T13:37:23.282Z",
+      "finished_at": "2026-10-12T13:37:23.282Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; manifest tests reverified."
+    },
+    {
+      "id": "TLS-S04-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S04-AC01",
+      "title": "Test MCP help and manifest protocol contracts",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC01-c2",
+        "TLS-S04-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_command_manifest.py"
+      ],
+      "note": "Corrected required formatting without changing assertions; reverified within 59 passing gateway tests.",
+      "planStep": {
+        "id": "p1",
+        "title": "Connect one logged-in CLI to gateway tools"
+      },
+      "started_at": "2026-10-12T13:37:23.282Z",
+      "finished_at": "2026-10-12T13:37:23.282Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Corrected required formatting without changing assertions; reverified within 59 passing gateway tests."
+    },
+    {
+      "id": "TLS-S04-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S04-AC01",
+      "title": "Capture tools/list through a signed-in dev gateway",
+      "status": "blocked",
+      "covers": [
+        "TLS-S04-AC01-c1",
+        "TLS-S04-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: requires a signed-in developer gateway and its acceptance owner.",
+      "planStep": {
+        "id": "p1",
+        "title": "Connect one logged-in CLI to gateway tools"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires a signed-in developer gateway and its acceptance owner."
+    },
+    {
+      "id": "TLS-S04-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-S04-AC02",
+      "title": "Update the legacy Codex setup assertion for the bundled MCP entry",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_setup.py"
+      ],
+      "note": "Prior completion retained; this assertion is unchanged.",
+      "planStep": {
+        "id": "p2",
+        "title": "Register tools without changing client model settings"
+      },
+      "commits": [
+        "1dd104f"
+      ],
+      "started_at": "2026-10-12T13:37:23.282Z",
+      "finished_at": "2026-10-12T13:37:23.282Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this assertion is unchanged."
+    },
+    {
+      "id": "TLS-S04-AC02-t4",
+      "kind": "test",
+      "criterion": "TLS-S04-AC02",
+      "title": "Verify adp-tools appears in Claude Code's MCP listing",
+      "status": "blocked",
+      "covers": [
+        "TLS-S04-AC02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: listing transcript remains with an owner who has the installed Claude client.",
+      "planStep": {
+        "id": "p2",
+        "title": "Register tools without changing client model settings"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: listing transcript remains with an owner who has the installed Claude client."
+    },
+    {
+      "id": "TLS-S04-AC04-t3",
+      "kind": "test",
+      "criterion": "TLS-S04-AC04",
+      "title": "Verify the mock-gateway self-update includes the MCP helper",
+      "status": "done",
+      "covers": [
+        "TLS-S04-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_update.py"
+      ],
+      "note": "Prior passing self-update evidence retained; packaging is unchanged.",
+      "planStep": {
+        "id": "p4",
+        "title": "Ship and remove the bundled tool connection"
+      },
+      "started_at": "2026-10-12T13:37:23.282Z",
+      "finished_at": "2026-10-12T13:37:23.282Z",
+      "run_id": "orch:57f02a95-223c-5cb5-a17e-771c452a1ccd",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing self-update evidence retained; packaging is unchanged."
+    }
+  ]
+}

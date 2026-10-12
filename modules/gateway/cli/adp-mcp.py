@@ -1,0 +1,362 @@
+#!/usr/bin/env python3
+"""stdio MCP bridge to the selected ADP gateway's tool façade."""
+
+import argparse
+import base64
+import binascii
+import hashlib
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID, uuid4
+
+from adp_common import _jwt_claims, authenticated_scope
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
+class ToolError(Exception):
+    pass
+
+
+class ExistingOperationError(ToolError):
+    pass
+
+
+class GatewayHTTPError(ToolError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f"Gateway rejected tool request (HTTP {status})")
+
+
+def gateway_context():
+    proxy_port = os.environ.get("SIGV4_PROXY_PORT") if os.environ.get("SIGV4_PROXY_TARGET") else None
+    if proxy_port:
+        url = f"http://127.0.0.1:{int(proxy_port)}"
+        headers = {}
+        binding = None
+        credential_file = os.environ.get("ADP_RUN_CREDENTIAL_FILE")
+        if credential_file:
+            try:
+                with open(credential_file, encoding="utf-8") as source:
+                    claims = _jwt_claims(source.read(16385).strip())
+                run = {key: claims[key] for key in ("invocation_id", "attempt", "tenant_id")}
+                if not all(run.values()):
+                    raise ValueError("Missing run binding")
+            except (OSError, KeyError, ValueError) as exc:
+                raise ToolError("Proxy run identity unavailable; do not resubmit the operation") from exc
+            binding = {"mode": "sigv4-proxy", "gateway": os.environ["SIGV4_PROXY_TARGET"].rstrip("/"), "run": run}
+    else:
+        config_file = os.path.join(os.environ.get("BG_CONFIG_DIR", os.path.expanduser("~/.bedrock-gateway")), "config.json")
+        try:
+            with open(config_file, encoding="utf-8") as config:
+                gateway_url = json.load(config)["gateway_url"].rstrip("/")
+        except (OSError, KeyError, ValueError) as exc:
+            raise ToolError("Gateway not configured; run adp login") from exc
+        if not gateway_url.startswith("https://") and not gateway_url.startswith("http://127.0.0.1:"):
+            raise ToolError("Invalid configured gateway URL")
+        url = gateway_url + ("" if gateway_url.endswith("/api") else "/api")
+        token_command = [os.path.join(os.path.dirname(__file__), "adp"), "token"]
+        try:
+            token = subprocess.run(token_command, capture_output=True, text=True, check=True).stdout.strip()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ToolError("Session expired; run adp login") from exc
+        if not token or any(char.isspace() for char in token):
+            raise ToolError("Session expired; run adp login")
+        headers = {"Authorization": "Bearer " + token}
+        scope = authenticated_scope(token)
+        binding = {"mode": "bearer", "gateway": url, "deployment_id": os.environ.get("ADP_DEPLOYMENT_ID", ""),
+                   "identity": scope["identity"], "tenant": scope["tenant_claim"] or os.environ.get("ADP_TENANT_ID", "")}
+    return {"url": url, "headers": headers, "binding": binding, "proxy": bool(proxy_port)}
+
+
+def gateway_request(path, body=None, *, context=None):
+    context = context if context is not None else gateway_context()
+    url = context["url"] + (path.removeprefix("/agent") if context["proxy"] else path)
+    headers = dict(context["headers"])
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    request = Request(url, data=json.dumps(body).encode() if body is not None else None, headers=headers)
+    try:
+        with build_opener(NoRedirect).open(request, timeout=30) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        if exc.code == 401:
+            raise ToolError("Session expired; run adp login") from exc
+        raise GatewayHTTPError(exc.code) from exc
+    except (URLError, OSError, ValueError) as exc:
+        raise ToolError("Gateway tools unavailable; retry or check adp status") from exc
+
+
+LOCAL_TOOLS = [
+    {"name": "adp___operations_list", "description": "List locally stored ADP operation references for recovery.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "adp___operation_retry", "description": "Read a known receipt, or explicitly retry the saved ID and payload after a lost reply.",
+     "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}},
+    {"name": "adp___operation_status", "description": "Read the owner-authorized receipt without resubmitting the operation.",
+     "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}},
+    {"name": "adp___artifact_read", "description": "Read a bounded chunk of an owned result artifact; sha256 covers the full result.",
+     "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"},
+         "offset": {"type": "integer", "minimum": 0}, "length": {"type": "integer", "minimum": 1, "maximum": 8192}},
+         "required": ["request_id"]}},
+    {"name": "adp___execution_close", "description": "Fence an owned execution; cleanup may remain pending after close.",
+     "inputSchema": {"type": "object", "properties": {"request_id": {"type": "string"}}, "required": ["request_id"]}},
+]
+
+
+def operation_directory():
+    root = os.environ.get("BG_CONFIG_DIR", os.path.expanduser("~/.adp"))
+    directory = os.path.join(root, "tool-operations")
+    try:
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+        metadata = os.lstat(directory)
+        if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+            raise ToolError("Operation directory must be private to the current user")
+    except OSError as exc:
+        raise ToolError("Cannot create private operation directory") from exc
+    return directory
+
+
+def operation_path(request_id):
+    try:
+        identifier = str(UUID(request_id))
+        if identifier != request_id:
+            raise ValueError("non-canonical request ID")
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ToolError("A canonical UUID operation reference is required") from exc
+    return os.path.join(operation_directory(), identifier + ".json")
+
+
+def load_operation(request_id):
+    path = operation_path(request_id)
+    try:
+        if os.stat(path, follow_symlinks=False).st_mode & 0o077:
+            raise ToolError("Operation record is not private; fix its permissions before recovery")
+        with open(path, encoding="utf-8") as saved:
+            record = json.load(saved)
+        if record["request_id"] != request_id or not isinstance(record["arguments"], dict):
+            raise ValueError("invalid operation record")
+        return record
+    except FileNotFoundError as exc:
+        raise ToolError(f"Unknown operation reference {request_id}") from exc
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ToolError("Operation record unreadable; do not submit a new ID") from exc
+
+
+def store_operation(record, *, create=False):
+    path = operation_path(record["request_id"])
+    descriptor, temporary = tempfile.mkstemp(prefix=".operation-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(record, output, sort_keys=True)
+            output.flush()
+            os.fsync(output.fileno())
+        if create:
+            os.link(temporary, path)
+        else:
+            os.replace(temporary, path)
+        directory_fd = os.open(os.path.dirname(path), os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    except FileExistsError as exc:
+        raise ExistingOperationError("Operation reference already exists") from exc
+    except OSError as exc:
+        raise ToolError("Cannot persist operation safely; tool call not submitted") from exc
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def operation_result(receipt, request_id):
+    result = {**receipt, "operation_ref": request_id}
+    succeeded = receipt.get("status") == "confirmed" and receipt.get("result_status") == "success"
+    if not succeeded:
+        result["recovery"] = (
+            "Check the original operation. Use adp___operation_retry with this request_id only "
+            "when explicitly requested; never invent a new ID after an uncertain result."
+        )
+    return {"content": [{"type": "text", "text": json.dumps(result, sort_keys=True)}], "isError": not succeeded}
+
+
+def submit_operation(record, *, recover=False):
+    try:
+        context = gateway_context()
+        binding = context["binding"]
+        reading_receipt = recover and bool(record.get("execution_id"))
+        if not reading_receipt and (not binding or (recover and record.get("binding") != binding)):
+            return operation_result({"status": "rejected", "message":
+                "Original login, deployment or run binding is missing or changed; restore it before recovery. "
+                "Do not submit this operation under a new ID."}, record["request_id"])
+        if not recover:
+            record["binding"] = binding
+            store_operation(record)
+        if reading_receipt:
+            execution_id = str(UUID(record["execution_id"]))
+            query = urlencode({"tool": record["tool"]})
+            receipt = gateway_request(
+                f"/agent/tools/executions/{execution_id}/operations/{record['request_id']}?{query}", context=context
+            )
+        else:
+            receipt = gateway_request("/agent/tools/call", {
+                "tool": record["tool"], "arguments": record["arguments"],
+                "execution_id": record.get("execution_id"), "request_id": record["request_id"],
+            }, context=context)
+        if not isinstance(receipt, dict):
+            raise ToolError("Gateway returned an invalid operation receipt")
+    except ToolError as exc:
+        status = "rejected" if isinstance(exc, GatewayHTTPError) and exc.status in {400, 403, 404, 409} else "unknown"
+        record["status"] = status
+        store_operation(record)
+        return operation_result({"status": status, "message": str(exc)}, record["request_id"])
+    if receipt.get("request_id") != record["request_id"]:
+        record["status"] = "unknown"
+        store_operation(record)
+        return operation_result({"status": "unknown", "message": "Gateway returned a different operation reference"}, record["request_id"])
+    record["execution_id"] = receipt.get("execution_id") or record.get("execution_id")
+    record["status"] = receipt.get("status", "unknown")
+    if "result_status" in receipt:
+        record["result_status"] = receipt["result_status"]
+    store_operation(record)
+    return operation_result(receipt, record["request_id"])
+
+
+def recent_operations():
+    records = []
+    for filename in sorted(os.listdir(operation_directory())):
+        if not filename.endswith(".json"):
+            continue
+        try:
+            record = load_operation(filename.removesuffix(".json"))
+        except ToolError:
+            continue
+        records.append({"request_id": record["request_id"], "tool": record["tool"],
+                        "execution_id": record.get("execution_id"), "status": record.get("status", "pending")})
+    return records
+
+
+def lifecycle_call(name, arguments):
+    record = load_operation(arguments.get("request_id"))
+    request_id = record["request_id"]
+    execution_id = record.get("execution_id")
+    if not execution_id:
+        return operation_result({"status": "unknown", "message": (
+            "Execution ID not received; use explicit adp___operation_retry with the saved request ID"
+        )}, request_id)
+    try:
+        execution_id = str(UUID(execution_id))
+        path = f"/agent/tools/executions/{execution_id}"
+        query = urlencode({"tool": record["tool"]})
+        if name == "adp___operation_status":
+            return submit_operation(record, recover=True)
+        if name == "adp___execution_close":
+            receipt = gateway_request(f"{path}/close?{query}", {})
+            if not isinstance(receipt, dict) or receipt.get("execution_id") != execution_id:
+                raise ToolError("Gateway returned an invalid close receipt")
+            result = {**receipt, "operation_ref": request_id}
+            confirmed = receipt.get("state") == "closed" and receipt.get("cleanup_status") == "confirmed"
+            if not confirmed:
+                result["recovery"] = "Cleanup is not confirmed; check the original execution, do not start another session."
+            return {"content": [{"type": "text", "text": json.dumps(result, sort_keys=True)}], "isError": not confirmed}
+        offset = arguments.get("offset", 0)
+        length = arguments.get("length", 8192)
+        if type(offset) is not int or offset < 0 or type(length) is not int or not 1 <= length <= 8192:
+            raise ValueError("Artifact offset and length must be within the supported range")
+        range_query = urlencode({"offset": offset, "length": length})
+        receipt = gateway_request(f"{path}/operations/{request_id}/artifacts/result?{query}&{range_query}")
+        if not isinstance(receipt, dict) or receipt.get("artifact_id") != "result" or receipt.get("offset") != offset:
+            raise ToolError("Gateway returned an invalid artifact chunk")
+        try:
+            data = base64.b64decode(receipt["data_base64"], validate=True)
+            digest = receipt["sha256"]
+            if (len(data) != receipt["length"] or receipt["total_length"] < offset + len(data)
+                    or len(digest) != 64 or bytes.fromhex(digest).hex() != digest):
+                raise ValueError("invalid artifact metadata")
+        except (KeyError, TypeError, ValueError, binascii.Error) as exc:
+            raise ToolError("Gateway returned an invalid artifact chunk") from exc
+        if offset == 0 and len(data) == receipt["total_length"] and hashlib.sha256(data).hexdigest() != digest:
+            raise ToolError("Artifact SHA256 mismatch; do not trust this result")
+        return {"content": [{"type": "text", "text": json.dumps({**receipt, "operation_ref": request_id}, sort_keys=True)}]}
+    except ToolError as exc:
+        status = "rejected" if isinstance(exc, GatewayHTTPError) and exc.status in {400, 403, 404, 409, 416} else "unknown"
+        return operation_result({"status": status, "message": str(exc)}, request_id)
+
+
+def handle(message):
+    method = message.get("method")
+    if method == "initialize":
+        return {"protocolVersion": "2025-03-26", "capabilities": {"tools": {}}, "serverInfo": {"name": "adp-tools", "version": "1.0.0"}}
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        listing = gateway_request("/agent/tools")
+        return {"tools": listing["tools"] + LOCAL_TOOLS}
+    if method == "tools/call":
+        params = message.get("params") or {}
+        if not isinstance(params.get("name"), str) or not isinstance(params.get("arguments", {}), dict):
+            raise ValueError("Tool name and object arguments required")
+        tool = params["name"]
+        arguments = params.get("arguments", {})
+        if tool == "adp___operations_list":
+            return {"content": [{"type": "text", "text": json.dumps({"operations": recent_operations()})}]}
+        if tool == "adp___operation_retry":
+            record = load_operation(arguments.get("request_id"))
+            return submit_operation(record, recover=True)
+        if tool in {"adp___operation_status", "adp___artifact_read", "adp___execution_close"}:
+            return lifecycle_call(tool, arguments)
+        request_id = params.get("request_id") or str(uuid4())
+        record = {"request_id": request_id, "tool": tool, "arguments": arguments, "status": "pending",
+                  "caller_execution_id": params.get("execution_id")}
+        if params.get("execution_id"):
+            record["execution_id"] = params["execution_id"]
+        try:
+            store_operation(record, create=True)
+        except ExistingOperationError:
+            previous = load_operation(request_id)
+            execution_conflict = (record["caller_execution_id"] != previous.get("caller_execution_id")
+                                  and record["caller_execution_id"] != previous.get("execution_id"))
+            if previous["tool"] != tool or previous["arguments"] != arguments or execution_conflict:
+                return operation_result({"status": "rejected", "message": "Request ID conflicts with stored tool or input"}, request_id)
+            return submit_operation(previous, recover=True)
+        return submit_operation(record)
+    raise LookupError("Method not found")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Run the bundled ADP stdio MCP server")
+    parser.add_argument("action", nargs="?", choices=["operations"])
+    args = parser.parse_args()
+    if args.action == "operations":
+        print(json.dumps({"operations": recent_operations()}))
+        return
+    for line in sys.stdin:
+        try:
+            message = json.loads(line)
+            if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+                raise ValueError("Invalid JSON-RPC request")
+            if "id" not in message:
+                continue
+            response = {"jsonrpc": "2.0", "id": message["id"]}
+            try:
+                response["result"] = handle(message)
+            except (ToolError, ValueError, KeyError, TypeError, LookupError) as exc:
+                response["error"] = {"code": -32601 if isinstance(exc, LookupError) else -32603,
+                                     "message": str(exc)}
+        except (ValueError, TypeError) as exc:
+            response = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": str(exc)}}
+        sys.stdout.write(json.dumps(response, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()

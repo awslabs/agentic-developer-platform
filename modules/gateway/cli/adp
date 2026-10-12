@@ -52,10 +52,11 @@ TOKEN_FILE="${CONFIG_DIR}/tokens.json"
 CORE_SCRIPT_NAME="bg-cognito-auth.sh"
 PROXY_SCRIPT_NAME="bg-gateway-proxy.py"
 DEPLOYMENTS_SCRIPT_NAME="adp_deployments.py"
-CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp-gitlab.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py"
+CLI_FILES="adp bg-cognito-auth.sh bg-gateway-proxy.py adp_common.py adp_deployments.py adp-admin.py adp-bedrock.py adp-aws.py adp-github.py adp-github-admin.py adp-superplane.py adp-superplane-onboarding.py adp-models.py adp-flow.py adp-doctor.py command-manifest.json adp-tenant.py adp-vault.py adp-access.py adp-usage.py adp-agent.py adp-task.py adp_task_client.py adp-hierarchy.py adp-budget.py adp-ratelimit.py adp-model-policy.py adp-machine.py adp-knowledge.py adp-gitlab.py adp-superplane-research.py adp-platform.py adp-superplane-lifecycle.py adp-chat.py adp-mcp.py"
 
 CODEX_CONFIG_FILE="${HOME}/.codex/config.toml"
 CLAUDE_SETTINGS_FILE="${HOME}/.claude/settings.json"
+CLAUDE_MCP_FILE="${HOME}/.claude.json"
 
 # Where a detached proxy's output goes. A backgrounded process with nowhere to
 # write is a process whose failure is invisible, and "Codex 502s on the first
@@ -1098,6 +1099,110 @@ cmd_status() {
 # Rewrites ONLY the `model_provider` line and the [model_providers.adp-gateway]
 # block; the rest of the user's TOML is preserved verbatim so an existing Codex
 # setup is not clobbered. Running it twice produces the same file.
+cmd_mcp_unregister() {
+    local tmp preserved updated
+    if [ -f "${CLAUDE_MCP_FILE}" ]; then
+        if ! updated=$(jq 'if type == "object" and (.mcpServers == null or (.mcpServers | type == "object")) then del(.mcpServers["adp-tools"]) else error("invalid settings") end' "${CLAUDE_MCP_FILE}"); then
+            print_error "Cannot remove adp-tools from invalid Claude settings."
+            return 1
+        fi
+        tmp=$(mktemp "${CLAUDE_MCP_FILE}.XXXXXX")
+        printf '%s\n' "${updated}" > "${tmp}"
+        chmod 600 "${tmp}"
+        mv -f "${tmp}" "${CLAUDE_MCP_FILE}"
+    fi
+    if [ -f "${CODEX_CONFIG_FILE}" ]; then
+        preserved=$(awk '
+            /^[[:space:]]*\[/ { in_block = ($0 ~ /^[[:space:]]*\[mcp_servers\.adp-tools(\]|\.)/) }
+            !in_block { print }
+        ' "${CODEX_CONFIG_FILE}")
+        tmp=$(mktemp "${CODEX_CONFIG_FILE}.XXXXXX")
+        printf '%s\n' "${preserved}" > "${tmp}"
+        chmod 600 "${tmp}"
+        mv -f "${tmp}" "${CODEX_CONFIG_FILE}"
+    fi
+}
+
+cmd_tools_logout() {
+    if [ "$#" -ne 0 ]; then
+        print_error "Usage: adp tools logout"
+        return 1
+    fi
+    if [ -f "${TOKEN_FILE}" ]; then
+        if ! jq -e '.refresh_token | strings | select(length >= 16)' "${TOKEN_FILE}" >/dev/null 2>&1; then
+            print_error "Cannot confirm token revocation; run adp login or use adp logout to clear local tokens."
+            return 1
+        fi
+        local gateway_url
+        gateway_url="$(stored_gateway_url)"
+        case "${gateway_url}" in
+            https://*|http://127.0.0.1:*) ;;
+            *) print_error "Invalid configured gateway URL; cannot revoke token."; return 1 ;;
+        esac
+        case "${gateway_url}" in
+            */api) ;;
+            *) gateway_url="${gateway_url%/}/api" ;;
+        esac
+        if ! jq -c '{refresh_token: .refresh_token}' "${TOKEN_FILE}" | curl -fsS --max-time 15 \
+            -H 'Content-Type: application/json' --data-binary @- -o /dev/null "${gateway_url}/auth/cli/revoke"; then
+            print_error "Could not confirm token revocation; retry adp tools logout."
+            return 1
+        fi
+        core logout
+    fi
+    cmd_mcp_unregister
+    print_success "Removed adp-tools and logged out."
+}
+
+cmd_mcp_configure() {
+    if [ "$#" -ne 2 ] || [ "$1" != "--client" ]; then
+        print_error "Usage: adp mcp configure --client claude-code|codex"
+        return 1
+    fi
+
+    local tmp preserved
+    case "$2" in
+        claude-code)
+            mkdir -p "$(dirname "${CLAUDE_MCP_FILE}")"
+            local existing="{}"
+            if [ -f "${CLAUDE_MCP_FILE}" ]; then
+                existing=$(jq -e 'if type == "object" and (.mcpServers == null or (.mcpServers | type == "object")) then . else error("invalid settings") end' "${CLAUDE_MCP_FILE}") || {
+                    print_error "${CLAUDE_MCP_FILE} has invalid JSON or mcpServers — fix it before configuring tools."
+                    return 1
+                }
+            fi
+            tmp=$(mktemp "${CLAUDE_MCP_FILE}.XXXXXX")
+            if ! printf '%s\n' "${existing}" | jq '.mcpServers = ((.mcpServers // {}) + {"adp-tools": {"command": "adp", "args": ["mcp"]}})' > "${tmp}"; then
+                return 1
+            fi
+            chmod 600 "${tmp}"
+            mv -f "${tmp}" "${CLAUDE_MCP_FILE}"
+            ;;
+        codex)
+            mkdir -p "$(dirname "${CODEX_CONFIG_FILE}")"
+            preserved=""
+            if [ -f "${CODEX_CONFIG_FILE}" ]; then
+                preserved=$(awk '
+                    /^[[:space:]]*\[/ { in_block = ($0 ~ /^[[:space:]]*\[mcp_servers\.adp-tools(\]|\.)/) }
+                    !in_block { print }
+                ' "${CODEX_CONFIG_FILE}")
+            fi
+            tmp=$(mktemp "${CODEX_CONFIG_FILE}.XXXXXX")
+            if [ -n "${preserved}" ]; then
+                printf '%s\n' "${preserved}" > "${tmp}"
+            fi
+            printf '\n[mcp_servers.adp-tools]\ncommand = "adp"\nargs = ["mcp"]\n' >> "${tmp}"
+            chmod 600 "${tmp}"
+            mv -f "${tmp}" "${CODEX_CONFIG_FILE}"
+            ;;
+        *)
+            print_error "Unknown MCP client '$2'. Use claude-code or codex."
+            return 1
+            ;;
+    esac
+    print_success "Registered adp-tools for $2."
+}
+
 cmd_codex_setup() {
     require_session
 
@@ -1163,6 +1268,7 @@ env_key = "ADP_GATEWAY_DUMMY"
 EOF
 
     mv -f "${tmp}" "${CODEX_CONFIG_FILE}"
+    cmd_mcp_configure --client codex
     print_success "Wired Codex to the ADP gateway (${CODEX_CONFIG_FILE})."
     echo ""
     echo "Run it — one command, one terminal:"
@@ -1417,6 +1523,7 @@ cmd_claude_setup() {
     printf '%s\n' "${merged}" > "${tmp}"
     chmod 600 "${tmp}"
     mv -f "${tmp}" "${CLAUDE_SETTINGS_FILE}"
+    cmd_mcp_configure --client claude-code
 
     print_success "Wired Claude Code to the ADP gateway (${CLAUDE_SETTINGS_FILE})."
     echo ""
@@ -1879,6 +1986,10 @@ Wire up a tool (config only — sign in once, then set up as many as you like):
     claude-desktop setup [--check] [--json]
                           Install a deployment-pinned Desktop credential helper
     hermes setup          Configure Hermes for the selected ADP auth proxy
+    mcp configure --client claude-code|codex
+                          Register adp-tools without changing model settings
+    tools status          Show the selected login's token expiry
+    tools logout          Revoke the login and remove adp-tools from clients
 
 Run a tool:
     codex [args...]       Launch Codex: starts the auth proxy if needed, then execs
@@ -1886,6 +1997,8 @@ Run a tool:
     hermes [args...]      Launch Hermes: reuses/starts the auth proxy, then execs
     kimi [args...]        Launch the configured isolated Kimi Code CLI through ADP
     serve                 Run the localhost auth proxy in the FOREGROUND
+    mcp                   Run the bundled stdio MCP server
+    mcp operations        List locally saved operation references for recovery
 
 Connect a repository (uses the platform's GitHub App — you supply no secrets):
     github connect --repo owner/name
@@ -2185,6 +2298,15 @@ main() {
     local command="${1:-}"
     shift || true
 
+    if [ "${command}" = "mcp" ] && [ "$#" -eq 0 ] && [ -n "${SIGV4_PROXY_TARGET:-}" ] && [ -n "${SIGV4_PROXY_PORT:-}" ]; then
+        if [ -n "${requested_deployment}${requested_tenant}" ]; then
+            print_error "Proxy-mode MCP uses its workload binding; laptop deployment and tenant selectors are not supported."
+            return 1
+        fi
+        exec_python_helper "adp-mcp.py"
+        return
+    fi
+
     local validate_knowledge=false
     case "${command}:${1:-}" in
         knowledge:show|knowledge:delete|knowledge:status|knowledge:watch|knowledge:reindex)
@@ -2226,7 +2348,7 @@ main() {
     # global workspace. Repair/local commands remain usable without a tenant.
     local local_tool_setup=false
     case "${command}:${1:-}" in
-        codex:setup|claude:setup|claude-desktop:setup|hermes:setup)
+        codex:setup|claude:setup|claude-desktop:setup|hermes:setup|tools:logout|tools:status|mcp:configure|mcp:operations)
             # Offline configuration needs no membership lookup. An explicit
             # selector still requests the selected tenant's proxy namespace.
             if [ -z "${requested_tenant}${ADP_TENANT:-}${ADP_TENANT_ID:-}" ]; then
@@ -2280,7 +2402,13 @@ main() {
                 if [ -f "$(adp_dir)/adp-tenant.py" ]; then
                     tenant_exports="$(python3 "$(adp_dir)/adp-tenant.py" --resolve-env "${requested_tenant}" ${tenant_format})" || tenant_status=$?
                     if [ "${tenant_status}" -ne 0 ]; then
-                        if [ -n "${tenant_exports}" ]; then printf '%s\n' "${tenant_exports}"; fi
+                        if [ -n "${tenant_exports}" ]; then
+                            if [ "${command}" = "mcp" ]; then
+                                printf '%s\n' "${tenant_exports}" >&2
+                            else
+                                printf '%s\n' "${tenant_exports}"
+                            fi
+                        fi
                         return "${tenant_status}"
                     fi
                     eval "${tenant_exports}"
@@ -2346,6 +2474,16 @@ main() {
                  exec_python_helper "adp-doctor.py" "${command}" "$@" ;;
         login)   cmd_login "$@" ;;
         status)  cmd_status "$@" ;;
+        tools)   case "${1:-}" in
+                     logout) shift; cmd_tools_logout "$@" ;;
+                     status) shift; cmd_status "$@" ;;
+                     *) print_error "Usage: adp tools status|logout"; return 1 ;;
+                 esac ;;
+        mcp)     if [ "${1:-}" = "configure" ]; then
+                     shift; cmd_mcp_configure "$@"
+                 else
+                     exec python3 "$(adp_dir)/adp-mcp.py" "$@"
+                 fi ;;
         # Pure pass-throughs. The core owns their flags and their exit codes.
         logout|token|refresh|serve)
                  core "${command}" "$@" ;;

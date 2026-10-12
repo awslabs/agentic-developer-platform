@@ -169,7 +169,10 @@ class TestCodexSetup:
         assert parsed["model"] == "openai.gpt-5.6-sol"
         assert parsed["approval_policy"] == "on-request"
         assert parsed["model_providers"]["some-other"] == {"name": "keep me"}
-        assert parsed["mcp_servers"] == {"foo": {"command": "bar"}}
+        assert parsed["mcp_servers"] == {
+            "foo": {"command": "bar"},
+            "adp-tools": {"command": "adp", "args": ["mcp"]},
+        }
         # …and ours replaced theirs rather than being appended alongside.
         assert parsed["model_provider"] == "adp-gateway"
 

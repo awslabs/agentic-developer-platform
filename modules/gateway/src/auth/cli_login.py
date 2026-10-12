@@ -368,6 +368,24 @@ class CliTokenMinter:
             result["RefreshToken"] = payload["refresh_token"]
         return result
 
+    async def revoke(self, refresh_token: str, cli_client_id: str) -> None:
+        client = self._http_client or httpx.AsyncClient(timeout=REFRESH_TIMEOUT_SECONDS)
+        try:
+            response = await client.post(
+                self.token_endpoint.removesuffix("/token") + "/revoke",
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                data={"token": refresh_token, "client_id": cli_client_id, "token_type_hint": "refresh_token"},
+                timeout=REFRESH_TIMEOUT_SECONDS,
+                follow_redirects=False,
+            )
+        except httpx.HTTPError as exc:
+            raise CliRefreshUnavailableError("CLI token revocation unavailable") from exc
+        finally:
+            if self._http_client is None:
+                await client.aclose()
+        if response.status_code != 200:
+            raise CliRefreshUnavailableError(f"CLI token revocation failed (HTTP {response.status_code})")
+
 
 def get_token_minter() -> CliTokenMinter:
     """DI seam so tests can stub Cognito."""
@@ -562,3 +580,19 @@ async def refresh_cli_login(
         "refresh_token": auth_result.get("RefreshToken", ""),
         "expires_in": auth_result.get("ExpiresIn", 3600),
     }
+
+
+@router.post("/revoke")
+async def revoke_cli_login(
+    body: RefreshRequest,
+    minter: CliTokenMinter = Depends(get_token_minter),
+) -> dict:
+    cli_client_id = _require_cli_refresh_configured()
+    try:
+        await minter.revoke(body.refresh_token, cli_client_id)
+    except CliRefreshUnavailableError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail={"error": "revoke_failed", "message": "Could not confirm CLI token revocation; retry logout."},
+        ) from exc
+    return {"revoked": True}
