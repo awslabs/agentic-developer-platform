@@ -424,6 +424,65 @@ def test_shared_gateway_build_and_app_artifact_ownership():
     assert 'artifact_writes' not in descriptor['cyber-browser']
 
 
+def assert_selected_connection_job(job):
+    assert job['if'] == "github.ref == 'refs/heads/main'"
+    assert job['environment'] == 'dev-box-${{ inputs.environment }}'
+    steps = list(expanded_steps(job['steps']))
+    guard = steps[0]
+    assert 'if' not in guard and not guard.get('continue-on-error', False)
+    for variable, binding in {
+        'SELECTED_LABEL': '${{ inputs.customer_aws_label }}',
+        'APPROVED_LABEL': '${{ vars.ADP_DEV_BOX_CONNECTION_LABEL }}',
+        'TARGET_ACCOUNT': '${{ inputs.customer_account_id }}',
+        'APPROVED_ACCOUNT': '${{ vars.ADP_DEV_BOX_ACCOUNT_ID }}',
+    }.items():
+        assert guard['env'][variable] == binding
+    for check in (
+        'set -euo pipefail',
+        'test -n "$SELECTED_LABEL"',
+        'test "$SELECTED_LABEL" = "$APPROVED_LABEL"',
+        'test -n "$APPROVED_ACCOUNT"',
+        'test "$TARGET_ACCOUNT" = "$APPROVED_ACCOUNT"',
+    ):
+        assert check in guard['run'].splitlines()
+    for step_index, step in enumerate(steps):
+        script = step.get('run', '').replace('\\\n', ' ')
+        for call in re.finditer(r'\baws\s+[a-z][a-z0-9-]+\s+[a-z][a-z0-9-]+', script):
+            assert step_index > 0
+            assert step['env']['ADP_CONNECTION_LABEL'] == '${{ inputs.customer_aws_label }}'
+            prefix = script[:call.start()].rsplit('\n', 1)[-1].strip()
+            assert prefix == 'adp-cred assume --service aws --label "$ADP_CONNECTION_LABEL" --exec'
+
+
+@pytest.mark.parametrize('mutation', [
+    'ambient-upload', 'mixed-upload', 'wrong-label', 'unapproved-label',
+    'skipped-guard', 'unprotected', 'non-main',
+])
+def test_selected_connection_authority_rejects_weakened_binding(mutation):
+    workflow = yaml.safe_load((ROOT / '.github/workflows/dev-box-deploy.yml').read_text())
+    job = workflow['jobs']['deploy']
+    guard = job['steps'][0]
+    upload = next(step for step in job['steps'] if step.get('name', '').startswith('Publish immutable'))
+    if mutation == 'ambient-upload':
+        upload['run'] = upload['run'].replace(
+            'adp-cred assume --service aws --label "$ADP_CONNECTION_LABEL" --exec ', '',
+        )
+    elif mutation == 'mixed-upload':
+        upload['run'] += '\naws s3api put-object --bucket example --key example --body example\n'
+    elif mutation == 'wrong-label':
+        upload['env']['ADP_CONNECTION_LABEL'] = 'unapproved'
+    elif mutation == 'unapproved-label':
+        guard['run'] = guard['run'].replace('test "$SELECTED_LABEL" = "$APPROVED_LABEL"', 'true')
+    elif mutation == 'skipped-guard':
+        guard['if'] = 'false'
+    elif mutation == 'unprotected':
+        job['environment'] = 'unprotected'
+    else:
+        job['if'] = 'true'
+    with pytest.raises(AssertionError):
+        assert_selected_connection_job(job)
+
+
 def ordinary_cloud_inventory():
     result = {}
     for path in sorted((ROOT / '.github/workflows').glob('*.y*ml')):
@@ -439,8 +498,13 @@ def ordinary_cloud_inventory():
             first_cloud = next(i for i, s in enumerate(steps) if re.search(r'\baws\s+[a-z][a-z0-9-]+\s+[a-z][a-z0-9-]+', s.get('run', '')))
             if credential is not None:
                 assert credential < first_cloud, f'{path.name}/{name}: AWS operation precedes its operational identity'
+            authority = 'existing-oidc' if credential is not None else 'runtime'
+            if path.name == 'dev-box-deploy.yml' and name == 'deploy':
+                assert credential is None
+                assert_selected_connection_job(job)
+                authority = 'selected-connection'
             result[f'{path.name}/{name}'] = {
-                'authority': 'existing-oidc' if credential is not None else 'runtime',
+                'authority': authority,
                 'operations': [' '.join(call) for call in calls],
             }
     return result

@@ -110,6 +110,9 @@ schema_version: 1
 # `deployment_component_unmapped`: unknown stays unknown, and the fix is a rule
 # in the pull request that introduces the path.
 path_rules:
+  - { pattern: "modules/user-services/dev-box/*", component: dev-box }
+  - { pattern: ".github/workflows/dev-box-ci.yml", component: dev-box }
+  - { pattern: ".github/workflows/dev-box-deploy.yml", component: dev-box }
   # Insights
   - { pattern: "modules/insights/*", component: insights }
   - { pattern: ".github/workflows/insights-deploy.yml", component: insights }
@@ -384,4 +387,30 @@ entries:
     artifact_revision: ~
     verification_adapter: door-identity-verification
     rollback_adapter: ~
+    docs_only: false
+
+  - entry_id: adp-dev-dev-box
+    status: unresolved
+    unresolved_reason: >-
+      Platform operator must verify the selected environment connection, exact
+      private EC2 target, approved base image, budget, state backend and release
+      artifact store, then review the module workflow revision and enable this
+      entry. Controller lifecycle and live qualification are separate stories.
+    connection_id: ~
+    component_selectors:
+      - dev-box
+    resource_kind: ~
+    resource_id: ~
+    workflow:
+      path: .github/workflows/dev-box-deploy.yml
+      definition_revision: ~
+      allowed_inputs:
+        environment:
+          - dev
+        customer_account_id: ~
+        customer_user_id: ~
+        customer_aws_label: ~
+    artifact_revision: ~
+    verification_adapter: dev-box-release-verification
+    rollback_adapter: dev-box-admission-rollback
     docs_only: false

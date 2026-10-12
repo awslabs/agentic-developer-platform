@@ -188,3 +188,18 @@ def test_deployment_control_comes_from_definition_and_receipt_follows_verificati
                 if step.get("name") == "Verify source belongs to reviewed main history":
                     assert 'test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"' in step["run"]
                     assert "git merge-base --is-ancestor HEAD FETCH_HEAD" in step["run"]
+
+
+def test_dev_box_module_uses_separate_unresolved_deployment_entry():
+    from src.orchestration.deployment_manifest import load_packaged_manifest
+    from src.orchestration.deployment_workflows import components_for_paths
+
+    assert components_for_paths(["modules/user-services/dev-box/infra/main.tf"]) == ("dev-box",)
+    assert components_for_paths([".github/workflows/dev-box-deploy.yml"]) == ("dev-box",)
+    assert components_for_paths(["modules/gateway/src/cloud_desktop/routes.py"]) == ("gateway-backend",)
+    manifest = load_packaged_manifest()
+    entry = next(entry for entry in manifest.entries if entry.entry_id == "adp-dev-dev-box")
+    assert entry.covers("dev-box")
+    assert entry.status.value == "unresolved"
+    assert entry.workflow.path == ".github/workflows/dev-box-deploy.yml"
+    assert entry.verification_adapter == "dev-box-release-verification"

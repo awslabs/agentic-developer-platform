@@ -31,6 +31,18 @@ Disabling admission does not hide inventory or prevent an authenticated owner
 from requesting stop or release. It denies setup and start; cleanup and
 revocation remain possible while new allocation is paused.
 
+For an operator-initiated rollback, run the gateway command
+`python -m src.cloud_desktop.rollback --org-id <organization-id> --deployment-id <deployment-id> --policy-id <policy-id>`
+from an authorized gateway runtime using its configured database connection. Replace
+each placeholder with the exact approved policy identity;
+`BG_DEV_BOX_DEPLOYMENT_ID` must match. The command locks that policy row and
+disables admissions atomically. Repeating it is safe. It does not call Terraform,
+destroy an instance, remove inventory, revoke an existing session, or delete a
+retained workspace disk. Stop, release, owner reads and compatible provider
+reconciliation remain available. The deployment manifest names a rollback
+adapter, but the engine does not invoke that name automatically; an operator
+must use the command until a reviewed controller and rollback integration exist.
+
 ## Admission and policy
 
 The operator supplies `BG_DEV_BOX_DEPLOYMENT_ID` and an explicitly enabled

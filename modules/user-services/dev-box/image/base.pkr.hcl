@@ -1,0 +1,57 @@
+packer {
+  required_plugins {
+    amazon = {
+      version = "~> 1.3"
+      source  = "github.com/hashicorp/amazon"
+    }
+  }
+}
+
+variable "source_ami" {
+  type = string
+  validation {
+    condition     = can(regex("^ami-[0-9a-f]{8,17}$", var.source_ami))
+    error_message = "Pin an approved Linux base AMI ID."
+  }
+}
+
+variable "source_revision" {
+  type = string
+  validation {
+    condition     = can(regex("^[0-9a-f]{40}$", var.source_revision))
+    error_message = "Pin a full source commit."
+  }
+}
+
+variable "image_revision" { type = string }
+variable "region" { type = string }
+variable "subnet_id" { type = string }
+variable "build_instance_profile" { type = string }
+variable "kms_key_id" { type = string }
+
+source "amazon-ebs" "dev_box" {
+  source_ami                   = var.source_ami
+  instance_type               = "t3.small"
+  region                      = var.region
+  subnet_id                   = var.subnet_id
+  associate_public_ip_address = false
+  ssh_interface               = "session_manager"
+  ssh_username                = "ec2-user"
+  iam_instance_profile        = var.build_instance_profile
+  encrypt_boot                = true
+  kms_key_id                  = var.kms_key_id
+  ami_name                    = "adp-dev-box-${var.image_revision}-${var.source_revision}"
+  ami_description             = "Clean Dev Box Linux base, source ${var.source_revision}"
+  tags = {
+    "adp:component"       = "dev-box"
+    "adp:source-revision" = var.source_revision
+    "adp:image-revision"  = var.image_revision
+  }
+}
+
+build {
+  sources = ["source.amazon-ebs.dev_box"]
+  post-processor "manifest" {
+    output = "image-manifest.json"
+  }
+}

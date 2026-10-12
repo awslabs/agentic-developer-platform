@@ -411,11 +411,125 @@ class KubernetesRuntime:
 
 
 class PilotRuntimeReader:
-    def __init__(self, *, kubernetes=KubernetesRuntime, public_client=None):
+    def __init__(self, *, kubernetes=KubernetesRuntime, public_client=None, dev_box_controller=None):
         self.kubernetes, self.public_client = kubernetes, public_client
+        self.dev_box_controller = dev_box_controller
+
+    def dev_box(self, scoped, description, namespace, artifact, artifact_hash, evidence_ref):
+        receipt = artifact.dev_box_receipt
+        require(
+            namespace is None
+            and receipt is not None
+            and scoped.region_name == artifact.region
+            and description.get("LaunchTemplateId") == artifact.resource_id,
+            "deployment_dev_box_target_changed",
+        )
+        require(
+            receipt.controller_ready and receipt.controller_status == "present" and self.dev_box_controller is not None,
+            "deployment_dev_box_controller_unready",
+        )
+        ec2 = scoped.client("ec2", config=AWS_BOUNDS)
+        images = ec2.describe_images(ImageIds=[receipt.image_id]).get("Images", [])
+        require(
+            len(images) == 1
+            and images[0].get("ImageId") == receipt.image_id
+            and images[0].get("OwnerId") == artifact.account_id
+            and {tag["Key"]: tag["Value"] for tag in images[0].get("Tags", [])}.get("adp:source-revision") == artifact.source_revision,
+            "deployment_dev_box_image_changed",
+        )
+        versions = ec2.describe_launch_template_versions(LaunchTemplateId=artifact.resource_id, Versions=[str(receipt.launch_template_version)]).get(
+            "LaunchTemplateVersions", []
+        )
+        require(len(versions) == 1 and versions[0].get("VersionNumber") == receipt.launch_template_version, "deployment_dev_box_template_changed")
+        template = versions[0]["LaunchTemplateData"]
+        interfaces = template.get("NetworkInterfaces", [])
+        require(
+            template.get("ImageId") == receipt.image_id
+            and template.get("MetadataOptions", {}).get("HttpTokens") == "required"
+            and len(interfaces) == 1
+            and interfaces[0].get("AssociatePublicIpAddress") is False
+            and interfaces[0].get("SubnetId") == receipt.private_subnet_id
+            and interfaces[0].get("Groups") == [receipt.guest_security_group_id]
+            and template.get("IamInstanceProfile", {}).get("Arn") == receipt.guest_instance_profile_arn
+            and not template.get("UserData")
+            and len(template.get("BlockDeviceMappings", [])) == 1
+            and template["BlockDeviceMappings"][0].get("Ebs", {}).get("Encrypted") is True,
+            "deployment_dev_box_template_changed",
+        )
+        groups = ec2.describe_security_groups(GroupIds=[receipt.guest_security_group_id]).get("SecurityGroups", [])
+        expected_ingress = [(8443, receipt.gateway_security_group_id)] if receipt.dashboard_enabled else []
+        ingress = groups[0].get("IpPermissions", []) if len(groups) == 1 else []
+        require(
+            len(groups) == 1
+            and groups[0].get("GroupId") == receipt.guest_security_group_id
+            and len(ingress) == len(expected_ingress)
+            and all(
+                permission.get("IpProtocol") == "tcp"
+                and permission.get("FromPort") == port
+                and permission.get("ToPort") == port
+                and not permission.get("IpRanges")
+                and not permission.get("Ipv6Ranges")
+                and not permission.get("PrefixListIds")
+                and [source.get("GroupId") for source in permission.get("UserIdGroupPairs", [])] == [group]
+                for permission, (port, group) in zip(ingress, expected_ingress)
+            ),
+            "deployment_dev_box_ingress_changed",
+        )
+        iam = scoped.client("iam", config=AWS_BOUNDS)
+        require(
+            all(
+                arn.startswith(f"arn:aws:iam::{artifact.account_id}:")
+                for arn in (receipt.guest_instance_profile_arn, receipt.guest_role_arn, receipt.controller_role_arn)
+            ),
+            "deployment_dev_box_role_changed",
+        )
+        profile_name = receipt.guest_instance_profile_arn.rsplit("/", 1)[-1]
+        profile = iam.get_instance_profile(InstanceProfileName=profile_name)["InstanceProfile"]
+        require(
+            profile.get("Arn") == receipt.guest_instance_profile_arn
+            and [role.get("Arn") for role in profile.get("Roles", [])] == [receipt.guest_role_arn],
+            "deployment_dev_box_role_changed",
+        )
+        for arn, expected_attached, expected_inline in (
+            (receipt.guest_role_arn, ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"], []),
+            (receipt.controller_role_arn, [], ["owned-host-lifecycle", "selected-ebs-key-only"]),
+        ):
+            name = arn.rsplit("/", 1)[-1]
+            role = iam.get_role(RoleName=name)["Role"]
+            attached = iam.list_attached_role_policies(RoleName=name)
+            inline = iam.list_role_policies(RoleName=name)
+            require(
+                role.get("Arn") == arn
+                and not attached.get("IsTruncated")
+                and not inline.get("IsTruncated")
+                and sorted(policy["PolicyArn"] for policy in attached.get("AttachedPolicies", [])) == expected_attached
+                and sorted(inline.get("PolicyNames", [])) == sorted(expected_inline),
+                "deployment_dev_box_role_changed",
+            )
+        observed = self.dev_box_controller(scoped, receipt)
+        require(
+            observed.get("healthy") is True
+            and observed.get("image_digest") == receipt.controller_digest
+            and observed.get("source_revision") == receipt.source_revision
+            and observed.get("release_sha256") == receipt.release_manifest_sha256,
+            "deployment_dev_box_controller_changed",
+        )
+        return RuntimeComponent(
+            component="dev-box",
+            actual_revision=artifact.source_revision,
+            artifact_hash=artifact_hash,
+            image_digest=receipt.controller_digest,
+            host_image_id=receipt.image_id,
+            host_template_id=receipt.launch_template_id,
+            healthy=True,
+            evidence_ref=evidence_ref,
+            observed_at=datetime.now(UTC),
+        )
 
     def inspect(self, scoped, description, namespace, *, artifact, artifact_hash, evidence_ref, environment):
         require(environment in {"dev", "staging", "prod"}, "deployment_environment_unsupported")
+        if artifact.component == "dev-box":
+            return self.dev_box(scoped, description, namespace, artifact, artifact_hash, evidence_ref)
         if artifact.component in {"tools-platform", "tools-interceptor"}:
             from .deployment_runtime_tools import verify_agentcore_gateway, verify_lambda_version
 

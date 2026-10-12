@@ -39,6 +39,9 @@ def test_unsupported_tools_path_is_not_skipped_among_supported_paths():
 @pytest.mark.parametrize(
     ("path", "entry_id", "workflow_path"),
     [
+        ("modules/user-services/dev-box/infra/main.tf", "adp-dev-dev-box", ".github/workflows/dev-box-deploy.yml"),
+        (".github/workflows/dev-box-ci.yml", "adp-dev-dev-box", ".github/workflows/dev-box-deploy.yml"),
+        (".github/workflows/dev-box-deploy.yml", "adp-dev-dev-box", ".github/workflows/dev-box-deploy.yml"),
         ("modules/tools/platform/main.tf", "adp-dev-tools-platform", ".github/workflows/tools-platform-deploy.yml"),
         ("modules/tools/facade/server.py", "adp-dev-tools-facade", ".github/workflows/tools-facade-deploy.yml"),
         ("modules/tools/interceptor/handler.py", "adp-dev-tools-interceptor", ".github/workflows/tools-interceptor-deploy.yml"),
@@ -125,6 +128,8 @@ def test_rules_come_from_the_manifest_not_from_code():
     assert components_for_paths(["services/widgets/app.py", "README.md"], manifest) == ("widgets",)
     with pytest.raises(CycleBlockedError, match="deployment_component_unmapped"):
         components_for_paths(["services/other/app.py"], manifest)
+    with pytest.raises(CycleBlockedError, match="deployment_component_unmapped"):
+        components_for_paths(["modules/user-services/dev-box/infra/main.tf"], manifest)
 
 
 @pytest.mark.parametrize(

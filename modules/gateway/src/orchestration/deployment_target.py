@@ -56,6 +56,8 @@ class DeploymentTargetResolver:
             valid = re.fullmatch(r"arn:aws:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:gateway/[A-Za-z0-9-]+", resource)
         elif entry.resource_kind == "lambda-function":
             valid = re.fullmatch(r"arn:aws:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+", resource)
+        elif entry.resource_kind == "ec2-launch-template":
+            valid = re.fullmatch(r"lt-[0-9a-f]{8,17}", resource)
         else:
             valid = None
         if not valid:
@@ -98,7 +100,14 @@ class DeploymentTargetResolver:
             account = scoped.client("sts", config=bounded).get_caller_identity()["Account"]
             if account != match[2]:
                 raise CycleBlockedError("deployment_target_identity_mismatch")
-            if entry.resource_kind in {"eks-namespace", "eks-deployment"}:
+            if entry.resource_kind == "ec2-launch-template":
+                result = scoped.client("ec2", config=bounded).describe_launch_templates(LaunchTemplateIds=[resource])
+                templates = result.get("LaunchTemplates", [])
+                if len(templates) != 1 or templates[0].get("LaunchTemplateId") != resource or result.get("NextToken"):
+                    raise CycleBlockedError("deployment_target_identity_mismatch")
+                description = templates[0]
+                scope = None
+            elif entry.resource_kind in {"eks-namespace", "eks-deployment"}:
                 description = scoped.client("eks", config=bounded).describe_cluster(name=cluster)["cluster"]
                 if (
                     description.get("arn") != f"arn:{match[1]}:eks:{temporary.region}:{account}:cluster/{cluster}"

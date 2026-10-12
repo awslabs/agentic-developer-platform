@@ -31,6 +31,7 @@ ADAPTERS = {
     "gateway-health-verification": frozenset({"gateway-backend", "gateway-frontend"}),
     "insights-health-verification": frozenset({"insights"}),
     "alembic-single-head-verification": frozenset({"gateway-migrations"}),
+    "dev-box-release-verification": frozenset({"dev-box"}),
     "agentcore-gateway-verification": frozenset({"tools-platform"}),
     "lambda-version-verification": frozenset({"tools-interceptor"}),
     "door-identity-verification": frozenset({"knowledge-door"}),

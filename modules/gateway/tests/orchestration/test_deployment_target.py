@@ -101,6 +101,58 @@ async def test_full_policy_denial_precedes_role_assumption_and_runtime_reads(tar
     inspect.assert_not_called()
 
 
+async def test_ec2_template_target_uses_selected_role_and_exact_provider_identity(target):
+    template_id = "lt-0123456789abcdef0"
+    target.entry.resource_kind = "ec2-launch-template"
+    target.entry.resource_id = template_id
+    ec2 = SimpleNamespace(
+        describe_launch_templates=Mock(return_value={"LaunchTemplates": [{"LaunchTemplateId": template_id, "LatestVersionNumber": 4}]})
+    )
+    scoped = target.session_factory.return_value
+    scoped.client = lambda name, **kwargs: {"sts": target.sts, "ec2": ec2}[name]
+    inspect = Mock(return_value={"observed_version": 4})
+    resolved = await target.resolver.resolve(
+        object(),
+        entry=target.entry,
+        policy=target.policy,
+        principal_user_id="human",
+        execution_id="execution",
+        inspect_target=inspect,
+    )
+    assert resolved.physical.resource_kind == "ec2-launch-template"
+    assert resolved.physical.resource_id == template_id
+    assert resolved.observation == {"observed_version": 4}
+    inspect.assert_called_once_with(scoped, {"LaunchTemplateId": template_id, "LatestVersionNumber": 4}, None)
+    ec2.describe_launch_templates.assert_called_once_with(LaunchTemplateIds=[template_id])
+    target.eks.describe_cluster.assert_not_called()
+
+
+@pytest.mark.parametrize("identity", ["different_id", "two_templates", "wrong_account"])
+async def test_ec2_template_target_rejects_unverifiable_provider_readback(target, identity):
+    template_id = "lt-0123456789abcdef0"
+    target.entry.resource_kind = "ec2-launch-template"
+    target.entry.resource_id = template_id
+    ec2 = SimpleNamespace(describe_launch_templates=Mock(return_value={"LaunchTemplates": [{"LaunchTemplateId": template_id}]}))
+    if identity == "different_id":
+        ec2.describe_launch_templates.return_value["LaunchTemplates"][0]["LaunchTemplateId"] = "lt-11111111111111111"
+    elif identity == "two_templates":
+        ec2.describe_launch_templates.return_value["LaunchTemplates"].append({"LaunchTemplateId": template_id})
+    else:
+        target.sts.get_caller_identity.return_value = {"Account": "999999999999"}
+    target.session_factory.return_value.client = lambda name, **kwargs: {"sts": target.sts, "ec2": ec2}[name]
+    with pytest.raises(CycleBlockedError, match="deployment_target_identity_mismatch"):
+        await resolve(target)
+    target.eks.describe_cluster.assert_not_called()
+
+
+async def test_ec2_template_target_rejects_unscoped_resource_name_before_role_assumption(target):
+    target.entry.resource_kind = "ec2-launch-template"
+    target.entry.resource_id = "*"
+    with pytest.raises(CycleBlockedError, match="deployment_resource_boundary_unverifiable"):
+        await resolve(target)
+    target.assume.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "kind,resource,service,response",
     [

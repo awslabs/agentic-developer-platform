@@ -1,0 +1,633 @@
+{
+  "version": 2,
+  "issue": 7369,
+  "updated_at": "2026-10-12T10:48:00.745Z",
+  "node_address": "cos-runtime-7197/epic-7197/targets/host-image-network",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "foundation",
+      "title": "Build a private host foundation with separate, limited permissions",
+      "status": "done",
+      "taskIds": [
+        "COS-DB02-AC01-c1",
+        "COS-DB02-AC01-t1",
+        "COS-DB02-AC01-c2",
+        "COS-DB02-AC01-t2",
+        "COS-DB02-AC01-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "release",
+      "title": "Publish the host module through its own verified release path",
+      "status": "done",
+      "taskIds": [
+        "COS-DB02-AC02-c1",
+        "COS-DB02-AC02-c-wire",
+        "COS-DB02-AC02-t1",
+        "COS-DB02-AC02-t2",
+        "COS-DB02-AC02-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "verification",
+      "title": "Prove the deployed release is the intended private service",
+      "status": "done",
+      "taskIds": [
+        "COS-DB02-AC03-c1",
+        "COS-DB02-AC03-c-wire",
+        "COS-DB02-AC03-t1",
+        "COS-DB02-AC03-t2",
+        "COS-DB02-AC03-t3",
+        "COS-DB02-AC03-c2",
+        "COS-DB02-AC03-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "rollback",
+      "title": "Keep owner resources safe when a release is rolled back",
+      "status": "done",
+      "taskIds": [
+        "COS-DB02-AC04-c1",
+        "COS-DB02-AC04-t1",
+        "COS-DB02-AC04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "live",
+      "title": "Qualify the host against an approved live target",
+      "status": "blocked",
+      "taskIds": [
+        "COS-DB02-LIVE-c1",
+        "COS-DB02-LIVE-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-DB02-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-DB02-AC01",
+      "title": "Define a clean, immutable host image and bounded template policy",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/image"
+      ],
+      "note": "Implementation preserved; image/template fixtures passed in this run.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Build a private host foundation with separate, limited permissions"
+      },
+      "commits": [
+        "0f81c7e"
+      ],
+      "started_at": "2026-10-12T01:53:23.101Z",
+      "finished_at": "2026-10-12T01:54:53.609Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; image/template fixtures passed in this run."
+    },
+    {
+      "id": "COS-DB02-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-DB02-AC01",
+      "title": "Test image and template render with fixture size, disk and revision policy",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC01-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_image_template.py"
+      ],
+      "note": "Passed as part of the 69-test Dev Box suite.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Build a private host foundation with separate, limited permissions"
+      },
+      "commits": [
+        "180e4e1"
+      ],
+      "started_at": "2026-10-12T01:54:53.609Z",
+      "finished_at": "2026-10-12T01:54:53.609Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Passed as part of the 69-test Dev Box suite."
+    },
+    {
+      "id": "COS-DB02-AC01-c2",
+      "kind": "code",
+      "criterion": "COS-DB02-AC01",
+      "title": "Define private EC2 networking, encrypted volumes and distinct controller and guest IAM",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/infra"
+      ],
+      "note": "Prior completed status preserved; infrastructure was unchanged by this repair.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Build a private host foundation with separate, limited permissions"
+      },
+      "commits": [
+        "6a9923e"
+      ],
+      "started_at": "2026-10-12T01:54:53.609Z",
+      "finished_at": "2026-10-12T01:57:06.822Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; infrastructure was unchanged by this repair."
+    },
+    {
+      "id": "COS-DB02-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-DB02-AC01",
+      "title": "Test rendered infrastructure IAM, IMDSv2, encryption and private ingress fixtures",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC01-c2"
+      ],
+      "files": [
+        "modules/user-services/dev-box/infra/tests/foundation.tftest.hcl"
+      ],
+      "note": "Prior completed status preserved. Terraform validation and mock-provider tests were not rerun in this merge repair.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Build a private host foundation with separate, limited permissions"
+      },
+      "started_at": "2026-10-12T01:57:06.822Z",
+      "finished_at": "2026-10-12T01:57:06.822Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved. Terraform validation and mock-provider tests were not rerun in this merge repair."
+    },
+    {
+      "id": "COS-DB02-AC01-t3",
+      "kind": "test",
+      "criterion": "COS-DB02-AC01",
+      "title": "Reject secret-bearing image inputs and overly broad guest or network fixture permissions",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC01-c1",
+        "COS-DB02-AC01-c2"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_image_template.py"
+      ],
+      "note": "Adversarial image/template fixtures passed in the Dev Box suite.",
+      "planStep": {
+        "id": "foundation",
+        "title": "Build a private host foundation with separate, limited permissions"
+      },
+      "commits": [
+        "4bf8bb9"
+      ],
+      "started_at": "2026-10-12T01:57:06.822Z",
+      "finished_at": "2026-10-12T01:58:42.447Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Adversarial image/template fixtures passed in the Dev Box suite."
+    },
+    {
+      "id": "COS-DB02-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-DB02-AC02",
+      "title": "Validate bounded dispatch context and produce an immutable module release manifest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/release.py"
+      ],
+      "note": "Implementation preserved; release contract fixtures passed.",
+      "planStep": {
+        "id": "release",
+        "title": "Publish the host module through its own verified release path"
+      },
+      "commits": [
+        "cfea301"
+      ],
+      "started_at": "2026-10-12T01:58:42.447Z",
+      "finished_at": "2026-10-12T02:04:09.997Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; release contract fixtures passed."
+    },
+    {
+      "id": "COS-DB02-AC02-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB02-AC02",
+      "title": "Connect module packaging, CI and deploy workflows to the engine release inputs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/dev-box-ci.yml",
+        ".github/workflows/dev-box-deploy.yml",
+        "platform/automation-infra/ordinary-workflow-aws.json",
+        "modules/gateway/src/orchestration/deployment_workflows.py",
+        "modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml"
+      ],
+      "note": "Preserved base manifest-driven routing and added Dev Box path rules. Existing workflow and new routing regressions passed.",
+      "planStep": {
+        "id": "release",
+        "title": "Publish the host module through its own verified release path"
+      },
+      "commits": [
+        "ee0dbae"
+      ],
+      "started_at": "2026-10-12T02:04:09.997Z",
+      "finished_at": "2026-10-12T02:04:09.997Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Preserved base manifest-driven routing and added Dev Box path rules. Existing workflow and new routing regressions passed."
+    },
+    {
+      "id": "COS-DB02-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-DB02-AC02",
+      "title": "Test fixture dispatch and immutable release manifest contract",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC02-c1",
+        "COS-DB02-AC02-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_release.py",
+        "modules/user-services/dev-box/tests/test_release_workflow.py",
+        "platform/automation-infra/tests/test_trust_contract.py",
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py"
+      ],
+      "note": "Module release/workflow and gateway routing tests passed, including new Dev Box workflow-selection and custom-manifest boundary assertions. Automation trust tests were unchanged and not rerun.",
+      "planStep": {
+        "id": "release",
+        "title": "Publish the host module through its own verified release path"
+      },
+      "commits": [
+        "bae07b6"
+      ],
+      "started_at": "2026-10-12T02:04:09.997Z",
+      "finished_at": "2026-10-12T02:04:09.997Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Module release/workflow and gateway routing tests passed, including new Dev Box workflow-selection and custom-manifest boundary assertions. Automation trust tests were unchanged and not rerun."
+    },
+    {
+      "id": "COS-DB02-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-DB02-AC02",
+      "title": "Reject mismatched source or definition revisions before cloud mutation",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC02-c1",
+        "COS-DB02-AC02-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_release_workflow.py"
+      ],
+      "note": "Revision-mismatch fixtures passed.",
+      "planStep": {
+        "id": "release",
+        "title": "Publish the host module through its own verified release path"
+      },
+      "commits": [
+        "506be0b"
+      ],
+      "started_at": "2026-10-12T02:04:09.997Z",
+      "finished_at": "2026-10-12T02:05:00.901Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Revision-mismatch fixtures passed."
+    },
+    {
+      "id": "COS-DB02-AC02-t3",
+      "kind": "test",
+      "criterion": "COS-DB02-AC02",
+      "title": "Reject missing target connection before cloud mutation",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC02-c1",
+        "COS-DB02-AC02-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_release_workflow.py"
+      ],
+      "note": "Missing-connection fixtures passed.",
+      "planStep": {
+        "id": "release",
+        "title": "Publish the host module through its own verified release path"
+      },
+      "commits": [
+        "b1f5223"
+      ],
+      "started_at": "2026-10-12T02:05:00.901Z",
+      "finished_at": "2026-10-12T02:05:47.582Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Missing-connection fixtures passed."
+    },
+    {
+      "id": "COS-DB02-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-DB02-AC03",
+      "title": "Verify deployed image, optional controller digest, network, IAM and service identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/runtime.py"
+      ],
+      "note": "Module runtime implementation preserved; provider-substitute verification tests passed.",
+      "planStep": {
+        "id": "verification",
+        "title": "Prove the deployed release is the intended private service"
+      },
+      "commits": [
+        "45fa5d3"
+      ],
+      "started_at": "2026-10-12T02:05:47.582Z",
+      "finished_at": "2026-10-12T02:10:02.807Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Module runtime implementation preserved; provider-substitute verification tests passed."
+    },
+    {
+      "id": "COS-DB02-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB02-AC03",
+      "title": "Attach the runtime-verification adapter and receipt to module deployment",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/dev-box-deploy.yml"
+      ],
+      "note": "Workflow wiring preserved; adapter registry now retains both Dev Box and base tools-service adapters. Relevant tests passed.",
+      "planStep": {
+        "id": "verification",
+        "title": "Prove the deployed release is the intended private service"
+      },
+      "commits": [
+        "eb4fe3b"
+      ],
+      "started_at": "2026-10-12T02:10:02.807Z",
+      "finished_at": "2026-10-12T02:10:02.807Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Workflow wiring preserved; adapter registry now retains both Dev Box and base tools-service adapters. Relevant tests passed."
+    },
+    {
+      "id": "COS-DB02-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-DB02-AC03",
+      "title": "Test matching release identity and healthy service with provider fixtures",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC03-c1",
+        "COS-DB02-AC03-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_runtime.py"
+      ],
+      "note": "Positive provider-substitute verification fixtures passed.",
+      "planStep": {
+        "id": "verification",
+        "title": "Prove the deployed release is the intended private service"
+      },
+      "commits": [
+        "41a82eb"
+      ],
+      "started_at": "2026-10-12T02:10:02.807Z",
+      "finished_at": "2026-10-12T02:10:02.807Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Positive provider-substitute verification fixtures passed."
+    },
+    {
+      "id": "COS-DB02-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-DB02-AC03",
+      "title": "Reject mismatched AMI or controller digest despite healthy HTTP response",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC03-c1",
+        "COS-DB02-AC03-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_runtime.py"
+      ],
+      "note": "Module and gateway release-identity rejection fixtures passed.",
+      "planStep": {
+        "id": "verification",
+        "title": "Prove the deployed release is the intended private service"
+      },
+      "commits": [
+        "58ce877"
+      ],
+      "started_at": "2026-10-12T02:10:02.807Z",
+      "finished_at": "2026-10-12T02:10:51.533Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Module and gateway release-identity rejection fixtures passed."
+    },
+    {
+      "id": "COS-DB02-AC03-t3",
+      "kind": "test",
+      "criterion": "COS-DB02-AC03",
+      "title": "Reject broad dashboard ingress or excessive IAM in provider fixtures",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC03-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_runtime.py"
+      ],
+      "note": "Module and gateway network/IAM rejection fixtures passed.",
+      "planStep": {
+        "id": "verification",
+        "title": "Prove the deployed release is the intended private service"
+      },
+      "commits": [
+        "0c5c352"
+      ],
+      "started_at": "2026-10-12T02:10:51.533Z",
+      "finished_at": "2026-10-12T02:12:42.654Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Module and gateway network/IAM rejection fixtures passed."
+    },
+    {
+      "id": "COS-DB02-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-DB02-AC04",
+      "title": "Gate new admissions on rollback while preserving cleanup and owned storage",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/rollback.py",
+        "modules/user-services/dev-box/README.md"
+      ],
+      "note": "Rollback implementation unchanged; cloud-desktop tests passed.",
+      "planStep": {
+        "id": "rollback",
+        "title": "Keep owner resources safe when a release is rolled back"
+      },
+      "commits": [
+        "3749515"
+      ],
+      "started_at": "2026-10-12T02:20:57.383Z",
+      "finished_at": "2026-10-12T02:25:18.377Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Rollback implementation unchanged; cloud-desktop tests passed."
+    },
+    {
+      "id": "COS-DB02-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-DB02-AC04",
+      "title": "Test rollback with stopped boxes and retained-disk inventory fixtures",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_rollback.py"
+      ],
+      "note": "Retained-resource rollback fixtures passed.",
+      "planStep": {
+        "id": "rollback",
+        "title": "Keep owner resources safe when a release is rolled back"
+      },
+      "started_at": "2026-10-12T02:25:18.377Z",
+      "finished_at": "2026-10-12T02:25:18.377Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Retained-resource rollback fixtures passed."
+    },
+    {
+      "id": "COS-DB02-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-DB02-AC04",
+      "title": "Reject new admissions while retaining cleanup and revocation on rollback",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_rollback.py"
+      ],
+      "note": "Admission denial, cleanup and membership-revocation fixtures passed. Device-session revocation remains owned by #7370.",
+      "planStep": {
+        "id": "rollback",
+        "title": "Keep owner resources safe when a release is rolled back"
+      },
+      "commits": [
+        "46874d7"
+      ],
+      "started_at": "2026-10-12T02:25:18.377Z",
+      "finished_at": "2026-10-12T02:32:58.408Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Admission denial, cleanup and membership-revocation fixtures passed. Device-session revocation remains owned by #7370."
+    },
+    {
+      "id": "COS-DB02-LIVE-c1",
+      "kind": "code",
+      "criterion": "COS-DB02-LIVE",
+      "title": "Connect approved deployment to the provider-backed two-owner host path",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Deferred unchanged: requires operator-approved deployment and #7370 controller/provider integration. #7217 owns post-merge qualification; not an independent code-merge blocker.",
+      "planStep": {
+        "id": "live",
+        "title": "Qualify the host against an approved live target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred unchanged: requires operator-approved deployment and #7370 controller/provider integration. #7217 owns post-merge qualification; not an independent code-merge blocker."
+    },
+    {
+      "id": "COS-DB02-LIVE-t1",
+      "kind": "test",
+      "criterion": "COS-DB02-LIVE",
+      "title": "Run live two-owner lifecycle, access, attribution and cleanup qualification",
+      "status": "blocked",
+      "covers": [
+        "COS-DB02-LIVE-c1"
+      ],
+      "files": [],
+      "note": "Not run. Approved connection, spend bounds and live provider evidence remain owned by the operator and #7217.",
+      "planStep": {
+        "id": "live",
+        "title": "Qualify the host against an approved live target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Approved connection, spend bounds and live provider evidence remain owned by the operator and #7217."
+    },
+    {
+      "id": "COS-DB02-AC03-c2",
+      "kind": "code",
+      "criterion": "COS-DB02-AC03",
+      "title": "Integrate EC2 release receipts into engine acceptance without treating absent controller as ready",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_runtime_contract.py",
+        "modules/gateway/src/orchestration/deployment_runtime_reader.py",
+        "modules/gateway/src/orchestration/deployment_controller.py",
+        "modules/gateway/src/orchestration/deployment_target.py"
+      ],
+      "note": "Resolved overlapping schemas, dispatch and target resolution while preserving Dev Box and base tools-service validation. Production controller integration remains owned by #7370.",
+      "planStep": {
+        "id": "verification",
+        "title": "Prove the deployed release is the intended private service"
+      },
+      "commits": [
+        "c447544",
+        "0745b92"
+      ],
+      "started_at": "2026-10-12T02:12:42.654Z",
+      "finished_at": "2026-10-12T02:20:57.383Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Resolved overlapping schemas, dispatch and target resolution while preserving Dev Box and base tools-service validation. Production controller integration remains owned by #7370."
+    },
+    {
+      "id": "COS-DB02-AC03-t4",
+      "kind": "test",
+      "criterion": "COS-DB02-AC03",
+      "title": "Test engine acceptance of verified EC2 receipt and rejection of unready controller",
+      "status": "done",
+      "covers": [
+        "COS-DB02-AC03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_dev_box_runtime.py",
+        "modules/user-services/dev-box/tests/test_engine_evidence.py",
+        "modules/gateway/tests/orchestration/test_deployment_target.py"
+      ],
+      "note": "Acceptance, unready-controller denial, engine-evidence and merged target-resolution tests passed. Both parents’ target-test definitions were retained unchanged.",
+      "planStep": {
+        "id": "verification",
+        "title": "Prove the deployed release is the intended private service"
+      },
+      "started_at": "2026-10-12T02:20:57.383Z",
+      "finished_at": "2026-10-12T02:20:57.383Z",
+      "run_id": "orch:657d2ac6-28a4-5176-a1e2-51eb7668766a",
+      "attempt": 1,
+      "checkpoint_note": "Acceptance, unready-controller denial, engine-evidence and merged target-resolution tests passed. Both parents’ target-test definitions were retained unchanged."
+    }
+  ]
+}

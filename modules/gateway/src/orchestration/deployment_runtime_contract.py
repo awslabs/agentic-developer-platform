@@ -12,12 +12,53 @@ Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Name = Annotated[str, Field(min_length=1, max_length=512)]
 Component = Literal[
-    "gateway-backend", "gateway-frontend", "gateway-migrations", "tools-facade", "insights", "tools-interceptor", "tools-platform", "knowledge-door"
+    "gateway-backend",
+    "gateway-frontend",
+    "gateway-migrations",
+    "tools-facade",
+    "insights",
+    "dev-box",
+    "tools-interceptor",
+    "tools-platform",
+    "knowledge-door",
 ]
 
 
 class StrictEvidence(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class DevBoxRuntimeEvidence(StrictEvidence):
+    schema_version: Literal[1]
+    component: Literal["dev-box"]
+    release_manifest_sha256: Hash
+    source_revision: Sha
+    definition_revision: Sha
+    account_id: str = Field(pattern=r"^[0-9]{12}$")
+    region: Name
+    module_sha256: Hash
+    image_id: str = Field(pattern=r"^ami-[0-9a-f]{8,17}$")
+    launch_template_id: str = Field(pattern=r"^lt-[0-9a-f]{8,17}$")
+    launch_template_version: int = Field(gt=0)
+    guest_security_group_id: str = Field(pattern=r"^sg-[0-9a-f]{8,17}$")
+    gateway_security_group_id: str = Field(pattern=r"^sg-[0-9a-f]{8,17}$")
+    private_subnet_id: str = Field(pattern=r"^subnet-[0-9a-f]{8,17}$")
+    guest_instance_profile_arn: Name
+    guest_role_arn: Name
+    controller_role_arn: Name
+    dashboard_enabled: bool
+    controller_status: Literal["absent", "present"]
+    controller_digest: Digest | None = None
+    controller_ready: bool
+    verified_at: datetime
+
+    @model_validator(mode="after")
+    def readiness(self):
+        if self.verified_at.tzinfo is None or self.controller_ready != (self.controller_status == "present"):
+            raise ValueError("Dev Box controller readiness must be an observed, timestamped state")
+        if self.controller_ready != (self.controller_digest is not None):
+            raise ValueError("Dev Box controller requires an immutable observed image digest")
+        return self
 
 
 class ReleaseArtifact(StrictEvidence):
@@ -35,6 +76,7 @@ class ReleaseArtifact(StrictEvidence):
     resource_id: Name
     component: Component
     image_digest: Digest | None = None
+    dev_box_receipt: DevBoxRuntimeEvidence | None = None
     lambda_version: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
     code_sha256: str | None = Field(default=None, pattern=r"^[A-Za-z0-9+/]{43}=$")
     gateway_id: Name | None = None
@@ -50,7 +92,22 @@ class ReleaseArtifact(StrictEvidence):
     def complete(self):
         if self.produced_at.tzinfo is None:
             raise ValueError("release evidence must carry an aware timestamp")
-        if self.component == "gateway-frontend":
+        if self.component == "dev-box":
+            receipt = self.dev_box_receipt
+            if (
+                receipt is None
+                or receipt.source_revision != self.source_revision
+                or receipt.definition_revision != self.workflow_revision
+                or receipt.account_id != self.account_id
+                or receipt.region != self.region
+                or receipt.launch_template_id != self.resource_id
+                or self.image_digest != receipt.controller_digest
+                or self.assets != {"dev-box-module.tar.gz": receipt.module_sha256}
+            ):
+                raise ValueError("Dev Box release and provider receipt identities differ")
+        elif self.dev_box_receipt is not None:
+            raise ValueError("Dev Box receipt cannot satisfy another component")
+        elif self.component == "gateway-frontend":
             if self.image_digest is not None or "index.html" not in self.assets:
                 raise ValueError("frontend release requires actual build hashes")
             for path in self.assets:
@@ -90,6 +147,8 @@ class RuntimeComponent(StrictEvidence):
     actual_revision: Sha
     artifact_hash: Hash
     image_digest: Digest | None = None
+    host_image_id: str | None = Field(default=None, pattern=r"^ami-[0-9a-f]{8,17}$")
+    host_template_id: str | None = Field(default=None, pattern=r"^lt-[0-9a-f]{8,17}$")
     lambda_version: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
     code_sha256: str | None = Field(default=None, pattern=r"^[A-Za-z0-9+/]{43}=$")
     gateway_id: Name | None = None
@@ -111,7 +170,18 @@ class RuntimeComponent(StrictEvidence):
     def complete(self):
         if self.observed_at.tzinfo is None:
             raise ValueError("runtime observation timestamp must be aware")
-        if self.component == "gateway-frontend":
+        if self.component == "dev-box":
+            if (
+                self.image_digest is None
+                or self.host_image_id is None
+                or self.host_template_id is None
+                or self.pod_uids
+                or self.migration_head is not None
+            ):
+                raise ValueError("Dev Box runtime requires a verified host and ready controller")
+        elif self.host_image_id is not None or self.host_template_id is not None:
+            raise ValueError("EC2 host identity cannot satisfy another component")
+        elif self.component == "gateway-frontend":
             if self.asset_count == 0 or self.image_digest is not None:
                 raise ValueError("frontend runtime must verify published build bytes")
         elif self.component == "tools-interceptor":

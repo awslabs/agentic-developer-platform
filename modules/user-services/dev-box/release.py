@@ -1,0 +1,127 @@
+"""Fail-closed, reproducible Dev Box release context for the selected connection."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+
+
+def _matches(value: object, pattern: str, label: str) -> str:
+    if not isinstance(value, str) or re.fullmatch(pattern, value) is None:
+        raise ValueError(f"invalid {label}")
+    return value
+
+
+def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) -> dict:
+    required = {
+        "adp_correlation", "adp_source_revision", "adp_definition_revision",
+        "customer_aws_label", "customer_account_id", "environment", "region",
+        "image_id", "image_revision", "template_revision", "instance_size",
+        "workspace_disk_gb", "allowed_sizes", "max_disk_gb", "infra_sha256", "module_sha256",
+        "private_subnet_id", "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
+        "deployment_id", "kms_key_arn", "dashboard_enabled",
+    }
+    if set(dispatch) != required:
+        raise ValueError("missing or unexpected release context")
+    source = _matches(dispatch["adp_source_revision"], r"[0-9a-f]{40}", "source revision")
+    definition = _matches(dispatch["adp_definition_revision"], r"[0-9a-f]{40}", "definition revision")
+    if source != actual_source or definition != actual_definition:
+        raise ValueError("source or workflow definition revision mismatch")
+    correlation = _matches(dispatch["adp_correlation"], r"[0-9a-f]{64}", "correlation")
+    label = _matches(dispatch["customer_aws_label"], r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", "selected connection")
+    account = _matches(dispatch["customer_account_id"], r"[0-9]{12}", "target account")
+    environment = _matches(dispatch["environment"], r"[a-z][a-z0-9-]{0,31}", "environment")
+    region = _matches(dispatch["region"], r"[a-z]{2}-[a-z]+-[0-9]", "region")
+    image = _matches(dispatch["image_id"], r"ami-[0-9a-f]{8,17}", "image")
+    image_revision = _matches(dispatch["image_revision"], r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", "image revision")
+    template = _matches(dispatch["template_revision"], r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", "template revision")
+    size = _matches(dispatch["instance_size"], r"[a-z][a-z0-9-]*\.[a-z0-9]+", "instance size")
+    infra = _matches(dispatch["infra_sha256"], r"[0-9a-f]{64}", "infrastructure hash")
+    module = _matches(dispatch["module_sha256"], r"[0-9a-f]{64}", "module hash")
+    subnet = _matches(dispatch["private_subnet_id"], r"subnet-[0-9a-f]{8,17}", "private subnet")
+    gateway_group = _matches(dispatch["gateway_security_group_id"], r"sg-[0-9a-f]{8,17}", "gateway group")
+    ssm_group = _matches(dispatch["ssm_endpoint_security_group_id"], r"sg-[0-9a-f]{8,17}", "SSM group")
+    principal = _matches(dispatch["controller_principal_arn"], r"arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+", "controller principal")
+    deployment = _matches(dispatch["deployment_id"], r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", "deployment")
+    kms_key = _matches(dispatch["kms_key_arn"], r"arn:aws:kms:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:key/[0-9a-f-]{36}", "KMS key")
+    if dispatch["dashboard_enabled"] not in (True, False) or type(dispatch["dashboard_enabled"]) is not bool:
+        raise ValueError("invalid dashboard policy")
+    disk = dispatch["workspace_disk_gb"]
+    allowed_sizes = dispatch["allowed_sizes"]
+    if not isinstance(allowed_sizes, list) or not allowed_sizes or any(
+        not isinstance(item, str) or re.fullmatch(r"[a-z][a-z0-9-]*\.[a-z0-9]+", item) is None for item in allowed_sizes
+    ):
+        raise ValueError("invalid allowed instance sizes")
+    max_disk_gb = dispatch["max_disk_gb"]
+    if type(max_disk_gb) is not int or not 8 <= max_disk_gb <= 16384:
+        raise ValueError("invalid disk policy")
+    if type(disk) is not int or not 8 <= disk <= max_disk_gb or size not in allowed_sizes:
+        raise ValueError("invalid workspace disk size")
+    manifest = {
+        "schema_version": 1,
+        "component": "dev-box",
+        "correlation": correlation,
+        "source_revision": source,
+        "definition_revision": definition,
+        "selected_connection_sha256": hashlib.sha256(label.encode()).hexdigest(),
+        "account_id": account,
+        "environment": environment,
+        "region": region,
+        "image_id": image,
+        "image_revision": image_revision,
+        "template_revision": template,
+        "instance_size": size,
+        "workspace_disk_gb": disk,
+        "allowed_sizes": sorted(set(allowed_sizes)),
+        "max_disk_gb": max_disk_gb,
+        "infra_sha256": infra,
+        "module_sha256": module,
+        "private_subnet_id": subnet,
+        "gateway_security_group_id": gateway_group,
+        "ssm_endpoint_security_group_id": ssm_group,
+        "controller_principal_arn": principal,
+        "deployment_id": deployment,
+        "kms_key_arn": kms_key,
+        "dashboard_enabled": dispatch["dashboard_enabled"],
+        "controller_status": "absent",
+    }
+    canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
+    manifest["manifest_sha256"] = hashlib.sha256(canonical.encode()).hexdigest()
+    return manifest
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dispatch", type=Path)
+    parser.add_argument("--from-env", action="store_true")
+    parser.add_argument("--actual-source", required=True)
+    parser.add_argument("--actual-definition", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    arguments = parser.parse_args()
+    if arguments.from_env == (arguments.dispatch is not None):
+        parser.error("choose exactly one of --dispatch and --from-env")
+    fields = ("adp_correlation", "adp_source_revision", "adp_definition_revision", "customer_aws_label",
+              "customer_account_id", "environment", "region", "image_id", "image_revision",
+              "template_revision", "instance_size", "workspace_disk_gb", "allowed_sizes", "max_disk_gb", "infra_sha256", "module_sha256", "private_subnet_id",
+              "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
+              "deployment_id", "kms_key_arn", "dashboard_enabled")
+    dispatch = ({field: os.environ.get("DEV_BOX_" + field.upper(), "") for field in fields}
+                if arguments.from_env else json.loads(arguments.dispatch.read_text()))
+    if arguments.from_env:
+        dispatch["workspace_disk_gb"] = int(dispatch["workspace_disk_gb"]) if dispatch["workspace_disk_gb"].isdigit() else None
+        dispatch["max_disk_gb"] = int(dispatch["max_disk_gb"]) if dispatch["max_disk_gb"].isdigit() else None
+        try:
+            dispatch["allowed_sizes"] = json.loads(dispatch["allowed_sizes"])
+            dispatch["dashboard_enabled"] = json.loads(dispatch["dashboard_enabled"])
+        except json.JSONDecodeError as exc:
+            raise ValueError("invalid allowed instance sizes") from exc
+    manifest = create_manifest(
+        dispatch, arguments.actual_source, arguments.actual_definition
+    )
+    arguments.output.write_text(json.dumps(manifest, sort_keys=True, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

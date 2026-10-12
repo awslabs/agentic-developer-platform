@@ -1,0 +1,206 @@
+terraform {
+  required_version = ">= 1.7, < 2.0"
+  backend "s3" {}
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.0"
+    }
+  }
+}
+
+variable "account_id" { type = string }
+variable "region" { type = string }
+variable "deployment_id" { type = string }
+variable "vpc_id" { type = string }
+variable "private_subnet_id" { type = string }
+variable "gateway_security_group_id" {
+  type = string
+  validation {
+    condition     = can(regex("^sg-[0-9a-f]{8,17}$", var.gateway_security_group_id))
+    error_message = "Supply an exact gateway security group ID, not an ingress CIDR."
+  }
+}
+variable "ssm_endpoint_security_group_id" { type = string }
+variable "controller_principal_arn" { type = string }
+variable "image_id" { type = string }
+variable "source_revision" { type = string }
+variable "template_revision" { type = string }
+variable "instance_size" { type = string }
+variable "workspace_disk_gb" { type = number }
+variable "kms_key_arn" { type = string }
+variable "dashboard_enabled" {
+  type    = bool
+  default = false
+}
+
+locals {
+  resource_prefix = "arn:aws:ec2:${var.region}:${var.account_id}"
+  image_arn       = "arn:aws:ec2:${var.region}::image/${var.image_id}"
+  tags = {
+    "adp:component"       = "dev-box"
+    "adp:deployment-id"   = var.deployment_id
+    "adp:source-revision" = var.source_revision
+  }
+  owned = {
+    StringEquals = { "aws:ResourceTag/adp:deployment-id" = var.deployment_id, "aws:ResourceTag/adp:component" = "dev-box" }
+    Null         = { "aws:ResourceTag/adp:owner-id" = "false" }
+  }
+  requested = {
+    StringEquals = { "aws:RequestTag/adp:deployment-id" = var.deployment_id, "aws:RequestTag/adp:component" = "dev-box" }
+    Null         = { "aws:RequestTag/adp:owner-id" = "false" }
+  }
+}
+
+resource "aws_security_group" "guest" {
+  name_prefix            = "adp-dev-box-"
+  description            = "Dev Box guest: gateway and SSM only"
+  vpc_id                 = var.vpc_id
+  revoke_rules_on_delete = true
+  tags                   = local.tags
+}
+
+resource "aws_vpc_security_group_egress_rule" "gateway" {
+  security_group_id            = aws_security_group.guest.id
+  referenced_security_group_id = var.gateway_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+}
+
+resource "aws_vpc_security_group_egress_rule" "ssm" {
+  security_group_id            = aws_security_group.guest.id
+  referenced_security_group_id = var.ssm_endpoint_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+}
+
+resource "aws_vpc_security_group_ingress_rule" "dashboard" {
+  count                        = var.dashboard_enabled ? 1 : 0
+  security_group_id            = aws_security_group.guest.id
+  referenced_security_group_id = var.gateway_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 8443
+  to_port                      = 8443
+}
+
+resource "aws_iam_role" "guest" {
+  name_prefix = "adp-dev-box-guest-"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "ec2.amazonaws.com" } }]
+  })
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy_attachment" "guest_ssm" {
+  role       = aws_iam_role.guest.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_instance_profile" "guest" {
+  name_prefix = "adp-dev-box-guest-"
+  role        = aws_iam_role.guest.name
+  tags        = local.tags
+}
+
+resource "aws_launch_template" "guest" {
+  name_prefix   = "adp-dev-box-"
+  image_id      = var.image_id
+  instance_type = var.instance_size
+  ebs_optimized = true
+
+  iam_instance_profile { arn = aws_iam_instance_profile.guest.arn }
+  network_interfaces {
+    associate_public_ip_address = false
+    security_groups             = [aws_security_group.guest.id]
+    subnet_id                   = var.private_subnet_id
+  }
+  metadata_options {
+    http_endpoint               = "enabled"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 1
+  }
+  block_device_mappings {
+    device_name = "/dev/xvda"
+    ebs {
+      volume_size           = 16
+      volume_type           = "gp3"
+      encrypted             = true
+      kms_key_id            = var.kms_key_arn
+      delete_on_termination = true
+    }
+  }
+  tag_specifications {
+    resource_type = "instance"
+    tags          = local.tags
+  }
+  tag_specifications {
+    resource_type = "volume"
+    tags          = local.tags
+  }
+  tags = merge(local.tags, { "adp:template-revision" = var.template_revision })
+  lifecycle {
+    precondition {
+      condition     = var.workspace_disk_gb >= 8 && var.workspace_disk_gb <= 16384
+      error_message = "A bounded workspace disk is required; controller-created disks remain retained."
+    }
+  }
+}
+
+resource "aws_iam_role" "controller" {
+  name_prefix = "adp-dev-box-controller-"
+  assume_role_policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = [{ Effect = "Allow", Action = "sts:AssumeRole", Principal = { AWS = var.controller_principal_arn } }]
+  })
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy" "controller" {
+  name = "owned-host-lifecycle"
+  role = aws_iam_role.controller.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Sid = "Inventory", Effect = "Allow", Action = ["ec2:DescribeInstances", "ec2:DescribeVolumes", "ec2:DescribeImages", "ssm:DescribeInstanceInformation"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.region } } },
+      { Sid = "LaunchApprovedInputs", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = [local.image_arn, "${local.resource_prefix}:subnet/${var.private_subnet_id}", aws_security_group.guest.arn] },
+      { Sid = "LaunchOwnedInstance", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:instance/*", Condition = merge(local.requested, { StringEquals = merge(local.requested.StringEquals, { "ec2:InstanceType" = var.instance_size, "ec2:InstanceProfile" = aws_iam_instance_profile.guest.arn, "ec2:MetadataHttpTokens" = "required" }) }) },
+      { Sid = "LaunchOwnedInterface", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:network-interface/*", Condition = merge(local.requested, { Bool = { "ec2:AssociatePublicIpAddress" = "false" } }) },
+      { Sid = "LaunchOwnedVolume", Effect = "Allow", Action = ["ec2:RunInstances"], Resource = "${local.resource_prefix}:volume/*", Condition = local.requested },
+      { Sid = "CreateOwnedDisk", Effect = "Allow", Action = ["ec2:CreateVolume"], Resource = "${local.resource_prefix}:volume/*", Condition = merge(local.requested, { Bool = { "ec2:Encrypted" = "true" }, NumericLessThanEquals = { "ec2:VolumeSize" = var.workspace_disk_gb }, NumericGreaterThanEquals = { "ec2:VolumeSize" = 8 } }) },
+      { Sid = "OperateOwnedInstances", Effect = "Allow", Action = ["ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },
+      { Sid = "OperateOwnedDisks", Effect = "Allow", Action = ["ec2:AttachVolume", "ec2:DetachVolume", "ec2:DeleteVolume"], Resource = "${local.resource_prefix}:volume/*", Condition = local.owned },
+      { Sid = "OperateOwnedAttachments", Effect = "Allow", Action = ["ec2:AttachVolume", "ec2:DetachVolume"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },
+      { Sid = "SendOwnedCommand", Effect = "Allow", Action = ["ssm:SendCommand"], Resource = "arn:aws:ssm:${var.region}::document/AWS-RunShellScript" },
+      { Sid = "SendOwnedInstanceCommand", Effect = "Allow", Action = ["ssm:SendCommand"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },
+      { Sid = "TagOnCreation", Effect = "Allow", Action = ["ec2:CreateTags"], Resource = ["${local.resource_prefix}:instance/*", "${local.resource_prefix}:volume/*", "${local.resource_prefix}:network-interface/*"], Condition = merge(local.requested, { StringEquals = merge(local.requested.StringEquals, { "ec2:CreateAction" = ["RunInstances", "CreateVolume"] }) }) },
+      { Sid = "PassOnlyGuest", Effect = "Allow", Action = ["iam:PassRole"], Resource = aws_iam_role.guest.arn, Condition = { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } } }
+    ]
+  })
+}
+
+output "launch_template_id" { value = aws_launch_template.guest.id }
+output "guest_security_group_id" { value = aws_security_group.guest.id }
+output "guest_role_arn" { value = aws_iam_role.guest.arn }
+output "controller_role_arn" { value = aws_iam_role.controller.arn }
+output "image_id" { value = var.image_id }
+output "source_revision" { value = var.source_revision }
+output "template_revision" { value = var.template_revision }
+output "workspace_disk_gb" { value = var.workspace_disk_gb }
+
+resource "aws_iam_role_policy" "controller_kms" {
+  name = "selected-ebs-key-only"
+  role = aws_iam_role.controller.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["kms:DescribeKey", "kms:Decrypt", "kms:GenerateDataKeyWithoutPlaintext"], Resource = var.kms_key_arn, Condition = { StringEquals = { "kms:ViaService" = "ec2.${var.region}.amazonaws.com", "kms:CallerAccount" = var.account_id } } },
+      { Effect = "Allow", Action = ["kms:CreateGrant"], Resource = var.kms_key_arn, Condition = { Bool = { "kms:GrantIsForAWSResource" = "true" }, StringEquals = { "kms:ViaService" = "ec2.${var.region}.amazonaws.com", "kms:CallerAccount" = var.account_id } } }
+    ]
+  })
+}
+
+output "launch_template_version" { value = aws_launch_template.guest.latest_version }
+output "guest_instance_profile_arn" { value = aws_iam_instance_profile.guest.arn }

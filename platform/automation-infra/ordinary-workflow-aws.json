@@ -52,6 +52,12 @@
       "sts get-caller-identity"
     ]
   },
+  "dev-box-deploy.yml/deploy": {
+    "authority": "selected-connection",
+    "operations": [
+      "s3api put-object"
+    ]
+  },
   "eval-cli-uplift.yml/evaluate": {
     "authority": "existing-oidc",
     "operations": [
