@@ -17,6 +17,10 @@ migration-owner default grants supply the domain runtime access; no broader
 schema or cross-tenant permissions are added. Keep matching consumers until all
 retained operations finish; downgrade refuses retained repair history.
 
+Install the API producer role’s exact `partial-apply-observation` and
+`repair-partial-apply` invoke routes through the maintained control-plane owner.
+The original producer identity and trust remain unchanged.
+
 Fix the provider or module defect through its maintained owner before planning.
 Do not replay the failed saved plan, edit or untaint backend state, reset attempts,
 or change the workspace provisioning pointer. Preserve unrelated partial workspaces.
