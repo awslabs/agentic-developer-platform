@@ -85,6 +85,8 @@ variable "execution" {
     actor_role_arns               = set(string)
     state_bucket                  = string
     lock_table                    = string
+    node_image_ids                = set(string)
+    node_instance_types           = set(string)
     validation_image_id           = string
     validation_instance_type      = string
     validation_subnet_id          = string
@@ -97,6 +99,8 @@ variable "execution" {
       length(var.execution.actor_role_arns) == 3 && alltrue([for arn in var.execution.actor_role_arns : can(regex("^arn:aws:iam::${var.account_id}:role/[A-Za-z0-9+=,.@_-]+$", arn))]) &&
       can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.execution.state_bucket)) &&
       can(regex("^[A-Za-z0-9_.-]{3,255}$", var.execution.lock_table)) &&
+      length(var.execution.node_image_ids) > 0 && alltrue([for id in var.execution.node_image_ids : can(regex("^ami-[0-9a-f]+$", id))]) &&
+      length(var.execution.node_instance_types) > 0 && alltrue([for name in var.execution.node_instance_types : can(regex("^[a-z][a-z0-9-]*\\.[a-z0-9]+$", name))]) &&
       can(regex("^ami-[0-9a-f]+$", var.execution.validation_image_id)) &&
       can(regex("^[a-z][a-z0-9-]*\\.[a-z0-9]+$", var.execution.validation_instance_type)) &&
       can(regex("^subnet-[0-9a-f]+$", var.execution.validation_subnet_id)) &&
