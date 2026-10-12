@@ -75,11 +75,17 @@ async def code_only_delivery(session, context, node):
         policy = admission.policy
         if admission.refusal is not None or admission.plan_version != context.identity.accepted_plan_version:
             raise CycleBlockedError("code_delivery_contract_changed")
+        # Deployment authority is what keeps the full delivery pipeline: a
+        # `deploy` permission or gate, or a registered environment connection.
+        # Other non-code actions (`operate`, `evaluate`, `coordinate`) do not
+        # deploy anything, so a policy that grants them but no deployment
+        # authority still delivers code only; the repository's own pipelines
+        # own what happens after the merge (#7457).
         return bool(
             policy is not None
             and Action.MERGE in policy.allowed_actions
             and not policy.environment_connection_ids
-            and set(policy.allowed_actions).union(policy.human_gates) <= {Action.DEVELOP, Action.REVIEW, Action.REPAIR, Action.MERGE}
+            and Action.DEPLOY not in set(policy.allowed_actions).union(policy.human_gates)
         )
     if not isinstance(marker, dict) or marker.get("delivery_mode") is None:
         return False
