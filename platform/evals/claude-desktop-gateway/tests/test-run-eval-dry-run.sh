@@ -90,7 +90,7 @@ if yq -r '.jobs.lint.steps[].uses // ""' "$workflow" | grep -Fq trusted-deployme
 fi
 yq -r '.jobs.lint.steps[].name' "$workflow" | grep -Fxq 'Dry-run tests only (no AWS or Kubernetes)'
 yq -e '.jobs.eval.permissions."id-token" == "write" and .jobs.lint.permissions."id-token" == null' "$workflow" >/dev/null
-yq -e '.jobs.eval."timeout-minutes" == 60 and .jobs.eval.environment == "adp-deploy-dev"' "$workflow" >/dev/null
+yq -e '.jobs.eval."timeout-minutes" == 60 and .jobs.eval.environment == "adp-gateway-deploy-dev"' "$workflow" >/dev/null
 printf 'PASS PR workflow is lint/dry-run-only; live job requires trusted dispatch\n'
 
 inputs="$(yq -r '.on.workflow_dispatch.inputs | keys | sort | join(",")' "$workflow")"
