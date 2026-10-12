@@ -14,6 +14,7 @@ locals {
   ec2_creates             = ["CreateVpc", "CreateSubnet", "CreateInternetGateway", "AllocateAddress", "CreateNatGateway", "CreateRouteTable", "CreateSecurityGroup", "CreateVpcEndpoint", "CreateLaunchTemplate", "AuthorizeSecurityGroupIngress", "AuthorizeSecurityGroupEgress"]
   ec2_mutators            = ["ModifyVpcAttribute", "ModifySubnetAttribute", "AttachInternetGateway", "DetachInternetGateway", "DeleteInternetGateway", "ReleaseAddress", "DeleteNatGateway", "CreateRoute", "DeleteRoute", "ReplaceRoute", "AssociateRouteTable", "DisassociateRouteTable", "DeleteRouteTable", "DeleteSubnet", "DeleteVpc", "DeleteSecurityGroup", "RevokeSecurityGroupIngress", "RevokeSecurityGroupEgress", "DeleteVpcEndpoints", "ModifyVpcEndpoint", "CreateLaunchTemplateVersion", "DeleteLaunchTemplateVersions", "ModifyLaunchTemplate", "DeleteLaunchTemplate"]
   provider_reads = distinct(concat(local.child_reads, [
+    "ec2:DescribeAddressesAttribute", "ec2:DescribePrefixLists",
     "ec2:DescribeVpcAttribute", "ec2:DescribeNatGateways", "ec2:DescribeNetworkAcls", "ec2:DescribeVpcEndpoints",
     "ec2:DescribeSecurityGroupRules", "ec2:DescribeLaunchTemplates", "ec2:DescribeLaunchTemplateVersions",
     "ec2:DescribeImages", "ec2:DescribeInstanceTypeOfferings", "ec2:DescribeCapacityReservations",

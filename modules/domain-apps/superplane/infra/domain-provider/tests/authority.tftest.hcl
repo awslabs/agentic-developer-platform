@@ -46,6 +46,16 @@ run "active_policy" {
     condition     = alltrue([for statement in jsondecode(aws_iam_policy.child_boundary.policy).Statement : statement.Effect != "Allow" || alltrue([for action in statement.Action : !startswith(action, "iam:") && !startswith(action, "sts:") && !startswith(action, "secretsmanager:")])])
     error_message = "A child role must never obtain IAM, chained credentials or secrets."
   }
+  assert {
+    condition = (
+      alltrue([for action in ["ec2:DescribeAddressesAttribute", "ec2:DescribePrefixLists"] :
+        contains(jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Action, action) &&
+        !contains(local.child_reads, action)
+      ]) &&
+      jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == var.aws_region
+    )
+    error_message = "The provisioner needs the regional EIP and endpoint prefix-list reads used by Terraform; node and CNI roles do not."
+  }
 }
 run "closed_partition_covers_every_statement_once" {
   command = plan
