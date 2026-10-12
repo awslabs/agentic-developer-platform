@@ -29,6 +29,11 @@ def main(argv=None):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--terraform-binary", default="terraform")
     parser.add_argument("--destroy", action="store_true")
+    parser.add_argument(
+        "--review-only",
+        action="store_true",
+        help="Produce a proposal, including explicit destructive identities; never authorize apply.",
+    )
     args = parser.parse_args(argv)
     try:
         if any(name.startswith("TF_CLI_ARGS") for name in os.environ):
@@ -177,7 +182,11 @@ def main(argv=None):
         ]
         if args.destroy:
             flags.append("--expect-destroy")
-        result = guard.main(flags)
+        result = (
+            guard.main(flags, review_only=True)
+            if args.review_only
+            else guard.main(flags)
+        )
         if authorization.exists():
             document = json.loads(authorization.read_text())
             document["backend"] = backend

@@ -48,6 +48,20 @@ async def _current_approval(connection, operation, request):
             or any(renewal[key] != operation[key] for key in ("org_id", "workspace_id", "requester", "approved_by", "plan_digest"))
         ):
             raise HTTPException(403, "current reauthorization refused")
+        if dict(renewal).get("scope") == "partial-apply-repair":
+            terms = operation.get("partial_apply_review")
+            if terms is None and operation.get("provider_recovery_proof"):
+                proof = json.loads(operation["provider_recovery_proof"])
+                from src.shared.domain_provider_contract import digest
+
+                terms = {
+                    "version": 1,
+                    "owner_evidence_id": proof["owner_evidence_id"],
+                    "owner_evidence_sha256": digest(proof["owner_evidence"]),
+                    "repair": proof["repair"],
+                }
+            if terms is None or json.loads(renewal["amendment_json"]) != terms:
+                raise HTTPException(403, "current exact repair plan approval refused")
         # Evaluate the actual fresh decision, while retaining the original ID in
         # paid admission/lineage. The old approval row and expiry are never edited.
         row.update(approval_id=renewal["reauthorization_id"], expires_at=renewal["expires_at"], decided_at=renewal["decided_at"])

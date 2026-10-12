@@ -17,7 +17,9 @@ from .artifacts import proposal, read_artifact
 from .runtime import validate_phase
 from .terraform import verify_prepared_artifact
 
-PROPOSAL_PHASES = frozenset({"prepare-infrastructure", "prepare-adoption"})
+PROPOSAL_PHASES = frozenset(
+    {"prepare-infrastructure", "prepare-adoption", "prepare-partial-apply"}
+)
 
 
 async def original_result(operation, context, key):
@@ -150,7 +152,12 @@ class ProposalRecovery:
                         ],
                     }.items()
                 )
-                or metadata.get("next_phase") != "apply-infrastructure"
+                or metadata.get("next_phase")
+                != (
+                    "partial-apply-repair"
+                    if step.step_id == "prepare-partial-apply"
+                    else "apply-infrastructure"
+                )
             ):
                 raise OperationRefused("prepared proposal target or next phase changed")
             await asyncio.to_thread(verify_prepared_artifact, row, self.context)

@@ -136,7 +136,9 @@ def collect(
     source_root=None,
     completion=False,
     maintenance_receipt=None,
+    partial_apply=False,
 ):
+    require(not (completion and partial_apply))
     schema = contract()
     value = schema.validate(enrollment["authority"])
     region, account = value["region"], value["account_id"]
@@ -250,6 +252,9 @@ def collect(
         identity=identity,
         run_id=probe_name.rsplit("-", 1)[1],
         completion=completion,
+        partial_source=descriptor["original_planning_operation_id"]
+        if partial_apply
+        else None,
     )
     spec = job["spec"]["template"]["spec"]
     require(probe_matches(spec, expected["spec"]["template"]["spec"]))
@@ -267,7 +272,29 @@ def collect(
     )
     verify_report(report, identity, root)
     boundary = None
-    if completion:
+    if partial_apply:
+        from workspace_provisioning.saved_plan_validation import (
+            COMPLETION_RETRY_RUNTIME,
+        )
+
+        require(report["operation_directory_exists"] and report.get("partial_apply"))
+        require(not descriptor.get("attempt_extension"))
+        require(
+            {
+                name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+                for name in COMPLETION_RETRY_RUNTIME
+            }
+            == COMPLETION_RETRY_RUNTIME
+        )
+        observation = report["partial_apply"]
+        require(
+            observation["source_operation_id"]
+            == descriptor["original_planning_operation_id"]
+        )
+        require(observation["source_files"] == descriptor["original_artifact_files"])
+        require(observation["module_sha256"] == descriptor["original_module_sha256"])
+        boundary = {"kind": "partial-apply-state-v1", "observation": observation}
+    elif completion:
         from workspace_provisioning.saved_plan_validation import (
             SAVED_PLAN_RUNTIME,
             COMPLETION_RETRY_RUNTIME,
@@ -410,6 +437,7 @@ def collect(
         "provider-lock-refusal-v1",
         "provider-socket-refusal-v1",
         "saved-plan-finalization-v1",
+        "partial-apply-state-v1",
     }:
         from workspace_provisioning.planning_boundary import (
             verify_incomplete_init,
@@ -500,7 +528,32 @@ def collect(
         }
         verifier = verify_incomplete_init
         extra = {}
-        if completion:
+        if partial_apply:
+            from workspace_provisioning.partial_apply_backend import read_snapshot
+
+            require(maintenance_receipt is not None)
+            observation = boundary["observation"]
+            require(observation["apply_started"] is True)
+            boundary["sha256"] = schema.digest(observation)
+            boundary["backend_observation"] = read_snapshot(
+                session, config["backend"], target
+            )
+            cluster = session.client("eks", region_name=region).describe_cluster(
+                name=boundary["backend_observation"]["resources"][
+                    "aws_eks_cluster.workspace"
+                ]["id"]
+            )["cluster"]
+            require(
+                cluster["arn"] == boundary["backend_observation"]["cluster_arn"]
+                and cluster["status"] == "ACTIVE"
+            )
+            require(
+                not session.client("eks", region_name=region)
+                .list_nodegroups(clusterName=cluster["name"])
+                .get("nodegroups")
+            )
+            boundary["cluster_status"] = cluster["status"]
+        elif completion:
             from workspace_provisioning.saved_plan_validation import (
                 verify_saved_entries,
             )
@@ -547,17 +600,18 @@ def collect(
                     json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
                 ).hexdigest(),
             }
-        boundary["sha256"] = verifier(
-            boundary["entries"],
-            root.parent / "infra" / "workspaces",
-            report.get("initialization_documents"),
-            target=target,
-            backend=config["backend"],
-            **extra,
-        )
-        boundary["backend_observation"] = empty_initial_backend(
-            session, config["backend"], target
-        )
+        if not partial_apply:
+            boundary["sha256"] = verifier(
+                boundary["entries"],
+                root.parent / "infra" / "workspaces",
+                report.get("initialization_documents"),
+                target=target,
+                backend=config["backend"],
+                **extra,
+            )
+            boundary["backend_observation"] = empty_initial_backend(
+                session, config["backend"], target
+            )
         boundary["lifecycle_policy_sha256"] = settings["lifecycle_policy_sha256"]
     # External audit/image reads take time. Refuse drift before returning a fact
     # that can be published under the installation owner's exclusive lock.
@@ -584,11 +638,26 @@ def collect(
     return {
         **key,
         "version": 1,
-        "record_id": "sppr1:" + schema.digest(key),
-        "evidence_kind": "saved-plan-finalization-v1"
+        "record_id": ("sppa1:" if partial_apply else "sppr1:") + schema.digest(key),
+        "evidence_kind": "partial-apply-state-v1"
+        if partial_apply
+        else "saved-plan-finalization-v1"
         if completion
         else "planning-start-barrier-v1",
-        "planning_started": completion,
+        "planning_started": completion or partial_apply,
+        **(
+            {
+                "apply_started": True,
+                "source_version": descriptor["source_version"],
+                "original_artifact_id": descriptor["original_artifact_id"],
+                "original_planning_operation_id": descriptor[
+                    "original_planning_operation_id"
+                ],
+                "snapshot": boundary["backend_observation"],
+            }
+            if partial_apply
+            else {}
+        ),
         **({"apply_started": False} if completion else {}),
         **({"preparation_boundary": boundary} if boundary else {}),
         **({"attempt_extension": extension} if extension else {}),
@@ -711,6 +780,7 @@ def record(
     source_root=None,
     completion=False,
     maintenance_receipt=None,
+    partial_apply=False,
 ):
     require(
         installer.receipt.get("remote_lock")
@@ -725,6 +795,7 @@ def record(
         source_root=source_root,
         completion=completion,
         maintenance_receipt=maintenance_receipt,
+        partial_apply=partial_apply,
     )
     if check_only:
         return {

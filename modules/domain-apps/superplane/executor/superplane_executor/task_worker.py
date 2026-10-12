@@ -32,7 +32,12 @@ from .workspace import Workspace
 PREFIX = "/internal/v1/controller-execution"
 TERMINAL = {"succeeded", "failed", "unknown", "cancelled"}
 LIFECYCLE_PHASES = frozenset(
-    {"prepare-infrastructure", "apply-infrastructure", "bootstrap-workspace"}
+    {
+        "prepare-infrastructure",
+        "apply-infrastructure",
+        "bootstrap-workspace",
+        "prepare-partial-apply",
+    }
 )
 RETIREMENT_ACCESS_PHASE = "prepare-retirement-access"
 RETIREMENT_PHASE = "retire-workspace"

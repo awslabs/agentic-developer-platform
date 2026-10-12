@@ -46,6 +46,26 @@ class LifecycleRecovery(ScopedRecovery):
                 self.operation_id,
             )
         if not registered or operation.request.action != "provision":
+            if (
+                operation.request.parameters.get("lifecycle_phase")
+                == "prepare-partial-apply"
+                and operation.request.action == "provision"
+            ):
+                from .partial_apply_request import registration_values
+
+                async with (
+                    self.context.connect() as connection,
+                    self.context.domain_connect() as domain,
+                ):
+                    await registration_values(
+                        connection,
+                        domain,
+                        operation_id=self.operation_id,
+                        org_id=self.principal.org_id,
+                        workspace_id=self.principal.workspace_id,
+                    )
+                registered = True
+        if not registered or operation.request.action != "provision":
             raise OperationRefused("original lifecycle registration is unavailable")
         _, _, _, _, step = await validate_phase(
             operation, self.context, require_fresh=False

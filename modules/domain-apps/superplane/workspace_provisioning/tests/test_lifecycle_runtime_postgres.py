@@ -67,6 +67,8 @@ def harness(tmp_path_factory, request):
                 "048_planning_recovery",
                 "049_planning_budget",
                 "050_planning_budget_confirmation",
+                "051_saved_plan_completion",
+                "052_partial_apply_repair",
             ):
                 path = (
                     Path(__file__).resolve().parents[2]
@@ -87,7 +89,7 @@ def harness(tmp_path_factory, request):
 
 
 class Scenario:
-    def __init__(self, harness, tmp_path, monkeypatch, mode):
+    def __init__(self, harness, tmp_path, monkeypatch, mode, *, isolation="namespace"):
         self.harness, self.operations = harness, {}
         self.ledger, self.deliveries, self.process_calls = _Ledger(), [], []
         self.creates, self.bootstrap_calls = [], []
@@ -125,7 +127,7 @@ class Scenario:
             ),
             permitted_organizational_units=frozenset(),
         )
-        public = {"isolation_mode": "namespace"}
+        public = {"isolation_mode": isolation}
         capacity = {
             "max_resource_units": 1,
             "max_runtime_seconds": 900,
@@ -316,7 +318,9 @@ class Scenario:
                     review.mkdir()
                     files = {
                         "workspace.tfplan": "reviewed-binary-plan",
-                        "workspace-plan.json": "{}",
+                        "workspace-plan.json": canonical(scenario.repair_plan)
+                        if hasattr(scenario, "repair_plan")
+                        else "{}",
                         "workspace-authorization.proposed.json": "{}",
                         "workspace-inventory.json": '{"destructive_addresses":[]}',
                         "workspace-estimate.json": '{"bounded_monthly_usd":1}',
@@ -327,9 +331,17 @@ class Scenario:
                 elif "apply_workspace_plan.py" in argv[1]:
                     reviewed = Path(argv[argv.index("--plan-file") + 1])
                     assert reviewed.read_text() == "reviewed-binary-plan"
+                    if hasattr(scenario, "expected_apply_artifact"):
+                        assert (
+                            reviewed.parent.parent.name
+                            == scenario.expected_apply_artifact
+                        )
+                        assert self.directory.name.startswith("repair-")
                     if scenario.lose_apply_reply:
                         raise OSError("lost apply reply after provider allocation")
                 elif argv[:2] == ["terraform", "show"]:
+                    if hasattr(scenario, "applied_state"):
+                        return canonical(scenario.applied_state)
                     return canonical(
                         {
                             "format_version": "1.0",

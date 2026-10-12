@@ -254,6 +254,11 @@ def lock_refusal(incomplete_init, tmp_path):
     root, identity, directory, target, backend, documents = incomplete_init
     original_source = tmp_path / "original-source"
     copy_source(original_source)
+    recipe = (
+        Path(__file__).parent / "fixtures/prepare-workspace-plan-original.py.txt"
+    ).read_bytes()
+    for destination in (original_source, directory / "module"):
+        (destination / "scripts/prepare_workspace_plan.py").write_bytes(recipe)
     legacy = (
         Path(__file__).parent / "fixtures/provider-lock-archive-only.hcl"
     ).read_bytes()
@@ -479,7 +484,7 @@ def socket_refusal(lock_refusal, tmp_path):
         runtime / "process.py",
     )
     shutil.copyfile(
-        workspace_source().parents[1] / "workspace_provisioning/terraform.py",
+        Path(__file__).parent / "fixtures/terraform-original.py.txt",
         runtime / "terraform.py",
     )
     observation = {

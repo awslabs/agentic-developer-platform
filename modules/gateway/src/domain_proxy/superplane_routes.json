@@ -438,5 +438,25 @@
   [
     "POST",
     "/workspaces/{workspace_id}/planning-budget/decision"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/partial-apply/preparation/preview"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/partial-apply/preparation"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/partial-apply/repair/review"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/partial-apply/repair/decision"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/partial-apply/repair/resume"
   ]
 ]

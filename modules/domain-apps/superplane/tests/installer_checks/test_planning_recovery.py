@@ -595,6 +595,15 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
             root / "workspace_provisioning", historical / "workspace_provisioning"
         )
         shutil.copytree(directory / "module", historical / "infra/workspaces")
+        if lock_refusal is True or lock_refusal == "socket":
+            # These recovery scopes attest historical recipes, whose immutable
+            # pins must not change when the current preparation recipe changes.
+            fixture = (
+                root
+                / "workspace_provisioning/tests/fixtures/prepare-workspace-plan-original.py.txt"
+            )
+            for location in (directory / "module", historical / "infra/workspaces"):
+                shutil.copyfile(fixture, location / "scripts/prepare_workspace_plan.py")
         lock = (
             root
             / "workspace_provisioning/tests/fixtures/provider-lock-archive-only.hcl"
@@ -627,6 +636,14 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
                 SOCKET_RUNTIME_HASHES,
             )
 
+            shutil.copyfile(
+                root
+                / "workspace_provisioning/tests/fixtures/terraform-original.py.txt",
+                historical / "workspace_provisioning/terraform.py",
+            )
+            c.report["runtime_sources"]["terraform.py"] = SOCKET_RUNTIME_HASHES[
+                "terraform.py"
+            ]
             shutil.copyfile(
                 root
                 / "workspace_provisioning/tests/fixtures/process-long-scratch.py.txt",
@@ -799,3 +816,198 @@ def test_collection_uses_separate_management_region(collection):
     assert ("eks", {"region_name": "us-west-2"}) in calls
     assert ("dynamodb", {"region_name": "us-west-2"}) in calls
     assert ("sts", {"region_name": "us-east-1"}) in calls
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "files",
+        "module",
+        "source",
+        "extension",
+        "active-nodes",
+        "cluster",
+        "backend",
+        "writable",
+    ],
+)
+def test_partial_owner_keeps_actual_state_distinct_from_empty_backend(
+    collection, monkeypatch, change
+):
+    from workspace_provisioning import saved_plan_validation, partial_apply_backend
+
+    c = collection
+    root = Path(owner.__file__).resolve().parents[1] / "workspace_provisioning"
+    # Synthetic qualified image fixture: production historical pins are unchanged.
+    monkeypatch.setattr(
+        saved_plan_validation,
+        "COMPLETION_RETRY_RUNTIME",
+        {
+            name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+            for name in saved_plan_validation.COMPLETION_RETRY_RUNTIME
+        },
+    )
+    authority = c.setup.doc["authority"]
+    target = {k: authority[k] for k in ("account_id", "org_id", "workspace_id")}
+    target.update(aws_region=authority["region"], environment="dev")
+    observation = {
+        "kind": "partial-apply-state-v1",
+        "apply_started": True,
+        "source_operation_id": "original-plan",
+        "source_files": {
+            name: "a" * 64
+            for name in (
+                "workspace.tfplan",
+                "workspace-plan.json",
+                "workspace-inventory.json",
+                "workspace-estimate.json",
+                "workspace-authorization.proposed.json",
+                "workspace-backend.json",
+            )
+        },
+        "module_sha256": "b" * 64,
+        "apply_files": {"command-failure-original/stderr": "c" * 64},
+    }
+    c.descriptor.update(
+        original_planning_operation_id="original-plan",
+        original_artifact_id="d" * 64,
+        original_artifact_files=dict(observation["source_files"]),
+        original_module_sha256=observation["module_sha256"],
+        source_version=2,
+    )
+    c.report.update(operation_directory_exists=True, partial_apply=observation)
+    template = c.objects["scaledjob"]["spec"]["jobTargetRef"]["template"]["spec"]
+    c.objects["job"]["spec"] = probe_job(
+        template,
+        namespace=c.original["environment"]["namespace"],
+        claim_name="state",
+        identity=c.report["identity"],
+        run_id="a" * 16,
+        partial_source="original-plan",
+    )["spec"]
+    config = {
+        "environment": "dev",
+        "backend": {
+            "bucket": "fixture-state",
+            "region": "us-east-1",
+            "lock_table": "fixture-lock",
+        },
+    }
+    raw = json.dumps({"version": 1, "tenants": {target["org_id"]: {"runtime": config}}})
+    policy_sha = hashlib.sha256(raw.encode()).hexdigest()
+    c.original["environment"]["paid_worker"].update(
+        lifecycle_policy_configmap="original-policy", lifecycle_policy_sha256=policy_sha
+    )
+    for key in ("account_id", "region", "cluster", "org_id", "adp_org_id"):
+        c.original["environment"][key] = "original-" + key
+    c.original["lifecycle_foundations"]["ConfigMap"] = {"uid": "policy-uid"}
+    c.pod["metadata"] = {"creationTimestamp": "2026-01-02T00:00:00Z"}
+    c.pod["spec"]["volumes"].append(
+        {"name": "policy", "configMap": {"name": "original-policy"}}
+    )
+    container = c.pod["spec"]["containers"][0]
+    container["volumeMounts"].append(
+        {"name": "policy", "mountPath": "/run/policy", "readOnly": True}
+    )
+    container["env"].append(
+        {
+            "name": "SUPERPLANE_LIFECYCLE_POLICY_FILE",
+            "value": "/run/policy/lifecycle.json",
+        }
+    )
+    c.objects["configmap"] = {
+        "metadata": {"uid": "policy-uid", "creationTimestamp": "2026-01-01T00:00:00Z"},
+        "immutable": True,
+        "data": {"lifecycle.json": raw},
+    }
+    release = {
+        "images": {"superplane-paid-worker": container["image"].rsplit("@", 1)[-1]}
+    }
+    maintenance = {
+        "status": "maintenance-complete",
+        "installation_id": c.original["installation_id"],
+        "release_id": owner.contract().digest(release),
+        "release_lock": release,
+        "environment": copy.deepcopy(c.original["environment"]),
+        "maintenance": {
+            "worker": container["image"],
+            "regional_policy": "original-policy",
+        },
+    }
+    snapshot = {
+        "version_id": "partial-version",
+        "sha256": "e" * 64,
+        "lineage": "original",
+        "serial": 2,
+        "resources": {
+            "aws_eks_cluster.workspace": {
+                "type": "aws_eks_cluster",
+                "id": "cluster",
+                "tainted": False,
+            },
+            "aws_eip.nat[0]": {
+                "type": "aws_eip",
+                "id": "eipalloc-0123456789abcdef0",
+                "tainted": True,
+            },
+        },
+        "cluster_arn": f"arn:aws:eks:{authority['region']}:{authority['account_id']}:cluster/cluster",
+    }
+    reads = []
+
+    def read_snapshot(session, backend, selected):
+        assert backend == config["backend"] and selected == target
+        reads.append(True)
+        if change == "backend":
+            raise ValueError("backend unreadable")
+        return snapshot
+
+    monkeypatch.setattr(partial_apply_backend, "read_snapshot", read_snapshot)
+    monkeypatch.setattr(
+        owner,
+        "empty_initial_backend",
+        lambda *_: pytest.fail("partial state is not absence"),
+    )
+    client = c.setup.session.client
+
+    def aws(service, **kwargs):
+        if service == "eks":
+            return SimpleNamespace(
+                describe_cluster=lambda **_: {
+                    "cluster": {
+                        "name": "cluster",
+                        "arn": snapshot["cluster_arn"],
+                        "status": "FAILED" if change == "cluster" else "ACTIVE",
+                    }
+                },
+                list_nodegroups=lambda **_: {
+                    "nodegroups": ["unexpected"] if change == "active-nodes" else []
+                },
+            )
+        return client(service, **kwargs)
+
+    monkeypatch.setattr(c.setup.session, "client", aws)
+    if change == "files":
+        observation["source_files"]["workspace.tfplan"] = "f" * 64
+    elif change == "module":
+        observation["module_sha256"] = "f" * 64
+    elif change == "source":
+        observation["source_operation_id"] = "foreign"
+    elif change == "extension":
+        c.descriptor["attempt_extension"] = {"additional_attempts": 1}
+    elif change == "writable":
+        c.objects["job"]["spec"]["template"]["spec"]["containers"][0]["volumeMounts"][
+            0
+        ]["readOnly"] = False
+    if change is not None:
+        with pytest.raises(ValueError):
+            c.run(partial_apply=True, maintenance_receipt=maintenance)
+    else:
+        before = c.setup.state.writes
+        proof = c.run(partial_apply=True, maintenance_receipt=maintenance)
+        assert (
+            proof["record_id"].startswith("sppa1:") and proof["apply_started"] is True
+        )
+        assert proof["snapshot"] == snapshot and reads == [True]
+        assert c.setup.state.writes == before

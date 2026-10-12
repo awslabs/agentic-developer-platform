@@ -130,6 +130,8 @@ def documents(env, oidc):
                     prefix + "recover-uncredentialed",
                     prefix + "recover-unstarted-planning",
                     prefix + "complete-saved-plan",
+                    prefix + "partial-apply-observation",
+                    prefix + "repair-partial-apply",
                 ],
             }
         ],

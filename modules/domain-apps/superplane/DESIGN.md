@@ -114,6 +114,25 @@ source fence retained in metadata. Apply still requires its ordinary exact-plan
 approval. Coordinated Harness schema 14, domain migration 051, and compatible
 Gateway, API and paid-worker consumers are required before activation.
 
+A partially applied dedicated managed workspace has a separate
+`partial-apply-repair` scope. The protected installation owner records historical
+source/pod/volume evidence and the actual versioned backend after the original
+execution has expired. The supported boundary is an ACTIVE EKS control plane
+without nodes or NAT and one unused tainted EIP. An independently approved,
+zero-spend `prepare-partial-apply` operation plans against that retained state;
+it does not take workspace ownership or consume another infrastructure budget.
+The original requester then reviews the fresh artifact, and the original selected
+human approves its exact plan. Only the identified EIP may be replaced; all other
+retained identities must be preserved. Gateway checks the old grants, issued
+sessions, current human authority and artifact producer before Harness records
+one immutable repair receipt. The original partial call is truthfully reconciled
+as failed, with a separate execution key for the new plan under the same paid
+admission. Attempts, reservations, original files and approval history are retained.
+Actual completion verifies retained identities and observes the old EIP absent
+before sealing inventory and proceeding to ordinary bootstrap. This requires
+coordinated Harness schema 15, domain migration 052, Gateway, API and worker
+consumers. See [partial apply recovery](docs/partial-apply-recovery.md).
+
 The UI observes authenticated control-plane health, workspace cluster health and
 heartbeat, and workspace-bound provider validation independently. Workspace
 details use the domain organization from the authenticated listing; the ADP

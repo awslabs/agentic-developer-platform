@@ -142,6 +142,10 @@ async def verify_cleanup_session(result, entry_identity, entry_arn, region):
 async def provider_session(request, body, db, sm, *, preflight_only=False):
     initial = await current(request, body.operation_id)
     binding, principal, _, grant, operation, lease = initial
+    from src.internal.domain_partial_apply import verify_preparation, verify_repair_delivery
+
+    await verify_preparation(binding, operation, db)
+    await verify_repair_delivery(binding, operation)
     (credential_id, service, label), account = sealed_target(operation, body.region)
     deadline = session_deadline(grant, operation, lease, require_session=not preflight_only)
     authority = snapshot(initial)
@@ -154,6 +158,8 @@ async def provider_session(request, body, db, sm, *, preflight_only=False):
 
     async def refresh(*, issued_expiry=None):
         latest = await current(request, body.operation_id)
+        await verify_preparation(binding, latest[4], db)
+        await verify_repair_delivery(binding, latest[4])
         if snapshot(latest) != authority:
             raise HTTPException(403, REFUSED)
         if await cleanup_policy(binding, operation, entry_arn) != (policy, entry_identity):

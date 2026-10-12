@@ -30,6 +30,7 @@ async def paid_operation(binding, operation_id, *, connection=None, require_curr
         "COALESCE(p.reauthorization_id,r.reauthorization_id) AS reauthorization_id,"
         "COALESCE(p.expected_version,r.expected_version) AS recovery_expected_version,"
         "COALESCE(p.recovery_scope,'undispatched') AS recovery_scope "
+        ",p.proof AS provider_recovery_proof "
         "FROM harness_operations o "
         "JOIN harness_approval_consumption a USING(operation_id) "
         "LEFT JOIN harness_dispatch_reauthorizations r ON r.operation_id=o.operation_id "

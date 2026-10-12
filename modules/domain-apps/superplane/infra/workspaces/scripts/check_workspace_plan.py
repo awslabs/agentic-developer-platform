@@ -1665,7 +1665,7 @@ def _check_authorization(
     return (not problems), problems
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, review_only=False) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--plan-json",
@@ -1782,6 +1782,10 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     args = parser.parse_args(argv)
+    if review_only and (not args.emit_authorization or args.authorize_destroy):
+        return _fail(
+            "Review-only mode requires proposal output and cannot approve destruction."
+        )
 
     # ---------------------------------------------------------------------------
     # FINDING F6: the region and version support policy, checked BEFORE anything else.
@@ -2009,6 +2013,12 @@ def main(argv: list[str] | None = None) -> int:
     if not args.authorize_destroy and not report.has_destructive_changes:
         print(
             "No destructive change in plan. Verification passed; use scripts/apply_workspace_plan.py with a reviewed authorization to apply."
+        )
+        return 0
+
+    if review_only:
+        print(
+            "Review proposal complete. Destruction remains unapproved; this result does not authorize apply."
         )
         return 0
 

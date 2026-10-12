@@ -131,7 +131,7 @@ from .identity import MAX_ALLOCATION_ID_LENGTH
 # returned. That is the safe direction, but it fails quietly as "nothing to release"
 # rather than loudly as "the schema is behind", which is exactly what
 # `check_schema_version` exists to convert into the latter.
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 
 class SupportsExecute(Protocol):
@@ -1826,7 +1826,30 @@ UPGRADES[14] = (
     "'saved-plan-completion'))",
 )
 
+UPGRADES[15] = (
+    "ALTER TABLE harness_provider_retries DROP CONSTRAINT "
+    "harness_provider_retries_recovery_scope_check",
+    "ALTER TABLE harness_provider_retries ADD CONSTRAINT "
+    "harness_provider_retries_recovery_scope_check "
+    "CHECK(recovery_scope IN ('uncredentialed-planning','unstarted-planning',"
+    "'saved-plan-completion','partial-apply-repair'))",
+)
+
 DOWNGRADES: dict[int, tuple[str, ...]] = {
+    15: (
+        """DO $$ BEGIN
+            IF EXISTS(SELECT 1 FROM harness_provider_retries
+                      WHERE recovery_scope='partial-apply-repair') THEN
+                RAISE EXCEPTION 'cannot discard partial apply repair history';
+            END IF;
+        END $$""",
+        "ALTER TABLE harness_provider_retries DROP CONSTRAINT "
+        "harness_provider_retries_recovery_scope_check",
+        "ALTER TABLE harness_provider_retries ADD CONSTRAINT "
+        "harness_provider_retries_recovery_scope_check "
+        "CHECK(recovery_scope IN ('uncredentialed-planning','unstarted-planning',"
+        "'saved-plan-completion'))",
+    ),
     14: (
         """DO $$ BEGIN
             IF EXISTS (SELECT 1 FROM harness_provider_retries

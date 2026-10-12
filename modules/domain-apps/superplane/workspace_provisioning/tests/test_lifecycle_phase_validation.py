@@ -59,7 +59,9 @@ def setup(monkeypatch, row):
         request=SimpleNamespace(parameters=parameters),
         grant=SimpleNamespace(
             lease=SimpleNamespace(
-                org_id=row["org_id"], workspace_id=row["workspace_id"]
+                org_id=row["org_id"],
+                workspace_id=row["workspace_id"],
+                operation_id="apply-operation",
             )
         ),
     )
@@ -75,6 +77,9 @@ def setup(monkeypatch, row):
 
     class Shared:
         async def fetchrow(self, sql, operation_id):
+            if "harness_provider_retries" in sql:
+                assert operation_id == "apply-operation"
+                return None
             assert operation_id == row["source_operation_id"]
             return source
 
