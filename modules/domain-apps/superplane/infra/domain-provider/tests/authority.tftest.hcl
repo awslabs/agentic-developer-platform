@@ -138,6 +138,10 @@ run "workspace_and_management_regions_are_independent" {
     }
   }
   assert {
+    condition = contains(jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Action, "tag:GetResources") && jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && !contains(jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Action, "tag:TagResources")
+    error_message = "Applied inventory may discover tagged resources only in the workspace region, without tag mutation."
+  }
+  assert {
     condition     = alltrue([for statement in jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement : !contains(statement.Action, "dynamodb:DescribeTable") && !contains(statement.Action, "dynamodb:PutItem") || statement.Resource == "arn:aws:dynamodb:us-east-1:111122223333:table/fixture-locks"])
     error_message = "State locks must stay in their configured region."
   }

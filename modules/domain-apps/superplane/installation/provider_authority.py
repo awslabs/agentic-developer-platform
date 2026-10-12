@@ -211,6 +211,37 @@ def repaired_network_reads_policy(snapshot, previous, schema, version):
     return repaired
 
 
+def repaired_inventory_read_policy(snapshot, previous, schema, version):
+    """Add only the regional resource-tag inventory read to its existing shard."""
+    require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
+    require(schema.digest(snapshot) == previous["policy_sha256"])
+    require(set(snapshot["managed"]) == set(previous["managed_policy_arns"]))
+    arn = previous["role_arn"].replace(":role/", ":policy/") + "-state-validation"
+    shard = snapshot["managed"][arn]
+    require(isinstance(version, str) and re.fullmatch(r"v[1-9][0-9]*", version))
+    require(re.fullmatch(r"v[1-9][0-9]*", shard["version"]))
+    require(int(version[1:]) > int(shard["version"][1:]))
+    statement = shard["document"]["Statement"][0]
+    actions = statement.get("Action")
+    require(isinstance(actions, list) and all(isinstance(x, str) for x in actions))
+    require(len(actions) == len(set(actions)))
+    require(
+        statement
+        == {
+            "Effect": "Allow",
+            "Action": actions,
+            "Resource": "*",
+            "Condition": {"StringEquals": {"aws:RequestedRegion": previous["region"]}},
+        }
+    )
+    require("tag:GetResources" not in actions)
+    repaired = copy.deepcopy(snapshot)
+    shard = repaired["managed"][arn]
+    shard["version"] = version
+    shard["document"]["Statement"][0]["Action"].append("tag:GetResources")
+    return repaired
+
+
 def repaired_nodegroup_role_read_policy(snapshot, previous, schema, version):
     """Add only GetRole for the existing EKS managed-nodegroup service role."""
     require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
@@ -247,6 +278,7 @@ def enroll(
     repair_beneficiary_tag=False,
     repair_network_reads_version=None,
     repair_nodegroup_role_read_version=None,
+    repair_inventory_read_version=None,
 ):
     require(
         isinstance(document, dict)
@@ -306,6 +338,18 @@ def enroll(
             and repair_network_reads_version is None
         )
     )
+    require(
+        repair_inventory_read_version is None
+        or (
+            previous_document is not None
+            and previous_tag_policy is not None
+            and not renew
+            and not revoke
+            and not repair_beneficiary_tag
+            and repair_network_reads_version is None
+            and repair_nodegroup_role_read_version is None
+        )
+    )
     previous = None
     if previous_document is not None:
         require(isinstance(previous_document, dict))
@@ -341,7 +385,11 @@ def enroll(
                 else repaired_session_tag_policy
             )
             repaired = (
-                repaired_nodegroup_role_read_policy(
+                repaired_inventory_read_policy(
+                    previous_tag_policy, previous, schema, repair_inventory_read_version
+                )
+                if repair_inventory_read_version is not None
+                else repaired_nodegroup_role_read_policy(
                     previous_tag_policy,
                     previous,
                     schema,
@@ -623,6 +671,11 @@ def main():
         metavar="PREVIOUS_DOCUMENT",
         help="Add only GetRole for the existing EKS managed-nodegroup service role",
     )
+    mode.add_argument(
+        "--repair-inventory-read-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Add only regional tag:GetResources for completed infrastructure inventory",
+    )
     parser.add_argument(
         "--repaired-policy-version",
         help="Exact changed managed-policy version from the reviewed apply",
@@ -645,11 +698,16 @@ def main():
                 or args.repair_beneficiary_tag_from
                 or args.repair_network_reads_from
                 or args.repair_nodegroup_role_read_from
+                or args.repair_inventory_read_from
             )
             == bool(args.previous_policy_document)
         )
         require(
-            bool(args.repair_network_reads_from or args.repair_nodegroup_role_read_from)
+            bool(
+                args.repair_network_reads_from
+                or args.repair_nodegroup_role_read_from
+                or args.repair_inventory_read_from
+            )
             == bool(args.repaired_policy_version)
         )
         prior_path = (
@@ -658,6 +716,7 @@ def main():
             or args.repair_beneficiary_tag_from
             or args.repair_network_reads_from
             or args.repair_nodegroup_role_read_from
+            or args.repair_inventory_read_from
             or args.renew_from
         )
         result = enroll(
@@ -672,6 +731,9 @@ def main():
             else None,
             repair_nodegroup_role_read_version=args.repaired_policy_version
             if args.repair_nodegroup_role_read_from
+            else None,
+            repair_inventory_read_version=args.repaired_policy_version
+            if args.repair_inventory_read_from
             else None,
             previous_document=private_document(prior_path) if prior_path else None,
             previous_tag_policy=private_document(args.previous_policy_document)

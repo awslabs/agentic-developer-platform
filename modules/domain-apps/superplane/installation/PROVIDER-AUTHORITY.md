@@ -312,3 +312,5 @@ Refresh normal authenticated provider validation after advancement. Existing
 validation evidence is generation-bound. An uncertain apply still requires the
 maintained partial-apply inspection, new repair plan and exact-plan approval;
 this policy repair grants no permission to replay a failed saved plan.
+
+`--repair-inventory-read-from PREVIOUS_DOCUMENT` with the authenticated `--previous-policy-document` and exact `--repaired-policy-version` permits only regional `tag:GetResources` on the existing read statement. Preserve all other fields and revalidate the new provider generation before execution resumes.

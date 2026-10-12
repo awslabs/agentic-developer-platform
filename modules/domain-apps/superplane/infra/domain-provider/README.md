@@ -81,3 +81,5 @@ The pinned CNI release's `pkg/awsutils/awsutils.go` applies additional ENI tags 
 CreateNetworkInterface TagSpecifications. Its deployed add-on schema must expose
 `ADDITIONAL_ENI_TAGS` as a string. This is prerequisite evidence, not live CNI
 readiness.
+
+Completed apply inventory requires region-bound `tag:GetResources`. AWS exposes this read on `*`; ownership filters and physical-resource validation remain enforced by the inventory reader. No tag mutation is granted.

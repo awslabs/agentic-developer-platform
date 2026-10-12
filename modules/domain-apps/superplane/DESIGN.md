@@ -1242,3 +1242,5 @@ and enrolled for the exact request/workspace/account, rather than added to the
 account's personal-vault reference list. This does not resolve or authorize the
 handle at preview: the current protected Gateway enrollment, beneficiary, role,
 policy, version and session checks remain mandatory before execution.
+
+The provider owner supports a bounded inventory-read repair adding only `tag:GetResources` to the existing region-scoped read statement. It preserves trust, other shards, boundary, identity, target, expiry and prior operation evidence; only policy digest and generation advance. This supports completed-apply inventory without replaying Terraform.
