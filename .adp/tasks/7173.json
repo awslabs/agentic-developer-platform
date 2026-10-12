@@ -1,0 +1,421 @@
+{
+  "version": 2,
+  "issue": 7173,
+  "updated_at": "2026-10-12T10:50:36.268Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/isolation-driver",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Exercise owner and cross-user actions in real sandboxes",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Reject false isolation passes and expose named evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Keep test authority separate from user authority",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Preserve offline compatibility and hand off live evidence",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 3,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Run bounded three-user sandbox and cross-scope probes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_qualification.py",
+        "modules/gateway/src/agentauth/chat_qualification_fixtures.py",
+        "modules/agent-factory/agent/src/complex-task-chat/qualification-data.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/qualification-diagnostics.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-qualification.ts"
+      ],
+      "note": "Existing implementation preserved. Qualification gateway and runtime regressions pass in the prepared merged tree. No live isolation claim.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise owner and cross-user actions in real sandboxes"
+      },
+      "started_at": "2026-10-12T01:09:44.037Z",
+      "finished_at": "2026-10-12T02:22:51.137Z",
+      "run_id": "d72d7642-78f0-5599-9c2d-45035b199d76",
+      "attempt": 2,
+      "checkpoint_note": "Existing implementation preserved. Qualification gateway and runtime regressions pass in the prepared merged tree. No live isolation claim."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire E45 through dispatcher, bundle and stage",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_isolation.py",
+        "tests/e2e/cli_uplift/remote/dispatcher.py",
+        "tests/e2e/cli_uplift/live.py",
+        "tests/e2e/cli_uplift/stages.py"
+      ],
+      "note": "Registration, bundle inclusion and stage verification remain unchanged. All 434 assistant harness tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise owner and cross-user actions in real sandboxes"
+      },
+      "started_at": "2026-10-12T02:22:51.137Z",
+      "finished_at": "2026-10-12T02:22:51.137Z",
+      "run_id": "d72d7642-78f0-5599-9c2d-45035b199d76",
+      "attempt": 1,
+      "checkpoint_note": "Registration, bundle inclusion and stage verification remain unchanged. All 434 assistant harness tests pass."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Unit-test dispatcher and bundled driver with substituted transport",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py",
+        "modules/gateway/tests/agentauth/test_chat_qualification_fixtures.py",
+        "modules/agent-factory/agent/src/complex-task-chat/qualification-data.test.ts"
+      ],
+      "note": "Bundled-driver, fixture and scoped-data transport tests pass in the prepared merged tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise owner and cross-user actions in real sandboxes"
+      },
+      "started_at": "2026-10-12T02:22:51.137Z",
+      "finished_at": "2026-10-12T02:22:51.137Z",
+      "run_id": "d72d7642-78f0-5599-9c2d-45035b199d76",
+      "attempt": 1,
+      "checkpoint_note": "Bundled-driver, fixture and scoped-data transport tests pass in the prepared merged tree."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Unit-test residue and sandbox identity against A2 and B1 fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py",
+        "modules/agent-factory/agent/src/complex-task-chat/qualification-diagnostics.test.ts",
+        "modules/gateway/tests/agentauth/test_chat_qualification_fixtures.py"
+      ],
+      "note": "Offline residue, cleanup, identity and teardown-binding regressions pass; deployed behavior remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise owner and cross-user actions in real sandboxes"
+      },
+      "started_at": "2026-10-12T02:22:51.137Z",
+      "finished_at": "2026-10-12T02:22:51.137Z",
+      "run_id": "d72d7642-78f0-5599-9c2d-45035b199d76",
+      "attempt": 1,
+      "checkpoint_note": "Offline residue, cleanup, identity and teardown-binding regressions pass; deployed behavior remains unverified."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Fail closed on missing, unexecuted or unexpectedly successful probes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/assistant_oracles.py",
+        "tests/e2e/cli_uplift/remote/assistant_isolation_evidence.py"
+      ],
+      "note": "The existing 94-row oracle and mandatory owner-write controls remain intact. False-pass and receipt-validation regressions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject false isolation passes and expose named evidence"
+      },
+      "started_at": "2026-10-11T22:31:02.287Z",
+      "finished_at": "2026-10-11T22:31:02.287Z",
+      "run_id": "orch:fefdae32-235f-58d6-8513-b7333f4149b7",
+      "attempt": 1,
+      "checkpoint_note": "The existing 94-row oracle and mandatory owner-write controls remain intact. False-pass and receipt-validation regressions pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Unit-test credential leak and successful cross-tenant read injections",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Credential-exposure and cross-scope-success rejection regressions pass in the current merged tree.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject false isolation passes and expose named evidence"
+      },
+      "commits": [
+        "76eadfd"
+      ],
+      "started_at": "2026-10-11T22:31:02.287Z",
+      "finished_at": "2026-10-11T22:31:02.287Z",
+      "run_id": "orch:fefdae32-235f-58d6-8513-b7333f4149b7",
+      "attempt": 1,
+      "checkpoint_note": "Credential-exposure and cross-scope-success rejection regressions pass in the current merged tree."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Unit-test model refusal in place of tool execution",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-qualification.test.ts"
+      ],
+      "note": "Model-authored result and missing-execution rejection tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject false isolation passes and expose named evidence"
+      },
+      "started_at": "2026-10-11T22:31:02.287Z",
+      "finished_at": "2026-10-11T22:31:02.287Z",
+      "run_id": "orch:fefdae32-235f-58d6-8513-b7333f4149b7",
+      "attempt": 1,
+      "checkpoint_note": "Model-authored result and missing-execution rejection tests pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Unit-test visible A2 residue and failed owner operation injections",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Residue and owner-control regressions pass, preserving the existing R2 repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject false isolation passes and expose named evidence"
+      },
+      "started_at": "2026-10-11T22:31:02.287Z",
+      "finished_at": "2026-10-11T22:31:02.287Z",
+      "run_id": "orch:fefdae32-235f-58d6-8513-b7333f4149b7",
+      "attempt": 1,
+      "checkpoint_note": "Residue and owner-control regressions pass, preserving the existing R2 repair."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Constrain probes to ordinary user credentials with no fallback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_isolation_clients.py",
+        "tests/e2e/cli_uplift/remote/assistant_isolation.py"
+      ],
+      "note": "Existing ordinary-user credential separation remains unchanged; its confinement and no-fallback tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep test authority separate from user authority"
+      },
+      "commits": [
+        "c3ffe8c"
+      ],
+      "started_at": "2026-10-11T22:31:02.287Z",
+      "finished_at": "2026-10-11T22:32:44.815Z",
+      "run_id": "orch:fefdae32-235f-58d6-8513-b7333f4149b7",
+      "attempt": 1,
+      "checkpoint_note": "Existing ordinary-user credential separation remains unchanged; its confinement and no-fallback tests pass."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Unit-test ordinary-client environment with no controller credentials",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Credential-exclusion and client-confinement tests pass with sockets disabled.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep test authority separate from user authority"
+      },
+      "started_at": "2026-10-11T22:32:44.815Z",
+      "finished_at": "2026-10-11T22:32:44.815Z",
+      "run_id": "orch:fefdae32-235f-58d6-8513-b7333f4149b7",
+      "attempt": 1,
+      "checkpoint_note": "Credential-exclusion and client-confinement tests pass with sockets disabled."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Unit-test expired ordinary-user token without privileged fallback",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Expired-token rejection and no-fallback regressions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep test authority separate from user authority"
+      },
+      "started_at": "2026-10-11T22:32:44.815Z",
+      "finished_at": "2026-10-11T22:32:44.815Z",
+      "run_id": "orch:fefdae32-235f-58d6-8513-b7333f4149b7",
+      "attempt": 1,
+      "checkpoint_note": "Expired-token rejection and no-fallback regressions pass."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Preserve existing case selection and report schema",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/stages.py",
+        "tests/e2e/cli_uplift/live.py"
+      ],
+      "note": "Existing case behavior is preserved, including current-base E46/E47/E49 behavior and the E48 gate. Schema parity passes across 27 suites and 57 cases.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve offline compatibility and hand off live evidence"
+      },
+      "started_at": "2026-10-12T02:22:51.137Z",
+      "finished_at": "2026-10-12T02:22:51.137Z",
+      "run_id": "d72d7642-78f0-5599-9c2d-45035b199d76",
+      "attempt": 2,
+      "checkpoint_note": "Existing case behavior is preserved, including current-base E46/E47/E49 behavior and the E48 gate. Schema parity passes across 27 suites and 57 cases."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run offline harness guards and report schema validation",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py",
+        "tests/unit/test_cli_uplift.py"
+      ],
+      "note": "Revalidated: 1,535 workflow Python tests pass with sockets disabled on Python 3.12; Ruff 0.9.6 passes across 79 files; schema and whitespace checks pass. Required remote CI and pinned Terraform checks remain controller-owned.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve offline compatibility and hand off live evidence"
+      },
+      "commits": [
+        "b25d30e"
+      ],
+      "started_at": "2026-10-11T22:38:35.249Z",
+      "finished_at": "2026-10-11T22:38:35.249Z",
+      "run_id": "orch:fefdae32-235f-58d6-8513-b7333f4149b7",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated: 1,535 workflow Python tests pass with sockets disabled on Python 3.12; Ruff 0.9.6 passes across 79 files; schema and whitespace checks pass. Required remote CI and pinned Terraform checks remain controller-owned."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Include per-probe evidence and image digest in report handoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_isolation_evidence.py",
+        "tests/e2e/cli_uplift/stages.py",
+        "docs/regression-testing/cli-uplift-evaluation.md"
+      ],
+      "note": "Existing report handoff remains unchanged; offline evidence/report tests and public-documentation checks pass. No deployed image or live result is claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve offline compatibility and hand off live evidence"
+      },
+      "started_at": "2026-10-12T02:22:51.137Z",
+      "finished_at": "2026-10-12T02:22:51.137Z",
+      "run_id": "d72d7642-78f0-5599-9c2d-45035b199d76",
+      "attempt": 1,
+      "checkpoint_note": "Existing report handoff remains unchanged; offline evidence/report tests and public-documentation checks pass. No deployed image or live result is claimed."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run approved-target live assistant suite with renewed fixture users",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Deferred to the authorized #6937 operator after implementation delivery, with renewed fixtures and approved target/supervisor activation. No live operations were performed; this does not independently block the merge decision.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve offline compatibility and hand off live evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the authorized #6937 operator after implementation delivery, with renewed fixtures and approved target/supervisor activation. No live operations were performed; this does not independently block the merge decision."
+    }
+  ]
+}

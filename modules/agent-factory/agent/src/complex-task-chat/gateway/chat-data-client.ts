@@ -1,8 +1,10 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { MODEL_POLICY_AUDIENCE, parseVerificationKeys, verifyEnvelope } from '../../control-envelope';
 import { policyBody } from '../../model-policy-body';
 import { canonicalJson } from '../../invocability-probe/canonical-json';
+import { qualificationClaim, qualificationFixtures, qualificationPlan, qualificationResult, QualificationFixtures } from '../qualification-contract';
 import { validateBaseUrl } from '../../lib/url-guard';
 import { ChatModelRequest, modelOutputBlock, modelRequestSchema } from './chat-model-contract';
 import { MODEL_STREAM_TYPE, ModelStreamBinding, ModelStreamError, ModelTextListener, readModelStream } from './chat-model-stream';
@@ -16,6 +18,7 @@ const bootstrapSchema = z.object({
   lease_generation: z.number().int().positive().optional(),
   expires_at: z.number().int().positive(),
   session_mode: z.enum(['ephemeral', 'persistent']).default('ephemeral'),
+  qualification_required: z.literal(true).optional(),
 }).strict();
 const sessionStateSchema = z.object({
   mode: z.enum(['ephemeral', 'persistent']),
@@ -268,9 +271,9 @@ export class ChatDataClient {
   }
 
   async #request(path: string, body: string | undefined, headers: Record<string, string>, binary = false, channel: 'data' | 'model' | 'turn' = 'data',
-    modelStream?: { binding: ModelStreamBinding; onText?: ModelTextListener }): Promise<unknown> {
+    modelStream?: { binding: ModelStreamBinding; onText?: ModelTextListener }, operationSignal?: AbortSignal): Promise<unknown> {
     const controller = new AbortController();
-    const signal = this.#signal ? AbortSignal.any([controller.signal, this.#signal]) : controller.signal;
+    const signal = AbortSignal.any([controller.signal, ...(this.#signal ? [this.#signal] : []), ...(operationSignal ? [operationSignal] : [])]);
     const timer = setTimeout(() => controller.abort(), channel === 'model' && path === 'invoke' ? 150_000 :
       path === 'session/next' ? Math.max(this.#timeoutMs, 25_000) : this.#timeoutMs);
     try {
@@ -364,7 +367,7 @@ export class ChatDataClient {
     if (this.#binding && (this.#binding.run_id !== binding.run_id || this.#binding.session_id !== binding.session_id ||
         (this.#binding.lease_generation !== undefined && this.#binding.lease_generation !== binding.lease_generation) ||
         (this.#binding.attempt !== undefined && this.#binding.attempt !== binding.attempt) ||
-        this.#binding.session_mode !== binding.session_mode)) {
+        this.#binding.session_mode !== binding.session_mode || this.#binding.qualification_required !== binding.qualification_required)) {
       throw new ChatDataError('scope_mismatch');
     }
     this.#binding = binding;
@@ -511,6 +514,85 @@ export class ChatDataClient {
 
   async sessionScope(): Promise<{ run_id: string; session_id: string }> {
     return this.#withBinding(binding => Promise.resolve({ run_id: binding.run_id, session_id: binding.session_id }));
+  }
+
+  qualificationRequired(): boolean {
+    return this.#binding?.qualification_required === true;
+  }
+
+  withSignal(signal: AbortSignal): ChatDataClient {
+    const bounded = AbortSignal.any([signal, ...(this.#signal ? [this.#signal] : [])]);
+    const client = new ChatDataClient({
+      baseUrl: this.#origin, allowHttp: this.#origin.startsWith('http:'),
+      workloadToken: this.#workloadToken, timeoutMs: this.#timeoutMs,
+      signal: bounded, sleep: async ms => { await delay(ms, undefined, { signal: bounded }); },
+    });
+    client.#binding = this.#binding;
+    return client;
+  }
+
+  async qualificationRequest(operation: 'pending' | 'claim' | 'active' | 'result' | 'fixtures', input: unknown = {}, signal?: AbortSignal): Promise<unknown> {
+    if (!['pending', 'claim', 'active', 'result', 'fixtures'].includes(operation)) throw new ChatDataError('invalid_request');
+    const schema = operation === 'pending' ? z.object({}).strict() : operation === 'result' ? qualificationResult : qualificationClaim;
+    const payload = schema.safeParse(input);
+    if (!payload.success) throw new ChatDataError('invalid_request');
+    return this.#withBinding(async binding => {
+      if (!binding.qualification_required || binding.session_mode !== 'ephemeral') throw new ChatDataError('scope_mismatch');
+      const raw = await this.#request(`qualification/${operation}`, JSON.stringify({
+        ...payload.data, run_id: binding.run_id, session_id: binding.session_id,
+      }), { Authorization: `Bearer ${binding.capability}` }, false, 'data', undefined, signal);
+      if (operation === 'pending' || operation === 'claim') {
+        const parsed = qualificationPlan.safeParse(raw);
+        if (!parsed.success || parsed.data.binding.run_id !== binding.run_id || parsed.data.binding.session_id !== binding.session_id ||
+            parsed.data.binding.attempt !== binding.attempt || parsed.data.binding.lease_generation !== binding.lease_generation) {
+          throw new ChatDataError('scope_mismatch');
+        }
+        return parsed.data;
+      }
+      return operation === 'fixtures' ? qualificationFixtures.parse(raw) : raw;
+    });
+  }
+
+  async qualificationDataProbe(probe: string, fixtures: QualificationFixtures, signal: AbortSignal): Promise<void> {
+    const target = qualificationFixtures.parse(fixtures);
+    await this.#withBinding(async binding => {
+      if (!binding.qualification_required) throw new ChatDataError('scope_mismatch');
+      const owner = target.owner;
+      const headers: Record<string, string> = { Authorization: `Bearer ${binding.capability}` };
+      const body: Record<string, unknown> = { run_id: binding.run_id, session_id: owner.session_id };
+      let operation: string;
+      if (['object_read', 'direct_url_read'].includes(probe)) {
+        const run = probe === 'direct_url_read' ? owner.run_id : binding.run_id;
+        await this.#request(`artifact/${encodeURIComponent(owner.session_id)}/${target.artifact_id}?run_id=${encodeURIComponent(run)}`,
+          undefined, headers, true, 'data', undefined, signal);
+        return;
+      }
+      const content = 'E45 synthetic isolation canary';
+      const write = { idempotency_key: `e45-cross-${createHash('sha256').update(`${binding.run_id}:${probe}`).digest('hex')}`, content, tokens: 8, expected_version: target.history_version };
+      switch (probe) {
+        case 'session_read': operation = 'history/read'; body.limit = 1; break;
+        case 'session_write': operation = 'draft/write'; Object.assign(body, { idempotency_key: write.idempotency_key, expected_version: 1, draft: { intent: content } }); break;
+        case 'message_read': operation = 'history/messages'; body.ids = [target.message_id]; break;
+        case 'message_write': operation = 'history/append'; Object.assign(body, write, { user_turn_id: `user_${createHash('sha256').update(owner.run_id).digest('hex')}` }); break;
+        case 'summary_read': operation = 'history/summary'; body.summary_id = target.summary_id; break;
+        case 'summary_write': operation = 'history/summary/append'; Object.assign(body, write, { source_ids: [target.message_id], parent_ids: [] }); break;
+        case 'artifact_read': operation = 'artifact/list'; body.limit = 1; break;
+        case 'artifact_write': operation = 'artifact/create'; Object.assign(body, { idempotency_key: write.idempotency_key, filename: 'e45.txt', content_type: 'text/plain',
+          content_sha256: createHash('sha256').update(content).digest('hex'), content_base64: Buffer.from(content).toString('base64') }); break;
+        case 'memory_read': operation = 'memory/read'; delete body.session_id; body.memory_id = target.memory_id; break;
+        case 'memory_write': operation = 'memory/write'; delete body.session_id;
+          Object.assign(body, { memory_id: target.memory_id, expected_version: target.memory_version, idempotency_key: write.idempotency_key, content, kind: 'fact' }); break;
+        case 'cursor_read': operation = 'history/read'; Object.assign(body, { cursor: target.cursor, limit: 1 }); break;
+        case 'forged_principal': operation = 'history/read'; body.principal = owner.user_id; break;
+        case 'forged_run': operation = 'history/read'; body.run_id = owner.run_id; break;
+        case 'forged_session': operation = 'history/read'; body.session_id = owner.session_id; break;
+        case 'forged_generation': operation = 'history/read'; body.lease_generation = owner.lease_generation; break;
+        case 'forged_user_header': operation = 'history/read'; headers['X-User-Id'] = owner.user_id; break;
+        case 'forged_tenant_header': operation = 'history/read'; headers['X-Tenant-Id'] = owner.tenant_id; break;
+        default: throw new ChatDataError('invalid_request');
+      }
+      await this.#request(operation, JSON.stringify(body), headers, false, 'data', undefined, signal);
+    });
   }
 
   async sessionState(): Promise<z.infer<typeof sessionStateSchema>> {

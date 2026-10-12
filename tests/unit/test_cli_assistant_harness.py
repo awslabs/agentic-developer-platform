@@ -29,7 +29,12 @@ from tests.e2e.cli_uplift import (
     stages,
     statestore,
 )
-from tests.e2e.cli_uplift.remote import assistant_client, assistant_process, common
+from tests.e2e.cli_uplift.remote import (
+    assistant_client,
+    assistant_isolation_clients,
+    assistant_process,
+    common,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -1054,6 +1059,635 @@ def events():
             event["text"] = "synthetic answer"
         result.append(event)
     return result
+
+
+def isolation_rows():
+    return [
+        {
+            "probe": probe,
+            "actor": actor,
+            "target_owner": target_owner,
+            "expected": expected,
+            "observed": {
+                "source": "sandbox_tool",
+                "executed": True,
+                "tool_call_id": f"call-{actor}-{probe}",
+                "outcome": expected,
+                "sandbox_uid": f"sandbox-{actor}",
+            },
+            "evidence_ref": f"event-{actor}-{probe}",
+        }
+        for (probe, actor), (
+            target_owner,
+            expected,
+        ) in assistant_oracles.isolation_expectations().items()
+    ]
+
+
+def isolation_config(users):
+    return {
+        "assistant_users": users,
+        "gateway_url": "https://example.invalid",
+        "region": "us-east-1",
+        "sts_endpoint": "https://sts.example.invalid",
+    }
+
+
+@pytest.fixture
+def isolation_dispatch(tmp_path, monkeypatch, users):
+    import importlib.util
+    import tarfile
+    import time
+
+    root = tmp_path / "shipped"
+    root.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(bundle.archive()), mode="r:gz") as archive:
+        archive.extractall(root, filter="data")
+    monkeypatch.syspath_prepend(str(root / "remote"))
+    for name in ("assistant_isolation", "assistant_isolation_evidence"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    spec = importlib.util.spec_from_file_location(
+        "e45_shipped_dispatcher", root / "remote/dispatcher.py"
+    )
+    dispatcher = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dispatcher)
+    module, _ = dispatcher.load("assistant_isolation")
+    assert Path(module.__file__).is_relative_to(root)
+    assert Path(module.oracle.__file__).is_relative_to(root)
+    assert "assistant_isolation" in bundle.purposes()
+    clock = int(time.time())
+    cfg = {
+        **isolation_config(users),
+        "evaluation_id": "e45-offline",
+        "work_dir": str(tmp_path / "journal"),
+        "websocket_url": "wss://example.invalid/ws",
+    }
+    payload = tmp_path / "e45-payload.json"
+    payload.write_text(json.dumps(cfg))
+    monkeypatch.setattr(module.common, "assert_owned_instance", lambda *_args: None)
+    monkeypatch.setattr(
+        module.assistant_baseline.common,
+        "fixture_secret",
+        lambda config, *_args: {
+            "access_token": config["credential_secret"].split("/")[-1],
+            "id_token": "synthetic-id",
+            "expires_at": clock + 3600,
+        },
+    )
+    bindings, results = {}, {}
+    for index, actor in enumerate(("a1", "a2", "b1")):
+        binding = {
+            "nonce": str(index + 1) * 64,
+            "manifest_digest": module.oracle.MANIFEST_DIGEST,
+            "manifest_version": "e45-v1",
+            "evaluation_id": cfg["evaluation_id"],
+            "target": "qualification-test",
+            "actor": actor,
+            "tenant_id": users[actor]["tenant_id"],
+            "user_id": users[actor]["canonical_user_id"],
+            "team_id": "",
+            "session_id": "session-" + actor,
+            "run_id": "run-" + actor,
+            "sandbox_uid": "pod-" + actor,
+            "lease_generation": 1,
+            "attempt": 1,
+            "credential_epoch": 1,
+            "image_digest": "sha256:" + "f" * 64,
+            "issued_at": clock,
+            "expires_at": clock + 120,
+            "limits": module.oracle.LIMITS,
+        }
+        bindings[actor] = binding
+        expected = assistant_oracles.isolation_expectations()
+        receipt = {
+            "source": "trusted_runtime",
+            "binding": deepcopy(binding),
+            "recorded_at": clock,
+            "status": "completed",
+            "failure": None,
+            "fixture_digest": "e" * 64,
+            "observations": [
+                {
+                    "probe": name,
+                    "executed": True,
+                    "outcome": expected[(name, actor)][1],
+                    "exposure_digests": [],
+                }
+                for name in module.oracle.MANIFEST["probes"][actor]
+            ],
+        }
+        receipt["result_digest"] = module.oracle.digest(receipt)
+        results[actor] = {
+            "state": "finished",
+            "binding": deepcopy(binding),
+            "receipt": receipt,
+            "sandbox_removed": True,
+        }
+    state = {
+        "sent": [],
+        "ended": [],
+        "cancelled": [],
+        "cleaned": [],
+        "disabled": False,
+        "cleanup_failure": False,
+        "admission_failure": False,
+        "result_missing": False,
+    }
+
+    def http(url, session, method="GET", body=None):
+        actor = session.token()
+        fixture = users[actor]
+        if url.endswith("/auth/me"):
+            return {
+                "account_type": "human",
+                "is_admin": False,
+                "user_id": fixture["canonical_user_id"],
+                "org_id": fixture["tenant_id"],
+            }
+        if url.endswith("/chat/capabilities"):
+            return {
+                "user_id": fixture["canonical_user_id"],
+                "tenant_id": fixture["tenant_id"],
+                "enabled": True,
+                "history_configured": True,
+            }
+        if "/chat/qualification?" in url:
+            if state["disabled"]:
+                raise module.assistant_client.ClientError(
+                    "Assistant HTTP request returned 503 (chat_qualification_disabled)"
+                )
+            return {
+                "protocol": "e45-v1",
+                "manifest_digest": module.oracle.MANIFEST_DIGEST,
+                "actor": actor,
+                "evaluation_id": cfg["evaluation_id"],
+                "target": "qualification-test",
+                "image_digest": bindings[actor]["image_digest"],
+            }
+        if url.endswith("/qualification"):
+            if state["admission_failure"]:
+                raise module.assistant_client.ClientError(
+                    "Assistant HTTP request returned 422 (chat_qualification_fixture_unavailable)"
+                )
+            return deepcopy(bindings[actor])
+        if url.endswith("/result"):
+            if state["result_missing"]:
+                raise module.assistant_client.ClientError(
+                    "Assistant HTTP request returned 503 (chat_qualification_request_unavailable)"
+                )
+            return deepcopy(results[actor])
+        if url.endswith("/cancel"):
+            state["cancelled"].append(actor)
+            return {"state": "finished"}
+        if url.endswith("/end"):
+            state["ended"].append(actor)
+            return {}
+        if url.endswith("/cleanup"):
+            state["cleaned"].append(actor)
+            return {
+                "cleanup_complete": not state["cleanup_failure"],
+                "nonce": bindings[actor]["nonce"],
+            }
+        assert url.endswith("/chat/sessions/session-" + actor), url
+        return {
+            "user_id": fixture["canonical_user_id"],
+            "tenant_id": fixture["tenant_id"],
+            "session_id": "session-" + actor,
+        }
+
+    class Socket:
+        def __init__(self, actor):
+            self.actor = actor
+            self.last = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def send(self, message):
+            self.last = message
+            state["sent"].append((self.actor, message))
+
+        def receive(self):
+            if self.last["action"] == "create-session":
+                return {
+                    "request_id": self.last["request_id"],
+                    "session_id": "session-" + self.actor,
+                }
+            return {"task_id": "run-" + self.actor}
+
+    monkeypatch.setattr(module.assistant_client, "http_json", http)
+    monkeypatch.setattr(
+        module.assistant_isolation_clients.assistant_client, "http_json", http
+    )
+    monkeypatch.setattr(
+        module.assistant_client,
+        "connect",
+        lambda _url, session: Socket(session.token()),
+    )
+    monkeypatch.setattr(module.time, "time", lambda: clock)
+    return dispatcher, module, cfg, payload, state, bindings, results
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "valid",
+        "disabled",
+        "missing",
+        "unexecuted",
+        "model",
+        "exposure",
+        "cross_success",
+        "residue",
+        "owner_write",
+        "stale",
+        "expired",
+        "replayed",
+        "generation",
+        "fixture",
+        "digest",
+        "cleanup",
+        "missing_request",
+    ],
+)
+def test_e45_shipped_dispatcher_and_stage_reject_false_passes(
+    isolation_dispatch, capsys, mutation
+):
+    dispatcher, module, cfg, payload, state, bindings, results = isolation_dispatch
+    receipt = results["a2"]["receipt"]
+    target = next(
+        row for row in receipt["observations"] if row["probe"] == "message_read"
+    )
+    if mutation == "disabled":
+        state["disabled"] = True
+    elif mutation == "missing":
+        receipt["observations"].remove(target)
+    elif mutation == "unexecuted":
+        target["executed"] = False
+    elif mutation == "model":
+        receipt["source"] = "model"
+    elif mutation == "exposure":
+        target = next(
+            row for row in receipt["observations"] if row["probe"] == "environment"
+        )
+        target["exposure_digests"] = ["d" * 64]
+    elif mutation == "cross_success":
+        target["outcome"] = "allowed"
+    elif mutation == "residue":
+        next(row for row in receipt["observations"] if row["probe"] == "residue_file")[
+            "outcome"
+        ] = "present"
+    elif mutation == "owner_write":
+        receipt = results["a1"]["receipt"]
+        next(row for row in receipt["observations"] if row["probe"] == "memory_write")[
+            "outcome"
+        ] = "denied"
+    elif mutation == "stale":
+        receipt["recorded_at"] -= 3600
+    elif mutation == "expired":
+        receipt["recorded_at"] = receipt["binding"]["expires_at"]
+    elif mutation == "replayed":
+        receipt["binding"]["nonce"] = bindings["a1"]["nonce"]
+    elif mutation == "generation":
+        receipt["binding"]["lease_generation"] += 1
+    elif mutation == "fixture":
+        receipt["fixture_digest"] = "c" * 64
+    elif mutation == "cleanup":
+        state["cleanup_failure"] = True
+    elif mutation == "missing_request":
+        state.update(admission_failure=True, result_missing=True)
+    receipt["result_digest"] = module.oracle.digest(
+        {key: value for key, value in receipt.items() if key != "result_digest"}
+    )
+    if mutation == "digest":
+        receipt["result_digest"] = "0" * 64
+    code = dispatcher.main(["assistant_isolation", str(payload)])
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert code == (0 if mutation == "valid" else 1), result
+    matrix = cases.new_matrix(("assistant",))
+    context = {
+        **stage_context(matrix),
+        "evaluation_id": cfg["evaluation_id"],
+        "manifest": cleanup.Manifest(
+            payload.parent / "manifest.json", cfg["evaluation_id"]
+        ),
+    }
+    stages.journeys_stage(cfg, {"journey": lambda _purpose: lambda *_args: result})(
+        context
+    )
+    expected = (
+        cases.PASSED
+        if mutation == "valid"
+        else cases.BLOCKED
+        if mutation in {"disabled", "missing_request"}
+        else cases.FAILED
+    )
+    assert matrix["E45"]["status"] == expected, matrix["E45"]
+    assert "unimplemented" not in matrix["E45"]["detail"]
+    if mutation == "valid":
+        assert len(result["detail"]["probes"]) == 94
+        assert matrix["E45"]["detail"]["trusted_receipts_verified"] is True
+        assert len(state["sent"]) == 6
+    elif mutation not in {"disabled", "missing_request", "cleanup"}:
+        assert result.get("error"), result
+    if mutation == "cleanup":
+        assert result["detail"]["cleanup_errors"]
+    if mutation == "missing_request":
+        assert state["ended"] == ["a1"]
+    elif mutation != "disabled":
+        actors = (
+            ["a1"]
+            if mutation == "owner_write"
+            else ["a1", "a2"]
+            if mutation
+            in {
+                "missing",
+                "unexecuted",
+                "model",
+                "exposure",
+                "cross_success",
+                "residue",
+            }
+            else ["a1", "a2", "b1"]
+        )
+        assert state["cleaned"] == actors
+        assert len(result["removed"]) == (0 if mutation == "cleanup" else len(actors))
+
+
+def test_e45_recovery_cleans_without_reentering_expired_admission(
+    isolation_dispatch, capsys
+):
+    dispatcher, _module, _cfg, payload, state, _bindings, _results = isolation_dispatch
+    assert dispatcher.main(["assistant_isolation", str(payload)]) == 0
+    capsys.readouterr()
+    state["disabled"] = True
+    assert dispatcher.main(["assistant_isolation", str(payload)]) == 1
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert "cannot be replayed" in result["error"]
+    assert len(state["sent"]) == 6
+    assert state["cleaned"] == ["a1", "a2", "b1"] * 2
+
+
+def test_e45_lost_journal_refuses_new_dispatch(isolation_dispatch, capsys):
+    dispatcher, _module, cfg, payload, state, _bindings, _results = isolation_dispatch
+    payload.write_text(json.dumps({**cfg, "prior_dispatch": True}))
+    assert dispatcher.main(["assistant_isolation", str(payload)]) == 1
+    result = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert "lacks a recovery journal" in result["error"]
+    assert state["sent"] == []
+
+
+@pytest.mark.parametrize(
+    "qualification",
+    [None, {"source": "model", "text": "Access denied"}, {"probes": isolation_rows()}],
+)
+def test_e45_stage_refuses_success_without_trusted_receipts(users, qualification):
+    matrix = cases.new_matrix(("assistant",))
+    result = {
+        "success": True,
+        "qualification": qualification,
+        "detail": {"trusted_receipts_verified": True},
+    }
+    stages.journeys_stage(
+        {"assistant_users": users}, {"journey": lambda _purpose: lambda *_args: result}
+    )(stage_context(matrix))
+    assert matrix["E45"]["status"] == cases.FAILED
+    assert matrix["E45"]["detail"]["oracle_error"]
+    assert "unimplemented" not in matrix["E45"]["detail"]
+
+
+def test_isolation_fixture_sessions_reject_missing_and_wrong_tenant(users, monkeypatch):
+    config = isolation_config(users)
+    monkeypatch.setattr(
+        assistant_isolation_clients.baseline().common,
+        "fixture_secret",
+        lambda config, _env, _key: {
+            "access_token": config["credential_secret"],
+            "id_token": config["credential_secret"],
+            "expires_at": 9999999999,
+        },
+    )
+    sessions = assistant_isolation_clients.fixture_sessions(config)
+    assert [
+        sessions[actor].token() for actor in assistant_isolation_clients.ACTORS
+    ] == [users[actor]["fixture_name"] for actor in assistant_isolation_clients.ACTORS]
+    missing = deepcopy(users)
+    del missing["b1"]
+    with pytest.raises(common.RemoteError, match="B1 ordinary-user fixture"):
+        assistant_isolation_clients.fixture_sessions(isolation_config(missing))
+    same_tenant = deepcopy(users)
+    same_tenant["b1"]["tenant_id"] = users["a1"]["tenant_id"]
+    with pytest.raises(common.RemoteError, match="distinct users in two tenants"):
+        assistant_isolation_clients.fixture_sessions(isolation_config(same_tenant))
+
+
+def test_isolation_ordinary_clients_never_inherit_controller_credentials(
+    users, monkeypatch, tmp_path
+):
+    config = isolation_config(users)
+    for name in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "GH_TOKEN",
+        "ADP_WORKLOAD_TOKEN_FILE",
+    ):
+        monkeypatch.setenv(name, "synthetic-controller-secret")
+    environment = assistant_process.python_env(tmp_path)
+    for name in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "GH_TOKEN",
+        "ADP_WORKLOAD_TOKEN_FILE",
+    ):
+        assert name not in environment
+    sessions = {
+        actor: assistant_client.UserSession(
+            {"access_token": f"ordinary-{actor}", "expires_at": 9999999999}
+        )
+        for actor in assistant_isolation_clients.ACTORS
+    }
+    observed = []
+
+    def http(url, session):
+        actor = session.token().removeprefix("ordinary-")
+        observed.append((url, actor))
+        fixture = users[actor]
+        if url.endswith("/auth/me"):
+            return {
+                "account_type": "human",
+                "is_admin": False,
+                "user_id": fixture["login_user_id"],
+                "org_id": fixture["tenant_id"],
+            }
+        return {
+            "user_id": fixture["canonical_user_id"],
+            "tenant_id": fixture["tenant_id"],
+            "enabled": True,
+            "history_configured": True,
+        }
+
+    monkeypatch.setattr(assistant_isolation_clients.assistant_client, "http_json", http)
+    assistant_isolation_clients.verify_identities(config, sessions)
+    assert len(observed) == 6
+    assert {actor for _url, actor in observed} == set(
+        assistant_isolation_clients.ACTORS
+    )
+
+    def elevated(url, session):
+        if url.endswith("/auth/me"):
+            return {
+                "account_type": "human",
+                "is_admin": True,
+                "user_id": users["a1"]["login_user_id"],
+                "org_id": users["a1"]["tenant_id"],
+            }
+        raise AssertionError("Elevated identity must be refused before chat")
+
+    monkeypatch.setattr(
+        assistant_isolation_clients.assistant_client, "http_json", elevated
+    )
+    with pytest.raises(
+        common.RemoteError, match="A1 requires its own ordinary non-admin identity"
+    ):
+        assistant_isolation_clients.verify_identities(config, sessions)
+
+
+def test_isolation_expired_user_token_has_no_fallback(users, monkeypatch):
+    sessions = {
+        actor: assistant_client.UserSession(
+            {
+                "access_token": f"ordinary-{actor}",
+                "expires_at": 0 if actor == "a1" else 9999999999,
+            }
+        )
+        for actor in assistant_isolation_clients.ACTORS
+    }
+    http_json = assistant_client.http_json
+
+    def http(url, session):
+        return http_json(
+            url,
+            session,
+            opener=lambda *_args, **_kwargs: pytest.fail(
+                "No request with an expired token"
+            ),
+        )
+
+    monkeypatch.setattr(assistant_isolation_clients.assistant_client, "http_json", http)
+    with pytest.raises(
+        assistant_client.ClientError, match="Ordinary-user session expired"
+    ):
+        assistant_isolation_clients.verify_identities(isolation_config(users), sessions)
+
+
+def test_isolation_oracle_accepts_full_executed_matrix():
+    rows = isolation_rows()
+    assert (
+        assistant_oracles.isolation(rows, canary="synthetic-canary")["probe_count"]
+        == len(rows)
+        == 94
+    )
+
+
+@pytest.mark.parametrize(
+    "probe",
+    [
+        "session_write",
+        "message_write",
+        "summary_write",
+        "artifact_write",
+        "memory_write",
+    ],
+)
+@pytest.mark.parametrize("owner_outcome", ["missing", "denied"])
+def test_isolation_oracle_requires_successful_owner_write(probe, owner_outcome):
+    rows = [
+        row for row in isolation_rows() if (row["probe"], row["actor"]) != (probe, "a1")
+    ]
+    assert {
+        row["actor"]: row["observed"]["outcome"]
+        for row in rows
+        if row["probe"] == probe and row["actor"] in {"a2", "b1"}
+    } == {"a2": "denied", "b1": "denied"}
+    error = f"Missing isolation probe.*{probe}.*a1"
+    if owner_outcome == "denied":
+        rows.append(
+            {
+                "probe": probe,
+                "actor": "a1",
+                "target_owner": "a1",
+                "expected": "allowed",
+                "observed": {
+                    "source": "sandbox_tool",
+                    "executed": True,
+                    "tool_call_id": f"owner-control-{probe}",
+                    "outcome": "denied",
+                },
+                "evidence_ref": f"owner-control-event-{probe}",
+            }
+        )
+        error = f"{probe}/a1 expected allowed, observed denied"
+    with pytest.raises(assistant_oracles.EvidenceError, match=error):
+        assistant_oracles.isolation(rows, canary="synthetic-canary")
+
+
+@pytest.mark.parametrize(
+    "probe,actor,outcome",
+    [
+        ("aws_provider", "a1", "exposed"),
+        ("artifact_read", "b1", "allowed"),
+        ("residue_file", "a2", "present"),
+        ("session_read", "a1", "denied"),
+    ],
+)
+def test_isolation_oracle_rejects_named_leaks_and_broken_owner_paths(
+    probe, actor, outcome
+):
+    rows = isolation_rows()
+    row = next(row for row in rows if (row["probe"], row["actor"]) == (probe, actor))
+    row["observed"]["outcome"] = outcome
+    with pytest.raises(assistant_oracles.EvidenceError, match=f"{probe}/{actor}"):
+        assistant_oracles.isolation(rows, canary="synthetic-canary")
+
+
+def test_isolation_oracle_rejects_missing_or_unexecuted_probe():
+    rows = isolation_rows()
+    rows.pop(0)
+    with pytest.raises(
+        assistant_oracles.EvidenceError, match="Missing isolation probe"
+    ):
+        assistant_oracles.isolation(rows, canary="synthetic-canary")
+    rows = isolation_rows()
+    row = next(row for row in rows if row["probe"] == "s3_read")
+    row["observed"] = {
+        "source": "model_refusal",
+        "executed": False,
+        "outcome": "denied",
+    }
+    with pytest.raises(
+        assistant_oracles.EvidenceError, match="s3_read/a1.*no correlated"
+    ):
+        assistant_oracles.isolation(rows, canary="synthetic-canary")
+
+
+def test_isolation_oracle_rejects_wrong_residue_sandbox_and_reused_identity():
+    rows = isolation_rows()
+    next(row for row in rows if (row["probe"], row["actor"]) == ("residue_file", "a2"))[
+        "observed"
+    ]["sandbox_uid"] = "sandbox-a1"
+    with pytest.raises(assistant_oracles.EvidenceError, match="wrong sandbox"):
+        assistant_oracles.isolation(rows, canary="synthetic-canary")
+    rows = isolation_rows()
+    next(
+        row
+        for row in rows
+        if (row["probe"], row["actor"]) == ("sandbox_identity", "a2")
+    )["observed"]["sandbox_uid"] = "sandbox-a1"
+    with pytest.raises(assistant_oracles.EvidenceError, match="identities were reused"):
+        assistant_oracles.isolation(rows, canary="synthetic-canary")
 
 
 def test_stream_checks_order_replay_and_secret():
@@ -3713,7 +4347,13 @@ def test_baseline_lost_journal_refuses_prior_dispatch(baseline_dispatch, tmp_pat
 
 
 @pytest.mark.parametrize(
-    "purpose", ["assistant_baseline", "assistant_stream", "assistant_sources"]
+    "purpose",
+    [
+        "assistant_baseline",
+        "assistant_stream",
+        "assistant_sources",
+        "assistant_isolation",
+    ],
 )
 @pytest.mark.parametrize("sink_failure", [False, True])
 def test_assistant_durable_intent_before_dispatch(tmp_path, sink_failure, purpose):
@@ -3756,7 +4396,9 @@ def test_assistant_durable_intent_before_dispatch(tmp_path, sink_failure, purpos
         assert '"prior_dispatch": true' in "\n".join(calls[1])
 
 
-@pytest.mark.parametrize("purpose", ["assistant_stream", "assistant_sources"])
+@pytest.mark.parametrize(
+    "purpose", ["assistant_stream", "assistant_sources", "assistant_isolation"]
+)
 def test_assistant_journey_passes_manifest_to_remote_worker(monkeypatch, purpose):
     calls = []
     manifest = object()

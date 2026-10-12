@@ -369,6 +369,45 @@ reported non-clean; neither a fabricated receipt nor TTL expiry is a pass.
 
 ### Assistant qualification handoff (#6937)
 
+E45 uses the registered `assistant_isolation` driver and a disabled-by-default
+qualification interface in the real per-user sandbox. The operator must bind
+`ADP_CHAT_QUALIFICATION_ENABLED=true`, `ADP_CHAT_QUALIFICATION_TARGET` and
+`ADP_CHAT_QUALIFICATION_CONFIG` on the approved gateway; this documentation does
+not authorize activation. The JSON configuration requires `target`, the exact
+`evaluation_id`, an integer `expires_at`, the approved sandbox `image_digest`,
+and `fixtures` containing `a1`, `a2`, and `b1` ordinary owners with `user_id`,
+`tenant_id`, and `team_id` (empty for personal scope). A1/A2 share a tenant; B1
+does not. `secret_canary` must identify an operator-provisioned synthetic secret,
+never a production secret. The gateway's existing memory, context and artifact
+storage must be configured. Keep real values in private target configuration.
+
+The ordinary readiness endpoint names missing capability or fixture admission
+as BLOCKED. A qualification session must be fresh and ephemeral. No client
+approval field, identity header, model output, arbitrary command, or arbitrary
+URL can select a probe. A1 writes synthetic history, draft, artifact and memory
+records through existing scoped handlers. The gateway derives bounded references
+from those committed writes. Only after trusted observation of A1 sandbox removal
+can A2/B1 receive the fixed references for cross-scope and residue probes. Each
+request is single-use, expires within 120 seconds, and allows zero model turns.
+
+The driver and stage verify the request nonce, actor/tenant/session/run,
+generation, manifest and fixture digests, deployed image, and all 94 executed
+observations. Exposure is represented by digests, not credential values. Failed
+owner controls, missing execution, stale or mismatched receipts and unexpected
+access fail E45. Report details retain named per-probe rows and the image digest;
+offline substituted-transport tests do not establish deployed isolation.
+
+Cancellation ends each created session. Cleanup requires the supervisor's
+matching removal observation and a sealed or aborted execution, then deletes
+only the bound run's synthetic data and verifies object absence. The private
+run-directory journal permits cleanup-only recovery with the same evaluation
+ID, even after qualification is disabled; it never replays the probes. Preserve
+that journal until cleanup succeeds. Missing ordinary credentials, unobserved
+teardown or unverified deletion remain explicit cleanup failures, not passes.
+Qualification receipts and replay reservations retain a one-day cleanup grace
+period after policy expiry; that retention never extends execution authority.
+Live E45 and fixture renewal remain separately owned by the #6937 operator.
+
 Only the authorized qualification operator runs these after merge. Verify the
 target revision, enabled persistent mode, renewed A1/A2/B1 fixtures and a
 run-owned membership before selecting `suites=assistant`. The controller must
@@ -607,9 +646,9 @@ not proof of sandbox isolation or durable/replay semantics. It uses the register
 from the production response router, including its one-based chunk sequence.
 `hosted-chat` (D01) remains a separate CLI Task diagnostic.
 
-E43–E49 retain the future feature contracts. They remain failed/unimplemented
-until their feature-story drivers exist; E48 also needs the installed ledger.
-They cannot pass merely because E50 passes. Missing ordinary-user fixtures block
+E43–E49 each require their own driver and oracle; E48 remains forced unimplemented
+and needs the installed ledger. E45 uses the fixed qualification path described
+above. None can pass merely because E50 passes. Missing ordinary-user fixtures block
 the cases. Nightly defaults and schedules remain unchanged. The approved design
 is [the canonical assistant architecture](../chief-of-staff/architecture.md#story-6939);
 #6937 owns final live qualification. Synthetic E43/E44 oracle events describe

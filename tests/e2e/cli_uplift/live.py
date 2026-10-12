@@ -307,7 +307,12 @@ def _run_worker(ssm, cfg, install):
                 if plan != recovery_plan(payload):
                     raise ports_module.PortError("Budget recovery plan mismatch")
             manifest.record_diagnostic(purpose, plan)
-        if purpose in {"assistant_baseline", "assistant_stream", "assistant_sources"}:
+        if purpose in {
+            "assistant_baseline",
+            "assistant_stream",
+            "assistant_sources",
+            "assistant_isolation",
+        }:
             if manifest is None:
                 raise ports_module.PortError(
                     "Assistant journey requires a durable manifest"
@@ -635,6 +640,7 @@ def _journey(ssm, cfg, install, journeys=None, *, fault_controller=None):
                 "assistant_baseline",
                 "assistant_stream",
                 "assistant_sources",
+                "assistant_isolation",
             }:
                 return worker(instance_id, purpose, payload, manifest=ctx["manifest"])
             if purpose == "assistant_sessions":

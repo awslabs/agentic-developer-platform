@@ -24,6 +24,7 @@ full acceptance red, which is the correct state for work that does not exist.
 from __future__ import annotations
 
 import shlex
+import time
 
 from . import (
     assistant_fault_control,
@@ -993,6 +994,20 @@ def journeys_stage(cfg, ports):
             }
             if evidence.get("error"):
                 detail = {**detail, "error": evidence["error"]}
+            if case_id == "E45" and evidence.get("success"):
+                try:
+                    detail = {
+                        **detail,
+                        **assistant_oracles.isolation_receipts(
+                            evidence.get("qualification"),
+                            cfg.get("assistant_users") or {},
+                            ctx.get("evaluation_id"),
+                            now=int(time.time()),
+                        ),
+                    }
+                except assistant_oracles.EvidenceError as error:
+                    evidence = {**evidence, "success": False}
+                    detail = {**detail, "oracle_error": str(error)}
             if case_id in {"E43", "E44"} and evidence.get("success"):
                 try:
                     if case_id == "E43":
@@ -1111,10 +1126,21 @@ def journeys_stage(cfg, ports):
                     **detail,
                     "oracle_error": "E47 fault reconciliation evidence is incomplete",
                 }
-            if case_id in {"E45", "E48"}:
+            if case_id == "E48":
                 evidence = {**evidence, "success": False}
                 detail = {**detail, "unimplemented": True}
             status = cases.PASSED if evidence.get("success") else cases.FAILED
+            if (
+                case_id == "E45"
+                and evidence.get("stage") == "blocked"
+                and evidence.get("success") is False
+                and not evidence.get("error")
+                and detail.get("status") == "BLOCKED"
+                and str(detail.get("unavailable_capability", "")).startswith(
+                    "chat_qualification_"
+                )
+            ):
+                status = cases.BLOCKED
             if (
                 case_id in {"E28", "E37"}
                 and evidence.get("stage") == "blocked"

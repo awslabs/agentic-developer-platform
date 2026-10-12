@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
@@ -51,6 +52,14 @@ from src.agentauth.chat_history_store import ChatHistoryExpiredError, ChatHistor
 from src.agentauth.chat_history_summary import ChatSummaryWriter, SummaryAppend
 from src.agentauth.chat_history_write import AssistantAppend, ChatHistoryConflictError, ChatHistoryWriter
 from src.agentauth.chat_memory import ChatMemoryConflictError, ChatMemoryStore, MemoryId, MemorySearch, MemoryWrite
+from src.agentauth.chat_qualification import (
+    ChatQualification,
+    QualificationClaim,
+    QualificationLookup,
+    QualificationRequest,
+    QualificationResult,
+    QualificationUnavailableError,
+)
 from src.agentauth.chat_session_acl import AclWrite, ChatSessionAclConflictError, ChatSessionAclWriter
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_supervisor_resume import resume_supervisor_turn
@@ -67,10 +76,13 @@ from src.agentauth.installation_status import unavailable_installation_status
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.work_routes import PROOF_HEADER, verify_producer
 from src.agentauth.workload import WORKLOAD_HEADER, KubernetesWorkloadVerifier, WorkloadRefusedError, WorkloadUnavailableError
+from src.auth.dependencies import get_current_user
+from src.orchestration import chat_history
 from src.orchestration.intake_wiring import _get_context_table
 from src.shared.database import get_db, get_session_factory
 from src.shared.identity.workspaces import primary_team_for_workspace
 from src.shared.models.organization import User
+from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(tags=["chat-data"])
 
@@ -106,6 +118,8 @@ def contract_errors(function):
     async def wrapped(*args, **kwargs):
         try:
             return await function(*args, **kwargs)
+        except QualificationUnavailableError as error:
+            raise HTTPException(503, detail={"error": str(error)}, headers={"Cache-Control": "no-store"}) from None
         except ChatHistoryConflictError:
             raise HTTPException(409, detail={"error": "chat_history_conflict"}, headers={"Cache-Control": "no-store"}) from None
         except ChatMemoryConflictError:
@@ -316,6 +330,118 @@ def bound_bearer(request: Request, services=Depends(runtime)) -> str:
 
 
 Capability = Annotated[str, Depends(bound_bearer)]
+
+
+@router.post("/chat/sessions/{session_id}/qualification", dependencies=[Depends(enabled)])
+@contract_errors
+async def request_qualification(
+    session_id: str,
+    body: QualificationRequest,
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+):
+    await chat_history.owned_session(session_id, user, table, db)
+    result = await run_in_threadpool(ChatQualification(*services).issue, user, session_id, body, now=clock())
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/chat/qualification", dependencies=[Depends(enabled)])
+@contract_errors
+async def qualification_readiness(evaluation_id: Identifier, user: Annotated[TokenContext, Depends(get_current_user)], services=Depends(runtime)):
+    result = await run_in_threadpool(ChatQualification(*services).readiness, user, evaluation_id, now=clock())
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/chat/data/qualification/fixtures", dependencies=[Depends(enabled)])
+@contract_errors
+async def qualification_fixtures(
+    body: QualificationClaim, token: Capability, services=Depends(runtime), memory=Depends(memory_table), storage=Depends(artifact_storage)
+):
+    from src.agentauth.chat_qualification_fixtures import QualificationFixtures
+
+    result = await run_in_threadpool(QualificationFixtures(ChatQualification(*services), memory, *storage).capture, token, body, now=clock())
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/chat/sessions/{session_id}/qualification/cleanup", dependencies=[Depends(enabled)])
+@contract_errors
+async def cleanup_qualification(
+    session_id: Identifier,
+    body: QualificationRequest,
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    services=Depends(runtime),
+    memory=Depends(memory_table),
+    storage=Depends(artifact_storage),
+    table=Depends(chat_history.store),
+    db: AsyncSession = Depends(get_db),
+):
+    from src.agentauth.chat_qualification_fixtures import QualificationFixtures
+
+    await chat_history.owned_session(session_id, user, table, db)
+    result = await run_in_threadpool(
+        QualificationFixtures(ChatQualification(*services), memory, *storage).cleanup, user, session_id, body, now=clock()
+    )
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/chat/sessions/{session_id}/qualification/cancel", dependencies=[Depends(enabled)])
+@contract_errors
+async def cancel_qualification(
+    session_id: str,
+    body: QualificationRequest,
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+):
+    await chat_history.owned_session(session_id, user, table, db)
+    result = await run_in_threadpool(ChatQualification(*services).cancel, user, session_id, body, now=clock())
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/chat/data/qualification/claim", dependencies=[Depends(enabled)])
+@contract_errors
+async def claim_qualification(body: QualificationClaim, token: Capability, services=Depends(runtime)):
+    result = await run_in_threadpool(ChatQualification(*services).claim, token, body, now=clock())
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/chat/data/qualification/pending", dependencies=[Depends(enabled)])
+@contract_errors
+async def pending_qualification(body: QualificationLookup, token: Capability, services=Depends(runtime)):
+    result = await run_in_threadpool(ChatQualification(*services).pending, token, body, now=clock())
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/chat/data/qualification/active", dependencies=[Depends(enabled)])
+@contract_errors
+async def active_qualification(body: QualificationClaim, token: Capability, services=Depends(runtime)):
+    result = await run_in_threadpool(ChatQualification(*services).active, token, body, now=clock())
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
+
+
+@router.post("/v1/chat/data/qualification/result", dependencies=[Depends(enabled)])
+@contract_errors
+async def collect_qualification(body: QualificationResult, token: Capability, services=Depends(runtime)):
+    result = await run_in_threadpool(ChatQualification(*services).collect, token, body, now=clock())
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/chat/sessions/{session_id}/qualification/result", dependencies=[Depends(enabled)])
+@contract_errors
+async def qualification_result(
+    session_id: str,
+    body: QualificationRequest,
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+):
+    await chat_history.owned_session(session_id, user, table, db)
+    result = await run_in_threadpool(ChatQualification(*services).result, user, session_id, body, now=clock())
+    return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
 
 
 async def _read_installation(request: Request, token: str, services, db: AsyncSession, operation: str):
@@ -845,9 +971,11 @@ async def exchange_chat(body: ExchangeRequest, request: Request, services=Depend
         now=now,
     )
     token = await run_in_threadpool(capabilities.issue, launch.run_id, pod, now=now)
+    qualification = await run_in_threadpool(ChatQualification(*services).for_runtime, launch, now=now)
     return JSONResponse(
         {
             "capability": token,
+            **({"qualification_required": True} if qualification else {}),
             "run_id": launch.run_id,
             "session_id": launch.session_id,
             "attempt": launch.attempt,

@@ -4,6 +4,7 @@ import { buildSync } from 'esbuild';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import { prepareSandboxTurn, startSandboxTurn } from './sandbox-entrypoint';
 import { SandboxDataRuntime } from './sandbox-data';
+import * as qualification from './sandbox-qualification';
 
 jest.mock('../lib/projectedWorkloadToken', () => ({ readIdentityToken: jest.fn(() => 'sandbox.workload.token') }));
 
@@ -43,6 +44,25 @@ describe('fixed-template sandbox executable', () => {
   });
   afterEach(() => jest.restoreAllMocks());
 
+  it('runs only the fixed executor when authenticated bootstrap selects qualification', async () => {
+    jest.spyOn(ChatDataClient.prototype, 'qualificationRequired').mockReturnValue(true);
+    const execute = jest.spyOn(qualification, 'executeSandboxQualification').mockResolvedValue();
+    await startSandboxTurn(env);
+    expect(nextTurn).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(modelDecision).not.toHaveBeenCalled();
+    expect(prepareData).not.toHaveBeenCalled();
+  });
+
+  it('cannot fall back to model execution after qualification fails', async () => {
+    jest.spyOn(ChatDataClient.prototype, 'qualificationRequired').mockReturnValue(true);
+    jest.spyOn(qualification, 'executeSandboxQualification').mockRejectedValue(new ChatDataError('unavailable'));
+    await expect(startSandboxTurn(env)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(ChatDataClient.prototype.submitTurnResult).toHaveBeenCalledWith({ outcome: 'failed' });
+    expect(modelDecision).not.toHaveBeenCalled();
+    expect(prepareData).not.toHaveBeenCalled();
+  });
+
   it('packages the admitted executable in the agent image with the sandbox-only Node command', () => {
     const root = join(__dirname, '..', '..');
     const script = join(root, 'chat-sandbox-entrypoint');
@@ -78,8 +98,12 @@ describe('fixed-template sandbox executable', () => {
       'src/complex-task-chat/gateway/chat-model-stream.ts',
       'src/complex-task-chat/memory/gateway-memory.ts',
       'src/complex-task-chat/memory/tools.ts',
+      'src/complex-task-chat/qualification-contract.ts',
+      'src/complex-task-chat/qualification-data.ts',
+      'src/complex-task-chat/qualification-diagnostics.ts',
       'src/complex-task-chat/sandbox-data.ts',
       'src/complex-task-chat/sandbox-entrypoint.ts',
+      'src/complex-task-chat/sandbox-qualification.ts',
       'src/complex-task-chat/sandbox-session-heartbeat.ts',
       'src/complex-task-chat/sandbox-turn.ts',
       'src/control-envelope.ts',
@@ -90,7 +114,8 @@ describe('fixed-template sandbox executable', () => {
     ]);
     expect(result.metafile!.outputs[Object.keys(result.metafile!.outputs)[0]].imports.map(item => item.path))
       .toEqual(expect.arrayContaining(['zod', 'node:fs']));
-    const allowedImports = new Set(['zod', 'node:crypto', 'node:fs', 'crypto', 'fs', 'fs/promises', 'path']);
+    const allowedImports = new Set(['zod', 'node:crypto', 'node:fs', 'crypto', 'fs', 'fs/promises', 'path',
+      'node:timers/promises', 'node:child_process', 'node:fs/promises', 'node:net']);
     expect(result.metafile!.outputs[Object.keys(result.metafile!.outputs)[0]].imports.every(item => allowedImports.has(item.path))).toBe(true);
   });
 

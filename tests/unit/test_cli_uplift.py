@@ -4151,6 +4151,7 @@ def test_assistant_only_reports_gaps_without_allocating_ec2(
                 "assistant_faults",
                 "assistant_stream",
                 "assistant_sources",
+                "assistant_isolation",
             }
         ),
     )
@@ -5129,7 +5130,6 @@ def test_every_purpose_a_stage_can_ask_for_is_shipped_or_named_as_missing():
     assert sorted(asked - shipped) == [
         "agent_task",
         "assistant_installations",
-        "assistant_isolation",
         "bedrock_rungs",
         "github_app",
         "github_login",

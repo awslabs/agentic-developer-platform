@@ -387,8 +387,8 @@ def worker():
                 )
                 response = client.getresponse()
                 if response.status != request.get("expected_status", 200):
-                    raise assistant_client.ClientError(
-                        f"Assistant HTTP request returned {response.status}"
+                    raise assistant_client.http_failure(
+                        response.status, response.read(8192)
                     )
                 data = response.read(1024 * 1024 + 1)
                 if len(data) > 1024 * 1024:

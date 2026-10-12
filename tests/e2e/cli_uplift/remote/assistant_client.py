@@ -17,6 +17,19 @@ class ClientError(ValueError):
     pass
 
 
+def http_failure(status, data=b""):
+    message = f"Assistant HTTP request returned {status}"
+    try:
+        code = json.loads(data).get("detail", {}).get("error", "")
+        if isinstance(code, str) and re.fullmatch(
+            r"chat_qualification_[a-z_]{1,100}", code
+        ):
+            message += f" ({code})"
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return ClientError(message)
+
+
 class UserSession:
     def __init__(self, tokens, refresh=None, clock=time.time):
         self.tokens = tokens
@@ -122,7 +135,7 @@ def http_json(
                 raise ClientError("Assistant HTTP response exceeds limit")
             return json.loads(data)
     except urllib.error.HTTPError as exc:
-        raise ClientError(f"Assistant HTTP request returned {exc.code}") from None
+        raise http_failure(exc.code, exc.read(8192)) from None
 
 
 def websocket_url(url, session):

@@ -35,6 +35,7 @@ PURPOSES = {
     "assistant_faults": ("assistant_faults", {}),
     "assistant_stream": ("assistant_stream", {}),
     "assistant_sources": ("assistant_sources", {}),
+    "assistant_isolation": ("assistant_isolation", {}),
     "hosted_coding": ("hosted_coding", {}),
     "hierarchy_lifecycle": ("hierarchy_lifecycle", {}),
     "knowledge_lifecycle": ("knowledge_lifecycle", {}),
