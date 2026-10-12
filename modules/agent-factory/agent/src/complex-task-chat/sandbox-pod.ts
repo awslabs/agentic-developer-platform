@@ -108,7 +108,8 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
           { name: 'ADP_WORKLOAD_TOKEN_FILE', value: '/var/run/adp-model/token' },
           { name: 'CLAUDE_CONFIG_DIR', value: '/tmp/workspace/.claude' },
           { name: 'HOME', value: '/tmp/workspace' },
-          ...(persistent ? [{ name: 'KIROCREW_HOME', value: '/tmp/workspace' },
+          ...(persistent ? [{ name: 'ADP_EXECUTOR', value: 'sandbox-loop' },
+            { name: 'KIROCREW_HOME', value: '/tmp/workspace' },
             { name: 'ADP_RUN_ID', value: input.runBindingId! }] : []),
         ],
         volumeMounts: [

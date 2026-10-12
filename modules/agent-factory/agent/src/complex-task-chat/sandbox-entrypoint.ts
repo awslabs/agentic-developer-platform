@@ -4,6 +4,7 @@ import { SandboxDataRuntime } from './sandbox-data';
 import { executeSandboxTurn } from './sandbox-turn';
 import { withSessionHeartbeat } from './sandbox-session-heartbeat';
 import { executeSandboxQualification } from './sandbox-qualification';
+import { SANDBOX_GATEWAY_URL } from './sandbox-gateway-binding';
 
 const sensitiveEnvironment = [
   'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN',
@@ -27,12 +28,13 @@ async function admittedClient(
     env.ARTIFACT_STRATEGY !== 'gateway' ||
     env.ADP_WORKLOAD_TOKEN_FILE !== '/var/run/adp-model/token' ||
     !env.ADP_CHAT_DATA_URL ||
+    (env.ADP_RUN_ID !== undefined && env.ADP_CHAT_DATA_URL !== SANDBOX_GATEWAY_URL) ||
     sensitiveEnvironment.some(key => env[key] !== undefined)
   ) {
     throw new Error('Chat sandbox requires credential-free scoped identity and gateway ports');
   }
   admission.signal?.throwIfAborted();
-  const client = new ChatDataClient({ baseUrl: env.ADP_CHAT_DATA_URL, workloadToken, signal: admission.signal });
+  const client = new ChatDataClient({ baseUrl: env.ADP_CHAT_DATA_URL, workloadToken, signal: admission.signal, crewRunId: env.ADP_RUN_ID });
   const now = admission.now ?? (() => performance.now());
   const sleep = admission.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const deadline = now() + 20_000;
@@ -50,13 +52,30 @@ async function admittedClient(
     }
   }
   if (!scope) throw new Error('Chat sandbox admission unavailable');
-  return { client, scope };
+  if (env.ADP_RUN_ID === undefined || client.qualificationRequired()) return { client, scope };
+  const timeout = AbortSignal.timeout(10_000);
+  const signal = admission.signal ? AbortSignal.any([admission.signal, timeout]) : timeout;
+  const modelDeadline = now() + 10_000;
+  for (;;) {
+    admission.signal?.throwIfAborted();
+    try {
+      const model = await client.modelDecision(signal);
+      if (model.runId !== scope.run_id || !model.modelId || model.generation < 1) throw new ChatDataError('scope_mismatch');
+      return { client, scope, model };
+    } catch (error) {
+      admission.signal?.throwIfAborted();
+      const remaining = modelDeadline - now();
+      if (signal.aborted || !(error instanceof ChatDataError) || error.code !== 'unavailable' || remaining <= 0) throw error;
+      await sleep(Math.min(250, remaining));
+    }
+  }
 }
 
-async function prepareClient(client: ChatDataClient, scope: Awaited<ReturnType<ChatDataClient['sessionScope']>>) {
+async function prepareClient(client: ChatDataClient, scope: Awaited<ReturnType<ChatDataClient['sessionScope']>>,
+  readyModel?: Awaited<ReturnType<ChatDataClient['modelDecision']>>) {
   if (client.qualificationRequired()) throw new ChatDataError('scope_mismatch');
   const turn = await client.nextTurn();
-  const model = await client.modelDecision();
+  const model = readyModel ?? await client.modelDecision();
   if (model.runId !== scope.run_id || !model.modelId || model.generation < 1) {
     throw new Error('Chat sandbox model scope unavailable');
   }
@@ -69,12 +88,22 @@ export async function prepareSandboxTurn(
   workloadToken?: () => Promise<string>,
   admission: { now?: () => number; sleep?: (ms: number) => Promise<void>; signal?: AbortSignal } = {},
 ) {
-  const { client, scope } = await admittedClient(env, workloadToken, admission);
-  return prepareClient(client, scope);
+  const { client, scope, model } = await admittedClient(env, workloadToken, admission);
+  return prepareClient(client, scope, model);
 }
 
 export async function startSandboxTurn(env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal): Promise<void> {
-  const { client, scope } = await admittedClient(env, undefined, { signal });
+  if (env.ADP_EXECUTOR === 'claude-code' || env.ADP_EXECUTOR === 'kirocrew') {
+    throw new Error(`ADP_EXECUTOR ${env.ADP_EXECUTOR} is not built in this image`);
+  }
+  if (env.ADP_EXECUTOR !== undefined && env.ADP_EXECUTOR !== 'sandbox-loop') {
+    throw new Error(`Unknown ADP_EXECUTOR: ${env.ADP_EXECUTOR}`);
+  }
+  return executeSandboxLoop(env, signal);
+}
+
+async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<void> {
+  const { client, scope, model } = await admittedClient(env, undefined, { signal });
   if (client.qualificationRequired()) {
     try {
       await client.nextTurn();
@@ -85,7 +114,7 @@ export async function startSandboxTurn(env: NodeJS.ProcessEnv = process.env, sig
     }
     return;
   }
-  let prepared = await prepareClient(client, scope);
+  let prepared = await prepareClient(client, scope, model);
   let retained: Awaited<ReturnType<typeof executeSandboxTurn>> | undefined;
   for (;;) {
     let following: Awaited<ReturnType<ChatDataClient['nextMailboxTurn']>> = null;

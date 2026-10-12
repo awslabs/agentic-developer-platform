@@ -73,6 +73,7 @@ const modelReplySchema = z.object({
       status: z.literal('proposed'),
       decision: z.object({
         runtime_posture: z.literal('enforcing'),
+        principal_kind: z.literal('human'), principal_id: identifier,
         invocation_id: identifier,
         tenant_id: identifier,
         resolved_model_id: z.string().min(1),
@@ -238,6 +239,7 @@ export interface ChatDataClientConfig {
   baseUrl: string;
   workloadToken: () => Promise<string>;
   allowHttp?: boolean;
+  crewRunId?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** Wait primitive used before the bounded rate-limit retry; injectable for tests. */
@@ -247,6 +249,7 @@ export interface ChatDataClientConfig {
 export class ChatDataClient {
   readonly #origin: string;
   readonly #workloadToken: () => Promise<string>;
+  readonly #crewRunId?: string;
   readonly #timeoutMs: number;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #signal?: AbortSignal;
@@ -261,6 +264,10 @@ export class ChatDataClient {
     } catch {
       throw new ChatDataError('invalid_request');
     }
+    if (config.crewRunId !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(config.crewRunId)) {
+      throw new ChatDataError('invalid_request');
+    }
+    this.#crewRunId = config.crewRunId;
     this.#workloadToken = config.workloadToken;
     this.#signal = config.signal;
     this.#timeoutMs = config.timeoutMs ?? 15_000;
@@ -475,7 +482,7 @@ export class ChatDataClient {
     });
   }
 
-  async modelDecision(): Promise<{ modelId: string; runId: string; tenantId: string; generation: number }> {
+  async modelDecision(signal?: AbortSignal): Promise<{ modelId: string; runId: string; tenantId: string; generation: number }> {
     return this.#withBinding(async binding => {
       if (!binding.lease_generation || !binding.attempt) throw new ChatDataError('invalid_response');
       const nonce = randomBytes(32).toString('hex');
@@ -485,12 +492,12 @@ export class ChatDataClient {
       };
       const raw = await this.#request('decision', JSON.stringify({
         run_id: binding.run_id, session_id: binding.session_id, nonce, model_policy_contract: 1,
-      }), headers, false, 'model');
+      }), headers, false, 'model', undefined, signal);
       const reply = modelReplySchema.safeParse(raw);
       if (!reply.success) throw new ChatDataError('invalid_response');
       const keysRaw = await this.#request('keys', JSON.stringify({
         run_id: binding.run_id, session_id: binding.session_id,
-      }), headers, false, 'model');
+      }), headers, false, 'model', undefined, signal);
       const keys = modelKeysSchema.safeParse(keysRaw);
       if (!keys.success) throw new ChatDataError('invalid_response');
       const { result, assertion } = reply.data;
@@ -524,7 +531,7 @@ export class ChatDataClient {
     const bounded = AbortSignal.any([signal, ...(this.#signal ? [this.#signal] : [])]);
     const client = new ChatDataClient({
       baseUrl: this.#origin, allowHttp: this.#origin.startsWith('http:'),
-      workloadToken: this.#workloadToken, timeoutMs: this.#timeoutMs,
+      workloadToken: this.#workloadToken, crewRunId: this.#crewRunId, timeoutMs: this.#timeoutMs,
       signal: bounded, sleep: async ms => { await delay(ms, undefined, { signal: bounded }); },
     });
     client.#binding = this.#binding;
@@ -665,11 +672,13 @@ export class ChatDataClient {
     const digest = createHash('sha256').update(snapshot).digest('hex');
     return this.#withBinding(async binding => {
       if (!binding.lease_generation || !binding.attempt) throw new ChatDataError('invalid_response');
+      if ((binding.session_mode === 'persistent') !== (this.#crewRunId !== undefined)) throw new ChatDataError('scope_mismatch');
       const raw = await this.#request('invoke', JSON.stringify({
         run_id: binding.run_id, session_id: binding.session_id, operation_id: operationId, request: JSON.parse(snapshot),
         ...(deliverResponse ? { deliver_response: true } : {}),
       }), {
         Authorization: `Bearer ${binding.capability}`, 'X-Adp-Workload-Token': await this.#readWorkloadToken(), Accept: MODEL_STREAM_TYPE,
+        ...(this.#crewRunId ? { 'x-agent-runid': this.#crewRunId } : {}),
       }, false, 'model', { binding: { run_id: binding.run_id, session_id: binding.session_id,
         lease_generation: binding.lease_generation, operation_id: operationId, request_digest: digest }, onText });
       const parsed = modelReceiptSchema.safeParse(raw);

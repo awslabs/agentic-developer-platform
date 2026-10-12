@@ -84,6 +84,14 @@ describe('scoped model decision transport', () => {
     await expect(client.modelDecision()).rejects.toMatchObject({ code });
   });
 
+  it('refuses a signed decision without a human owner', async () => {
+    approved({ model_policy: { posture: 'enforcing', posture_verified: true, status: 'proposed',
+      decision: { runtime_posture: 'enforcing', invocation_id: 'run-a', tenant_id: 'tenant-a',
+        principal_kind: 'service_account', principal_id: 'another-owner', resolved_model_id: model } } });
+    await expect(client.modelDecision()).rejects.toMatchObject({ code: 'invalid_response' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('accepts a second session lease bound to a fresh run attempt', async () => {
     const nextLease = { ...binding, lease_generation: 2 };
     fetchMock.mockResolvedValueOnce(json(nextLease)).mockImplementationOnce(async (_url, options) =>
@@ -125,6 +133,20 @@ describe('scoped model decision transport', () => {
     fetchMock.mockResolvedValueOnce(json({ ...binding, lease_generation: 2, expires_at: NOW / 1000 + 580 }));
     await expect(client.modelDecision()).rejects.toMatchObject({ code: 'scope_mismatch' });
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('cancels an in-flight model readiness request without contacting a second route', async () => {
+    fetchMock.mockResolvedValueOnce(json(binding));
+    await client.sessionScope();
+    const cancellation = new AbortController();
+    fetchMock.mockImplementationOnce(async (_url, options) => {
+      expect(options?.signal).toBeDefined();
+      cancellation.abort();
+      options!.signal!.throwIfAborted();
+      throw new Error('unexpected request');
+    });
+    await expect(client.modelDecision(cancellation.signal)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('does not send a model request when the sandbox workload token disappears', async () => {

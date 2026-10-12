@@ -92,10 +92,14 @@ test('Crew home uses only the supplied owner-bound claim, separate from bounded 
   expect(crew.spec.volumes).toContainEqual({ name: 'scratch', emptyDir: { sizeLimit: '2Gi' } });
   expect(crew.spec.containers[0].volumeMounts).toContainEqual({ name: 'crew-home', mountPath: '/tmp/workspace' });
   expect(crew.spec.containers[0].env).toContainEqual({ name: 'KIROCREW_HOME', value: '/tmp/workspace' });
+  expect(crew.spec.containers[0].env).toContainEqual({ name: 'ADP_EXECUTOR', value: 'sandbox-loop' });
   expect(crew.spec.containers[0].env).toContainEqual({ name: 'ADP_RUN_ID', value: '00000000-0000-4000-8000-000000000001' });
+  expect(crew.spec.containers[0].env).toContainEqual({ name: 'ADP_CHAT_DATA_URL', value: 'https://chat-sandbox-gateway.adp-gateway.svc:8443' });
+  expect(JSON.stringify(crew)).not.toMatch(/AWS_ROLE_ARN|AWS_WEB_IDENTITY_TOKEN_FILE|AWS_ACCESS_KEY_ID|SIGV4_PROXY_TARGET|ADP_BEDROCK_VIA|envFrom|secretKeyRef/);
   const ephemeral = buildSandboxPod({ ...assignment, ownerKey }, gatewayBinding);
   expect(ephemeral.spec.volumes).not.toContainEqual(expect.objectContaining({ name: 'crew-home' }));
   expect(ephemeral.spec.containers[0].env).not.toContainEqual(expect.objectContaining({ name: 'KIROCREW_HOME' }));
+  expect(ephemeral.spec.containers[0].env).not.toContainEqual(expect.objectContaining({ name: 'ADP_EXECUTOR' }));
   expect(ephemeral.spec.containers[0].env).not.toContainEqual(expect.objectContaining({ name: 'ADP_RUN_ID' }));
 });
 

@@ -1,4 +1,5 @@
-import { readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join, relative } from 'node:path';
 import { buildSync } from 'esbuild';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
@@ -63,6 +64,30 @@ describe('fixed-template sandbox executable', () => {
     expect(prepareData).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['bogus', 'Unknown ADP_EXECUTOR: bogus'],
+    ['claude-code', 'ADP_EXECUTOR claude-code is not built in this image'],
+    ['kirocrew', 'ADP_EXECUTOR kirocrew is not built in this image'],
+  ])('exits nonzero and logs a clear startup error for executor %s', (executor, message) => {
+    const root = join(__dirname, '..', '..');
+    const directory = mkdtempSync(join(root, '.sandbox-selector-'));
+    try {
+      const bundle = join(directory, 'entrypoint.cjs');
+      buildSync({ entryPoints: [join(__dirname, 'sandbox-entrypoint.ts')], bundle: true,
+        platform: 'node', target: 'node22', format: 'cjs', packages: 'external', outfile: bundle });
+      const result = spawnSync(process.execPath, [bundle], {
+        encoding: 'utf8', timeout: 5000, env: { ADP_EXECUTOR: executor },
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stdout).toBe('');
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+    expect(sessionScope).not.toHaveBeenCalled();
+    expect(nextTurn).not.toHaveBeenCalled();
+  });
+
   it('packages the admitted executable in the agent image with the sandbox-only Node command', () => {
     const root = join(__dirname, '..', '..');
     const script = join(root, 'chat-sandbox-entrypoint');
@@ -103,6 +128,8 @@ describe('fixed-template sandbox executable', () => {
       'src/complex-task-chat/qualification-diagnostics.ts',
       'src/complex-task-chat/sandbox-data.ts',
       'src/complex-task-chat/sandbox-entrypoint.ts',
+      'src/complex-task-chat/sandbox-gateway-binding.ts',
+      'src/complex-task-chat/sandbox-gateway-network.ts',
       'src/complex-task-chat/sandbox-qualification.ts',
       'src/complex-task-chat/sandbox-session-heartbeat.ts',
       'src/complex-task-chat/sandbox-turn.ts',
@@ -117,6 +144,8 @@ describe('fixed-template sandbox executable', () => {
     const allowedImports = new Set(['zod', 'node:crypto', 'node:fs', 'crypto', 'fs', 'fs/promises', 'path',
       'node:timers/promises', 'node:child_process', 'node:fs/promises', 'node:net']);
     expect(result.metafile!.outputs[Object.keys(result.metafile!.outputs)[0]].imports.every(item => allowedImports.has(item.path))).toBe(true);
+    expect(Object.keys(result.metafile!.inputs).every(path => !path.includes('node_modules/@aws-sdk/') &&
+      !path.includes('node_modules/@smithy/'))).toBe(true);
   });
 
   it('bootstraps only from projected workload identity and the protected gateway turn', async () => {
@@ -148,6 +177,14 @@ describe('fixed-template sandbox executable', () => {
     expect(modelDecision).not.toHaveBeenCalled();
   });
 
+  it('refuses a persistent model endpoint outside the trusted gateway before bootstrap', async () => {
+    await expect(prepareSandboxTurn({ ...env, ADP_RUN_ID: '00000000-0000-4000-8000-000000000001',
+      ADP_CHAT_DATA_URL: 'https://bedrock-runtime.us-east-1.amazonaws.com' },
+    async () => 'sandbox.workload.token')).rejects.toThrow('credential-free scoped identity and gateway ports');
+    expect(sessionScope).not.toHaveBeenCalled();
+    expect(nextTurn).not.toHaveBeenCalled();
+  });
+
   it('refuses a model policy decision bound to another run', async () => {
     modelDecision.mockResolvedValue({ modelId: 'approved-model', runId: 'run-other', tenantId: 'tenant-a', generation: 1 });
     await expect(prepareSandboxTurn(env, async () => 'sandbox.workload.token')).rejects.toThrow('model scope unavailable');
@@ -166,6 +203,52 @@ describe('fixed-template sandbox executable', () => {
     expect(nextTurn).toHaveBeenCalledTimes(1);
     expect(modelDecision).toHaveBeenCalledTimes(1);
   });
+
+  it('waits for the persistent model route before reading the first turn', async () => {
+    const persistent = { ...env, ADP_RUN_ID: '00000000-0000-4000-8000-000000000001',
+      ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443' };
+    modelDecision.mockRejectedValueOnce(new ChatDataError('unavailable', 503))
+      .mockRejectedValueOnce(new ChatDataError('unavailable', 503));
+    nextTurn.mockImplementationOnce(async () => {
+      expect(modelDecision).toHaveBeenCalledTimes(3);
+      return accepted as Awaited<ReturnType<ChatDataClient['nextTurn']>>;
+    });
+    let elapsed = 0;
+    const sleep = jest.fn(async (ms: number) => { elapsed += ms; });
+    await expect(prepareSandboxTurn(persistent, async () => 'sandbox.workload.token', {
+      now: () => elapsed, sleep,
+    })).resolves.toMatchObject({ turn: accepted });
+    expect(elapsed).toBe(500);
+    expect(nextTurn).toHaveBeenCalledTimes(1);
+    expect(modelDecision).toHaveBeenCalledTimes(3);
+  });
+
+  it('expires unavailable persistent model readiness within ten seconds without reading the turn', async () => {
+    const persistent = { ...env, ADP_RUN_ID: '00000000-0000-4000-8000-000000000001',
+      ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443' };
+    modelDecision.mockRejectedValue(new ChatDataError('unavailable', 503));
+    let elapsed = 0;
+    const sleep = jest.fn(async (ms: number) => { elapsed += ms; });
+    await expect(prepareSandboxTurn(persistent, async () => 'sandbox.workload.token', {
+      now: () => elapsed, sleep,
+    })).rejects.toMatchObject({ code: 'unavailable', status: 503 });
+    expect(elapsed).toBe(10_000);
+    expect(nextTurn).not.toHaveBeenCalled();
+    expect(prepareData).not.toHaveBeenCalled();
+  });
+
+  it.each([new ChatDataError('denied', 403), new ChatDataError('denied', 404)])(
+    'does not retry refused persistent model readiness (%s)', async failure => {
+      const persistent = { ...env, ADP_RUN_ID: '00000000-0000-4000-8000-000000000001',
+        ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443' };
+      modelDecision.mockRejectedValue(failure);
+      const sleep = jest.fn();
+      await expect(prepareSandboxTurn(persistent, async () => 'sandbox.workload.token', { sleep })).rejects.toBe(failure);
+      expect(modelDecision).toHaveBeenCalledTimes(1);
+      expect(nextTurn).not.toHaveBeenCalled();
+      expect(sleep).not.toHaveBeenCalled();
+    },
+  );
 
   it('expires a missing admission without ever reading model or turn data', async () => {
     sessionScope.mockRejectedValue(new ChatDataError('denied', 404));
@@ -211,16 +294,18 @@ describe('fixed-template sandbox executable', () => {
     expect(modelDecision).toHaveBeenCalledTimes(1);
   });
 
-  it('executes one delegated turn and waits for its scoped history write before exiting', async () => {
+  it.each([undefined, 'sandbox-loop'])('executes one delegated turn with selector %s and waits for its scoped history write', async executor => {
     const invoke = jest.spyOn(ChatDataClient.prototype, 'invokeModel').mockResolvedValue({
       content: [{ type: 'text', text: 'Owner reply' }], stopReason: 'end_turn', modelId: 'approved-model',
       usage: { input_tokens: 3, output_tokens: 2, estimated_usd: '0.01' },
     });
     const record = jest.spyOn(SandboxDataRuntime.prototype, 'record').mockResolvedValue();
-    await expect(startSandboxTurn(env)).resolves.toBeUndefined();
+    await expect(startSandboxTurn({ ...env, ADP_EXECUTOR: executor })).resolves.toBeUndefined();
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke.mock.calls[0].slice(2)).toEqual([undefined, true]);
     expect(record).toHaveBeenCalledWith('Owner reply');
+    expect(nextTurn).toHaveBeenCalledTimes(1);
+    expect(modelDecision).toHaveBeenCalledTimes(1);
   });
 
   it('reports only a failure outcome and preserves the original error when reporting also fails', async () => {

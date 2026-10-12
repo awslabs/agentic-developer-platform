@@ -1,0 +1,488 @@
+{
+  "version": 2,
+  "issue": 7200,
+  "updated_at": "2026-10-12T11:53:31.356Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/proxy-switch",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep ordinary chat turns working while selecting an executor",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S03-AC01-c1",
+        "COS-S03-AC01-t1",
+        "COS-S03-AC05-c1",
+        "COS-S03-AC05-t1",
+        "COS-S03-AC01-t2"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Keep model identity and spending within the gateway",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S03-AC02-c1",
+        "COS-S03-AC02-c-wire",
+        "COS-S03-AC02-t1",
+        "COS-S03-AC02-t2",
+        "COS-S03-AC03-c1",
+        "COS-S03-AC03-t1",
+        "COS-S03-AC03-t2"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P3",
+      "title": "Avoid losing the first turn while the gateway starts",
+      "status": "done",
+      "taskIds": [
+        "COS-S03-AC04-c1",
+        "COS-S03-AC04-t1",
+        "COS-S03-AC04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Confirm persistent behavior without claiming a live rollout",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S03-AC06-c1",
+        "COS-S03-AC06-t1",
+        "COS-S03-AC06-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S03-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S03-AC01",
+      "title": "Preserve the existing sandbox-loop path when dispatching executor selections",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts"
+      ],
+      "note": "Existing implementation preserved; focused tests and both builds pass on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep ordinary chat turns working while selecting an executor"
+      },
+      "commits": [
+        "3cf011b"
+      ],
+      "started_at": "2026-10-12T11:28:29.212Z",
+      "finished_at": "2026-10-12T11:30:33.724Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; focused tests and both builds pass on the prepared merge."
+    },
+    {
+      "id": "COS-S03-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S03-AC01",
+      "title": "Verify unchanged ephemeral turns and gateway admission in entrypoint unit and local container fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S03-AC01-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.test.ts"
+      ],
+      "note": "Unit and bundled-executable checks passed in the 291-test run. Actual container verification remains separate under AC01-t2.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep ordinary chat turns working while selecting an executor"
+      },
+      "started_at": "2026-10-12T11:30:33.724Z",
+      "finished_at": "2026-10-12T11:30:33.724Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Unit and bundled-executable checks passed in the 291-test run. Actual container verification remains separate under AC01-t2."
+    },
+    {
+      "id": "COS-S03-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S03-AC02",
+      "title": "Bind the model adapter to the gateway-issued run, owner, and generation without in-pod signing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.ts"
+      ],
+      "note": "Existing implementation preserved; identity and model-client fixtures pass. Live owner matching was not tested.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep model identity and spending within the gateway"
+      },
+      "commits": [
+        "567a2d3"
+      ],
+      "started_at": "2026-10-12T11:30:33.724Z",
+      "finished_at": "2026-10-12T11:33:20.829Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; identity and model-client fixtures pass. Live owner matching was not tested."
+    },
+    {
+      "id": "COS-S03-AC02-c-wire",
+      "kind": "code",
+      "criterion": "COS-S03-AC02",
+      "title": "Connect the persistent pod launch binding to the admitted model adapter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts"
+      ],
+      "note": "Existing ADP_RUN_ID wiring preserved; affected tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep model identity and spending within the gateway"
+      },
+      "started_at": "2026-10-12T11:33:20.829Z",
+      "finished_at": "2026-10-12T11:33:20.829Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Existing ADP_RUN_ID wiring preserved; affected tests pass."
+    },
+    {
+      "id": "COS-S03-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S03-AC02",
+      "title": "Verify gateway identity and model-route requests with emulator identity fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S03-AC02-c1",
+        "COS-S03-AC02-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.model.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.invoke.test.ts"
+      ],
+      "note": "Passed in the 291-test prepared-merge run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep model identity and spending within the gateway"
+      },
+      "started_at": "2026-10-12T11:33:20.829Z",
+      "finished_at": "2026-10-12T11:33:20.829Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the 291-test prepared-merge run."
+    },
+    {
+      "id": "COS-S03-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S03-AC02",
+      "title": "Reject forged run and owner identity in the gateway-client fixture",
+      "status": "done",
+      "covers": [
+        "COS-S03-AC02-c1",
+        "COS-S03-AC02-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.model.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.invoke.test.ts"
+      ],
+      "note": "Local rejection fixtures passed; fake-gateway results do not establish live owner enforcement.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep model identity and spending within the gateway"
+      },
+      "started_at": "2026-10-12T11:33:20.829Z",
+      "finished_at": "2026-10-12T11:33:20.829Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Local rejection fixtures passed; fake-gateway results do not establish live owner enforcement."
+    },
+    {
+      "id": "COS-S03-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S03-AC03",
+      "title": "Ensure pod model requests use gateway-only transport and no provider credential path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts"
+      ],
+      "note": "Existing gateway-origin and credential-free pod behavior preserved; relevant local tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep model identity and spending within the gateway"
+      },
+      "commits": [
+        "907703e"
+      ],
+      "started_at": "2026-10-12T11:33:20.829Z",
+      "finished_at": "2026-10-12T11:34:52.096Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Existing gateway-origin and credential-free pod behavior preserved; relevant local tests pass."
+    },
+    {
+      "id": "COS-S03-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S03-AC03",
+      "title": "Verify no signer or direct provider route in pod and gateway-client unit fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S03-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.test.ts"
+      ],
+      "note": "Manifest, gateway-origin and bundle checks passed on the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep model identity and spending within the gateway"
+      },
+      "started_at": "2026-10-12T11:34:52.096Z",
+      "finished_at": "2026-10-12T11:34:52.096Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Manifest, gateway-origin and bundle checks passed on the prepared merge."
+    },
+    {
+      "id": "COS-S03-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S03-AC03",
+      "title": "Verify direct Bedrock access is denied by deployed egress policy",
+      "status": "blocked",
+      "covers": [
+        "COS-S03-AC03-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned deployed-target validation remains pending; not performed in this repair assignment.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep model identity and spending within the gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned deployed-target validation remains pending; not performed in this repair assignment."
+    },
+    {
+      "id": "COS-S03-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S03-AC04",
+      "title": "Wait up to ten seconds for gateway model readiness before accepting the first turn",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.ts"
+      ],
+      "note": "Existing persistent preflight preserved; delayed-readiness, timeout and denial tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Avoid losing the first turn while the gateway starts"
+      },
+      "commits": [
+        "afb6f3b"
+      ],
+      "started_at": "2026-10-12T11:34:52.096Z",
+      "finished_at": "2026-10-12T11:37:20.119Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Existing persistent preflight preserved; delayed-readiness, timeout and denial tests pass."
+    },
+    {
+      "id": "COS-S03-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S03-AC04",
+      "title": "Verify delayed gateway readiness before first turn with an emulator fixture",
+      "status": "done",
+      "covers": [
+        "COS-S03-AC04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.test.ts"
+      ],
+      "note": "Passed on the prepared merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Avoid losing the first turn while the gateway starts"
+      },
+      "started_at": "2026-10-12T11:37:20.119Z",
+      "finished_at": "2026-10-12T11:37:20.119Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the prepared merge."
+    },
+    {
+      "id": "COS-S03-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S03-AC04",
+      "title": "Verify readiness timeout and denial do not consume or dispatch a turn",
+      "status": "done",
+      "covers": [
+        "COS-S03-AC04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.model.test.ts"
+      ],
+      "note": "Timeout, denial and cancellation fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Avoid losing the first turn while the gateway starts"
+      },
+      "started_at": "2026-10-12T11:37:20.119Z",
+      "finished_at": "2026-10-12T11:37:20.119Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Timeout, denial and cancellation fixtures passed on the prepared merge."
+    },
+    {
+      "id": "COS-S03-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S03-AC05",
+      "title": "Reject unknown and unbuilt executors at startup instead of falling back",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts"
+      ],
+      "note": "Existing implementation preserved; startup rejection tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep ordinary chat turns working while selecting an executor"
+      },
+      "commits": [
+        "c543019"
+      ],
+      "started_at": "2026-10-12T11:37:20.119Z",
+      "finished_at": "2026-10-12T11:38:33.518Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; startup rejection tests pass."
+    },
+    {
+      "id": "COS-S03-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S03-AC05",
+      "title": "Verify bogus and unavailable executor startup exits with clear errors",
+      "status": "done",
+      "covers": [
+        "COS-S03-AC05-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.test.ts"
+      ],
+      "note": "Subprocess checks for bogus, claude-code and kirocrew passed on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep ordinary chat turns working while selecting an executor"
+      },
+      "started_at": "2026-10-12T11:38:33.518Z",
+      "finished_at": "2026-10-12T11:38:33.518Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Subprocess checks for bogus, claude-code and kirocrew passed on the prepared merge."
+    },
+    {
+      "id": "COS-S03-AC06-c1",
+      "kind": "code",
+      "criterion": "COS-S03-AC06",
+      "title": "Keep persistent look-up replies connected to the admitted gateway path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.ts"
+      ],
+      "note": "Existing persistent executor selection and cancellation-scoped Crew identity preserved; local fixtures pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Confirm persistent behavior without claiming a live rollout"
+      },
+      "commits": [
+        "41c5169"
+      ],
+      "started_at": "2026-10-12T11:38:33.518Z",
+      "finished_at": "2026-10-12T11:41:26.935Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Existing persistent executor selection and cancellation-scoped Crew identity preserved; local fixtures pass."
+    },
+    {
+      "id": "COS-S03-AC06-t1",
+      "kind": "test",
+      "criterion": "COS-S03-AC06",
+      "title": "Verify persistent reply and provider-traffic absence in deployed dev logs",
+      "status": "blocked",
+      "covers": [
+        "COS-S03-AC06-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned post-deployment acceptance remains pending. Local tests do not establish live acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Confirm persistent behavior without claiming a live rollout"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned post-deployment acceptance remains pending. Local tests do not establish live acceptance."
+    },
+    {
+      "id": "COS-S03-AC06-t2",
+      "kind": "test",
+      "criterion": "COS-S03-AC06",
+      "title": "Verify persistent look-up replies and gateway invocation with a local emulator fixture",
+      "status": "done",
+      "covers": [
+        "COS-S03-AC06-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-persistent-turns.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.invoke.test.ts"
+      ],
+      "note": "Persistent-turn and invocation fixtures passed in the 291-test prepared-merge run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Confirm persistent behavior without claiming a live rollout"
+      },
+      "started_at": "2026-10-12T11:41:26.935Z",
+      "finished_at": "2026-10-12T11:41:26.935Z",
+      "run_id": "orch:afe10156-dcf8-5b29-be38-40c33bec351c",
+      "attempt": 1,
+      "checkpoint_note": "Persistent-turn and invocation fixtures passed in the 291-test prepared-merge run."
+    },
+    {
+      "id": "COS-S03-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S03-AC01",
+      "title": "Run the local image under the required security context and check first-turn gateway admission",
+      "status": "blocked",
+      "covers": [
+        "COS-S03-AC01-c1"
+      ],
+      "files": [],
+      "note": "Developer-owned validation remains pending: Docker and Podman are unavailable. No container result is claimed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep ordinary chat turns working while selecting an executor"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Developer-owned validation remains pending: Docker and Podman are unavailable. No container result is claimed."
+    }
+  ]
+}

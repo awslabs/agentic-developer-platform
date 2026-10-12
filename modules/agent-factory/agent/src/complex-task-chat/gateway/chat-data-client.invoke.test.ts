@@ -46,6 +46,67 @@ describe('scoped text-model invocation transport', () => {
     } });
   });
 
+  it('routes persistent inference with only the minted Crew run header', async () => {
+    const crewRunId = '00000000-0000-4000-8000-000000000001';
+    fetchMock.mockReset().mockResolvedValueOnce(json({ ...binding, session_mode: 'persistent' }))
+      .mockResolvedValueOnce(json(receipt));
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test',
+      workloadToken: async () => 'sandbox.workload.token', crewRunId });
+    await expect(client.invokeTextModel('summary-1', request)).resolves.toMatchObject({ text: 'A summary' });
+    expect(fetchMock.mock.calls[0][1]?.headers).not.toHaveProperty('x-agent-runid');
+    expect(fetchMock.mock.calls[1][0]).toBe('https://gateway.example.test/v1/chat/model/invoke');
+    expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({ 'x-agent-runid': crewRunId });
+    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toEqual({
+      run_id: 'run-a', session_id: 'session-a', operation_id: 'summary-1', request,
+    });
+  });
+
+  it('preserves the pinned Crew identity in cancellation-scoped clients', async () => {
+    const crewRunId = '00000000-0000-4000-8000-000000000001';
+    fetchMock.mockReset().mockResolvedValueOnce(json({ ...binding, session_mode: 'persistent' }))
+      .mockResolvedValueOnce(json(receipt));
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test',
+      workloadToken: async () => 'sandbox.workload.token', crewRunId });
+    await client.sessionScope();
+    const scoped = client.withSignal(new AbortController().signal);
+    await expect(scoped.invokeTextModel('summary-1', request)).resolves.toMatchObject({ text: 'A summary' });
+    expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({ 'x-agent-runid': crewRunId });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses a missing Crew run binding before inference', async () => {
+    fetchMock.mockReset().mockResolvedValueOnce(json({ ...binding, session_mode: 'persistent' }));
+    await expect(client.invokeTextModel('summary-1', request)).rejects.toMatchObject({ code: 'scope_mismatch' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a Crew run header on an ephemeral invocation', async () => {
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test',
+      workloadToken: async () => 'sandbox.workload.token', crewRunId: '00000000-0000-4000-8000-000000000001' });
+    await expect(client.invokeTextModel('summary-1', request)).rejects.toMatchObject({ code: 'scope_mismatch' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a forged or revoked Crew run at the gateway without using another model route', async () => {
+    const crewRunId = '00000000-0000-4000-8000-000000000002';
+    fetchMock.mockReset().mockResolvedValueOnce(json({ ...binding, session_mode: 'persistent' }))
+      .mockImplementationOnce(async (_url, options) => {
+        expect(options?.headers).toMatchObject({ 'x-agent-runid': crewRunId });
+        return json({ detail: { error: 'chat_scope_refused' } }, 403);
+      });
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test',
+      workloadToken: async () => 'sandbox.workload.token', crewRunId });
+    await expect(client.invokeTextModel('summary-1', request)).rejects.toMatchObject({ code: 'denied', status: 403 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects invalid Crew run headers before bootstrap', () => {
+    expect(() => new ChatDataClient({ baseUrl: 'https://gateway.example.test',
+      workloadToken: async () => 'sandbox.workload.token', crewRunId: 'forged\r\nx-agent-runid: stolen' }))
+      .toThrow('Chat data invalid_request');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('retries a lost reply with the same operation and captured request, never a fresh paid call', async () => {
     const mutable = JSON.parse(JSON.stringify(request)) as TextModelRequest;
     fetchMock.mockImplementationOnce(async () => {
