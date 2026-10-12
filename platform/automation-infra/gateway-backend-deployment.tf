@@ -194,6 +194,30 @@ resource "aws_eks_access_policy_association" "gateway_backend" {
   depends_on = [aws_eks_access_entry.gateway_backend]
 }
 
+# The eval workflows (.github/workflows/eval-*.yml) run as this same deployment
+# identity and spawn throwaway clean-room pods in `adp-gateway-evals` (namespace
+# manifest: modules/gateway/k8s/eval-namespace.yaml; intended pod-only Role:
+# modules/agent-factory/infra/runner-rbac.tf, bound to Group
+# `adp:trusted-deployment`). This entry carries no Kubernetes groups, so that
+# Role grants it nothing, and the Admin policy above is scoped to `adp-gateway`
+# only. Grant namespace-scoped Edit in the evals namespace instead of adding the
+# group: the group is also bound in adp-gateway, adp-agents and agent-context,
+# which this identity must not gain. Edit covers the pod lifecycle, exec and log
+# verbs the harnesses use and nothing cluster-wide. Observed 2026-10-11 on flow
+# claude-desktop-6850-v2 (#7349 prerequisites) when the live qualification
+# could not reach the namespace.
+resource "aws_eks_access_policy_association" "gateway_backend_evals" {
+  count         = var.enable_gateway_backend_deployment ? 1 : 0
+  cluster_name  = var.cluster_name
+  principal_arn = aws_iam_role.gateway_backend[0].arn
+  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSEditPolicy"
+  access_scope {
+    type       = "namespace"
+    namespaces = ["adp-gateway-evals"]
+  }
+  depends_on = [aws_eks_access_entry.gateway_backend]
+}
+
 output "gateway_backend_deployment_role_arn" {
   value = var.enable_gateway_backend_deployment ? aws_iam_role.gateway_backend[0].arn : null
 }
