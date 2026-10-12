@@ -54,6 +54,11 @@ locals {
     "kms:CreateKey", "kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy", "kms:GetKeyRotationStatus",
     "kms:EnableKeyRotation", "kms:ListResourceTags", "kms:TagResource", "kms:CreateAlias", "kms:UpdateAlias",
     "kms:DeleteAlias", "kms:ListAliases",
+    # DynamoDB and AgentCore encrypt the tools table and gateway with the keys this
+    # stack creates; the creating caller must be able to hand them a data key and a
+    # grant. Other keys' policies do not admit this role, so the reach stays at the
+    # tools keys.
+    "kms:GenerateDataKey", "kms:Decrypt", "kms:Encrypt", "kms:CreateGrant", "kms:RetireGrant", "kms:ListGrants",
     "iam:CreateRole", "iam:GetRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:GetRolePolicy",
     "iam:DeleteRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole",
     "iam:TagRole", "iam:ListRoleTags", "iam:PassRole",
