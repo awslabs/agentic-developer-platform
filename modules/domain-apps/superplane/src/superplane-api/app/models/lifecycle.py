@@ -123,6 +123,7 @@ class WorkspacePartialApplyPreparation(Base):
             "workspace_id",
             "source_operation_id",
             "source_fence",
+            "owner_evidence_sha256",
             name="uq_partial_apply_preparation",
         ),
         CheckConstraint("source_fence BETWEEN 1 AND 32 AND source_version > 0"),

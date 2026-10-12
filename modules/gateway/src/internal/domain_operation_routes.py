@@ -105,6 +105,7 @@ class PartialApplyObservation(DomainScope):
     operation_id: str = Field(min_length=1, max_length=255)
     requester: str = Field(min_length=1, max_length=255)
     expected_version: int = Field(strict=True, ge=1)
+    owner_evidence_id: str | None = Field(default=None, pattern=r"^sppa1:[a-f0-9]{64}$")
 
 
 class Empty(BaseModel):

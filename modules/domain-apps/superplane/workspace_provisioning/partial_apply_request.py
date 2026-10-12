@@ -3,6 +3,7 @@
 import json
 import re
 import uuid
+from datetime import datetime, timezone
 
 from harness_jobs.allocation import allocation_id_for
 from harness_jobs.identity import OperationRequest, decode_payload, payload_digest
@@ -14,8 +15,11 @@ from .partial_apply_plan import require
 PHASE = "prepare-partial-apply"
 
 
-def preparation_identity(source, fence):
-    scope = digest([source.org_id, source.workspace_id, source.operation_id, fence])
+def preparation_identity(source, fence, evidence=None):
+    identity = [source.org_id, source.workspace_id, source.operation_id, fence]
+    if evidence is not None and evidence.get("version") == 2:
+        identity.append(evidence["record_id"])
+    scope = digest(identity)
     return str(uuid.uuid5(uuid.NAMESPACE_URL, "superplane-partial-apply:" + scope))
 
 
@@ -68,7 +72,7 @@ def preparation_request(source, evidence):
         and re.fullmatch(r"sppa1:[a-f0-9]{64}", evidence["record_id"]),
         "protected partial apply evidence required",
     )
-    identifier = preparation_identity(source, evidence["source_fence"])
+    identifier = preparation_identity(source, evidence["source_fence"], evidence)
     parameters = {
         k: v
         for k, v in previous.items()
@@ -139,6 +143,61 @@ async def source_admission(connection, *, operation_id, org_id, workspace_id):
     return source, dict(paid)
 
 
+async def expired_predecessors(
+    connection, domain, source, evidence, *, operation_id=None
+):
+    """A fresh human-approved inspection can replace only unstarted stale work.
+
+    Every older admission and attempt remains intact. A provider intent, artifact,
+    active lease, missing registration or still-fresh proof prevents succession.
+    This grants no execution authority and does not recover the paid apply.
+    """
+    rows = await connection.fetch(
+        "SELECT o.*,l.holder,l.expires_at AS lease_expiry,l.runtime_deadline "
+        "FROM harness_operations o LEFT JOIN harness_operation_leases l USING(operation_id) "
+        "WHERE o.org_id=$1 AND o.workspace_id=$2 AND o.action='provision' "
+        "AND o.request_payload::jsonb->'parameters'->>'lifecycle_phase'='prepare-partial-apply' "
+        "AND o.request_payload::jsonb->'parameters'->>'partial_apply_source_operation_id'=$3 LIMIT 6",
+        source.org_id,
+        source.workspace_id,
+        source.operation_id,
+    )
+    rows = [r for r in rows if r["operation_id"] != operation_id]
+    require(len(rows) < 5, "preparation inspection limit reached")
+    if not rows:
+        return
+    require(
+        evidence.get("version") == 2, "new preparation requires a new owner inspection"
+    )
+    checked = datetime.fromisoformat(evidence["checked_at"])
+    now = datetime.now(timezone.utc)
+    for row in rows:
+        previous = await domain.fetchrow(
+            "SELECT owner_evidence_json FROM workspace_partial_apply_preparations "
+            "WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 AND source_operation_id=$4",
+            row["operation_id"],
+            source.org_id,
+            source.workspace_id,
+            source.operation_id,
+        )
+        require(previous is not None, "previous preparation registration unavailable")
+        old = json.loads(previous["owner_evidence_json"])
+        require(
+            old["record_id"] != evidence["record_id"]
+            and datetime.fromisoformat(old["expires_at"]) <= checked <= now
+            and (row["holder"] is None or row["lease_expiry"] <= now)
+            and not await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE operation_id=$1)",
+                row["operation_id"],
+            )
+            and not await domain.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM workspace_lifecycle_artifacts WHERE source_operation_id=$1)",
+                row["operation_id"],
+            ),
+            "previous preparation is fresh, active or has provider history",
+        )
+
+
 async def registration_values(
     connection, domain, *, operation_id, org_id, workspace_id
 ):
@@ -171,6 +230,10 @@ async def registration_values(
         request == expected and payload_digest(request) == row["plan_digest"],
         "preparation changed original scope or evidence",
     )
+    if evidence.get("version") == 2:
+        await expired_predecessors(
+            connection, domain, source, evidence, operation_id=operation_id
+        )
     preparation_paid = await connection.fetchrow(
         "SELECT * FROM harness_approval_consumption WHERE operation_id=$1",
         operation_id,

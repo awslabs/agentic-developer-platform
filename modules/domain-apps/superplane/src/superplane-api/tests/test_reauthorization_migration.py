@@ -56,7 +56,7 @@ async def test_reauthorization_history_is_immutable(isolated_database):
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "052_partial_apply_repair"
+        ).scalar_one() == "053_partial_preparation_refresh"
 
 
 async def test_provider_scope_preserves_history_and_refuses_downgrade(
@@ -105,7 +105,7 @@ async def test_provider_scope_preserves_history_and_refuses_downgrade(
         ).scalar_one() == 2
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "052_partial_apply_repair"
+        ).scalar_one() == "053_partial_preparation_refresh"
 
 
 async def test_daily_budget_amendment_terms_and_decision_are_immutable(
@@ -171,7 +171,7 @@ async def test_daily_budget_amendment_terms_and_decision_are_immutable(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "052_partial_apply_repair"
+        ).scalar_one() == "053_partial_preparation_refresh"
 
 
 async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
@@ -233,7 +233,7 @@ async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
         ).scalar_one() == terms
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "052_partial_apply_repair"
+        ).scalar_one() == "053_partial_preparation_refresh"
 
 
 async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgraded(
@@ -258,7 +258,7 @@ async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgrad
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "052_partial_apply_repair"
+        ).scalar_one() == "053_partial_preparation_refresh"
         assert (
             await db.execute(text("SELECT scope FROM operation_reauthorizations"))
         ).scalar_one() == "saved-plan-completion"
@@ -313,9 +313,76 @@ async def test_partial_repair_registry_and_decision_history_are_retained(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "052_partial_apply_repair"
+        ).scalar_one() == "053_partial_preparation_refresh"
         assert (
             await db.execute(
                 text("SELECT count(*) FROM workspace_partial_apply_preparations")
             )
         ).scalar_one() == 1
+
+
+async def test_fresh_preparation_migration_preserves_immutable_prior_rows(
+    isolated_database,
+):
+    _, engine, url, _, schema, _ = isolated_database
+    result = migrate(url, schema, "upgrade", "052_partial_apply_repair")
+    assert result.returncode == 0, result.stderr
+    statement = text("""INSERT INTO workspace_partial_apply_preparations
+        (operation_id,org_id,workspace_id,source_operation_id,source_fence,source_version,
+         plan_digest,original_allocation_id,owner_evidence_sha256,owner_evidence_json)
+        VALUES (:operation,'org','workspace','original-apply',1,2,:digest,'allocation',:evidence,'{}')""")
+    first = {"operation": "first", "digest": "a" * 64, "evidence": "b" * 64}
+    async with engine.begin() as db:
+        await db.execute(statement, first)
+        original = dict(
+            (
+                await db.execute(
+                    text("SELECT * FROM workspace_partial_apply_preparations")
+                )
+            )
+            .mappings()
+            .one()
+        )
+    with pytest.raises(Exception, match="uq_partial_apply_preparation"):
+        async with engine.begin() as db:
+            await db.execute(
+                statement,
+                {"operation": "fresh", "digest": "c" * 64, "evidence": "d" * 64},
+            )
+    result = migrate(url, schema, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    await engine.dispose()
+    async with engine.begin() as db:
+        assert (
+            dict(
+                (
+                    await db.execute(
+                        text("SELECT * FROM workspace_partial_apply_preparations")
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            == original
+        )
+        await db.execute(
+            statement, {"operation": "fresh", "digest": "c" * 64, "evidence": "d" * 64}
+        )
+    for mutation in [
+        "UPDATE workspace_partial_apply_preparations SET owner_evidence_json='changed'",
+        "DELETE FROM workspace_partial_apply_preparations",
+    ]:
+        with pytest.raises(Exception, match="immutable"):
+            async with engine.begin() as db:
+                await db.execute(text(mutation))
+    result = migrate(url, schema, "downgrade", "052_partial_apply_repair")
+    assert (
+        result.returncode != 0
+        and "cannot discard fresh preparation history" in result.stderr
+    )
+    async with engine.connect() as db:
+        assert (
+            await db.execute(
+                text("SELECT count(*) FROM workspace_partial_apply_preparations")
+            )
+        ).scalar_one() == 2

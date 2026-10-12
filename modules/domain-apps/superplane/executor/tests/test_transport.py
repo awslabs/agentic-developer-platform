@@ -203,7 +203,7 @@ async def test_unbound_transport_is_limited_to_actual_bootstrap_paths(tmp_path):
 
 @pytest.mark.parametrize(
     "route,read_timeout",
-    [("provider-session", 25), ("authority", 10), ("provider-preflight", 10)],
+    [("provider-session", 25), ("authority", 10), ("provider-preflight", 25)],
 )
 @pytest.mark.parametrize("failure", [None, "refused", "timeout"])
 async def test_provider_session_waits_for_bounded_issuance_without_retry(
@@ -292,8 +292,9 @@ async def test_authority_read_retries_once_with_fresh_workload_identity(
     assert len(seen) == 2 and seen[0].content == seen[1].content
 
 
+@pytest.mark.parametrize("route", ["authority", "provider-preflight"])
 async def test_authority_read_total_deadline_stops_a_hanging_transport(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, route
 ):
     import asyncio
     import superplane_executor.authority as module
@@ -322,5 +323,5 @@ async def test_authority_read_total_deadline_stops_a_hanging_transport(
         )
         monkeypatch.setattr(authority, "_headers", lambda *args, **kwargs: {})
         with pytest.raises(OperationRefused):
-            await authority.post("/internal/v1/controller-execution/authority", {})
+            await authority.post("/internal/v1/controller-execution/" + route, {})
     assert limits == [25] and len(calls) == 1

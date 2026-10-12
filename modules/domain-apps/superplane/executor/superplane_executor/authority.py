@@ -129,10 +129,14 @@ class GatewayAuthority:
         data = json.dumps(payload, separators=(",", ":")).encode()
         headers = await asyncio.to_thread(self._headers, url, data, bootstrap=bootstrap)
         options = {}
-        if path == "/internal/v1/controller-execution/provider-session":
-            # Credential issuance includes STS and current-authority checks before
-            # and after issuance. Keep the worker alive for the bounded response,
-            # below API Gateway's 29-second integration limit. Never retry it.
+        if path in {
+            "/internal/v1/controller-execution/provider-session",
+            "/internal/v1/controller-execution/provider-preflight",
+        }:
+            # Both routes revalidate current provider and preparation authority
+            # several times. Allow their bounded response below API Gateway's
+            # 29-second limit. Issuance is never retried; read-only preflight
+            # retains the single total deadline across any transport retry.
             options["timeout"] = httpx.Timeout(10, read=25)
         try:
             read_only = path in {

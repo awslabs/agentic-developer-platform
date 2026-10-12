@@ -5,6 +5,7 @@ import asyncio
 import copy
 import json
 import uuid
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -284,6 +285,9 @@ async def test_exact_repair_decision_accepts_original_distinct_approver(
     recovery = partial_apply_repair.PartialApplyRepairService(
         context.sessions, context.composition
     )
+    monkeypatch.setattr(
+        recovery, "owner_evidence_id", AsyncMock(return_value=evidence["record_id"])
+    )
     with context.actor(workspace_id=workspace.id):
         ticket = await recovery.request(
             str(workspace.id),
@@ -313,3 +317,116 @@ async def test_exact_repair_decision_accepts_original_distinct_approver(
             == original["harness_approval_consumption"]
         )
         assert await db.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+
+
+@pytest.mark.parametrize("obstruction", [None, "fresh", "active", "provider-intent"])
+async def test_new_inspection_preserves_old_admission_and_requires_unstarted_expired_proof(
+    partial, obstruction
+):
+    from harness_jobs.leases import acquire
+    from harness_jobs.execution import record_intent
+    from harness_jobs.execution_plan import admitted_steps, step_key
+
+    context, workspace, source, evidence, original, _ = partial
+    now = datetime.now(timezone.utc)
+    # Model a legitimate admission retained from an earlier clock instant. The
+    # protected transport's freshness checks are covered by Gateway tests.
+    evidence.update(
+        version=1,
+        checked_at=(now - timedelta(hours=2)).isoformat(),
+        expires_at=(
+            now + timedelta(hours=1)
+            if obstruction == "fresh"
+            else now - timedelta(hours=1)
+        ).isoformat(),
+    )
+    review, approval = await review_and_approve(partial)
+    old = await admit(partial, review, approval)
+    old_id = old["preparation_operation_id"]
+    async with context.connections.connect() as db:
+        if obstruction in {"active", "provider-intent"}:
+            lease = await acquire(
+                db, operation_id=old_id, holder="worker", attempt_id="worker"
+            )
+            if obstruction == "provider-intent":
+                record = _record(
+                    await db.fetchrow(
+                        "SELECT * FROM harness_operations WHERE operation_id=$1", old_id
+                    )
+                )
+                step = admitted_steps(record)[0]
+                await record_intent(
+                    db,
+                    lease,
+                    idempotency_key=step_key(record, step),
+                    provider=step.provider,
+                    operation_kind=step.operation_kind,
+                    target=step.target,
+                )
+                await db.execute(
+                    "UPDATE harness_operation_leases SET expires_at=$1,runtime_deadline=$1 WHERE operation_id=$2",
+                    now - timedelta(seconds=1),
+                    old_id,
+                )
+        retained = {
+            table: [
+                dict(r)
+                for r in await db.fetch(
+                    "SELECT * FROM " + table + " WHERE operation_id=$1", old_id
+                )
+            ]
+            for table in [
+                "harness_operations",
+                "harness_approval_consumption",
+                "harness_operation_leases",
+                "workspace_partial_apply_preparations",
+            ]
+        }
+    evidence.update(
+        version=2,
+        inspection_id="1" * 16,
+        record_id="sppa1:" + "a" * 64,
+        checked_at=now.isoformat(),
+        expires_at=(now + timedelta(hours=1)).isoformat(),
+    )
+    new_review, new_approval = await review_and_approve(partial)
+    assert new_review["request_id"] != review["request_id"] and new_approval != approval
+    if obstruction:
+        with pytest.raises(
+            LifecycleRefused, match="fresh, active or has provider history"
+        ):
+            await admit(partial, new_review, new_approval)
+    else:
+        fresh = await admit(partial, new_review, new_approval)
+        assert fresh["preparation_operation_id"] != old_id
+        assert (
+            fresh["source_operation_id"]
+            == old["source_operation_id"]
+            == source.operation_id
+        )
+        assert await admit(partial, new_review, new_approval) == fresh
+        with pytest.raises(LifecycleRefused):
+            await admit(partial, new_review, approval)
+    async with context.connections.connect() as db:
+        for table, rows in retained.items():
+            assert [
+                dict(r)
+                for r in await db.fetch(
+                    "SELECT * FROM " + table + " WHERE operation_id=$1", old_id
+                )
+            ] == rows
+        for table, row in original.items():
+            assert (
+                dict(
+                    await db.fetchrow(
+                        "SELECT * FROM " + table + " WHERE operation_id=$1",
+                        source.operation_id,
+                    )
+                )
+                == row
+            )
+        assert (
+            await db.fetchval("SELECT provisioning_operation_id FROM workspaces")
+            == source.operation_id
+        )
+        assert await db.fetchval("SELECT count(*) FROM workspaces") == 1

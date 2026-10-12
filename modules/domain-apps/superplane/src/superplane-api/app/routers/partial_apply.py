@@ -27,8 +27,12 @@ router = APIRouter(
 )
 
 
-class Admission(BaseModel):
+class PreparationPreview(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    owner_evidence_id: str | None = Field(default=None, pattern=r"^sppa1:[a-f0-9]{64}$")
+
+
+class Admission(PreparationPreview):
     request_id: uuid.UUID
     revision: str = Field(pattern=r"^[a-f0-9]{64}$")
     approval_id: uuid.UUID
@@ -51,10 +55,21 @@ async def call(action):
 async def preview_preparation(
     workspace_id: uuid.UUID,
     request: Request,
+    body: PreparationPreview | None = None,
     org_id: uuid.UUID = Depends(get_current_org),
     db: AsyncSession = Depends(get_session),
 ):
-    return (await call(preview(_composition(request), db, org_id, workspace_id)))[-1]
+    return (
+        await call(
+            preview(
+                _composition(request),
+                db,
+                org_id,
+                workspace_id,
+                owner_evidence_id=body.owner_evidence_id if body else None,
+            )
+        )
+    )[-1]
 
 
 @router.post("/preparation")
@@ -74,6 +89,7 @@ async def admit_preparation(
             str(body.request_id),
             body.revision,
             str(body.approval_id),
+            owner_evidence_id=body.owner_evidence_id,
         )
     )
 

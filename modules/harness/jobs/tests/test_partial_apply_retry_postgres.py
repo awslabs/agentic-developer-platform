@@ -43,7 +43,7 @@ async def evidence(operation, lease, call):
         record_id="protected-partial-state",
         original_artifact_id="a" * 64,
         source_version=operation["version"],
-        source_fence=lease["fence_token"],
+        source_fence=call["fence_token"],
         source_key=call["idempotency_key"],
         snapshot=snapshot,
     )
@@ -238,3 +238,134 @@ async def test_original_planning_cannot_use_partial_apply_authority(pool):
                 recovery_scope="partial-apply-repair",
                 prove_not_started=evidence,
             )
+
+
+@pytest.mark.parametrize("claims", [1, 3])
+async def test_expired_observers_preserve_original_producer_and_advance_current_fence(
+    pool, claims
+):
+    from harness_jobs.identity import ResolvedPrincipal
+    from harness_jobs.leases import fence_expired_lease
+
+    record, original, _ = await source(pool, partial=True)
+    async with pool.acquire() as connection:
+        observer = ResolvedPrincipal(
+            record.org_id,
+            record.workspace_id,
+            "observer",
+            frozenset({"workspace:recover"}),
+        )
+        for _ in range(claims):
+            takeover = await fence_expired_lease(
+                connection,
+                operation_id=record.operation_id,
+                recovery_principal=observer,
+            )
+            assert takeover is not None
+            await connection.execute(
+                "UPDATE harness_operation_leases SET "
+                "expires_at=clock_timestamp()-interval '1 second',"
+                "runtime_deadline=clock_timestamp()-interval '1 second'"
+            )
+        receipt = await recover(
+            connection,
+            record,
+            recovery_scope="partial-apply-repair",
+            prove_not_started=evidence,
+        )
+        assert receipt["source_fence"] == original.fence_token
+        assert receipt["source_attempt_id"] == original.attempt_id
+        current = await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        assert current["fence_token"] == takeover.lease.fence_token + 1
+        assert current["attempts"] == original.attempts
+        assert current["max_attempts"] == original.max_attempts
+        calls = await connection.fetch("SELECT * FROM harness_provider_call_intent")
+        assert await active_call_rows(connection, record.operation_id, calls) == []
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_recovery_claim_bindings"
+            )
+            == claims
+        )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "live",
+        "unbound",
+        "foreign",
+        "contradictory-execution-audit",
+        "different-holder",
+        "missing-audit",
+    ],
+)
+async def test_observer_drift_cannot_authorize_repair(pool, change):
+    from harness_jobs.identity import ResolvedPrincipal
+    from harness_jobs.leases import fence_expired_lease
+
+    record, _, _ = await source(pool, partial=True)
+    async with pool.acquire() as connection:
+        observer = ResolvedPrincipal(
+            record.org_id,
+            record.workspace_id,
+            "observer",
+            frozenset({"workspace:recover"}),
+        )
+        takeover = await fence_expired_lease(
+            connection,
+            operation_id=record.operation_id,
+            recovery_principal=None if change == "unbound" else observer,
+        )
+        if change == "contradictory-execution-audit":
+            from harness_jobs.execution import audit
+
+            await audit(
+                connection,
+                operation_id=record.operation_id,
+                org_id=record.org_id,
+                workspace_id=record.workspace_id,
+                attempt_id="successor",
+                actor="successor",
+                fence_token=takeover.lease.fence_token,
+                event="lease.acquire",
+                allowed=True,
+            )
+        if change != "live":
+            await connection.execute(
+                "UPDATE harness_operation_leases SET "
+                "expires_at=clock_timestamp()-interval '1 second',"
+                "runtime_deadline=clock_timestamp()-interval '1 second'"
+            )
+        if change == "foreign":
+            await connection.execute(
+                "UPDATE harness_recovery_claim_bindings SET workspace_id='foreign'"
+            )
+        elif change == "different-holder":
+            await connection.execute(
+                "UPDATE harness_operation_leases SET holder='other'"
+            )
+        elif change == "missing-audit":
+            # Simulate incomplete provenance without altering append-only audit.
+            await connection.execute(
+                "UPDATE harness_recovery_claim_bindings "
+                "SET holder='not-the-audited-holder'"
+            )
+        before = dict(
+            await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        )
+        with pytest.raises(OperationRefused):
+            await recover(
+                connection,
+                record,
+                recovery_scope="partial-apply-repair",
+                prove_not_started=evidence,
+            )
+        assert (
+            dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+            == before
+        )
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
+            == 0
+        )

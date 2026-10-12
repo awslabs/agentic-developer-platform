@@ -29,6 +29,76 @@ async def receipt_for(connection, operation_id):
     )
 
 
+async def verify_partial_source_claim(connection, lease, call):
+    """Accept only an uninterrupted chain of authenticated observation claims.
+
+    A recovery observer fences a crashed execution without consuming an attempt
+    or acquiring provider credentials. Its expired claim does not replace the
+    original intent's producer. Never rewind the live lease to recover that
+    provenance, or infer observation-only authority from a holder's name.
+    Callers hold the operation and lease locks and separately require expiry.
+    """
+    if any(lease[k] != call[k] for k in ("operation_id", "org_id", "workspace_id")):
+        raise OperationRefused("partial source scope changed")
+    if call["fence_token"] == lease["fence_token"]:
+        if call["attempt_id"] != lease["attempt_id"]:
+            raise OperationRefused("partial source attempt changed")
+        return
+    source, current = call["fence_token"], lease["fence_token"]
+    if not 1 <= source < current <= 32:
+        raise OperationRefused("partial source recovery chain unavailable")
+    audits = await connection.fetch(
+        "SELECT event,actor,attempt_id,fence_token FROM harness_execution_audit "
+        "WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 AND allowed "
+        "AND fence_token BETWEEN $4 AND $5 "
+        "AND event IN ('lease.acquire','record_intent','recovery.claim')",
+        call["operation_id"],
+        call["org_id"],
+        call["workspace_id"],
+        source,
+        current,
+    )
+    grants = [r for r in audits if r["event"] == "lease.acquire"]
+    if (
+        len(grants) != 1
+        or grants[0]["fence_token"] != source
+        or grants[0]["attempt_id"] != call["attempt_id"]
+        or not any(
+            r["event"] == "record_intent"
+            and r["fence_token"] == source
+            and r["attempt_id"] == call["attempt_id"]
+            for r in audits
+        )
+    ):
+        raise OperationRefused("partial source execution provenance changed")
+    claims = await connection.fetch(
+        "SELECT * FROM harness_recovery_claim_bindings WHERE operation_id=$1 "
+        "AND fence_token>$2 AND fence_token<=$3 ORDER BY fence_token",
+        call["operation_id"],
+        source,
+        current,
+    )
+    if [r["fence_token"] for r in claims] != list(range(source + 1, current + 1)):
+        raise OperationRefused("partial source recovery chain incomplete")
+    for claim in claims:
+        matching = [
+            r
+            for r in audits
+            if r["event"] == "recovery.claim"
+            and r["fence_token"] == claim["fence_token"]
+        ]
+        if (
+            any(claim[k] != call[k] for k in ("org_id", "workspace_id"))
+            or not claim["subject"]
+            or len(matching) != 1
+            or matching[0]["actor"] != claim["holder"]
+            or matching[0]["attempt_id"] != claim["attempt_id"]
+        ):
+            raise OperationRefused("partial source recovery provenance changed")
+    if any(claims[-1][k] != lease[k] for k in ("holder", "attempt_id")):
+        raise OperationRefused("partial source current claim changed")
+
+
 async def effective_step_key(connection, record, step):
     from .execution_plan import step_key
 
@@ -335,6 +405,8 @@ async def recover_uncredentialed(
                     "credential recovery requires one original admitted call"
                 )
             call, step = calls[0], steps[0]
+            if recovery_scope == "partial-apply-repair":
+                await verify_partial_source_claim(connection, lease, call)
             if recovery_scope == "partial-apply-repair" and (
                 record.action != "provision"
                 or step.provider != "superplane-lifecycle"
@@ -354,8 +426,11 @@ async def recover_uncredentialed(
                 or call["provider_ref"] is not None
                 or (call["org_id"], call["workspace_id"], call["job_id"])
                 != (record.org_id, record.workspace_id, record.job_id)
-                or call["fence_token"] != lease["fence_token"]
-                or call["attempt_id"] != lease["attempt_id"]
+                or recovery_scope != "partial-apply-repair"
+                and (
+                    call["fence_token"] != lease["fence_token"]
+                    or call["attempt_id"] != lease["attempt_id"]
+                )
             ):
                 raise OperationRefused("original provider intent cannot be retried")
             for table in (
@@ -386,7 +461,7 @@ async def recover_uncredentialed(
                             "plan_digest",
                         )
                     )
-                    or owner.get("source_fence") != lease["fence_token"]
+                    or owner.get("source_fence") != call["fence_token"]
                     or owner.get("source_version") != expected_version
                     or owner.get("source_key") != call["idempotency_key"]
                     or owner.get("original_artifact_id") != step.target
@@ -521,7 +596,7 @@ async def recover_uncredentialed(
                 expected_version + 1,
                 call["idempotency_key"],
                 replacement,
-                lease["fence_token"],
+                call["fence_token"],
                 call["attempt_id"],
                 json.dumps(dict(call), default=str),
                 json.dumps(proof, default=str),

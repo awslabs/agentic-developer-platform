@@ -130,7 +130,7 @@ as failed, with a separate execution key for the new plan under the same paid
 admission. Attempts, reservations, original files and approval history are retained.
 Actual completion verifies retained identities and observes the old EIP absent
 before sealing inventory and proceeding to ordinary bootstrap. This requires
-coordinated Harness schema 15, domain migration 052, Gateway, API and worker
+coordinated Harness schema 15, domain migration 053, Gateway, API and worker
 consumers. See [partial apply recovery](docs/partial-apply-recovery.md).
 
 The UI observes authenticated control-plane health, workspace cluster health and
