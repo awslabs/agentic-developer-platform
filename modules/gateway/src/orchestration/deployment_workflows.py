@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 
@@ -33,6 +34,17 @@ from .execution_store import load_execution, prepare_action, record_observation
 from .models import OrchestrationAction, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
 from .review_cycle import CycleBlockedError, block
 from .review_cycle_dispatch import ReviewCycleServices
+
+logger = logging.getLogger(__name__)
+
+
+def _request_url(exc: httpx.HTTPError) -> str | None:
+    # httpx raises RuntimeError from `.request` when the error was built without one.
+    try:
+        return str(exc.request.url)
+    except Exception:
+        return None
+
 
 WORKFLOW_KIND = "deployment_workflow"
 HANDOFF_KIND = "deployment_handoff"
@@ -536,8 +548,20 @@ class DeploymentWorkflows:
                     snapshot=snapshot,
                     detail="Deployment provider temporarily unavailable; retry within the original observation deadline.",
                 )
+            # The block code is deliberately generic for the owner; the cause must
+            # still reach the log, or a stuck deployment phase cannot be diagnosed
+            # without reading source (#7444 follow-up).
+            logger.warning(
+                "deployment evidence unavailable node=%s execution=%s provider_error=%s status=%s url=%s",
+                context.identity.node_id,
+                context.execution.id,
+                type(exc).__name__,
+                getattr(getattr(exc, "response", None), "status_code", None),
+                _request_url(exc),
+            )
             return WorkflowObservation(ObservationKind.BLOCKED, block=block("deployment_evidence_unavailable", BlockCode.PROVIDER_UNAVAILABLE))
         except Exception:
+            logger.exception("deployment evidence observation failed node=%s execution=%s", context.identity.node_id, context.execution.id)
             return WorkflowObservation(ObservationKind.BLOCKED, block=block("deployment_evidence_unavailable", BlockCode.PROVIDER_UNAVAILABLE))
 
     def decide(self, context, observation):
