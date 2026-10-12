@@ -29,6 +29,11 @@ SAVED_PLAN_RUNTIME = {
     "terraform.py": "6653304db73ff705aa4e67e6d1d274ed6b65c397bd2ea11db9663fff3467e9b0",
     "runtime.py": "ea5dc191bb963a62f52d097c2cc7a9165a47334233f5fd1b797907b3af6b16a1",
 }
+# Reviewed completion runtime with bounded read-only authority retries.
+COMPLETION_RETRY_RUNTIME = {
+    **SAVED_PLAN_RUNTIME,
+    "runtime.py": "41ee8f9ca6d7f1222300c0a1535d44683a81f918285f02f9a1247e33026598ce",
+}
 SAVED_PLAN_RECIPE = "df93a7e7a31729675adc4f430991637f75d531734ccb0db9f6135bde60365538"
 OPAQUE_CREDENTIAL_FILES = frozenset(
     ".aws/cli/cache/" + name

@@ -506,7 +506,9 @@ def test_backend_observation_does_not_convert_uncertainty_to_absence(
 
 
 @pytest.mark.parametrize("maintenance", [False, True])
-@pytest.mark.parametrize("lock_refusal", [False, True, "socket", "saved"])
+@pytest.mark.parametrize(
+    "lock_refusal", [False, True, "socket", "saved", "saved-pricing", "saved-retry"]
+)
 def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
     collection, tmp_path, monkeypatch, lock_refusal, maintenance
 ):
@@ -648,7 +650,7 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
                 "temporary_path_length": 122,
                 "diagnostic_sha256": "b" * 64,
             }
-        if lock_refusal == "saved":
+        if str(lock_refusal).startswith("saved"):
             from workspace_provisioning import saved_plan_validation as saved
 
             kwargs["completion"] = True
@@ -665,9 +667,18 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
                     for name in saved.SAVED_PLAN_FILES
                 },
             }
+            from workspace_provisioning import pricing_plan_validation as pricing
+
+            pin_module, pin_name = (
+                (pricing, "PRICING_RUNTIME")
+                if lock_refusal == "saved-pricing"
+                else (saved, "COMPLETION_RETRY_RUNTIME")
+                if lock_refusal == "saved-retry"
+                else (saved, "SAVED_PLAN_RUNTIME")
+            )
             monkeypatch.setattr(
-                saved,
-                "SAVED_PLAN_RUNTIME",
+                pin_module,
+                pin_name,
                 {
                     name: hashlib.sha256(
                         (historical / "workspace_provisioning" / name).read_bytes()
@@ -724,7 +735,7 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
     assert checked == [True]
     assert proof["preparation_boundary"]["kind"] == (
         "saved-plan-finalization-v1"
-        if lock_refusal == "saved"
+        if str(lock_refusal).startswith("saved")
         else "provider-socket-refusal-v1"
         if lock_refusal == "socket"
         else "provider-lock-refusal-v1"
@@ -732,8 +743,8 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
         else "incomplete-provider-install-v1"
     )
     assert proof["preparation_boundary"]["entries"] == snapshot(directory)
-    assert proof["planning_started"] is (lock_refusal == "saved")
-    if lock_refusal == "saved":
+    assert proof["planning_started"] is (str(lock_refusal).startswith("saved"))
+    if str(lock_refusal).startswith("saved"):
         assert proof["apply_started"] is False
     if maintenance:
         c.objects["configmap"]["metadata"]["creationTimestamp"] = "2026-01-03T00:00:00Z"

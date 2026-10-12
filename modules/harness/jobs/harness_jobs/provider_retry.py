@@ -7,6 +7,7 @@ restarts, lease acquisition and arbitrary provider failures never create keys.
 
 import hashlib
 import json
+import re
 from datetime import UTC, datetime, timedelta
 
 from .identity import OperationRefused
@@ -96,6 +97,36 @@ async def active_call_rows(connection, operation_id, rows):
     return [row for row in rows if row["idempotency_key"] not in excluded]
 
 
+def saved_completion_identity(proof):
+    """A new owner inspection may finish only the same retained proposal bytes."""
+    observation = proof.get("preparation_boundary", {}).get("observation", {})
+    files = observation.get("files")
+    names = {
+        "workspace.tfplan",
+        "workspace-plan.json",
+        "workspace-inventory.json",
+        "workspace-estimate.json",
+        "workspace-authorization.proposed.json",
+    }
+    if (
+        not isinstance(files, dict)
+        or set(files) != names
+        or any(
+            not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
+            for value in files.values()
+        )
+        or not isinstance(observation.get("target"), dict)
+        or not observation["target"]
+        or not isinstance(observation.get("terraform_version"), str)
+        or not observation["terraform_version"]
+        or observation.get("offline_guard_passed") is not True
+    ):
+        raise OperationRefused(
+            "saved completion chain has no complete proposal identity"
+        )
+    return {key: observation[key] for key in ("files", "target", "terraform_version")}
+
+
 async def recover_uncredentialed(
     connection,
     *,
@@ -179,10 +210,6 @@ async def recover_uncredentialed(
                 raise OperationRefused(
                     "original operation already used its credential recovery"
                 )
-            if recovery_scope == "saved-plan-completion" and any(
-                item["recovery_scope"] == "saved-plan-completion" for item in receipts
-            ):
-                raise OperationRefused("saved plan completion was already consumed")
             lease = await connection.fetchrow(
                 (
                     "SELECT * FROM harness_operation_leases WHERE "
@@ -280,6 +307,25 @@ async def recover_uncredentialed(
                 raise OperationRefused(
                     "fresh authority or protected credential refusal proof unavailable"
                 )
+            if recovery_scope == "saved-plan-completion":
+                completions = [
+                    item
+                    for item in receipts
+                    if item["recovery_scope"] == "saved-plan-completion"
+                ]
+                if completions:
+                    identity = saved_completion_identity(proof)
+                    for item in completions:
+                        prior_proof = json.loads(item["proof"])
+                        if (
+                            saved_completion_identity(prior_proof) != identity
+                            or prior_proof["owner_evidence_id"]
+                            == proof["owner_evidence_id"]
+                        ):
+                            raise OperationRefused(
+                                "repeated completion requires fresh proof "
+                                "of the identical saved plan"
+                            )
             ceiling = lease["max_attempts"]
             extension = proof.get("attempt_extension")
             if extension is not None:

@@ -604,12 +604,31 @@ async def completion_proof(operation, lease, call):
         "owner_evidence_id": "protected-saved-plan",
         "preparation_boundary": {
             "kind": "saved-plan-finalization-v1",
-            "observation": {"offline_guard_passed": True},
+            "observation": {
+                "offline_guard_passed": True,
+                "files": {
+                    name: f"{index:064x}"
+                    for index, name in enumerate(
+                        [
+                            "workspace.tfplan",
+                            "workspace-plan.json",
+                            "workspace-inventory.json",
+                            "workspace-estimate.json",
+                            "workspace-authorization.proposed.json",
+                        ],
+                        1,
+                    )
+                },
+                "target": {"account_id": "123456789012", "aws_region": "us-west-2"},
+                "terraform_version": "1.9.8",
+            },
         },
     }
 
 
-async def test_saved_plan_completion_preserves_final_attempt_and_rejects_repeat(pool):
+async def test_saved_plan_completion_preserves_final_attempt_and_rejects_live_repeat(
+    pool,
+):
     record, source_lease, _ = await source(pool)
     async with pool.acquire() as connection:
         await connection.execute(
@@ -638,7 +657,7 @@ async def test_saved_plan_completion_preserves_final_attempt_and_rejects_repeat(
             "operation_id",
         ):
             assert current[field] == original[field]
-        with pytest.raises(OperationRefused, match="already consumed"):
+        with pytest.raises(OperationRefused, match="not eligible"):
             await recover(
                 connection,
                 record,
@@ -694,3 +713,141 @@ async def test_saved_completion_cannot_use_an_unstarted_proof_or_extend_attempts
             await connection.fetchval("SELECT count(*) FROM harness_provider_retries")
             == 0
         )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "plan",
+        "json",
+        "inventory",
+        "estimate",
+        "authorization",
+        "target",
+        "terraform",
+        "owner",
+        "missing",
+        "ceiling",
+    ],
+)
+async def test_interrupted_completion_keeps_plan_identity_and_attempt_capacity(
+    pool, change
+):
+    from harness_jobs.provider_retry import effective_step_key
+    from harness_jobs.store import _record
+
+    record, source_lease, step = await source(pool)
+    async with pool.acquire() as connection:
+        first = await recover(
+            connection,
+            record,
+            recovery_scope="saved-plan-completion",
+            prove_not_started=completion_proof,
+        )
+        lease = await acquire(
+            connection,
+            operation_id=record.operation_id,
+            holder="completion",
+            attempt_id="completion",
+        )
+    executor = OperationExecutor(lease, connect=pool.acquire)
+    await executor.record_intent(
+        idempotency_key=first["replacement_key"],
+        provider=step.provider,
+        operation_kind=step.operation_kind,
+        target=step.target,
+    )
+    async with pool.acquire() as connection:
+        await connection.execute(
+            "UPDATE harness_operation_leases SET "
+            "expires_at=clock_timestamp()-interval '1 second',"
+            "runtime_deadline=clock_timestamp()-interval '1 second'"
+        )
+        if change == "ceiling":
+            await connection.execute(
+                "UPDATE harness_operation_leases SET attempts=max_attempts"
+            )
+        before = dict(
+            await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        )
+
+        async def fresh_proof(*args):
+            value = await completion_proof(*args)
+            value["owner_evidence_id"] = "fresh-protected-inspection"
+            observation = value["preparation_boundary"]["observation"]
+            names = {
+                "plan": "workspace.tfplan",
+                "json": "workspace-plan.json",
+                "inventory": "workspace-inventory.json",
+                "estimate": "workspace-estimate.json",
+                "authorization": "workspace-authorization.proposed.json",
+            }
+            if change in names:
+                observation["files"][names[change]] = "f" * 64
+            elif change == "target":
+                observation["target"]["aws_region"] = "us-east-1"
+            elif change == "terraform":
+                observation["terraform_version"] = "another"
+            elif change == "owner":
+                value["owner_evidence_id"] = "protected-saved-plan"
+            elif change == "missing":
+                del observation["files"]["workspace.tfplan"]
+            return value
+
+        kwargs = dict(
+            reauthorization_id="fresh-after-interruption",
+            expected_version=first["restored_version"],
+            recovery_scope="saved-plan-completion",
+            prove_not_started=fresh_proof,
+        )
+        if change:
+            with pytest.raises(OperationRefused):
+                await recover(connection, record, **kwargs)
+            assert (
+                dict(
+                    await connection.fetchrow("SELECT * FROM harness_operation_leases")
+                )
+                == before
+            )
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM harness_provider_retries"
+                )
+                == 1
+            )
+            assert (
+                await connection.fetchval(
+                    "SELECT stage FROM harness_provider_call_intent "
+                    "WHERE idempotency_key=$1",
+                    first["replacement_key"],
+                )
+                == "intended"
+            )
+            return
+        second = await recover(connection, record, **kwargs)
+        assert await recover(connection, record, **kwargs) == second
+        assert second["original_key"] == first["replacement_key"]
+        assert second["source_fence"] == lease.fence_token
+        current = _record(await connection.fetchrow("SELECT * FROM harness_operations"))
+        assert (
+            await effective_step_key(connection, current, step)
+            == second["replacement_key"]
+        )
+        assert (
+            current.request_payload == record.request_payload
+            and current.plan_digest == record.plan_digest
+        )
+        restored = await connection.fetchrow("SELECT * FROM harness_operation_leases")
+        assert (restored["attempts"], restored["max_attempts"]) == (
+            before["attempts"],
+            before["max_attempts"],
+        )
+        next_lease = await acquire(
+            connection,
+            operation_id=record.operation_id,
+            holder="finalization",
+            attempt_id="finalization",
+        )
+        assert next_lease.attempts == lease.attempts + 1
+        assert next_lease.max_attempts == lease.max_attempts

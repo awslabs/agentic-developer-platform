@@ -268,24 +268,24 @@ def collect(
     verify_report(report, identity, root)
     boundary = None
     if completion:
-        from workspace_provisioning.saved_plan_validation import SAVED_PLAN_RUNTIME
+        from workspace_provisioning.saved_plan_validation import (
+            SAVED_PLAN_RUNTIME,
+            COMPLETION_RETRY_RUNTIME,
+        )
         from workspace_provisioning.pricing_plan_validation import PRICING_RUNTIME
 
-        runtime_pins = (
-            PRICING_RUNTIME
+        accepted_runtimes = (
+            (PRICING_RUNTIME,)
             if report.get("saved_plan", {}).get("pricing_revalidation")
-            else SAVED_PLAN_RUNTIME
+            else (SAVED_PLAN_RUNTIME, PRICING_RUNTIME, COMPLETION_RETRY_RUNTIME)
         )
-
         require(report["operation_directory_exists"] and report.get("saved_plan"))
         require(not descriptor.get("attempt_extension"))
-        require(
-            {
-                name: hashlib.sha256((root / name).read_bytes()).hexdigest()
-                for name in runtime_pins
-            }
-            == runtime_pins
-        )
+        runtime_pins = {
+            name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+            for name in SAVED_PLAN_RUNTIME
+        }
+        require(runtime_pins in accepted_runtimes)
         boundary = {
             "kind": "saved-plan-finalization-v1",
             "entries": report["retained_entries"],

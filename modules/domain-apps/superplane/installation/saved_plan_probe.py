@@ -37,8 +37,9 @@ key = hashlib.sha256(json.dumps(identity,sort_keys=True,separators=(',',':'),all
 target = private / key
 package = Path(importlib.util.find_spec('workspace_provisioning').origin).parent
 pricing_refusal = {p.name for p in (target/'review').iterdir()} == ORIGINAL_FILES
-runtime_pins = PRICING_RUNTIME if pricing_refusal else SAVED_PLAN_RUNTIME
-assert {name: hashlib.sha256((package/name).read_bytes()).hexdigest() for name in runtime_pins} == runtime_pins
+runtime_pins = {name: hashlib.sha256((package/name).read_bytes()).hexdigest() for name in SAVED_PLAN_RUNTIME}
+accepted_runtimes = (PRICING_RUNTIME,) if pricing_refusal else (SAVED_PLAN_RUNTIME, PRICING_RUNTIME, COMPLETION_RETRY_RUNTIME)
+assert runtime_pins in accepted_runtimes
 assert hashlib.sha256((target/'module/scripts/prepare_workspace_plan.py').read_bytes()).hexdigest() == SAVED_PLAN_RECIPE
 entries = saved_plan_snapshot(target)
 documents = inspection_documents(target)

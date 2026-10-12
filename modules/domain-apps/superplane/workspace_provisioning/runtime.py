@@ -169,7 +169,7 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             current_operation(operation, context), loop
         )
         try:
-            return future.result(timeout=15)
+            return future.result(timeout=35)
         except BaseException:
             future.cancel()
             raise

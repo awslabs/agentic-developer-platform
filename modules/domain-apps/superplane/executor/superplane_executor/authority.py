@@ -135,9 +135,25 @@ class GatewayAuthority:
             # below API Gateway's 29-second integration limit. Never retry it.
             options["timeout"] = httpx.Timeout(10, read=25)
         try:
-            response = await self.client.post(
-                url, content=data, headers=headers, **options
-            )
+            read_only = path in {
+                "/internal/v1/controller-execution/authority",
+                "/internal/v1/controller-execution/provider-preflight",
+            }
+            # Re-read authority after a transient transport failure. Never replay
+            # credential issuance, lease changes, or provider effects.
+            async with asyncio.timeout(25 if read_only else None):
+                for attempt in range(2 if read_only else 1):
+                    try:
+                        response = await self.client.post(
+                            url, content=data, headers=headers, **options
+                        )
+                        break
+                    except httpx.TransportError:
+                        if not read_only or attempt:
+                            raise
+                        headers = await asyncio.to_thread(
+                            self._headers, url, data, bootstrap=bootstrap
+                        )
             if response.status_code != 200 or len(response.content) > 262144:
                 print(
                     json.dumps(
@@ -151,12 +167,13 @@ class GatewayAuthority:
                 )
                 raise ValueError("authority refused")
             return response.json()
-        except httpx.HTTPError as error:
+        except (httpx.HTTPError, TimeoutError) as error:
             print(
                 json.dumps(
                     {
                         "event": "paid_authority_transport_failed",
                         "exception_type": type(error).__name__,
+                        "path": path,
                     }
                 ),
                 file=sys.stderr,

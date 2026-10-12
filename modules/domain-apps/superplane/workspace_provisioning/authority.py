@@ -1,5 +1,6 @@
 """Fresh original operation identity and shared policy validation for lifecycle effects."""
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -17,35 +18,38 @@ from .runtime_config import LifecycleRefused, validate_runtime_config
 
 
 async def current_operation(operation, context):
-    current = await context.authority.resolve(operation.grant.lease.operation_id)
-    fields = (
-        "operation_id",
-        "org_id",
-        "workspace_id",
-        "holder",
-        "attempt_id",
-        "fence_token",
-    )
-    if (
-        any(
-            getattr(current.grant.lease, key) != getattr(operation.grant.lease, key)
-            for key in fields
+    # The 45-second renewable lease leaves room for the ten-second heartbeat
+    # interval and a bounded authority/preflight round trip.
+    async with asyncio.timeout(30):
+        current = await context.authority.resolve(operation.grant.lease.operation_id)
+        fields = (
+            "operation_id",
+            "org_id",
+            "workspace_id",
+            "holder",
+            "attempt_id",
+            "fence_token",
         )
-        or current.job_id != operation.job_id
-        or current.plan_digest != operation.plan_digest
-        or current.reservation_state != "confirmed"
-    ):
-        raise LifecycleRefused(
-            "lifecycle execution identity changed or authority was withdrawn"
-        )
-    if (
-        current.request.action == "provision"
-        and "runtime_config_sha256" in current.request.parameters
-    ):
-        validated_request(current, context)
-    if getattr(context, "policy_fixture", None) is not True:
-        await context.authority.preflight(current)
-    return current
+        if (
+            any(
+                getattr(current.grant.lease, key) != getattr(operation.grant.lease, key)
+                for key in fields
+            )
+            or current.job_id != operation.job_id
+            or current.plan_digest != operation.plan_digest
+            or current.reservation_state != "confirmed"
+        ):
+            raise LifecycleRefused(
+                "lifecycle execution identity changed or authority was withdrawn"
+            )
+        if (
+            current.request.action == "provision"
+            and "runtime_config_sha256" in current.request.parameters
+        ):
+            validated_request(current, context)
+        if getattr(context, "policy_fixture", None) is not True:
+            await context.authority.preflight(current)
+        return current
 
 
 def load_policy(context, org_id, workspace_id=None):

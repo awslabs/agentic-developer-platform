@@ -36,12 +36,28 @@ Using the original requester and selected approver, call:
    sufficient remaining session lifetime are required; expired rows stay immutable.
 
 The shared owner retains and reconciles the incomplete original call, appends
-one completion receipt and advances the fence without resetting attempts. The
+one receipt per approved completion and advances the fence without resetting attempts. The
 new execution archives the complete original directory, copies only verified
 module/input/proposal files, and performs the outstanding current provider checks.
 It publishes through the normal lifecycle artifact writer under its own actual
 lease. Metadata retains the original saved-file hashes and source fence. No
 operator inserts a result row or applies an unpublished artifact.
+
+If that completion is itself interrupted before publication, the same procedure
+may authorize another completion within the original attempt limit. It requires
+new owner evidence for the latest source call after all its authority expires,
+and a fresh authenticated decision. Every prior completion receipt must bind the
+identical five proposal-file hashes, target and Terraform version. A different
+plan, reused inspection, live source grant, published artifact, or exhausted
+attempt limit is refused. Earlier directories, calls and approvals remain intact;
+no init, plan or apply command is introduced by this recovery.
+
+Authority and provider-preflight reads may retry one transport failure, refreshing
+the workload credentials before the retry. Each read has a 25-second total bound,
+and lifecycle authority plus preflight has a 30-second bound within its existing
+45-second renewable lease. Credential issuance, lease mutations and provider
+effects are never retried by this transport. Diagnostics report the fixed endpoint
+path and exception type without tokens, request payloads or response bodies.
 
 Deploy compatible Harness schema 14, domain migration `051_saved_plan_completion`,
 Gateway/tick, API and paid-worker images before activating this scope. Maintain
