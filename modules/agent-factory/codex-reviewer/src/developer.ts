@@ -148,7 +148,7 @@ export function continuationPrompt(outcome: DeveloperOutcome, notes = "", warnin
 
 /** A board left by an earlier process is the plan; the new process resumes it. */
 export function resumeNote(tasks: Task[]): string {
-  return `A task board for this story already exists from a previous process and is tracked at ${"the branch file"}; it is the plan. Do not re-plan or re-derive it: keep its ids, resume at the first open task (${describeTask(nextTask(tasks))}) and return the full updated board in your outcome.\n${renderTaskBoard(tasks)}`;
+  return `A task board for this story already exists from a previous process and is tracked at ${"the branch file"}; it is the plan. Keep its ids and completed work. Recheck previously blocked tasks against current issue amendments and merged dependencies; resume implementation when their blocker is resolved. Do not re-plan or re-derive unchanged tasks; resume at the first open task (${describeTask(nextTask(tasks))}) and return the full updated board in your outcome.\n${renderTaskBoard(tasks)}`;
 }
 
 export type DeveloperTurnRunner = (prompt: string, signal: AbortSignal) => Promise<RunResult>;
@@ -387,7 +387,9 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
   let { outcome } = loop;
   // Finishing is cheap and failing is not: if the tree is dirty or no ready PR
   // exists, spend one short turn to finish publication before judging the run.
-  if ((await git("status", "--porcelain")) || !(await readyPullRequest(workspace, task.repository, branch, await git("rev-parse", "HEAD")))) {
+  // A real implementation blocker is not a publication problem. Preserve its
+  // diagnosis instead of replacing it with a forced publication-only outcome.
+  if (outcome.outcome !== "blocked" && ((await git("status", "--porcelain")) || !(await readyPullRequest(workspace, task.repository, branch, await git("rev-parse", "HEAD"))))) {
     sink.activity("Publication incomplete at the end of the run; asking for one finishing turn.");
     try {
       const finish = await new ModelExecutionBudget(Math.max(60_000, Math.min(budget.remainingMs || 0, 15 * 60 * 1000)) || 60_000)

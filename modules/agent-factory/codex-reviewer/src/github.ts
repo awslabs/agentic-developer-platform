@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { requiresChanges, type ReviewVerdict } from "./contracts.js";
 
 interface PullRequestResponse {
@@ -139,7 +140,23 @@ export class GitHubClient {
     private readonly tokenProvider: (force?: boolean) => Promise<string>,
   ) {}
 
-  private async request<T>(path: string, init: RequestInit = {}, refreshed = false): Promise<T> {
+  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    // Reads can be safely retried; writes retain operation-specific reconciliation.
+    // Share one deadline across retries, redirects and credential refresh.
+    const signal = init.signal ?? AbortSignal.timeout(30_000);
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      try {
+        return await this.requestOnce<T>(path, { ...init, signal });
+      } catch (error) {
+        if (!["GET", "HEAD"].includes(init.method ?? "GET") || attempt >= 3 ||
+            !(error instanceof GitHubRequestError) || ![500, 502, 503, 504].includes(error.status)) throw error;
+        await sleep(1000 * 2 ** attempt, undefined, { signal });
+      }
+    }
+  }
+
+  private async requestOnce<T>(path: string, init: RequestInit, refreshed = false): Promise<T> {
     if (!isRootedPath(path)) {
       throw new Error(`GitHub request path must start with "/": ${path}`);
     }
@@ -191,7 +208,7 @@ export class GitHubClient {
     // replayed here; they retain operation-specific reconciliation.
     if (response.status === 401 && !refreshed) {
       await response.body?.cancel();
-      return this.request<T>(path, init, true);
+      return this.requestOnce<T>(path, init, true);
     }
     if (!response.ok) {
       throw new GitHubRequestError(

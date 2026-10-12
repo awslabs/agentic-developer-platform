@@ -271,3 +271,12 @@ test("completion cannot drop an unfinished saved child or change its parent", ()
   assert.ok(result.outcome.remainingWork.includes("A-t2"));
   assert.match(resumeNote(result.outcome.tasks), /A-t2/);
 });
+
+
+test("resumed blocked boards recheck current amendments before continuing implementation", () => {
+  const prompt = resumeNote([t("AC1-c1", "code", "blocked", [], "Old proxy contract")]);
+  assert.match(prompt, /current issue amendments and merged dependencies/);
+  assert.match(prompt, /resume implementation when their blocker is resolved/);
+  assert.match(prompt, /Keep its ids and completed work/);
+  assert.match(prompt, /AC1-c1/);
+});
