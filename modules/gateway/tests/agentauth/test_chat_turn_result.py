@@ -82,6 +82,27 @@ async def test_failure_can_be_recorded_without_reply_and_cannot_be_overwritten(c
     assert turn(runtime)["result_candidate"] == first.json()
 
 
+async def test_named_crew_failure_is_fenced_and_idempotent(client, runtime, capability):
+    first = await commit(client, capability, error_class="executor_not_wired")
+    assert first.status_code == 200, first.text
+    assert first.json()["error_class"] == "executor_not_wired"
+    assert turn(runtime)["result_candidate"] == first.json()
+    assert (await commit(client, capability, error_class="executor_not_wired")).json() == first.json()
+    assert (await commit(client, capability)).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"error_class": "private exception"},
+        {"outcome": "completed", "message_id": "msg-reply", "error_class": "executor_not_wired"},
+    ],
+)
+async def test_untrusted_failure_classes_are_rejected(client, runtime, capability, changes):
+    assert (await commit(client, capability, **changes)).status_code == 422
+    assert "result_candidate" not in turn(runtime)
+
+
 @pytest.mark.parametrize(
     "changes",
     [

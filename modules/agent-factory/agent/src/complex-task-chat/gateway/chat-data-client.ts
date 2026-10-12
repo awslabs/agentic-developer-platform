@@ -111,7 +111,7 @@ export type TextModelRequest = z.infer<typeof textModelRequestSchema>;
 
 const turnResultSchema = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('completed'), message_id: identifier }).strict(),
-  z.object({ outcome: z.literal('failed') }).strict(),
+  z.object({ outcome: z.literal('failed'), error_class: z.literal('executor_not_wired').optional() }).strict(),
 ]);
 
 type Binding = z.infer<typeof bootstrapSchema>;
@@ -472,10 +472,12 @@ export class ChatDataClient {
         run_id: identifier, session_id: identifier, attempt: z.number().int().positive(),
         lease_generation: z.number().int().positive(), sandbox_uid: identifier,
         outcome: z.enum(['completed', 'failed']), message_id: identifier.nullable(), terminal: z.literal(false),
+        error_class: z.literal('executor_not_wired').optional(),
       }).strict().safeParse(raw);
       if (!receipt.success || receipt.data.run_id !== binding.run_id || receipt.data.session_id !== binding.session_id ||
           receipt.data.attempt !== binding.attempt || receipt.data.lease_generation !== binding.lease_generation ||
           receipt.data.outcome !== parsed.data.outcome ||
+          receipt.data.error_class !== (parsed.data.outcome === 'failed' ? parsed.data.error_class : undefined) ||
           receipt.data.message_id !== (parsed.data.outcome === 'completed' ? parsed.data.message_id : null)) {
         throw new ChatDataError('invalid_response');
       }

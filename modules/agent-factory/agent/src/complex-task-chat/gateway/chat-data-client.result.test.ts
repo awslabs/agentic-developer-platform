@@ -37,6 +37,15 @@ describe('sandbox durable result handoff', () => {
     expect(JSON.parse(fetchMock.mock.calls[1][1]!.body as string)).toEqual({ outcome: 'failed', run_id: 'run-a', session_id: 'session-a' });
   });
 
+  it('submits only the named Crew failure class and verifies its scoped receipt', async () => {
+    const classified = { outcome: 'failed' as const, error_class: 'executor_not_wired' as const };
+    fetchMock.mockResolvedValue(json({ ...receipt, ...classified, message_id: null }));
+    await client.submitTurnResult(classified);
+    expect(JSON.parse(fetchMock.mock.calls[1][1]!.body as string)).toEqual({ ...classified, run_id: 'run-a', session_id: 'session-a' });
+    fetchMock.mockResolvedValue(json({ ...receipt, outcome: 'failed', message_id: null }));
+    await expect(client.submitTurnResult(classified)).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+
   it.each([
     { run_id: 'other' }, { session_id: 'other' }, { attempt: 2 }, { lease_generation: 3 }, { terminal: true },
     { outcome: 'failed' }, { message_id: 'other' }, { message_id: null }, { unexpected: 'value' },
@@ -47,6 +56,8 @@ describe('sandbox durable result handoff', () => {
 
   it.each([
     { outcome: 'cancelled' }, { outcome: 'completed' }, { outcome: 'failed', message_id: 'forged' },
+    { outcome: 'failed', error_class: 'private exception' },
+    { ...result, error_class: 'executor_not_wired' },
     { ...result, run_id: 'other' }, { ...result, terminal: true },
   ])('rejects caller-supplied authority or malformed outcome before transport: %j', async input => {
     await expect(client.submitTurnResult(input as typeof result)).rejects.toMatchObject({ code: 'invalid_request' });

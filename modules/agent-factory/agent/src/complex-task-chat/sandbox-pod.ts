@@ -14,7 +14,7 @@ export interface SandboxPodInput {
   sessionMode?: 'ephemeral' | 'persistent';
   ownerKey?: string;
   runBindingId?: string;
-  executor?: 'sandbox-loop' | 'claude-code';
+  executor?: 'sandbox-loop' | 'claude-code' | 'kirocrew';
 }
 
 export function sandboxCreationName(runId: string): string {
@@ -25,8 +25,8 @@ export function sandboxCreationName(runId: string): string {
 export function validateSandboxAssignment(input: SandboxPodInput): void {
   if (!RUN_ID.test(input.runId) || !IMAGE.test(input.image) || (input.podName !== undefined && input.podName !== sandboxCreationName(input.runId)) ||
       (input.sessionMode !== undefined && !['ephemeral', 'persistent'].includes(input.sessionMode)) ||
-      (input.executor !== undefined && !['sandbox-loop', 'claude-code'].includes(input.executor)) ||
-      (input.executor === 'claude-code' && input.sessionMode !== 'persistent') ||
+      (input.executor !== undefined && !['sandbox-loop', 'claude-code', 'kirocrew'].includes(input.executor)) ||
+      ((input.executor === 'claude-code' || input.executor === 'kirocrew') && input.sessionMode !== 'persistent') ||
       (input.sessionMode === 'persistent' && (typeof input.sessionId !== 'string' || !RUN_ID.test(input.sessionId)))) {
     throw new Error('Trusted chat sandbox assignment requires a run and pinned image');
   }

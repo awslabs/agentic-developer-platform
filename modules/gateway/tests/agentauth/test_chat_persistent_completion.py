@@ -1,5 +1,6 @@
 """Persistent terminal delivery uses the owner transport without destroying the pod."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -154,6 +155,30 @@ async def test_persistent_result_reaches_owner_before_followup_can_advance(mailb
         "lease_generation": {"N": "2"},
     }
     assert not runtime[1].current(runtime[0].launches.load("run-followup"), now)
+
+
+@pytest.mark.parametrize("mailbox", ["persistent"], indirect=True)
+async def test_persistent_crew_failure_reports_class_to_owner(mailbox, sts, monkeypatch, transport, consumer):
+    client, runtime, token, state, _ = mailbox
+    supervisor(sts, monkeypatch)
+    assert (await commit(client, runtime, state)).status_code == 409
+    assert (await fixtures.next_turn(client, token)).status_code == 200
+    result = await client.post(
+        "/v1/chat/data/turn/result",
+        json={"run_id": "run-user", "session_id": "session-a", "outcome": "failed", "error_class": "executor_not_wired"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["error_class"] == "executor_not_wired"
+    assert (await commit(client, runtime, state)).status_code == 409
+    payload = publication.payload(transport)
+    assert payload["status"] == "failed" and payload["error_class"] == "executor_not_wired"
+    consumer._process_response(payload)
+    frame = json.loads(consumer.ws_router._client.post_to_connection.call_args.kwargs["Data"])
+    assert frame["status"] == "failed" and frame["error_class"] == "executor_not_wired"
+    delivered = await commit(client, runtime, state)
+    assert delivered.status_code == 200, delivered.text
+    assert delivered.json()["terminal"]["error_class"] == "executor_not_wired"
 
 
 @pytest.mark.parametrize("mailbox", ["persistent"], indirect=True)

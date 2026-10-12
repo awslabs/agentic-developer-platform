@@ -1,0 +1,139 @@
+import { execFile as runFile, spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { constants, createReadStream } from 'node:fs';
+import { mkdir, open, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
+
+export const CREW_URL = 'http://127.0.0.1:5476';
+export const CREW_MODEL_PATH = '/opt/kirocrew/models/qwen3-embedding-0.6b-q8_0.gguf';
+export const CREW_MODEL_SHA256 = '06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439';
+const CREW_BIN = '/opt/kirocrew/venv/bin/kirocrew';
+const ACP_BIN = '/opt/kirocrew/clients/node_modules/.bin/claude-agent-acp';
+const CLAUDE_BIN = '/opt/kirocrew/clients/node_modules/.bin/claude';
+const DEFAULT_AGENT = '/opt/kirocrew/default-agent.json';
+const execFile = promisify(runFile);
+
+async function writeConfig(path: string, value: object): Promise<void> {
+  const temp = `${path}.${process.pid}.tmp`;
+  const handle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try { await handle.writeFile(`${JSON.stringify(value)}\n`); }
+  finally { await handle.close(); }
+  try { await rename(temp, path); }
+  catch (error) { await rm(temp, { force: true }); throw error; }
+}
+
+async function readConfig(path: string, fallback: Record<string, unknown>): Promise<Record<string, unknown>> {
+  let handle;
+  try { handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback;
+    throw error;
+  }
+  try {
+    const value: unknown = JSON.parse(await handle.readFile('utf8'));
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Kiro Crew configuration');
+    return value as Record<string, unknown>;
+  } finally { await handle.close(); }
+}
+
+function section(value: unknown): Record<string, unknown> {
+  if (value === undefined) return {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid Kiro Crew configuration section');
+  return value as Record<string, unknown>;
+}
+
+export async function verifyEmbeddingModel(modelPath: string, expectedSha256 = CREW_MODEL_SHA256): Promise<void> {
+  const model = await stat(modelPath);
+  if (!model.isFile() || model.size < 1_000_000) throw new Error('Kiro Crew embedding model unavailable');
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(modelPath)) hash.update(chunk);
+  if (hash.digest('hex') !== expectedSha256) throw new Error('Kiro Crew embedding model checksum mismatch');
+}
+
+export async function renderCrewConfig(home: string, modelId: string, modelPath = CREW_MODEL_PATH,
+  modelSha256 = CREW_MODEL_SHA256, defaultAgent = DEFAULT_AGENT): Promise<void> {
+  if (!home.startsWith('/') || !modelId || !modelPath.startsWith('/')) throw new Error('Kiro Crew requires an admitted home and model');
+  await verifyEmbeddingModel(modelPath, modelSha256);
+  await mkdir(home, { recursive: true, mode: 0o700 });
+  const agents = join(home, '.kiro', 'agents');
+  await mkdir(agents, { recursive: true, mode: 0o700 });
+  if (await realpath(agents) !== join(await realpath(home), '.kiro', 'agents')) {
+    throw new Error('Kiro Crew agent directory must be inside the retained home');
+  }
+  const configFile = join(home, 'config.json');
+  const previous = await readConfig(configFile, {});
+  await writeConfig(configFile, {
+    ...previous,
+    agent: { ...section(previous.agent), acp_backend: 'claude', member_acp_backend: 'claude', model: modelId,
+      sandbox: 'auto', sandbox_allow_unsandboxed_exec: true, default_agent: 'kirocrew' },
+    memory: { ...section(previous.memory), embed_model_path: modelPath, embedding_dim: 1024 },
+    dashboard: { ...section(previous.dashboard), url: CREW_URL },
+  });
+  const agentFile = join(agents, 'kirocrew.json');
+  const agent = await readConfig(agentFile, await readConfig(defaultAgent, {}));
+  if (agent.name !== 'kirocrew' || !Array.isArray(agent.tools)) throw new Error('Invalid Kiro Crew agent specification');
+  await writeConfig(agentFile, { ...agent, model: modelId });
+  const result = JSON.parse(await readFile(configFile, 'utf8'));
+  if (result.agent?.acp_backend !== 'claude' || result.agent?.member_acp_backend !== 'claude') {
+    throw new Error('Kiro Crew Claude ACP backend unavailable');
+  }
+}
+
+export async function startKiroCrew(
+  home: string, modelId: string, signal?: AbortSignal,
+  options: { modelPath?: string; modelSha256?: string; defaultAgent?: string;
+    adapter?: { baseUrl: string; secret: string };
+    checkProfile?: (env: NodeJS.ProcessEnv, key: string) => Promise<string>;
+    launch?: (env: NodeJS.ProcessEnv) => ChildProcess;
+    request?: typeof fetch; now?: () => number; pause?: (ms: number) => Promise<void> } = {},
+): Promise<ChildProcess> {
+  if (!options.adapter || !/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(options.adapter.baseUrl) ||
+    !/^[a-f0-9]{64}$/.test(options.adapter.secret)) throw new Error('Scoped Crew model adapter unavailable');
+  await renderCrewConfig(home, modelId, options.modelPath, options.modelSha256, options.defaultAgent);
+  signal?.throwIfAborted();
+  const env: NodeJS.ProcessEnv = { HOME: home, KIROCREW_HOME: home, PATH: '/opt/kirocrew/clients/node_modules/.bin:/opt/kirocrew/venv/bin:/usr/local/bin:/usr/bin:/bin',
+    CLAUDE_AGENT_ACP_BIN: ACP_BIN, CLAUDE_CODE_EXECUTABLE: CLAUDE_BIN,
+    ANTHROPIC_BASE_URL: options.adapter.baseUrl, ANTHROPIC_API_KEY: options.adapter.secret, ANTHROPIC_MODEL: modelId,
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1' };
+  const checkProfile = options.checkProfile ?? (async (environment: NodeJS.ProcessEnv, key: string) =>
+    (await execFile(CREW_BIN, ['config', 'get', key], { cwd: home, env: environment, timeout: 3_000 })).stdout.trim());
+  for (const [key, expected] of [['agent.acp_backend', 'claude'], ['agent.member_acp_backend', 'claude'],
+    ['memory.embed_model_path', options.modelPath ?? CREW_MODEL_PATH]]) {
+    if (await checkProfile(env, key) !== expected) throw new Error('Kiro Crew native profile incompatible: ' + key);
+  }
+  const child = options.launch?.(env) ?? spawn(CREW_BIN, ['gateway', '--no-open', '--no-tunnel', '--no-crons', '--port', '5476'],
+    { cwd: home, env, stdio: 'ignore' });
+  const request = options.request ?? fetch;
+  const now = options.now ?? (() => performance.now());
+  const pause = options.pause ?? ((ms: number) => sleep(ms).then(() => undefined));
+  const deadline = now() + 30_000;
+  let startupError: Error | undefined;
+  child.on('error', (error: Error) => { startupError = error; });
+  try {
+    while (now() < deadline) {
+      signal?.throwIfAborted();
+      if (startupError) throw startupError;
+      if (child.exitCode !== null || child.signalCode !== null) throw new Error('Kiro Crew gateway exited before readiness');
+      try {
+        const health = await request(`${CREW_URL}/api/health`, { signal: AbortSignal.timeout(1_000) });
+        const status = (await health.json()) as { ok?: boolean; app?: string };
+        if (health.ok && status.ok === true && status.app === 'kirocrew') {
+          const config = JSON.parse(await readFile(join(home, 'config.json'), 'utf8'));
+          if (config.agent?.acp_backend !== 'claude' || config.agent?.member_acp_backend !== 'claude') {
+            throw new Error('Kiro Crew Claude ACP backend unavailable');
+          }
+          return child;
+        }
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Kiro Crew Claude ACP backend unavailable') throw error;
+      }
+      await pause(Math.min(250, Math.max(0, deadline - now())));
+    }
+    throw new Error('Kiro Crew gateway health timed out after 30 seconds');
+  } catch (error) {
+    child.kill('SIGTERM');
+    throw error;
+  }
+}

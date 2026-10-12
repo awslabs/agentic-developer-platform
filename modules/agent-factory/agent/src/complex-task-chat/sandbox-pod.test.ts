@@ -28,6 +28,20 @@ test('selected Claude sessions use only the scratch mount and never change ephem
   expect(() => buildSandboxPod({ ...assignment, executor: 'claude-code' }, gatewayBinding)).toThrow();
 });
 
+test('selected Kiro Crew sessions use only their owner-bound retained home', () => {
+  const ownerKey = 'a'.repeat(52);
+  const selected = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a', ownerKey,
+    runBindingId: '00000000-0000-4000-8000-000000000001', executor: 'kirocrew' }, gatewayBinding);
+  expect(selected.spec.volumes).toContainEqual({ name: 'crew-home',
+    persistentVolumeClaim: { claimName: `crew-home-${ownerKey}` } });
+  expect(selected.spec.containers[0].volumeMounts).toContainEqual({ name: 'crew-home', mountPath: '/tmp/workspace' });
+  expect(selected.spec.containers[0].env).toContainEqual({ name: 'KIROCREW_HOME', value: '/tmp/workspace' });
+  expect(selected.spec.containers[0].env).toContainEqual({ name: 'ADP_EXECUTOR', value: 'kirocrew' });
+  expect(() => buildSandboxPod({ ...assignment, executor: 'kirocrew' }, gatewayBinding)).toThrow();
+  expect(() => buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a',
+    runBindingId: '00000000-0000-4000-8000-000000000001', executor: 'kirocrew' }, gatewayBinding)).toThrow();
+});
+
 test('fresh pod binds the role-free account, short-lived workload token and bounded scratch', () => {
   const pod = buildSandboxPod(assignment, gatewayBinding);
   expect(pod.metadata.generateName).toMatch(/^chat-turn-[0-9a-f]{12}-$/);

@@ -235,6 +235,32 @@ test.each([
   await expect(sandboxPodExited(assignment, pod, identity, poll, load)).rejects.toThrow('exit response invalid');
 });
 
+test('supervisor selects Kiro Crew with the existing retained home and scoped run', async () => {
+  const minted = '00000000-0000-4000-8000-000000000001';
+  const persistent = { ...assignment, sessionMode: 'persistent' as const, ownerKey: 'a'.repeat(52) };
+  const api: jest.Mocked<SandboxPodApi> = {
+    resolveGateway: jest.fn(async () => gatewayBinding),
+    create: jest.fn(async requested => {
+      expect(requested.spec.containers[0].env).toContainEqual({ name: 'ADP_EXECUTOR', value: 'kirocrew' });
+      expect(requested.spec.containers[0].env).toContainEqual({ name: 'ADP_RUN_ID', value: minted });
+      expect(requested.spec.containers[0].volumeMounts).toContainEqual({ name: 'crew-home', mountPath: '/tmp/workspace' });
+      return { metadata: { ...requested.metadata, name: `${requested.metadata.generateName}abcde`, uid: pod.uid }, spec: requested.spec };
+    }),
+    remove: jest.fn(async (_name: string, _uid: string) => {}),
+  };
+  const signed = jest.fn(async (url: string | URL | Request) => new Response(JSON.stringify(
+    String(url).endsWith('/crew-run') ? { run_id: minted, lease_generation: 1 } : receipt,
+  ))) as unknown as typeof fetch;
+  const prior = process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
+  process.env.ADP_CHAT_PERSISTENT_EXECUTOR = 'kirocrew';
+  try { await withAdmittedSandboxPod(persistent, api, identity, async () => {}, signed, load); }
+  finally {
+    if (prior === undefined) delete process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
+    else process.env.ADP_CHAT_PERSISTENT_EXECUTOR = prior;
+  }
+  expect(api.create).toHaveBeenCalledTimes(1);
+});
+
 test('missing terminal proof fails closed at the supervisor deadline', async () => {
   const poll = jest.fn(async () => new Response(JSON.stringify({ run_id: assignment.runId,
     pod_uid: pod.uid, terminated: false }))) as unknown as typeof fetch;

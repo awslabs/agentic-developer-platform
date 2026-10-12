@@ -13,8 +13,12 @@ def deliver_terminal(response, sessions, router):
         "terminal_delivery", "strict_delivery", "channel", "delivery_id", "session_id", "session_generation",
         "owner_principal", "thread_id", "task_id", "status", "retryable", "accounting_status", "text",
     }
+    error_class = response.get("error_class")
+    if error_class is not None:
+        fields.add("error_class")
     if (
         set(response) != fields
+        or (error_class is not None and (response.get("status") != "failed" or error_class != "executor_not_wired"))
         or response["terminal_delivery"] is not True
         or response["strict_delivery"] is not True
         or response["channel"] != "webchat"
@@ -65,6 +69,7 @@ def deliver_terminal(response, sessions, router):
         message = {
             "role": "assistant", "content": response["text"][:10000], "timestamp": now,
             "task_id": response["task_id"], "delivery_id": response["delivery_id"], "status": response["status"],
+            **({"error_class": error_class} if error_class is not None else {}),
         }
         try:
             sessions.update_item(
@@ -91,6 +96,7 @@ def deliver_terminal(response, sessions, router):
             "strict_delivery", "owner_principal", "session_id", "session_generation", "thread_id", "task_id",
             "delivery_id", "status", "retryable", "accounting_status",
         )},
+        **({"error_class": error_class} if error_class is not None else {}),
         "terminal_delivery": True,
     }
     if not router.route(response["text"], metadata, response["task_id"]):

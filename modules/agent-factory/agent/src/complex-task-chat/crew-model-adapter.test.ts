@@ -127,3 +127,60 @@ describe('loopback Messages adapter', () => {
     expect(JSON.stringify(invokeModel.mock.calls[0][1])).not.toContain('untrusted-sdk-user');
   });
 });
+
+describe('Crew run binding through the local Messages proxy', () => {
+  const runBindingId = '00000000-0000-4000-8000-000000000001';
+
+  test.each([runBindingId, undefined])('only forwards a gateway model call with an admitted run binding: %s', async boundRun => {
+    const { createHash } = await import('node:crypto');
+    const { canonicalJson } = await import('../invocability-probe/canonical-json');
+    const seen: { path: string; runId?: string }[] = [];
+    const realFetch = globalThis.fetch;
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async (input, options) => {
+      const url = String(input);
+      if (url.startsWith('http://127.0.0.1:')) return realFetch(input, options);
+      const path = new URL(url).pathname;
+      const header = (options?.headers as Record<string, string>)?.['x-agent-runid'];
+      seen.push({ path, ...(header ? { runId: header } : {}) });
+      const json = (value: unknown) => new Response(JSON.stringify(value), {
+        headers: { 'content-type': 'application/json' },
+      });
+      if (path === '/v1/chat/data/bootstrap') return json({ capability: 'synthetic.capability',
+        run_id: 'run-a', session_id: 'session-a', lease_generation: 1, attempt: 1,
+        expires_at: Math.floor(Date.now() / 1000) + 120, session_mode: 'persistent' });
+      if (path !== '/v1/chat/model/invoke' || header !== runBindingId) {
+        return new Response(JSON.stringify({ error: 'missing admitted run binding' }), { status: 403,
+          headers: { 'content-type': 'application/json' } });
+      }
+      const body = JSON.parse(options!.body as string);
+      return json({ run_id: body.run_id, session_id: body.session_id,
+        operation_id: body.operation_id, lease_generation: 1,
+        request_digest: createHash('sha256').update(canonicalJson(body.request)).digest('hex'),
+        model_id: model, status: 'confirmed', handoff: 'confirmed', reservation_status: 'settled',
+        automatic_replay_permitted: false, content: [{ type: 'text', text: 'KIROCREW-ADP-OK' }],
+        stop_reason: 'end_turn', usage: { input_tokens: 5, output_tokens: 3, estimated_usd: '0.001' } });
+    });
+    const client = new ChatDataClient({ baseUrl: 'https://gateway.example.test',
+      workloadToken: async () => 'sandbox.workload.token', ...(boundRun ? { crewRunId: boundRun } : {}) });
+    let adapter: Awaited<ReturnType<typeof startCrewModelAdapter>> | undefined;
+    try {
+      await client.sessionScope();
+      adapter = await startCrewModelAdapter(client.withSignal(new AbortController().signal), model);
+      const response = await realFetch(adapter.baseUrl + '/v1/messages', { method: 'POST', headers: {
+        'content-type': 'application/json', 'x-api-key': adapter.secret,
+      }, body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with exactly: KIROCREW-ADP-OK' }] }) });
+      if (boundRun) {
+        expect(response.status).toBe(200);
+        expect(((await response.json()) as { content: unknown }).content).toEqual([{ type: 'text', text: 'KIROCREW-ADP-OK' }]);
+        expect(seen).toEqual([{ path: '/v1/chat/data/bootstrap' },
+          { path: '/v1/chat/model/invoke', runId: runBindingId }]);
+      } else {
+        expect(response.status).toBe(403);
+        expect(seen).toEqual([{ path: '/v1/chat/data/bootstrap' }]);
+      }
+    } finally {
+      await adapter?.close();
+      jest.restoreAllMocks();
+    }
+  });
+});

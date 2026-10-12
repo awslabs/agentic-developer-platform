@@ -93,10 +93,7 @@ export async function prepareSandboxTurn(
 }
 
 export async function startSandboxTurn(env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal): Promise<void> {
-  if (env.ADP_EXECUTOR === 'kirocrew') {
-    throw new Error(`ADP_EXECUTOR ${env.ADP_EXECUTOR} is not built in this image`);
-  }
-  if (env.ADP_EXECUTOR !== undefined && !['sandbox-loop', 'claude-code'].includes(env.ADP_EXECUTOR)) {
+  if (env.ADP_EXECUTOR !== undefined && !['sandbox-loop', 'claude-code', 'kirocrew'].includes(env.ADP_EXECUTOR)) {
     throw new Error(`Unknown ADP_EXECUTOR: ${env.ADP_EXECUTOR}`);
   }
   return executeSandboxLoop(env, signal);
@@ -115,6 +112,18 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal):
     return;
   }
   let prepared = await prepareClient(client, scope, model);
+  let crew: Awaited<ReturnType<typeof import('./crew-kirocrew').startKiroCrew>> | undefined;
+  let adapter: Awaited<ReturnType<typeof import('./crew-model-adapter').startCrewModelAdapter>> | undefined;
+  try {
+    if (env.ADP_EXECUTOR === 'kirocrew') {
+      if (await client.sessionMode() !== 'persistent' || !env.ADP_RUN_ID || env.KIROCREW_HOME !== '/tmp/workspace') {
+        throw new ChatDataError('scope_mismatch');
+      }
+      adapter = await (await import('./crew-model-adapter')).startCrewModelAdapter(
+        client.withSignal(signal ?? new AbortController().signal), prepared.model.modelId, signal);
+      crew = await (await import('./crew-kirocrew')).startKiroCrew(env.KIROCREW_HOME, prepared.model.modelId,
+        signal, { adapter });
+    }
   let retained: Awaited<ReturnType<typeof executeSandboxTurn>> | undefined;
   for (;;) {
     let following: Awaited<ReturnType<ChatDataClient['nextMailboxTurn']>> = null;
@@ -122,6 +131,10 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal):
       if (env.ADP_EXECUTOR === 'claude-code') {
         if (await prepared.client.sessionMode() !== 'persistent' || !env.ADP_RUN_ID) throw new ChatDataError('scope_mismatch');
         await (await import('./crew-turn')).executeCrewTurn(prepared, scopedSignal);
+      } else if (env.ADP_EXECUTOR === 'kirocrew') {
+        await prepared.client.submitTurnResult({ outcome: 'failed', error_class: 'executor_not_wired' });
+        console.error('executor_not_wired');
+        return;
       } else {
         retained = await executeSandboxTurn(prepared, scopedSignal, retained);
       }
@@ -143,6 +156,10 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal):
     if (model.runId !== scope.run_id || !model.modelId || model.generation < 1) throw new ChatDataError('scope_mismatch');
     const data = new SandboxDataRuntime(client, scope, turn);
     prepared = { client, turn, data, model, context: await data.prepare() };
+  }
+  } finally {
+    crew?.kill('SIGTERM');
+    await adapter?.close();
   }
 }
 

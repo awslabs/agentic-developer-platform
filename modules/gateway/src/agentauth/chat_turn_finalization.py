@@ -154,6 +154,8 @@ class ChatTurnFinalizer(ChatHistoryWriter):
                 "message_id": candidate.get("message_id"),
                 "terminal": False,
             }
+            if candidate.get("outcome") == "failed" and "error_class" in candidate:
+                expected["error_class"] = "executor_not_wired"
             if candidate != expected or candidate.get("outcome") not in {"completed", "failed"}:
                 raise ChatAuthorizationRefusedError("chat result candidate changed")
             outcome = candidate["outcome"]
@@ -179,6 +181,7 @@ class ChatTurnFinalizer(ChatHistoryWriter):
             "lease_generation": launch.lease_generation,
             "sandbox_uid": launch.sandbox_uid,
             "outcome": outcome,
+            **({"error_class": candidate["error_class"]} if outcome == "failed" and candidate and "error_class" in candidate else {}),
             "message_id": candidate["message_id"] if reply else None,
             "retryable": retryable,
             "automatic_replay_permitted": False,

@@ -80,6 +80,21 @@ async def test_finalization_reaches_owner_websocket_once_without_unlock_or_model
     consumer.sqs.send_message.assert_not_called()
 
 
+async def test_classified_crew_failure_reaches_owner_without_private_error_text(client, runtime, ready, transport, consumer):
+    recorded = await fixtures.results.commit(client, ready, error_class="executor_not_wired")
+    assert recorded.status_code == 200, recorded.text
+    result = await fixtures.finalization.request(client, runtime)
+    assert result.status_code == 200, result.text
+    assert result.json()["error_class"] == "executor_not_wired"
+    queued = payload(transport)
+    assert queued["status"] == "failed" and queued["error_class"] == "executor_not_wired"
+    assert queued["text"] == "The assistant could not complete this turn."
+    consumer._process_response(queued)
+    frame = json.loads(consumer.ws_router._client.post_to_connection.call_args.kwargs["Data"])
+    assert frame["status"] == "failed" and frame["error_class"] == "executor_not_wired"
+    assert (await fixtures.finalization.request(client, runtime)).json() == result.json()
+
+
 @pytest.mark.parametrize("failure", ["queue", "missing-receipt", "receipt-write", "receipt-response"])
 async def test_uncertain_queue_handoff_retries_same_delivery_id(client, runtime, ready, transport, monkeypatch, failure):
     protected = runtime[1].store

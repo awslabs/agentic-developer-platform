@@ -1,0 +1,149 @@
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { ChildProcess } from 'node:child_process';
+import { CREW_MODEL_SHA256, renderCrewConfig, startKiroCrew } from './crew-kirocrew';
+
+let root: string;
+let home: string;
+let model: string;
+let modelSha256: string;
+let defaults: string;
+const adapter = { baseUrl: 'http://127.0.0.1:4555', secret: 'a'.repeat(64) };
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'adp-crew-'));
+  home = join(root, 'workspace');
+  model = join(root, 'model.gguf');
+  const fixture = Buffer.alloc(1_000_000, 0x51);
+  modelSha256 = createHash('sha256').update(fixture).digest('hex');
+  writeFileSync(model, fixture);
+  defaults = join(root, 'default-agent.json');
+  writeFileSync(defaults, JSON.stringify({ name: 'kirocrew', model: 'auto', tools: ['fs_read', '@kirocrew-core'], allowedTools: [] }));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+function nativeProfile(_env: NodeJS.ProcessEnv, key: string): Promise<string> {
+  return Promise.resolve(({ 'agent.acp_backend': 'claude', 'agent.member_acp_backend': 'claude',
+    'memory.embed_model_path': model } as Record<string, string>)[key] ?? '');
+}
+
+function childProcess() {
+  const kill = jest.fn(() => true);
+  return { exitCode: null, signalCode: null, kill, on: jest.fn() } as unknown as ChildProcess;
+}
+
+test('renders a native Claude ACP profile in the retained home and preserves unrelated settings', async () => {
+  mkdirSync(home);
+  writeFileSync(join(home, 'config.json'), JSON.stringify({ tunnel: { enabled: false }, agent: { streaming: false } }));
+  await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults);
+  const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
+  expect(config.tunnel).toEqual({ enabled: false });
+  expect(config.agent).toEqual({ streaming: false, acp_backend: 'claude', member_acp_backend: 'claude',
+    model: 'approved-model', sandbox: 'auto', sandbox_allow_unsandboxed_exec: true, default_agent: 'kirocrew' });
+  expect(config.memory).toEqual({ embed_model_path: model, embedding_dim: 1024 });
+  expect(config.dashboard.url).toBe('http://127.0.0.1:5476');
+  expect(JSON.parse(readFileSync(join(home, '.kiro/agents/kirocrew.json'), 'utf8'))).toEqual({
+    name: 'kirocrew', tools: ['fs_read', '@kirocrew-core'], allowedTools: [], model: 'approved-model',
+  });
+});
+
+test('healthy response only admits a rendered Claude backend', async () => {
+  const child = childProcess();
+  const launch = jest.fn((_env: NodeJS.ProcessEnv) => child);
+  const request = jest.fn(async () => new Response(JSON.stringify({ ok: true, app: 'kirocrew' })));
+  await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256, adapter, defaultAgent: defaults, checkProfile: nativeProfile, launch, request })).resolves.toBe(child);
+  expect(launch.mock.calls).toHaveLength(1);
+  expect(launch.mock.calls[0][0]).toMatchObject({ HOME: home, KIROCREW_HOME: home,
+    ANTHROPIC_BASE_URL: adapter.baseUrl, ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: 'approved-model' });
+  expect(launch.mock.calls[0][0].AWS_ACCESS_KEY_ID).toBeUndefined();
+  expect(request.mock.calls).toHaveLength(1);
+  expect(child.kill).not.toHaveBeenCalled();
+});
+
+test('a healthy HTTP response with another ACP backend still fails startup', async () => {
+  const child = childProcess();
+  const request = jest.fn(async () => {
+    const path = join(home, 'config.json');
+    const config = JSON.parse(readFileSync(path, 'utf8'));
+    config.agent.acp_backend = 'kiro-cli';
+    writeFileSync(path, JSON.stringify(config));
+    return new Response(JSON.stringify({ ok: true, app: 'kirocrew' }));
+  });
+  await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256, adapter, defaultAgent: defaults, checkProfile: nativeProfile, launch: () => child, request }))
+    .rejects.toThrow('Claude ACP backend unavailable');
+  expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+});
+
+test('a symlinked agent directory cannot escape the retained home', async () => {
+  mkdirSync(join(home, '.kiro'), { recursive: true });
+  symlinkSync(root, join(home, '.kiro', 'agents'));
+  await expect(renderCrewConfig(home, 'approved-model', model, modelSha256, defaults)).rejects.toThrow('inside the retained home');
+});
+
+test('readiness times out in 30 seconds, stopping the gateway', async () => {
+  const child = childProcess();
+  let elapsed = 0;
+  await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256, adapter, defaultAgent: defaults, checkProfile: nativeProfile, launch: () => child,
+    request: async () => new Response(JSON.stringify({ ok: false })), now: () => elapsed,
+    pause: async ms => { elapsed += ms; } })).rejects.toThrow('timed out after 30 seconds');
+  expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+});
+
+test('a missing or non-loopback model adapter fails before Crew starts', async () => {
+  const launch = jest.fn();
+  await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256,
+    defaultAgent: defaults, checkProfile: nativeProfile, launch })).rejects.toThrow('Scoped Crew model adapter unavailable');
+  await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256,
+    defaultAgent: defaults, checkProfile: nativeProfile, launch,
+    adapter: { ...adapter, baseUrl: 'https://provider.example.test' } })).rejects.toThrow('Scoped Crew model adapter unavailable');
+  expect(launch).not.toHaveBeenCalled();
+});
+
+test('a native profile that resolves to kiro-cli fails before gateway launch', async () => {
+  const launch = jest.fn();
+  await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256, adapter,
+    defaultAgent: defaults, launch, checkProfile: async (env, key) => key === 'agent.acp_backend'
+      ? 'kiro-cli' : nativeProfile(env, key) })).rejects.toThrow('native profile incompatible: agent.acp_backend');
+  expect(launch).not.toHaveBeenCalled();
+});
+
+test('a corrupt baked embedding model is rejected before launch, with no download request', async () => {
+  const launch = jest.fn();
+  const request = jest.fn();
+  writeFileSync(model, Buffer.alloc(1_000_000, 0x52));
+  await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256, adapter, defaultAgent: defaults, checkProfile: nativeProfile, launch, request }))
+    .rejects.toThrow('checksum mismatch');
+  expect(launch).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+});
+
+test('the image pins the stable unmodified wheel, native defaults and locked ACP clients', () => {
+  const dockerfile = readFileSync(join(__dirname, '..', '..', 'Dockerfile.sandbox'), 'utf8');
+  const clients = JSON.parse(readFileSync(join(__dirname, '..', '..', 'kirocrew-clients', 'package-lock.json'), 'utf8'));
+  expect(dockerfile).toContain('0a11b9ba3cb1d47508865bd116c4631d7899a39c770d590a53f358a871fc0ee8');
+  expect(dockerfile).toContain('https://download.crew.kiro.dev/cli/stable/0.8.0/kirocrew-0.8.0-py3-none-any.whl');
+  expect(dockerfile).toContain('python:3.12-slim-trixie');
+  expect(dockerfile).toContain('defaults.json');
+  expect(dockerfile).toContain('COPY --from=wheel /opt/kirocrew/default-agent.json /opt/kirocrew/default-agent.json');
+  for (const [name, version] of [['@agentclientprotocol/claude-agent-acp', '0.89.1'],
+    ['@anthropic-ai/claude-code', '2.1.296']]) {
+    expect(clients.packages['node_modules/' + name].version).toBe(version);
+    expect(clients.packages['node_modules/' + name].integrity).toMatch(/^sha512-/);
+  }
+});
+
+test('the image bake pins the upstream model hash and never references a runtime download', () => {
+  const dockerfile = readFileSync(join(__dirname, '..', '..', 'Dockerfile.sandbox'), 'utf8');
+  expect(dockerfile).toContain(CREW_MODEL_SHA256);
+  expect(dockerfile).toContain('sha256sum -c -');
+  expect(dockerfile).toContain('COPY --from=embedding /opt/kirocrew/models/ /opt/kirocrew/models/');
+  expect(dockerfile).toContain('https://d3j0sthz5doyui.cloudfront.net/models/qwen3-embedding-0.6b.gguf');
+});
+
+test('a missing embedding model cannot start the gateway or download one', async () => {
+  const launch = jest.fn();
+  await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: join(root, 'missing.gguf'), adapter, launch }))
+    .rejects.toThrow();
+  expect(launch).not.toHaveBeenCalled();
+});

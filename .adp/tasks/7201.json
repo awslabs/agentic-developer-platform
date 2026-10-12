@@ -1,0 +1,682 @@
+{
+  "version": 2,
+  "issue": 7201,
+  "updated_at": "2026-10-12T23:40:36.605Z",
+  "node_address": "cos-runtime-7197/epic-7197/kirocrew/kirocrew-image",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Start a healthy Crew workspace without changing ordinary chat",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S05-AC01-c1",
+        "COS-S05-AC01-c-wire",
+        "COS-S05-AC01-t1",
+        "COS-S05-AC01-t2",
+        "COS-S05-AC01-t3",
+        "COS-S05-AC01-t4",
+        "COS-S05-AC01-c2",
+        "COS-S05-AC01-t5",
+        "COS-S05-AC01-t6"
+      ],
+      "completed": 8,
+      "total": 9
+    },
+    {
+      "id": "P2",
+      "title": "Load embeddings locally without startup downloads",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S05-AC02-c1",
+        "COS-S05-AC02-t1",
+        "COS-S05-AC02-t2",
+        "COS-S05-AC02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Make the upstream runtime reproducible and upgradeable",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S05-AC03-c1",
+        "COS-S05-AC03-t1",
+        "COS-S05-AC03-t2",
+        "COS-S05-AC03-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Prove a Crew chat turn stays within the scoped gateway",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S05-AC04-c1",
+        "COS-S05-AC04-c-wire",
+        "COS-S05-AC04-t1",
+        "COS-S05-AC04-t2",
+        "COS-S05-AC04-t3",
+        "COS-S05-AC04-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Keep rollout guarded and leave live acceptance to the operator",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S05-AC05-c1",
+        "COS-S05-AC05-t1",
+        "COS-S05-AC05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S05-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S05-AC01",
+      "title": "Render native Claude ACP profile and start a loopback Crew gateway with bounded health readiness",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.ts"
+      ],
+      "note": "Prior completion retained; implementation unchanged. Container readiness remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start a healthy Crew workspace without changing ordinary chat"
+      },
+      "commits": [
+        "25e80b7"
+      ],
+      "started_at": "2026-10-12T21:53:27.164Z",
+      "finished_at": "2026-10-12T22:03:23.997Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged. Container readiness remains unverified."
+    },
+    {
+      "id": "COS-S05-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S05-AC01",
+      "title": "Connect kirocrew executor selection to the retained-home startup path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts"
+      ],
+      "note": "Prior completion and verification retained; unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start a healthy Crew workspace without changing ordinary chat"
+      },
+      "commits": [
+        "c8cd9f8"
+      ],
+      "started_at": "2026-10-12T21:48:37.352Z",
+      "finished_at": "2026-10-12T21:53:27.164Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 3,
+      "checkpoint_note": "Prior completion and verification retained; unchanged by this repair."
+    },
+    {
+      "id": "COS-S05-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S05-AC01",
+      "title": "Run a restricted-container startup, health, and doctor check",
+      "status": "blocked",
+      "covers": [
+        "COS-S05-AC01-c1",
+        "COS-S05-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Existing container-runner validation gap retained; not run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start a healthy Crew workspace without changing ordinary chat"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing container-runner validation gap retained; not run."
+    },
+    {
+      "id": "COS-S05-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S05-AC01",
+      "title": "Reject healthy startup when the configured ACP backend is not Claude",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC01-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.test.ts"
+      ],
+      "note": "Prior mocked-startup verification retained; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start a healthy Crew workspace without changing ordinary chat"
+      },
+      "started_at": "2026-10-12T22:03:23.997Z",
+      "finished_at": "2026-10-12T22:03:23.997Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior mocked-startup verification retained; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "COS-S05-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S05-AC02",
+      "title": "Bake and verify the pinned GGUF model and configure offline local embeddings",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/Dockerfile.sandbox"
+      ],
+      "note": "Existing packaging and prior fixture verification retained; image build remains unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Load embeddings locally without startup downloads"
+      },
+      "commits": [
+        "5b3e07f"
+      ],
+      "started_at": "2026-10-12T22:03:23.997Z",
+      "finished_at": "2026-10-12T22:05:07.749Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Existing packaging and prior fixture verification retained; image build remains unverified."
+    },
+    {
+      "id": "COS-S05-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S05-AC02",
+      "title": "Check embedding load and startup logs in an egress-blocked container",
+      "status": "blocked",
+      "covers": [
+        "COS-S05-AC02-c1"
+      ],
+      "files": [],
+      "note": "Existing container validation gap retained; offline embedding load was not run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Load embeddings locally without startup downloads"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing container validation gap retained; offline embedding load was not run."
+    },
+    {
+      "id": "COS-S05-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S05-AC02",
+      "title": "Reject a missing or corrupt baked model rather than attempting a download",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.test.ts"
+      ],
+      "note": "Prior synthetic-model verification retained; unaffected by this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Load embeddings locally without startup downloads"
+      },
+      "started_at": "2026-10-12T22:05:07.749Z",
+      "finished_at": "2026-10-12T22:05:07.749Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-model verification retained; unaffected by this repair."
+    },
+    {
+      "id": "COS-S05-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S05-AC03",
+      "title": "Pin the unmodified upstream wheel and compatible ACP and Claude Code clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/Dockerfile.sandbox",
+        "modules/agent-factory/agent/kirocrew-clients/package-lock.json"
+      ],
+      "note": "Prior completion retained; pins and lockfile unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make the upstream runtime reproducible and upgradeable"
+      },
+      "commits": [
+        "a422e3c"
+      ],
+      "started_at": "2026-10-12T22:05:07.749Z",
+      "finished_at": "2026-10-12T22:17:37.297Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; pins and lockfile unchanged."
+    },
+    {
+      "id": "COS-S05-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S05-AC03",
+      "title": "Rebuild from a clean checkout and verify hashes, native config, and headless startup",
+      "status": "blocked",
+      "covers": [
+        "COS-S05-AC03-c1"
+      ],
+      "files": [],
+      "note": "Existing container validation gap retained; clean image build and startup were not run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make the upstream runtime reproducible and upgradeable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing container validation gap retained; clean image build and startup were not run."
+    },
+    {
+      "id": "COS-S05-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S05-AC03",
+      "title": "Fail a pinned-profile compatibility check when native configuration is unsupported",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.test.ts"
+      ],
+      "note": "Prior mocked-profile verification retained; unaffected by this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make the upstream runtime reproducible and upgradeable"
+      },
+      "started_at": "2026-10-12T22:17:37.297Z",
+      "finished_at": "2026-10-12T22:17:37.297Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior mocked-profile verification retained; unaffected by this repair."
+    },
+    {
+      "id": "COS-S05-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S05-AC04",
+      "title": "Configure Crew and Claude ACP to use the admitted gateway model route",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.ts"
+      ],
+      "note": "Prior completion retained; runtime configuration unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove a Crew chat turn stays within the scoped gateway"
+      },
+      "commits": [
+        "fdd371e"
+      ],
+      "started_at": "2026-10-12T22:17:37.297Z",
+      "finished_at": "2026-10-12T22:19:41.869Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; runtime configuration unchanged."
+    },
+    {
+      "id": "COS-S05-AC04-c-wire",
+      "kind": "code",
+      "criterion": "COS-S05-AC04",
+      "title": "Carry the admitted run binding through Crew startup and the model proxy",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.ts"
+      ],
+      "note": "Prior implementation and verification retained; unchanged by this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove a Crew chat turn stays within the scoped gateway"
+      },
+      "commits": [
+        "35e7de6"
+      ],
+      "started_at": "2026-10-12T22:19:41.869Z",
+      "finished_at": "2026-10-12T22:22:56.083Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and verification retained; unchanged by this repair."
+    },
+    {
+      "id": "COS-S05-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S05-AC04",
+      "title": "Check a container chat reply and observed run header using a fake gateway",
+      "status": "blocked",
+      "covers": [
+        "COS-S05-AC04-c1",
+        "COS-S05-AC04-c-wire"
+      ],
+      "files": [],
+      "note": "Existing validation gap retained; no actual Crew container chat was run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove a Crew chat turn stays within the scoped gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing validation gap retained; no actual Crew container chat was run."
+    },
+    {
+      "id": "COS-S05-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S05-AC04",
+      "title": "Reject a fake-gateway request without the admitted run binding",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC04-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.test.ts"
+      ],
+      "note": "Prior rejection-test verification retained; unaffected by this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove a Crew chat turn stays within the scoped gateway"
+      },
+      "started_at": "2026-10-12T22:22:56.083Z",
+      "finished_at": "2026-10-12T22:22:56.083Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior rejection-test verification retained; unaffected by this repair."
+    },
+    {
+      "id": "COS-S05-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S05-AC05",
+      "title": "Include the Crew-enabled image in the existing guarded chat deployment path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/Dockerfile.sandbox.dockerignore"
+      ],
+      "note": "Prior packaging integration retained; no deployment performed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep rollout guarded and leave live acceptance to the operator"
+      },
+      "commits": [
+        "28db4ff"
+      ],
+      "started_at": "2026-10-12T22:22:56.083Z",
+      "finished_at": "2026-10-12T22:27:13.370Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior packaging integration retained; no deployment performed."
+    },
+    {
+      "id": "COS-S05-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S05-AC05",
+      "title": "Observe health and memory on a deployed dev crew pod",
+      "status": "blocked",
+      "covers": [
+        "COS-S05-AC05-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned live verification remains pending separately authorized deployment.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep rollout guarded and leave live acceptance to the operator"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned live verification remains pending separately authorized deployment."
+    },
+    {
+      "id": "COS-S05-AC01-t3",
+      "kind": "test",
+      "criterion": "COS-S05-AC01",
+      "title": "Check trusted supervisor selection and retained-home pod spec with unit fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior verification retained; unaffected by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start a healthy Crew workspace without changing ordinary chat"
+      },
+      "started_at": "2026-10-12T21:53:27.164Z",
+      "finished_at": "2026-10-12T21:53:27.164Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; unaffected by this repair."
+    },
+    {
+      "id": "COS-S05-AC01-t4",
+      "kind": "test",
+      "criterion": "COS-S05-AC01",
+      "title": "Check rendered profile and bounded gateway readiness using unit fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC01-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.test.ts"
+      ],
+      "note": "Prior unit-fixture verification retained; not container evidence.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start a healthy Crew workspace without changing ordinary chat"
+      },
+      "started_at": "2026-10-12T22:03:23.997Z",
+      "finished_at": "2026-10-12T22:03:23.997Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior unit-fixture verification retained; not container evidence."
+    },
+    {
+      "id": "COS-S05-AC02-t3",
+      "kind": "test",
+      "criterion": "COS-S05-AC02",
+      "title": "Check pinned image recipe and valid local embedding profile with unit fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.test.ts"
+      ],
+      "note": "Prior static and synthetic checks retained; not built-image evidence.",
+      "planStep": {
+        "id": "P2",
+        "title": "Load embeddings locally without startup downloads"
+      },
+      "started_at": "2026-10-12T22:05:07.749Z",
+      "finished_at": "2026-10-12T22:05:07.749Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior static and synthetic checks retained; not built-image evidence."
+    },
+    {
+      "id": "COS-S05-AC03-t3",
+      "kind": "test",
+      "criterion": "COS-S05-AC03",
+      "title": "Verify published wheel hash, locked client versions and native CLI fields locally",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.test.ts"
+      ],
+      "note": "Prior completion retained; wheel and native-client checks were not repeated.",
+      "planStep": {
+        "id": "P3",
+        "title": "Make the upstream runtime reproducible and upgradeable"
+      },
+      "started_at": "2026-10-12T22:17:37.297Z",
+      "finished_at": "2026-10-12T22:17:37.297Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; wheel and native-client checks were not repeated."
+    },
+    {
+      "id": "COS-S05-AC04-t3",
+      "kind": "test",
+      "criterion": "COS-S05-AC04",
+      "title": "Check scoped loopback model environment and reject direct provider endpoints in unit fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.test.ts"
+      ],
+      "note": "Prior scoped-environment verification retained; unaffected by this repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove a Crew chat turn stays within the scoped gateway"
+      },
+      "started_at": "2026-10-12T22:19:41.869Z",
+      "finished_at": "2026-10-12T22:19:41.869Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior scoped-environment verification retained; unaffected by this repair."
+    },
+    {
+      "id": "COS-S05-AC04-t4",
+      "kind": "test",
+      "criterion": "COS-S05-AC04",
+      "title": "Observe minted run header and synthetic reply through the local proxy with a mocked gateway",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC04-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.test.ts"
+      ],
+      "note": "Prior synthetic-proxy verification retained; not actual Crew chat evidence.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prove a Crew chat turn stays within the scoped gateway"
+      },
+      "started_at": "2026-10-12T22:22:56.083Z",
+      "finished_at": "2026-10-12T22:22:56.083Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-proxy verification retained; not actual Crew chat evidence."
+    },
+    {
+      "id": "COS-S05-AC01-c2",
+      "kind": "code",
+      "criterion": "COS-S05-AC01",
+      "title": "Return the executor_not_wired failure class for Crew turns",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts",
+        "modules/gateway/src/agentauth/chat_turn_result.py"
+      ],
+      "note": "Runtime implementation unchanged; gateway result-contract tests passed after the formatting repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start a healthy Crew workspace without changing ordinary chat"
+      },
+      "commits": [
+        "dbb7ebd"
+      ],
+      "started_at": "2026-10-12T22:27:13.370Z",
+      "finished_at": "2026-10-12T22:43:23.874Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Runtime implementation unchanged; gateway result-contract tests passed after the formatting repair."
+    },
+    {
+      "id": "COS-S05-AC01-t5",
+      "kind": "test",
+      "criterion": "COS-S05-AC01",
+      "title": "Check that a Crew turn returns failed with executor_not_wired in the result contract",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC01-c2"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.test.ts",
+        "modules/gateway/tests/agentauth/test_chat_persistent_completion.py",
+        "modules/gateway/tests/agentauth/test_chat_turn_result.py"
+      ],
+      "note": "Repaired the Ruff-rejected decorator without changing its syntax tree. All 34 result-contract tests passed; prior integration verification retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start a healthy Crew workspace without changing ordinary chat"
+      },
+      "started_at": "2026-10-12T22:43:23.874Z",
+      "finished_at": "2026-10-12T22:43:23.874Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Repaired the Ruff-rejected decorator without changing its syntax tree. All 34 result-contract tests passed; prior integration verification retained."
+    },
+    {
+      "id": "COS-S05-AC05-t2",
+      "kind": "test",
+      "criterion": "COS-S05-AC05",
+      "title": "Check guarded build workflow, lockfile build context, and probe with static unit fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC05-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-probe.test.ts"
+      ],
+      "note": "Prior static verification retained; no container-build claim.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep rollout guarded and leave live acceptance to the operator"
+      },
+      "started_at": "2026-10-12T22:27:13.370Z",
+      "finished_at": "2026-10-12T22:27:13.370Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior static verification retained; no container-build claim."
+    },
+    {
+      "id": "COS-S05-AC01-t6",
+      "kind": "test",
+      "criterion": "COS-S05-AC01",
+      "title": "Attribute failing agent-package suites to branch changes or baseline and rerun affected checks",
+      "status": "done",
+      "covers": [
+        "COS-S05-AC01-c1",
+        "COS-S05-AC01-c-wire",
+        "COS-S05-AC01-c2"
+      ],
+      "files": [],
+      "note": "Prior attribution retained. Full agent-suite and historical baseline checks were not repeated.",
+      "planStep": {
+        "id": "P1",
+        "title": "Start a healthy Crew workspace without changing ordinary chat"
+      },
+      "started_at": "2026-10-12T23:01:09.271Z",
+      "finished_at": "2026-10-12T23:16:03.563Z",
+      "run_id": "orch:31af1a96-a1eb-595c-b3ea-b1eeb4b5bc09",
+      "attempt": 1,
+      "checkpoint_note": "Prior attribution retained. Full agent-suite and historical baseline checks were not repeated."
+    }
+  ]
+}

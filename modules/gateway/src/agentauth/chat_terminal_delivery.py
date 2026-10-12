@@ -59,6 +59,7 @@ def terminal_delivery_payload(document):
     delivery = ChatDelivery.model_validate(document["delivery"])
     terminal = document["terminal"]
     return {
+        **({"error_class": terminal["error_class"]} if "error_class" in terminal else {}),
         "terminal_delivery": True,
         "strict_delivery": True,
         "channel": "webchat",

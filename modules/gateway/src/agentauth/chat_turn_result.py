@@ -17,11 +17,14 @@ class TurnResult(BaseModel):
 
     outcome: Literal["completed", "failed"]
     message_id: Identifier | None = None
+    error_class: Literal["executor_not_wired"] | None = None
 
     @model_validator(mode="after")
     def consistent_outcome(self):
         if (self.outcome == "completed") != (self.message_id is not None):
             raise ValueError("only successful outcomes reference an assistant message")
+        if self.error_class is not None and self.outcome != "failed":
+            raise ValueError("only failed outcomes have an error class")
         return self
 
 
@@ -46,6 +49,8 @@ class ChatTurnResultWriter(ChatHistoryWriter):
             "message_id": result.message_id,
             "terminal": False,
         }
+        if result.error_class is not None:
+            candidate["error_class"] = result.error_class
         if receipt.get("status") != "accepted":
             raise ChatAuthorizationRefusedError("chat result turn ended")
         existing = receipt.get("result_candidate")
