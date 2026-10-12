@@ -8,6 +8,7 @@ Unproven messages are retained; each deletion has an immutable intent receipt.
 
 import hashlib
 import json
+import re
 import time
 
 
@@ -96,12 +97,17 @@ async def maintain(
     proof_batch,
     read_kube,
     retained_visibility_seconds=0,
+    immediate_invocation_id=None,
 ):
     """Run under the original installer lock after dispatch/worker quiescence.
 
     proof_batch calls the installed Gateway recovered_delivery reader for each
     body. It returns the exact message IDs it proves, never absence assertions.
     The infrastructure owner's protected table journals individual acknowledgements.
+    An optional immediate invocation is retained without acknowledgement and
+    released with zero visibility delay; other matching deliveries may be deferred
+    for at most 300 seconds. This scheduling exception confers no execution authority
+    and is recorded in the maintenance receipt.
     """
     from .provider_authority import contract, require
     from datetime import datetime, timezone
@@ -109,6 +115,11 @@ async def maintain(
     require(
         type(retained_visibility_seconds) is int
         and 0 <= retained_visibility_seconds <= 300
+    )
+    require(
+        immediate_invocation_id is None
+        or isinstance(immediate_invocation_id, str)
+        and re.fullmatch(r"domain-[0-9a-f]{32}", immediate_invocation_id)
     )
     schema = contract()
     authority = schema.validate(enrollment["authority"])
@@ -223,6 +234,11 @@ async def maintain(
 
     # Read proof lazily: drain owns all visibility receipts before proof can fail.
     async def proven(envelope):
+        if (
+            immediate_invocation_id is not None
+            and envelope.get("message_id") == immediate_invocation_id
+        ):
+            return False
         envelope_digest = schema.digest(envelope)
         if envelope_digest not in cache:
             result = await proof_batch([envelope])
@@ -282,7 +298,10 @@ async def maintain(
             QueueUrl=queue,
             ReceiptHandle=handle,
             VisibilityTimeout=retained_visibility(
-                received[handle], identity, retained_visibility_seconds
+                received[handle],
+                identity,
+                retained_visibility_seconds,
+                immediate_invocation_id=immediate_invocation_id,
             ),
         ),
         identity=identity,
@@ -292,12 +311,13 @@ async def maintain(
         "identity": identity,
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "retained_visibility_seconds": retained_visibility_seconds,
+        "immediate_invocation_id": immediate_invocation_id,
     }
     installer.save()
     return result
 
 
-def retained_visibility(message, identity, seconds):
+def retained_visibility(message, identity, seconds, *, immediate_invocation_id=None):
     """A finite scheduling lease only for the selected original operation.
 
     No acknowledgement or execution authority is inferred. Restored dispatch
@@ -310,6 +330,11 @@ def retained_visibility(message, identity, seconds):
         if isinstance(domain, dict) and all(
             domain.get(k) == v for k, v in identity.items()
         ):
+            if (
+                immediate_invocation_id is not None
+                and envelope.get("message_id") == immediate_invocation_id
+            ):
+                return 0
             return seconds
     except (ValueError, TypeError, AttributeError):
         pass

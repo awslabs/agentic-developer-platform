@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 
 import pytest
@@ -146,6 +147,42 @@ def test_maintenance_refuses_unbounded_visibility_before_owner_io(seconds):
         )
 
 
+def test_current_invocation_stays_visible_while_old_same_operation_is_deferred():
+    from installation.expired_delivery import retained_visibility
+
+    current = "domain-" + "a" * 32
+    options = dict(immediate_invocation_id=current)
+    assert retained_visibility(message(current), IDENTITY, 300, **options) == 0
+    assert retained_visibility(message("older"), IDENTITY, 300, **options) == 300
+    assert (
+        retained_visibility(
+            message("other", workspace_id="other"), IDENTITY, 300, **options
+        )
+        == 0
+    )
+
+
+@pytest.mark.parametrize(
+    "invocation", ["", "domain-invalid", True, [], "domain-" + "A" * 32]
+)
+def test_invalid_immediate_invocation_refused_before_owner_io(invocation):
+    from installation.expired_delivery import maintain
+
+    with pytest.raises((ValueError, SystemExit)):
+        asyncio.run(
+            maintain(
+                None,
+                None,
+                None,
+                None,
+                None,
+                proof_batch=None,
+                read_kube=None,
+                immediate_invocation_id=invocation,
+            )
+        )
+
+
 @pytest.mark.parametrize(
     "provider_region,management_region,queue_region,recorded_region,accepted",
     [
@@ -155,6 +192,7 @@ def test_maintenance_refuses_unbounded_visibility_before_owner_io(seconds):
         ("us-west-2", "us-west-1", "us-west-1", "us-east-1", False),
     ],
 )
+@pytest.mark.parametrize("immediate", [None, "domain-" + "a" * 32])
 def test_maintenance_uses_recorded_management_region(
     monkeypatch,
     provider_region,
@@ -162,6 +200,7 @@ def test_maintenance_uses_recorded_management_region(
     queue_region,
     recorded_region,
     accepted,
+    immediate,
 ):
     from types import SimpleNamespace
     from installation import expired_delivery, provider_authority
@@ -182,9 +221,15 @@ def test_maintenance_uses_recorded_management_region(
     schema = SimpleNamespace(
         validate=lambda value: value,
         canonical=lambda value: json.dumps(value, sort_keys=True),
+        digest=lambda value: hashlib.sha256(
+            json.dumps(value, sort_keys=True).encode()
+        ).hexdigest(),
     )
     monkeypatch.setattr(provider_authority, "contract", lambda: schema)
     calls = []
+    released = []
+    proof_calls = []
+    batches = [[message(immediate), message("older")], []] if immediate else [[]]
 
     class Session:
         def client(self, service, **kwargs):
@@ -202,7 +247,10 @@ def test_maintenance_uses_recorded_management_region(
                     }
                 )
             assert service == "sqs"
-            return SimpleNamespace(receive_message=lambda **kw: {"Messages": []})
+            return SimpleNamespace(
+                receive_message=lambda **kw: {"Messages": batches.pop(0)},
+                change_message_visibility=lambda **kw: released.append(kw),
+            )
 
     def read_kube(*args):
         kind = args[3]
@@ -262,7 +310,9 @@ def test_maintenance_uses_recorded_management_region(
     )
 
     async def proof_batch(envelopes):
-        raise AssertionError("empty queue must not request proof")
+        assert immediate and envelopes[0]["message_id"] == "older"
+        proof_calls.append(envelopes[0]["message_id"])
+        return [False]
 
     async def run():
         return await expired_delivery.maintain(
@@ -273,6 +323,8 @@ def test_maintenance_uses_recorded_management_region(
             Session(),
             proof_batch=proof_batch,
             read_kube=read_kube,
+            retained_visibility_seconds=300,
+            immediate_invocation_id=immediate,
         )
 
     if not accepted:
@@ -280,7 +332,18 @@ def test_maintenance_uses_recorded_management_region(
             asyncio.run(run())
         assert [service for service, _ in calls] == ["sts"]
     else:
-        assert asyncio.run(run()) == dict(examined=0, acknowledged=0, retained=0)
+        count = 2 if immediate else 0
+        assert asyncio.run(run()) == dict(
+            examined=count, acknowledged=0, retained=count
+        )
+        assert (
+            installer.receipt["expired_delivery_maintenance"]["immediate_invocation_id"]
+            == immediate
+        )
+        assert [r["VisibilityTimeout"] for r in released] == (
+            [0, 300] if immediate else []
+        )
+        assert proof_calls == (["older"] if immediate else [])
         assert calls[-2:] == [
             ("sqs", {"region_name": recorded_region}),
             ("dynamodb", {"region_name": recorded_region}),
