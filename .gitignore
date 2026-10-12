@@ -22,6 +22,9 @@ node_modules/
 *.tfstate
 *.tfstate.*
 *.tfvars.json
+# Committed, non-secret per-environment pipeline inputs (#7457). Secrets stay in
+# repository secrets and are merged on top at plan/deploy time.
+!environments/*/modules/*.tfvars.json
 crash.log
 override.tf
 override.tf.json

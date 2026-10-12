@@ -71,6 +71,11 @@ class PlanWorkflowTests(unittest.TestCase):
         private_config = next(step for step in self.job["steps"] if step.get("name") == "Check read-only plan configuration")
         self.assertEqual(private_config["env"]["PLAN_TFVARS_JSON"], "${{ secrets.ADP_TOOLS_PLAN_TFVARS_JSON }}")
         self.assertNotIn("PLAN_TFVARS_JSON", self.job["env"])
+        # Non-secret inputs are committed so a pull request can add a variable and its
+        # value together; the secret stays an optional overlay for private values.
+        self.assertIn("environments/dev/modules/tools-platform.tfvars.json", private_config["run"])
+        self.assertIn("jq -s '.[0] * .[1]'", private_config["run"])
+        self.assertNotIn('test -n "$PLAN_TFVARS_JSON"', private_config["run"])
         self.assertNotIn("ADP_DEPLOY_ROLE_ARN", WORKFLOW.read_text())
         self.assertIn("backend-config=\"bucket=$STATE_BUCKET\"", "\n".join(step.get("run", "") for step in self.job["steps"]))
 

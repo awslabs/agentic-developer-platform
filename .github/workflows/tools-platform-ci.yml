@@ -62,13 +62,19 @@ jobs:
           PLAN_TFVARS_JSON: ${{ secrets.ADP_TOOLS_PLAN_TFVARS_JSON }}
         run: |
           set -euo pipefail
-          test -n "$PLAN_TFVARS_JSON"
           [[ "$STATE_BUCKET" =~ ^[a-z0-9.-]+$ ]]
           [[ "$PLAN_ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]]
           [[ "$AWS_REGION" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ ]]
           umask 077
-          printf '%s' "$PLAN_TFVARS_JSON" > "$RUNNER_TEMP/tools-platform.tfvars.json"
-          jq -e 'type == "object"' "$RUNNER_TEMP/tools-platform.tfvars.json" > /dev/null
+          # Non-secret inputs (account id, role ARNs, environment) are committed so a
+          # pull request that adds a Terraform variable can supply it in the same
+          # change (#7457). The secret is an optional overlay for private values and
+          # wins on conflict; it is not required for a plan.
+          committed=environments/dev/modules/tools-platform.tfvars.json
+          jq -e 'type == "object"' "$committed" > /dev/null
+          printf '%s' "${PLAN_TFVARS_JSON:-{\}}" | jq -e 'type == "object"' > /dev/null
+          jq -s '.[0] * .[1]' "$committed" <(printf '%s' "${PLAN_TFVARS_JSON:-{\}}") > "$RUNNER_TEMP/tools-platform.tfvars.json"
+          jq -e 'type == "object" and (.aws_account_id | type == "string")' "$RUNNER_TEMP/tools-platform.tfvars.json" > /dev/null
       - name: Preserve runner identity for private CI evidence
         run: |
           set -euo pipefail

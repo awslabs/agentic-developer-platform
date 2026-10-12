@@ -97,7 +97,7 @@ for stage in "${stages[@]}"; do
   case "$stage" in
     infra)
       if [[ " ${selected[*]} " == *" targets "* ]]; then
-        ADP_TOOLS_TFVARS_JSON=$(jq -c '.targets = []' <<< "$ADP_TOOLS_TFVARS_JSON") \
+        ADP_TOOLS_TFVARS_JSON=$(jq -c '.targets = []' <<< "${ADP_TOOLS_TFVARS_JSON:-{\}}") \
           bash "$root/modules/tools/deploy.sh" --infra --targets
       else
         bash "$root/modules/tools/deploy.sh" --infra --targets
