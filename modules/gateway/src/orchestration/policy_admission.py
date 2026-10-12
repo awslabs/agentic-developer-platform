@@ -426,7 +426,13 @@ async def _observed_spend(
             # absence as unknown spend blocked every flow on its first revision
             # approval (#7408). A superseded node that did dispatch keeps the rule.
             continue
-        if node.state == NodeState.RUNNING.value:
+        if node.state in {NodeState.RUNNING.value, NodeState.FAILED.value}:
+            # A failed attempt may have been refused before any inference (a
+            # budget or policy refusal at the worker's first call) and then has no
+            # usage row by construction, exactly like a worker still starting. The
+            # strict flow meter already holds whatever that run reserved, so it is
+            # the authority here; reading the absence as unknown spend blocked the
+            # whole flow, including the retry that would have repaired it (#7542).
             unreported_running.append(node)
             continue
         if node.state in _EXECUTED_STATES:

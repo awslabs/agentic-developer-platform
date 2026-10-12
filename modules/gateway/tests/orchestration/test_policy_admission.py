@@ -746,7 +746,7 @@ class TestSpendAbsenceIsReadCorrectly:
         _, node = await _fixture(session, policy=_policy())
         assert (await _authorize(session, node)).permitted
 
-    @pytest.mark.parametrize("state", [NodeState.PASSED, NodeState.FAILED, NodeState.AWAITING_MERGE])
+    @pytest.mark.parametrize("state", [NodeState.PASSED, NodeState.AWAITING_MERGE])
     async def test_a_node_that_ran_without_a_usage_row_blocks(self, session: AsyncSession, state) -> None:
         """**The hole on the other side.** Executed work with no cost row is
         unreconciled spend, and admitting more would be minting allowance against an
@@ -757,6 +757,28 @@ class TestSpendAbsenceIsReadCorrectly:
 
         decision = await _authorize(session, node)
         assert not decision.permitted
+        assert decision.reason is DenyReason.SPEND_UNKNOWN
+
+    async def test_a_failed_attempt_without_usage_is_measured_by_the_strict_meter(self, session: AsyncSession) -> None:
+        """A worker refused at its first call (budget, policy) fails with no usage row.
+        The strict meter holds anything it reserved, so the flow keeps dispatching —
+        including the retry of that very story — instead of deadlocking (#7542).
+        """
+        flow, node = await _fixture(session, policy=_policy())
+        await _make_node(session, flow, node_ref="s8", state=NodeState.FAILED, attempts=1)
+        assert (await _authorize(session, node)).permitted
+
+    async def test_a_failed_attempt_without_usage_still_needs_a_trustworthy_meter(self, session: AsyncSession) -> None:
+        from src.orchestration.flow_budget import get_flow_reservations
+        from src.orchestration.flow_meter import meter_target
+
+        policy = _policy()
+        flow, node = await _fixture(session, policy=policy)
+        await _make_node(session, flow, node_ref="s8", state=NodeState.FAILED, attempts=1)
+        store = get_flow_reservations()
+        await store.reserve("unknown-call", Decimal(5), [meter_target(org_id=flow.org_id, flow_id=flow.id, policy=policy)])
+        await store.mark_unknown("unknown-call", meter_target(org_id=flow.org_id, flow_id=flow.id, policy=policy))
+        decision = await _authorize(session, node)
         assert decision.reason is DenyReason.SPEND_UNKNOWN
 
     async def test_a_gate_node_that_passed_does_not_make_spend_unknown(self, session: AsyncSession) -> None:
