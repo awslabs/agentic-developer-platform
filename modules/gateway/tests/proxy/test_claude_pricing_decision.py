@@ -675,6 +675,10 @@ async def test_upstream_failure_keeps_error_log_without_a_settlement_charge(mete
     assert logged["cost_usd"] == Decimal("0")
     metering.reconcile.assert_awaited_once()
     assert metering.reconcile.await_args.kwargs["actual_cost_usd"] == Decimal("0")
+    # The failed call keeps its admitted bound rather than leaving the flow's
+    # spend unknown; a sibling worker's next call is not refused for it.
+    assert metering.reconcile.await_args.kwargs["usage_known"] is False
+    assert metering.reconcile.await_args.kwargs["retain_failed_bound"] is True
     metering.writer.write_log.assert_not_awaited()
 
 

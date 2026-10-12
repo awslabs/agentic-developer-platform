@@ -605,6 +605,11 @@ class ProxyService(IProxyService):
                     output_tokens=0,
                     actual_cost_usd=Decimal("0"),
                     usage_known=False,
+                    # An explicit upstream failure spent nothing beyond its admitted
+                    # bound. Retain that bound (as the Responses path already does)
+                    # instead of marking the flow's spend unknown, which refuses
+                    # every sibling worker's calls until the marker is abandoned.
+                    retain_failed_bound=status_code >= 500,
                 )
                 if status_code < 400:
                     return
