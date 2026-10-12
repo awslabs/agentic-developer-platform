@@ -51,6 +51,8 @@
   "superplane-infra-plan.yml",
   "superplane-k8s-deploy.yml",
   "superplane-migrate.yml",
+  "tools-facade-deploy.yml",
+  "tools-platform-deploy.yml",
   "undeploy.yml",
   "webhook-code-deploy.yml",
   "webhook-ingress-ci.yml",

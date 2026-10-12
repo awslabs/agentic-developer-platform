@@ -142,6 +142,9 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert job["environment"] == "adp-chat-deploy-dev", name
             elif kind == "deployment" and name in {"gateway-deploy.yml", "run-gateway-migrations.yml", "pricing-finalize.yml"}:
                 assert job["environment"].startswith("adp-gateway-deploy-"), name
+            elif kind == "deployment" and name in {"tools-platform-deploy.yml", "tools-facade-deploy.yml"}:
+                # #7513: the tools platform releases under its own scoped identity.
+                assert "adp-tools-deploy-" in job["environment"], name
             else:
                 assert job["environment"].startswith("adp-deploy-" if kind == "deployment" else "adp-build-"), name
             assert job["permissions"]["id-token"] == "write", name

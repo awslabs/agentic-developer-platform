@@ -111,6 +111,15 @@ jobs:
           ref: ${{ inputs.adp_source_revision || github.sha }}
           persist-credentials: false
           fetch-depth: 0
+      - name: Verify source belongs to reviewed main history
+        shell: bash
+        env:
+          ADP_SELECTED_SOURCE: ${{ inputs.adp_source_revision || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
       - name: Verify immutable reviewed source and engine inputs
         env:
           EXPECTED_DEFINITION: ${{ inputs.adp_definition_revision || '' }}

@@ -100,6 +100,15 @@ jobs:
           ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify source belongs to reviewed main history
+        shell: bash
+        env:
+          ADP_SELECTED_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
       - name: Assume environment-scoped deployment role
         uses: ./.github/actions/trusted-deployment
         with:
@@ -145,6 +154,15 @@ jobs:
           ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify source belongs to reviewed main history
+        shell: bash
+        env:
+          ADP_SELECTED_SOURCE: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
       - name: Assume environment-scoped role for live-state reads
         uses: ./.github/actions/trusted-deployment
         with:
