@@ -143,6 +143,37 @@ def provider_lock_refusal(directory):
     }
 
 
+def pre_init_diagnostics(entries):
+    """Preserve one bounded checked-command failure without treating it as proof.
+
+    The exact source, empty review and absent backend/plan still establish the
+    preparation boundary. Diagnostics cannot substitute for any of those facts.
+    """
+    names = {
+        name.split("/", 1)[0] for name in entries if name.startswith("command-failure-")
+    }
+    if len(names) > 1 or any(
+        not re.fullmatch(r"command-failure-[a-z0-9_]{8}", name) for name in names
+    ):
+        raise ValueError("preparation diagnostics differ from checked-command layout")
+    allowed = set()
+    for name in names:
+        expected = {name, name + "/stdout", name + "/stderr"}
+        if {
+            key for key in entries if key == name or key.startswith(name + "/")
+        } != expected:
+            raise ValueError("preparation diagnostics contain unexpected files")
+        if entries[name] != {"kind": "directory"} or any(
+            set(entries[key]) != {"kind", "sha256"}
+            or entries[key]["kind"] != "file"
+            or not re.fullmatch(r"[a-f0-9]{64}", entries[key]["sha256"])
+            for key in expected - {name}
+        ):
+            raise ValueError("preparation diagnostics are not bounded file evidence")
+        allowed.update(expected)
+    return allowed
+
+
 def verify_pre_init(entries, source):
     """Exact source, one variables file, empty review, no initialized backend/plan."""
     source = Path(source)
@@ -168,7 +199,10 @@ def verify_pre_init(entries, source):
         or entries.get("workspace.tfvars.json", {}).get("kind") != "file"
     ):
         raise ValueError("initial preparation boundary unavailable")
+    diagnostics = pre_init_diagnostics(entries)
     for name, entry in entries.items():
+        if name in diagnostics:
+            continue
         if name in {".aws", ".aws/cli", ".aws/cli/cache", ".terraform.d"} and entry == {
             "kind": "directory"
         }:

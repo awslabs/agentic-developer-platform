@@ -7,7 +7,8 @@ import sys
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-TIMEOUT_SECONDS = 55
+# Two live authority checks each have a 35-second worker bridge bound.
+TIMEOUT_SECONDS = 75
 MAX_RESPONSE_BYTES = 16384
 
 
