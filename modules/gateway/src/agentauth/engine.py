@@ -437,7 +437,18 @@ async def validate_engine_authority(
             )
         ).first()
         if newer_plan:
-            raise BootstrapRefusedError("workflow approval has been superseded")
+            # A later acceptance or amendment supersedes this approval unless the
+            # execution is bound to a node whose definition and prerequisites the
+            # amendments preserved; the running work keeps its authority (#7535).
+            node_ref = execution.get("orchestration_node_id", {}).get("S") if "coordinator_flow_id" not in execution else None
+            if not node_ref:
+                raise BootstrapRefusedError("workflow approval has been superseded")
+            from src.orchestration.plan_lineage import approval_authorizes_node
+
+            if not await approval_authorizes_node(
+                session, org_id=grant.tenant_id, flow_id=grant.flow_id, node_id=node_ref, decision_id=genesis.decision_id
+            ):
+                raise BootstrapRefusedError("workflow approval has been superseded")
         flow = (
             await session.execute(
                 select(OrchestrationFlow)
