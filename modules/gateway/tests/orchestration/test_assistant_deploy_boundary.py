@@ -734,3 +734,28 @@ def test_dev_manual_source_must_be_in_main_history(repository):
     assert guard(repository, None, event="workflow_dispatch", **options).returncode == 1
     options["ADP_ASSISTANT_DEPLOY_CANDIDATE"] = original
     assert guard(repository, None, event="workflow_dispatch", **options).returncode == 1  # Checkout mismatch.
+
+
+def test_shared_release_queue_preserves_pending_deployments_without_overlap():
+    found = set()
+    for path in WORKFLOWS.glob("*.yml"):
+        config, _ = load_workflow(path.name)
+        scopes = [config, *config.get("jobs", {}).values()]
+        for scope in scopes:
+            concurrency = scope.get("concurrency", {})
+            if not isinstance(concurrency, dict) or "gateway-release-" not in str(concurrency.get("group", "")):
+                continue
+            found.add(path.name)
+            # cancel-in-progress=false alone still replaces the pending job.
+            # Every producer sharing this lock must retain the pending queue.
+            assert concurrency.get("queue") == "max", path.name
+            assert concurrency.get("cancel-in-progress") is False, path.name
+    assert {
+        "gateway-deploy.yml",
+        "agent-worker-image.yml",
+        "webhook-ingress-deploy.yml",
+        "gateway-infra-apply.yml",
+        "pricing-finalize.yml",
+        "gateway-release-reservation.yml",
+        "shared-runtime-maintenance.yml",
+    } <= found

@@ -94,6 +94,8 @@ concurrency:
   # platform input vs an explicit account ID) must not produce different locks.
   group: gateway-release-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
+  # Keep pending worker/infra releases when a newer gateway release arrives.
+  queue: max
 
 env:
   ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1

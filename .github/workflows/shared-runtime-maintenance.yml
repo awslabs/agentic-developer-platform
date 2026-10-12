@@ -50,6 +50,7 @@ on:
 concurrency:
   group: ${{ (inputs.stage == 'diagnose' || inputs.stage == 'redis-diagnose') && 'gateway-diagnostics-dev' || 'gateway-release-dev' }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read

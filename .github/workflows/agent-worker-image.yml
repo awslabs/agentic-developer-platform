@@ -300,6 +300,7 @@ jobs:
     concurrency:
       group: gateway-release-${{ inputs.environment || 'dev' }}
       cancel-in-progress: false
+      queue: max
     permissions:
       id-token: write
       contents: read
