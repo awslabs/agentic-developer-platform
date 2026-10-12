@@ -4927,3 +4927,38 @@ def test_codex_architect_uses_native_workspace_and_pr_lifecycle():
     import entrypoint
     assert entrypoint.worker_command("agent-codex-architect") == entrypoint.worker_command("agent-codex-developer")
     assert "agent-codex-architect" not in entrypoint.SHARED_CODEX_PERSONAS
+
+
+class TestOperationsFailureDetails:
+    """The operations finish path reports failures in the shape the gateway accepts."""
+
+    ACCEPTED_CATEGORIES = {
+        "unknown", "cancelled", "deadline", "signal", "policy", "provider_refusal", "authentication",
+        "transport", "stale_head", "git_validation", "inspection", "contract",
+    }
+
+    def _check_shape(self, failure):
+        assert set(failure) == {"category", "exit_code"}
+        assert failure["category"] in self.ACCEPTED_CATEGORIES
+        assert isinstance(failure["exit_code"], int) and -255 <= failure["exit_code"] <= 255
+
+    def test_missing_report_after_clean_exit_is_a_contract_failure(self):
+        import entrypoint
+
+        failure = entrypoint.operations_failure_details(MagicMock(returncode=0), aborted=False)
+        self._check_shape(failure)
+        assert failure == {"category": "contract", "exit_code": 1}
+
+    def test_nonzero_worker_exit_keeps_its_exit_code(self):
+        import entrypoint
+
+        failure = entrypoint.operations_failure_details(MagicMock(returncode=3, stdout="", stderr=""), aborted=False)
+        self._check_shape(failure)
+        assert failure["exit_code"] == 3
+
+    def test_aborted_worker_is_reported_as_cancelled(self):
+        import entrypoint
+
+        failure = entrypoint.operations_failure_details(MagicMock(returncode=0, stdout="", stderr=""), aborted=True)
+        self._check_shape(failure)
+        assert failure["category"] == "cancelled"

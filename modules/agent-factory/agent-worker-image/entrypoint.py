@@ -106,6 +106,22 @@ def engine_operations_story(envelope: dict, environ: dict | None = None) -> bool
         and graph.get("executor_role") == "operate"
     )
 
+def operations_failure_details(result, *, aborted: bool) -> dict:
+    """Terminal failure body for an operations story, in the gateway's accepted shape.
+
+    The gateway's terminal report validates ``failure`` as ``{category, exit_code}``;
+    any other shape is a 422, the attempt is never recorded as failed, and the
+    engine only learns of it when the stall watchdog fires.
+    """
+    from lib.codex_failure import failure_details
+
+    returncode = int(getattr(result, "returncode", 0) or 0) if result is not None else 0
+    if result is not None and (returncode != 0 or aborted):
+        return failure_details(result, aborted=aborted)
+    # The worker finished but produced no bounded, verified report.
+    return {"category": "contract", "exit_code": 1}
+
+
 def validated_operations_report(raw: str, *, persona: str, run_id: str) -> str:
     if len(raw.encode("utf-8")) > 24576:
         raise ValueError("operations report exceeds bound")
@@ -3170,7 +3186,7 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
             logger.warning("Operations report unavailable: %s", type(exc).__name__)
             try:
-                run_report.terminal("failed", failure={"code": "operations_report_missing"})
+                run_report.terminal("failed", failure=operations_failure_details(result, aborted=abort_outcome is not None))
             except run_report.RunReportError as report_error:
                 logger.warning("Operations failure report deferred: %s", report_error.code)
                 return AGENT_EXIT_RETRYABLE
