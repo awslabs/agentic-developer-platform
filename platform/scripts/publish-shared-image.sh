@@ -15,7 +15,7 @@ case "${PUBLISH_LOCAL_BUILD:-false}" in
 esac
 SHARED_REPO="${1:?Repository required}"
 case "$SHARED_REPO" in
-  adp-gateway|adp-agent-runtime|adp-chat-agent|adp-agent-gateway) ;;
+  adp-gateway|adp-agent-runtime|adp-chat-agent|adp-agent-gateway|adp-tools-facade) ;;
   *) echo 'Unsupported shared repository' >&2; exit 1 ;;
 esac
 SHARED_ROOT="${PUBLISH_SOURCE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
@@ -76,6 +76,10 @@ case "$SHARED_REPO" in
   adp-agent-runtime)
     docker build ${SHARED_BUILD_OPTIONS[@]+"${SHARED_BUILD_OPTIONS[@]}"} -f modules/agent-factory/agent-worker-image/Dockerfile -t "$SHARED_IMAGE" .
     docker run --rm --entrypoint python3 "$SHARED_IMAGE" -m lib.contract_selfcheck
+    ;;
+  adp-tools-facade)
+    docker build ${SHARED_BUILD_OPTIONS[@]+"${SHARED_BUILD_OPTIONS[@]}"} -f modules/tools/facade/Dockerfile -t "$SHARED_IMAGE" .
+    docker run --rm --entrypoint python "$SHARED_IMAGE" -c "import tools_facade.server"
     ;;
   adp-chat-agent)
     cd modules/agent-factory

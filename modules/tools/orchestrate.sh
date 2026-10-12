@@ -48,9 +48,10 @@ for stage in "${selected[@]}"; do
       [[ -n "${ADP_TOOLS_STATE_BUCKET:-}" && -n "${ADP_TOOLS_TFVARS_JSON:-}" ]] || { echo 'Missing tools Terraform backend or variables' >&2; exit 2; } ;;
     facade|verify)
       [[ -n "${ADP_TOOLS_EKS_CLUSTER_NAME:-}" ]] || { echo 'Missing EKS cluster for tools façade' >&2; exit 2; }
-      command -v kubectl >/dev/null || { echo 'Missing kubectl / kube context' >&2; exit 2; }
-      kubectl config current-context >/dev/null || { echo 'Missing kube context' >&2; exit 2; }
-      aws ssm get-parameter --name "/adp/${ADP_TOOLS_ENVIRONMENT}/gateway/internal-plane-alb-dns" --region "$ADP_TOOLS_AWS_REGION" --query Parameter.Value --output text >/dev/null || { echo 'Missing gateway internal-plane SSM parameter' >&2; exit 2; } ;;
+      command -v kubectl >/dev/null || { echo 'Missing kubectl' >&2; exit 2; }
+      # The stage writes its own kubeconfig for the named cluster; a pre-existing
+      # context is not required on a fresh runner.
+      aws ssm get-parameter --name "/adp/${ADP_TOOLS_ENVIRONMENT}/gateway/apigw-invoke-url" --region "$ADP_TOOLS_AWS_REGION" --query Parameter.Value --output text >/dev/null || { echo 'Missing gateway invoke URL SSM parameter' >&2; exit 2; } ;;
   esac
   if [[ "$stage" == facade ]]; then
     aws ecr describe-repositories --repository-names adp-tools-facade --region "$ADP_TOOLS_AWS_REGION" >/dev/null || { echo 'Missing tools façade ECR repository' >&2; exit 2; }
@@ -105,7 +106,7 @@ for stage in "${stages[@]}"; do
     targets) bash "$root/modules/tools/deploy.sh" --infra --targets ;;
     interceptor) bash "$root/modules/tools/deploy.sh" --interceptor ;;
     tool-lambdas) echo 'Tool Lambda publication requires the TLS-S05 deployment artifact' >&2; exit 2 ;;
-    facade) echo 'Tools façade deployment requires the TLS-S10 service artifact' >&2; exit 2 ;;
+    facade) bash "$root/modules/tools/facade/deploy.sh" ;;
     verify) echo 'tools/list smoke requires a deployed authenticated MCP test client' >&2; exit 2 ;;
   esac
   jq --arg stage "$stage" '.completed |= (. - [$stage] + [$stage])' "$state" > "${state}.tmp"

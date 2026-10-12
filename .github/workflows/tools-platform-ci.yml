@@ -99,12 +99,12 @@ jobs:
             [(.planned_values.root_module.resources // [])[] | .type] as $resources
             | select(
                 ([$resources[] | select(. == "aws_bedrockagentcore_gateway")] | length) == 1 and
-                ([$resources[] | select(. == "aws_kms_key")] | length) == 1 and
+                (([$resources[] | select(. == "aws_kms_key")] | length) as $keys | $keys >= 1 and $keys <= 2) and
                 ([$resources[] | select(startswith("aws_cognito_"))] | length) == 0 and
                 ([$resources[] | select(. == "aws_bedrockagentcore_gateway_target")] | length) == 0
               )
             | {format_version, terraform_version,
-               resources: {gateways: 1, kms_keys: 1, cognito: 0, targets: 0},
+               resources: {gateways: 1, kms_keys: ([$resources[] | select(. == "aws_kms_key")] | length), cognito: 0, targets: 0},
                changes: [.resource_changes[]? | {address, actions: .change.actions}]}
           ' > "$RUNNER_TEMP/tools-platform-plan.json"
           test -s "$RUNNER_TEMP/tools-platform-plan.json"

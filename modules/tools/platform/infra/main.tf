@@ -66,14 +66,18 @@ resource "aws_kms_key" "gateway" {
 }
 
 resource "aws_kms_key" "assertion" {
-  count                    = var.interceptor_lambda_arn != "" ? 1 : 0
+  # The façade signs every tool call; the key must exist as soon as the façade
+  # identity does, not only once an interceptor verifies the signatures. Its
+  # policy names the façade role, which must therefore exist first.
+  depends_on               = [aws_iam_role.facade]
+  count                    = local.assertion_key_count
   description              = "Tools principal assertion signing (${var.environment})"
   key_usage                = "SIGN_VERIFY"
   customer_master_key_spec = "RSA_2048"
   deletion_window_in_days  = 30
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid       = "AllowAccountIAM"
         Effect    = "Allow"
@@ -88,6 +92,7 @@ resource "aws_kms_key" "assertion" {
         Action    = "kms:Sign"
         Resource  = "*"
       },
+      ], var.interceptor_execution_role_arn != "" ? [
       {
         Sid       = "VerifyFromInterceptorOnly"
         Effect    = "Allow"
@@ -95,7 +100,7 @@ resource "aws_kms_key" "assertion" {
         Action    = ["kms:Verify", "kms:DescribeKey"]
         Resource  = "*"
       }
-    ]
+    ] : [])
   })
   lifecycle {
     prevent_destroy = true
@@ -229,6 +234,9 @@ locals {
 }
 
 resource "aws_bedrockagentcore_resource_policy" "gateway" {
+  # The admitted caller must exist before a policy names it; when this stack owns
+  # the façade role the apply must order them.
+  depends_on   = [aws_iam_role.facade]
   resource_arn = aws_bedrockagentcore_gateway.tools.gateway_arn
   policy       = local.invocation_policy
 }

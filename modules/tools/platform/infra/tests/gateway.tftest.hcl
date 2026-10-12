@@ -18,6 +18,18 @@ mock_provider "aws" {
       gateway_url = "https://tools.example.invalid/mcp"
     }
   }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:123456789012:log-group:/aws/codebuild/adp-tools-dev-facade-build" }
+  }
+  mock_resource "aws_codebuild_project" {
+    defaults = { arn = "arn:aws:codebuild:us-east-1:123456789012:project/adp-tools-dev-facade-build" }
+  }
+  mock_resource "aws_ecr_repository" {
+    defaults = { arn = "arn:aws:ecr:us-east-1:123456789012:repository/adp-tools-facade" }
+  }
+  mock_resource "aws_dynamodb_table" {
+    defaults = { arn = "arn:aws:dynamodb:us-east-1:123456789012:table/adp-tools-dev-executions" }
+  }
 }
 
 run "deny_other_same_account_caller" {
@@ -208,4 +220,61 @@ run "configured_interceptor" {
     )
     error_message = "Only the configured interceptor may run at request and response points with forwarded headers."
   }
+}
+
+
+run "facade_identity_and_build" {
+  command = apply
+  variables {
+    eks_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630"
+    state_bucket          = "adp-terraform-state-123456789012"
+  }
+  assert {
+    condition = (
+      aws_iam_role.facade[0].name == "adp-dev-role-tools-facade" &&
+      jsondecode(aws_iam_role.facade[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630:sub"] == "system:serviceaccount:adp-gateway:tools-facade" &&
+      jsondecode(aws_iam_role.facade[0].assume_role_policy).Statement[0].Principal.Federated == "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630"
+    )
+    error_message = "Only the façade service account in the gateway namespace may assume the façade role."
+  }
+  assert {
+    condition = (
+      length(aws_kms_key.assertion) == 1 &&
+      length(jsondecode(aws_kms_key.assertion[0].policy).Statement) == 2 &&
+      jsondecode(aws_kms_key.assertion[0].policy).Statement[1].Principal.AWS == var.tools_facade_role_arn &&
+      output.assertion_signing_key_arn == aws_kms_key.assertion[0].arn
+    )
+    error_message = "The façade needs its signing key as soon as it exists; no interceptor statement without an interceptor."
+  }
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.facade[0].policy).Statement[0].Resource == aws_bedrockagentcore_gateway.tools.gateway_arn &&
+      jsondecode(aws_iam_role_policy.facade[0].policy).Statement[1].Action == "kms:Sign" &&
+      contains(jsondecode(aws_iam_role_policy.facade[0].policy).Statement[2].Resource, aws_dynamodb_table.executions.arn)
+    )
+    error_message = "The façade role may invoke its gateway, sign assertions and use its own execution table, nothing else."
+  }
+  assert {
+    condition = (
+      aws_codebuild_project.facade_build[0].name == "adp-tools-dev-facade-build" &&
+      aws_codebuild_project.facade_build[0].source[0].buildspec == "codebuild/bs-tools-facade-build.yml" &&
+      aws_codebuild_project.facade_build[0].service_role == aws_iam_role.facade_build[0].arn &&
+      jsondecode(aws_iam_role.facade_build[0].assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceArn"] == "arn:aws:codebuild:us-east-1:123456789012:project/adp-tools-dev-facade-build" &&
+      output.facade_build_project_name == "adp-tools-dev-facade-build"
+    )
+    error_message = "The façade build project must be tools-owned, source-pinned and run only its own role."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.facade_build[0].policy).Statement[3].Resource == aws_ecr_repository.facade.arn
+    error_message = "The build role publishes only to the façade repository."
+  }
+}
+
+run "deny_facade_role_mismatch" {
+  command = plan
+  variables {
+    eks_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630"
+    tools_facade_role_arn = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade-other"
+  }
+  expect_failures = [var.tools_facade_role_arn]
 }
