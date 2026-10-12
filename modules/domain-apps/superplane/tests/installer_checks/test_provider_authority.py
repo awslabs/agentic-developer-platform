@@ -734,3 +734,103 @@ def test_regional_provider_enrolls_in_management_region(setup):
         "secretsmanager",
         "us-west-2",
     ) in calls
+
+
+def beneficiary_tag_rotation(setup):
+    tag_trust_rotation(setup)
+    schema = owner.contract()
+    authority = setup.doc["authority"]
+    snapshot = {
+        "trust": copy.deepcopy(setup.state.trust),
+        "managed": {
+            arn: {
+                "version": "v1",
+                "document": {"Version": "2012-10-17", "Statement": []},
+            }
+            for arn in authority["managed_policy_arns"]
+        },
+    }
+    for statement in snapshot["trust"]["Statement"]:
+        statement["Condition"]["StringEquals"]["aws:RequestTag/adp:user_id"] = (
+            authority["subject"]
+        )
+    setup.state.items.pop(authority["credential_id"])
+    setup.state.writes = 0
+    setup.state.trust = snapshot["trust"]
+    authority.update(generation=1, policy_sha256=schema.digest(snapshot))
+    setup.run(check_only=False)
+    previous = copy.deepcopy(setup.doc)
+    repaired = owner.repaired_beneficiary_tag_policy(snapshot, authority, schema)
+    setup.state.trust = repaired["trust"]
+    authority.update(generation=2, policy_sha256=schema.digest(repaired))
+    return previous, snapshot
+
+
+def test_beneficiary_tag_repair_preserves_enrollment_and_is_idempotent(setup):
+    previous, snapshot = beneficiary_tag_rotation(setup)
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_beneficiary_tag=True,
+    )
+    assert setup.run(**args)["state"] == "rotation-reviewed"
+    assert setup.state.writes == 1
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.state.writes == 2
+    for statement in setup.state.trust["Statement"]:
+        assert (
+            statement["Condition"]["StringEquals"]["aws:RequestTag/adp:user_id"]
+            == previous["authority"]["user_id"]
+        )
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "snapshot",
+        "principal",
+        "grant",
+        "external-id",
+        "different-user",
+        "expiry",
+        "revoked",
+        "missing-prior",
+        "ordinary-mode",
+        "role-id",
+    ],
+)
+def test_beneficiary_repair_refuses_other_changes(setup, problem):
+    previous, snapshot = beneficiary_tag_rotation(setup)
+    authority = setup.doc["authority"]
+    repair = True
+    if problem == "snapshot":
+        snapshot["trust"]["Statement"][0]["Effect"] = "Deny"
+    elif problem == "principal":
+        setup.state.trust["Statement"][0]["Principal"]["AWS"] += "other"
+    elif problem == "grant":
+        setup.state.extra_policy = True
+    elif problem == "external-id":
+        del setup.state.trust["Statement"][0]["Condition"]["StringEquals"][
+            "sts:ExternalId"
+        ]
+    elif problem == "different-user":
+        authority["user_id"] = "other"
+    elif problem == "expiry":
+        authority["expires_at"] = "2099-01-01T00:00:00+00:00"
+    elif problem == "revoked":
+        setup.state.items[authority["credential_id"]]["document"]["S"] = "{}"
+    elif problem == "missing-prior":
+        previous = None
+    elif problem == "ordinary-mode":
+        repair = False
+    elif problem == "role-id":
+        authority["role_id"] = "AROA" + "B" * 17
+    with pytest.raises((ValueError, RuntimeError)):
+        setup.run(
+            previous_document=previous,
+            previous_tag_policy=snapshot,
+            repair_beneficiary_tag=repair,
+            check_only=False,
+        )
+    assert setup.state.writes == 1

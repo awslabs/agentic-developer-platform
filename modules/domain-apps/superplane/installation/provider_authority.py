@@ -144,6 +144,35 @@ def repaired_session_tag_policy(snapshot, previous, schema):
     return result
 
 
+def repaired_beneficiary_tag_policy(snapshot, previous, schema):
+    """Correct only a login-subject tag to this same enrolled human's user ID."""
+    require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
+    require(schema.digest(snapshot) == previous["policy_sha256"])
+    require(previous["subject"] != previous["user_id"])
+    trust = snapshot["trust"]
+    require(isinstance(trust, dict) and len(trust.get("Statement", [])) == 2)
+    assume, tagging = trust["Statement"]
+    require(assume.get("Action") == "sts:AssumeRole")
+    require(tagging.get("Action") == "sts:TagSession")
+    # Reuse the exact trust recipe validator, then require byte-equivalent
+    # canonical structure for both existing statements and every managed grant.
+    combined = copy.deepcopy(snapshot)
+    combined["trust"]["Statement"] = [copy.deepcopy(assume)]
+    combined["trust"]["Statement"][0]["Action"] = ["sts:AssumeRole", "sts:TagSession"]
+    expected = {
+        **previous,
+        "user_id": previous["subject"],
+        "policy_sha256": schema.digest(combined),
+    }
+    require(repaired_session_tag_policy(combined, expected, schema) == snapshot)
+    repaired = copy.deepcopy(snapshot)
+    for statement in repaired["trust"]["Statement"]:
+        statement["Condition"]["StringEquals"]["aws:RequestTag/adp:user_id"] = previous[
+            "user_id"
+        ]
+    return repaired
+
+
 def enroll(
     document,
     session,
@@ -154,6 +183,7 @@ def enroll(
     previous_document=None,
     previous_tag_policy=None,
     renew=False,
+    repair_beneficiary_tag=False,
 ):
     require(
         isinstance(document, dict)
@@ -181,6 +211,15 @@ def enroll(
         not renew
         or (
             previous_document is not None and previous_tag_policy is None and not revoke
+        )
+    )
+    require(
+        not repair_beneficiary_tag
+        or (
+            previous_document is not None
+            and previous_tag_policy is not None
+            and not renew
+            and not revoke
         )
     )
     previous = None
@@ -212,9 +251,12 @@ def enroll(
             )
         require(value[changed_field] != previous[changed_field])
         if previous_tag_policy is not None:
-            repaired = repaired_session_tag_policy(
-                previous_tag_policy, previous, schema
+            repair = (
+                repaired_beneficiary_tag_policy
+                if repair_beneficiary_tag
+                else repaired_session_tag_policy
             )
+            repaired = repair(previous_tag_policy, previous, schema)
             require(schema.digest(repaired) == value["policy_sha256"])
         require(
             {k: v for k, v in value.items() if k not in {changed_field, "generation"}}
@@ -470,6 +512,11 @@ def main():
         help="Advance only the exact original provider trust split, preserving all scope and expiry",
     )
     mode.add_argument(
+        "--repair-beneficiary-tag-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Correct only the enrolled login-subject trust tag to that same human's internal user ID",
+    )
+    mode.add_argument(
         "--renew-from",
         metavar="PREVIOUS_DOCUMENT",
         help="Renew the exact active owner authority for at most 24 hours, preserving identity and permissions",
@@ -482,12 +529,13 @@ def main():
     args = parser.parse_args()
     try:
         require(
-            bool(args.repair_session_tag_trust_from)
+            bool(args.repair_session_tag_trust_from or args.repair_beneficiary_tag_from)
             == bool(args.previous_policy_document)
         )
         prior_path = (
             args.rotate_binding_from
             or args.repair_session_tag_trust_from
+            or args.repair_beneficiary_tag_from
             or args.renew_from
         )
         result = enroll(
@@ -496,6 +544,7 @@ def main():
             check_only=not args.write,
             revoke=args.revoke,
             renew=bool(args.renew_from),
+            repair_beneficiary_tag=bool(args.repair_beneficiary_tag_from),
             previous_document=private_document(prior_path) if prior_path else None,
             previous_tag_policy=private_document(args.previous_policy_document)
             if args.previous_policy_document
