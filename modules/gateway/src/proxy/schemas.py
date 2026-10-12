@@ -235,11 +235,41 @@ class AnthropicToolResultContent(AnthropicCacheControlMixin):
     is_error: bool | None = None
 
 
-AnthropicContent = AnthropicTextContent | AnthropicImageContent | AnthropicToolUseContent | AnthropicToolResultContent
+class AnthropicThinkingContent(BaseModel):
+    """Anthropic extended-thinking block an assistant turn carries back into history.
+
+    Clients that enable extended thinking (Claude Desktop, Claude Code) replay the
+    model's prior `thinking` blocks, signature included, on every following turn.
+    Refusing them with a 422 made every multi-turn thinking conversation fail at
+    its second request (#7471). The block is passed through to Bedrock verbatim
+    when thinking is enabled on the request; the signature is what lets the
+    provider verify it, so it is never rewritten here.
+    """
+
+    type: Literal["thinking"] = "thinking"
+    thinking: str
+    signature: str | None = None
+
+
+class AnthropicRedactedThinkingContent(BaseModel):
+    """Anthropic redacted-thinking block: opaque, replayed verbatim."""
+
+    type: Literal["redacted_thinking"] = "redacted_thinking"
+    data: str
+
+
+AnthropicContent = (
+    AnthropicTextContent
+    | AnthropicImageContent
+    | AnthropicToolUseContent
+    | AnthropicToolResultContent
+    | AnthropicThinkingContent
+    | AnthropicRedactedThinkingContent
+)
 
 
 # Type alias for Anthropic content types
-AnthropicContentType = AnthropicTextContent | AnthropicImageContent | AnthropicToolUseContent | AnthropicToolResultContent
+AnthropicContentType = AnthropicContent
 
 
 class AnthropicMessage(BaseModel):

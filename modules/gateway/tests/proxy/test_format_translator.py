@@ -591,3 +591,53 @@ class TestSystemRoleMessagesFoldIntoBedrockSystem:
         )
         with pytest.raises(FormatTranslationError):
             format_translator.anthropic_to_bedrock(request)
+
+
+class TestAnthropicThinkingBlocks:
+    """Clients with extended thinking replay prior `thinking` blocks in history (#7471)."""
+
+    _THINKING = {"type": "thinking", "thinking": "", "signature": "CAQSvQkKEggSEAEYAjgBQgh0aGlua2luZw=="}
+
+    def _request(self, *, thinking):
+        return AnthropicMessagesRequest(
+            model="claude-sonnet-5-5",
+            max_tokens=64,
+            thinking=thinking,
+            messages=[
+                AnthropicMessage(role=AnthropicRole.USER, content="Hello"),
+                AnthropicMessage.model_validate(
+                    {
+                        "role": "assistant",
+                        "content": [self._THINKING, {"type": "redacted_thinking", "data": "opaque"}, {"type": "text", "text": "Hi"}],
+                    }
+                ),
+                AnthropicMessage(role=AnthropicRole.USER, content="Continue"),
+            ],
+        )
+
+    def test_thinking_blocks_validate_and_pass_through_when_thinking_is_enabled(self, format_translator: FormatTranslator) -> None:
+        result = format_translator.anthropic_to_bedrock(self._request(thinking={"type": "enabled", "budget_tokens": 1024}))
+        assert result.messages[1].content == [self._THINKING, {"type": "redacted_thinking", "data": "opaque"}, {"type": "text", "text": "Hi"}]
+        assert result.thinking == {"type": "enabled", "budget_tokens": 1024}
+
+    @pytest.mark.parametrize("thinking", [None, {"type": "disabled"}])
+    def test_thinking_blocks_are_dropped_when_thinking_is_not_enabled(self, format_translator: FormatTranslator, thinking) -> None:
+        result = format_translator.anthropic_to_bedrock(self._request(thinking=thinking))
+        assert result.messages[1].content == [{"type": "text", "text": "Hi"}]
+
+    def test_a_turn_made_only_of_thinking_keeps_its_content_when_thinking_is_off(self, format_translator: FormatTranslator) -> None:
+        request = AnthropicMessagesRequest(
+            model="claude-sonnet-5-5",
+            max_tokens=64,
+            messages=[
+                AnthropicMessage(role=AnthropicRole.USER, content="Hello"),
+                AnthropicMessage.model_validate({"role": "assistant", "content": [self._THINKING]}),
+                AnthropicMessage(role=AnthropicRole.USER, content="Continue"),
+            ],
+        )
+        # Never emit an empty assistant turn; the provider refuses those outright.
+        assert format_translator.anthropic_to_bedrock(request).messages[1].content == [self._THINKING]
+
+    def test_unknown_block_types_are_still_refused(self) -> None:
+        with pytest.raises(ValidationError):
+            AnthropicMessage.model_validate({"role": "assistant", "content": [{"type": "mystery", "value": 1}]})

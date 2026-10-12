@@ -237,11 +237,18 @@ class FormatTranslator:
             # blocks so cache_control markers survive.
             messages: list[BedrockMessage] = []
             system_blocks: list[dict[str, Any]] = []
+            thinking_enabled = isinstance(request.thinking, dict) and request.thinking.get("type") == "enabled"
             for msg in request.messages:
                 if msg.role is AnthropicRole.SYSTEM:
                     system_blocks.extend(self._system_blocks_from_message(msg.content))
                     continue
                 content = self._convert_anthropic_content_to_bedrock(msg.content)
+                if not thinking_enabled:
+                    # Thinking blocks are only valid in history while thinking is
+                    # enabled on the request; with it off the provider rejects them.
+                    # Clients toggle thinking between turns, so drop the blocks and
+                    # keep the turn's visible content (#7471).
+                    content = [block for block in content if block.get("type") not in {"thinking", "redacted_thinking"}] or content
                 messages.append(BedrockMessage(role=msg.role.value, content=content))
 
             # Build Bedrock request
