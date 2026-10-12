@@ -1,0 +1,663 @@
+{
+  "version": 2,
+  "issue": 7283,
+  "updated_at": "2026-10-12T12:07:11.578Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/deployment-contract",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "target",
+      "title": "Let the engine resolve the reviewed chat deployment target",
+      "status": "done",
+      "taskIds": [
+        "COS-C01-AC01-c1",
+        "COS-C01-AC01-c-wire",
+        "COS-C01-AC01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "guard",
+      "title": "Reject incorrect engine dispatches before deployment",
+      "status": "done",
+      "taskIds": [
+        "COS-C01-AC02-c1",
+        "COS-C01-AC02-t1",
+        "COS-C01-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "verify",
+      "title": "Issue receipts only for verified crew rollouts",
+      "status": "done",
+      "taskIds": [
+        "COS-C01-AC03-c1",
+        "COS-C01-AC03-c-wire",
+        "COS-C01-AC03-t1",
+        "COS-C01-AC03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "rollout",
+      "title": "Deploy the safe crew model with traceable release evidence",
+      "status": "blocked",
+      "taskIds": [
+        "COS-C01-AC04-c1",
+        "COS-C01-AC04-t1",
+        "COS-C01-AC04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "docs",
+      "title": "Explain the pipeline and its operational limits",
+      "status": "done",
+      "taskIds": [
+        "COS-C01-AC05-c1",
+        "COS-C01-AC05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "merge-repair",
+      "title": "Reconcile the current base without losing deployment coverage",
+      "status": "done",
+      "taskIds": [
+        "COS-C01-merge-repair"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "rollout-repairs",
+      "title": "Restore supervisor launches without weakening sandbox isolation",
+      "status": "in_progress",
+      "taskIds": [
+        "COS-C01-R1",
+        "COS-C01-R2",
+        "COS-C01-R3"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "ci-repairs",
+      "title": "Align the chat deployment with current CI contracts",
+      "status": "in_progress",
+      "taskIds": [
+        "COS-C01-CI-shell",
+        "COS-C01-CI-contracts",
+        "COS-C01-CI-lint"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "review-repairs",
+      "title": "Repair the four identified deployment integration defects",
+      "status": "in_progress",
+      "taskIds": [
+        "COS-C01-REV-01",
+        "COS-C01-REV-02",
+        "COS-C01-REV-03",
+        "COS-C01-REV-04"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-C01-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-C01-AC01",
+      "title": "Register the chat worker deployment target and crew manifest paths",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; manifest regression tests passed. Live target configuration remains operator-owned.",
+      "planStep": {
+        "id": "target",
+        "title": "Let the engine resolve the reviewed chat deployment target"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; manifest regression tests passed. Live target configuration remains operator-owned."
+    },
+    {
+      "id": "COS-C01-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-C01-AC01",
+      "title": "Wire the crew manifest paths through component and manifest resolution",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Component mapping and manifest resolution tests passed on the prepared merge.",
+      "planStep": {
+        "id": "target",
+        "title": "Let the engine resolve the reviewed chat deployment target"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Component mapping and manifest resolution tests passed on the prepared merge."
+    },
+    {
+      "id": "COS-C01-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-C01-AC01",
+      "title": "Run unit tests for crew path mapping and manifest resolution",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC01-c1",
+        "COS-C01-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Passed within the current gateway regression selection.",
+      "planStep": {
+        "id": "target",
+        "title": "Let the engine resolve the reviewed chat deployment target"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the current gateway regression selection."
+    },
+    {
+      "id": "COS-C01-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-C01-AC02",
+      "title": "Guard chat workflow source and definition revisions before any cluster action",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation retained; workflow guard tests passed.",
+      "planStep": {
+        "id": "guard",
+        "title": "Reject incorrect engine dispatches before deployment"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; workflow guard tests passed."
+    },
+    {
+      "id": "COS-C01-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-C01-AC02",
+      "title": "Run workflow fixture for valid engine and manual dispatches",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC02-c1"
+      ],
+      "files": [],
+      "note": "Workflow contract fixtures passed; no live workflow dispatch was performed.",
+      "planStep": {
+        "id": "guard",
+        "title": "Reject incorrect engine dispatches before deployment"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Workflow contract fixtures passed; no live workflow dispatch was performed."
+    },
+    {
+      "id": "COS-C01-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-C01-AC02",
+      "title": "Run workflow emulator fixture rejecting mismatched definition before kubectl",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC02-c1"
+      ],
+      "files": [],
+      "note": "Revision-mismatch refusal fixtures passed.",
+      "planStep": {
+        "id": "guard",
+        "title": "Reject incorrect engine dispatches before deployment"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Revision-mismatch refusal fixtures passed."
+    },
+    {
+      "id": "COS-C01-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-C01-AC03",
+      "title": "Verify pinned image digest and manifests against the release artifact",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; runtime adapter regression tests passed.",
+      "planStep": {
+        "id": "verify",
+        "title": "Issue receipts only for verified crew rollouts"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; runtime adapter regression tests passed."
+    },
+    {
+      "id": "COS-C01-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-C01-AC03",
+      "title": "Connect crew verification to the runtime adapter registry",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; deployment controller and runtime tests passed.",
+      "planStep": {
+        "id": "verify",
+        "title": "Issue receipts only for verified crew rollouts"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; deployment controller and runtime tests passed."
+    },
+    {
+      "id": "COS-C01-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-C01-AC03",
+      "title": "Run emulator tests for digest, admission deadline, and network-policy verification",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC03-c1",
+        "COS-C01-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Offline adapter tests passed; live NetworkPolicy enforcement remains unverified.",
+      "planStep": {
+        "id": "verify",
+        "title": "Issue receipts only for verified crew rollouts"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Offline adapter tests passed; live NetworkPolicy enforcement remains unverified."
+    },
+    {
+      "id": "COS-C01-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-C01-AC03",
+      "title": "Run emulator refusal tests for mismatched digest and health-only success",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC03-c1"
+      ],
+      "files": [],
+      "note": "Mismatch and health-only refusal tests passed.",
+      "planStep": {
+        "id": "verify",
+        "title": "Issue receipts only for verified crew rollouts"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Mismatch and health-only refusal tests passed."
+    },
+    {
+      "id": "COS-C01-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-C01-AC04",
+      "title": "Roll out digest-pinned supervisor and crew objects and upload their release artifact",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation retained. Offline rollout fixtures passed after correcting the local subprocess PATH.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Deploy the safe crew model with traceable release evidence"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained. Offline rollout fixtures passed after correcting the local subprocess PATH."
+    },
+    {
+      "id": "COS-C01-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-C01-AC04",
+      "title": "Run offline rollout fixture asserting pinned templates and release artifact",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC04-c1"
+      ],
+      "files": [],
+      "note": "Rendered rollout and polling-role refusal cases passed with the locked virtual environment on PATH.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Deploy the safe crew model with traceable release evidence"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Rendered rollout and polling-role refusal cases passed with the locked virtual environment on PATH."
+    },
+    {
+      "id": "COS-C01-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-C01-AC04",
+      "title": "Record engine receipt, artifact, and enforced NetworkPolicy probe on live dev rollout",
+      "status": "blocked",
+      "covers": [
+        "COS-C01-AC04-c1"
+      ],
+      "files": [],
+      "note": "Preserved deferred post-merge acceptance, owned by operator, engine, and reviewer. Not attempted and not an independent code-review blocker.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Deploy the safe crew model with traceable release evidence"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved deferred post-merge acceptance, owned by operator, engine, and reviewer. Not attempted and not an independent code-review blocker."
+    },
+    {
+      "id": "COS-C01-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-C01-AC05",
+      "title": "Document the engine chat deployment boundary and rollout",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no documentation edits in this batch.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain the pipeline and its operational limits"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no documentation edits in this batch."
+    },
+    {
+      "id": "COS-C01-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-C01-AC05",
+      "title": "Check both documentation changes and run public-docs validation",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC05-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained. The public-documentation scan was not rerun in this merge-only check.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain the pipeline and its operational limits"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. The public-documentation scan was not rerun in this merge-only check."
+    },
+    {
+      "id": "COS-C01-merge-repair",
+      "kind": "test",
+      "criterion": "Preserve story and current base behavior",
+      "title": "Resolve the manifest-test conflict and verify affected deployment behavior",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC01-t1",
+        "COS-C01-AC02-t1",
+        "COS-C01-AC03-t1",
+        "COS-C01-AC04-t1"
+      ],
+      "files": [],
+      "note": "The current controller-prepared merge has no unresolved conflicts. All 32 staged files match base 3afda8101b5e205f5d8d7d9127159eeee3deafee. Deployment regressions and both merged gateway recovery suites passed; no repair edits were necessary.",
+      "planStep": {
+        "id": "merge-repair",
+        "title": "Reconcile the current base without losing deployment coverage"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "The current controller-prepared merge has no unresolved conflicts. All 32 staged files match base 3afda8101b5e205f5d8d7d9127159eeee3deafee. Deployment regressions and both merged gateway recovery suites passed; no repair edits were necessary."
+    },
+    {
+      "id": "COS-C01-R1",
+      "kind": "code",
+      "criterion": "COS-C01-AC03 and COS-C01-AC04",
+      "title": "Repair and verify the supervisor admission-policy fingerprint",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC03-c1",
+        "COS-C01-AC04-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; the TypeScript suite was not rerun.",
+      "planStep": {
+        "id": "rollout-repairs",
+        "title": "Restore supervisor launches without weakening sandbox isolation"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; the TypeScript suite was not rerun."
+    },
+    {
+      "id": "COS-C01-R2",
+      "kind": "code",
+      "criterion": "COS-C01-AC04",
+      "title": "Repair and verify the sandbox CA namespace lookup",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC04-c1",
+        "COS-C01-AC04-t1"
+      ],
+      "files": [],
+      "note": "Prior repair retained; namespace-aware rollout regression passed.",
+      "planStep": {
+        "id": "rollout-repairs",
+        "title": "Restore supervisor launches without weakening sandbox isolation"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; namespace-aware rollout regression passed."
+    },
+    {
+      "id": "COS-C01-R3",
+      "kind": "code",
+      "criterion": "COS-C01-AC04",
+      "title": "Repair and verify supervisor gateway configuration and route separation",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC04-c1",
+        "COS-C01-AC04-t1"
+      ],
+      "files": [],
+      "note": "Rendered endpoint and route-separation regressions passed.",
+      "planStep": {
+        "id": "rollout-repairs",
+        "title": "Restore supervisor launches without weakening sandbox isolation"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Rendered endpoint and route-separation regressions passed."
+    },
+    {
+      "id": "COS-C01-CI-shell",
+      "kind": "code",
+      "criterion": "COS-C01-AC02",
+      "title": "Pass the reviewed build revision safely into shell commands",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC02-c1"
+      ],
+      "files": [],
+      "note": "Build-output shell-safety regression tests passed.",
+      "planStep": {
+        "id": "ci-repairs",
+        "title": "Align the chat deployment with current CI contracts"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Build-output shell-safety regression tests passed."
+    },
+    {
+      "id": "COS-C01-CI-contracts",
+      "kind": "test",
+      "criterion": "COS-C01-AC04",
+      "title": "Update chat rollout and artifact contract assertions",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC04-c1",
+        "COS-C01-AC04-t1"
+      ],
+      "files": [],
+      "note": "Rollout regressions and all 44 artifact-contract tests passed. Artifact tests ran separately from worker tests to avoid Python test-package name collisions.",
+      "planStep": {
+        "id": "ci-repairs",
+        "title": "Align the chat deployment with current CI contracts"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Rollout regressions and all 44 artifact-contract tests passed. Artifact tests ran separately from worker tests to avoid Python test-package name collisions."
+    },
+    {
+      "id": "COS-C01-CI-lint",
+      "kind": "test",
+      "criterion": "Preserve required formatting",
+      "title": "Apply and verify required gateway formatting",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC01-c-wire",
+        "COS-C01-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior lint/format completion retained; Ruff was not rerun. Current staged and unstaged whitespace checks passed.",
+      "planStep": {
+        "id": "ci-repairs",
+        "title": "Align the chat deployment with current CI contracts"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior lint/format completion retained; Ruff was not rerun. Current staged and unstaged whitespace checks passed."
+    },
+    {
+      "id": "COS-C01-REV-01",
+      "kind": "code",
+      "criterion": "COS-C01-AC02",
+      "title": "Record crew control inputs in accepted deployment evidence",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC02-c1"
+      ],
+      "files": [],
+      "note": "Workflow-provider context tests passed for push and both crew-control dispatch values.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the four identified deployment integration defects"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Workflow-provider context tests passed for push and both crew-control dispatch values."
+    },
+    {
+      "id": "COS-C01-REV-02",
+      "kind": "code",
+      "criterion": "COS-C01-AC01 and COS-C01-AC02",
+      "title": "Implement the selected-connection workflow contract",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC01-c-wire",
+        "COS-C01-AC02-c1"
+      ],
+      "files": [],
+      "note": "The existing 87439d9e9 implementation supplies the selected-connection OIDC bridge while retaining the legacy bootstrap restriction. PostgreSQL-backed authority/refusal, vault revalidation, OIDC audience, existing worker-broker, and worker CLI tests passed. No new repair was made and no live deployment was attempted.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the four identified deployment integration defects"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "The existing 87439d9e9 implementation supplies the selected-connection OIDC bridge while retaining the legacy bootstrap restriction. PostgreSQL-backed authority/refusal, vault revalidation, OIDC audience, existing worker-broker, and worker CLI tests passed. No new repair was made and no live deployment was attempted."
+    },
+    {
+      "id": "COS-C01-REV-03",
+      "kind": "code",
+      "criterion": "COS-C01-AC04",
+      "title": "Bind the supervisor scaler to the authorized polling role",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC04-c1",
+        "COS-C01-AC04-t1"
+      ],
+      "files": [],
+      "note": "Rendered authentication and wrong-role refusal tests passed. Live KEDA behavior was not checked.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the four identified deployment integration defects"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Rendered authentication and wrong-role refusal tests passed. Live KEDA behavior was not checked."
+    },
+    {
+      "id": "COS-C01-REV-04",
+      "kind": "code",
+      "criterion": "COS-C01-AC01",
+      "title": "Map chat sources while preserving crew-path ownership",
+      "status": "done",
+      "covers": [
+        "COS-C01-AC01-c-wire",
+        "COS-C01-AC01-t1"
+      ],
+      "files": [],
+      "note": "Component mapping, shared-entry resolution, and selector-coverage tests passed.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Repair the four identified deployment integration defects"
+      },
+      "started_at": "2026-10-12T12:07:11.578Z",
+      "finished_at": "2026-10-12T12:07:11.578Z",
+      "run_id": "ae699325-56d7-5334-9f4c-39cd125c69b9",
+      "attempt": 1,
+      "checkpoint_note": "Component mapping, shared-entry resolution, and selector-coverage tests passed."
+    }
+  ]
+}

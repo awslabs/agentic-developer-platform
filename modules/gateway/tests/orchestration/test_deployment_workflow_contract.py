@@ -190,6 +190,74 @@ def test_deployment_control_comes_from_definition_and_receipt_follows_verificati
                     assert "git merge-base --is-ancestor HEAD FETCH_HEAD" in step["run"]
 
 
+@pytest.mark.parametrize(
+    "manual,source,definition,correlation,actual,allowed",
+    [
+        ("", "", "", "", "a" * 40, True),
+        ("b" * 40, "", "", "", "a" * 40, True),
+        ("", "b" * 40, "a" * 40, "c" * 64, "a" * 40, True),
+        ("", "b" * 40, "a" * 40, "c" * 64, "d" * 40, False),
+        ("", "b" * 40, "", "c" * 64, "a" * 40, False),
+        ("", "main", "a" * 40, "c" * 64, "a" * 40, False),
+        ("b" * 40, "b" * 40, "a" * 40, "c" * 64, "a" * 40, False),
+    ],
+)
+def test_chat_dispatch_guard_runs_before_cluster_steps(manual, source, definition, correlation, actual, allowed):
+    document = workflow("chat-agent-deploy.yml")
+    events = document.get("on", document.get(True))
+    assert TRANSPORT_INPUTS <= events["workflow_dispatch"]["inputs"].keys()
+    steps = document["jobs"]["build-and-deploy"]["steps"]
+    assert steps[0]["name"] == "Guard engine delivery revisions"
+    assert steps[1]["uses"].startswith("actions/checkout@")
+    assert next(index for index, step in enumerate(steps) if "kubectl" in step.get("run", "")) > 0
+    result = subprocess.run(
+        ["/bin/bash", "-c", steps[0]["run"]],
+        env={
+            "ADP_MANUAL_SOURCE": manual,
+            "ADP_SOURCE": source,
+            "ADP_DEFINITION": definition,
+            "ADP_CORRELATION": correlation,
+            "ACTUAL_DEFINITION": actual,
+        },
+        capture_output=True,
+    )
+    assert (result.returncode == 0) is allowed, result.stderr
+
+
+def test_chat_selected_source_reaches_checkout_guard_and_build():
+    steps = workflow("chat-agent-deploy.yml")["jobs"]["build-and-deploy"]["steps"]
+    selected = "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"
+    checkouts = [step for step in steps if step.get("uses", "").startswith("actions/checkout@")]
+    assert checkouts[0]["with"]["ref"] == "${{ github.workflow_sha }}"
+    assert checkouts[1]["with"]["ref"] == selected
+    credential_check = next(step for step in steps if "adp_cred/deployment.py configure" in step.get("run", ""))
+    assert steps.index(checkouts[0]) < steps.index(credential_check) < steps.index(checkouts[1])
+    assert (
+        next(step for step in steps if step.get("name") == "Verify source belongs to reviewed main history")["env"]["ADP_SELECTED_SOURCE"] == selected
+    )
+    assert next(step for step in steps if step.get("name") == "Guard assistant auto-deployment")["env"]["ADP_ASSISTANT_DEPLOY_CANDIDATE"] == selected
+    build = next(step for step in steps if step.get("uses") == "./.github/actions/codebuild-run")
+    assert build["with"]["source_revision"] == selected
+    assert f"name=IMAGE_TAG,value={selected}" in build["with"]["environment_variables"]
+    export = next(step for step in steps if step.get("name") == "Export build outputs")
+    assert export["env"]["ADP_SELECTED_SOURCE"] == selected
+    assert "${{ inputs." not in export["run"]
+
+
+def test_chat_legacy_security_path_rejects_engine_dispatch_before_checkout():
+    steps = workflow("chat-agent-deploy.yml")["jobs"]["legacy-security-update"]["steps"]
+    assert steps[0]["name"] == "Guard engine delivery revisions"
+    assert steps[1]["uses"].startswith("actions/checkout@")
+    sha = "a" * 40
+    for correlation, allowed in [("", True), ("c" * 64, False)]:
+        result = subprocess.run(
+            ["/bin/bash", "-c", steps[0]["run"]],
+            env={"ADP_MANUAL_SOURCE": "", "ADP_SOURCE": "", "ADP_DEFINITION": "", "ADP_CORRELATION": correlation, "GITHUB_SHA": sha},
+            capture_output=True,
+        )
+        assert (result.returncode == 0) is allowed, result.stderr
+
+
 def test_dev_box_module_uses_separate_unresolved_deployment_entry():
     from src.orchestration.deployment_manifest import load_packaged_manifest
     from src.orchestration.deployment_workflows import components_for_paths

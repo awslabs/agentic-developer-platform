@@ -155,3 +155,15 @@ def test_packaged_rules_cover_every_component_an_entry_selects():
     selectable = {selector for entry in manifest.entries for selector in entry.component_selectors}
     mapped = {rule.component for rule in manifest.path_rules if not rule.ignored}
     assert selectable <= mapped
+
+
+def test_chat_source_and_crew_controls_select_one_shared_deployment():
+    chat_path = "modules/agent-factory/agent/src/complex-task-chat/sandbox-turn.ts"
+    crew_path = "modules/agent-factory/agent/k8s/chat-crew-pod-admission.yaml"
+    assert components_for_paths([chat_path]) == ("chat-worker",)
+    assert components_for_paths([crew_path]) == ("agent-worker",)
+    components = components_for_paths([chat_path, crew_path])
+    assert components == ("agent-worker", "chat-worker")
+    entries = select_deployment_entries(load_packaged_manifest(), components, frozenset())
+    assert tuple(entries) == ("adp-dev-agent-worker",)
+    assert entries["adp-dev-agent-worker"].workflow.path == ".github/workflows/chat-agent-deploy.yml"

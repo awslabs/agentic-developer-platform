@@ -49,7 +49,12 @@ qualification before activation.
    set to the sandbox endpoint above for its workload checks. These are public
    configuration values, not credentials. Keep the supervisor's own
    `GATEWAY_HTTPS_ORIGIN` pointed at the ordinary internal gateway, not this
-   restricted listener. The TLS renderer sets the two workload-check values
+   restricted listener. For `chat-agent-deploy.yml`, configure the
+   `GATEWAY_HTTPS_ORIGIN` variable in the protected `adp-chat-deploy-dev`
+   environment. Direct script callers must export the same value. The rollout
+   requires an explicit origin, and the supervisor renderer rejects non-HTTPS
+   URLs, paths, and the restricted sandbox listener hostname; it does not fall
+   back to the sandbox endpoint. The TLS renderer sets the two workload-check values
    in its new gateway Deployment but does not modify the ordinary gateway.
    Launch preflight validates `immutable=true`, the certificate hash, validity,
    CA identity and exact public key name. Never mount

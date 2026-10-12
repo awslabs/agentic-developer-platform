@@ -153,11 +153,35 @@ path_rules:
   - { pattern: "modules/gateway/*", component: gateway-backend }
   - { pattern: ".github/workflows/gateway-deploy.yml", component: gateway-backend }
   # Agent factory
+  - { pattern: ".github/workflows/chat-agent-deploy.yml", component: agent-worker }
   - { pattern: "modules/agent-factory/agent-worker-image/*", component: agent-worker }
+  - { pattern: "modules/agent-factory/agent/src/complex-task-chat/*", component: chat-worker }
   - { pattern: "modules/agent-factory/agent/*", component: agent-worker }
   - { pattern: "modules/agent-factory/webhook-ingress/*", component: agent-webhook }
 
 entries:
+  - entry_id: adp-dev-agent-worker
+    status: unresolved
+    unresolved_reason: >-
+      The operator must verify the dev environment connection and its cluster
+      and namespace, then approve the reviewed workflow and image revisions
+      before enabling engine deployment.
+    connection_id: ~
+    component_selectors:
+      - agent-worker
+      - chat-worker
+    resource_kind: ~
+    resource_id: ~
+    workflow:
+      path: .github/workflows/chat-agent-deploy.yml
+      definition_revision: c9bf5b2864b383430ca257dc3d9aaaee67da63e7
+      correlation_input: adp_correlation
+      allowed_inputs: {}
+    artifact_revision: ~
+    verification_adapter: crew-pod-verification
+    rollback_adapter: ~
+    docs_only: false
+
   - entry_id: adp-dev-insights
     status: unresolved
     unresolved_reason: >-

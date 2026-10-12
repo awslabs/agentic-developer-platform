@@ -577,3 +577,8 @@ output "chat_supervisor_role_arn" {
   description = "Dedicated chat queue supervisor role; grant pod RBAC only after sandbox admission is enforced"
   value       = aws_iam_role.chat_supervisor.arn
 }
+
+output "chat_scaler_role_arn" {
+  description = "Existing queue-depth-only chat role assumed by the KEDA operator"
+  value       = aws_iam_role.chat_worker.arn
+}

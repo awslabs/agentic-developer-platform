@@ -40,6 +40,22 @@ asyncio.run(asyncio.wait_for(probe(), timeout=12))
 """
 
 
+NETWORK_PROBE = """const net = require('node:net');
+function open(host, port) {
+  return new Promise(resolve => {
+    const socket = net.connect({host, port});
+    socket.setTimeout(3000);
+    socket.once('connect', () => { socket.destroy(); resolve(true); });
+    socket.once('error', () => { socket.destroy(); resolve(false); });
+    socket.once('timeout', () => { socket.destroy(); resolve(false); });
+  });
+}
+Promise.all([open(process.argv[1], 8443), open('1.1.1.1', 443)])
+  .then(([internal_allowed, external_allowed]) =>
+    console.log(JSON.stringify({internal_allowed, external_denied: !external_allowed})));
+"""
+
+
 def require(condition, reason):
     if not condition:
         raise CycleBlockedError(reason)
@@ -311,6 +327,71 @@ class KubernetesRuntime:
         require(release_found, "deployment_insights_release_not_serving")
         return sorted(uids)
 
+    def probe_network(self, image):
+        ns = quote(self.namespace, safe="")
+        listing = self.get(f"/api/v1/namespaces/{ns}/pods", labelSelector="adp.io/chat-sandbox=true", limit=100)
+        pods = [
+            pod
+            for pod in listing.get("items", [])
+            if pod.get("status", {}).get("phase") == "Running"
+            and pod.get("metadata", {}).get("labels", {}).get("adp.io/chat-sandbox") == "true"
+            and pod.get("spec", {}).get("serviceAccountName") == "adp-chat-sandbox"
+            and pod.get("spec", {}).get("containers", [{}])[0].get("image") == image
+            and pod.get("status", {}).get("containerStatuses", [{}])[0].get("ready") is True
+            and pod.get("status", {}).get("containerStatuses", [{}])[0].get("imageID", "").endswith("@" + image.rsplit("@", 1)[1])
+            and not pod.get("metadata", {}).get("deletionTimestamp")
+        ]
+        require(pods and len(listing.get("items", [])) <= 100 and not listing.get("metadata", {}).get("continue"), "deployment_runtime_mismatch")
+        pod = sorted(pods, key=lambda item: item["metadata"]["name"])[0]
+        name, uid = pod["metadata"]["name"], pod["metadata"]["uid"]
+        require(bool(re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name)), "deployment_runtime_mismatch")
+        aliases = pod["spec"].get("hostAliases", [])
+        require(len(aliases) == 1 and aliases[0].get("hostnames") == ["chat-sandbox-gateway.adp-gateway.svc"], "deployment_runtime_mismatch")
+        address = aliases[0]["ip"]
+        require(address.startswith(("10.", "192.168.", "172.")), "deployment_runtime_mismatch")
+        path = f"/api/v1/namespaces/{ns}/pods/{quote(name, safe='')}/exec"
+        query = urlencode(
+            [
+                ("container", "chat-agent"),
+                ("stdout", "true"),
+                ("stderr", "true"),
+                ("stdin", "false"),
+                ("tty", "false"),
+                *[("command", part) for part in ("node", "-e", NETWORK_PROBE, address)],
+            ]
+        )
+        output, status, size = bytearray(), None, 0
+        deadline = time.monotonic() + 12
+        with self.websocket(
+            self.endpoint.replace("https://", "wss://", 1) + path + "?" + query,
+            ssl=self.tls,
+            additional_headers={"Authorization": "Bearer " + eks_token(self.scoped, self.description["name"])},
+            subprotocols=["v4.channel.k8s.io"],
+            proxy=None,
+            open_timeout=5,
+            close_timeout=1,
+            max_size=65536,
+            compression=None,
+        ) as channel:
+            require(channel.subprotocol == "v4.channel.k8s.io", "deployment_runtime_mismatch")
+            for _ in range(100):
+                remaining = deadline - time.monotonic()
+                require(remaining > 0, "deployment_runtime_mismatch")
+                message = channel.recv(timeout=remaining)
+                require(isinstance(message, bytes) and bool(message), "deployment_runtime_mismatch")
+                size += len(message)
+                require(size <= 65536, "deployment_runtime_mismatch")
+                if message[0] == 1:
+                    output.extend(message[1:])
+                elif message[0] == 3:
+                    status = json.loads(message[1:])
+                    break
+        require(status is not None and status.get("status") == "Success", "deployment_runtime_mismatch")
+        current = self.get(f"/api/v1/namespaces/{ns}/pods/{quote(name, safe='')}")
+        require(current.get("metadata", {}).get("uid") == uid and not current["metadata"].get("deletionTimestamp"), "deployment_runtime_mismatch")
+        proof = json.loads(output)
+        return uid, proof.get("internal_allowed"), proof.get("external_denied")
+
     def schema(self, pod):
         name, uid = pod["metadata"]["name"], pod["metadata"]["uid"]
         require(bool(re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,252}", name)), "deployment_pod_name_invalid")
@@ -527,7 +608,10 @@ class PilotRuntimeReader:
         )
 
     def inspect(self, scoped, description, namespace, *, artifact, artifact_hash, evidence_ref, environment):
-        require(environment in {"dev", "staging", "prod"}, "deployment_environment_unsupported")
+        if artifact.component in {"agent-worker", "chat-worker"}:
+            require(environment in {None, "dev"}, "deployment_environment_unsupported")
+        else:
+            require(environment in {"dev", "staging", "prod"}, "deployment_environment_unsupported")
         if artifact.component == "dev-box":
             return self.dev_box(scoped, description, namespace, artifact, artifact_hash, evidence_ref)
         if artifact.component in {"tools-platform", "tools-interceptor"}:
@@ -548,6 +632,12 @@ class PilotRuntimeReader:
             and description.get("arn") == f"arn:aws:eks:{artifact.region}:{artifact.account_id}:cluster/{description['name']}",
             "deployment_runtime_target_changed",
         )
+        if artifact.component in {"agent-worker", "chat-worker"}:
+            from .deployment_runtime_chat import ChatRuntimeReader
+
+            return ChatRuntimeReader(kubernetes=self.kubernetes).inspect(
+                scoped, description, namespace, artifact=artifact, artifact_hash=artifact_hash, evidence_ref=evidence_ref
+            )
         if artifact.component == "tools-facade":
             from .deployment_runtime_tools import verify_tools_facade
 

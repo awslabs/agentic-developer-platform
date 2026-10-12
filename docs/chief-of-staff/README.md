@@ -15,4 +15,13 @@ remain pending; unresolved decisions and their owners are recorded there.
 [Manual Dev Box setup](devbox-setup.md) is the historical Kiro installation
 runbook. It does not establish managed EC2 service readiness.
 
+The [`chat-agent-deploy.yml` deployment pipeline](architecture.md#deployment-boundary)
+builds distinct digest-pinned supervisor and restricted crew images and publishes
+release evidence for engine verification. Engine dispatch checks its source and
+workflow definition before deployment; manual dev dispatch and existing environment
+protections remain. The registered chat deployment target is unresolved until an
+operator verifies the dev connection and reviewed revisions. A live receipt still
+requires a post-merge engine deployment and a NetworkPolicy enforcement probe;
+the local fixtures alone do not establish that outcome.
+
 [Crew dashboard edge](crew-dashboard-edge.md) documents its opt-in hostname, activation gate and operator-owned live checks.

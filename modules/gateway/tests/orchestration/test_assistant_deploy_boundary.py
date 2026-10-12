@@ -438,7 +438,7 @@ def test_workflows_bind_guard_to_protected_target_before_credentials(workflow, j
     assert job_config["environment"] == target
     assert job_config["permissions"]["actions"] in ("read", "write")
     steps = job_config["steps"]
-    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@") and not step.get("with", {}).get("path"))
     assert checkout["with"]["fetch-depth"] == 0
     baseline_step = next((step for step in steps if step.get("id") == "deployed"), None)
     if workflow == "gateway-deploy.yml":
@@ -470,7 +470,7 @@ def test_workflows_bind_guard_to_protected_target_before_credentials(workflow, j
         "ADP_ASSISTANT_DISPATCH_APPROVED_REVISION": "${{ inputs.adp_approved_revision }}",
         "ADP_DEPLOYED_BASELINE": "${{ steps.deployed.outputs.baseline }}",
     }
-    if workflow == "gateway-deploy.yml":
+    if workflow in ("gateway-deploy.yml", "chat-agent-deploy.yml"):
         # The engine may dispatch an explicit source revision; the guard must judge that checkout.
         expected["ADP_ASSISTANT_DEPLOY_CANDIDATE"] = "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"
         assert checkout["with"]["ref"] == "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"
@@ -518,7 +518,7 @@ def test_frontend_publishers_guard_both_events_before_credentials(workflow, job,
     assert job_config["environment"] == target
     assert "github.ref == 'refs/heads/main'" in job_config["if"]
     steps = job_config["steps"]
-    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@") and not step.get("with", {}).get("path"))
     assert checkout["with"]["fetch-depth"] == 0
     assert checkout["with"]["ref"] == candidate
     loader = next(step for step in steps if step.get("name") == "Load maintained frontend deployment guard")
@@ -631,7 +631,7 @@ def test_manual_infra_apply_guards_chat_iam_before_deployment_credentials():
     job = config["jobs"]["apply"]
     assert job["environment"] == "adp-deploy-${{ inputs.environment || 'dev' }}"
     steps = job["steps"]
-    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
+    checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@") and not step.get("with", {}).get("path"))
     guard_step = next(step for step in steps if step.get("name") == "Guard assistant IAM deployment")
     credentials = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
     assert checkout["with"]["fetch-depth"] == 0

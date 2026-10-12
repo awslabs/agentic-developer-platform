@@ -2,16 +2,26 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+import yaml
 from sqlalchemy import select, text
 
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.engine import validate_engine_authority
-from src.orchestration.deployment_manifest import DeploymentManifest, EntryStatus, ManifestEntry, PhysicalTarget, TargetEvidence, WorkflowRef
+from src.orchestration.deployment_manifest import (
+    DeploymentManifest,
+    EntryStatus,
+    ManifestEntry,
+    PhysicalTarget,
+    TargetEvidence,
+    WorkflowRef,
+    load_packaged_manifest,
+)
 from src.orchestration.deployment_target import ResolvedTarget
 from src.orchestration.deployment_workflow_provider import WorkflowContext, WorkflowDefinition, WorkflowRun
 from src.orchestration.deployment_workflows import PHASES, WORKFLOW_KIND, DeploymentWorkflows, WorkflowReceipt, WorkflowServices
@@ -167,6 +177,37 @@ async def test_automatic_workflow_adopted_without_second_dispatch(deployment, tr
     async with ctx.factory() as db:
         lease = await db.scalar(select(OrchestrationEnvironmentLease))
         assert lease.owner_action_id == receipt.lease_holder_action_id
+
+
+async def test_enabled_chat_entry_prepares_dispatch_with_registered_connection(deployment):
+    ctx = deployment
+    manifest = load_packaged_manifest()
+    entry = next(entry for entry in manifest.entries if entry.entry_id == "adp-dev-agent-worker")
+    inputs = {"customer_account_id": ctx.target.account_id, "customer_user_id": "human", "customer_aws_label": "test-role"}
+    ctx.entry = replace(
+        entry,
+        status=EntryStatus.ENABLED,
+        unresolved_reason=None,
+        connection_id="delivery-connection",
+        resource_kind=ctx.target.resource_kind,
+        resource_id=ctx.target.resource_id,
+        artifact_revision=SOURCE,
+        workflow=replace(entry.workflow, definition_revision=SOURCE, allowed_inputs={name: frozenset({value}) for name, value in inputs.items()}),
+    )
+    workflow = yaml.safe_load((Path(__file__).resolve().parents[4] / entry.workflow.path).read_text())
+    defaults = {name: str(field.get("default", "")) for name, field in workflow[True]["workflow_dispatch"]["inputs"].items()}
+    assert inputs.keys() <= defaults.keys()
+    ctx.provider.definition = AsyncMock(return_value=replace(ctx.definition, defaults=defaults))
+    ctx.provider.changed_files = AsyncMock(return_value=("modules/agent-factory/agent/k8s/chat-crew-pod-admission.yaml",))
+    ctx.workflow_services.manifest_loader = lambda: replace(manifest, entries=(ctx.entry,))
+    result = await tick(ctx)
+    assert result.effects_succeeded == 1, (result, (await state(ctx))[0].block_detail)
+    assert len(ctx.dispatches) == 1
+    dispatched = ctx.provider.dispatch.await_args.kwargs
+    assert dispatched["workflow"].path == ".github/workflows/chat-agent-deploy.yml"
+    assert dispatched["inputs"] == inputs
+    assert (await action(ctx)).detail["manifest_entry_id"] == entry.entry_id
+    ctx.targets.resolve.assert_awaited()
 
 
 async def _set_flow_state(ctx, value):

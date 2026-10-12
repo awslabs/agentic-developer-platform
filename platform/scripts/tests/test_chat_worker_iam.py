@@ -63,6 +63,20 @@ class ChatWorkerIamTests(unittest.TestCase):
         self.assertNotIn('adp-chat-sandbox', resource(self.gateway, "aws_iam_role", "gateway_agent"))
         self.assertIn('serviceAccountName: adp-agent', (ROOT / "modules/agent-factory/agent/k8s/chat-scaledjob.yaml").read_text())
 
+    def test_supervisor_scaler_uses_existing_queue_depth_only_role(self):
+        outputs = (INFRA / "chat-agent-infra.tf").read_text()
+        self.assertRegex(outputs, r'output "chat_scaler_role_arn" \{[^}]+value\s*=\s*aws_iam_role.chat_worker.arn')
+        polling = resource(self.chat, "aws_iam_role_policy", "chat_worker_queue_depth")
+        self.assertIn('Action   = ["sqs:GetQueueAttributes"]', polling)
+        self.assertIn('Resource = aws_sqs_queue.chat_agent_tasks_fifo.arn', polling)
+        self.assertIn('role = aws_iam_role.chat_worker.id', polling)
+        trust = resource(self.chat, "aws_iam_role", "chat_worker")
+        self.assertIn('Principal = { AWS = data.aws_iam_role.keda_operator.arn }', trust)
+        self.assertIn('Action    = "sts:AssumeRole"', trust)
+        operator = resource(self.gateway, "aws_iam_role_policy", "keda_operator_gateway_sqs")
+        self.assertIn('aws_iam_role.chat_worker.arn', operator)
+        self.assertNotIn('aws_iam_role.chat_supervisor.arn', operator)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -67,7 +67,8 @@ def test_supervisor_pod_rbac_is_not_installed_before_enforcing_admission():
     account = block("kubernetes_service_account", "chat_supervisor")
     assert '"eks.amazonaws.com/role-arn" = aws_iam_role.chat_supervisor.arn' in account
     deploy_script = (ROOT / "agent/k8s/deploy-chat-scaledjob.sh").read_text()
-    assert "chat-supervisor-rbac.yaml" not in deploy_script
-    assert "chat-supervisor-pod-policy.yaml" not in deploy_script
+    rbac = deploy_script.index('kubectl apply -f "${SCRIPT_DIR}/chat-supervisor-rbac.yaml"')
+    for policy in ("chat-supervisor-pod-policy.yaml", "chat-sandbox-admission.yaml", "chat-crew-pod-admission.yaml"):
+        assert deploy_script.index(f'kubectl apply -f "${{SCRIPT_DIR}}/{policy}"') < rbac
     assert 'resource "kubernetes_role_binding" "chat_supervisor"' not in ROLE
     assert 'resource "kubernetes_cluster_role_binding" "chat_supervisor"' not in ROLE

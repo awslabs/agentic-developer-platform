@@ -1215,7 +1215,7 @@ checks use `on.push.paths`; manual apply has no merge-triggered execution.
 | Workflow | Trigger paths (component-relevant) | Mutates | Guard decision |
 |---|---|---|---|
 | `gateway-deploy.yml` | `modules/gateway/src/**` | `deploy-backend`: builds `adp-gateway` via CodeBuild, runs Alembic, rolls the image onto EKS namespace `adp-gateway`; `deploy-frontend` runs on `workflow_dispatch` only | Guarded outside dev, component `gateway`, target `adp-gateway-deploy-<env>`; manual frontend publication also guarded, component `frontend`, target `adp-frontend-deploy-<env>` |
-| `chat-agent-deploy.yml` | `modules/agent-factory/agent/**` | `build-and-deploy`: builds `adp-chat-agent` via CodeBuild and updates the `chat-agent-worker` ScaledJob in `adp-gateway-agents` | Guarded outside dev, component `chat-worker`, target `adp-chat-deploy-dev` |
+| `chat-agent-deploy.yml` | `modules/agent-factory/agent/**` | `build-and-deploy`: builds separate supervisor and restricted sandbox images via CodeBuild; pins their digests in the supervisor ScaledJob and crew template in `adp-gateway-agents`; publishes engine context and release artifacts | Guarded outside dev, component `chat-worker`, target `adp-chat-deploy-dev`; engine source/definition inputs checked before cluster action |
 | `agent-factory-infra-apply.yml` | Manual dispatch only; chat IAM/runtime Terraform files | `apply`: applies Terraform in the protected target environment | Guarded outside dev, component `chat-infra`, target `adp-deploy-<env>`; requires recorded target approval or one-run approved revision before credentials |
 | `agent-worker-image.yml` | `modules/agent-factory/agent/**`, `modules/agent-factory/agent-worker-image/**`, `modules/agent-factory/codex-reviewer/**`, `modules/agent-factory/codex-harness/**` | `build`: builds `adp-agent-runtime` via CodeBuild (build only); `deploy`: `rollout-worker-image.py` pins the digest in SSM and patches `agent-scaledjob` in `adp-agents` | Guarded outside dev on the `deploy` job only, component `agent-worker`, target `adp-worker-deploy-<env>`; build and test jobs stay unguarded |
 | `gateway-frontend-deploy.yml` | `modules/gateway/frontend/**` | `publish`: builds the SPA, syncs S3, invalidates CloudFront | Guarded outside dev for push and manual dispatch, component `frontend`, target `adp-frontend-deploy-<env>`; requires target approval or a one-run approved revision before credentials |
@@ -1373,13 +1373,51 @@ validated by the guard, preserving the documented first-deployment bootstrap.
 Do not provide that approval merely to recover missing evidence. Inspect the
 failed rollout or recover its authenticated deployment evidence first.
 
-#7283 owns the engine contract for `chat-agent-deploy.yml`, safe supervisor/Crew
-rollout, deployment manifest entries and verification receipts. The reviewed chat
-workflow already has push and manual triggers; its retired credentialed-worker
-helper must be replaced with the safe path, never reenabled as a fallback.
-Do not assume that a protected environment has a reviewer without checking its
-actual policy. #7369 owns the separate Dev Box module pipeline; the five named
-dev exceptions above do not automatically apply to a new pipeline.
+#7283 adds an engine contract to the push and manual `chat-agent-deploy.yml`
+workflow. Engine dispatch binds `adp_correlation`, `adp_source_revision` and
+`adp_definition_revision` to the actual workflow definition before checkout or
+credentials; manual dispatch may instead supply `manual_source_revision`. The
+selected source must be an ancestor of the dispatched main revision. Named-dev
+delivery retains `adp-chat-deploy-dev` environment protections and does not add
+an assistant approval requirement.
+
+For engine dispatches, the protected environment supplies
+`ADP_DEPLOYMENT_GATEWAY_URL`. The workflow loads the `adp-cred deployment`
+client from its trusted definition revision, validates the server-approved source,
+inputs and target, and configures an AWS `credential_process` before checking out
+the selected source. The gateway accepts a dedicated GitHub OIDC audience only
+for the tenant App's live, engine-dispatched job. It rechecks the current plan,
+claim, selected connection and exclusive target lease on credential refresh;
+the first verified run is pinned to the deployment action. A manually replayed
+correlation, rerun, changed role or revoked grant cannot obtain a new session.
+
+AWS authority comes from that user's connected role, using the existing vault
+ownership, secret-version and STS checks. No credentials travel in workflow
+inputs or artifacts, and there is no fallback to the worker or platform role.
+The selected role must already permit the deployment operations. The shared
+legacy customer-bootstrap loader remains disabled; validated engine credentials
+use its top-level account and region inputs. Ordinary push CD retains its
+protected deployment environment identity. This does not enable a new account
+bootstrap or grant additional IAM privileges. A gateway with this credential
+route must be deployed before enabling the manifest entry.
+
+The retired credentialed model worker is never deployed. The rollout pins distinct
+supervisor and restricted sandbox image digests, applies the crew template,
+admission policies and NetworkPolicy, and uploads per-component `release.json`
+artifacts (`adp-release-agent-worker-<attempt>` and
+`adp-release-chat-worker-<attempt>`). The `crew-pod-verification` adapter compares
+their source/definition, digests and hashed live objects, checks for the
+session-aware admission deadline guard, and requires a probe inside a running
+sandbox that can reach the approved internal endpoint but cannot reach external
+egress. A generic health check is not a D3 receipt. The engine manifest entry
+remains unresolved until an operator verifies the dev connection, deployment
+surface and reviewed revisions. Live acceptance needs a post-merge engine
+dispatch and recorded NetworkPolicy enforcement evidence; do not infer it from
+offline fixtures or assume a protected environment has a reviewer without
+checking its actual policy.
+
+#7369 owns the separate Dev Box module pipeline; the five named dev exceptions
+above do not automatically apply to a new pipeline.
 
 ## Evaluation contract for every story
 

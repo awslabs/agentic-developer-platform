@@ -332,6 +332,9 @@ class WorkflowServices:
                 components=[c for c in components if entry.covers(c)],
                 remaining_entry_ids=[other.entry_id for other in remaining[1:]],
                 policy_hash=policy.policy_hash,
+                credential_id=resolved.credential_id,
+                credential_role_arn=resolved.role_arn,
+                principal_user_id=principal,
                 observation_deadline=observation_deadline.isoformat(),
                 target=asdict(resolved.physical),
                 inputs=inputs,
@@ -601,11 +604,13 @@ class DeploymentWorkflows:
                 # This callback owns only SQL state; no provider or credential I/O.
                 data, run = observation.snapshot, observation.run
                 action = await session.scalar(
-                    select(OrchestrationAction).where(
+                    select(OrchestrationAction)
+                    .where(
                         OrchestrationAction.org_id == current.identity.org_id,
                         OrchestrationAction.execution_id == current.execution.id,
                         OrchestrationAction.operation_key == data["operation_key"],
                     )
+                    .with_for_update()
                 )
                 if action is None:
                     raise CycleBlockedError("deployment_intent_missing")

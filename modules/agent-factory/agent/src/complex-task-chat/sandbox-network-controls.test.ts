@@ -193,6 +193,7 @@ test.each([
   { name: 'supervisor binding selectors omit supervisor pods', mutate: (state: Controls) => { (state.supervisorBinding.spec.matchResources as Record<string, unknown>).objectSelector = { matchLabels: { app: 'not-sandbox' } }; } },
   { name: 'sandbox admission excludes its service account', mutate: (state: Controls) => { state.admission.spec.matchConditions.push({ name: 'skip', expression: 'false' }); } },
   { name: 'sandbox admission permits foreign identities', mutate: (state: Controls) => { state.admission.spec.validations[0].expression = 'true'; } },
+  { name: 'sandbox admission changes the reviewed deadline', mutate: (state: Controls) => { state.admission.spec.validations[1].expression = state.admission.spec.validations[1].expression.replace('activeDeadlineSeconds == 900', 'activeDeadlineSeconds == 901'); } },
   { name: 'sandbox admission permits foreign mounts', mutate: (state: Controls) => { state.admission.spec.validations[3].expression = 'true'; } },
   { name: 'sandbox admission permits injected environment', mutate: (state: Controls) => { state.admission.spec.validations[5].expression = 'true'; } },
   { name: 'binding does not deny', mutate: (state: Controls) => { state.binding.spec.validationActions = ['Audit']; } },

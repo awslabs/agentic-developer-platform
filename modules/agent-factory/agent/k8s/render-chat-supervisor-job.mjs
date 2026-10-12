@@ -31,8 +31,9 @@ try {
   const gateway = new URL(values.GATEWAY_HTTPS_ORIGIN ?? '');
   if (gateway.protocol !== 'https:' || gateway.origin !== values.GATEWAY_HTTPS_ORIGIN ||
       gateway.username || gateway.password || gateway.search || gateway.hash ||
-      !/^[a-z0-9.-]+$/.test(gateway.hostname)) {
-    throw new Error('Supervisor requires a gateway HTTPS origin');
+      !/^[a-z0-9.-]+$/.test(gateway.hostname) ||
+      /^chat-sandbox-gateway(?:\.|$)/.test(gateway.hostname)) {
+    throw new Error('Supervisor requires an ordinary gateway HTTPS origin');
   }
   let rendered = readFileSync(new URL('./chat-supervisor-job.yaml', import.meta.url), 'utf8');
   for (const [key, value] of Object.entries(values)) {

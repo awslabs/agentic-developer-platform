@@ -605,3 +605,48 @@ def test_insights_github_metadata_failure_blocks_health(insights_runtime):
     insights_runtime.github.status = 503
     with pytest.raises(httpx.HTTPStatusError):
         insights_runtime.kube.insights(**insights_runtime.args)
+
+
+def test_chat_network_probe_executes_inside_running_digest_pinned_sandbox(monkeypatch):
+    from unittest.mock import MagicMock
+    from urllib.parse import parse_qs, urlsplit
+
+    from src.orchestration import deployment_runtime_reader
+
+    sandbox_image = f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-chat-agent@{DIGEST}"
+    pod = {
+        "metadata": {"name": "chat-turn-abcdef123456-running", "uid": "sandbox-uid", "labels": {"adp.io/chat-sandbox": "true"}},
+        "spec": {
+            "serviceAccountName": "adp-chat-sandbox",
+            "containers": [{"image": sandbox_image}],
+            "hostAliases": [{"ip": "10.2.3.4", "hostnames": ["chat-sandbox-gateway.adp-gateway.svc"]}],
+        },
+        "status": {"phase": "Running", "containerStatuses": [{"ready": True, "imageID": "docker-pullable://" + sandbox_image}]},
+    }
+    kube = object.__new__(KubernetesRuntime)
+    kube.namespace = "adp-gateway-agents"
+    kube.endpoint = "https://cluster.test"
+    kube.tls = object()
+    kube.scoped = object()
+    kube.description = {"name": "cluster"}
+    kube.get = Mock(side_effect=[{"items": [pod]}, pod])
+    channel = MagicMock()
+    channel.subprotocol = "v4.channel.k8s.io"
+    channel.__enter__.return_value = channel
+    channel.recv.side_effect = [b"\x01" + b'{"internal_allowed":true,"external_denied":true}', b"\x03" + b'{"status":"Success"}']
+    kube.websocket = Mock(return_value=channel)
+    monkeypatch.setattr(deployment_runtime_reader, "eks_token", lambda scoped, name: "fixture-token")
+
+    assert kube.probe_network(sandbox_image) == ("sandbox-uid", True, True)
+    url = urlsplit(kube.websocket.call_args.args[0])
+    assert url.path.endswith("/pods/chat-turn-abcdef123456-running/exec")
+    assert parse_qs(url.query)["command"][-1] == "10.2.3.4"
+    assert kube.websocket.call_args.kwargs["additional_headers"]["Authorization"] == "Bearer fixture-token"
+
+
+def test_chat_network_probe_refuses_missing_running_sandbox():
+    kube = object.__new__(KubernetesRuntime)
+    kube.namespace = "adp-gateway-agents"
+    kube.get = Mock(return_value={"items": []})
+    with pytest.raises(CycleBlockedError, match="deployment_runtime_mismatch"):
+        kube.probe_network(f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-chat-agent@{DIGEST}")

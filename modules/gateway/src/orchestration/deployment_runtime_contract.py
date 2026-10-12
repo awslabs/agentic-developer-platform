@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -11,16 +13,32 @@ Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Name = Annotated[str, Field(min_length=1, max_length=512)]
+CHAT_MANIFEST_KEYS = frozenset(
+    {
+        "scaledjob/chat-agent-worker",
+        "job/adp-chat-supervisor-once",
+        "configmap/chat-crew-pod-template",
+        "validatingadmissionpolicy/adp-chat-sandbox-template",
+        "validatingadmissionpolicybinding/adp-chat-sandbox-template",
+        "validatingadmissionpolicy/adp-chat-supervisor-pods",
+        "validatingadmissionpolicybinding/adp-chat-supervisor-pods",
+        "validatingadmissionpolicy/adp-crew-pod-template",
+        "validatingadmissionpolicybinding/adp-crew-pod-template",
+        "networkpolicy/chat-sandbox-deny",
+    }
+)
 Component = Literal[
     "gateway-backend",
     "gateway-frontend",
     "gateway-migrations",
     "tools-facade",
     "insights",
-    "dev-box",
     "tools-interceptor",
     "tools-platform",
     "knowledge-door",
+    "agent-worker",
+    "chat-worker",
+    "dev-box",
 ]
 
 
@@ -76,6 +94,8 @@ class ReleaseArtifact(StrictEvidence):
     resource_id: Name
     component: Component
     image_digest: Digest | None = None
+    supervisor_image_digest: Digest | None = None
+    manifests_sha256: Hash | None = None
     dev_box_receipt: DevBoxRuntimeEvidence | None = None
     lambda_version: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
     code_sha256: str | None = Field(default=None, pattern=r"^[A-Za-z0-9+/]{43}=$")
@@ -113,6 +133,16 @@ class ReleaseArtifact(StrictEvidence):
             for path in self.assets:
                 if path.startswith("/") or ".." in path.split("/") or "\\" in path or any(ord(c) < 32 for c in path):
                     raise ValueError("unsafe build artifact path")
+        elif self.component in {"agent-worker", "chat-worker"}:
+            manifest_hash = hashlib.sha256(json.dumps(self.assets, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            if (
+                self.image_digest is None
+                or self.supervisor_image_digest is None
+                or self.image_digest == self.supervisor_image_digest
+                or set(self.assets) != CHAT_MANIFEST_KEYS
+                or self.manifests_sha256 != manifest_hash
+            ):
+                raise ValueError("chat release requires distinct pinned images and all hashed manifests")
         elif self.component == "tools-interceptor":
             if self.image_digest is not None or self.assets or not self.lambda_version or not self.code_sha256:
                 raise ValueError("interceptor release requires a numbered Lambda version and code hash")
@@ -147,6 +177,7 @@ class RuntimeComponent(StrictEvidence):
     actual_revision: Sha
     artifact_hash: Hash
     image_digest: Digest | None = None
+    manifests_sha256: Hash | None = None
     host_image_id: str | None = Field(default=None, pattern=r"^ami-[0-9a-f]{8,17}$")
     host_template_id: str | None = Field(default=None, pattern=r"^lt-[0-9a-f]{8,17}$")
     lambda_version: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
@@ -184,6 +215,9 @@ class RuntimeComponent(StrictEvidence):
         elif self.component == "gateway-frontend":
             if self.asset_count == 0 or self.image_digest is not None:
                 raise ValueError("frontend runtime must verify published build bytes")
+        elif self.component in {"agent-worker", "chat-worker"}:
+            if self.image_digest is None or self.manifests_sha256 is None or self.asset_count != len(CHAT_MANIFEST_KEYS):
+                raise ValueError("chat runtime requires pinned image and verified manifest evidence")
         elif self.component == "tools-interceptor":
             if self.image_digest is not None or not self.lambda_version or not self.code_sha256 or self.pod_uids:
                 raise ValueError("interceptor runtime requires the serving Lambda alias and version hash")

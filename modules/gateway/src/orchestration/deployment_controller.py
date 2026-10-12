@@ -30,6 +30,7 @@ PHASES = (ExecutionPhase.AWAITING_RUNTIME_VERIFICATION,)
 ADAPTERS = {
     "gateway-health-verification": frozenset({"gateway-backend", "gateway-frontend"}),
     "insights-health-verification": frozenset({"insights"}),
+    "crew-pod-verification": frozenset({"agent-worker", "chat-worker"}),
     "alembic-single-head-verification": frozenset({"gateway-migrations"}),
     "dev-box-release-verification": frozenset({"dev-box"}),
     "agentcore-gateway-verification": frozenset({"tools-platform"}),

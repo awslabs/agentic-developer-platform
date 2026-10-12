@@ -36,6 +36,7 @@ from src.orchestration.deployment_manifest import (
     parse_manifest,
     resolve_manifest_entry,
 )
+from src.orchestration.deployment_workflows import components_for_paths
 
 # A syntactically valid 40-character SHA. Not a real commit: these tests never
 # resolve it against the repository, and using a recognisable filler makes it
@@ -996,3 +997,30 @@ class TestShippedManifest:
         pending = WorkflowRef(path=".github/workflows/tools-platform-deploy.yml", definition_revision=None)
         with pytest.raises(ManifestError, match="workflow.definition_revision"):
             _enabled_entry(workflow=pending)
+
+
+def test_chat_worker_crew_paths_resolve_to_one_blocked_deployment():
+    paths = (
+        "modules/agent-factory/agent/k8s/chat-crew-pod-admission.yaml",
+        "modules/agent-factory/agent/k8s/chat-supervisor-job.yaml",
+        "modules/agent-factory/agent/k8s/chat-scaledjob.yaml",
+        ".github/workflows/chat-agent-deploy.yml",
+    )
+    assert components_for_paths(paths) == ("agent-worker",)
+    manifest = load_packaged_manifest()
+    entries = [entry for entry in manifest.entries if "agent-worker" in entry.component_selectors]
+    assert len(entries) == 1
+    entry = entries[0]
+    assert "chat-worker" in entry.component_selectors
+    assert entry.workflow.path == ".github/workflows/chat-agent-deploy.yml"
+    assert entry.workflow.correlation_input == "adp_correlation"
+    assert entry.verification_adapter == "crew-pod-verification"
+    resolution = resolve_manifest_entry(
+        manifest,
+        entry_id=entry.entry_id,
+        component="agent-worker",
+        policy_connection_ids=frozenset(),
+        target_lookup=lambda _: None,
+        resolved_workflow_revision=entry.workflow.definition_revision,
+    )
+    assert resolution.block.code == TargetBlockCode.TARGET_UNRESOLVED

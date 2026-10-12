@@ -165,7 +165,6 @@ async def credential_assume_role(
     sm: SecretsManagerHelper = Depends(get_secrets_manager),
     _: None = Depends(verify_internal_or_irsa),
 ) -> AssumeRoleResponse:
-    provenance_id = str(uuid.uuid4())
     settings = get_settings()
 
     # Issue #3175: Credential-authorization binding (S2).
@@ -177,6 +176,20 @@ async def credential_assume_role(
         body_user_id=body.user_id,
         settings=settings,
     )
+    return await assume_bound_role(
+        body,
+        request,
+        db,
+        sm,
+        binding=binding,
+        validate=lambda credential, **kwargs: verify_selected_user_credential(request, credential, **kwargs),
+    )
+
+
+async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_fields=None):
+    """Shared vault delivery after a worker or deployment job proves its binding."""
+    provenance_id = str(uuid.uuid4())
+    settings = get_settings()
     effective_user_id = binding.resolved_user_id
 
     user = await _get_user(effective_user_id, db)
@@ -191,7 +204,7 @@ async def credential_assume_role(
         user_id=user.id,
         team_id=user.team_id,
     )
-    await verify_selected_user_credential(request, cred)
+    await validate(cred)
 
     # Validate credential type.
     if cred.credential_type != "aws_role":
@@ -252,7 +265,7 @@ async def credential_assume_role(
     default_region = role_config.get("default_region", settings.aws_region)
     label_for_profile = body.label or cred.label or "default"
 
-    await verify_selected_user_credential(request, cred, revalidate=True)
+    await validate(cred, revalidate=True)
     await db.refresh(cred)
     if verified_connection_evidence(cred) != evidence or await asyncio.to_thread(sm.current_version_id, cred.secret_arn) != version:
         raise connection_conflict()
@@ -318,6 +331,7 @@ async def credential_assume_role(
                 "label": body.label,
                 "credential_id": cred.id,
                 **user_credential_audit(request),
+                **(audit_fields or {}),
                 "purpose": body.purpose,
                 "invocation_id": body.invocation_id,
                 "binding_from_registry": binding.from_registry,
@@ -336,7 +350,7 @@ async def credential_assume_role(
             },
         ) from exc
 
-    await verify_selected_user_credential(request, cred, revalidate=True)
+    await validate(cred, revalidate=True)
     await db.refresh(cred)
     if verified_connection_evidence(cred) != evidence or await asyncio.to_thread(sm.current_version_id, cred.secret_arn) != version:
         raise connection_conflict()
@@ -361,6 +375,7 @@ async def credential_assume_role(
             "label": body.label,
             "credential_id": cred.id,
             **user_credential_audit(request),
+            **(audit_fields or {}),
             "purpose": body.purpose,
             "invocation_id": body.invocation_id,
             "binding_from_registry": binding.from_registry,
@@ -379,7 +394,7 @@ async def credential_assume_role(
         body.label,
     )
 
-    await verify_selected_user_credential(request, cred, revalidate=True)
+    await validate(cred, revalidate=True)
     await db.refresh(cred)
     if verified_connection_evidence(cred) != evidence or await asyncio.to_thread(sm.current_version_id, cred.secret_arn) != version:
         raise connection_conflict()
