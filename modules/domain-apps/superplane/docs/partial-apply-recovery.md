@@ -25,6 +25,19 @@ Fix the provider or module defect through its maintained owner before planning.
 Do not replay the failed saved plan, edit or untaint backend state, reset attempts,
 or change the workspace provisioning pointer. Preserve unrelated partial workspaces.
 
+An expired automatic recovery observer can advance the lease fence while retaining
+the original partial call. Repair verifies every intervening claim against its
+authenticated binding and append-only audit, and refuses live claims, missing
+provenance or any intervening execution grant. The owner evidence and repair
+receipt retain the original call's fence and producer; the current lease advances
+from its latest fence. Attempt counts and ceilings remain unchanged.
+
+Provider preflight shares a bounded 25-second response window with provider session
+issuance. Only read-only authority checks may retry a transport failure, within one
+total 25-second deadline. Credential issuance and mutations are never retried by
+this transport. A worker exit before recording any provider intent uses ordinary
+expired-lease recovery; it is not permission to replay a partial apply.
+
 ## Observe and prepare
 
 The installation owner's `planning_recovery.record(..., partial_apply=True)`

@@ -54,7 +54,7 @@ async def prove(db, store, binding, operation, lease, call):
     credential, account = sealed_target(operation, lifecycle["region"])
     require(reserved(credential[0]))
     identity = {k: operation[k] for k in ("org_id", "workspace_id", "operation_id", "plan_digest")}
-    identity.update(source_key=call["idempotency_key"], source_fence=lease["fence_token"])
+    identity.update(source_key=call["idempotency_key"], source_fence=call["fence_token"])
     evidence = await run_in_threadpool(read_evidence, identity)
     authority = await run_in_threadpool(read_authority, credential[0])
     require(
@@ -69,8 +69,12 @@ async def prove(db, store, binding, operation, lease, call):
         and authority["org_id"] == operation["org_id"]
         and authority["workspace_id"] == operation["workspace_id"]
         and authority["subject"] == operation["requester"]
-        and evidence["source_principal"] == lease["holder"] == call["attempt_id"]
-        and datetime.fromisoformat(evidence["source_acquired_at"]) == lease["acquired_at"]
+        and evidence["source_principal"] == call["attempt_id"]
+        and (
+            call["fence_token"] < lease["fence_token"]
+            or evidence["source_principal"] == lease["holder"]
+            and datetime.fromisoformat(evidence["source_acquired_at"]) == lease["acquired_at"]
+        )
     )
     async with domain_connect(binding) as domain:
         require(
@@ -105,13 +109,13 @@ async def prove(db, store, binding, operation, lease, call):
             and metadata["files"] == observation["source_files"]
             and metadata["module_sha256"] == observation["module_sha256"]
         )
-    mappings = await expired_execution_proof(store, binding, operation, lease)
+    mappings = await expired_execution_proof(store, binding, operation, lease, source_principal=evidence["source_principal"])
     checked = datetime.fromisoformat(evidence["checked_at"])
     require(
-        checked >= lease["runtime_deadline"] + timedelta(seconds=900)
+        (call["fence_token"] < lease["fence_token"] or checked >= lease["runtime_deadline"] + timedelta(seconds=900))
         and all(checked >= datetime.fromisoformat(m["expired_at"]) + timedelta(seconds=900) for m in mappings)
     )
-    invocation, attempt = lease["holder"].rsplit("#", 1)
+    invocation, attempt = evidence["source_principal"].rsplit("#", 1)
     record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
     raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "EXEC#" + invocation)
     require(
@@ -182,6 +186,10 @@ async def source_facts(connection, db, store, binding, *, operation_id, requeste
     calls = await connection.fetch("SELECT * FROM harness_provider_call_intent WHERE operation_id=$1", operation_id)
     require(len(calls) == 1)
     call = calls[0]
+    try:
+        await harness("provider_retry").verify_partial_source_claim(connection, lease, call)
+    except harness("identity").OperationRefused:
+        raise HTTPException(409, "partial apply recovery evidence refused") from None
     steps = harness("execution_plan").admitted_steps(harness("store")._record(operation))
     require(
         len(steps) == 1
@@ -189,8 +197,6 @@ async def source_facts(connection, db, store, binding, *, operation_id, requeste
         and call["stage"] == "intended"
         and call["outcome"] is None
         and call["provider_ref"] is None
-        and call["fence_token"] == lease["fence_token"]
-        and call["attempt_id"] == lease["attempt_id"]
         and all(call[k] == operation[k] for k in ("org_id", "workspace_id", "job_id"))
     )
     for table in ("harness_provider_report", "harness_allocation_resource", "harness_recovery_settlements", "harness_provider_retries"):

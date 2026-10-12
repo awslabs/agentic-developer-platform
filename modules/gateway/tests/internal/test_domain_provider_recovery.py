@@ -8,6 +8,7 @@ import pytest
 
 from src.internal import domain_provider_recovery as owner
 from src.shared.models.audit import AuditLog
+
 from tests.internal.test_domain_dispatch_reauthorization import recovery as recovery
 from tests.internal.test_paid_domain_operation_postgres import (
     ORG,
@@ -421,3 +422,25 @@ async def test_saved_plan_completion_refuses_uncertain_evidence(saved_completion
     async with paid.connect() as connection:
         assert await connection.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
         assert await connection.fetchval("SELECT stage FROM harness_provider_call_intent") == "intended"
+
+
+async def test_expired_execution_proof_retains_original_producer_after_observer_claim(interrupted):
+    from harness_jobs.identity import ResolvedPrincipal
+    from harness_jobs.leases import fence_expired_lease
+    from src.internal.domain_operation_dispatch import paid_operation
+
+    paid = interrupted[0]
+    async with paid.connect() as connection:
+        original = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+        from src.internal.domain_operation_store import binding_for
+
+        binding = binding_for("superplane", ORG)
+        operation = await paid_operation(binding, original["operation_id"], connection=connection)
+        principal = ResolvedPrincipal(original["org_id"], original["workspace_id"], "observer", frozenset({"workspace:recover"}))
+        takeover = await fence_expired_lease(connection, operation_id=original["operation_id"], recovery_principal=principal)
+        assert takeover is not None
+        current = dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))
+    proof = await owner.expired_execution_proof(paid.store, binding, operation, current, source_principal=original["holder"])
+    assert original["holder"] in {item["principal"] for item in proof}
+    with pytest.raises(owner.HTTPException):
+        await owner.expired_execution_proof(paid.store, binding, operation, current)

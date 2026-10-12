@@ -26,7 +26,7 @@ def require(value):
         raise HTTPException(409, REFUSED)
 
 
-async def expired_execution_proof(store, binding, operation, lease):
+async def expired_execution_proof(store, binding, operation, lease, *, source_principal=None):
     """Consistent reads of every possible original execution mapping, not a scan.
 
     Dispatch allocates these keys under the same operation row lock held by the
@@ -37,6 +37,7 @@ async def expired_execution_proof(store, binding, operation, lease):
     identity.update(domain=binding.domain, domain_org_id=binding.org_id, adp_org_id=binding.adp_org_id, mode="execution")
     require(1 <= lease["fence_token"] <= 32)
     checked, source = [], False
+    source_principal = source_principal or lease["holder"]
     now = datetime.now(UTC)
     for generation in range(lease["fence_token"] + 1):
         for retry in range(5):
@@ -57,7 +58,7 @@ async def expired_execution_proof(store, binding, operation, lease):
             record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
             grant = await run_in_threadpool(store.authority.load_grant, principal=invocation + "#1", tenant_id=binding.adp_org_id)
             if record is None:
-                require(grant is None and invocation + "#1" != lease["holder"])
+                require(grant is None and invocation + "#1" != source_principal)
             else:
                 require(
                     record.current_attempt == 1
@@ -73,7 +74,7 @@ async def expired_execution_proof(store, binding, operation, lease):
                     and grant.expires_at <= now
                     and grant.expires_at <= expiry
                 )
-                source = source or record.principal == lease["holder"]
+                source = source or record.principal == source_principal
             checked.append({"mapping_digest": digest, "principal": invocation + "#1", "expired_at": expiry.isoformat()})
     require(source)
     return checked
