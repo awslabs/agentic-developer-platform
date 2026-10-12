@@ -205,10 +205,12 @@ async def test_started_successor_settles_uncertain_dispatch_without_republishing
 
 
 async def test_engine_does_not_merge_when_owned_reviewer_has_not_delivered(shared, monkeypatch):
+    """The engine never merges a reviewer-owned PR; a reviewer that ended without merging gets another delivery pass (#7472)."""
     async with merge_protocol.prepared_merge(shared, monkeypatch) as ctx:
         result = await merge_protocol.tick(ctx)
         assert result.effects_attempted == 0
-        assert (await protocol.state(ctx))[0].block_detail == "reviewer_merge_not_delivered"
+        execution = (await protocol.state(ctx))[0]
+        assert execution.phase == "awaiting_review" and execution.block_detail is None
         assert ctx.mutations == [] and len(ctx.calls) == 1
 
 

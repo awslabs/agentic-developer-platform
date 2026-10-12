@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -49,6 +50,8 @@ from .models import (
 from .pr_bindings import active_binding_for_node, binding_scope_matches
 from .review_cycle import CycleBlockedError, block
 from .state import ActorKind, NodeState, transition
+
+logger = logging.getLogger(__name__)
 
 MERGE_KIND = "merge_pull_request"
 PHASES = (ExecutionPhase.MERGE_READY,)
@@ -607,13 +610,22 @@ class MergeController:
             report = await session.get(OrchestrationRunReport, run)
             from .review_assignment import reviewer_owns_delivery
 
+            reviewer_finished_without_merge = False
             if await reviewer_owns_delivery(session, org_id=node.org_id, node_id=node.id, run_id=run):
-                # Reviewer delivery owns mutation; the engine only adopts the
-                # independently verified merged state above.
+                # Reviewer delivery owns mutation while the reviewer is alive; the
+                # engine only adopts the independently verified merged state above.
                 raw = await (await self.services.authority_for(context)).protected(node.org_id, run)
                 if (report and not report.terminal_receipt) or (not report and raw and raw.get("status") != {"S": "completed"}):
                     return MergeObservation(ObservationKind.WAITING, detail="Reviewer is delivering the merge.")
-                raise CycleBlockedError("reviewer_merge_not_delivered", BlockCode.HUMAN_INPUT_REQUIRED)
+                # The reviewer finished without merging. That used to stop the story
+                # for a human, although every reason a reviewer cannot merge — a
+                # failed required check, a conflict, an outdated base — is one the
+                # eligibility path below already turns into a bounded repair or a
+                # wait (#7472). The engine still never merges a reviewer-owned pull
+                # request: when the PR turns out eligible, another reviewer-owned
+                # delivery pass is dispatched instead (bounded by the plan).
+                reviewer_finished_without_merge = True
+                logger.info("merge: reviewer-owned delivery for node %s ended without a merge; evaluating eligibility", node.id)
             if state.queue_id:
                 if latest is None or latest.detail.get("method") != "queue":
                     raise CycleBlockedError("merge_queue_admission_unattributed")
@@ -652,6 +664,12 @@ class MergeController:
                 elif any(value in eligibility.reasons for value in (EligibilityReason.AUTHORITY_DENIED, EligibilityReason.AUTHORITY_UNAVAILABLE)):
                     code = BlockCode.AUTHORITY_UNVERIFIABLE
                 raise CycleBlockedError("merge_ineligible:" + ",".join(value.value for value in eligibility.reasons), code)
+            if reviewer_finished_without_merge:
+                return MergeObservation(
+                    ObservationKind.FAILED,
+                    snapshot={"return_to_review": True},
+                    detail="Reviewer-owned delivery ended without a merge on an eligible pull request; another delivery pass is required.",
+                )
             snapshot = self.services.snapshot(binding, state, eligibility, review, len(rows) + 1)
             if latest is not None and latest.status in {"prepared", "unknown"} and latest.detail.get("base_sha") == state.base_sha:
                 snapshot = dict(latest.detail)

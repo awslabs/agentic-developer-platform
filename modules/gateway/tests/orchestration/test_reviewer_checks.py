@@ -231,3 +231,28 @@ async def test_protected_merge_permission_requires_accepted_review(cycle, monkey
                 result = await call
                 assert result["merge_state"] == "eligible"
         assert ctx.mutations == []
+
+
+async def test_reviewer_owned_delivery_that_ends_without_a_merge_takes_another_delivery_pass(cycle, monkeypatch):  # noqa: F811
+    """An eligible PR the reviewer did not merge is redelivered by a reviewer, never merged by the engine (#7472)."""
+    from tests.orchestration.test_merge_controller import tick as merge_tick
+    from tests.orchestration.test_review_cycle import state
+
+    async with prepared_merge(cycle, monkeypatch, reviewer_owned=True) as ctx:
+        result = await merge_tick(ctx)
+        execution, _, node, _ = await state(ctx)
+        assert ctx.mutations == [], "engine must never merge a reviewer-owned PR"
+        assert execution.phase == "awaiting_review" and execution.status != "blocked", (execution.block_detail, result)
+        assert node.state == "running"
+
+
+async def test_reviewer_owned_delivery_that_ends_with_failed_checks_hands_off_to_repair(cycle, monkeypatch):  # noqa: F811
+    from tests.orchestration.test_merge_controller import tick as merge_tick
+    from tests.orchestration.test_review_cycle import state
+
+    async with prepared_merge(cycle, monkeypatch, reviewer_owned=True) as ctx:
+        ctx.remote["checks"]["check_runs"][0]["conclusion"] = "failure"
+        result = await merge_tick(ctx)
+        execution, _, _, _ = await state(ctx)
+        assert execution.phase == "repairing", (execution.block_detail, result)
+        assert ctx.mutations == []

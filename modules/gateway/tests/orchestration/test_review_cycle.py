@@ -1060,3 +1060,27 @@ def test_failing_required_checks_parser_is_strict():
     assert failing_required_checks([_delivery_blocked("failed", [{"name": "Lint", "state": "pending"}])]) is None
     resolved = {**_delivery_blocked("failed", [{"name": "Lint", "state": "failure"}]), "disposition": "resolved"}
     assert failing_required_checks([resolved]) is None
+
+
+async def test_refused_publication_is_retried_not_treated_as_a_delivered_review(cycle):
+    """A reviewer that could not publish its verdict leaves the review undone (#7468)."""
+    async with cycle.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, cycle.plan.id)
+        document = json.loads(json.dumps(plan.plan_document))
+        document["execution_policy"]["limits"]["max_attempts_per_node"] = 3
+        plan.plan_document = document
+        await db.commit()
+    assert (await tick(cycle)).effects_succeeded == 1
+    failed_run = cycle.calls[-1]["message_id"]
+    assert cycle.calls[-1]["review_cycle_input"]["reviewer_owned_delivery"] is True
+    # The run recorded an approve verdict whose publication the provider refused,
+    # then exited failed (adp-review EXIT_FAILED / pending approval).
+    await review(cycle, approve=False, publication=True)
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{failed_run}")
+    raw.update(status={"S": "completed"}, terminal_outcome={"S": "failed"}, bootstrap_authority_issued_at={"S": "2026-09-20T00:00:00Z"})
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    result = await tick(cycle)
+    execution, _, node, actions = await state(cycle)
+    assert result.effects_succeeded == 1, execution.block_detail
+    assert actions[-1].detail["review_retry_of"] == failed_run
+    assert cycle.calls[-1]["message_id"] != failed_run and node.attempts == 1

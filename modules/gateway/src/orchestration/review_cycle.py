@@ -256,6 +256,12 @@ class ReviewCycleHandler:
                             reviewed = json.loads(data.get("cycle_input", "{}"))
                         except (TypeError, ValueError):
                             continue
+                        if data.get("publication_outstanding") == "true":
+                            # The verdict never reached the provider (the reviewer
+                            # fell back to the authoring identity, or its publication
+                            # failed). That is not a review the retry would repeat;
+                            # it is the review the retry exists to publish (#7468).
+                            continue
                         if reviewed.get("reviewer_run_id") == facts["active_run_id"] and data.get("reviewed_head_sha") == facts["head_sha"]:
                             raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
             if latest is not None and facts["active_run_id"] in {facts.get("bootstrap_retry_of"), facts.get("review_retry_of")}:
