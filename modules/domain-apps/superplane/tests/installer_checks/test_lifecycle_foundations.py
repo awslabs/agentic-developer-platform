@@ -518,3 +518,34 @@ def test_scoped_policy_retains_default_and_validates_worker_deadline(setup):
     save()
     with pytest.raises(Refusal, match="deadline"):
         owner.validate(env)
+
+
+def test_recovery_observation_projects_only_exact_api_role(setup):
+    from installation.lifecycle_observation import validate, role_arn
+    from installation.lifecycle_worker import project_api
+
+    env, lock = setup
+    env["api_producer_role"] = {"api_id": "abcdefghij", "stage": "dev"}
+    env["recovery_transport"] = {
+        "tls_secret": "configured",
+        "credential_secret": "configured",
+    }
+    env["lifecycle_observation"] = {"regions": ["us-west-2"]}
+    validate(env)
+    docs = [
+        {
+            "kind": "Deployment",
+            "metadata": {"name": "superplane-api", "labels": {}},
+            "spec": {"template": {"spec": {"containers": [{"env": []}]}}},
+        }
+    ]
+    project_api(env, lock, docs)
+    values = docs[0]["spec"]["template"]["spec"]["containers"][0]["env"]
+    assert {
+        "name": "SUPERPLANE_RECOVERY_OBSERVATION_ROLE_ARN",
+        "value": role_arn(env),
+    } in values
+    for regions in [[], ["*"], ["us-west-2", "us-west-2"], "us-west-2"]:
+        env["lifecycle_observation"]["regions"] = regions
+        with pytest.raises(Refusal):
+            validate(env)

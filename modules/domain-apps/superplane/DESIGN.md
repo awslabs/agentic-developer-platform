@@ -133,6 +133,17 @@ before sealing inventory and proceeding to ordinary bootstrap. This requires
 coordinated Harness schema 15, domain migration 053, Gateway, API and worker
 consumers. See [partial apply recovery](docs/partial-apply-recovery.md).
 
+Completed apply recovery also covers failure of the after-step inventory hook.
+The original successful call has no single physical provider reference; recovery
+preserves that record, the original artifact and producer audit, and obtains a
+fresh resource census under the actual recovery claim before settlement. The
+API's dedicated observation role permits only finite AWS reads in explicitly
+installed regions. Workers receive bounded facts, never recovery AWS credentials.
+The same inventory implementation serves ordinary apply and recovery. Unknown
+resources, changed identity or expired claims defer settlement and retain budget;
+bootstrap remains a separately approved continuation. Installation selects
+`lifecycle_observation.regions` together with native lifecycle and recovery transport.
+
 The UI observes authenticated control-plane health, workspace cluster health and
 heartbeat, and workspace-bound provider validation independently. Workspace
 details use the domain organization from the authenticated listing; the ADP

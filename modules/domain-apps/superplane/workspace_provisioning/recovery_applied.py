@@ -92,12 +92,28 @@ class AppliedRecovery(ProposalRecovery):
         return (
             CallOutcome.SUCCEEDED,
             "completed apply freshly observed; bootstrap approval remains required",
-            row["artifact_id"],
+            None,
         )
 
     async def accounting(self, lease, calls):
-        result = await super().accounting(lease, calls)
-        result["reason"] = (
-            "completed apply freshly observed; bootstrap and allocation settlement remain outstanding"
-        )
-        return result
+        from .artifacts import proposal
+
+        if len(calls) != 1 or calls[0].outcome is not CallOutcome.SUCCEEDED:
+            raise OperationRefused("original apply call is not confirmed")
+        operation, row = await self.verified(lease, calls[0].idempotency_key)
+        # Successful apply deliberately has no single physical provider handle.
+        # Keep that original observation intact; the immutable result is bound by
+        # original_result to its actual producer and the admitted call descriptor.
+        if calls[0].provider_ref is not None:
+            raise OperationRefused("confirmed apply reference changed")
+        return {
+            "allocation_id": operation.request.parameters["allocation_id"],
+            "inventory_complete": False,
+            "release_permitted": False,
+            "may_mark_released": False,
+            "resource_dispositions": {},
+            "unresolved_resources": [],
+            "exposure": "unresolved",
+            "reason": "completed apply freshly observed; bootstrap and allocation settlement remain outstanding",
+            "lifecycle_proposal": proposal(row),
+        }

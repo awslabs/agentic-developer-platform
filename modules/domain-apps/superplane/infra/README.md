@@ -165,3 +165,10 @@ The plan lane enforces that **100% of `tests/*.tftest.hcl` execute**, by countin
 disk against files `terraform test` reports as run. This matters because `terraform test`
 exits 0 when it finds no tests at all — "0 tests ran" and "all tests passed" are otherwise
 indistinguishable.
+
+Completed workspace apply recovery optionally uses the control-plane-owned
+`lifecycle_observer` IAM role. The installer input `lifecycle_observation.regions`
+selects exact regions; omission creates no role. The role trusts only the existing
+API producer and grants exact regional read actions plus reads of workspace IAM
+identities. The API combines this with a finite session policy, authenticated
+recovery claims and fresh resource census; no worker receives these credentials.

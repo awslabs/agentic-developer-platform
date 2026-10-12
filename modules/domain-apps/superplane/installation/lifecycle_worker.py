@@ -71,6 +71,7 @@ def project_api(env, lock, docs):
             not in {
                 "SUPERPLANE_PAID_WORKER_BINDING_FILE",
                 "SUPERPLANE_LIFECYCLE_CONFIG_FILE",
+                "SUPERPLANE_RECOVERY_OBSERVATION_ROLE_ARN",
             }
         ]
         container["env"].append(
@@ -79,6 +80,15 @@ def project_api(env, lock, docs):
                 "value": "/run/paid-worker-binding/binding.json",
             }
         )
+        if env.get("lifecycle_observation"):
+            from .lifecycle_observation import role_arn
+
+            container["env"].append(
+                {
+                    "name": "SUPERPLANE_RECOVERY_OBSERVATION_ROLE_ARN",
+                    "value": role_arn(env),
+                }
+            )
         pod.setdefault("volumes", []).append(
             {"name": "paid-worker-binding", "configMap": {"name": config_name}}
         )

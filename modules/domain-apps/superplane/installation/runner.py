@@ -1228,6 +1228,9 @@ class Installer:
             "jwt_secret_name": self.env["secrets"]["observation"],
             "cors_allowed_origins": [self.env["origin"]],
             "api_producer_role": self.env.get("api_producer_role"),
+            "lifecycle_observation_regions": self.env.get(
+                "lifecycle_observation", {}
+            ).get("regions", []),
             "manage_image_builds": preserve_domain_builds(self.env),
             # workspace_cluster_context is deferred in control-plane-only mode;
             # the Terraform module must treat an absent/null value as no-op.
