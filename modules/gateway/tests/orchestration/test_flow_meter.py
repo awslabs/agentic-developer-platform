@@ -265,7 +265,7 @@ async def _expired_marker(meter, request_id="lost-call", amount=Decimal(20)):
     assert await meter.store.snapshot(meter.target) is not None  # live marker: pending, but readable
     meter.clock[0] += 3661  # the strict marker lasts 61 minutes; the reservation itself 48 hours
     assert await meter.store.expired_pending_requests(meter.target) == []  # recently expired: a receipt may still be on its way
-    meter.clock[0] += 3661  # expired for a further full lifetime: abandoned
+    meter.clock[0] += 301  # expired for the settlement grace: abandoned
     assert await meter.store.snapshot(meter.target) is None
     assert await meter.store.reserve("next-call", Decimal(1), [meter.target]) is None
 
@@ -317,11 +317,11 @@ async def test_receipt_still_wins_over_settlement_at_bound(meter, db_session_fac
         assert await session.get(BudgetAccountingGap, "late-receipt") is None
 
 
-async def test_unknown_usage_waits_a_full_grace_period_for_its_receipt(meter, db_session_factory):
+async def test_unknown_usage_waits_the_settlement_grace_for_its_receipt(meter, db_session_factory):
     await meter.store.reserve("unknown-usage", Decimal(5), [meter.target])
     await meter.store.mark_unknown("unknown-usage", meter.target)
     assert await meter.store.snapshot(meter.target) is None
-    meter.clock[0] += 3600
+    meter.clock[0] += 240
     assert await meter.store.expired_pending_requests(meter.target) == []
     assert await meter.store.settle_expired_pending("unknown-usage", meter.target) is False
     async with db_session_factory() as session:

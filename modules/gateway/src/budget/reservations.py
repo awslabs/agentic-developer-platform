@@ -75,11 +75,15 @@ logger = get_logger(__name__)
 
 _KEY_PREFIX = "budget:resv"
 # A strict reservation's `pending:` marker lives this long; writers delete it on
-# settlement. mark_unknown() rewrites it as already expired. A request is only
-# treated as abandoned (#7451) once its marker has been expired for a further
-# full lifetime, so a receipt that is merely late still wins.
+# settlement. mark_unknown() rewrites it as already expired. A request is treated
+# as abandoned (#7451) once its marker has been expired for a short settlement
+# grace, so a receipt that is merely late still wins. The marker already outlives
+# any provider call, so by the time it expires the request is over; while the
+# flow waits, every model call of every worker in the flow is refused with
+# spend_unknown, which killed in-flight developers (#7509). Deploys that restart
+# the gateway mid-request are the usual source of lost settlements.
 PENDING_MARKER_SECONDS = 3660
-ABANDONED_PENDING_GRACE_SECONDS = PENDING_MARKER_SECONDS
+ABANDONED_PENDING_GRACE_SECONDS = 300
 
 # Check EVERY key's headroom before incrementing ANY of them.
 #
