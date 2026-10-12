@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from harness_jobs.identity import OperationRequest, encode_payload
 
 from src.agentauth.execution import ExecutionRecord, ExecutionStateError, ExecutionStatus, evaluate_execution_state
 from src.auth.vault_delivery import DeliveryRefusedError
@@ -68,7 +69,7 @@ def context(monkeypatch):
         approval_expires_at=future,
         job_id="job",
         workspace_id="workspace",
-        request_payload="sealed",
+        request_payload=encode_payload(OperationRequest("provision", "operation", {"lifecycle_phase": "prepare-infrastructure"})),
     )
     lease = dict(
         operation_id="operation",

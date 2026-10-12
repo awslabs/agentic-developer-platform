@@ -109,6 +109,11 @@ EXPECTED_INTERNAL_ROUTES = {
     # approval, Harness lease/receipt and protected provider evidence. Its shared
     # recovery handler cannot read or mutate orchestration promotion state.
     ("/internal/v1/controller-execution/complete-saved-plan", "POST"),
+    # Partial recovery observes original domain evidence or records its Harness
+    # receipt after producer/human approval checks. The handler imports no
+    # orchestration model/repository and cannot alter release-promotion state.
+    ("/internal/v1/controller-execution/partial-apply-observation", "POST"),
+    ("/internal/v1/controller-execution/repair-partial-apply", "POST"),
     ("/internal/v1/controller-execution/task/acquire", "POST"),
     ("/internal/v1/controller-execution/bootstrap", "POST"),
     ("/internal/v1/controller-execution/task/heartbeat", "POST"),

@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException, Response
+from harness_jobs.identity import OperationRequest, encode_payload
 
 from src.agentauth.execution import ExecutionRecord, ExecutionStatus
 from src.domain_proxy import superplane as proxy
@@ -423,7 +424,7 @@ async def test_full_paid_broker_uses_governed_preflight_and_retains_final_fence_
         approval_expires_at=future,
         job_id="job",
         workspace_id=context.value["workspace_id"],
-        request_payload="sealed",
+        request_payload=encode_payload(OperationRequest("provision", "operation", {"lifecycle_phase": "prepare-infrastructure"})),
     )
     lease = dict(
         operation_id="operation",
@@ -475,7 +476,7 @@ async def test_minted_session_near_deadline_uses_actual_expiry_and_still_recheck
         approval_expires_at=deadline,
         job_id="job",
         workspace_id=context.value["workspace_id"],
-        request_payload="sealed",
+        request_payload=encode_payload(OperationRequest("provision", "operation", {"lifecycle_phase": "prepare-infrastructure"})),
     )
     lease = dict(
         operation_id="operation",
