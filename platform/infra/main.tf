@@ -217,6 +217,9 @@ module "iam" {
 # EKS Cluster (Auto Mode)
 # -----------------------------------------------------------------------------
 module "eks" {
+  tools_agentcore_gateway_arn         = var.tools_agentcore_gateway_arn
+  tools_internal_authorize_api_arn    = var.tools_internal_authorize_api_arn
+  tools_execution_table_arn           = var.tools_execution_table_arn
   gateway_customer_role_arns          = var.gateway_customer_role_arns
   automation_permissions_boundary_arn = var.automation_permissions_boundary_arn
   source                              = "./modules/eks"

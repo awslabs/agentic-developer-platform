@@ -1,0 +1,218 @@
+"""Versioned tools decision plane for the independently deployed façade."""
+
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from typing import Literal
+from uuid import uuid4
+
+from botocore.exceptions import BotoCoreError, ClientError
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
+
+from src.agentauth.adapter import CREDENTIAL_HEADER
+from src.agentauth.bootstrap import BootstrapRefusedError
+from src.agentauth.execution import ExecutionStateError
+from src.agentauth.routes import get_agent_runtime, require_agent_transport
+from src.agentauth.run_credential import CredentialError
+from src.agentauth.store import AuthorityStoreError
+from src.agentauth.workload import WORKLOAD_HEADER, WorkloadRefusedError
+from src.auth.agent_registry import parse_assumed_role_arn
+from src.auth.caller_provenance import verified_caller_identity
+from src.auth.middleware import validate_cognito_jwt
+from src.auth.tenant_context import membership
+from src.budget.enforcement_service import BudgetEnforcementService
+from src.internal.tools_policy import ToolsPolicyStore
+from src.shared.config import get_settings
+from src.shared.database import get_db
+from src.shared.models.organization import User
+from src.shared.schemas.auth import TokenContext
+
+router = APIRouter(dependencies=[Depends(require_agent_transport)])
+
+
+class ToolsAuthorizationBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["1.0"]
+    action: Literal["call", "list", "recover", "close"] = "call"
+    tool: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}$")
+    arguments: dict = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def require_operation(self):
+        if (
+            (self.action == "call" and self.tool is None)
+            or (self.action == "list" and (self.tool or self.arguments))
+            or (self.action in ("recover", "close") and (self.tool is None or self.arguments))
+        ):
+            raise ValueError("invalid tools operation")
+        return self
+
+
+class ToolDescription(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}$")
+    description: str = Field(min_length=1)
+    input_schema: dict = Field(alias="inputSchema")
+
+
+def require_facade(request: Request) -> None:
+    configured_role = os.environ.get("ADP_TOOLS_FACADE_ROLE_ARN", "")
+    verified_role = parse_assumed_role_arn(verified_caller_identity(request, settings=get_settings()) or "")
+    if not configured_role or verified_role != configured_role:
+        raise HTTPException(403, "tools facade identity required")
+
+
+async def authenticate_workload(request: Request, runtime):
+    try:
+        context = await run_in_threadpool(
+            runtime.authenticate,
+            request.headers.get(CREDENTIAL_HEADER, ""),
+            request.headers.get(WORKLOAD_HEADER, ""),
+        )
+        await runtime.validate_flow(context[2], context[3])
+        if context[1].tenant_id != context[3].authority.org_id or not context[3].authority.human_id:
+            raise BootstrapRefusedError("human authority does not match run")
+        return context
+    except (BootstrapRefusedError, CredentialError, ExecutionStateError, WorkloadRefusedError, ValueError, KeyError):
+        raise HTTPException(404, "unknown_run") from None
+    except (AuthorityStoreError, ClientError, BotoCoreError):
+        raise HTTPException(503, "run authority unavailable") from None
+
+
+async def authenticate_human(request: Request, db: AsyncSession):
+    tokens = request.headers.getlist("x-adp-user-authorization")
+    if len(tokens) != 1 or request.headers.get(CREDENTIAL_HEADER) or request.headers.get(WORKLOAD_HEADER) or not tokens[0].startswith("Bearer "):
+        raise HTTPException(403, "tool authority refused")
+    try:
+        context = await validate_cognito_jwt(tokens[0])
+        if context.account_type != "human" or context.auth_source != "jwt" or not context.org_id:
+            raise HTTPException(403, "tool authority refused")
+        user, _, team = await membership(db, context, context.org_id)
+        if user.user_kind != "human" or user.is_shadow or not (team.id if team else user.team_id):
+            raise HTTPException(403, "tool authority refused")
+        return context, user, team.id if team else user.team_id
+    except HTTPException as exc:
+        if exc.status_code >= 500:
+            raise HTTPException(503, "tool authority unavailable") from None
+        raise HTTPException(403, "tool authority refused") from None
+
+
+@router.post("/tools/authorize")
+async def tools_authorize(
+    body: ToolsAuthorizationBody,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    runtime=Depends(get_agent_runtime),
+):
+    require_facade(request)
+    bearer = bool(request.headers.getlist("x-adp-user-authorization"))
+    if bearer:
+        context, user, team_id = await authenticate_human(request, db)
+        tenant_id, human_id = context.org_id, user.id
+    else:
+        context = await authenticate_workload(request, runtime)
+        caller, grant = context[1], context[3]
+        tenant_id, human_id = caller.tenant_id, grant.authority.human_id
+        user = await db.scalar(select(User).where(User.id == human_id, User.org_id == tenant_id))
+        if user is None or user.user_kind != "human" or user.is_shadow:
+            raise HTTPException(403, "tool authority refused")
+        team_id = user.team_id
+    if body.action in ("recover", "close"):
+        if bearer:
+            refreshed, owner, refreshed_team = await authenticate_human(request, db)
+            if refreshed != context or owner.id != human_id or refreshed_team != team_id:
+                raise HTTPException(403, "tool authority refused")
+        elif await authenticate_workload(request, runtime) != context:
+            raise HTTPException(404, "unknown_run")
+        return {
+            "schema_version": "1.0",
+            "allowed": True,
+            "receipt_id": str(uuid4()),
+            "principal": {"user_id": human_id, "root_human_id": human_id, "tenant_id": tenant_id, "team_id": team_id},
+            "run_id": None if bearer else caller.invocation_id,
+            "workload_id": None if bearer else context[0].uid,
+            "run_expires_at": None if bearer else int(grant.expires_at.timestamp()),
+        }
+    policy = await run_in_threadpool(
+        ToolsPolicyStore(table_name=runtime.store.table, client=runtime.store.client).get,
+        tenant_id=tenant_id,
+        owner_id=human_id,
+    )
+    if not policy or policy.get("status") != "active":
+        raise HTTPException(403, "tool authority refused")
+    allowed_tools, consented_tools = policy.get("allowed_tools"), policy.get("consented_tools")
+    if (
+        not isinstance(allowed_tools, list)
+        or not isinstance(consented_tools, list)
+        or not all(isinstance(name, str) for name in allowed_tools + consented_tools)
+    ):
+        raise HTTPException(503, "tool policy unavailable")
+    receipt_id = str(uuid4())
+    budget_context = TokenContext(
+        user_id=human_id,
+        org_id=tenant_id,
+        team_id=team_id,
+        department_id="",
+        account_type="human",
+        expires_at=datetime.now(UTC) + timedelta(minutes=1),
+    )
+
+    async def permitted(tool):
+        permission = tool.replace("___", ".", 1)
+        if permission not in allowed_tools or permission not in consented_tools:
+            return False
+        try:
+            ceiling = Decimal(str(policy.get("tool_max_cost_usd", {}).get(permission)))
+        except (AttributeError, InvalidOperation):
+            raise HTTPException(403, "tool cost ceiling unavailable") from None
+        if not ceiling.is_finite() or ceiling <= 0:
+            raise HTTPException(403, "tool cost ceiling unavailable")
+        budget = await BudgetEnforcementService().check_budget_hierarchy(
+            budget_context,
+            ceiling,
+            request_id=receipt_id,
+            reserve=body.action == "call",
+        )
+        return budget.allowed
+
+    if body.action == "list":
+        catalog = policy.get("catalog", [])
+        if not isinstance(catalog, list) or len(catalog) > 64:
+            raise HTTPException(503, "tool catalog unavailable")
+        try:
+            tools = [ToolDescription.model_validate(entry) for entry in catalog]
+        except ValidationError:
+            raise HTTPException(503, "tool catalog unavailable") from None
+        listing = [tool.model_dump(by_alias=True) for tool in tools if await permitted(tool.name)]
+    else:
+        if not await permitted(body.tool):
+            raise HTTPException(403, "tool authority refused")
+    if bearer:
+        refreshed, owner, refreshed_team = await authenticate_human(request, db)
+        if refreshed != context or owner.id != human_id or refreshed_team != team_id:
+            raise HTTPException(403, "tool authority refused")
+    elif await authenticate_workload(request, runtime) != context:
+        raise HTTPException(404, "unknown_run")
+    decision = {
+        "schema_version": "1.0",
+        "allowed": True,
+        "receipt_id": receipt_id,
+        "principal": {
+            "user_id": human_id,
+            "root_human_id": human_id,
+            "tenant_id": tenant_id,
+            "team_id": team_id,
+        },
+        "run_id": None if bearer else caller.invocation_id,
+        "workload_id": None if bearer else context[0].uid,
+        "run_expires_at": None if bearer else int(grant.expires_at.timestamp()),
+    }
+    if body.action == "list":
+        decision["tools"] = listing
+    return decision

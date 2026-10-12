@@ -52,7 +52,7 @@ trap 'rm -rf "$workdir"' EXIT
 committed="$(cd "$(dirname "$0")/../.." && pwd)/environments/${environment}/modules/tools-platform.tfvars.json"
 [[ -f "$committed" ]] || { echo "Missing committed tools inputs: $committed" >&2; exit 2; }
 jq -s '.[0] * .[1]' "$committed" <(printf '%s' "${ADP_TOOLS_TFVARS_JSON:-{\}}") > "$workdir/variables.tfvars.json"
-jq -e --arg account "$expected_account" 'type == "object" and .aws_account_id == $account and (.adp_gateway_role_arn | type == "string")' "$workdir/variables.tfvars.json" >/dev/null
+jq -e --arg account "$expected_account" 'type == "object" and .aws_account_id == $account and (.tools_facade_role_arn | type == "string")' "$workdir/variables.tfvars.json" >/dev/null
 infra_dir=$(cd "$(dirname "$0")/platform/infra" && pwd)
 [[ ! -e "$infra_dir/adp_teardown_target_override.tf.json" ]] || { echo "Remove the tools teardown provider/KMS override before deploying" >&2; exit 2; }
 terraform -chdir="$infra_dir" init -input=false \
@@ -90,7 +90,7 @@ gateway_id=$(jq -er '.gateway_id.value | select(type == "string" and length > 0)
 jq -e '.gateway_arn.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
 jq -e '.gateway_url.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
 jq -e '.kms_key_arn.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
-jq -e --arg caller "$(jq -r '.adp_gateway_role_arn' "$workdir/variables.tfvars.json")"   '.caller_role_arn.value == $caller' "$workdir/outputs.json" >/dev/null
+jq -e --arg caller "$(jq -r '.tools_facade_role_arn' "$workdir/variables.tfvars.json")"   '.caller_role_arn.value == $caller' "$workdir/outputs.json" >/dev/null
 
 ready=false
 for attempt in {1..30}; do

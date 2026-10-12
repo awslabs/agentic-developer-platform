@@ -45,6 +45,7 @@ from src.auth.magic_link import (
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.credential_binding_metrics import observe_identity_binding
 from src.internal.service_authorization import require_service_operation, service_tenant
+from src.internal.tools_authorize import router as tools_authorize_router
 from src.knowledge.github_app_service import (
     AGENT_RUN_PERMISSIONS,
     DEFAULT_IDENTITY,
@@ -1098,3 +1099,6 @@ async def github_installation_token(
     )
     response.headers["Cache-Control"] = "no-store"
     return GithubInstallationTokenResponse(token=token, expires_at=expires_at, app_id=str(app_id), identity=granted_identity)
+
+
+router.include_router(tools_authorize_router)

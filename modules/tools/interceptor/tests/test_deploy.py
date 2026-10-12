@@ -38,7 +38,7 @@ if operation == ['sts', 'get-caller-identity']:
     print(os.environ.get('AWS_TEST_EXPECTED_ACCOUNT', os.environ['ACCOUNT_ID']))
 elif operation == ['lambda', 'get-function-configuration']:
     print(os.environ.get('AWS_TEST_INTERCEPTOR_CONFIGURATION', json.dumps({
-        'ADP_TOOLS_GATEWAY_ROLE_ARN': 'arn:aws:iam::123456789012:role/example-gateway',
+        'ADP_TOOLS_FACADE_ROLE_ARN': 'arn:aws:iam::123456789012:role/adp-dev-role-tools-facade',
         'ADP_TOOLS_ASSERTION_KEY_ARN': 'arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000',
     })))
 elif operation == ['lambda', 'update-function-code']:
@@ -314,8 +314,10 @@ def test_final_readback_refuses_routing_added_after_alias_update(tmp_path, rollb
 
 @pytest.mark.parametrize("configuration", [
     {},
-    {"ADP_TOOLS_GATEWAY_ROLE_ARN": "arn:aws:iam::000000000000:role/wrong", "ADP_TOOLS_ASSERTION_KEY_ARN": "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"},
-    {"ADP_TOOLS_GATEWAY_ROLE_ARN": "arn:aws:iam::123456789012:role/example-gateway", "ADP_TOOLS_ASSERTION_KEY_ARN": "arn:aws:kms:us-west-2:123456789012:key/00000000-0000-0000-0000-000000000000"},
+    {"ADP_TOOLS_GATEWAY_ROLE_ARN": "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade", "ADP_TOOLS_ASSERTION_KEY_ARN": "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"},
+    {"ADP_TOOLS_FACADE_ROLE_ARN": "arn:aws:iam::000000000000:role/adp-dev-role-tools-facade", "ADP_TOOLS_ASSERTION_KEY_ARN": "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"},
+    {"ADP_TOOLS_FACADE_ROLE_ARN": "arn:aws:iam::123456789012:role/adp-dev-role-gateway-service", "ADP_TOOLS_ASSERTION_KEY_ARN": "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"},
+    {"ADP_TOOLS_FACADE_ROLE_ARN": "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade", "ADP_TOOLS_ASSERTION_KEY_ARN": "arn:aws:kms:us-west-2:123456789012:key/00000000-0000-0000-0000-000000000000"},
 ])
 def test_publish_requires_matching_assertion_configuration_before_version_change(tmp_path, configuration):
     env, _, state = aws_stub(tmp_path)

@@ -47,10 +47,10 @@ import sys
 
 variables = json.loads(os.environ["INTERCEPTOR_CONFIGURATION"])
 account, region = sys.argv[1:]
-role = variables.get("ADP_TOOLS_GATEWAY_ROLE_ARN", "") if isinstance(variables, dict) else ""
+role = variables.get("ADP_TOOLS_FACADE_ROLE_ARN", "") if isinstance(variables, dict) else ""
 key = variables.get("ADP_TOOLS_ASSERTION_KEY_ARN", "") if isinstance(variables, dict) else ""
-if not re.fullmatch(rf"arn:aws:iam::{account}:role/[A-Za-z0-9_+=,.@/-]+", role):
-    raise SystemExit("Interceptor gateway role is not configured in the target account")
+if not re.fullmatch(rf"arn:aws:iam::{account}:role/adp-(dev|prod)-role-tools-facade", role):
+    raise SystemExit("Interceptor façade role is not configured in the target account")
 if not re.fullmatch(rf"arn:aws:kms:{region}:{account}:key/[a-fA-F0-9-]+", key):
     raise SystemExit("Interceptor assertion verification key is not configured in the target region")
 PYCONFIG

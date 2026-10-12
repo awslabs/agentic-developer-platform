@@ -13,6 +13,7 @@ SCRIPT = ROOT / "modules/tools/deploy.sh"
 WORKFLOW = ROOT / ".github/workflows/tools-platform-deploy.yml"
 ACCOUNT = "123456789012"
 ROLE = f"arn:aws:iam::{ACCOUNT}:role/adp-tools-trusted-deployment"
+FACADE_ROLE = f"arn:aws:iam::{ACCOUNT}:role/adp-dev-role-tools-facade"
 GATEWAY_ARN = f"arn:aws:bedrock-agentcore:us-east-1:{ACCOUNT}:gateway/example"
 KEY_ARN = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/00000000-0000-0000-0000-000000000001"
 URL = "https://tools.example.invalid/mcp"
@@ -70,7 +71,7 @@ esac
             "gateway_arn": {"value": GATEWAY_ARN},
             "gateway_url": {"value": URL},
             "kms_key_arn": {"value": KEY_ARN},
-            "caller_role_arn": {"value": ROLE},
+            "caller_role_arn": {"value": FACADE_ROLE},
             "target_ids": {"value": {}},
         }))
         self.plan = self.directory / "plan.json"
@@ -90,7 +91,7 @@ esac
             "ADP_TOOLS_ACCOUNT_ID": ACCOUNT,
             "ADP_TOOLS_STATE_BUCKET": "state.example.invalid",
             "ADP_TOOLS_DEPLOY_ROLE_ARN": ROLE,
-            "ADP_TOOLS_TFVARS_JSON": json.dumps({"aws_account_id": ACCOUNT, "adp_gateway_role_arn": ROLE}),
+            "ADP_TOOLS_TFVARS_JSON": json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE}),
             "ADP_TOOLS_RELEASE_DIR": str(self.release_dir),
             "ADP_SOURCE_REVISION": "a" * 40,
             "ADP_DEFINITION_REVISION": "b" * 40,
@@ -121,14 +122,14 @@ esac
         release = json.loads((self.release_dir / "release.json").read_text())
         self.assertEqual(release["gateway_id"], "example")
         self.assertEqual(release["kms_key_arn"], KEY_ARN)
-        self.assertEqual(release["caller_role_arn"], ROLE)
+        self.assertEqual(release["caller_role_arn"], FACADE_ROLE)
         self.assertEqual(release["source_revision"], "a" * 40)
         writes = self.aws_log.read_text()
         self.assertEqual(writes.count("ssm put-parameter"), 7)
         self.assertIn("--name /adp/dev/tools/gateway-id --value example", writes)
         self.assertIn(f"--name /adp/dev/tools/gateway-url --value {URL}", writes)
         self.assertIn(f"--name /adp/dev/tools/gateway-arn --value {GATEWAY_ARN}", writes)
-        self.assertIn(f"--name /adp/dev/tools/caller-role-arn --value {ROLE}", writes)
+        self.assertIn(f"--name /adp/dev/tools/caller-role-arn --value {FACADE_ROLE}", writes)
         self.assertIn("--name /adp/dev/tools/release", writes)
 
     def test_stage_selection_and_resume_use_target_bound_state(self):

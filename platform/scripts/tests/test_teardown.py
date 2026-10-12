@@ -76,7 +76,7 @@ class TeardownTests(unittest.TestCase):
             ('aws_kms_key', 'assertion', {'id': 'assertion-key'}))
         (self.run.directory / 'kubeconfig').touch()
         supplied = {'aws_account_id': self.run.account,
-                    'adp_gateway_role_arn': 'arn:aws:iam::123456789012:role/gateway',
+                    'tools_facade_role_arn': 'arn:aws:iam::123456789012:role/adp-dev-role-tools-facade',
                     'interceptor_lambda_arn': 'arn:aws:lambda:us-east-1:123456789012:function:example-interceptor',
                     'interceptor_execution_role_arn': 'arn:aws:iam::123456789012:role/example-interceptor'}
         with patch.dict(t.os.environ, {'ADP_TOOLS_TFVARS_JSON': json.dumps(supplied),
@@ -99,10 +99,32 @@ class TeardownTests(unittest.TestCase):
         self.assertEqual(variables.stat().st_mode & 0o777, 0o600)
         self.assertEqual(json.loads(variables.read_text())['aws_account_id'], self.run.account)
 
+    def test_tools_inputs_reject_retired_gateway_role(self):
+        supplied = {'aws_account_id': self.run.account,
+                    'adp_gateway_role_arn': 'arn:aws:iam::123456789012:role/gateway'}
+        with patch.dict(t.os.environ, {'ADP_TOOLS_TFVARS_JSON': json.dumps(supplied)}):
+            with self.assertRaisesRegex(t.TeardownError, 'façade role'):
+                self.run.inputs('tools', {})
+        self.assertFalse((self.run.directory / 'tools.tfvars.json').exists())
+
+    def test_facade_teardown_selects_only_deployment_in_service_namespace(self):
+        (self.run.directory / 'kubeconfig').touch()
+        image = f'123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-tools-facade@sha256:{"a" * 64}'
+        deployment = {'metadata': {'uid': 'original', 'namespace': 'adp-gateway'},
+                      'spec': {'template': {'spec': {'containers': [{'name': 'tools-facade', 'image': image}]}}}}
+        with patch.object(self.run, 'kube', return_value=json.dumps(deployment)) as kube:
+            self.assertTrue(self.run.tools_facade())
+            self.assertTrue(self.run.tools_facade(delete=True))
+        self.assertEqual([call.args for call in kube.call_args_list], [
+            ('get', 'deployment', 'tools-facade', '-n', 'adp-gateway', '--ignore-not-found', '-o', 'json'),
+            ('get', 'deployment', 'tools-facade', '-n', 'adp-gateway', '--ignore-not-found', '-o', 'json'),
+            ('delete', 'deployment', 'tools-facade', '-n', 'adp-gateway', '--wait=true', '--timeout=300s'),
+        ])
+
     def test_facade_preflight_snapshot_prevents_replaced_deployment_deletion(self):
         (self.run.directory / 'kubeconfig').touch()
         image = f'123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-tools-facade@sha256:{"a" * 64}'
-        snapshot = {'metadata': {'uid': 'original', 'namespace': 'adp-tools'},
+        snapshot = {'metadata': {'uid': 'original', 'namespace': 'adp-gateway'},
                     'spec': {'template': {'spec': {'containers': [{'name': 'tools-facade', 'image': image}]}}}}
         replaced = json.loads(json.dumps(snapshot))
         replaced['metadata']['uid'] = 'replacement'

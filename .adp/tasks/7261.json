@@ -1,0 +1,1164 @@
+{
+  "version": 2,
+  "issue": 7261,
+  "updated_at": "2026-10-12T08:14:11.801Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-s10",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Authorize laptop and workload calls through one independent tools service",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S10-AC01-c1",
+        "TLS-S10-AC01-c-wire",
+        "TLS-S10-AC01-t1",
+        "TLS-S10-AC01-t2",
+        "TLS-S10-AC01-t3",
+        "TLS-S10-AC06-c1",
+        "TLS-S10-AC06-c-wire",
+        "TLS-S10-AC06-t1",
+        "TLS-S10-AC06-t2",
+        "TLS-S10-AC05-c1",
+        "TLS-S10-AC05-t1",
+        "TLS-S10-AC02-c1",
+        "TLS-S10-AC02-t1",
+        "TLS-S10-AC02-t2",
+        "TLS-S10-AC06-t3"
+      ],
+      "completed": 13,
+      "total": 15
+    },
+    {
+      "id": "P2",
+      "title": "Deploy and test the façade independently from the gateway",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S10-AC07-c1",
+        "TLS-S10-AC07-t1",
+        "TLS-S10-AC08-c1",
+        "TLS-S10-AC08-t1",
+        "TLS-S10-AC08-t2",
+        "TLS-S10-AC04-c1",
+        "TLS-S10-AC04-t1",
+        "TLS-S10-AC04-t2",
+        "TLS-S10-AC07-t2",
+        "TLS-S10-AC08-c-merge",
+        "TLS-S10-AC08-t-merge",
+        "TLS-S10-AC08-t-build-context",
+        "TLS-S10-AC08-t-route-inventory"
+      ],
+      "completed": 10,
+      "total": 13
+    },
+    {
+      "id": "P3",
+      "title": "Document the new entry point and verify public guidance",
+      "status": "done",
+      "taskIds": [
+        "TLS-S10-AC03-c1",
+        "TLS-S10-AC03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Keep tool ownership and operations durable across restarts",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S10-AC09-c1",
+        "TLS-S10-AC09-t1",
+        "TLS-S10-AC09-t2",
+        "TLS-S10-AC10-c1",
+        "TLS-S10-AC10-t1",
+        "TLS-S10-AC10-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "P5",
+      "title": "Recover results without repeating provider work",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S10-AC11-c1",
+        "TLS-S10-AC11-t1",
+        "TLS-S10-AC11-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P6",
+      "title": "Bound provider work and safely clean up abandoned executions",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S10-AC12-c1",
+        "TLS-S10-AC12-t1",
+        "TLS-S10-AC12-t2",
+        "TLS-S10-AC13-c1",
+        "TLS-S10-AC13-t1",
+        "TLS-S10-AC13-t2",
+        "TLS-S10-AC14-c1",
+        "TLS-S10-AC14-t1",
+        "TLS-S10-AC14-t2"
+      ],
+      "completed": 4,
+      "total": 9
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S10-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC01",
+      "title": "Authorize and forward workload tool calls with human-rooted receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation and prior completion evidence preserved; no new source repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "commits": [
+        "eec5f2b"
+      ],
+      "started_at": "2026-10-12T02:12:49.063Z",
+      "finished_at": "2026-10-12T02:17:50.683Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and prior completion evidence preserved; no new source repair."
+    },
+    {
+      "id": "TLS-S10-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S10-AC01",
+      "title": "Connect the workload route to the gateway decision and AgentCore client",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing integration preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "commits": [
+        "0eb06fd"
+      ],
+      "started_at": "2026-10-12T02:17:50.683Z",
+      "finished_at": "2026-10-12T02:26:39.413Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing integration preserved."
+    },
+    {
+      "id": "TLS-S10-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC01",
+      "title": "Run fake-gateway and fake-AgentCore workload authorization unit tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC01-c1",
+        "TLS-S10-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior 261-test run evidence retained; not newly claimed as live verification.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "started_at": "2026-10-12T02:26:39.413Z",
+      "finished_at": "2026-10-12T02:26:39.413Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior 261-test run evidence retained; not newly claimed as live verification."
+    },
+    {
+      "id": "TLS-S10-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC01",
+      "title": "Reject unforwarded or misattributed valid-run workload calls in emulator tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC01-c1"
+      ],
+      "files": [],
+      "note": "Prior synthetic workload test evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "started_at": "2026-10-12T02:17:50.683Z",
+      "finished_at": "2026-10-12T02:17:50.683Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic workload test evidence retained."
+    },
+    {
+      "id": "TLS-S10-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S10-AC01",
+      "title": "Evaluate valid-run forwarding and human receipt on deployed target",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC01-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L1 evaluation owner after deployment; not run here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L1 evaluation owner after deployment; not run here."
+    },
+    {
+      "id": "TLS-S10-AC07-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC07",
+      "title": "Isolate façade path triggers from gateway CI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing workflow filters preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "commits": [
+        "83cacda"
+      ],
+      "started_at": "2026-10-12T02:26:39.413Z",
+      "finished_at": "2026-10-12T02:36:34.818Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing workflow filters preserved."
+    },
+    {
+      "id": "TLS-S10-AC07-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC07",
+      "title": "Check workflow path filters with local workflow contract tests and PR CI run list",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC07-c1"
+      ],
+      "files": [],
+      "note": "Prior path-filter evidence retained. Current shard 8 passed locally with the disclosed packaging-interpreter shim; remote failure cause remains unconfirmed and required CI remains controller-owned.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": "2026-10-12T02:36:34.818Z",
+      "finished_at": "2026-10-12T02:36:34.818Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior path-filter evidence retained. Current shard 8 passed locally with the disclosed packaging-interpreter shim; remote failure cause remains unconfirmed and required CI remains controller-owned."
+    },
+    {
+      "id": "TLS-S10-AC08-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC08",
+      "title": "Define separate façade image, Deployment, Service, ALB routes and invoke-only IRSA role",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing implementation and exact-table ConditionCheckItem repair preserved. No IAM or production routing edits in this follow-up.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "commits": [
+        "75e2636"
+      ],
+      "started_at": "2026-10-12T02:36:34.818Z",
+      "finished_at": "2026-10-12T02:44:53.112Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and exact-table ConditionCheckItem repair preserved. No IAM or production routing edits in this follow-up."
+    },
+    {
+      "id": "TLS-S10-AC08-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC08",
+      "title": "Validate manifests and IAM isolation with local unit or Terraform tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC08-c1"
+      ],
+      "files": [],
+      "note": "Prior deployment-contract and Terraform evidence retained; Terraform not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": "2026-10-12T02:44:53.112Z",
+      "finished_at": "2026-10-12T02:44:53.112Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior deployment-contract and Terraform evidence retained; Terraform not rerun."
+    },
+    {
+      "id": "TLS-S10-AC08-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC08",
+      "title": "Inspect deployed Deployment and IRSA policy",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC08-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: environment reviewer and L1 evaluation owner after deployment; not run here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: environment reviewer and L1 evaluation owner after deployment; not run here."
+    },
+    {
+      "id": "TLS-S10-AC06-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC06",
+      "title": "Accept laptop bearer identity and expose entitled tool listing and calls",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing discovery-budget repair preserved: listing does not reserve budget; paid calls retain reservations.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "commits": [
+        "b17da94"
+      ],
+      "started_at": "2026-10-12T02:44:53.112Z",
+      "finished_at": "2026-10-12T02:47:38.010Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing discovery-budget repair preserved: listing does not reserve budget; paid calls retain reservations."
+    },
+    {
+      "id": "TLS-S10-AC06-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S10-AC06",
+      "title": "Route laptop requests through the internal authorization plane",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing routing and identity integration preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "commits": [
+        "bd3e954"
+      ],
+      "started_at": "2026-10-12T02:47:38.010Z",
+      "finished_at": "2026-10-12T02:54:13.211Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing routing and identity integration preserved."
+    },
+    {
+      "id": "TLS-S10-AC06-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC06",
+      "title": "Run laptop bearer and cross-tenant denial emulator tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC06-c1"
+      ],
+      "files": [],
+      "note": "Prior 261-test run evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "started_at": "2026-10-12T02:47:38.010Z",
+      "finished_at": "2026-10-12T02:47:38.010Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior 261-test run evidence retained."
+    },
+    {
+      "id": "TLS-S10-AC06-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC06",
+      "title": "Evaluate laptop bearer and receipt on deployed target",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC06-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L1 evaluation owner after deployment; not run here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L1 evaluation owner after deployment; not run here."
+    },
+    {
+      "id": "TLS-S10-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC04",
+      "title": "Keep worker roles unable to invoke AgentCore directly",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing worker policies preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "commits": [
+        "ee2e6f4"
+      ],
+      "started_at": "2026-10-12T02:54:13.211Z",
+      "finished_at": "2026-10-12T02:56:32.070Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing worker policies preserved."
+    },
+    {
+      "id": "TLS-S10-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC04",
+      "title": "Run worker IAM allow-list unit tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC04-c1"
+      ],
+      "files": [],
+      "note": "Prior worker-boundary and chat-worker results retained; unchanged suites not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": "2026-10-12T02:56:32.070Z",
+      "finished_at": "2026-10-12T02:56:32.070Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior worker-boundary and chat-worker results retained; unchanged suites not rerun."
+    },
+    {
+      "id": "TLS-S10-AC04-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC04",
+      "title": "Evaluate direct AgentCore denial from deployed worker role",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L1 evaluation owner after deployment; not run here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L1 evaluation owner after deployment; not run here."
+    },
+    {
+      "id": "TLS-S10-AC05-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC05",
+      "title": "Align signed principal assertions with interceptor trust checks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing façade-role trust preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "commits": [
+        "540fca9"
+      ],
+      "started_at": "2026-10-12T02:56:32.070Z",
+      "finished_at": "2026-10-12T02:59:35.331Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing façade-role trust preserved."
+    },
+    {
+      "id": "TLS-S10-AC05-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC05",
+      "title": "Reject forged assertions in interceptor unit tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC05-c1"
+      ],
+      "files": [],
+      "note": "Prior interceptor results retained; unchanged suite not rerun. No deployed IAM claim.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "started_at": "2026-10-12T02:59:35.331Z",
+      "finished_at": "2026-10-12T02:59:35.331Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior interceptor results retained; unchanged suite not rerun. No deployed IAM claim."
+    },
+    {
+      "id": "TLS-S10-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC02",
+      "title": "Fence tool calls when the human-rooted run lease ends",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing lease fencing preserved.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "commits": [
+        "b5696d3"
+      ],
+      "started_at": "2026-10-12T02:59:35.331Z",
+      "finished_at": "2026-10-12T03:02:47.086Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing lease fencing preserved."
+    },
+    {
+      "id": "TLS-S10-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC02",
+      "title": "Run expired-run gateway and façade emulator tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC02-c1"
+      ],
+      "files": [],
+      "note": "Prior 261-test run evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "started_at": "2026-10-12T03:02:47.086Z",
+      "finished_at": "2026-10-12T03:02:47.086Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior 261-test run evidence retained."
+    },
+    {
+      "id": "TLS-S10-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC02",
+      "title": "Assert expired-run denial is observable without forwarding",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC02-c1"
+      ],
+      "files": [],
+      "note": "Prior synthetic denial and no-forwarding evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "started_at": "2026-10-12T03:02:47.086Z",
+      "finished_at": "2026-10-12T03:02:47.086Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic denial and no-forwarding evidence retained."
+    },
+    {
+      "id": "TLS-S10-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC03",
+      "title": "Explain independent façade architecture and user-facing tool behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing documentation preserved; no documentation edits.",
+      "planStep": {
+        "id": "P3",
+        "title": "Document the new entry point and verify public guidance"
+      },
+      "commits": [
+        "8e20800"
+      ],
+      "started_at": "2026-10-12T03:02:47.086Z",
+      "finished_at": "2026-10-12T03:05:28.907Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing documentation preserved; no documentation edits."
+    },
+    {
+      "id": "TLS-S10-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC03",
+      "title": "Run public-documentation check and verify architecture sections in PR diff",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC03-c1"
+      ],
+      "files": [],
+      "note": "Prior documentation inspection and scan retained; not rerun for this source-unchanged follow-up.",
+      "planStep": {
+        "id": "P3",
+        "title": "Document the new entry point and verify public guidance"
+      },
+      "started_at": "2026-10-12T03:05:28.907Z",
+      "finished_at": "2026-10-12T03:05:28.907Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentation inspection and scan retained; not rerun for this source-unchanged follow-up."
+    },
+    {
+      "id": "TLS-S10-AC09-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC09",
+      "title": "Persist execution owner, run binding and frozen grants; reauthorize every action",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing ownership and frozen-grant implementation preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep tool ownership and operations durable across restarts"
+      },
+      "commits": [
+        "9af8144"
+      ],
+      "started_at": "2026-10-12T03:05:28.907Z",
+      "finished_at": "2026-10-12T03:11:48.727Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing ownership and frozen-grant implementation preserved."
+    },
+    {
+      "id": "TLS-S10-AC09-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC09",
+      "title": "Run owner/tenant/run isolation and refreshed-login contract tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC09-c1"
+      ],
+      "files": [],
+      "note": "Prior 261-test run evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep tool ownership and operations durable across restarts"
+      },
+      "started_at": "2026-10-12T03:11:48.727Z",
+      "finished_at": "2026-10-12T03:11:48.727Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior 261-test run evidence retained."
+    },
+    {
+      "id": "TLS-S10-AC09-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC09",
+      "title": "Evaluate provider ownership and frozen grants live",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC09-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2/L3 evaluation owners after deployment; not run here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep tool ownership and operations durable across restarts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2/L3 evaluation owners after deployment; not run here."
+    },
+    {
+      "id": "TLS-S10-AC10-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC10",
+      "title": "Atomically deduplicate UUID operations and preserve uncertain dispatch receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing deduplication and transaction-permission repair preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep tool ownership and operations durable across restarts"
+      },
+      "commits": [
+        "3b5b945"
+      ],
+      "started_at": "2026-10-12T03:11:48.727Z",
+      "finished_at": "2026-10-12T03:17:35.293Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing deduplication and transaction-permission repair preserved."
+    },
+    {
+      "id": "TLS-S10-AC10-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC10",
+      "title": "Run concurrent duplicate, payload-conflict, lost-response and restart fault tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC10-c1"
+      ],
+      "files": [],
+      "note": "Prior Moto-backed fault-test evidence retained; not live-provider evidence.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep tool ownership and operations durable across restarts"
+      },
+      "started_at": "2026-10-12T03:17:35.293Z",
+      "finished_at": "2026-10-12T03:17:35.293Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior Moto-backed fault-test evidence retained; not live-provider evidence."
+    },
+    {
+      "id": "TLS-S10-AC10-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC10",
+      "title": "Evaluate unknown paid mutation without replay live",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC10-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2/L3 evaluation owners after deployment; not run here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep tool ownership and operations durable across restarts"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2/L3 evaluation owners after deployment; not run here."
+    },
+    {
+      "id": "TLS-S10-AC11-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC11",
+      "title": "Recover truthful operation receipts and authenticated bounded artifacts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/executions.py"
+      ],
+      "note": "Existing repair preserving MCP failures as confirmed error receipts remains unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Recover results without repeating provider work"
+      },
+      "commits": [
+        "86e1929"
+      ],
+      "started_at": "2026-10-12T03:17:35.293Z",
+      "finished_at": "2026-10-12T03:21:46.680Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair preserving MCP failures as confirmed error receipts remains unchanged."
+    },
+    {
+      "id": "TLS-S10-AC11-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC11",
+      "title": "Run restart, polling, content-hash, foreign-access and range contract tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC11-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_recovery.py"
+      ],
+      "note": "Prior receipt, duplicate/restart recovery, artifact and isolation results retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Recover results without repeating provider work"
+      },
+      "started_at": "2026-10-12T03:21:46.680Z",
+      "finished_at": "2026-10-12T03:21:46.680Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior receipt, duplicate/restart recovery, artifact and isolation results retained."
+    },
+    {
+      "id": "TLS-S10-AC11-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC11",
+      "title": "Evaluate operation and artifact recovery live",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC11-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 evaluation owner after deployment; not run here.",
+      "planStep": {
+        "id": "P5",
+        "title": "Recover results without repeating provider work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 evaluation owner after deployment; not run here."
+    },
+    {
+      "id": "TLS-S10-AC12-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC12",
+      "title": "Fence ended executions and reconcile owned provider cleanup independently",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: #7254 owns provider session binding, owned stop and expiry evidence. Existing implementation supplies deadline fencing only.",
+      "planStep": {
+        "id": "P6",
+        "title": "Bound provider work and safely clean up abandoned executions"
+      },
+      "commits": [
+        "a990931"
+      ],
+      "started_at": "2026-10-12T03:21:46.680Z",
+      "finished_at": null,
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged: #7254 owns provider session binding, owned stop and expiry evidence. Existing implementation supplies deadline fencing only."
+    },
+    {
+      "id": "TLS-S10-AC12-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC12",
+      "title": "Run revocation, lease-end, restart and lost-provider-handle fault tests",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC12-c1"
+      ],
+      "files": [],
+      "note": "Provider-stop/expiry and revocation coverage still depends on #7254. Passing fence tests does not complete this task.",
+      "planStep": {
+        "id": "P6",
+        "title": "Bound provider work and safely clean up abandoned executions"
+      },
+      "commits": [
+        "4c7be5a"
+      ],
+      "started_at": "2026-10-12T03:27:44.848Z",
+      "finished_at": null,
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Provider-stop/expiry and revocation coverage still depends on #7254. Passing fence tests does not complete this task."
+    },
+    {
+      "id": "TLS-S10-AC12-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC12",
+      "title": "Evaluate owned cleanup and independently confirmed provider expiry live",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC12-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2/L3 evaluation owners after deployment; not run here.",
+      "planStep": {
+        "id": "P6",
+        "title": "Bound provider work and safely clean up abandoned executions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2/L3 evaluation owners after deployment; not run here."
+    },
+    {
+      "id": "TLS-S10-AC13-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC13",
+      "title": "Serialize mutation against execution close and allow ownership-limited repeated close",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing close/dispatch fencing preserved; no provider-stop claim.",
+      "planStep": {
+        "id": "P6",
+        "title": "Bound provider work and safely clean up abandoned executions"
+      },
+      "commits": [
+        "807ba2b"
+      ],
+      "started_at": "2026-10-12T03:32:05.099Z",
+      "finished_at": "2026-10-12T03:37:02.373Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Existing close/dispatch fencing preserved; no provider-stop claim."
+    },
+    {
+      "id": "TLS-S10-AC13-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC13",
+      "title": "Run execute-versus-close race and post-revocation close integration tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC13-c1"
+      ],
+      "files": [],
+      "note": "Prior 261-test run evidence retained.",
+      "planStep": {
+        "id": "P6",
+        "title": "Bound provider work and safely clean up abandoned executions"
+      },
+      "started_at": "2026-10-12T03:37:02.373Z",
+      "finished_at": "2026-10-12T03:37:02.373Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior 261-test run evidence retained."
+    },
+    {
+      "id": "TLS-S10-AC13-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC13",
+      "title": "Evaluate close and mutation fencing live",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC13-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2/L3 evaluation owners after deployment; not run here.",
+      "planStep": {
+        "id": "P6",
+        "title": "Bound provider work and safely clean up abandoned executions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2/L3 evaluation owners after deployment; not run here."
+    },
+    {
+      "id": "TLS-S10-AC14-c1",
+      "kind": "code",
+      "criterion": "TLS-S10-AC14",
+      "title": "Stop admission while retaining recovery, receipts, artifacts and cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/executions.py",
+        "docs/tools/README.md",
+        "docs/tools/architecture.md"
+      ],
+      "note": "Admission-off behavior preserved. Protection still requires compatible binaries; older images ignore the admission row.",
+      "planStep": {
+        "id": "P6",
+        "title": "Bound provider work and safely clean up abandoned executions"
+      },
+      "commits": [
+        "6ec10e6"
+      ],
+      "started_at": "2026-10-12T03:37:02.373Z",
+      "finished_at": "2026-10-12T03:44:01.762Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Admission-off behavior preserved. Protection still requires compatible binaries; older images ignore the admission row."
+    },
+    {
+      "id": "TLS-S10-AC14-t1",
+      "kind": "test",
+      "criterion": "TLS-S10-AC14",
+      "title": "Run admission-off and restart integration tests preserving uncertain reservations",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC14-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_executions.py",
+        "modules/tools/facade/tests/test_recovery.py"
+      ],
+      "note": "Prior synthetic test evidence retained; it does not establish deployed rollback or provider cleanup.",
+      "planStep": {
+        "id": "P6",
+        "title": "Bound provider work and safely clean up abandoned executions"
+      },
+      "started_at": "2026-10-12T03:44:01.762Z",
+      "finished_at": "2026-10-12T03:44:01.762Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic test evidence retained; it does not establish deployed rollback or provider cleanup."
+    },
+    {
+      "id": "TLS-S10-AC14-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC14",
+      "title": "Evaluate rollback recovery and retained artifacts live",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC14-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 evaluation owner after deployment; compatible rollback and provider cleanup must be available.",
+      "planStep": {
+        "id": "P6",
+        "title": "Bound provider work and safely clean up abandoned executions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 evaluation owner after deployment; compatible rollback and provider cleanup must be available."
+    },
+    {
+      "id": "TLS-S10-AC07-t2",
+      "kind": "test",
+      "criterion": "TLS-S10-AC07",
+      "title": "Resolve literal only-Tools-CI acceptance against required global checks",
+      "status": "blocked",
+      "covers": [
+        "TLS-S10-AC07-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: issue-owner wording clarification. Required global checks remain enabled.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: issue-owner wording clarification. Required global checks remain enabled."
+    },
+    {
+      "id": "TLS-S10-AC06-t3",
+      "kind": "test",
+      "criterion": "TLS-S10-AC06",
+      "title": "Run gateway bearer, listing and cross-tenant integration tests",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC06-c-wire",
+        "TLS-S10-AC06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/gateway/tests/budget/test_enforcement_service.py"
+      ],
+      "note": "Prior authorization/discovery and shared-budget integration evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize laptop and workload calls through one independent tools service"
+      },
+      "started_at": "2026-10-12T02:54:13.211Z",
+      "finished_at": "2026-10-12T02:54:13.211Z",
+      "run_id": "orch:5f5cc3ea-e579-5d8e-b36f-4c23b40a0858",
+      "attempt": 1,
+      "checkpoint_note": "Prior authorization/discovery and shared-budget integration evidence retained."
+    },
+    {
+      "id": "TLS-S10-AC08-c-merge",
+      "kind": "code",
+      "criterion": "TLS-S10-AC08",
+      "title": "Align base teardown with the façade role and deployed namespace",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/teardown.py"
+      ],
+      "note": "Prior teardown repair preserved. The current controller-prepared base merge has no unresolved conflicts.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": "2026-10-12T03:57:38.649Z",
+      "finished_at": "2026-10-12T03:57:38.649Z",
+      "run_id": "d3613ecb-74b8-52ad-8acf-1e08a056f3bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior teardown repair preserved. The current controller-prepared base merge has no unresolved conflicts."
+    },
+    {
+      "id": "TLS-S10-AC08-t-merge",
+      "kind": "test",
+      "criterion": "TLS-S10-AC08",
+      "title": "Verify merged teardown inputs, namespace selection and replacement safeguards",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC08-c-merge"
+      ],
+      "files": [
+        "platform/scripts/tests/test_teardown.py"
+      ],
+      "note": "Prior teardown verification retained; unchanged teardown tests not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": "2026-10-12T03:57:38.649Z",
+      "finished_at": "2026-10-12T03:57:38.649Z",
+      "run_id": "d3613ecb-74b8-52ad-8acf-1e08a056f3bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior teardown verification retained; unchanged teardown tests not rerun."
+    },
+    {
+      "id": "TLS-S10-AC08-t-build-context",
+      "kind": "test",
+      "criterion": "TLS-S10-AC08",
+      "title": "Align the deployment test with the repository-root image build",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC08-c1"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_deployment.py"
+      ],
+      "note": "Prior local deployment assertion retained. Supplied CI observation reports the façade image build successful at c470a0c; no local image build was run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": "2026-10-12T06:10:00.229Z",
+      "finished_at": "2026-10-12T06:10:00.229Z",
+      "run_id": "6775718f-e2d9-55a1-b34c-9a846fca2573",
+      "attempt": 1,
+      "checkpoint_note": "Prior local deployment assertion retained. Supplied CI observation reports the façade image build successful at c470a0c; no local image build was run."
+    },
+    {
+      "id": "TLS-S10-AC08-t-route-inventory",
+      "kind": "test",
+      "criterion": "TLS-S10-AC08",
+      "title": "Keep edge and internal route inventories aligned with the tools façade",
+      "status": "done",
+      "covers": [
+        "TLS-S10-AC08-c1",
+        "TLS-S10-AC06-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/infra/test_task_api_route.py",
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
+      ],
+      "note": "Existing route-inventory repairs preserved through the conflict-free base merge. Current internal-plane/base integration: 153 passed. Final local shard 8: 8,367 passed, 7 skipped, 5 unexpected passes, with the disclosed three-fixture interpreter shim. Whitespace checks passed; required remote CI remains pending.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deploy and test the façade independently from the gateway"
+      },
+      "started_at": "2026-10-12T07:42:48.586Z",
+      "finished_at": "2026-10-12T07:42:48.586Z",
+      "run_id": "e6163cdb-0525-5298-8053-5f6de13e7665",
+      "attempt": 1,
+      "checkpoint_note": "Existing route-inventory repairs preserved through the conflict-free base merge. Current internal-plane/base integration: 153 passed. Final local shard 8: 8,367 passed, 7 skipped, 5 unexpected passes, with the disclosed three-fixture interpreter shim. Whitespace checks passed; required remote CI remains pending."
+    }
+  ]
+}

@@ -771,6 +771,8 @@ class BudgetEnforcementService:
         estimated_cost: Decimal,
         request_id: str | None = None,
         run_id: str | None = None,
+        *,
+        reserve: bool = True,
     ) -> EnforcementResult:
         """
         Check budget constraints across the entire hierarchy.
@@ -801,6 +803,10 @@ class BudgetEnforcementService:
             run_id: The caller's asserted run id (Issue #4187). Treated as an
                 assertion to verify, never as an identity — see
                 ``_resolve_run_scope``.
+            reserve: False for advisory catalog availability against settled
+                ledger limits, without reservations or off-mode observations.
+                Paid admission must use the default True to check and reserve
+                live in-flight headroom atomically.
 
         Returns:
             EnforcementResult indicating if request is allowed
@@ -814,6 +820,8 @@ class BudgetEnforcementService:
                     object.__setattr__(
                         context, "attributed_user_id", _qualify_root_principal_id(binding.root_human_id, is_human_rooted=binding.is_human_rooted)
                     )
+                if not reserve:
+                    return EnforcementResult(allowed=True)
                 async with self._get_session() as session:
                     return await self._observe_without_enforcement(session, context, binding, request_id)
             except RunBindingError as exc:
@@ -1039,7 +1047,8 @@ class BudgetEnforcementService:
                             # Hard limit exceeded - block immediately. The
                             # ledger read itself succeeded, so this counts as a
                             # healthy check for grace-window purposes.
-                            await self._note_check_succeeded()
+                            if reserve:
+                                await self._note_check_succeeded()
                             return result
 
                         if target is not None:
@@ -1070,18 +1079,23 @@ class BudgetEnforcementService:
                 if person_result is not None:
                     if not person_result.allowed:
                         # The ledger read succeeded, so this is a healthy check.
-                        await self._note_check_succeeded()
+                        if reserve:
+                            await self._note_check_succeeded()
                         return person_result
                     all_warnings.extend(person_result.warnings)
 
                 # All checks passed — the ledger is readable, so reset the
                 # consecutive-failure window and emit the healthy-path 0.
-                await self._note_check_succeeded()
+                if reserve:
+                    await self._note_check_succeeded()
 
         except Exception as e:
-            if policy_target is not None:
+            if policy_target is not None or not reserve:
                 return self._policy_budget_unavailable()
             return await self._handle_check_failure(e, "Budget check")
+
+        if not reserve:
+            return EnforcementResult(allowed=True, warnings=all_warnings)
 
         # Issue #5225: confirm the quote at the boundary that actually spends.
         #

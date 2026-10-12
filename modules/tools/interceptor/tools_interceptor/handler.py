@@ -39,7 +39,7 @@ def _verify_assertion(headers, now, response=False):
     if not isinstance(claims, dict) or not signature:
         raise ValueError("Invalid assertion")
     key_arn = os.environ["ADP_TOOLS_ASSERTION_KEY_ARN"]
-    expected_role = os.environ["ADP_TOOLS_GATEWAY_ROLE_ARN"]
+    expected_role = os.environ["ADP_TOOLS_FACADE_ROLE_ARN"]
     if not key_arn or not expected_role or claims.get("caller_role_arn") != expected_role:
         raise ValueError("Untrusted assertion role")
     issued, expires = claims["issued_at"], claims["expires_at"]

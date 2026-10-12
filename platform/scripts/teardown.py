@@ -334,8 +334,8 @@ class Run:
             if not supplied:
                 raise TeardownError('tools: supply the original private ADP_TOOLS_TFVARS_JSON for a reviewed destroy plan')
             values = json.loads(supplied)
-            if not isinstance(values, dict) or values.get('aws_account_id') != self.account or not values.get('adp_gateway_role_arn'):
-                raise TeardownError('tools: Terraform inputs do not match the confirmed account or gateway role')
+            if not isinstance(values, dict) or values.get('aws_account_id') != self.account or not values.get('tools_facade_role_arn'):
+                raise TeardownError('tools: Terraform inputs do not match the confirmed account or façade role')
             path = self.directory / 'tools.tfvars.json'
             write_json(path, values)
             return ['-var-file=' + str(path), '-var=environment=' + self.environment,
@@ -408,7 +408,7 @@ class Run:
     def tools_facade(self, delete=False):
         if not (self.directory / 'kubeconfig').exists():
             return False
-        raw = self.kube('get', 'deployment', 'tools-facade', '-n', 'adp-tools',
+        raw = self.kube('get', 'deployment', 'tools-facade', '-n', 'adp-gateway',
                         '--ignore-not-found', '-o', 'json')
         deployment = json.loads(raw) if raw.strip() else {}
         if not deployment.get('metadata', {}).get('uid'):
@@ -418,7 +418,7 @@ class Run:
         image = [container.get('image') for container in deployment['spec']['template']['spec']['containers']
                  if container.get('name') == 'tools-facade']
         expected = rf'{self.account}\.dkr\.ecr\.{self.region}\.amazonaws\.com/adp-tools-facade@sha256:[0-9a-f]{{64}}'
-        if (deployment['metadata'].get('namespace') != 'adp-tools' or len(image) != 1
+        if (deployment['metadata'].get('namespace') != 'adp-gateway' or len(image) != 1
                 or not isinstance(image[0], str) or not re.fullmatch(expected, image[0])):
             raise TeardownError('Tools façade identity or pinned image differs from expected ownership')
         identity = {'uid': deployment['metadata']['uid'], 'image': image[0]}
@@ -426,7 +426,7 @@ class Run:
         if delete:
             if not snapshot.exists() or json.loads(snapshot.read_text()) != identity:
                 raise TeardownError('Tools façade changed since the preflight snapshot')
-            self.kube('delete', 'deployment', 'tools-facade', '-n', 'adp-tools',
+            self.kube('delete', 'deployment', 'tools-facade', '-n', 'adp-gateway',
                       '--wait=true', '--timeout=300s')
         else:
             write_json(snapshot, identity)

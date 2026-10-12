@@ -1,0 +1,68 @@
+from pathlib import Path
+
+import yaml
+from fastapi.testclient import TestClient
+
+from tools_facade.server import create_app
+
+ROOT = Path(__file__).resolve().parents[4]
+MANIFESTS = ROOT / "modules/tools/facade/k8s"
+
+
+def manifest(name):
+    return yaml.safe_load((MANIFESTS / name).read_text())
+
+
+def test_facade_has_separate_image_account_and_service():
+    image = (ROOT / "modules/tools/facade/Dockerfile").read_text()
+    assert "COPY modules/tools/facade/pyproject.toml ./" in image
+    assert "COPY modules/tools/facade/tools_facade/ ./tools_facade/" in image
+    assert "USER 65532:65532" in image
+    deployment = manifest("deployment.yaml")
+    account = manifest("serviceaccount.yaml")
+    service = manifest("service.yaml")
+    assert deployment["metadata"]["name"] == "tools-facade"
+    assert deployment["spec"]["template"]["spec"]["serviceAccountName"] == "tools-facade"
+    assert deployment["spec"]["template"]["spec"]["containers"][0]["image"] == "REPLACE_WITH_TOOLS_FACADE_IMAGE"
+    assert service["spec"]["selector"] == deployment["spec"]["selector"]["matchLabels"]
+    assert account["metadata"]["annotations"]["eks.amazonaws.com/role-arn"] == "__TOOLS_FACADE_IRSA_ROLE_ARN__"
+    assert TestClient(create_app()).get("/health").status_code == 200
+
+
+def test_deadline_worker_has_its_own_minute_schedule_and_identity():
+    job = manifest("reconciler-cronjob.yaml")
+    account = manifest("reconciler-serviceaccount.yaml")
+    assert job["spec"]["schedule"] == "* * * * *"
+    assert job["spec"]["concurrencyPolicy"] == "Forbid"
+    pod = job["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+    assert pod["serviceAccountName"] == account["metadata"]["name"] == "tools-facade-reconciler"
+    assert account["metadata"]["annotations"]["eks.amazonaws.com/role-arn"] == "__TOOLS_RECONCILER_IRSA_ROLE_ARN__"
+    assert pod["containers"][0]["command"] == ["python", "-m", "tools_facade.reconciler"]
+    facade_image = manifest("deployment.yaml")["spec"]["template"]["spec"]["containers"][0]["image"]
+    assert pod["containers"][0]["image"] == facade_image
+
+
+def test_edge_and_sigv4_agent_routes_preserve_facade_paths():
+    ingress = yaml.safe_load((ROOT / "modules/gateway/k8s/ingress.yaml").read_text())
+    paths = ingress["spec"]["rules"][0]["http"]["paths"]
+    for prefix in ("/api/agent/tools", "/api/tools", "/agent/tools", "/tools"):
+        route = next(path for path in paths if path["path"] == prefix)
+        assert route["backend"]["service"]["name"] == "tools-facade"
+        assert route["pathType"] == "Prefix"
+    assert paths[-1]["path"] == "/"
+    api = (ROOT / "modules/gateway/infra/modules/api-gateway/main.tf").read_text()
+    assert '"/agent/tools/{proxy+}" = {' in api
+    assert 'uri                  = "http://${var.internal_alb_dns}/agent/tools/{proxy}"' in api
+
+
+def test_only_dedicated_irsa_can_invoke_tools_gateway():
+    eks = (ROOT / "platform/infra/modules/eks/main.tf").read_text()
+    tools = (ROOT / "modules/tools/platform/infra/main.tf").read_text()
+    assert '"${local.oidc_issuer}:sub" = "system:serviceaccount:adp-gateway:tools-facade"' in eks
+    policy = eks.split('resource "aws_iam_role_policy" "tools_facade_invoke"', 1)[1].split("resource ", 1)[0]
+    assert 'Action   = ["bedrock-agentcore:InvokeGateway"]' in policy
+    assert 'Resource = var.tools_agentcore_gateway_arn' in policy
+    assert 'count = var.tools_agentcore_gateway_arn != "" ? 1 : 0' in policy
+    assert 'Principal = { AWS = var.tools_facade_role_arn }' in tools
+    assert '"aws:PrincipalArn" = var.tools_facade_role_arn' in tools
+    assert "var.adp_gateway_role_arn" not in tools

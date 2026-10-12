@@ -1,0 +1,257 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from botocore.credentials import Credentials
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from tools_facade import server
+from tools_facade.server import GatewayAuthorizer, create_app
+
+TOOL = {"name": "websearch___search", "description": "Search the web", "inputSchema": {"type": "object"}}
+CALL = {"tool": TOOL["name"], "arguments": {"query": "example"},
+        "request_id": "00000000-0000-4000-8000-000000000099"}
+BEARER = {"Authorization": "Bearer laptop-access-token"}
+
+
+class FakeGateway:
+    def __init__(self, *, allowed=True):
+        self.allowed = allowed
+        self.calls = []
+
+    def decision(self, headers):
+        self.calls.append(headers.get("authorization"))
+        if headers.get("authorization") != "Bearer laptop-access-token":
+            raise HTTPException(403, "different tenant or invalid token")
+        return {
+            "schema_version": "1.0", "allowed": self.allowed, "receipt_id": "gateway-receipt",
+            "principal": {
+                "user_id": "person-one", "root_human_id": "person-one",
+                "tenant_id": "tenant-one", "team_id": "team-one",
+            },
+        }
+
+    async def authorize(self, tool, arguments, headers):
+        assert tool == TOOL["name"] and arguments == CALL["arguments"]
+        return self.decision(headers)
+
+    async def list_tools(self, headers):
+        return {**self.decision(headers), "tools": [TOOL]}
+
+
+class FakeAgentCore:
+    def __init__(self):
+        self.calls = []
+
+    async def invoke(self, tool, arguments, decision):
+        self.calls.append((tool, arguments, decision))
+        return {"jsonrpc": "2.0", "result": {"content": [{"text": "found"}]}}
+
+
+@pytest.mark.parametrize("path", ["/agent/tools", "/api/agent/tools"])
+def test_laptop_lists_only_gateway_authorized_tools(path):
+    gateway, provider = FakeGateway(), FakeAgentCore()
+    response = TestClient(create_app(gateway=gateway, agentcore=provider)).get(path, headers=BEARER)
+    assert response.status_code == 200
+    assert response.json() == {"tools": [TOOL], "receipt_id": "gateway-receipt", "root_human_id": "person-one"}
+    assert gateway.calls == ["Bearer laptop-access-token"]
+    assert provider.calls == []
+
+
+@pytest.mark.parametrize("path", [
+    "/agent/tools/call", "/api/agent/tools/call", "/tools/websearch___search", "/api/tools/websearch___search",
+])
+def test_laptop_call_forwards_only_positive_gateway_decision(path):
+    gateway, provider = FakeGateway(), FakeAgentCore()
+    response = TestClient(create_app(gateway=gateway, agentcore=provider)).post(path, json=CALL, headers=BEARER)
+    assert response.status_code == 200
+    assert response.json()["receipt_id"] == "gateway-receipt"
+    assert response.json()["root_human_id"] == "person-one"
+    assert gateway.calls == ["Bearer laptop-access-token"]
+    assert len(provider.calls) == 1
+    assert provider.calls[0][2].principal.tenant_id == "tenant-one"
+
+
+def test_refreshed_owner_resumes_but_foreign_identity_cannot_reuse_execution():
+    class RotatingGateway(FakeGateway):
+        async def authorize(self, tool, arguments, headers):
+            token = headers.get("authorization")
+            if token not in {"Bearer laptop-access-token", "Bearer refreshed-token", "Bearer foreign-token"}:
+                raise HTTPException(403, "invalid token")
+            decision = self.decision({"authorization": "Bearer laptop-access-token"})
+            if token == "Bearer foreign-token":
+                decision["principal"]["user_id"] = "person-two"
+                decision["principal"]["root_human_id"] = "person-two"
+            return decision
+
+    gateway, provider = RotatingGateway(), FakeAgentCore()
+    client = TestClient(create_app(gateway=gateway, agentcore=provider))
+    first = client.post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert first.status_code == 200
+    resumed = {**CALL, "execution_id": first.json()["execution_id"]}
+    foreign = client.post("/agent/tools/call", json=resumed, headers={"Authorization": "Bearer foreign-token"})
+    assert foreign.status_code == 404
+    assert len(provider.calls) == 1
+    refreshed = client.post("/agent/tools/call", json={**resumed,
+        "request_id": "00000000-0000-4000-8000-000000000098"},
+        headers={"Authorization": "Bearer refreshed-token"})
+    assert refreshed.status_code == 200 and refreshed.json()["execution_id"] == resumed["execution_id"]
+    assert len(provider.calls) == 2
+
+
+def test_revoked_tool_permission_cannot_resume_execution():
+    gateway, provider = FakeGateway(), FakeAgentCore()
+    client = TestClient(create_app(gateway=gateway, agentcore=provider))
+    initial = client.post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert initial.status_code == 200
+    gateway.allowed = False
+    resumed = client.post("/agent/tools/call", json={**CALL, "execution_id": initial.json()["execution_id"]},
+                          headers=BEARER)
+    assert resumed.status_code == 403
+    assert len(provider.calls) == 1
+
+
+@pytest.mark.parametrize("method,path", [("get", "/agent/tools"), ("post", "/agent/tools/call")])
+@pytest.mark.parametrize("authorization", ["Bearer token-for-other-tenant", "Bearer revoked-token"])
+def test_other_tenant_or_revoked_token_never_reaches_provider(method, path, authorization):
+    gateway, provider = FakeGateway(), FakeAgentCore()
+    response = getattr(TestClient(create_app(gateway=gateway, agentcore=provider)), method)(
+        path, headers={"Authorization": authorization}, **({"json": CALL} if method == "post" else {}),
+    )
+    assert response.status_code == 403
+    assert gateway.calls == [authorization]
+    assert provider.calls == []
+
+
+@pytest.mark.parametrize("method,path", [("get", "/agent/tools"), ("post", "/agent/tools/call")])
+def test_gateway_denial_never_lists_or_invokes(method, path):
+    gateway, provider = FakeGateway(allowed=False), FakeAgentCore()
+    response = getattr(TestClient(create_app(gateway=gateway, agentcore=provider)), method)(
+        path, headers=BEARER, **({"json": CALL} if method == "post" else {}),
+    )
+    assert response.status_code == 403
+    assert provider.calls == []
+
+
+@pytest.mark.parametrize("authorization", ["", "Basic other", "Bearer ", "Bearer one two"])
+def test_malformed_bearer_refused_before_gateway(authorization):
+    gateway, provider = FakeGateway(), FakeAgentCore()
+    response = TestClient(create_app(gateway=gateway, agentcore=provider)).post(
+        "/agent/tools/call", json=CALL, headers={"Authorization": authorization},
+    )
+    assert response.status_code == 403
+    assert gateway.calls == provider.calls == []
+
+
+def test_bearer_and_run_proofs_must_not_be_combined():
+    gateway, provider = FakeGateway(), FakeAgentCore()
+    response = TestClient(create_app(gateway=gateway, agentcore=provider)).post(
+        "/agent/tools/call", json=CALL,
+        headers={**BEARER, "x-adp-run-credential": "run", "x-adp-workload-token": "pod"},
+    )
+    assert response.status_code == 403
+    assert gateway.calls == provider.calls == []
+
+
+def test_duplicate_bearer_headers_must_not_select_a_user():
+    gateway, provider = FakeGateway(), FakeAgentCore()
+    response = TestClient(create_app(gateway=gateway, agentcore=provider)).post(
+        "/agent/tools/call", json=CALL,
+        headers=[("Authorization", "Bearer laptop-access-token"), ("Authorization", "Bearer other-token")],
+    )
+    assert response.status_code == 403
+    assert gateway.calls == provider.calls == []
+
+
+def test_listing_is_unavailable_until_gateway_implements_catalog_authorization():
+    response = TestClient(create_app()).get("/agent/tools", headers=BEARER)
+    assert response.status_code == 503
+
+
+def internal_plane(monkeypatch, *, status=200, decision=None):
+    calls = []
+    monkeypatch.setenv("ADP_TOOLS_INTERNAL_AUTH_URL", "https://api.example.invalid/internal/v1/tools/authorize")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+
+    def sign(url, body, service, region, extra_headers=None):
+        assert service == "execute-api" and region == "us-east-1"
+        assert url.endswith("/internal/v1/tools/authorize")
+        assert "authorization" not in (extra_headers or {})
+        return {"authorization": "AWS4-HMAC-SHA256 signed", **(extra_headers or {})}
+
+    class Client:
+        def __init__(self, **kwargs):
+            assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            calls.append((json.loads(content), headers))
+            return httpx.Response(status, json=decision or {}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(server, "signed_headers", sign)
+    monkeypatch.setattr(server.httpx, "AsyncClient", Client)
+    return calls
+
+
+def test_authorizer_sends_bearer_separately_from_sigv4_without_proof_spoofing(monkeypatch):
+    calls = internal_plane(monkeypatch, decision={"schema_version": "1.0", "allowed": True})
+    asyncio.run(GatewayAuthorizer().list_tools({
+        "authorization": "Bearer laptop-access-token", "x-adp-user-authorization": "Bearer forged-token",
+    }))
+    assert calls == [
+        ({"schema_version": "1.0", "action": "list"}, {
+            "authorization": "AWS4-HMAC-SHA256 signed", "x-adp-user-authorization": "Bearer laptop-access-token",
+        }),
+    ]
+
+
+@pytest.mark.parametrize("action", ["recover", "close"])
+def test_ownership_actions_use_internal_authorization_plane_without_forwarding_mutation(monkeypatch, action):
+    decision = FakeGateway().decision({"authorization": "Bearer laptop-access-token"})
+    calls = internal_plane(monkeypatch, decision=decision)
+    asyncio.run(getattr(GatewayAuthorizer(), action)(TOOL["name"], {
+        "authorization": "Bearer laptop-access-token", "x-adp-user-authorization": "Bearer forged-token",
+    }))
+    assert calls == [
+        ({"schema_version": "1.0", "action": action, "tool": TOOL["name"]}, {
+            "authorization": "AWS4-HMAC-SHA256 signed", "x-adp-user-authorization": "Bearer laptop-access-token",
+        }),
+    ]
+
+
+def test_sigv4_covers_internal_bearer_header(monkeypatch):
+    credentials = Credentials("synthetic-access", "synthetic-secret")
+    monkeypatch.setattr(server.boto3, "Session", lambda: SimpleNamespace(get_credentials=lambda: credentials))
+    signed = server.signed_headers(
+        "https://api.example.invalid/internal/v1/tools/authorize", b"{}", "execute-api", "us-east-1",
+        {"x-adp-user-authorization": "Bearer synthetic-token"},
+    )
+    assert "x-adp-user-authorization" in signed["Authorization"]
+    assert signed["x-adp-user-authorization"] == "Bearer synthetic-token"
+
+
+def test_real_facade_authorizer_calls_versioned_plane_before_provider(monkeypatch):
+    decision = FakeGateway().decision({"authorization": "Bearer laptop-access-token"})
+    calls = internal_plane(monkeypatch, decision=decision)
+    provider = FakeAgentCore()
+    response = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert response.status_code == 200 and response.json()["receipt_id"] == "gateway-receipt"
+    assert calls[0][0] == {"schema_version": "1.0", "tool": TOOL["name"], "arguments": CALL["arguments"]}
+    assert calls[0][1]["x-adp-user-authorization"] == "Bearer laptop-access-token"
+    assert len(provider.calls) == 1
+
+
+def test_real_facade_authorizer_refuses_gateway_cross_tenant_decision(monkeypatch):
+    calls = internal_plane(monkeypatch, status=403)
+    provider = FakeAgentCore()
+    response = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert response.status_code == 403
+    assert len(calls) == 1 and provider.calls == []

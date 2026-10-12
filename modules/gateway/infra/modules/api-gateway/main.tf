@@ -293,6 +293,45 @@ resource "aws_api_gateway_rest_api" "main" {
           }
         }
       }
+      "/agent/tools" = {
+        x-amazon-apigateway-any-method = {
+          security                   = [{ sigv4 = [] }]
+          "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
+          x-amazon-apigateway-integration = {
+            type                 = "http_proxy"
+            httpMethod           = "ANY"
+            uri                  = "http://${var.internal_alb_dns}/agent/tools"
+            timeoutInMillis      = var.integration_timeout_ms
+            responseTransferMode = "STREAM"
+            passthroughBehavior  = "when_no_match"
+            connectionType       = "VPC_LINK"
+            connectionId         = aws_apigatewayv2_vpc_link.main.id
+            integrationTarget    = var.internal_alb_arn
+            requestParameters    = local.verified_caller_identity
+          }
+        }
+      }
+      "/agent/tools/{proxy+}" = {
+        x-amazon-apigateway-any-method = {
+          security                   = [{ sigv4 = [] }]
+          "x-amazon-apigateway-auth" = { type = "AWS_IAM" }
+          parameters                 = [{ name = "proxy", in = "path", required = true, type = "string" }]
+          x-amazon-apigateway-integration = {
+            type                 = "http_proxy"
+            httpMethod           = "ANY"
+            uri                  = "http://${var.internal_alb_dns}/agent/tools/{proxy}"
+            timeoutInMillis      = var.integration_timeout_ms
+            responseTransferMode = "STREAM"
+            passthroughBehavior  = "when_no_match"
+            connectionType       = "VPC_LINK"
+            connectionId         = aws_apigatewayv2_vpc_link.main.id
+            integrationTarget    = var.internal_alb_arn
+            requestParameters = merge({
+              "integration.request.path.proxy" = "method.request.path.proxy"
+            }, local.verified_caller_identity)
+          }
+        }
+      }
       # Issue #260: Agent root path - AWS_IAM auth (agents)
       "/agent" = {
         x-amazon-apigateway-any-method = {

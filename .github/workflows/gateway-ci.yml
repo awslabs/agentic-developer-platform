@@ -128,6 +128,7 @@ on:
       - '!**/CHANGELOG*'
       - '!**/CONTRIBUTING*'
       - '!**/*.rst'
+      - '!modules/tools/facade/**'
     branches:
       - main
   push:

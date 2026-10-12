@@ -31,7 +31,7 @@ def test_worker_has_no_model_owner_store_gateway_or_response_grants():
     assert 'Effect = "Deny"' in denied
     assert 'Resource = "*"' in denied
     for action in (
-        "bedrock:*", "dynamodb:*", "s3:*", "secretsmanager:*", "kms:*",
+        "bedrock:*", "bedrock-agentcore:*", "dynamodb:*", "s3:*", "secretsmanager:*", "kms:*",
         "execute-api:Invoke", "sts:AssumeRole", "iam:PassRole",
         "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:SendMessage",
     ):

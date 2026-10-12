@@ -6,14 +6,33 @@ pods and in engine workers, under one identity and policy model. This is the end
 on `main` today, sections marked **target** describe what the epic delivers, with the owning story in
 brackets. Each story's docs-delta acceptance criterion updates this file when it merges.
 
-**W1 repository status (2026-10-12):** The component mapping [TLS-C01], gateway foundation
+**W1 repository status (TLS-S10):** The component mapping [TLS-C01], gateway foundation
 Terraform and release workflow [TLS-S02, TLS-C02], interceptor packaging and release workflow
-[TLS-C03], and façade CI/release *workflow definitions* [TLS-C07] are merged. This is source
-and fixture-test evidence, not evidence that these components have been deployed or passed L1.
-The façade service, laptop shim, gateway per-user authorizer and working interceptor policy
-are not yet merged; the checked-in interceptor handler currently denies all requests. The
-target diagram below is therefore not a diagram of the running W1 platform. See §10 for
-the distinct release paths and §11 for what live verification still needs to establish.
+[TLS-C03], and façade CI/release *workflow definitions* [TLS-C07] are present. This story adds
+the independently packaged façade, internal gateway authorization route, IAM-scoped routing
+and signed-assertion verification. Unit tests use synthetic policy and identity; there is no
+production tools-policy/catalog writer, deployed façade release or live L1 acceptance evidence.
+The laptop `adp mcp` shim is separate work [TLS-S04]. The façade source now records owner-bound
+executions and UUID-keyed operations in a dedicated durable table. Same-ID retries return the
+original receipt, including an uncertain `unknown` outcome, without resubmitting a provider
+mutation. Source-level recovery reads now return authenticated operation receipts and bounded,
+full-content-SHA256-labelled chunks of the stored JSON result without provider replay, even after execution
+close. Provider-owned files, owned cleanup and other target lifecycle components are not yet
+implemented. See §10 for release paths and §11 for live verification.
+
+**Deadline-fencing checkpoint (not provider cleanup):** A separate one-minute Kubernetes CronJob,
+using a distinct role scoped to the due-execution index and execution-row updates, conditionally
+moves expired executions to `closing` with `cleanup_status=unknown`. The façade also conditionally
+checks the active execution and deadline when marking dispatch intent. Missing provider handles
+are never guessed and this worker does not stop provider sessions or prove their expiry. Early
+revocation detection, a provisioned authenticated provider-stop path, independent stop/expiry
+evidence and deploy verification are still required before the cleanup contract can pass.
+
+**Owner-close checkpoint (not provider stop):** The authenticated execution owner can explicitly
+move an active execution to `closing` without renewing a paid-tool grant. A conditional update
+orders close against the final dispatch check on the same execution row; a call already dispatched
+can still finish. Repeated close returns the persisted state and unknown cleanup status, not a
+claim that the provider stopped. The owner, tenant, tool and original run binding still apply.
 
 The target lifecycle in §5 incorporates the 2026-10-10 amendment to
 [#7261 (TLS-S10)](https://github.com/aws-e/adp/issues/7261), with provider adapters in
@@ -46,11 +65,10 @@ module through CI/CD pipelines the engine can trigger.
 
 ## 2. The shape (target)
 
-This diagram describes the completed design, not the merged foundation or an observed deployment.
-In particular, the current gateway Terraform restricts invocation to the configured **ADP gateway
-role**, not the unbuilt façade role. Switching that resource policy to the façade's own role
-belongs to TLS-S10 before routing client calls through it; neither role gives laptops or workers
-direct AgentCore access [TLS-S02, TLS-S10].
+This diagram describes the completed design, not an observed deployment. The repository's
+AgentCore resource policy restricts invocation to the dedicated **tools façade role**; its
+gateway-invoke policy stays disabled until a reviewed AgentCore gateway ARN is configured.
+Laptops and workers have no direct AgentCore invoke grant [TLS-S02, TLS-S10].
 
 ```mermaid
 flowchart TD
@@ -89,9 +107,9 @@ it can be added later as its own story without touching this design [TLS-S02, TL
 
 ## 3. Identity — three callers, one principal
 
-**Target flows.** The table describes the routes after their owning stories merge; it does not
-claim the new façade or shim currently serves any of these callers. Today only the engine
-worker's Task-scoped REST path exists, with its existing Task authorization (§1).
+**Target flows.** The façade and gateway route implement the identity checks described here,
+but the shim and production tools policy are not available yet, and no live route is verified.
+The previously deployed engine-worker Task-scoped REST path retains its existing authorization (§1).
 
 | Caller | Credential presented | How the façade + ADP gateway resolve it | Story |
 |---|---|---|---|
@@ -107,9 +125,10 @@ bearer through CloudFront `/api/*`. Tools ride those paths. The load balancer se
 (`GET /agent/tools`, `POST /agent/tools/call`, plus the existing `POST /tools/{tool}` routes kept for
 compatibility) to the tools façade — a separate service in `modules/tools/facade` — which obtains the §4
 decision from the ADP gateway's internal plane on every call and is the only principal allowed on the
-AgentCore gateway. The interceptor accepts a principal assertion only when the IAM caller is the façade role
-and the signature verifies. Pods, workers and laptops hold no AgentCore permission at all. The façade has its
-own Deployment and autoscaler, so tool traffic never competes with model traffic in the gateway pods.
+AgentCore gateway. AgentCore's resource policy checks the façade IAM role before the interceptor
+verifies its KMS-signed principal assertion; the interceptor cannot independently read the IAM caller
+from its MCP event. Pods, workers and laptops hold no AgentCore permission. The façade has its own
+Deployment and Service, so tool traffic can scale independently of gateway pods.
 
 **Laptop flow.** `adp login`, then `adp claude setup` (or `adp codex setup`). The setup writes one MCP entry
 whose command is `adp mcp`. Each session the client launches the shim; the shim lists tools from the façade,
@@ -130,10 +149,14 @@ extends the second mechanism rather than inventing a third.
 
 ## 4. Authorization — one decision per call
 
-**Target policy [TLS-S03, TLS-S08–S10, TLS-S17].** The existing Task-scoped
-authorization remains in place for the current REST tools. There is no façade-backed
-per-user decision or receipt path yet: the checked-in interceptor handler is deny-all
-pending TLS-S03, not an implemented second policy fence.
+**Current repository contract [TLS-S03, TLS-S10].** The standalone façade calls
+`POST /internal/v1/tools/authorize` for both bearer and workload callers. The gateway resolves
+the canonical human and tenant server-side, checks current membership or run authority, then
+intersects configured entitlement, consent, tool cost ceiling and budget. Missing policy denies;
+malformed catalogs deny discovery, and no production policy writer is available yet. Ended runs return `unknown_run`
+before a decision (including at the final recheck). Positive responses carry the human-rooted
+principal and a generated receipt ID; durable receipt persistence and provider recovery remain
+the target lifecycle below. Existing Task-based authority is unchanged.
 
 ```
 allow_mutation(call) = identity_resolved
@@ -148,10 +171,11 @@ allow_mutation(call) = identity_resolved
 ```
 
 The decision runs in the ADP gateway's internal authorize route, called by the façade before anything is
-forwarded; the gateway writes an **authorization audit receipt** (principal, tool, cost estimate, decision)
-and returns principal, decision and receipt id. The facade separately persists the execution and operation
-state in §5 before provider dispatch. A successful authorization receipt does not prove that provider work
-started or finished. Denials are receipts too. The AgentCore interceptor Lambda stays
+forwarded. **Target lifecycle:** the gateway writes an authorization audit receipt (principal, tool,
+cost estimate, decision) and the façade persists execution and operation state in §5 before dispatch;
+denials have durable receipts too. The current route returns a generated receipt ID for approved calls
+but does not persist that audit record. An approval does not prove provider work started or finished.
+The AgentCore interceptor Lambda stays
 thin: AgentCore's IAM gateway resource policy enforces the sole caller role **before** Lambda runs;
 the Lambda verifies the principal assertion's signature and re-checks tenant, method, tool and arguments.
 AgentCore's documented MCP interceptor event has request headers but **no authenticated IAM caller ARN**:
@@ -160,14 +184,15 @@ receipt id to the MCP result's `_meta.adp_receipt_id`, provider-error `data.adp_
 or streaming-frame `params._meta.adp_receipt_id` without discarding the provider response
 [TLS-S03, TLS-S10].
 
-**Second-fence assertion contract (TLS-S03):** The façade must call the gateway only after the ADP gateway
-has authorized the operation and written its audit receipt. The façade supplies `x-adp-tenant` and
+**Second-fence assertion contract (TLS-S03, TLS-S10):** After the ADP gateway authorizes the
+operation, the façade supplies `x-adp-tenant` and
 `x-adp-assertion` as request headers. The latter is base64url-encoded UTF-8 JSON with `claims` and a
 base64url `signature`. Claims are `caller_role_arn`, `principal` (`user_id`, `tenant_id`, `team_id`),
 `method`, `tool`, `arguments_sha256`, `receipt_id`, `issued_at` and `expires_at` (integer Unix seconds).
-`tool` is the MCP tool name for `tools/call`, or `tools/list` for discovery. Compute the digest over
+`tool` is the MCP tool name for `tools/call`, or `tools/list` for discovery. Current façade
+discovery uses the gateway's authorized catalog and does not call AgentCore `tools/list`. Compute the digest over
 `tools/call`'s `params.arguments` or `tools/list`'s `params` (default `{}`), serialized as UTF-8 JSON
-with sorted keys, compact separators and unescaped Unicode. The gateway caller role signs the same
+with sorted keys, compact separators and unescaped Unicode. The façade role signs the same
 canonical JSON of `claims` using KMS `RSASSA_PSS_SHA_256`; the Lambda verifies that signature with the
 configured key and requires a lifetime of at most 60 seconds. A missing/invalid signature, expiry or
 KMS failure yields `untrusted_assertion`; a mismatch with `x-adp-tenant` yields `tenant_mismatch`;
@@ -176,14 +201,14 @@ a different method, tool or argument digest yields `tool_mismatch`. Denials neve
 The platform output `assertion_signing_key_arn` identifies an asymmetric KMS key; the configured
 caller role alone is granted `kms:Sign`, and the Lambda execution role has `kms:Verify`.
 Set `ADP_TOOLS_ASSERTION_KEY_ARN` on the Lambda to that exact output and
-`ADP_TOOLS_GATEWAY_ROLE_ARN` to the same role allowed by the gateway resource policy.
+`ADP_TOOLS_FACADE_ROLE_ARN` to the same role allowed by the gateway resource policy.
 Configure the Lambda execution-role ARN in the platform's `interceptor_execution_role_arn` input
 when attaching an interceptor. `tools-interceptor-deploy.yml` refuses a new Lambda version if
 these environment settings are absent or point at another account/region; it does **not** set
 them automatically or prove the configured key matches the platform output. The resource policy
-and `pass_request_headers` gateway setting must also be deployed. The TLS-S10 façade assertion
-producer and live two-user evaluation are separate work; neither is established by this Lambda
-or mock-provider tests. AgentCore's documented MCP transformed request includes a body, not a
+and `pass_request_headers` gateway setting must also be deployed. The façade assertion producer
+is implemented in the repository; its key, resource policy and two-user behavior are not live-verified.
+AgentCore's documented MCP transformed request includes a body, not a
 confirmed header-forwarding contract to tool targets; `x-adp-principal`/`x-adp-receipt` target
 headers still need an integration proof before claiming that behavior.
 
@@ -231,8 +256,19 @@ The IaC-owned store has versioned schemas and conditional transitions for:
 | Provider session | Opaque public handle, private provider reference, owner/execution binding, provider deadline, cleanup status and stop/expiry evidence |
 | Artifact reference | Execution/operation binding, protected storage reference, content type, byte length, full-content SHA256, retention policy |
 
-TLS-S10 must record whether it extends existing storage or introduces a separate namespace/table, with
-scoped writer permissions, migration and rollback behavior. Existing Task records remain readable;
+**TLS-S10 ownership checkpoint:** A dedicated `adp-tools-<environment>-executions` DynamoDB
+table (not the Task/agent-authority table) stores schema-versioned execution IDs, canonical
+owner/tenant/team, verified run and workload binding or human caller, one frozen tool grant,
+deadline, generation and state. The façade creates a row before an approved provider call,
+limits its default deadline to 900 seconds or the earlier run expiry, and requires a matching
+owner, binding, tool and current gateway decision when resuming with `execution_id`.
+Refreshed bearer tokens resolve to the same canonical owner; a different run or user gets 404.
+The table has point-in-time recovery, a 30-day retention TTL separate from the work deadline,
+and prevent-destroy protection; its ARN is a reviewed input to the façade's exact-table
+GetItem/PutItem IRSA policy. An unset table or IAM input fails closed. This checkpoint does
+**not** implement stable operation IDs, safe replay, durable provider receipts/artifacts or
+independent cleanup; those remain necessary before provider lifecycle acceptance. A rollback
+must preserve this table and compatible recovery code for existing rows. Existing Task records remain readable;
 ownership namespaces cannot collide. Neither activity rows nor an in-memory MCP session replace this store.
 Foreign or mismatched handles return 404 without protected data. Public handles reveal no reusable provider
 credential. Changes to owner, run or generation cannot be supplied by model arguments.
@@ -283,6 +319,13 @@ operations map to the original owned async execution and preserve stdout, stderr
 recovery preserves operation ordering, view/candidate binding, bounded observations and artifact references;
 socket continuity after a consumer crash is not promised. Unknown state must remain recoverable even if the
 provider session itself cannot resume [TLS-S05-AC05–AC08].
+
+**Current source scope:** The façade rechecks live human membership or verified run identity for recovery,
+then matches the stored owner, tenant, tool, execution and run binding; recovery bypasses new tool grants and
+budget checks because it does not dispatch work. A confirmed operation exposes its stored JSON result as the
+`result` artifact, in base64 chunks of at most 8192 bytes with the full-result SHA256. Pending and unknown
+operations expose a receipt but no invented artifact. Provider-owned files, async result polling and browser
+artifacts still require provider adapter integration [TLS-S05]; local emulator tests are not live evidence.
 
 ### 5.4 Independent cleanup and provider bounds
 
@@ -390,16 +433,16 @@ stage flags and a `--plan` dry-run. `deploy-all.sh --tools-only` and the tools s
 so an operator on a laptop, a self-managed customer and the engine-triggered workflow run the same code [TLS-C08].
 
 **Build and test isolation.** The tools platform is a separate component, not a route group inside the gateway:
-`modules/tools/facade` (the planned façade service [TLS-S10]), `modules/tools/interceptor`, `modules/tools/platform` (Terraform) and
+`modules/tools/facade` (the façade service [TLS-S10]), `modules/tools/interceptor`, `modules/tools/platform` (Terraform) and
 `modules/tools/agentcore` (tool Lambdas). `tools-ci.yml` selects `modules/tools/**` changes for Ruff,
 façade/interceptor unit and contract tests, and a façade image build without a push. The image smoke
 build runs on the existing Docker-capable CodeBuild project with its nonpublishing PR role; ARC itself
 has no Docker daemon and no validation service is provisioned. Those façade test/build steps require
-the TLS-S10 service package; the merged workflow alone cannot run a façade release. The façade deployment
+the TLS-S10 service package; the workflow alone cannot prove a façade release. The façade deployment
 workflow selects `modules/tools/facade/**` (plus its own receipt helper and workflow) on `main` for dev;
-prod is dispatch-only. `gateway-ci.yml` filters are unchanged, so a façade-only PR does not select gateway
+prod is dispatch-only. `gateway-ci.yml` excludes façade-only paths, so those PRs do not select gateway
 CI. The TLS-C07 integration also changed the engine's gateway manifest and component mapping, which correctly
-selected gateway CI on that mixed PR. When implemented, the façade imports no gateway code — it calls the gateway's
+selected gateway CI on that mixed PR. The façade imports no gateway code — it calls the gateway's
 internal plane (`/internal/v1/tools/authorize`, vault broker routes) over HTTP, the same way the Lambda
 interceptor would have. Gateway-side changes for tools are deliberately small and few: the internal authorize
 route [TLS-S10], consent toggles [TLS-S08] and tenant entitlements [TLS-S17]; those three run gateway CI
@@ -636,9 +679,9 @@ checks the deployed target against that release.
 A PR touching `modules/tools/interceptor/**` or either interceptor workflow runs dedicated CI on
 `arc-runner-org`: ruff and pytest check the Lambda package against Gateway request and response
 examples before any release. The examples come from the AgentCore developer guide, **not** from a
-recorded deployed Gateway; TLS-S03 owns recording the real payload fixtures and implementing the
-principal-assertion policy. Until that policy lands, this Lambda denies every request rather than
-forwarding it. Deploying the fail-closed handler does not itself make the tools usable.
+recorded deployed Gateway. The handler now verifies the façade role, signature, tenant and tool
+binding, and denies missing or forged assertions. Deployment still requires the actual key and
+façade role configuration; a passing mock test does not make live tools usable.
 
 A merge to `main` changing the interceptor package, the shared deploy stage or the deployment workflow
 starts a **dev-only** deploy. The engine can also dispatch the workflow with its correlation and exact
@@ -697,6 +740,15 @@ Retain unknown receipts and reservation references for reconciliation. Do not de
 purge queue/session ownership or remove cleanup IAM merely because new traffic uses a previous image.
 Schema migrations must preserve old records and generation fences. If an older binary cannot safely read
 them, use the compatible recovery/cleanup runtime rather than rolling that path back blindly.
+
+The source-level admission-off checkpoint uses a reserved `CONTROL#admission-off` row in the
+existing execution table, without a retention TTL. An authorized operator writes the row before
+stopping admission; absence means enabled for compatible binaries. New claim and final-dispatch
+transactions conditionally check that it remains absent. The worker and authenticated recovery,
+artifact and close paths do not check this flag, and existing operation receipts remain in the
+same table. A dispatch already committed before the switch may still be in flight. Do not roll
+to a pre-checkpoint façade binary that ignores this row or remove the table/cleanup permissions;
+the release stage and any live migration still need independent compatibility verification.
 
 Only retire legacy direct access after existing sessions are drained or handled by a verified compatibility
 path. The REST `/tools/*` routes remain facade compatibility routes; retirement removes obsolete direct

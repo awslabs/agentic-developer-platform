@@ -10,7 +10,8 @@ from tools_interceptor.handler import _encoded, handler
 
 FIXTURES = Path(__file__).parent / "fixtures"
 KEY = b"unit-test-signing-key"
-ROLE = "arn:aws:iam::123456789012:role/example-gateway"
+ROLE = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
+GATEWAY_ROLE = "arn:aws:iam::123456789012:role/adp-dev-role-gateway-service"
 KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
 
 
@@ -29,7 +30,7 @@ def kms(monkeypatch):
             return {"SignatureValid": hmac.compare_digest(parameters["Signature"], expected)}
 
     monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", KEY_ARN)
-    monkeypatch.setenv("ADP_TOOLS_GATEWAY_ROLE_ARN", ROLE)
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", ROLE)
     monkeypatch.setattr(boto3, "client", lambda service: FakeKMS() if service == "kms" else None)
 
 
@@ -119,6 +120,7 @@ def test_signed_mismatches_never_forward(kms, monkeypatch, tenant, claims_update
 
 @pytest.mark.parametrize("claims_update", [
     {"caller_role_arn": "arn:aws:iam::123456789012:role/other"},
+    {"caller_role_arn": GATEWAY_ROLE},
     {"issued_at": 900, "expires_at": 930},
     {"issued_at": 1000, "expires_at": 1100},
     {"receipt_id": ""},
@@ -137,6 +139,24 @@ def test_tampered_signature_and_spoofed_role_header_never_forward(kms, monkeypat
     envelope["claims"]["principal"]["tenant_id"] = "other-tenant"
     headers["x-adp-assertion"] = _b64(_encoded(envelope))
     assert_denied(event, "untrusted_assertion")
+
+
+def test_forged_facade_claim_cannot_substitute_for_signature(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", claims_update={"caller_role_arn": GATEWAY_ROLE})
+    headers = event["mcp"]["gatewayRequest"]["headers"]
+    envelope = json.loads(base64.urlsafe_b64decode(headers["x-adp-assertion"] + "=="))
+    envelope["claims"]["caller_role_arn"] = ROLE
+    headers["x-adp-assertion"] = _b64(_encoded(envelope))
+    headers["x-adp-caller-role"] = ROLE
+    assert_denied(event, "untrusted_assertion")
+
+
+def test_legacy_gateway_role_setting_does_not_authorize_facade_claim(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    monkeypatch.delenv("ADP_TOOLS_FACADE_ROLE_ARN")
+    monkeypatch.setenv("ADP_TOOLS_GATEWAY_ROLE_ARN", ROLE)
+    assert_denied(signed_event("request.json"), "untrusted_assertion")
 
 
 def test_list_arguments_are_bound_to_signature(kms, monkeypatch):

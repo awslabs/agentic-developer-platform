@@ -54,7 +54,7 @@ resource "aws_iam_role_policy" "chat_worker_deny_direct_authority" {
     Statement = [{
       Effect = "Deny"
       Action = [
-        "bedrock:*", "dynamodb:*", "s3:*", "secretsmanager:*", "kms:*",
+        "bedrock:*", "bedrock-agentcore:*", "dynamodb:*", "s3:*", "secretsmanager:*", "kms:*",
         "execute-api:Invoke", "sts:AssumeRole", "iam:PassRole",
         "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:SendMessage"
       ]

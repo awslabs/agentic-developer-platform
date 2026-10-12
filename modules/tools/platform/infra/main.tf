@@ -1,3 +1,51 @@
+resource "aws_ecr_repository" "facade" {
+  name                 = "adp-tools-facade"
+  image_tag_mutability = "IMMUTABLE"
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_dynamodb_table" "executions" {
+  name         = "adp-tools-${var.environment}-executions"
+  billing_mode = "PAY_PER_REQUEST"
+  hash_key     = "execution_id"
+  attribute {
+    name = "execution_id"
+    type = "S"
+  }
+  attribute {
+    name = "cleanup_partition"
+    type = "S"
+  }
+  attribute {
+    name = "next_cleanup_at"
+    type = "N"
+  }
+  global_secondary_index {
+    name            = "cleanup-due"
+    hash_key        = "cleanup_partition"
+    range_key       = "next_cleanup_at"
+    projection_type = "ALL"
+  }
+  server_side_encryption {
+    enabled = true
+  }
+  point_in_time_recovery {
+    enabled = true
+  }
+  ttl {
+    attribute_name = "retention_ttl"
+    enabled        = true
+  }
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "aws_kms_key" "gateway" {
   description             = "AgentCore tools gateway (${var.environment})"
   enable_key_rotation     = true
@@ -34,9 +82,9 @@ resource "aws_kms_key" "assertion" {
         Resource  = "*"
       },
       {
-        Sid       = "SignFromGatewayOnly"
+        Sid       = "SignFromFacadeOnly"
         Effect    = "Allow"
-        Principal = { AWS = var.adp_gateway_role_arn }
+        Principal = { AWS = var.tools_facade_role_arn }
         Action    = "kms:Sign"
         Resource  = "*"
       },
@@ -162,9 +210,9 @@ locals {
     Version = "2012-10-17"
     Statement = [
       {
-        Sid       = "AllowADPGateway"
+        Sid       = "AllowToolsFacade"
         Effect    = "Allow"
-        Principal = { AWS = var.adp_gateway_role_arn }
+        Principal = { AWS = var.tools_facade_role_arn }
         Action    = "bedrock-agentcore:InvokeGateway"
         Resource  = aws_bedrockagentcore_gateway.tools.gateway_arn
       },
@@ -174,7 +222,7 @@ locals {
         Principal = "*"
         Action    = "bedrock-agentcore:InvokeGateway"
         Resource  = aws_bedrockagentcore_gateway.tools.gateway_arn
-        Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.adp_gateway_role_arn } }
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.tools_facade_role_arn } }
       }
     ]
   })

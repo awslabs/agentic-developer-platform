@@ -2,6 +2,14 @@ output "gateway_id" {
   value = aws_bedrockagentcore_gateway.tools.gateway_id
 }
 
+output "execution_table_name" {
+  value = aws_dynamodb_table.executions.name
+}
+
+output "execution_table_arn" {
+  value = aws_dynamodb_table.executions.arn
+}
+
 output "gateway_arn" {
   value = aws_bedrockagentcore_gateway.tools.gateway_arn
 }
@@ -12,7 +20,7 @@ output "gateway_url" {
 
 output "caller_role_arn" {
   description = "The ADP gateway role allowed to invoke this internal tools gateway."
-  value       = var.adp_gateway_role_arn
+  value       = var.tools_facade_role_arn
 }
 
 output "kms_key_arn" {

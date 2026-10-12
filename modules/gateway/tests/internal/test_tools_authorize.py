@@ -1,0 +1,394 @@
+"""A worker identity comes from a live run, not façade-supplied JSON."""
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.testclient import TestClient
+
+from src.agentauth.bootstrap import BootstrapRefusedError
+from src.agentauth.execution import ExecutionStateError
+from src.agentauth.run_credential import CredentialError
+from src.budget import enforcement_service
+from src.budget.config import BudgetConfig
+from src.budget.reservations import ReservationOutcome
+from src.internal import tools_authorize as routes
+from src.shared.database import get_db
+from src.shared.models.budget import BudgetUsage
+
+HUMAN = "00000000-0000-4000-8000-000000000001"
+BODY = {"schema_version": "1.0", "tool": "websearch___search", "arguments": {"query": "example"}}
+HEADERS = {"x-adp-run-credential": "credential-one", "x-adp-workload-token": "pod-one"}
+
+
+@pytest.fixture
+def decision_api(monkeypatch):
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/tools-facade")
+    monkeypatch.setattr(routes, "get_settings", lambda: object())
+    monkeypatch.setattr(
+        routes,
+        "verified_caller_identity",
+        lambda request, settings: "arn:aws:sts::123456789012:assumed-role/tools-facade/pod",
+    )
+    caller = SimpleNamespace(tenant_id="tenant-one", invocation_id="run-one")
+    grant = SimpleNamespace(authority=SimpleNamespace(org_id="tenant-one", human_id=HUMAN), expires_at=datetime.now(UTC) + timedelta(minutes=5))
+    runtime = SimpleNamespace(
+        authenticate=Mock(return_value=(SimpleNamespace(uid="pod-one"), caller, object(), grant)),
+        validate_flow=AsyncMock(),
+        store=SimpleNamespace(table="authority", client=object()),
+    )
+    db = SimpleNamespace(
+        scalar=AsyncMock(
+            return_value=SimpleNamespace(
+                user_kind="human",
+                is_shadow=False,
+                team_id="team-one",
+            )
+        )
+    )
+    policy = {
+        "status": "active",
+        "allowed_tools": ["websearch.search"],
+        "consented_tools": ["websearch.search"],
+        "tool_max_cost_usd": {"websearch.search": "0.05"},
+    }
+    read = Mock(return_value=policy)
+    monkeypatch.setattr(routes, "ToolsPolicyStore", lambda **kwargs: SimpleNamespace(get=read))
+    budget = AsyncMock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(routes, "BudgetEnforcementService", lambda: SimpleNamespace(check_budget_hierarchy=budget))
+    app = FastAPI()
+    app.include_router(routes.router, prefix="/internal/v1")
+
+    def verified_transport(request: Request):
+        request.state.token_context = SimpleNamespace(scope="internal")
+
+    app.dependency_overrides[routes.require_agent_transport] = verified_transport
+    app.dependency_overrides[routes.get_agent_runtime] = lambda: runtime
+    app.dependency_overrides[get_db] = lambda: db
+    return TestClient(app), runtime, read, policy, budget, db
+
+
+def test_verified_run_receives_only_server_resolved_principal(decision_api):
+    client, runtime, policy_read, _, budget, db = decision_api
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 200
+    assert reply.json()["schema_version"] == "1.0" and reply.json()["allowed"] is True
+    assert reply.json()["principal"] == {
+        "user_id": HUMAN,
+        "root_human_id": HUMAN,
+        "tenant_id": "tenant-one",
+        "team_id": "team-one",
+    }
+    assert reply.json()["receipt_id"]
+    assert reply.json()["run_expires_at"] > int(datetime.now(UTC).timestamp())
+    assert reply.json()["workload_id"] == "pod-one"
+    assert runtime.authenticate.call_count == 2
+    runtime.authenticate.assert_called_with("credential-one", "pod-one")
+    policy_read.assert_called_once_with(tenant_id="tenant-one", owner_id=HUMAN)
+    assert budget.await_count == 1 and db.scalar.await_count == 1
+
+
+def test_recovery_rechecks_run_without_new_tool_grant_or_budget(decision_api):
+    client, runtime, policy_read, policy, budget, _ = decision_api
+    policy["status"] = "disabled"
+    body = {"schema_version": "1.0", "action": "recover", "tool": BODY["tool"]}
+    reply = client.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)
+    assert reply.status_code == 200 and reply.json()["principal"]["user_id"] == HUMAN
+    assert runtime.authenticate.call_count == 2
+    policy_read.assert_not_called()
+    budget.assert_not_awaited()
+    for invalid in ({**body, "arguments": {"query": "example"}}, {"schema_version": "1.0", "action": "recover"}):
+        assert client.post("/internal/v1/tools/authorize", json=invalid, headers=HEADERS).status_code == 422
+    runtime.authenticate.side_effect = ExecutionStateError("execution_not_active:completed")
+    assert client.post("/internal/v1/tools/authorize", json=body, headers=HEADERS).status_code == 404
+    policy_read.assert_not_called()
+
+
+def test_recovery_rechecks_laptop_membership_without_policy(decision_api, monkeypatch):
+    client, _, policy_read, policy, budget, _ = decision_api
+    _, validator, member = bearer_identity(monkeypatch)
+    policy["status"] = "disabled"
+    body = {"schema_version": "1.0", "action": "recover", "tool": BODY["tool"]}
+    headers = {"x-adp-user-authorization": "Bearer signed-login"}
+    assert client.post("/internal/v1/tools/authorize", json=body, headers=headers).status_code == 200
+    assert validator.await_count == member.await_count == 2
+    policy_read.assert_not_called()
+    budget.assert_not_awaited()
+    member.side_effect = HTTPException(403, "membership revoked")
+    assert client.post("/internal/v1/tools/authorize", json=body, headers=headers).status_code == 403
+
+
+def test_close_rechecks_run_but_not_revoked_tool_policy(decision_api):
+    client, runtime, policy_read, policy, budget, _ = decision_api
+    policy["status"] = "disabled"
+    body = {"schema_version": "1.0", "action": "close", "tool": BODY["tool"]}
+    reply = client.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)
+    assert reply.status_code == 200 and reply.json()["principal"]["user_id"] == HUMAN
+    assert runtime.authenticate.call_count == 2
+    policy_read.assert_not_called()
+    budget.assert_not_awaited()
+    for invalid in ({**body, "arguments": {"query": "example"}}, {"schema_version": "1.0", "action": "close"}):
+        assert client.post("/internal/v1/tools/authorize", json=invalid, headers=HEADERS).status_code == 422
+    runtime.authenticate.side_effect = ExecutionStateError("execution_not_active:completed")
+    assert client.post("/internal/v1/tools/authorize", json=body, headers=HEADERS).status_code == 404
+
+
+def test_close_requires_current_human_membership_after_policy_revocation(decision_api, monkeypatch):
+    client, _, policy_read, policy, budget, _ = decision_api
+    _, validator, member = bearer_identity(monkeypatch)
+    policy["status"] = "disabled"
+    body = {"schema_version": "1.0", "action": "close", "tool": BODY["tool"]}
+    headers = {"x-adp-user-authorization": "Bearer signed-login"}
+    assert client.post("/internal/v1/tools/authorize", json=body, headers=headers).status_code == 200
+    assert validator.await_count == member.await_count == 2
+    policy_read.assert_not_called()
+    budget.assert_not_awaited()
+    member.side_effect = HTTPException(403, "membership revoked")
+    assert client.post("/internal/v1/tools/authorize", json=body, headers=headers).status_code == 403
+
+
+def bearer_identity(monkeypatch):
+    context = SimpleNamespace(user_id="login-subject", org_id="tenant-one", team_id="old-team", account_type="human", auth_source="jwt")
+    user = SimpleNamespace(id=HUMAN, user_kind="human", is_shadow=False, team_id="team-one")
+    validator = AsyncMock(return_value=context)
+    member = AsyncMock(return_value=(user, "membership-one", SimpleNamespace(id="team-one")))
+    monkeypatch.setattr(routes, "validate_cognito_jwt", validator)
+    monkeypatch.setattr(routes, "membership", member)
+    return context, validator, member
+
+
+def test_laptop_bearer_resolves_canonical_member_before_budget_and_receipt(decision_api, monkeypatch):
+    client, runtime, policy_read, _, budget, db = decision_api
+    context, validator, member = bearer_identity(monkeypatch)
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers={"x-adp-user-authorization": "Bearer signed-login"})
+    assert reply.status_code == 200
+    assert reply.json()["principal"] == {
+        "user_id": HUMAN,
+        "root_human_id": HUMAN,
+        "tenant_id": "tenant-one",
+        "team_id": "team-one",
+    }
+    assert reply.json()["receipt_id"]
+    assert validator.await_count == 2
+    validator.assert_awaited_with("Bearer signed-login")
+    member.assert_awaited_with(db, context, "tenant-one")
+    policy_read.assert_called_once_with(tenant_id="tenant-one", owner_id=HUMAN)
+    assert budget.await_count == 1
+    runtime.authenticate.assert_not_called()
+    db.scalar.assert_not_awaited()
+
+
+@pytest.mark.parametrize("request_body", [BODY, {"schema_version": "1.0", "action": "list"}])
+def test_foreign_tenant_bearer_denied_before_policy_or_provider(decision_api, monkeypatch, request_body):
+    client, runtime, policy_read, _, budget, _ = decision_api
+    _, _, member = bearer_identity(monkeypatch)
+    member.side_effect = HTTPException(403, "tenant_not_visible")
+    reply = client.post("/internal/v1/tools/authorize", json=request_body, headers={"x-adp-user-authorization": "Bearer foreign-tenant"})
+    assert reply.status_code == 403
+    policy_read.assert_not_called()
+    budget.assert_not_awaited()
+    runtime.authenticate.assert_not_called()
+
+
+def test_revoked_bearer_denied_before_policy(decision_api, monkeypatch):
+    client, _, policy_read, _, budget, _ = decision_api
+    _, validator, _ = bearer_identity(monkeypatch)
+    validator.side_effect = HTTPException(401, "expired")
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers={"x-adp-user-authorization": "Bearer revoked"})
+    assert reply.status_code == 403
+    policy_read.assert_not_called()
+    budget.assert_not_awaited()
+
+
+def test_catalog_intersects_entitlement_consent_and_budget(decision_api, monkeypatch):
+    client, runtime, policy_read, policy, budget, _ = decision_api
+    bearer_identity(monkeypatch)
+    policy["catalog"] = [
+        {"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}},
+        {"name": "browser___navigate", "description": "Browse", "inputSchema": {"type": "object"}},
+    ]
+    reply = client.post(
+        "/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers={"x-adp-user-authorization": "Bearer signed-login"}
+    )
+    assert reply.status_code == 200
+    assert reply.json()["tools"] == policy["catalog"][:1]
+    assert reply.json()["principal"]["user_id"] == HUMAN
+    assert budget.await_count == 1
+    policy_read.assert_called_once()
+    runtime.authenticate.assert_not_called()
+
+
+def test_catalog_budget_refusal_omits_unaffordable_tool(decision_api, monkeypatch):
+    client, _, _, policy, budget, _ = decision_api
+    bearer_identity(monkeypatch)
+    policy["catalog"] = [{"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}}]
+    budget.return_value = SimpleNamespace(allowed=False)
+    reply = client.post(
+        "/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers={"x-adp-user-authorization": "Bearer signed-login"}
+    )
+    assert reply.status_code == 200 and reply.json()["tools"] == []
+
+
+@pytest.mark.parametrize("bearer", [False, True])
+def test_repeated_discovery_checks_ledger_without_reserving_paid_budget(decision_api, monkeypatch, bearer):
+    client, _, _, policy, _, _ = decision_api
+    headers = HEADERS
+    if bearer:
+        bearer_identity(monkeypatch)
+        headers = {"x-adp-user-authorization": "Bearer signed-login"}
+    policy["catalog"] = [
+        {"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}},
+        {"name": "browser___navigate", "description": "Browse", "inputSchema": {"type": "object"}},
+    ]
+    policy["allowed_tools"].append("browser.navigate")
+    policy["consented_tools"].append("browser.navigate")
+    policy["tool_max_cost_usd"]["browser.navigate"] = "0.20"
+    budget_row = SimpleNamespace(budget_amount_usd=Decimal("0.10"), enforcement_mode="hard")
+    usage_row = SimpleNamespace(total_cost_usd=Decimal("0"))
+
+    async def ledger_read(statement):
+        row = usage_row if statement.column_descriptions[0]["entity"] is BudgetUsage else budget_row
+        return Mock(scalar_one_or_none=Mock(return_value=row))
+
+    ledger = SimpleNamespace(execute=AsyncMock(side_effect=ledger_read))
+    reservations = SimpleNamespace(enabled=True, reserve=AsyncMock(return_value=ReservationOutcome(admitted=True)), observe=AsyncMock())
+    service = enforcement_service.BudgetEnforcementService(db_session=ledger, reservations=reservations)
+    monkeypatch.setattr(enforcement_service, "budget_config", BudgetConfig(budget_check_enabled=True, budget_reservation_enabled=True))
+    monkeypatch.setattr(service, "_check_person_budget_contained", AsyncMock(return_value=None))
+    monkeypatch.setattr(service, "_note_check_succeeded", AsyncMock())
+    monkeypatch.setattr(routes, "BudgetEnforcementService", lambda: service)
+    for _ in range(2):
+        reply = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
+        assert reply.status_code == 200 and reply.json()["tools"] == policy["catalog"][:1]
+    assert ledger.execute.await_count > 0
+    reservations.reserve.assert_not_awaited()
+    reservations.observe.assert_not_awaited()
+    paid = client.post("/internal/v1/tools/authorize", json=BODY, headers=headers)
+    assert paid.status_code == 200
+    reservations.reserve.assert_awaited_once()
+    request_id, cost, targets = reservations.reserve.await_args.args
+    assert request_id == paid.json()["receipt_id"] and cost == Decimal("0.05") and targets
+    usage_row.total_cost_usd = Decimal("0.10")
+    unavailable = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
+    assert unavailable.status_code == 200 and unavailable.json()["tools"] == []
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=headers).status_code == 403
+    assert client.post("/internal/v1/tools/authorize", json={**BODY, "reserve": False}, headers=headers).status_code == 422
+    assert reservations.reserve.await_count == 1
+
+
+def test_malformed_grants_never_expose_catalog(decision_api, monkeypatch):
+    client, _, _, policy, budget, _ = decision_api
+    bearer_identity(monkeypatch)
+    policy["allowed_tools"] = "websearch.search"
+    policy["catalog"] = [{"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}}]
+    reply = client.post(
+        "/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers={"x-adp-user-authorization": "Bearer signed-login"}
+    )
+    assert reply.status_code == 503
+    budget.assert_not_awaited()
+
+
+def test_mixed_or_duplicate_credentials_denied_before_validation(decision_api, monkeypatch):
+    client, _, policy_read, _, _, _ = decision_api
+    _, validator, _ = bearer_identity(monkeypatch)
+    for headers in (
+        {"x-adp-user-authorization": "Bearer signed-login", **HEADERS},
+        [("x-adp-user-authorization", "Bearer signed-login"), ("x-adp-user-authorization", "Bearer another")],
+    ):
+        reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=headers)
+        assert reply.status_code == 403
+    validator.assert_not_awaited()
+    policy_read.assert_not_called()
+
+
+def test_malformed_list_body_cannot_bypass_tool_validation(decision_api):
+    client, _, _, _, _, _ = decision_api
+    for body in (
+        {"schema_version": "1.0", "action": "list", "tool": "websearch___search"},
+        {"schema_version": "1.0", "action": "list", "arguments": {"query": "all"}},
+    ):
+        assert client.post("/internal/v1/tools/authorize", json=body, headers=HEADERS).status_code == 422
+
+
+def test_wrong_facade_role_refused_before_run_or_policy(decision_api, monkeypatch):
+    client, runtime, policy_read, _, budget, _ = decision_api
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda request, settings: "arn:aws:sts::123456789012:assumed-role/other/pod")
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 403
+    runtime.authenticate.assert_not_called()
+    policy_read.assert_not_called()
+    budget.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        CredentialError("expired credential"),
+        BootstrapRefusedError("ended grant"),
+        ExecutionStateError("execution_not_active:cancelled"),
+    ],
+)
+def test_expired_run_cannot_reach_policy_or_provider(decision_api, refusal):
+    client, runtime, policy_read, _, budget, _ = decision_api
+    runtime.authenticate.side_effect = refusal
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 404 and reply.json()["detail"] == "unknown_run"
+    policy_read.assert_not_called()
+    budget.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        BootstrapRefusedError("lease ended"),
+        ExecutionStateError("execution_not_active:completed"),
+    ],
+)
+def test_lease_ending_after_policy_recheck_denies_without_decision(decision_api, refusal):
+    client, runtime, policy_read, _, budget, _ = decision_api
+    runtime.authenticate.side_effect = [runtime.authenticate.return_value, refusal]
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 404 and reply.json()["detail"] == "unknown_run"
+    assert runtime.authenticate.call_count == 2
+    policy_read.assert_called_once()
+    budget.assert_awaited_once()
+
+
+@pytest.mark.parametrize("restriction", ["allowed_tools", "consented_tools", "status"])
+def test_missing_entitlement_or_consent_refused(decision_api, restriction):
+    client, _, _, policy, budget, _ = decision_api
+    policy[restriction] = "disabled" if restriction == "status" else []
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 403
+    budget.assert_not_awaited()
+
+
+def test_missing_or_invalid_provider_ceiling_refused(decision_api):
+    client, _, _, policy, budget, _ = decision_api
+    for ceiling in ({}, {"websearch.search": "NaN"}, {"websearch.search": "-1"}):
+        policy["tool_max_cost_usd"] = ceiling
+        assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 403
+    budget.assert_not_awaited()
+
+
+def test_budget_denial_and_wrong_tenant_fail_closed(decision_api):
+    client, runtime, _, _, budget, _ = decision_api
+    budget.return_value = SimpleNamespace(allowed=False)
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 403
+    budget.reset_mock()
+    runtime.authenticate.return_value[1].tenant_id = "other-tenant"
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 404
+    budget.assert_not_awaited()
+
+
+def test_caller_cannot_supply_identity_or_unsupported_contract(decision_api):
+    client, _, _, _, _, _ = decision_api
+    assert client.post("/internal/v1/tools/authorize", json={**BODY, "user_id": HUMAN}, headers=HEADERS).status_code == 422
+    assert client.post("/internal/v1/tools/authorize", json={**BODY, "schema_version": "2.0"}, headers=HEADERS).status_code == 422
+
+
+def test_internal_router_exposes_authorize_once():
+    from src.internal.routes import router
+
+    assert [route.path for route in router.routes].count("/internal/v1/tools/authorize") == 1

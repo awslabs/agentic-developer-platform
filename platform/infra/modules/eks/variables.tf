@@ -1,3 +1,33 @@
+variable "tools_agentcore_gateway_arn" {
+  description = "Reviewed AgentCore tools gateway ARN; empty disables façade invocation until provisioned."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_agentcore_gateway_arn == "" || can(regex("^arn:aws:bedrock-agentcore:[a-z0-9-]+:[0-9]{12}:gateway/[A-Za-z0-9_-]+$", var.tools_agentcore_gateway_arn))
+    error_message = "Supply one specific AgentCore tools gateway ARN."
+  }
+}
+
+variable "tools_execution_table_arn" {
+  description = "Reviewed dedicated tools execution table ARN; empty disables façade storage access."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_execution_table_arn == "" || can(regex("^arn:aws:dynamodb:[a-z0-9-]+:[0-9]{12}:table/adp-tools-(dev|prod)-executions$", var.tools_execution_table_arn))
+    error_message = "Supply only the dedicated tools execution table ARN."
+  }
+}
+
+variable "tools_internal_authorize_api_arn" {
+  description = "Specific internal tools-authorization POST route used by the façade; empty disables API invocation."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_internal_authorize_api_arn == "" || can(regex("^arn:aws:execute-api:[a-z0-9-]+:[0-9]{12}:[a-z0-9]+/[a-z0-9-]+/POST/internal/v1/tools/authorize$", var.tools_internal_authorize_api_arn))
+    error_message = "Supply only the internal tools-authorization POST execution ARN."
+  }
+}
+
 variable "environment" {
   type        = string
   description = "Environment name (dev, test, prod)"

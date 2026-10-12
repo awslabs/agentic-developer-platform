@@ -106,6 +106,34 @@ spec:
   rules:
     - http:
         paths:
+          - path: /api/agent/tools
+            pathType: Prefix
+            backend:
+              service:
+                name: tools-facade
+                port:
+                  number: 80
+          - path: /api/tools
+            pathType: Prefix
+            backend:
+              service:
+                name: tools-facade
+                port:
+                  number: 80
+          - path: /agent/tools
+            pathType: Prefix
+            backend:
+              service:
+                name: tools-facade
+                port:
+                  number: 80
+          - path: /tools
+            pathType: Prefix
+            backend:
+              service:
+                name: tools-facade
+                port:
+                  number: 80
           - path: /
             pathType: Prefix
             backend:

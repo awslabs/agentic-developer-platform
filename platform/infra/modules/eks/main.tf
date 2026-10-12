@@ -317,6 +317,121 @@ locals {
   oidc_issuer = replace(aws_eks_cluster.main.identity[0].oidc[0].issuer, "https://", "")
 }
 
+resource "aws_iam_role" "tools_facade_irsa" {
+  permissions_boundary = var.automation_permissions_boundary_arn
+  name                 = "${var.name_prefix}-role-tools-facade"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Federated = aws_iam_openid_connect_provider.cluster.arn }
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Condition = { StringEquals = {
+        "${local.oidc_issuer}:aud" = "sts.amazonaws.com"
+        "${local.oidc_issuer}:sub" = "system:serviceaccount:adp-gateway:tools-facade"
+      } }
+    }]
+  })
+  tags = merge(var.common_tags, { Purpose = "tools-facade-irsa" })
+}
+
+resource "aws_iam_role_policy" "tools_facade_invoke" {
+  count = var.tools_agentcore_gateway_arn != "" ? 1 : 0
+  name  = "${var.name_prefix}-policy-tools-facade-invoke"
+  role  = aws_iam_role.tools_facade_irsa.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["bedrock-agentcore:InvokeGateway"]
+      Resource = var.tools_agentcore_gateway_arn
+    }]
+  })
+  lifecycle {
+    precondition {
+      condition     = startswith(var.tools_agentcore_gateway_arn, "arn:aws:bedrock-agentcore:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:gateway/")
+      error_message = "Only the gateway in this EKS cluster's account and region may be invoked."
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "tools_facade_authorize" {
+  count = var.tools_internal_authorize_api_arn != "" ? 1 : 0
+  name  = "${var.name_prefix}-policy-tools-facade-authorize"
+  role  = aws_iam_role.tools_facade_irsa.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["execute-api:Invoke"]
+      Resource = var.tools_internal_authorize_api_arn
+    }]
+  })
+  lifecycle {
+    precondition {
+      condition     = startswith(var.tools_internal_authorize_api_arn, "arn:aws:execute-api:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:")
+      error_message = "Only the internal tools route in this account and region may be invoked."
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "tools_facade_executions" {
+  count = var.tools_execution_table_arn != "" ? 1 : 0
+  name  = "${var.name_prefix}-policy-tools-facade-executions"
+  role  = aws_iam_role.tools_facade_irsa.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["dynamodb:ConditionCheckItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+      Resource = var.tools_execution_table_arn
+    }]
+  })
+  lifecycle {
+    precondition {
+      condition     = var.tools_execution_table_arn == "arn:aws:dynamodb:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:table/adp-tools-${var.environment}-executions"
+      error_message = "Only this environment's tools execution table may be accessed."
+    }
+  }
+}
+
+resource "aws_iam_role" "tools_reconciler_irsa" {
+  permissions_boundary = var.automation_permissions_boundary_arn
+  name                 = "${var.name_prefix}-role-tools-reconciler"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Federated = aws_iam_openid_connect_provider.cluster.arn }
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Condition = { StringEquals = {
+        "${local.oidc_issuer}:aud" = "sts.amazonaws.com"
+        "${local.oidc_issuer}:sub" = "system:serviceaccount:adp-gateway:tools-facade-reconciler"
+      } }
+    }]
+  })
+  tags = merge(var.common_tags, { Purpose = "tools-reconciler-irsa" })
+}
+
+resource "aws_iam_role_policy" "tools_reconciler" {
+  count = var.tools_execution_table_arn != "" ? 1 : 0
+  name  = "${var.name_prefix}-policy-tools-reconciler"
+  role  = aws_iam_role.tools_reconciler_irsa.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      { Effect = "Allow", Action = ["dynamodb:Query"], Resource = "${var.tools_execution_table_arn}/index/cleanup-due" },
+      { Effect = "Allow", Action = ["dynamodb:UpdateItem"], Resource = var.tools_execution_table_arn }
+    ]
+  })
+  lifecycle {
+    precondition {
+      condition     = var.tools_execution_table_arn == "arn:aws:dynamodb:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:table/adp-tools-${var.environment}-executions"
+      error_message = "Only this environment's tools execution table may be reconciled."
+    }
+  }
+}
+
 resource "aws_iam_role" "gateway_service_irsa" {
   permissions_boundary = var.automation_permissions_boundary_arn
   name                 = "${var.name_prefix}-role-gateway-service"

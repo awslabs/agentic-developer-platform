@@ -20,12 +20,12 @@ variable "environment" {
   }
 }
 
-variable "adp_gateway_role_arn" {
-  description = "The one ADP gateway role permitted to invoke this gateway."
+variable "tools_facade_role_arn" {
+  description = "The dedicated tools façade role permitted to invoke this gateway."
   type        = string
   validation {
-    condition     = can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", var.adp_gateway_role_arn)) && startswith(var.adp_gateway_role_arn, "arn:aws:iam::${var.aws_account_id}:role/")
-    error_message = "Supply one explicit ADP gateway IAM role ARN in the target account."
+    condition     = var.tools_facade_role_arn == "arn:aws:iam::${var.aws_account_id}:role/adp-${var.environment}-role-tools-facade"
+    error_message = "Supply the dedicated tools façade IAM role ARN in the target account."
   }
 }
 

@@ -1,7 +1,6 @@
 """Keep the tools PR lane independent of gateway CI."""
 
 import os
-import re
 import shlex
 import subprocess
 import textwrap
@@ -16,26 +15,35 @@ WORKFLOWS = Path(__file__).resolve().parents[2] / ".github/workflows"
 
 
 def _pull_request_paths(workflow: str) -> list[str]:
-    source = (WORKFLOWS / workflow).read_text()
-    pull_request = re.search(
-        r"^  pull_request:\n    paths:\n((?:      - .*\n)+)", source, re.MULTILINE
-    )
-    assert pull_request, f"{workflow} must filter pull requests"
-    return re.findall(
-        r"^      - ['\"]?([^'\"\n]+)['\"]?$", pull_request.group(1), re.MULTILINE
-    )
+    source = yaml.load((WORKFLOWS / workflow).read_text(), Loader=yaml.BaseLoader)
+    paths = source["on"]["pull_request"]["paths"]
+    assert isinstance(paths, list), f"{workflow} must filter pull requests"
+    return paths
 
 
 def _selected(paths: list[str], changed_file: str) -> bool:
-    return any(
-        fnmatchcase(changed_file, path) for path in paths if not path.startswith("!")
-    )
+    selected = False
+    for path in paths:
+        if fnmatchcase(changed_file, path.removeprefix("!")):
+            selected = not path.startswith("!")
+    return selected
 
 
-def test_facade_only_change_selects_tools_but_not_gateway_ci():
-    changed_file = "modules/tools/facade/service.py"
+@pytest.mark.parametrize(
+    "changed_file",
+    [
+        "modules/tools/facade/pyproject.toml",
+        "modules/tools/facade/tools_facade/server.py",
+        "modules/tools/facade/tests/test_workload.py",
+        "modules/tools/facade/Dockerfile",
+        "modules/tools/facade/k8s/deployment.yaml",
+    ],
+)
+def test_facade_only_change_selects_tools_but_not_gateway_ci(changed_file):
+    gateway_paths = _pull_request_paths("gateway-ci.yml")
+    assert "!modules/tools/facade/**" in gateway_paths
     assert _selected(_pull_request_paths("tools-ci.yml"), changed_file)
-    assert not _selected(_pull_request_paths("gateway-ci.yml"), changed_file)
+    assert not _selected(gateway_paths, changed_file)
 
 
 def test_tools_ci_runs_real_checks_without_publishing():
@@ -199,3 +207,9 @@ def test_smoke_buildspec_runs_without_a_daemon_or_publish_credentials(tmp_path):
     )
     assert result.returncode != 0
     assert not calls.exists()
+
+
+def test_gateway_source_still_runs_gateway_but_not_tools_ci():
+    changed_file = "modules/gateway/src/internal/tools_authorize.py"
+    assert _selected(_pull_request_paths("gateway-ci.yml"), changed_file)
+    assert not _selected(_pull_request_paths("tools-ci.yml"), changed_file)

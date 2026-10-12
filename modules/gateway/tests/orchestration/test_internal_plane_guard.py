@@ -68,6 +68,7 @@ INTERNAL_ROUTE_MODULES = (
 # requires adding it here — and that is the review moment where someone must
 # confirm the route does not read or write promotion state.
 EXPECTED_INTERNAL_ROUTES = {
+    ("/internal/v1/tools/authorize", "POST"),
     ("/internal/v1/issue-magic-link", "POST"),
     ("/internal/v1/resolve-user", "POST"),
     ("/internal/v1/resolve-installation", "POST"),

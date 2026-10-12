@@ -20,13 +20,39 @@ mock_provider "aws" {
   }
 }
 
+run "deny_other_same_account_caller" {
+  command = plan
+  variables {
+    tools_facade_role_arn = "arn:aws:iam::123456789012:role/adp-dev-role-gateway-service"
+  }
+  expect_failures = [var.tools_facade_role_arn]
+}
+
 variables {
-  aws_account_id       = "123456789012"
-  adp_gateway_role_arn = "arn:aws:iam::123456789012:role/adp-gateway"
+  aws_account_id        = "123456789012"
+  tools_facade_role_arn = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
 }
 
 run "gateway_without_targets" {
   command = apply
+
+  assert {
+    condition     = aws_ecr_repository.facade.name == "adp-tools-facade" && aws_ecr_repository.facade.image_tag_mutability == "IMMUTABLE"
+    error_message = "The façade must publish to its own immutable ECR repository."
+  }
+
+  assert {
+    condition = (
+      aws_dynamodb_table.executions.hash_key == "execution_id" &&
+      aws_dynamodb_table.executions.point_in_time_recovery[0].enabled &&
+      aws_dynamodb_table.executions.ttl[0].attribute_name == "retention_ttl" &&
+      anytrue([for index in aws_dynamodb_table.executions.global_secondary_index :
+        index.name == "cleanup-due" && index.hash_key == "cleanup_partition" && index.range_key == "next_cleanup_at"
+      ]) &&
+      output.execution_table_name == "adp-tools-dev-executions"
+    )
+    error_message = "Tool executions must use their own recoverable durable table."
+  }
 
   assert {
     condition     = aws_bedrockagentcore_gateway.tools.name == "adp-tools" && aws_bedrockagentcore_gateway.tools.authorizer_type == "AWS_IAM"
@@ -44,7 +70,7 @@ run "gateway_without_targets" {
       length(aws_bedrockagentcore_gateway.tools.interceptor_configuration) == 0 &&
       length(aws_iam_role_policy.gateway_interceptor) == 0 &&
       length(aws_kms_key.assertion) == 0 &&
-      output.caller_role_arn == var.adp_gateway_role_arn
+      output.caller_role_arn == var.tools_facade_role_arn
     )
     error_message = "The gateway must enable semantic search, sessions and streaming without a future interceptor."
   }
@@ -53,16 +79,16 @@ run "gateway_without_targets" {
       jsondecode(aws_iam_role.gateway.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == var.aws_account_id &&
       jsondecode(aws_iam_role.gateway.assume_role_policy).Statement[0].Condition.ArnLike["aws:SourceArn"] == "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:gateway/adp-tools-*" &&
       startswith(aws_bedrockagentcore_gateway.tools.gateway_arn, "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:gateway/adp-tools-") &&
-      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.adp_gateway_role_arn &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.tools_facade_role_arn &&
       !contains(keys(jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0]), "Condition")
     )
     error_message = "Only this account's AgentCore tools gateway may assume its role; direct calls allow only the ADP gateway role."
   }
   assert {
     condition = (
-      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.adp_gateway_role_arn &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.tools_facade_role_arn &&
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Effect == "Deny" &&
-      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] == var.adp_gateway_role_arn
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] == var.tools_facade_role_arn
     )
     error_message = "The gateway policy must allow the ADP role and explicitly deny all other callers."
   }
@@ -75,16 +101,16 @@ run "gateway_without_targets" {
 run "deny_crew_pod_role" {
   command = apply
   variables {
-    adp_gateway_role_arn = "arn:aws:iam::123456789012:role/adp-gateway-service"
+    tools_facade_role_arn = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
   }
   assert {
     condition = (
-      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.adp_gateway_role_arn &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.tools_facade_role_arn &&
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Principal == "*" &&
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Effect == "Deny" &&
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Action == "bedrock-agentcore:InvokeGateway" &&
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Resource == aws_bedrockagentcore_gateway.tools.gateway_arn &&
-      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] == var.adp_gateway_role_arn &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] == var.tools_facade_role_arn &&
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] != "arn:aws:iam::123456789012:role/crew-pod"
     )
     error_message = "The gateway must explicitly deny InvokeGateway to a different role, including crew pods."
@@ -133,9 +159,9 @@ run "deny_incomplete_login_reference" {
 run "deny_other_account_caller" {
   command = plan
   variables {
-    adp_gateway_role_arn = "arn:aws:iam::000000000000:role/adp-gateway"
+    tools_facade_role_arn = "arn:aws:iam::000000000000:role/adp-dev-role-tools-facade"
   }
-  expect_failures = [var.adp_gateway_role_arn]
+  expect_failures = [var.tools_facade_role_arn]
 }
 
 run "deny_other_account_target" {
@@ -174,7 +200,7 @@ run "configured_interceptor" {
       aws_kms_key.assertion[0].key_usage == "SIGN_VERIFY" &&
       aws_kms_key.assertion[0].customer_master_key_spec == "RSA_2048" &&
       !contains(jsondecode(aws_kms_key.assertion[0].policy).Statement[0].Action, "kms:Sign") &&
-      jsondecode(aws_kms_key.assertion[0].policy).Statement[1].Principal.AWS == var.adp_gateway_role_arn &&
+      jsondecode(aws_kms_key.assertion[0].policy).Statement[1].Principal.AWS == var.tools_facade_role_arn &&
       jsondecode(aws_kms_key.assertion[0].policy).Statement[1].Action == "kms:Sign" &&
       jsondecode(aws_kms_key.assertion[0].policy).Statement[2].Principal.AWS == var.interceptor_execution_role_arn &&
       !contains(jsondecode(aws_kms_key.assertion[0].policy).Statement[2].Action, "kms:Sign") &&

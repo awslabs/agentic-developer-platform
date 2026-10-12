@@ -11,8 +11,10 @@ in Chief-of-Staff pods and in engine workers — through one authenticated layer
 
 ## Using the tools
 
-**Today** the tools are reachable only by engine workers (IAM roles with a live Task). There is no laptop or
-Chief-of-Staff path yet.
+**Deployed availability is not yet verified.** Existing Task-based REST tools remain the known
+engine-worker path. The repository now includes a separate tools façade, but its image and policy
+configuration must be deployed and L1 evaluated before laptops or Chief-of-Staff pods can use it.
+The laptop `adp mcp` shim is separate work; the commands below are planned, not tested setup steps.
 
 The [gateway foundation pipeline](architecture.md#gateway-foundation-pipeline-tls-c02) is a separate
 deployment step: PRs plan the AgentCore gateway without applying; reviewed main pushes deploy to dev,
@@ -21,10 +23,55 @@ caller role and KMS key in SSM; a drift job flags unreviewed infrastructure chan
 semantic search, sessions and streaming, but an interceptor is attached only when a later release supplies
 its Lambda ARN. This does not add a second login, client ID or direct AgentCore URL for laptops or pods.
 Its code or an open PR does not mean the gateway is deployed, or that laptop tools work; those journeys
-require the façade, interceptor and live L1 verification. The interceptor code verifies a
-KMS-signed, tenant-and-tool-bound assertion only after AgentCore's IAM resource policy restricts
-the gateway caller role; it does not create entitlements or receipts. Its signer in the façade
-and deployed two-user proof remain part of the later integration and L1 evaluation.
+require the façade, interceptor and live L1 verification. The façade asks the gateway's internal
+plane for each tool decision and receives a human-rooted principal and receipt ID only if policy,
+consent and budget allow it; there is no production policy writer yet. The façade signs the
+tenant-and-tool-bound assertion for AgentCore. AgentCore's IAM resource policy permits only the
+façade role, and the interceptor verifies the signature and binding. None of these source checks
+establishes a deployed two-user proof or durable authorization-audit storage.
+
+The implemented but not yet live routes behind the same ADP domain are `GET /agent/tools` for
+entitled discovery and `POST /agent/tools/call` for named tool calls. Laptops send the existing `adp login` bearer through
+CloudFront `/api/*`; EKS agents use SigV4 through API Gateway with a human-rooted run credential
+and workload proof. Existing `POST /tools/{tool}` paths remain as façade compatibility routes;
+the gateway denies an expired or ended run before the façade forwards another call. Clients never
+receive the AgentCore URL or signing key.
+
+An approved call now returns an opaque `execution_id`. Passing it on a later call requires
+the same canonical user, tool and (for pods) verified run and workload; a refreshed login token
+can resolve to the same user. Calls require a stable UUID `request_id`. The façade atomically
+records the request and a receipt before forwarding: repeating the same ID and payload returns
+the original receipt without invoking the provider again; changing the payload returns 409.
+A receipt with `unknown` status means the provider outcome is uncertain, **not** that the
+operation is safe to resubmit. Retrying with a new ID may repeat paid work. The source now exposes
+`GET /agent/tools/executions/{execution_id}/operations/{request_id}?tool={tool}` for the original
+receipt and `GET /agent/tools/executions/{execution_id}/operations/{request_id}/artifacts/result?tool={tool}`
+for bounded chunks of the stored JSON result (base64 bytes, default/max 8192 bytes, full SHA256).
+Both require fresh bearer or verified run identity and the original owner, tenant, tool, execution
+and run binding; confirmed receipts remain readable when an execution closes. Recovery does not
+dispatch provider work or require a new paid-tool grant. External provider files are not yet
+materialized as artifacts; owned provider cleanup is also future work. This source behavior has
+not been evaluated on a deployed target.
+
+The separate source-level deadline worker can fence an execution after its stored deadline;
+its cleanup status remains unknown without provider stop or independently verified expiry.
+This is not evidence that a provider session has stopped. Early revocation cleanup and a
+provisioned provider-stop path remain outstanding.
+The authenticated owner can also request `POST /agent/tools/executions/{execution_id}/close?tool={tool}`
+with a current bearer identity or verified run binding, even after the paid-tool policy is
+revoked. Close conditionally fences new dispatch and repeated owner requests return the stored
+state with `cleanup_status=unknown`; an already dispatched call may still be in flight. Close
+does not prove that the provider stopped, and other users or runs cannot close the execution.
+
+An admission-off checkpoint in the execution table blocks **new** claims and final dispatch
+without deleting that table. A trusted operator can persist the reserved `CONTROL#admission-off`
+row (key `execution_id`); absence of the row means admission is on. A compatible façade checks
+the row in the same durable transaction as each new claim or dispatch, including across restarts.
+Recovery reads, stored-result chunks, owner close, late result recording and the separate deadline
+worker continue while admission is off. A claim made before the switch can remain `pending`, and a
+dispatch committed before it can remain `unknown`; neither receipt is cleared or replayed. This
+source-level check does not make an older, admission-unaware image safe to roll back to: preserve
+the compatible recovery/cleanup runtime and verify rollout ordering before any live rollback.
 
 For operators, the [tools module entry point](architecture.md#gateway-foundation-pipeline-tls-c02) now
 selects guarded deploy stages, and `platform/scripts/deploy-all.sh --tools-only --ci` checks prerequisites

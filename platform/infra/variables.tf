@@ -4,6 +4,24 @@ variable "aws_region" {
   default     = "us-east-1"
 }
 
+variable "tools_execution_table_arn" {
+  description = "Reviewed dedicated tools execution table ARN; empty disables façade storage access."
+  type        = string
+  default     = ""
+}
+
+variable "tools_internal_authorize_api_arn" {
+  description = "Reviewed execution ARN for the internal tools-authorization POST route."
+  type        = string
+  default     = ""
+}
+
+variable "tools_agentcore_gateway_arn" {
+  description = "Specific AgentCore tools gateway ARN for the façade role; empty keeps invocation disabled."
+  type        = string
+  default     = ""
+}
+
 variable "environment" {
   description = "Environment name (dev, staging, prod)"
   type        = string
