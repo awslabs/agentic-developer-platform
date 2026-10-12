@@ -175,6 +175,7 @@ def transition(
     reason: str,
     stalled_review_authorized: bool = False,
     developer_retry_authorized: bool = False,
+    operations_retry_authorized: bool = False,
 ) -> TransitionResult:
     """Guard one node state change. Every engine state change goes through here.
 
@@ -189,6 +190,8 @@ def transition(
 
         developer_retry_authorized: Internal proof from settled developer recovery;
             permits FAILED -> READY within the accepted repair allowance only.
+        operations_retry_authorized: Internal proof from an authenticated completed
+            operations report with an unverified runtime and a settled claim.
 
     Returns:
         A `TransitionResult`. On success `allowed` is True and `new_state` is
@@ -224,7 +227,12 @@ def transition(
 
     # Only the settled-failure recovery pass supplies this proof. Halt, gate,
     # success and ordinary service-driven resume remain forbidden.
-    if developer_retry_authorized and actor_kind is ActorKind.SERVICE and from_state is NodeState.FAILED and to_state is NodeState.READY:
+    if (
+        (developer_retry_authorized or operations_retry_authorized)
+        and actor_kind is ActorKind.SERVICE
+        and from_state is NodeState.FAILED
+        and to_state is NodeState.READY
+    ):
         permitted_actors = _ENGINE_OR_HUMAN
 
     if actor_kind not in permitted_actors:

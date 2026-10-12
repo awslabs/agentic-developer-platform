@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
@@ -254,9 +255,15 @@ async def test_receipt_backed_result_records_ids_after_authenticated_report(sess
         status="succeeded",
         attempt=1,
         detail={"deployment_receipt": receipt},
+        receipt_ref="unverified",
     )
     session.add(receipt_action)
     await session.flush()
+    assert await observed_operations_evidence(session, node, dispatch) == (None, "evidence_missing")
+    receipt_action.receipt_ref = receipt_action.operation_key
+    workflow.kind = "unverified_workflow"
+    assert await observed_operations_evidence(session, node, dispatch) == (None, "evidence_missing")
+    workflow.kind = "deployment_workflow"
     evidence_ids = sorted([receipt_id, str(receipt_action.id)])
     await observe_results(session)
     assert (await session.get(OrchestrationNode, node.id)).state == "passed"
@@ -322,8 +329,11 @@ async def test_receipt_backed_result_records_ids_after_authenticated_report(sess
     assert await record_correlated_workflow(session, **{**arguments, "context": context.model_copy(update={"correlation": "wrong"})}) is None
     observation = {}
     source = SimpleNamespace(merged_story=AsyncMock(side_effect=AssertionError("merge cannot prove runtime")))
-    assert await _story_evidence(session, node=node, dispatch=dispatch, source=source, installation_id=42, observation=observation) == (run_id, "")
-    assert observation["evidence_ids"] == sorted([receipt_id, str(workflow_evidence_id)])
+    assert await _story_evidence(session, node=node, dispatch=dispatch, source=source, installation_id=42, observation=observation) == (
+        None,
+        "evidence_missing",
+    )
+    assert "evidence_ids" not in observation
     source.merged_story.assert_not_awaited()
 
 
@@ -350,7 +360,7 @@ def test_operational_expectations_change_preview_only_when_accepted(monkeypatch)
     assert derive_nodes(proposal)[story.address].concluded_by is ConclusionAuthority.MERGED_PULL_REQUEST
 
 
-async def test_three_repair_merges_advance_pins_durably_without_changing_accepted_plan(session):  # noqa: F811
+async def test_three_repair_merges_advance_pins_durably_without_changing_accepted_plan(session, monkeypatch):  # noqa: F811
     from src.orchestration.operations_repair import record_repair_merge, repair_revisions
 
     node = await prepare(session)
@@ -369,19 +379,82 @@ async def test_three_repair_merges_advance_pins_durably_without_changing_accepte
     session.add(row)
     await session.flush()
     assignment = SimpleNamespace(
-        tenant_id=ORG, node_id=node.id, accepted_plan_version=1, attempt=1, claim_generation=1, invocation_id="ops-run", repository="example/service"
+        tenant_id=ORG,
+        node_id=node.id,
+        accepted_plan_version=1,
+        attempt=1,
+        claim_generation=1,
+        invocation_id="ops-run",
+        repository="example/service",
+        default_branch="main",
     )
     original = {"source_revision": "a" * 40, "definition_revision": "b" * 40, "default_branch": "main"}
+    policy = SimpleNamespace(policy_hash="accepted-policy", repair_paths=["src/service.py"], repository_ids=["example/service"])
+    authorized = SimpleNamespace(policy=policy, workflow_allowlist={"deploy.yml"})
+    accepted = SimpleNamespace(
+        plan_version=1,
+        node=SimpleNamespace(
+            repository_identity="example/service",
+            required_inputs=[
+                SimpleNamespace(source=prefix + value)
+                for prefix, value in (
+                    ("deployment_source_revision:", original["source_revision"]),
+                    ("deployment_definition_revision:", original["definition_revision"]),
+                    ("deployment_branch:", "main"),
+                    ("deployment_workflow:", "deploy.yml"),
+                )
+            ],
+        ),
+    )
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("src.orchestration.operations_repair.accepted_node_contract", AsyncMock(return_value=accepted))
+    monkeypatch.setattr(
+        "src.orchestration.operations_repair.load_in_force_policy",
+        AsyncMock(return_value=SimpleNamespace(policy=policy, plan_version=1, refusal=None)),
+    )
     for number, letter in enumerate("cde", 1):
         args = dict(pull_number=number, head=str(number) * 40, merged={"merged": True, "sha": letter * 40})
-        await record_repair_merge(session, assignment, **args)
+        await record_repair_merge(session, assignment, authorized=authorized, **args)
         await session.commit()
         # A lost response/re-entry observes the same merge, never a second journal entry.
-        await record_repair_merge(session, assignment, **args)
+        await record_repair_merge(session, assignment, authorized=authorized, **args)
         pins = await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original)
         assert pins == {**original, "source_revision": letter * 40, "definition_revision": letter * 40}
     rows = (await session.scalars(select(OrchestrationAction).where(OrchestrationAction.execution_id == row.id))).all()
     assert len(rows) == 3
+    assert rows[0].detail["before_source_revision"] == original["source_revision"]
+    assert rows[1].detail["before_source_revision"] == "c" * 40
+    for field, changed in (
+        ("repository", "another/repo"),
+        ("default_branch", "release"),
+        ("workflows", ["other.yml"]),
+        ("repair_paths", ["src/credentials.py"]),
+        ("policy_hash", "expanded-credentials-or-target"),
+        ("before_source_revision", "f" * 40),
+        ("claim_generation", 2),
+    ):
+        original_detail = rows[0].detail
+        rows[0].detail = {**original_detail, field: changed}
+        assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original) is None
+        rows[0].detail = original_detail
+    policy.policy_hash = "changed-policy-and-approval-authority"
+    assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original) is None
+    policy.policy_hash = "accepted-policy"
+    saved_inputs = list(accepted.node.required_inputs)
+    accepted.node.required_inputs.append(SimpleNamespace(source="deployment_workflow:expanded.yml"))
+    assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original) is None
+    accepted.node.required_inputs = saved_inputs
+    policy.repository_ids = ["another/repo"]
+    assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original) is None
+    policy.repository_ids = ["example/service"]
+    policy.repair_paths = ["src/service.py", "src/secrets.py"]
+    assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original) is None
+    policy.repair_paths = ["src/service.py"]
+    execution_before = row.claim_generation
+    row.claim_generation += 1
+    assert (await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=1, cycle=1, pins=original))["source_revision"] == "e" * 40
+    row.claim_generation = execution_before
     assert original["source_revision"] == "a" * 40
     assert await repair_revisions(session, node_id=node.id, org_id=ORG, plan_version=2, cycle=1, pins=original) == original
     assignment.claim_generation = 2
@@ -390,4 +463,367 @@ async def test_three_repair_merges_advance_pins_durably_without_changing_accepte
     from src.agentauth.github_operations import OperationRefusedError
 
     with pytest.raises(OperationRefusedError):
-        await record_repair_merge(session, assignment, pull_number=4, head="4" * 40, merged={"merged": True, "sha": "f" * 40})
+        await record_repair_merge(session, assignment, pull_number=4, head="4" * 40, merged={"merged": True, "sha": "f" * 40}, authorized=authorized)
+
+
+@pytest.mark.parametrize("repaired_push", [False, True])
+async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, session_factory, monkeypatch, repaired_push):  # noqa: F811
+    import hashlib
+    from dataclasses import is_dataclass
+    from dataclasses import replace as dataclass_replace
+
+    from src.orchestration.deployment_manifest import EntryStatus, ManifestEntry, PhysicalTarget, TargetEvidence, WorkflowRef
+    from src.orchestration.deployment_runtime_contract import ReleaseArtifact, RuntimeComponent
+    from src.orchestration.deployment_workflow_provider import WorkflowContext
+    from src.orchestration.operations_runtime_evidence import verify_operations_runtime
+    from src.orchestration.operations_workflow_evidence import record_correlated_workflow
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    node = await prepare(session)
+    node.state, node.attempts = "running", 1
+    row = OrchestrationExecution(
+        org_id=ORG,
+        flow_id=node.flow_id,
+        node_id=node.id,
+        cycle=1,
+        phase="delivering",
+        status="active",
+        accepted_plan_version=1,
+        claim_id="accepted-claim",
+        claim_generation=1,
+    )
+    session.add(row)
+    await session.flush()
+    run_id = attempt_run_id(node.id, 1)
+    accepted_revisions = {"source_revision": "a" * 40, "definition_revision": "b" * 40, "default_branch": "main"}
+    revisions = {**accepted_revisions, **({"source_revision": "c" * 40, "definition_revision": "c" * 40} if repaired_push else {})}
+    if repaired_push:
+        for module in (
+            "src.orchestration.operations_repair",
+            "src.orchestration.operations_runtime_evidence",
+        ):
+            monkeypatch.setattr(f"{module}.repair_revisions", AsyncMock(return_value=revisions))
+    metadata = {
+        "message_id": run_id,
+        "tenant_id": ORG,
+        "persona": "operations",
+        "source_ref": {"repo": "aws-e/adp", "installation_id": 42, "provider_repository_id": 123},
+        "orchestration": {
+            "node_id": node.id,
+            "flow_id": node.flow_id,
+            "attempt": 1,
+            "executor_role": "operate",
+            "deployment_revisions": accepted_revisions,
+        },
+        "handoff_expect": {"accepted_plan_version": 1, "execution_id": row.id, "claim_id": row.claim_id, "claim_generation": 1},
+    }
+    report = await prepare_run_report(session, metadata)
+    report_text = "Verified the gateway frontend revision at the reviewed target"
+    record_terminal(report, "complete")
+    report.operations_report_receipt = {
+        "recorded": True,
+        "run_id": run_id,
+        "attempt": 1,
+        "node_id": node.id,
+        "receipt_id": f"operations-report:{run_id}",
+        "report": report_text,
+        "sha256": hashlib.sha256(report_text.encode()).hexdigest(),
+    }
+    contract = SimpleNamespace(
+        plan_version=1,
+        node=SimpleNamespace(
+            executor=SimpleNamespace(role="operate", persona="operations"),
+            evidence_expectations=["runtime_verified:gateway-frontend"],
+            repository_identity="aws-e/adp",
+            required_inputs=[
+                SimpleNamespace(source=prefix + value)
+                for prefix, value in (
+                    ("deployment_workflow:", "deploy.yml"),
+                    ("deployment_source_revision:", accepted_revisions["source_revision"]),
+                    ("deployment_definition_revision:", accepted_revisions["definition_revision"]),
+                    ("deployment_branch:", "main"),
+                )
+            ],
+        ),
+    )
+    monkeypatch.setattr("src.orchestration.operations_workflow_evidence.accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr("src.orchestration.operations_runtime_evidence.accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr("src.orchestration.operations_evidence.accepted_node_contract", AsyncMock(return_value=contract))
+    raw_run = {"id": 42, "run_attempt": 1, "path": ".github/workflows/deploy.yml", "event": "push" if repaired_push else "workflow_dispatch"}
+    context = WorkflowContext(
+        schema_version=1,
+        repository_id=123,
+        run_id=42,
+        run_attempt=1,
+        workflow_path=raw_run["path"],
+        workflow_revision=revisions["definition_revision"],
+        source_revision=revisions["source_revision"],
+        account_id="123456789012",
+        region="us-east-1",
+        resource_kind="eks-namespace",
+        resource_id="fictional-cluster/fictional-namespace",
+        inputs={"environment": "dev"},
+        correlation="automatic-push-42" if repaired_push else run_id,
+    )
+    binding = SimpleNamespace(repo="aws-e/adp", org_id=ORG, provider_repository_id=123, installation_id=42)
+    issued = SimpleNamespace(node_id=node.id, plan_version=1, workflow_allowlist={"deploy.yml"})
+    execution = {"invocation_id": {"S": run_id}, "persona": {"S": "operations"}, **{key: {"S": value} for key, value in revisions.items()}}
+    context_id = await record_correlated_workflow(
+        session,
+        execution=execution,
+        binding=binding,
+        issued=issued,
+        raw_run=raw_run,
+        context=context,
+        artifact_id=99,
+        digest="f" * 64,
+    )
+    assert context_id is not None
+    dispatch = {"run_id": run_id, "attempt": 1, "conclusion_authority": "evidence", "repo": binding.repo}
+    assert await observed_operations_evidence(session, node, dispatch) == (None, "evidence_missing")
+    now = datetime.now(UTC)
+    physical = PhysicalTarget(
+        provider="aws",
+        account_id=context.account_id,
+        region=context.region,
+        resource_kind=context.resource_kind,
+        resource_id=context.resource_id,
+        evidence=TargetEvidence(source="registered-aws-role:fictional-connection", verified_at=now.isoformat()),
+    )
+    entry = ManifestEntry(
+        entry_id="frontend",
+        status=EntryStatus.ENABLED,
+        connection_id="fictional-connection",
+        component_selectors=("gateway-frontend",),
+        workflow=WorkflowRef(path=raw_run["path"], definition_revision=accepted_revisions["definition_revision"]),
+        artifact_revision=accepted_revisions["source_revision"],
+        verification_adapter="gateway-health-verification",
+        resource_kind=context.resource_kind,
+        resource_id=context.resource_id,
+    )
+    policy = SimpleNamespace(permits=lambda _action: True, expires_at=now + timedelta(hours=1))
+    authority = AsyncMock(return_value=(None, None, SimpleNamespace(policy=policy), "fictional-user", None, object()))
+    monkeypatch.setattr("src.orchestration.operations_runtime_evidence.ReviewCycleServices.authority_context", authority)
+    monkeypatch.setattr("src.orchestration.operations_runtime_evidence.require_current_claim", AsyncMock())
+    monkeypatch.setattr(
+        "src.orchestration.operations_runtime_evidence.load_in_force_policy",
+        AsyncMock(return_value=SimpleNamespace(refusal=None, plan_version=1, policy=policy)),
+    )
+    monkeypatch.setattr(
+        "src.orchestration.operations_runtime_evidence.replace",
+        lambda item, **updates: dataclass_replace(item, **updates) if is_dataclass(item) else item,
+    )
+    monkeypatch.setattr("src.orchestration.operations_runtime_evidence.authorize_action", lambda *_args, **_kwargs: SimpleNamespace(permitted=True))
+    reference = "github/actions/runs/42/artifacts/88"
+    artifact = ReleaseArtifact(
+        schema_version=1,
+        repository_id=123,
+        run_id=42,
+        run_attempt=1,
+        source_revision=revisions["source_revision"],
+        workflow_revision=revisions["definition_revision"],
+        workflow_path=raw_run["path"],
+        account_id=context.account_id,
+        region=context.region,
+        resource_id=context.resource_id,
+        component="gateway-frontend",
+        image_digest=None,
+        assets={"index.html": "f" * 64},
+        produced_at=now,
+    )
+    runtime_component = RuntimeComponent(
+        component="gateway-frontend",
+        actual_revision=revisions["source_revision"],
+        artifact_hash="f" * 64,
+        healthy=True,
+        evidence_ref=reference,
+        observed_at=now,
+        asset_count=1,
+    )
+    targets = SimpleNamespace(
+        resolve=AsyncMock(
+            side_effect=[
+                SimpleNamespace(physical=physical),
+                SimpleNamespace(physical=physical, observation=runtime_component),
+            ]
+        )
+    )
+    run = SimpleNamespace(
+        status="completed",
+        conclusion="success",
+        run_attempt=1,
+        artifact_id=99,
+        artifact_digest="f" * 64,
+        context=context,
+    )
+    latest_head = AsyncMock(return_value=revisions["source_revision"])
+    monkeypatch.setattr("src.orchestration.operations_runtime_evidence.current_push_head", latest_head)
+    provider = SimpleNamespace(
+        definition=AsyncMock(return_value=object()),
+        observe=AsyncMock(return_value=(run, None)),
+        release=AsyncMock(return_value=(artifact, "f" * 64, reference)),
+    )
+    await session.commit()
+    receipt_id = await verify_operations_runtime(
+        session_factory,
+        binding=binding,
+        issued=issued,
+        execution=execution,
+        raw_run=raw_run,
+        context_action_id=context_id,
+        reauthorize=AsyncMock(),
+        provider=provider,
+        targets=targets,
+        runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+        manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+    )
+    assert receipt_id is not None
+    targets.resolve.side_effect = [
+        SimpleNamespace(physical=physical),
+        SimpleNamespace(physical=physical, observation=runtime_component),
+    ]
+    assert (
+        await verify_operations_runtime(
+            session_factory,
+            binding=binding,
+            issued=issued,
+            execution=execution,
+            raw_run=raw_run,
+            context_action_id=context_id,
+            reauthorize=AsyncMock(),
+            provider=provider,
+            targets=targets,
+            runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+            manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+        )
+        == receipt_id
+    )
+    await session.rollback()
+    observation = {}
+    source = SimpleNamespace(merged_story=AsyncMock(side_effect=AssertionError("merge cannot prove runtime")))
+    assert await _story_evidence(
+        session,
+        node=node,
+        dispatch=dispatch,
+        source=source,
+        installation_id=42,
+        observation=observation,
+    ) == (run_id, "")
+    source.merged_story.assert_not_awaited()
+    assert str(receipt_id) in observation["evidence_ids"]
+    assert str(context_id) in observation["evidence_ids"]
+    assert authority.await_count == 2
+    assert targets.resolve.await_count == 4
+    execution_id = row.id
+    if not repaired_push:
+        await session.rollback()
+        assert (
+            await verify_operations_runtime(
+                session_factory,
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run={**raw_run, "event": "push"},
+                context_action_id=context_id,
+                reauthorize=AsyncMock(),
+                provider=provider,
+                targets=targets,
+                runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+            )
+            is None
+        )
+    if repaired_push:
+        assert latest_head.await_count == 4
+        assert provider.definition.await_args.args[2] == revisions["source_revision"]
+        assert provider.observe.await_args.kwargs["workflow"].definition_revision == revisions["definition_revision"]
+        assert provider.observe.await_args.kwargs["workflow"].path == entry.workflow.path
+        assert targets.resolve.await_args.kwargs["entry"].connection_id == entry.connection_id
+        assert targets.resolve.await_args.kwargs["entry"].resource_id == entry.resource_id
+        await session.rollback()
+        latest_head.return_value = "d" * 40
+        with pytest.raises(CycleBlockedError, match="operations_runtime_push_revision_changed"):
+            await verify_operations_runtime(
+                session_factory,
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run=raw_run,
+                context_action_id=context_id,
+                reauthorize=AsyncMock(),
+                provider=provider,
+                targets=targets,
+                runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+            )
+        latest_head.return_value = revisions["source_revision"]
+        run.run_attempt = 3
+        targets.resolve.side_effect = [SimpleNamespace(physical=physical)]
+        with pytest.raises(CycleBlockedError, match="operations_runtime_run_changed"):
+            await verify_operations_runtime(
+                session_factory,
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run=raw_run,
+                context_action_id=context_id,
+                reauthorize=AsyncMock(),
+                provider=provider,
+                targets=targets,
+                runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+            )
+        run.run_attempt = 1
+        run.context = context.model_copy(update={"resource_id": "different-target"})
+        targets.resolve.side_effect = [SimpleNamespace(physical=physical)]
+        with pytest.raises(CycleBlockedError, match="operations_runtime_run_changed"):
+            await verify_operations_runtime(
+                session_factory,
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run=raw_run,
+                context_action_id=context_id,
+                reauthorize=AsyncMock(),
+                provider=provider,
+                targets=targets,
+                runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+                manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+            )
+        return
+
+    async def merge_during_verification():
+        async with session_factory() as merge_session:
+            merge_session.add(
+                OrchestrationAction(
+                    org_id=ORG,
+                    execution_id=execution_id,
+                    operation_key="operations-repair:99:" + "c" * 40,
+                    kind="operations_repair_merge",
+                    status="succeeded",
+                    attempt=1,
+                    detail={"merge_sha": "c" * 40},
+                )
+            )
+            await merge_session.commit()
+
+    await session.rollback()
+    targets.resolve.side_effect = [
+        SimpleNamespace(physical=physical),
+        SimpleNamespace(physical=physical, observation=runtime_component),
+    ]
+    with pytest.raises(CycleBlockedError, match="operations_runtime_authority_changed"):
+        await verify_operations_runtime(
+            session_factory,
+            binding=binding,
+            issued=issued,
+            execution=execution,
+            raw_run=raw_run,
+            context_action_id=context_id,
+            reauthorize=merge_during_verification,
+            provider=provider,
+            targets=targets,
+            runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
+            manifest_loader=lambda: SimpleNamespace(entries=[entry]),
+        )

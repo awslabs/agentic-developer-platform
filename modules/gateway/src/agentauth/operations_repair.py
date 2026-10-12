@@ -1,12 +1,160 @@
 """Repair checks for the existing mediated PR path; GitHub remains merge authority."""
 
+import base64
+import binascii
+import json
+import re
+from urllib.parse import quote
+
+import yaml
+
 from src.orchestration.execution_policy import Action
 
 from .github_operations import OperationRefusedError, escalating_paths
 from .github_provider import ProviderConflictError
 
 
+async def qualify_repair_readiness(provider, default_branch):
+    branch = quote(default_branch, safe="")
+    repo = await provider._call("GET", f"/repos/{provider.repo}")
+    if not isinstance(repo, dict) or repo.get("id") != provider.assignment.repository_id or repo.get("default_branch") != default_branch:
+        raise OperationRefusedError("repair repository or default branch changed")
+    info = await provider._call("GET", f"/repos/{provider.repo}/branches/{branch}")
+    if not isinstance(info, dict) or info.get("name") != default_branch or type(info.get("protected")) is not bool:
+        raise OperationRefusedError("repair branch protection is unavailable")
+    rules = await provider._call("GET", f"/repos/{provider.repo}/rules/branches/{branch}?per_page=100")
+    if not isinstance(rules, list) or len(rules) >= 100:
+        raise OperationRefusedError("repair branch rules are unavailable")
+    for rule in rules:
+        if not isinstance(rule, dict) or not isinstance(rule.get("type"), str):
+            raise OperationRefusedError("repair branch rules are unavailable")
+        if rule["type"] == "pull_request":
+            parameters = rule.get("parameters")
+            if not isinstance(parameters, dict):
+                raise OperationRefusedError("repair review requirement is unavailable")
+            count = parameters.get("required_approving_review_count")
+            code_owners = parameters.get("require_code_owner_review")
+            last_push = parameters.get("require_last_push_approval", False)
+            threads = parameters.get("required_review_thread_resolution", False)
+            if type(count) is not int or count < 0 or type(code_owners) is not bool or type(last_push) is not bool or type(threads) is not bool:
+                raise OperationRefusedError("repair review requirement is unavailable")
+            if count or code_owners or last_push or threads:
+                raise OperationRefusedError("repair requires external approval")
+        elif rule["type"] not in {
+            "creation",
+            "update",
+            "deletion",
+            "required_linear_history",
+            "required_signatures",
+            "required_status_checks",
+            "non_fast_forward",
+            "commit_message_pattern",
+            "commit_author_email_pattern",
+            "committer_email_pattern",
+            "branch_name_pattern",
+            "file_path_restriction",
+            "file_extension_restriction",
+            "max_file_size",
+            "required_workflows",
+            "required_deployments",
+        }:
+            raise OperationRefusedError("repair branch rule is not qualified")
+    if info["protected"]:
+        protection = await provider._call("GET", f"/repos/{provider.repo}/branches/{branch}/protection")
+        if not isinstance(protection, dict) or "required_pull_request_reviews" not in protection:
+            raise OperationRefusedError("repair review requirement is unavailable")
+        reviews = protection["required_pull_request_reviews"]
+        if reviews is not None:
+            if not isinstance(reviews, dict):
+                raise OperationRefusedError("repair review requirement is unavailable")
+            count = reviews.get("required_approving_review_count")
+            code_owners = reviews.get("require_code_owner_reviews")
+            last_push = reviews.get("require_last_push_approval", False)
+            if type(count) is not int or count < 0 or type(code_owners) is not bool or type(last_push) is not bool:
+                raise OperationRefusedError("repair review requirement is unavailable")
+            if count or code_owners or last_push:
+                raise OperationRefusedError("repair requires external approval")
+
+
+async def ensure_repair_readiness(authorized, reauthorize):
+    from sqlalchemy import select
+
+    from src.orchestration.models import OrchestrationDecision, OrchestrationNode
+    from src.shared.database import get_session_factory
+
+    from .github_operation_service import installation_token
+    from .github_provider import GitHubProvider
+
+    assignment = authorized.assignment
+    scope = {
+        "plan_version": assignment.accepted_plan_version,
+        "policy_hash": authorized.policy.policy_hash,
+        "repository_id": assignment.repository_id,
+        "repository": assignment.repository,
+        "default_branch": assignment.default_branch,
+    }
+    async with get_session_factory()() as session:
+        node = await session.get(OrchestrationNode, assignment.node_id)
+        if node is None or node.org_id != assignment.tenant_id:
+            raise OperationRefusedError("operations node is unavailable")
+        previous = await session.scalar(
+            select(OrchestrationDecision)
+            .where(
+                OrchestrationDecision.org_id == assignment.tenant_id,
+                OrchestrationDecision.node_id == assignment.node_id,
+                OrchestrationDecision.kind == "operations_readiness",
+            )
+            .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+            .limit(1)
+        )
+        if (
+            previous is not None
+            and previous.actor_id == "system:operations-readiness"
+            and previous.actor_kind == "service"
+            and previous.flow_id == node.flow_id
+            and previous.reason == json.dumps(scope, sort_keys=True)
+        ):
+            return
+        token = await installation_token(
+            org_id=assignment.tenant_id,
+            installation_id=assignment.installation_id,
+            repository=assignment.repository,
+            permissions={"metadata": "read", "administration": "read"},
+        )
+        async with GitHubProvider(token=token, assignment=assignment) as provider:
+            await qualify_repair_readiness(provider, assignment.default_branch)
+        if await reauthorize() != authorized:
+            raise OperationRefusedError("repair authority changed during readiness qualification")
+        session.add(
+            OrchestrationDecision(
+                org_id=assignment.tenant_id,
+                flow_id=node.flow_id,
+                node_id=assignment.node_id,
+                kind="operations_readiness",
+                actor_id="system:operations-readiness",
+                actor_role="engine",
+                actor_kind="service",
+                reason=json.dumps(scope, sort_keys=True),
+            )
+        )
+        await session.commit()
+
+
 def check_paths(paths, authorized):
+    scope = set(getattr(authorized.policy, "repair_paths", ()))
+    if not scope or not paths:
+        raise OperationRefusedError("repair paths are not accepted")
+    for path in paths:
+        if not isinstance(path, str) or path not in scope or "\\" in path or ":" in path:
+            raise OperationRefusedError("repair path is outside the accepted scope")
+        parts = path.lower().split("/")
+        if (
+            any(part in {"", ".", "..", ".git", ".adp"} for part in parts)
+            or path.startswith(".github/")
+            and not path.startswith(".github/workflows/")
+            or any(term in parts[-1] for term in ("credential", "secret", "approval", "policy", "token"))
+        ):
+            raise OperationRefusedError("repair cannot edit approval or credential policy")
     offending = escalating_paths(paths, policy=authorized.policy)
     # OPERATE already authorizes these named deployment workflows. It does not
     # authorize arbitrary automation or remove a human MERGE gate.
@@ -23,7 +171,7 @@ def check_paths(paths, authorized):
             raise OperationRefusedError("repair workflow is outside the accepted allowlist")
 
 
-async def repair_status(provider, pull_number, *, expected_head=None):
+async def repair_status(provider, pull_number, *, expected_head=None, required_checks=()):
     state = await provider.read_repository()
     pull = await provider._call("GET", f"/repos/{provider.repo}/pulls/{pull_number}")
     provider._require_assigned_pull_request(pull)
@@ -34,13 +182,12 @@ async def repair_status(provider, pull_number, *, expected_head=None):
         "pull_number": pull_number,
         "head": head,
         "base": pull["base"]["sha"],
+        "base_head": state["default_branch_head"],
         "merged": pull.get("merged") is True,
         "merge_sha": pull.get("merge_commit_sha"),
         "ready": False,
         "checks": [],
     }
-    if result["merged"]:
-        return result
     # Page every check, never infer success from a truncated first page.
     checks = []
     for page in range(1, 11):
@@ -56,30 +203,35 @@ async def repair_status(provider, pull_number, *, expected_head=None):
     status = await provider._call("GET", f"/repos/{provider.repo}/commits/{head}/status")
     result["checks"] = [{"name": r.get("name"), "status": r.get("status"), "conclusion": r.get("conclusion")} for r in checks]
     result["status"] = status.get("state")
-    result["ready"] = bool(
-        pull.get("state") == "open"
-        and pull.get("draft") is False
-        and pull.get("mergeable") is True
-        and pull.get("mergeable_state") == "clean"
-        and pull["base"]["sha"] == state["default_branch_head"]
+    required = set(required_checks)
+    successful = {
+        run.get("name") for run in checks if run.get("head_sha") == head and run.get("status") == "completed" and run.get("conclusion") == "success"
+    }
+    result["checks_verified"] = bool(
+        required
+        and required <= successful
         and (checks or status.get("total_count", 0) > 0)
         and all(
             r.get("head_sha") == head and r.get("status") == "completed" and r.get("conclusion") in {"success", "neutral", "skipped"} for r in checks
         )
         and (status.get("total_count") == 0 or status.get("state") == "success")
     )
+    result["ready"] = bool(
+        pull.get("state") == "open"
+        and pull.get("draft") is False
+        and pull.get("mergeable") is True
+        and pull.get("mergeable_state") == "clean"
+        and pull["base"]["sha"] == state["default_branch_head"]
+        and head == state["branch_head"]
+        and result["checks_verified"]
+    )
     return result
 
 
-async def merge_repair(provider, body, authorized, reauthorize):
-    status = await repair_status(provider, body.pull_number, expected_head=body.expected_head)
-    if status["merged"]:
-        return {"merged": True, "sha": status["merge_sha"]}
-    if not status["ready"]:
-        return {"merged": False, "reason": "checks_or_branch_not_ready", **status}
+async def repair_paths(provider, pull_number):
     paths = []
     for page in range(1, 7):
-        files = await provider._call("GET", f"/repos/{provider.repo}/pulls/{body.pull_number}/files?per_page=100&page={page}")
+        files = await provider._call("GET", f"/repos/{provider.repo}/pulls/{pull_number}/files?per_page=100&page={page}")
         if not isinstance(files, list):
             raise OperationRefusedError("repair diff unavailable")
         for entry in files:
@@ -90,15 +242,125 @@ async def merge_repair(provider, body, authorized, reauthorize):
             break
     else:
         raise OperationRefusedError("repair diff exceeds bound")
+    return tuple(sorted(paths))
+
+
+async def workflow_content(provider, path, revision):
+    response = await provider._call("GET", f"/repos/{provider.repo}/contents/{quote(path, safe='/')}?ref={revision}")
+    if (
+        not isinstance(response, dict)
+        or response.get("type") != "file"
+        or response.get("encoding") != "base64"
+        or type(response.get("size")) is not int
+        or not 0 < response["size"] <= 65536
+        or not isinstance(response.get("content"), str)
+    ):
+        raise OperationRefusedError("repair workflow source unavailable")
+    try:
+        content = base64.b64decode(response["content"].encode("ascii").translate(None, b" \t\r\n\v\f"), validate=True)
+    except (binascii.Error, UnicodeError):
+        raise OperationRefusedError("repair workflow source invalid") from None
+    if len(content) != response["size"]:
+        raise OperationRefusedError("repair workflow source invalid")
+    return content
+
+
+def compare_workflow_authority(original, proposed):
+    documents = []
+    for content in (original, proposed):
+        if not content or len(content) > 65536:
+            raise OperationRefusedError("repair workflow source invalid")
+        try:
+            document = yaml.safe_load(content)
+        except (UnicodeError, yaml.YAMLError):
+            raise OperationRefusedError("repair workflow source invalid") from None
+        if not isinstance(document, dict):
+            raise OperationRefusedError("repair workflow source invalid")
+        documents.append(document)
+    before, after = documents
+    if any(before.get(key) != after.get(key) for key in ("on", True, "permissions", "env", "concurrency", "defaults")):
+        raise OperationRefusedError("repair workflow authority changed")
+    jobs_before, jobs_after = before.get("jobs"), after.get("jobs")
+    if not isinstance(jobs_before, dict) or not isinstance(jobs_after, dict) or jobs_before.keys() != jobs_after.keys():
+        raise OperationRefusedError("repair workflow authority changed")
+    for name, old in jobs_before.items():
+        new = jobs_after[name]
+        if not isinstance(old, dict) or not isinstance(new, dict):
+            raise OperationRefusedError("repair workflow authority changed")
+        if {key: value for key, value in old.items() if key != "steps"} != {key: value for key, value in new.items() if key != "steps"}:
+            raise OperationRefusedError("repair workflow authority changed")
+        steps_old, steps_new = old.get("steps"), new.get("steps")
+        if not isinstance(steps_old, list) or not isinstance(steps_new, list) or len(steps_old) != len(steps_new):
+            raise OperationRefusedError("repair workflow authority changed")
+        for old_step, new_step in zip(steps_old, steps_new, strict=True):
+            if (
+                not isinstance(old_step, dict)
+                or not isinstance(new_step, dict)
+                or {key: value for key, value in old_step.items() if key in {"uses", "env", "with"}}
+                != {key: value for key, value in new_step.items() if key in {"uses", "env", "with"}}
+            ):
+                raise OperationRefusedError("repair workflow authority changed")
+            if any(
+                (re.search(r"\bsecrets\b", str(value), re.IGNORECASE) or "adp_approved_revision" in str(value)) and old_step.get(key) != value
+                for key, value in new_step.items()
+            ):
+                raise OperationRefusedError("repair workflow credential authority changed")
+
+
+async def check_proposed_workflows(provider, changes):
+    workflows = [change for change in changes if change.path.startswith(".github/workflows/")]
+    if not workflows:
+        return
+    if any(change.deleted or change.mode != "100644" or change.content is None for change in workflows):
+        raise OperationRefusedError("repair workflow must be a regular file")
+    state = await provider.read_repository()
+    base = state["default_branch_head"]
+    for change in workflows:
+        compare_workflow_authority(await workflow_content(provider, change.path, base), change.content)
+
+
+async def check_workflow_authority(provider, paths, *, base, head):
+    for path in paths:
+        if path.startswith(".github/workflows/"):
+            compare_workflow_authority(await workflow_content(provider, path, base), await workflow_content(provider, path, head))
+
+
+async def merge_repair(provider, body, authorized, reauthorize):
+    required_checks = getattr(authorized.policy, "repair_required_checks", ())
+    status = await repair_status(provider, body.pull_number, expected_head=body.expected_head, required_checks=required_checks)
+    if status["merged"]:
+        if not status["checks_verified"] or not isinstance(status["merge_sha"], str) or len(status["merge_sha"]) != 40:
+            raise OperationRefusedError("merged repair has no tested revision")
+        commit = await provider._call("GET", f"/repos/{provider.repo}/commits/{status['merge_sha']}")
+        parents = [item.get("sha") for item in commit.get("parents", [])]
+        if commit.get("sha") != status["merge_sha"] or len(parents) != 2 or parents[1] != status["head"]:
+            raise OperationRefusedError("merged repair identity changed")
+        if status["base_head"] != status["merge_sha"]:
+            compared = await provider._call("GET", f"/repos/{provider.repo}/compare/{status['merge_sha']}...{status['base_head']}")
+            if compared.get("status") != "ahead" or compared.get("merge_base_commit", {}).get("sha") != status["merge_sha"]:
+                raise OperationRefusedError("merged repair is not on the current base")
+        paths = await repair_paths(provider, body.pull_number)
+        check_paths(paths, authorized)
+        await check_workflow_authority(provider, paths, base=parents[0], head=status["head"])
+        return {"merged": True, "sha": status["merge_sha"]}
+    if not status["ready"]:
+        return {"merged": False, "reason": "checks_or_branch_not_ready", **status}
+    paths = await repair_paths(provider, body.pull_number)
     if not paths:
         raise OperationRefusedError("repair diff is empty")
     check_paths(paths, authorized)
+    await check_workflow_authority(provider, paths, base=status["base"], head=status["head"])
 
     async def checked():
         await reauthorize()
-        fresh = await repair_status(provider, body.pull_number, expected_head=body.expected_head)
+        fresh = await repair_status(provider, body.pull_number, expected_head=body.expected_head, required_checks=required_checks)
         if not fresh["ready"] or fresh["base"] != status["base"]:
             raise ProviderConflictError("repair checks or base changed before merge")
+        updated_paths = await repair_paths(provider, body.pull_number)
+        if updated_paths != paths:
+            raise ProviderConflictError("repair diff changed before merge")
+        check_paths(updated_paths, authorized)
+        await check_workflow_authority(provider, updated_paths, base=fresh["base"], head=fresh["head"])
 
     # GitHub enforces branch protections too. There is no bypass/admin merge.
     return await provider.merge_pull_request(pull_number=body.pull_number, expected_head=body.expected_head, reauthorize=checked, method="merge")

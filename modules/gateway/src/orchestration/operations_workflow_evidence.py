@@ -1,12 +1,15 @@
 """Gateway-verified correlated workflow context as operational story evidence."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Literal
+from urllib.parse import quote
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from .accepted_node import accepted_node_contract, operational_revision_inputs
 from .models import OrchestrationAction, OrchestrationExecution, OrchestrationNode
+from .review_cycle import CycleBlockedError
 from .run_reports import OrchestrationRunReport
 
 
@@ -27,12 +30,24 @@ class CorrelatedWorkflowReceipt(BaseModel):
     workflow: str
     run_id: int = Field(gt=0)
     run_attempt: int = Field(gt=0)
+    event: Literal["push", "workflow_dispatch"] = "workflow_dispatch"
     source_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
     definition_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
     context_artifact_id: int = Field(gt=0)
     context_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     observed_at: datetime
     valid_until: datetime
+
+
+async def current_push_head(provider, binding, branch):
+    repository = (await provider.request(binding, "GET", f"/repos/{binding.repo}")).json()
+    if not isinstance(repository, dict) or repository.get("id") != binding.provider_repository_id or repository.get("default_branch") != branch:
+        raise CycleBlockedError("operations_push_repository_changed")
+    result = (await provider.request(binding, "GET", f"/repos/{binding.repo}/git/ref/heads/{quote(branch, safe='')}")).json()
+    head = (result.get("object") or {}).get("sha") if isinstance(result, dict) and isinstance(result.get("object"), dict) else None
+    if not isinstance(head, str) or len(head) != 40 or any(char not in "0123456789abcdef" for char in head):
+        raise CycleBlockedError("operations_push_head_unavailable")
+    return head
 
 
 async def record_correlated_workflow(session, *, execution, binding, issued, raw_run, context, artifact_id, digest):
@@ -47,6 +62,7 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         or context.run_attempt != raw_run["run_attempt"]
         or context.repository_id != binding.provider_repository_id
         or (raw_run.get("event") != "push" and context.correlation != invocation)
+        or (raw_run.get("event") == "push" and (context.correlation == invocation or context.inputs.get("adp_correlation")))
         or context.source_revision != pins["source_revision"]
         or context.workflow_revision != pins["definition_revision"]
     ):
@@ -134,6 +150,7 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         workflow=workflow,
         run_id=raw_run["id"],
         run_attempt=raw_run["run_attempt"],
+        event=raw_run.get("event", "workflow_dispatch"),
         source_revision=pins["source_revision"],
         definition_revision=pins["definition_revision"],
         context_artifact_id=artifact_id,
@@ -159,12 +176,15 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
             "workflow",
             "run_id",
             "run_attempt",
+            "event",
             "source_revision",
             "definition_revision",
             "context_artifact_id",
             "context_digest",
         )
-        if previous.status == "succeeded" and all(prior.get(key) == detail["correlated_workflow_receipt"][key] for key in fields):
+        if previous.status == "succeeded" and all(
+            prior.get(key, "workflow_dispatch" if key == "event" else None) == detail["correlated_workflow_receipt"][key] for key in fields
+        ):
             return previous.id
         return None
     action = OrchestrationAction(

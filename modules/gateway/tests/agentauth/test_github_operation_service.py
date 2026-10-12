@@ -502,7 +502,23 @@ async def test_operations_repair_requires_explicit_policy_and_accepted_executor(
     monkeypatch.setattr(runtime_policy, "authorize_worker_credential", AsyncMock(return_value=admitted))
     for operation in (GitHubOperation.PUBLISH_COMMIT, GitHubOperation.UPSERT_PULL_REQUEST, GitHubOperation.MERGE_PULL_REQUEST):
         assert (await authorize(session, assignment, operation)).operations_repair is True
+    assert (await authorize(session, assignment, GitHubOperation.VALIDATE_REPAIR_EDIT)).operations_repair is True
+    with pytest.raises(OperationRefusedError):
+        await authorize(session, assignment, GitHubOperation.VALIDATE_REPAIR_EDIT, asserted_repository="attacker/repo")
+    claim = await session.scalar(select(OrchestrationWorkClaim).where(OrchestrationWorkClaim.claim_event_id == "worker"))
+    prior_state = claim.state
+    claim.state = ClaimState.RELEASED.value
+    await session.flush()
+    with pytest.raises(OperationRefusedError):
+        await authorize(session, assignment, GitHubOperation.MERGE_PULL_REQUEST)
+    claim.state = prior_state
+    await session.flush()
     policy.permits = lambda action: action is Action.OPERATE
-    for operation in (GitHubOperation.PUBLISH_COMMIT, GitHubOperation.UPSERT_PULL_REQUEST, GitHubOperation.MERGE_PULL_REQUEST):
+    for operation in (
+        GitHubOperation.VALIDATE_REPAIR_EDIT,
+        GitHubOperation.PUBLISH_COMMIT,
+        GitHubOperation.UPSERT_PULL_REQUEST,
+        GitHubOperation.MERGE_PULL_REQUEST,
+    ):
         with pytest.raises(OperationRefusedError):
             await authorize(session, assignment, operation)

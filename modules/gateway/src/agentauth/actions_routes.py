@@ -73,6 +73,8 @@ async def _authority(request: Request, runtime: AgentRuntime, *, mutate: bool):
                 cycle=int(execution["orchestration_node_attempt"]["N"]),
                 pins={name: execution.get(name, {}).get("S") for name in ("source_revision", "definition_revision", "default_branch")},
             )
+            if pins is None:
+                raise OperationRefusedError("repair revision authority changed")
             execution = {**execution, **{name: {"S": value} for name, value in pins.items() if value is not None}}
         await session.commit()
     binding = SimpleNamespace(
@@ -262,11 +264,17 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or raw.get("event") not in {"push", "workflow_dispatch"}
         or raw.get("head_branch") != pins["default_branch"]
         or (raw.get("event") == "workflow_dispatch" and raw.get("display_title") != "ADP deployment " + execution["invocation_id"]["S"])
+        or (raw.get("repository") or {}).get("id") != binding.provider_repository_id
         or raw.get("head_sha") != pins["definition_revision"]
         or type(raw.get("run_attempt")) is not int
         or raw["run_attempt"] < 1
     ):
         return
+    if raw["event"] == "push" and pins["source_revision"] == pins["definition_revision"]:
+        from src.orchestration.operations_workflow_evidence import current_push_head
+
+        if await current_push_head(provider, binding, pins["default_branch"]) != pins["source_revision"]:
+            return
     token = await installation_token(
         org_id=binding.org_id,
         installation_id=binding.installation_id,
@@ -293,6 +301,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or context.run_id != raw["id"]
         or context.run_attempt != raw["run_attempt"]
         or (raw.get("event") == "workflow_dispatch" and context.correlation != execution["invocation_id"]["S"])
+        or (raw.get("event") == "push" and (context.correlation == execution["invocation_id"]["S"] or context.inputs.get("adp_correlation")))
         or context.source_revision != pins["source_revision"]
         or context.workflow_revision != pins["definition_revision"]
         or {
@@ -311,7 +320,38 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
             session, execution=execution, binding=binding, issued=issued, raw_run=raw, context=context, artifact_id=artifact_id, digest=digest
         )
         await session.commit()
-    return receipt_id
+    result = {"workflow_evidence_id": receipt_id}
+    if receipt_id is not None:
+        from src.orchestration.operations_runtime_evidence import verify_operations_runtime
+
+        async def reauthorize():
+            current, current_binding, current_execution = await _authority(request, runtime, mutate=True)
+            if current != issued or current_binding != binding or current_execution != execution:
+                raise OperationRefusedError("operations authority changed during runtime verification")
+
+        try:
+            result["runtime_evidence_id"] = await verify_operations_runtime(
+                get_session_factory(),
+                binding=binding,
+                issued=issued,
+                execution=execution,
+                raw_run=raw,
+                context_action_id=receipt_id,
+                reauthorize=reauthorize,
+            )
+        except CycleBlockedError as exc:
+            accepted_reasons = {
+                "operations_runtime_manifest_unavailable",
+                "operations_runtime_policy_missing",
+                "operations_runtime_target_not_authorized",
+                "operations_runtime_target_changed",
+                "operations_runtime_run_changed",
+                "operations_runtime_component_changed",
+                "operations_runtime_observation_expired",
+                "operations_runtime_authority_changed",
+            }
+            result["runtime_hold_reason"] = exc.reason if exc.reason in accepted_reasons else "runtime_verification_unavailable"
+    return result
 
 
 async def _observe(request: Request, runtime: AgentRuntime, *, run_id: int | None = None, page: int = 1, logs: bool = False):
@@ -342,8 +382,8 @@ async def _observe(request: Request, runtime: AgentRuntime, *, run_id: int | Non
         raw = response.json()
         run = _project_run(raw, repository_id=binding.provider_repository_id)
         if not logs:
-            receipt_id = await _capture_correlated_run(request, runtime, execution=execution, binding=binding, raw=raw, provider=provider)
-            return {"run": run, "workflow_evidence_id": receipt_id}
+            observed = await _capture_correlated_run(request, runtime, execution=execution, binding=binding, raw=raw, provider=provider)
+            return {"run": run, **(observed or {"workflow_evidence_id": None})}
 
         async def reauthorize():
             current, current_binding, _current_execution = await _authority(request, runtime, mutate=False)

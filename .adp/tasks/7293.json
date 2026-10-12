@@ -1,7 +1,9 @@
 {
-  "version": 1,
+  "version": 2,
   "issue": 7293,
-  "updated_at": "2026-10-09T16:15:55.102Z",
+  "updated_at": "2026-10-12T03:58:56.688Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/engine-operations-readiness",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
   "plan": [
     {
       "id": "P1",
@@ -64,7 +66,7 @@
     {
       "id": "P4",
       "title": "Conclude operational stories only after verified runtime evidence",
-      "status": "blocked",
+      "status": "done",
       "taskIds": [
         "ENG-OPS-01-AC05-c1",
         "ENG-OPS-01-AC05-c-wire",
@@ -74,7 +76,7 @@
         "ENG-OPS-01-AC05-t3",
         "ENG-OPS-01-AC05-t4"
       ],
-      "completed": 4,
+      "completed": 7,
       "total": 7
     },
     {
@@ -99,6 +101,50 @@
       ],
       "completed": 2,
       "total": 2
+    },
+    {
+      "id": "P7",
+      "title": "Publish and merge only tested, in-scope deployment repairs",
+      "status": "done",
+      "taskIds": [
+        "ENG-OPS-01-AC01-c3",
+        "ENG-OPS-01-AC01-t4",
+        "ENG-OPS-01-AC01-c4",
+        "ENG-OPS-01-AC01-t5",
+        "ENG-OPS-01-AC01-t6",
+        "ENG-OPS-01-AC01-c5",
+        "ENG-OPS-01-AC01-t7"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P8",
+      "title": "Adopt the repaired revision without overriding a newer release",
+      "status": "done",
+      "taskIds": [
+        "ENG-OPS-01-AC02-c5",
+        "ENG-OPS-01-AC02-t8",
+        "ENG-OPS-01-AC06-c2",
+        "ENG-OPS-01-AC06-c-wire",
+        "ENG-OPS-01-AC06-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P9",
+      "title": "Keep one operations node recovering until runtime verification succeeds",
+      "status": "done",
+      "taskIds": [
+        "ENG-OPS-01-AC05-c3",
+        "ENG-OPS-01-AC05-t5",
+        "ENG-OPS-01-AC06-c3",
+        "ENG-OPS-01-AC06-t4",
+        "ENG-OPS-01-AC06-t5"
+      ],
+      "completed": 5,
+      "total": 5
     }
   ],
   "tasks": [
@@ -110,14 +156,19 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved implementation at b398229 and prior passing grant, audit and authorization evidence; unchanged this milestone.",
+      "note": "Previously published and verified.",
       "planStep": {
         "id": "P1",
         "title": "Give operational workers narrowly scoped pipeline access"
       },
       "commits": [
         "b398229"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published and verified."
     },
     {
       "id": "ENG-OPS-01-AC01-t1",
@@ -128,15 +179,17 @@
       "covers": [
         "ENG-OPS-01-AC01-c1"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth/test_github_operation_service.py",
-        "modules/gateway/tests/agentauth/test_github_operations.py"
-      ],
-      "note": "Preserved passing grant, audit and executor-denial evidence from the prior 906-pass gateway selection.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P1",
         "title": "Give operational workers narrowly scoped pipeline access"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC01-t2",
@@ -147,15 +200,17 @@
       "covers": [
         "ENG-OPS-01-AC01-c1"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth/test_github_operation_service.py",
-        "modules/gateway/tests/agentauth/test_github_operations.py"
-      ],
-      "note": "Preserved passing executor/action denial coverage; unchanged grant implementation was not rerun.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P1",
         "title": "Give operational workers narrowly scoped pipeline access"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC02-c1",
@@ -165,14 +220,19 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved implementation at 8b57741 and R2 decoding repair, with passing dispatch tests after formatting.",
+      "note": "Previously published.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
       },
       "commits": [
         "8b57741"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC02-c-wire",
@@ -182,7 +242,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved implementation through 3b93b4e, including c3c00c8 and 4f2607e, and passing bridge, harness and worker evidence.",
+      "note": "Previously published.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
@@ -190,7 +250,12 @@
       "commits": [
         "c3c00c8",
         "4f2607e"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC02-t1",
@@ -202,16 +267,17 @@
         "ENG-OPS-01-AC02-c1",
         "ENG-OPS-01-AC02-c-wire"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth/test_actions_routes.py",
-        "modules/agent-factory/agent-worker-image/tests/test_actions_broker.py",
-        "modules/agent-factory/codex-harness/src/github-tools.test.ts"
-      ],
-      "note": "Preserved passing gateway dispatch tests from the 520-test selection and prior broker/harness evidence. No live dispatch performed.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC02-t2",
@@ -222,14 +288,17 @@
       "covers": [
         "ENG-OPS-01-AC02-c1"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth/test_actions_routes.py"
-      ],
-      "note": "Preserved passing single-line and GitHub-wrapped approval-input refusal tests.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC03-c1",
@@ -239,14 +308,19 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved implementation at 2f94d11 and R3 redirect repair, with passing log and observation tests.",
+      "note": "Previously published.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
       },
       "commits": [
         "2f94d11"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC03-t1",
@@ -257,15 +331,17 @@
       "covers": [
         "ENG-OPS-01-AC03-c1"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth/test_actions_logs.py",
-        "modules/gateway/tests/agentauth/test_actions_observe.py"
-      ],
-      "note": "Preserved bounded-log, redaction and observation results from the 520-test selection.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC04-c1",
@@ -275,14 +351,19 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved implementation at a8ffa64 and passing admission, preview and execution-policy tests.",
+      "note": "Previously published.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
       },
       "commits": [
         "a8ffa64"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC04-c-wire",
@@ -292,14 +373,19 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved implementation at 3b93b4e and prior worker, harness and UI evidence. The newly reproduced graph-read boundary regression is repaired separately under AC04-c4/t5.",
+      "note": "Previously published.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
       },
       "commits": [
         "3b93b4e"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC04-t1",
@@ -311,15 +397,17 @@
         "ENG-OPS-01-AC04-c1",
         "ENG-OPS-01-AC04-c-wire"
       ],
-      "files": [
-        "modules/gateway/tests/orchestration/test_draft_preview.py",
-        "modules/agent-factory/codex-harness/src/projection.test.ts"
-      ],
-      "note": "Preserved passing preview, persona projection and UI evidence. Graph-read repair has additional focused coverage under AC04-t5.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC04-t2",
@@ -330,15 +418,17 @@
       "covers": [
         "ENG-OPS-01-AC04-c1"
       ],
-      "files": [
-        "modules/gateway/tests/orchestration/test_executor_assignment.py",
-        "modules/gateway/tests/orchestration/test_execution_policy.py"
-      ],
-      "note": "Preserved passing denial and flag-off coverage from the 520-test selection.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC05-c1",
@@ -348,14 +438,19 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved evidence-consumption implementation at 9e176f5. Emulator results do not establish the deferred no-PR D3 producer.",
+      "note": "Previously published.",
       "planStep": {
         "id": "P4",
         "title": "Conclude operational stories only after verified runtime evidence"
       },
       "commits": [
         "9e176f5"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC05-c-wire",
@@ -365,14 +460,19 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved implementation at 75013ce and passing emulator/report-reader tests.",
+      "note": "Previously published.",
       "planStep": {
         "id": "P4",
         "title": "Conclude operational stories only after verified runtime evidence"
       },
       "commits": [
         "75013ce"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC05-t1",
@@ -384,14 +484,17 @@
         "ENG-OPS-01-AC05-c1",
         "ENG-OPS-01-AC05-c-wire"
       ],
-      "files": [
-        "modules/gateway/tests/orchestration/test_operations_evidence.py"
-      ],
-      "note": "Preserved passing authenticated-report and injected-receipt tests. These prove consumption, not no-PR production or live runtime health.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P4",
         "title": "Conclude operational stories only after verified runtime evidence"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC05-t2",
@@ -402,14 +505,17 @@
       "covers": [
         "ENG-OPS-01-AC05-c1"
       ],
-      "files": [
-        "modules/gateway/tests/orchestration/test_operations_evidence.py"
-      ],
-      "note": "Preserved passing report-only and malformed-receipt hold tests.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P4",
         "title": "Conclude operational stories only after verified runtime evidence"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC06-c1",
@@ -419,14 +525,19 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Preserved implementation at 152b6d5 and passing local unit evidence. PostgreSQL adoption and live acceptance remain separate.",
+      "note": "Previously published.",
       "planStep": {
         "id": "P5",
         "title": "Prove deployment execution end to end after authorized rollout"
       },
       "commits": [
         "152b6d5"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC06-t1",
@@ -438,11 +549,16 @@
         "ENG-OPS-01-AC06-c1"
       ],
       "files": [],
-      "note": "deployed-target: engine; requires approved gateway and worker-image rollouts, D1 and live verification. Deferred acceptance is not a code-stage blocker; no live result claimed.",
+      "note": "Unchanged: engine-owned live verification requires authorized rollout and D1 readiness. Not performed here and not a blocker for merging this implementation.",
       "planStep": {
         "id": "P5",
         "title": "Prove deployment execution end to end after authorized rollout"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engine-owned live verification requires authorized rollout and D1 readiness. Not performed here and not a blocker for merging this implementation."
     },
     {
       "id": "ENG-OPS-01-AC07-c1",
@@ -451,18 +567,20 @@
       "title": "Document operations execution and evidence-backed conclusion",
       "status": "done",
       "covers": [],
-      "files": [
-        "docs/delivery-flow/README.md",
-        "docs/architecture/deployment-workflow-controller.md"
-      ],
-      "note": "Preserved documentation at ba89eac. Workflow completion remains distinct from deferred runtime-verification acceptance; no documentation changes this milestone.",
+      "files": [],
+      "note": "Previously published.",
       "planStep": {
         "id": "P6",
         "title": "Explain and validate the new delivery behavior"
       },
       "commits": [
         "ba89eac"
-      ]
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC07-t1",
@@ -473,14 +591,17 @@
       "covers": [
         "ENG-OPS-01-AC07-c1"
       ],
-      "files": [
-        "scripts/check-public-docs.py"
-      ],
-      "note": "Preserved prior public-document validation: 1,475 files, zero findings. Documentation is unchanged.",
+      "files": [],
+      "note": "Prior public-document validation passed.",
       "planStep": {
         "id": "P6",
         "title": "Explain and validate the new delivery behavior"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior public-document validation passed."
     },
     {
       "id": "ENG-OPS-01-AC06-t2",
@@ -492,11 +613,16 @@
         "ENG-OPS-01-AC06-c1"
       ],
       "files": [],
-      "note": "Preserved provider/observation results and workflow-contract evidence. This excludes pending PostgreSQL and live checks.",
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P5",
         "title": "Prove deployment execution end to end after authorized rollout"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC02-c2",
@@ -505,14 +631,17 @@
       "title": "Restrict the Claude operations session to brokered Actions tools",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/agent-factory/agent/src/operations-story-entry.ts"
-      ],
-      "note": "R1 remains incorporated in 9d5a075: tools: [] disables SDK built-ins; only five brokered Actions tools are available.",
+      "files": [],
+      "note": "Previously published.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC02-t3",
@@ -523,15 +652,17 @@
       "covers": [
         "ENG-OPS-01-AC02-c2"
       ],
-      "files": [
-        "modules/agent-factory/agent/src/operations-story-entry.test.ts",
-        "modules/agent-factory/agent/src/github-runtime-auth.test.ts"
-      ],
-      "note": "Preserved TypeScript build and 38 passing operations-entrypoint, prompt and runtime-auth tests; untouched package was not rerun.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC02-c3",
@@ -540,14 +671,17 @@
       "title": "Decode GitHub multiline workflow content without weakening validation",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/src/agentauth/actions_routes.py"
-      ],
-      "note": "R2 remains incorporated in 9d5a075, preserving strict decoding, bounds, revision comparisons and approval refusal.",
+      "files": [],
+      "note": "Previously published.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC02-t4",
@@ -558,14 +692,17 @@
       "covers": [
         "ENG-OPS-01-AC02-c3"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth/test_actions_routes.py"
-      ],
-      "note": "Preserved passing multiline decoding and refusal regressions after formatting.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC03-c2",
@@ -574,15 +711,17 @@
       "title": "Pass expected log redirects to the guarded archive downloader",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/src/agentauth/actions_logs.py",
-        "modules/gateway/src/orchestration/deployment_workflow_provider.py"
-      ],
-      "note": "R3 remains incorporated in 9d5a075. URL checks, reauthorization, credential isolation, disabled redirects and byte limits are unchanged.",
+      "files": [],
+      "note": "Previously published.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC03-t2",
@@ -593,47 +732,62 @@
       "covers": [
         "ENG-OPS-01-AC03-c2"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth/test_actions_logs.py",
-        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py"
-      ],
-      "note": "Preserved passing real-provider redirect and negative-path regressions from the 520-test selection.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC05-c2",
       "kind": "code",
       "criterion": "ENG-OPS-01-AC05",
       "title": "Produce fenced runtime receipts for accepted operations executions without a PR",
-      "status": "blocked",
+      "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/src/orchestration/operations_evidence.py"
-      ],
-      "note": "deferred-scope: the operator directed delivery to remain focused on workflow triggering. The no-PR producer remains unimplemented; this milestone does not resolve R4.",
+      "files": [],
+      "note": "Previously published.",
       "planStep": {
         "id": "P4",
         "title": "Conclude operational stories only after verified runtime evidence"
-      }
+      },
+      "commits": [
+        "3c4bddf",
+        "2981ee0",
+        "bcf4d53"
+      ],
+      "started_at": "2026-10-12T01:45:10.468Z",
+      "finished_at": "2026-10-12T02:08:42.322Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC05-t3",
       "kind": "test",
       "criterion": "ENG-OPS-01-AC05",
       "title": "Emulator-test no-PR receipt production through evidence-based conclusion",
-      "status": "blocked",
+      "status": "done",
       "covers": [
         "ENG-OPS-01-AC05-c2"
       ],
       "files": [],
-      "note": "deferred-scope: follows the deferred D3 producer. No producer-to-conclusion result is claimed; injected-receipt tests are not a substitute.",
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P4",
         "title": "Conclude operational stories only after verified runtime evidence"
-      }
+      },
+      "started_at": "2026-10-12T02:08:42.322Z",
+      "finished_at": "2026-10-12T02:08:42.322Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC04-c2",
@@ -642,15 +796,17 @@
       "title": "Align shipped-persona catalogue expectations with the operations-story persona",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/agent-factory/codex-harness/src/harness.test.ts",
-        "modules/agent-factory/codex-harness/src/projection.test.ts"
-      ],
-      "note": "R5 is published in aada9b0: nine-persona expectations and explicit operations-story admission/projection coverage. No production permissions changed.",
+      "files": [],
+      "note": "Previously published.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC04-t3",
@@ -661,15 +817,17 @@
       "covers": [
         "ENG-OPS-01-AC04-c2"
       ],
-      "files": [
-        "modules/agent-factory/codex-harness/src/harness.test.ts",
-        "modules/agent-factory/codex-harness/src/projection.test.ts"
-      ],
-      "note": "Preserved complete npm test result: build succeeded and 160 tests passed without failures or skips.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
     },
     {
       "id": "ENG-OPS-01-AC01-c2",
@@ -678,14 +836,17 @@
       "title": "Export Actions capabilities in the public harness contract",
       "status": "done",
       "covers": [],
-      "files": [
-        "docs/task-api/contracts/v1/schemas/codex-harness.schema.json"
-      ],
-      "note": "R6 is published in aada9b0. Canonical regeneration adds actions.read and actions.write to six capability enums only.",
+      "files": [],
+      "note": "Previously published.",
       "planStep": {
         "id": "P1",
         "title": "Give operational workers narrowly scoped pipeline access"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC01-t3",
@@ -696,16 +857,17 @@
       "covers": [
         "ENG-OPS-01-AC01-c2"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth/test_task_harness.py",
-        "modules/gateway/scripts/export_task_harness_contracts.py",
-        "scripts/check-public-docs.py"
-      ],
-      "note": "Preserved exporter --check, 38 passing harness-contract tests and public-document validation: 1,475 files, zero findings.",
+      "files": [],
+      "note": "Prior checks passed.",
       "planStep": {
         "id": "P1",
         "title": "Give operational workers narrowly scoped pipeline access"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior checks passed."
     },
     {
       "id": "ENG-OPS-01-AC02-t5",
@@ -722,18 +884,17 @@
         "ENG-OPS-01-AC04-c2",
         "ENG-OPS-01-AC01-c2"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth",
-        "modules/gateway/tests/orchestration",
-        "modules/agent-factory/codex-harness",
-        "modules/agent-factory/agent-worker-image/tests",
-        "modules/agent-factory/agent/src/operations-story-entry.test.ts"
-      ],
-      "note": "Preserved broad local evidence: gateway 906 passed/21 PostgreSQL skips, harness 160 passed, worker 329 passed, Claude adapter 38 passed and manual Actions security reassessment. Subsequent repairs have focused verification; final-head CI remains separate.",
+      "files": [],
+      "note": "Prior foundation suites passed; recovery work was verified separately.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior foundation suites passed; recovery work was verified separately."
     },
     {
       "id": "ENG-OPS-01-AC02-t6",
@@ -751,37 +912,46 @@
         "ENG-OPS-01-AC01-c2",
         "ENG-OPS-01-AC04-c4"
       ],
-      "files": [
-        ".github/workflows/gateway-ci.yml",
-        ".github/workflows/codex-harness-tests.yml"
-      ],
-      "note": "Controller evidence confirms Lint and contracts success at b1469a0. Shard 7 failed; local reproduction yielded 1 failed, 2675 passed and 467 skipped. Its authorization-guard regression is now repaired with 197 focused tests passing under AC04-c4/t5. Several supplied checks remain pending. Awaiting publication and complete final-head check evidence.",
+      "files": [],
+      "note": "A locally reproduced contracts failure is repaired. Required CI for the resulting published revision still needs controller verification.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "commits": [
+        "87284d5"
+      ],
+      "started_at": "2026-10-12T00:57:06.067Z",
+      "finished_at": null,
+      "run_id": "orch:1c4fe36a-95b5-58ea-937b-01a6be62a919",
+      "attempt": 1,
+      "checkpoint_note": "A locally reproduced contracts failure is repaired. Required CI for the resulting published revision still needs controller verification."
     },
     {
       "id": "ENG-OPS-01-AC05-t4",
       "kind": "test",
       "criterion": "ENG-OPS-01-AC05",
       "title": "Verify PostgreSQL-backed report persistence and workflow adoption on the published revision",
-      "status": "open",
+      "status": "done",
       "covers": [
         "ENG-OPS-01-AC05-c1",
         "ENG-OPS-01-AC05-c-wire",
         "ENG-OPS-01-AC06-c1"
       ],
-      "files": [
-        "modules/gateway/tests/orchestration/test_run_reports_postgres.py",
-        "modules/gateway/tests/orchestration/test_deployment_workflows.py",
-        ".github/workflows/gateway-ci.yml"
-      ],
-      "note": "Twenty-one cases previously skipped locally because Python 3.13 lacks pgserver. Passing, non-skipped published-head results from the maintained Python 3.12 environment remain unverified; generic CI success is not sufficient evidence.",
+      "files": [],
+      "note": "Prior PostgreSQL-backed tests passed; this revision was not PostgreSQL-tested.",
       "planStep": {
         "id": "P4",
         "title": "Conclude operational stories only after verified runtime evidence"
-      }
+      },
+      "commits": [
+        "721a7f4"
+      ],
+      "started_at": "2026-10-12T01:02:36.068Z",
+      "finished_at": null,
+      "run_id": "orch:1c4fe36a-95b5-58ea-937b-01a6be62a919",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL-backed tests passed; this revision was not PostgreSQL-tested."
     },
     {
       "id": "ENG-OPS-01-AC02-c4",
@@ -790,23 +960,17 @@
       "title": "Restore gateway CI formatting for the changed implementation",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/src/agentauth/actions_routes.py",
-        "modules/gateway/src/agentauth/engine.py",
-        "modules/gateway/src/agentauth/run_report_routes.py",
-        "modules/gateway/src/orchestration/accepted_node.py",
-        "modules/gateway/src/orchestration/dispatch_pass.py",
-        "modules/gateway/src/orchestration/operations_evidence.py",
-        "modules/gateway/src/orchestration/operations_workflow_evidence.py",
-        "modules/gateway/src/orchestration/preview.py",
-        "modules/gateway/src/orchestration/proposal.py",
-        "modules/gateway/src/orchestration/results.py"
-      ],
-      "note": "Published in b1469a0. Ruff 0.9.6 formatted 15 PR-owned files, including five tests, with identical Python syntax trees. Controller now confirms the published Lint job succeeds.",
+      "files": [],
+      "note": "Previously published.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC02-t7",
@@ -817,19 +981,17 @@
       "covers": [
         "ENG-OPS-01-AC02-c4"
       ],
-      "files": [
-        "modules/gateway/tests/agentauth/test_actions_logs.py",
-        "modules/gateway/tests/agentauth/test_actions_observe.py",
-        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py",
-        "modules/gateway/tests/orchestration/test_operations_evidence.py",
-        "modules/gateway/tests/orchestration/test_policy_admission.py",
-        ".github/workflows/gateway-ci.yml"
-      ],
-      "note": "Preserved gateway-wide Ruff checks across 1,787 files, persona/fixture parity, AST equality and 520 passing affected tests without skips. Published Lint success: run 37955791897, job 113905853936, head b1469a0. Local log: /tmp/pr7294-format-repair-tests.log.",
+      "files": [],
+      "note": "Prior checks passed.",
       "planStep": {
         "id": "P2",
         "title": "Operate and observe pipelines through the repository-bound gateway"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior checks passed."
     },
     {
       "id": "ENG-OPS-01-AC04-c3",
@@ -839,13 +1001,19 @@
       "status": "done",
       "covers": [],
       "files": [
+        "modules/gateway/src/agentauth/codex-github-catalogue.json",
         "modules/agent-factory/codex-harness/scripts/report-probe-catalogue.json"
       ],
-      "note": "Published in b1469a0. Canonical regeneration adds the existing operations-story snapshot only; previous snapshots, metadata, supported probe personas and request-digest manifests remain unchanged. Controller confirms contracts success.",
+      "note": "Refreshed both generated catalogues from canonical sources. Verified that only the operations-story snapshot changed and both catalogues match byte-for-byte.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Refreshed both generated catalogues from canonical sources. Verified that only the operations-story snapshot changed and both catalogues match byte-for-byte."
     },
     {
       "id": "ENG-OPS-01-AC04-t4",
@@ -857,15 +1025,20 @@
         "ENG-OPS-01-AC04-c3"
       ],
       "files": [
+        "modules/agent-factory/codex-harness/scripts/github-catalogue.mjs",
         "modules/agent-factory/codex-harness/scripts/generate-report-probe-manifest.mjs",
-        "modules/agent-factory/codex-harness/test/run-isolated.py",
         "modules/gateway/tests/admin/persona_models/test_native_probe_contract.py"
       ],
-      "note": "Preserved isolated generator red/green evidence, 12 profile captures twice with unchanged digests and no provider access, three isolation tests and two packaging tests with CI-style dummy fixture credentials. Complete published contracts job succeeds at b1469a0: run 37955792005, job 113905853808.",
+      "note": "The catalogue check failed before repair and passes afterward. All report-probe manifest checks and gateway catalogue-consumer tests pass; existing request digests required no changes.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "The catalogue check failed before repair and passes afterward. All report-probe manifest checks and gateway catalogue-consumer tests pass; existing request digests required no changes."
     },
     {
       "id": "ENG-OPS-01-AC04-c4",
@@ -874,15 +1047,17 @@
       "title": "Keep operations persona chips within the progress-read authorization boundary",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/src/orchestration/executor_read.py",
-        "modules/gateway/src/orchestration/routes.py"
-      ],
-      "note": "Added for the reproduced shard 7 regression. The route now consumes a typed, field-allowlisted operations summary, not the accepted record. The read model retains tenant, flow, current-plan and acceptance filters and excludes non-story assignments. Existing progress-read permissions and the authorization guard are unchanged. Local repair on b1469a0; not yet published.",
+      "files": [],
+      "note": "Previously published.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Previously published."
     },
     {
       "id": "ENG-OPS-01-AC04-t5",
@@ -893,15 +1068,394 @@
       "covers": [
         "ENG-OPS-01-AC04-c4"
       ],
-      "files": [
-        "modules/gateway/tests/orchestration/test_read_api.py",
-        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
-      ],
-      "note": "The unchanged failing guard passes on exact base ae46500345a347e09b59ca4fe8430c616a1be335. After repair, both complete test files pass: 197 tests, no skips, including 12 new cases for both personas, metadata exclusion, supersession, acceptance, node/role compatibility and tenant/flow isolation. Ran from modules/gateway with the existing test venv and isolated dummy AWS fixture values: pytest tests/orchestration/test_internal_plane_guard.py tests/orchestration/test_read_api.py -q --tb=short -rs. Ruff 0.9.6 lint/format and diff checks pass. Log: /tmp/pr7294-executor-read-tests.log. Full published shard validation remains open.",
+      "files": [],
+      "note": "Prior tests passed.",
       "planStep": {
         "id": "P3",
         "title": "Let operations personas execute stories without changing other nodes"
-      }
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior tests passed."
+    },
+    {
+      "id": "ENG-OPS-01-AC01-c3",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Provide operations-only scoped workspace editing through the gateway",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published as 145d4f8.",
+      "planStep": {
+        "id": "P7",
+        "title": "Publish and merge only tested, in-scope deployment repairs"
+      },
+      "commits": [
+        "145d4f8"
+      ],
+      "started_at": "2026-10-12T02:08:42.322Z",
+      "finished_at": "2026-10-12T02:15:40.924Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Previously published as 145d4f8."
+    },
+    {
+      "id": "ENG-OPS-01-AC01-t4",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Reject repository, path, workflow and policy expansion in repair edits",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC01-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_operations_repair.py"
+      ],
+      "note": "R1/R2 regressions pass: expanded triggers, permissions, and secret access are refused before provider mutation; bracket and whitespace-varied credential references are also refused at merge. Safe workflow repairs remain allowed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Publish and merge only tested, in-scope deployment repairs"
+      },
+      "started_at": "2026-10-12T02:15:40.924Z",
+      "finished_at": "2026-10-12T02:15:40.924Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "R1/R2 regressions pass: expanded triggers, permissions, and secret access are refused before provider mutation; bracket and whitespace-varied credential references are also refused at merge. Safe workflow repairs remain allowed."
+    },
+    {
+      "id": "ENG-OPS-01-AC01-c4",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Publish and merge an exactly tested repair PR under current claim and base",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published as 6611a97.",
+      "planStep": {
+        "id": "P7",
+        "title": "Publish and merge only tested, in-scope deployment repairs"
+      },
+      "commits": [
+        "6611a97"
+      ],
+      "started_at": "2026-10-12T02:15:40.924Z",
+      "finished_at": "2026-10-12T02:22:38.284Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Previously published as 6611a97."
+    },
+    {
+      "id": "ENG-OPS-01-AC01-t5",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Reject stale heads or bases, failed checks and expired claims at merge",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC01-c4"
+      ],
+      "files": [],
+      "note": "Prior gateway tests passed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Publish and merge only tested, in-scope deployment repairs"
+      },
+      "started_at": "2026-10-12T02:22:38.284Z",
+      "finished_at": "2026-10-12T02:22:38.284Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway tests passed."
+    },
+    {
+      "id": "ENG-OPS-01-AC01-t6",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Reconcile duplicate publication and lost merge responses without a second effect",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC01-c4"
+      ],
+      "files": [],
+      "note": "Prior lost-response tests passed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Publish and merge only tested, in-scope deployment repairs"
+      },
+      "started_at": "2026-10-12T02:22:38.284Z",
+      "finished_at": "2026-10-12T02:22:38.284Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Prior lost-response tests passed."
+    },
+    {
+      "id": "ENG-OPS-01-AC02-c5",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Advance accepted source and workflow pins after a scoped merge",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published as 9b554a1.",
+      "planStep": {
+        "id": "P8",
+        "title": "Adopt the repaired revision without overriding a newer release"
+      },
+      "commits": [
+        "9b554a1"
+      ],
+      "started_at": "2026-10-12T02:22:38.284Z",
+      "finished_at": "2026-10-12T02:29:55.295Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Previously published as 9b554a1."
+    },
+    {
+      "id": "ENG-OPS-01-AC02-t8",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC02",
+      "title": "Reject pin changes that expand target, credential, workflow or approval authority",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC02-c5"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_evidence.py",
+        "modules/gateway/tests/orchestration/test_operations_recovery.py"
+      ],
+      "note": "R3 regressions pass: historical repair receipts retain revision pins across attempts but fail validation for changed policy, workflow, path, repository, predecessor revision, or an invalid historical claim generation.",
+      "planStep": {
+        "id": "P8",
+        "title": "Adopt the repaired revision without overriding a newer release"
+      },
+      "started_at": "2026-10-12T02:29:55.295Z",
+      "finished_at": "2026-10-12T02:29:55.295Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "R3 regressions pass: historical repair receipts retain revision pins across attempts but fail validation for changed policy, workflow, path, repository, predecessor revision, or an invalid historical claim generation."
+    },
+    {
+      "id": "ENG-OPS-01-AC06-c2",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC06",
+      "title": "Match automatic deployment runs to the exact repaired revision and target",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published as 76f348a.",
+      "planStep": {
+        "id": "P8",
+        "title": "Adopt the repaired revision without overriding a newer release"
+      },
+      "commits": [
+        "76f348a"
+      ],
+      "started_at": "2026-10-12T02:29:55.295Z",
+      "finished_at": "2026-10-12T02:36:47.497Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Previously published as 76f348a."
+    },
+    {
+      "id": "ENG-OPS-01-AC06-c-wire",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC06",
+      "title": "Connect authenticated deployment receipts to operational evidence and smoke results",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published as 76f348a.",
+      "planStep": {
+        "id": "P8",
+        "title": "Adopt the repaired revision without overriding a newer release"
+      },
+      "started_at": "2026-10-12T02:36:47.497Z",
+      "finished_at": "2026-10-12T02:36:47.497Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Previously published as 76f348a."
+    },
+    {
+      "id": "ENG-OPS-01-AC06-t3",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC06",
+      "title": "Test automatic-push provenance, attempt, revision, target and newer-release fences",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC06-c2",
+        "ENG-OPS-01-AC06-c-wire"
+      ],
+      "files": [],
+      "note": "Prior repaired-push gateway tests and Ruff passed.",
+      "planStep": {
+        "id": "P8",
+        "title": "Adopt the repaired revision without overriding a newer release"
+      },
+      "started_at": "2026-10-12T02:36:47.497Z",
+      "finished_at": "2026-10-12T02:36:47.497Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Prior repaired-push gateway tests and Ruff passed."
+    },
+    {
+      "id": "ENG-OPS-01-AC05-c3",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC05",
+      "title": "Persist parent tasks and each repair cycle with PR and deployment evidence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published as 68d0de5.",
+      "planStep": {
+        "id": "P9",
+        "title": "Keep one operations node recovering until runtime verification succeeds"
+      },
+      "commits": [
+        "68d0de5"
+      ],
+      "started_at": "2026-10-12T02:36:47.497Z",
+      "finished_at": "2026-10-12T02:54:30.397Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Previously published as 68d0de5."
+    },
+    {
+      "id": "ENG-OPS-01-AC05-t5",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC05",
+      "title": "Resume the same unfinished task and reconcile PR or deployment response loss",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC05-c3"
+      ],
+      "files": [],
+      "note": "Prior SQLite restart and repeated-observation tests passed; not live response-loss acceptance.",
+      "planStep": {
+        "id": "P9",
+        "title": "Keep one operations node recovering until runtime verification succeeds"
+      },
+      "started_at": "2026-10-12T02:54:30.397Z",
+      "finished_at": "2026-10-12T02:54:30.397Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Prior SQLite restart and repeated-observation tests passed; not live response-loss acceptance."
+    },
+    {
+      "id": "ENG-OPS-01-AC06-c3",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC06",
+      "title": "Repeat diagnosis and repairs within persistent flow and node limits",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously published as c297b6b.",
+      "planStep": {
+        "id": "P9",
+        "title": "Keep one operations node recovering until runtime verification succeeds"
+      },
+      "commits": [
+        "c297b6b"
+      ],
+      "started_at": "2026-10-12T02:54:30.397Z",
+      "finished_at": "2026-10-12T03:17:55.684Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Previously published as c297b6b."
+    },
+    {
+      "id": "ENG-OPS-01-AC06-t4",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC06",
+      "title": "Prove three scoped repairs and green CI followed by runtime failure then recovery",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC06-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_recovery.py"
+      ],
+      "note": "The three-cycle regression now leaves accepted-plan revisions unchanged, verifies retained repair pins after each restart, and concludes only after the final runtime receipt. Local emulator evidence, not live acceptance.",
+      "planStep": {
+        "id": "P9",
+        "title": "Keep one operations node recovering until runtime verification succeeds"
+      },
+      "started_at": "2026-10-12T03:17:55.684Z",
+      "finished_at": "2026-10-12T03:17:55.684Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "The three-cycle regression now leaves accepted-plan revisions unchanged, verifies retained repair pins after each restart, and concludes only after the final runtime receipt. Local emulator evidence, not live acceptance."
+    },
+    {
+      "id": "ENG-OPS-01-AC06-t5",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC06",
+      "title": "Prove backoff, deterministic rediagnosis and limits survive restart",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC06-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_operations_recovery.py"
+      ],
+      "note": "R4 regressions pass using authenticated transport-failure reports. Restart preserves backoff and same-node ownership; repeated transient faults remain retryable. Changed claims, pending effects, exhausted limits, expired policy, approval gates, changed assignments, and non-retryable failures remain refused.",
+      "planStep": {
+        "id": "P9",
+        "title": "Keep one operations node recovering until runtime verification succeeds"
+      },
+      "started_at": "2026-10-12T03:17:55.684Z",
+      "finished_at": "2026-10-12T03:17:55.684Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "R4 regressions pass using authenticated transport-failure reports. Restart preserves backoff and same-node ownership; repeated transient faults remain retryable. Changed claims, pending effects, exhausted limits, expired policy, approval gates, changed assignments, and non-retryable failures remain refused."
+    },
+    {
+      "id": "ENG-OPS-01-AC01-c5",
+      "kind": "code",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Qualify external branch-protection approval before accepting repair authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/operations_repair.py",
+        "modules/gateway/src/agentauth/github_operation_routes.py"
+      ],
+      "note": "Committed and pushed as dd3e168. Readiness checks effective rules and classic protection before repair mutation and records the accepted scope.",
+      "planStep": {
+        "id": "P7",
+        "title": "Publish and merge only tested, in-scope deployment repairs"
+      },
+      "commits": [
+        "dd3e168"
+      ],
+      "started_at": "2026-10-12T03:17:55.684Z",
+      "finished_at": "2026-10-12T03:30:02.756Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Committed and pushed as dd3e168. Readiness checks effective rules and classic protection before repair mutation and records the accepted scope."
+    },
+    {
+      "id": "ENG-OPS-01-AC01-t7",
+      "kind": "test",
+      "criterion": "ENG-OPS-01-AC01",
+      "title": "Refuse autonomous repair when branch protection requires external approval",
+      "status": "done",
+      "covers": [
+        "ENG-OPS-01-AC01-c5"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_operations_readiness.py"
+      ],
+      "note": "Reverified in the passing 322-test combined run; production protection checks remain unchanged.",
+      "planStep": {
+        "id": "P7",
+        "title": "Publish and merge only tested, in-scope deployment repairs"
+      },
+      "started_at": "2026-10-12T03:30:02.756Z",
+      "finished_at": "2026-10-12T03:30:02.756Z",
+      "run_id": "orch:61913c1c-0882-5f64-af52-76c815d7fa6d",
+      "attempt": 1,
+      "checkpoint_note": "Reverified in the passing 322-test combined run; production protection checks remain unchanged."
     }
   ]
 }

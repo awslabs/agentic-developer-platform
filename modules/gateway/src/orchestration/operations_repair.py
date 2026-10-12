@@ -4,37 +4,81 @@ import re
 
 from sqlalchemy import select
 
-from .models import OrchestrationAction, OrchestrationExecution
+from .accepted_node import accepted_node_contract, operational_revision_inputs
+from .models import OrchestrationAction, OrchestrationExecution, OrchestrationNode
+from .policy_admission import load_in_force_policy
+
+
+def _workflows(contract):
+    return sorted(
+        item.source.removeprefix("deployment_workflow:") for item in contract.node.required_inputs if item.source.startswith("deployment_workflow:")
+    )
 
 
 async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pins):
     if pins is None:
         return None
     rows = (
-        await session.scalars(
-            select(OrchestrationAction)
+        await session.execute(
+            select(OrchestrationAction, OrchestrationExecution)
             .join(OrchestrationExecution, OrchestrationAction.execution_id == OrchestrationExecution.id)
             .where(
                 OrchestrationAction.org_id == org_id,
                 OrchestrationExecution.org_id == org_id,
                 OrchestrationExecution.node_id == node_id,
                 OrchestrationExecution.accepted_plan_version == plan_version,
-                OrchestrationExecution.cycle == cycle,
+                OrchestrationExecution.cycle <= cycle,
                 OrchestrationAction.kind == "operations_repair_merge",
                 OrchestrationAction.status == "succeeded",
             )
-            .order_by(OrchestrationAction.created_at)
+            .order_by(OrchestrationExecution.cycle, OrchestrationAction.created_at, OrchestrationAction.id)
         )
     ).all()
     result = dict(pins)
-    for row in rows:
-        sha = (row.detail or {}).get("merge_sha")
-        if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha):
-            result.update(source_revision=sha, definition_revision=sha)
+    if not rows:
+        return result
+    node = await session.get(OrchestrationNode, node_id)
+    contract = await accepted_node_contract(session, node) if node is not None and node.org_id == org_id else None
+    if contract is None or contract.plan_version != plan_version or operational_revision_inputs(contract) != pins:
+        return None
+    admission = await load_in_force_policy(session, org_id=org_id, flow_id=node.flow_id)
+    policy = admission.policy
+    if admission.refusal is not None or admission.plan_version != plan_version or policy is None or not policy.policy_hash:
+        return None
+    for row, execution in rows:
+        detail = row.detail or {}
+        sha = detail.get("merge_sha")
+        pull = detail.get("pull_number")
+        head = detail.get("head")
+        if (
+            not isinstance(sha, str)
+            or re.fullmatch(r"[0-9a-f]{40}", sha) is None
+            or not isinstance(head, str)
+            or re.fullmatch(r"[0-9a-f]{40}", head) is None
+            or type(pull) is not int
+            or pull < 1
+            or row.execution_id != execution.id
+            or execution.flow_id != node.flow_id
+            or row.operation_key != f"operations-repair:{pull}:{head}"
+            or row.receipt_ref != f"github/{detail.get('repository')}/pull/{pull}"
+            or detail.get("repository") not in policy.repository_ids
+            or contract.node.repository_identity not in (None, detail.get("repository"))
+            or detail.get("default_branch") != result["default_branch"]
+            or detail.get("policy_hash") != policy.policy_hash
+            or detail.get("workflows") != _workflows(contract)
+            or detail.get("repair_paths") != sorted(policy.repair_paths)
+            or detail.get("before_source_revision") != result["source_revision"]
+            or detail.get("before_definition_revision") != result["definition_revision"]
+            or type(detail.get("claim_generation")) is not int
+            or not 1 <= detail["claim_generation"] <= execution.claim_generation
+            or not detail.get("run_id")
+        ):
+            return None
+        result.update(source_revision=sha, definition_revision=sha)
     return result
 
 
-async def record_repair_merge(session, assignment, *, pull_number, head, merged):
+async def record_repair_merge(session, assignment, *, pull_number, head, merged, authorized):
     from src.agentauth.github_operations import OperationRefusedError
 
     if merged.get("merged") is not True:
@@ -54,6 +98,22 @@ async def record_repair_merge(session, assignment, *, pull_number, head, merged)
     )
     if execution is None or execution.status in {"concluded", "superseded"} or execution.claim_generation != assignment.claim_generation:
         raise OperationRefusedError("repair execution changed")
+    node = await session.get(OrchestrationNode, assignment.node_id)
+    contract = await accepted_node_contract(session, node) if node is not None and node.org_id == assignment.tenant_id else None
+    pins = operational_revision_inputs(contract) if contract is not None else None
+    policy = authorized.policy
+    if (
+        contract is None
+        or contract.plan_version != assignment.accepted_plan_version
+        or contract.node.repository_identity not in (None, assignment.repository)
+        or assignment.repository not in policy.repository_ids
+        or pins is None
+        or pins["default_branch"] != assignment.default_branch
+        or not policy.policy_hash
+        or not policy.repair_paths
+        or _workflows(contract) != sorted(authorized.workflow_allowlist)
+    ):
+        raise OperationRefusedError("repair scope changed")
     key = f"operations-repair:{pull_number}:{head}"
     prior = await session.scalar(
         select(OrchestrationAction).where(
@@ -62,8 +122,18 @@ async def record_repair_merge(session, assignment, *, pull_number, head, merged)
             OrchestrationAction.operation_key == key,
         )
     )
+    before = await repair_revisions(
+        session,
+        node_id=node.id,
+        org_id=assignment.tenant_id,
+        plan_version=assignment.accepted_plan_version,
+        cycle=assignment.attempt,
+        pins=pins,
+    )
+    if before is None:
+        raise OperationRefusedError("repair revision chain changed")
     if prior is not None:
-        if (prior.detail or {}).get("merge_sha") != sha:
+        if (prior.detail or {}).get("merge_sha") != sha or (prior.detail or {}).get("policy_hash") != policy.policy_hash:
             raise OperationRefusedError("repair merge identity changed")
         return
     session.add(
@@ -80,6 +150,13 @@ async def record_repair_merge(session, assignment, *, pull_number, head, merged)
                 "merge_sha": sha,
                 "run_id": assignment.invocation_id,
                 "claim_generation": assignment.claim_generation,
+                "repository": assignment.repository,
+                "default_branch": assignment.default_branch,
+                "policy_hash": policy.policy_hash,
+                "repair_paths": sorted(policy.repair_paths),
+                "workflows": _workflows(contract),
+                "before_source_revision": before["source_revision"],
+                "before_definition_revision": before["definition_revision"],
             },
             receipt_ref=f"github/{assignment.repository}/pull/{pull_number}",
         )

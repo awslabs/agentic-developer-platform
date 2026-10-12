@@ -67,6 +67,8 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
     from .operations_repair import repair_revisions
 
     pins = await repair_revisions(session, node_id=node.id, org_id=node.org_id, plan_version=contract.plan_version, cycle=node.attempts, pins=pins)
+    if pins is None:
+        return None, "operations_assignment_changed"
     actions = (
         await session.scalars(
             select(OrchestrationAction).where(
@@ -76,7 +78,9 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             )
         )
     ).all()
-    verified_workflows = {action.operation_key for action in actions if (action.detail or {}).get("runtime_verified") is True}
+    verified_workflows = {
+        action.operation_key for action in actions if action.kind == "deployment_workflow" and (action.detail or {}).get("runtime_verified") is True
+    }
     observed = set()
     evidence_ids = set()
     for action in actions:
@@ -88,7 +92,9 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
         except ValidationError:
             continue
         if (
-            receipt.org_id != node.org_id
+            action.kind != "deployment_verification"
+            or action.receipt_ref != action.operation_key
+            or receipt.org_id != node.org_id
             or receipt.flow_id != node.flow_id
             or receipt.node_id != node.id
             or receipt.cycle != node.attempts
@@ -137,7 +143,6 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or action.receipt_ref != f"github/actions/runs/{receipt.run_id}/artifacts/{receipt.context_artifact_id}"
         ):
             continue
-        observed.add(receipt.component)
         evidence_ids.add(str(action.id))
     if not set(components).issubset(observed):
         return None, "evidence_missing"

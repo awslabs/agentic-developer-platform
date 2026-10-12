@@ -91,6 +91,26 @@ def _stamped(**overrides: object) -> ExecutionPolicy:
     return stamp_policy(_policy(**overrides), principal_id=PRINCIPAL, org_id=ORG_A)
 
 
+def test_repair_paths_are_explicit_v3_scope_without_changing_older_policy_documents():
+    assert "repair_paths" not in _policy().model_dump(mode="json")
+    assert "repair_required_checks" not in _policy().model_dump(mode="json")
+    actions = [Action.DEVELOP, Action.REVIEW, Action.REPAIR, Action.DEPLOY, Action.EVALUATE, Action.OPERATE]
+    permitted = _policy(schema_version=3, allowed_actions=actions, repair_paths=["src/deploy.py"], repair_required_checks=["unit tests"])
+    assert permitted.model_dump(mode="json")["repair_paths"] == ["src/deploy.py"]
+    assert permitted.model_dump(mode="json")["repair_required_checks"] == ["unit tests"]
+    for overrides in (
+        {"schema_version": 2, "allowed_actions": actions},
+        {"schema_version": 3, "allowed_actions": [action for action in actions if action is not Action.REPAIR]},
+        {"schema_version": 3, "allowed_actions": actions, "repair_paths": ["../secret"]},
+    ):
+        with pytest.raises(ValidationError):
+            _policy(**{"repair_paths": ["src/deploy.py"], **overrides})
+    with pytest.raises(ValidationError):
+        _policy(schema_version=3, allowed_actions=actions, repair_required_checks=["unit tests"])
+    with pytest.raises(ValidationError):
+        _policy(schema_version=3, allowed_actions=actions, repair_paths=["src/deploy.py"], repair_required_checks=["unit tests", "unit tests"])
+
+
 def _context(policy: ExecutionPolicy | None = None, **overrides: object) -> AuthorizationContext:
     """A context that permits, so each test can break exactly one thing.
 

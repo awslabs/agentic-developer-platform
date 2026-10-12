@@ -140,6 +140,10 @@ class OperationRequest(BaseModel):
     changes: list[FileChangeRequest] = Field(default_factory=list, max_length=_MAX_FILES)
     message: str | None = Field(default=None, max_length=_MAX_TEXT_CHARS)
     expected_head: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
+    task_cycle: int = Field(default=1, ge=1, le=1000)
+    task_stage: str | None = Field(default=None, pattern=r"^(diagnose|repair|test|publish|deploy|verify)$")
+    task_state: str | None = Field(default=None, pattern=r"^(in_progress|done|blocked)$")
+    diagnosis_code: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$")
 
     title: str | None = Field(default=None, max_length=_MAX_TEXT_CHARS)
     body: str | None = Field(default=None, max_length=_MAX_TEXT_CHARS)
@@ -262,13 +266,26 @@ async def perform_github_operation(
 
         authorized = await authorize()
         result = await _perform(body, authorized, authorize, now=now)
+        if authorized.operations_repair and body.operation is GitHubOperation.READ_REPOSITORY and body.pull_number is not None:
+            from src.orchestration.operations_tasks import record_repair_pr
+
+            if await authorize() != authorized:
+                raise OperationRefusedError("repair authority changed before recording PR")
+            async with get_session_factory()() as session:
+                await record_repair_pr(session, authorized.assignment, result["repair"])
+                await session.commit()
         if authorized.operations_repair and body.operation is GitHubOperation.MERGE_PULL_REQUEST:
             from src.orchestration.operations_repair import record_repair_merge
 
             await authorize()
             async with get_session_factory()() as session:
                 await record_repair_merge(
-                    session, authorized.assignment, pull_number=body.pull_number, head=body.expected_head, merged=result["merge"]
+                    session,
+                    authorized.assignment,
+                    pull_number=body.pull_number,
+                    head=body.expected_head,
+                    merged=result["merge"],
+                    authorized=authorized,
                 )
                 await session.commit()
 
@@ -310,6 +327,66 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
     the control, not an omission.
     """
     assignment = authorized.assignment
+    if authorized.operations_repair and body.operation in {
+        GitHubOperation.VALIDATE_REPAIR_EDIT,
+        GitHubOperation.PUBLISH_COMMIT,
+        GitHubOperation.UPSERT_PULL_REQUEST,
+        GitHubOperation.MERGE_PULL_REQUEST,
+    }:
+        from src.agentauth.operations_repair import ensure_repair_readiness
+
+        await ensure_repair_readiness(authorized, authorize)
+    if body.operation in {GitHubOperation.READ_REPAIR_TASKS, GitHubOperation.RECORD_REPAIR_TASK}:
+        from src.orchestration.operations_tasks import read_operations_tasks, record_operations_task
+        from src.shared.database import get_session_factory
+
+        if not authorized.operations_repair:
+            raise OperationRefusedError("operations task requires an operations executor")
+        if body.operation is GitHubOperation.RECORD_REPAIR_TASK and (body.task_stage is None or body.task_state is None):
+            raise OperationRefusedError("operations task update requires stage and state")
+        if body.operation is GitHubOperation.READ_REPAIR_TASKS and any((body.task_stage, body.task_state, body.diagnosis_code)):
+            raise OperationRefusedError("operations task read cannot change progress")
+        if await authorize() != authorized:
+            raise OperationRefusedError("operations task authority changed")
+        async with get_session_factory()() as session:
+            if body.operation is GitHubOperation.RECORD_REPAIR_TASK:
+                await record_operations_task(
+                    session,
+                    assignment,
+                    stage=body.task_stage,
+                    state=body.task_state,
+                    diagnosis_code=body.diagnosis_code,
+                    repair_cycle=body.task_cycle,
+                )
+                await session.commit()
+            tasks = await read_operations_tasks(session, assignment)
+            return {"operations_tasks": tasks}
+    if body.operation is GitHubOperation.VALIDATE_REPAIR_EDIT:
+        from hashlib import sha256
+
+        from src.agentauth.operations_repair import check_paths, check_proposed_workflows
+
+        if not authorized.operations_repair:
+            raise OperationRefusedError("repair editing requires an operations story")
+        changes = body.file_changes()
+        if len(changes) != 1 or changes[0].deleted or changes[0].mode != "100644" or changes[0].content is None:
+            raise OperationRefusedError("repair edit must be one regular file")
+        if len(changes[0].content) > 32768:
+            raise OperationRefusedError("repair edit exceeds workspace bound")
+        check_paths([changes[0].path], authorized)
+        if changes[0].path.startswith(".github/workflows/"):
+            token = await installation_token(
+                org_id=assignment.tenant_id,
+                installation_id=assignment.installation_id,
+                repository=assignment.repository,
+                permissions=operation_permissions(GitHubOperation.READ_REPOSITORY),
+            )
+            async with GitHubProvider(token=token, assignment=assignment) as provider:
+                await check_proposed_workflows(provider, changes)
+        current = await authorize()
+        if current != authorized:
+            raise OperationRefusedError("repair scope changed during validation")
+        return {"path": changes[0].path, "sha256": sha256(changes[0].content).hexdigest()}
     permissions = operation_permissions(body.operation)
     if authorized.operations_repair and (
         body.operation is GitHubOperation.MERGE_PULL_REQUEST
@@ -327,14 +404,17 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
 
     async def reauthorize() -> None:
         current = await authorize()
-        if current.assignment != assignment:
+        if current.assignment != assignment or (authorized.operations_repair and current != authorized):
             raise OperationRefusedError("the protected assignment changed during publication")
 
     async with GitHubProvider(token=token, assignment=assignment) as provider:
         if body.operation is GitHubOperation.READ_REPOSITORY and authorized.operations_repair and body.pull_number is not None:
             from src.agentauth.operations_repair import repair_status
 
-            return {"repair": await repair_status(provider, body.pull_number), "idempotency_key": key}
+            return {
+                "repair": await repair_status(provider, body.pull_number, required_checks=getattr(authorized.policy, "repair_required_checks", ())),
+                "idempotency_key": key,
+            }
 
         if body.operation is GitHubOperation.READ_REPOSITORY:
             return {"repository": await provider.read_repository(), "branch": assignment.branch, "idempotency_key": key}
@@ -374,6 +454,10 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
         if body.operation is GitHubOperation.PUBLISH_COMMIT:
             changes = body.file_changes()
             _refuse_escalating_content(changes, authorized)
+            if authorized.operations_repair:
+                from src.agentauth.operations_repair import check_proposed_workflows
+
+                await check_proposed_workflows(provider, changes)
             try:
                 published = await provider.publish_commit(
                     changes=changes,

@@ -64,7 +64,7 @@ test('Actions tools require flagged operations capability and use the gateway br
     const run = githubTools({ persona: 'agent-codex-operations', repository: 'owner/repo', revision: 'a'.repeat(40),
       capabilities: ['actions.write'] }, async (_name, _args, work) => work(), undefined,
       async (name, args) => { requests.push({ name, args }); return '{"dispatched":true}'; });
-    assert.deepEqual(run.definitions.map(tool => tool.name), ['actions_dispatch', 'actions_rerun']);
+    assert.deepEqual(run.definitions.map(tool => tool.name), ['actions_dispatch', 'actions_rerun', 'repair_progress']);
     assert.ok(run.definitions.every(tool => /^[a-f0-9]{64}$/.test(tool.schemaDigest ?? '')));
     assert.equal(run.definitions[0]?.readOnly, false);
     assert.equal((await run.execute('actions_dispatch', { workflow: 'deploy.yml' }, AbortSignal.timeout(10000))).content, '{"dispatched":true}');
@@ -128,9 +128,10 @@ test('repair tools require operations identity and capabilities; reject unsafe e
   try {
     process.env.ADP_ENGINE_OPERATIONS_EXECUTOR = 'true';
     const input = { persona: 'agent-codex-operations', repository: 'owner/repo', revision: 'a'.repeat(40),
-      capabilities: ['repository.read', 'repository.write', 'change.create', 'change.merge'] as const };
+      capabilities: ['repository.read', 'repository.write', 'change.create', 'change.merge', 'actions.write'] as const };
     const tools = githubTools(input, execute);
-    assert.equal(tools.definitions.filter(tool => tool.name.startsWith('repair_')).length, 6);
+    assert.equal(tools.definitions.filter(tool => tool.name.startsWith('repair_')).length, 8);
+    await assert.rejects(tools.execute('repair_progress', { stage: 'diagnose', state: 'done', diagnosis_code: 'secret:raw' }, AbortSignal.timeout(1000)));
     await assert.rejects(tools.execute('repair_write', { path: '../secret', content: 'bad', expected_sha256: null }, AbortSignal.timeout(1000)));
     await assert.rejects(tools.execute('repair_merge', { pull_number: 1, expected_head: 'main' }, AbortSignal.timeout(1000)));
     assert.equal(calls, 0);

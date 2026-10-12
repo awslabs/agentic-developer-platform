@@ -497,6 +497,8 @@ def operation_permissions(operation: GitHubOperation) -> dict[str, str]:
         # at it. In particular no `contents: write`, so the credential minted to
         # materialize a work tree cannot push or merge even inside the gateway.
         return read
+    if operation is GitHubOperation.VALIDATE_REPAIR_EDIT:
+        return {}
     if operation is GitHubOperation.PUBLISH_COMMIT:
         return {**read, "contents": "write"}
     if operation is GitHubOperation.UPSERT_PULL_REQUEST:

@@ -68,6 +68,10 @@ export function githubTools(input: { persona: string; repository: string; revisi
   if (['operations', 'agent-codex-operations'].includes(input.persona)
       && ['true', '1'].includes((process.env.ADP_ENGINE_OPERATIONS_EXECUTOR ?? '').toLowerCase())) {
     const repairTools: HostTool[] = [
+      { name: 'repair_tasks', description: 'Read the durable operations node and repair-cycle tasks with observed PR and deployment evidence. Resume the unfinished task.', capability: 'repository.read', readOnly: true,
+        input: z.object({}) },
+      { name: 'repair_progress', description: 'Record a bounded diagnosis or repair stage in the current operations cycle. This does not prove deployment success.', capability: 'actions.write', readOnly: false,
+        input: z.object({ cycle: z.number().int().min(1).max(1000).optional(), stage: z.enum(['diagnose', 'repair', 'test', 'publish', 'deploy', 'verify']), state: z.enum(['in_progress', 'done', 'blocked']), diagnosis_code: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/).optional() }) },
       { name: 'repair_files', description: 'List the current repair workspace files.', capability: 'repository.read', readOnly: true,
         input: z.object({ prefix: z.string().optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() }) },
       { name: 'repair_read', description: 'Read a current workspace file and its digest before editing (up to 32 KiB).', capability: 'repository.read', readOnly: true,

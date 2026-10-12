@@ -1,0 +1,214 @@
+"""Operations tasks survive new sessions and link only observed provider receipts."""
+
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from src.agentauth.github_operations import OperationRefusedError
+from src.orchestration.models import OrchestrationAction, OrchestrationExecution
+from src.orchestration.operations_tasks import read_operations_tasks, record_operations_task, record_repair_pr
+from tests.orchestration.test_report_dispatch import engine, prepare, session, session_factory  # noqa: F401
+
+
+def assignment(node, *, attempt=1, claim_generation=1):
+    return SimpleNamespace(
+        tenant_id=node.org_id, node_id=node.id, attempt=attempt, accepted_plan_version=1, claim_generation=claim_generation, repository="aws-e/adp"
+    )
+
+
+async def cycle(database, node, number):
+    node.attempts = number
+    execution = OrchestrationExecution(
+        org_id=node.org_id,
+        flow_id=node.flow_id,
+        node_id=node.id,
+        cycle=number,
+        phase="delivering",
+        status="active",
+        accepted_plan_version=1,
+        claim_id="claim",
+        claim_generation=1,
+    )
+    database.add(execution)
+    await database.flush()
+    return execution
+
+
+async def test_restart_reuses_current_task_and_retains_previous_cycle_with_evidence(session, session_factory):  # noqa: F811
+    node = await prepare(session)
+    first = await cycle(session, node, 1)
+    current = assignment(node)
+    task_id = await record_operations_task(session, current, stage="diagnose", state="done", diagnosis_code="runtime_failed")
+    await record_repair_pr(session, current, {"pull_number": 42, "head": "a" * 40, "base": "b" * 40, "checks_verified": False})
+    await record_repair_pr(session, current, {"pull_number": 42, "head": "a" * 40, "base": "b" * 40, "checks_verified": True})
+    session.add(
+        OrchestrationAction(
+            org_id=node.org_id,
+            execution_id=first.id,
+            operation_key="operations-repair:42:" + "a" * 40,
+            kind="operations_repair_merge",
+            status="succeeded",
+            attempt=1,
+            detail={"pull_number": 42, "head": "a" * 40, "merge_sha": "c" * 40},
+            receipt_ref="github/aws-e/adp/pull/42",
+        )
+    )
+    await session.commit()
+
+    async with session_factory() as recovered:
+        assert await record_operations_task(recovered, current, stage="diagnose", state="done", diagnosis_code="runtime_failed") == task_id
+        snapshot = await read_operations_tasks(recovered, current)
+        assert snapshot["current_cycle"] == 1
+        assert snapshot["cycles"][0]["tasks"][0]["diagnosis_code"] == "runtime_failed"
+        assert snapshot["cycles"][0]["tasks"][1]["state"] == "open"
+        assert [(row["kind"], row.get("head"), row.get("merge_sha")) for row in snapshot["cycles"][0]["evidence"]] == [
+            ("operations_repair_pr", "a" * 40, None),
+            ("operations_repair_merge", "a" * 40, "c" * 40),
+        ]
+        assert snapshot["cycles"][0]["evidence"][0]["checks_verified"] is True
+        assert (
+            len(
+                (
+                    await recovered.scalars(
+                        select(OrchestrationAction).where(
+                            OrchestrationAction.execution_id == first.id,
+                            OrchestrationAction.kind == "operations_repair_pr",
+                        )
+                    )
+                ).all()
+            )
+            == 1
+        )
+        await recovered.commit()
+
+    await cycle(session, node, 2)
+    await session.commit()
+    async with session_factory() as recovered:
+        resumed = await read_operations_tasks(recovered, assignment(node, attempt=2))
+        assert [item["cycle"] for item in resumed["cycles"]] == [1, 2]
+        assert resumed["cycles"][1]["tasks"][0]["state"] == "open"
+        assert resumed["node_id"] == node.id
+
+
+async def test_claim_and_task_transition_fences(session):  # noqa: F811
+    node = await prepare(session)
+    await cycle(session, node, 1)
+    current = assignment(node)
+    await record_operations_task(session, current, stage="repair", state="done")
+    with pytest.raises(OperationRefusedError, match="stale"):
+        await record_operations_task(session, current, stage="repair", state="in_progress")
+    with pytest.raises(OperationRefusedError, match="diagnosis"):
+        await record_operations_task(session, current, stage="deploy", state="done", diagnosis_code="unsanitized")
+    with pytest.raises(OperationRefusedError, match="ownership"):
+        await read_operations_tasks(session, assignment(node, claim_generation=2))
+    with pytest.raises(OperationRefusedError, match="ownership"):
+        await record_repair_pr(session, assignment(node, attempt=2), {"pull_number": 42, "head": "a" * 40, "base": "b" * 40})
+
+
+async def test_task_operation_uses_no_github_token(session, session_factory, monkeypatch):  # noqa: F811
+    from src.agentauth.github_operation_routes import OperationRequest, _perform
+
+    node = await prepare(session)
+    await cycle(session, node, 1)
+    await session.commit()
+    monkeypatch.setattr("src.shared.database.get_session_factory", lambda: session_factory)
+    monkeypatch.setattr("src.agentauth.github_operation_routes.installation_token", lambda **_: pytest.fail("no provider token for progress"))
+    current = assignment(node)
+    authorized = SimpleNamespace(operations_repair=True, assignment=current)
+
+    async def authorize():
+        return authorized
+
+    result = await _perform(
+        OperationRequest(operation="record_repair_task", task_stage="diagnose", task_state="in_progress"), authorized, authorize, now=None
+    )
+    assert result["operations_tasks"]["cycles"][0]["tasks"][0]["state"] == "in_progress"
+    result = await _perform(OperationRequest(operation="read_repair_tasks"), authorized, authorize, now=None)
+    assert result["operations_tasks"]["cycles"][0]["tasks"][0]["state"] == "in_progress"
+    with pytest.raises(OperationRefusedError, match="operations executor"):
+        await _perform(
+            OperationRequest(operation="read_repair_tasks"), SimpleNamespace(operations_repair=False, assignment=current), authorize, now=None
+        )
+
+
+async def test_multiple_repairs_in_one_dispatch_keep_separate_tasks_and_receipts(session, session_factory):  # noqa: F811
+    node = await prepare(session)
+    execution = await cycle(session, node, 1)
+    current = assignment(node)
+    await record_operations_task(session, current, stage="diagnose", state="done", diagnosis_code="test_failure", repair_cycle=1)
+    await record_repair_pr(session, current, {"pull_number": 42, "head": "a" * 40, "base": "b" * 40, "checks_verified": True})
+    await record_operations_task(session, current, stage="diagnose", state="in_progress", diagnosis_code="runtime_failure", repair_cycle=2)
+    await record_operations_task(session, current, stage="diagnose", state="done", repair_cycle=2)
+    await record_repair_pr(session, current, {"pull_number": 43, "head": "d" * 40, "base": "c" * 40, "checks_verified": True})
+    session.add(
+        OrchestrationAction(
+            org_id=node.org_id,
+            execution_id=execution.id,
+            operation_key="operations-repair:43:" + "d" * 40,
+            kind="operations_repair_merge",
+            status="succeeded",
+            attempt=1,
+            detail={"pull_number": 43, "head": "d" * 40, "merge_sha": "e" * 40},
+            receipt_ref="github/aws-e/adp/pull/43",
+        )
+    )
+    session.add(
+        OrchestrationAction(
+            org_id=node.org_id,
+            execution_id=execution.id,
+            operation_key="operations-runtime:88:1",
+            kind="deployment_verification",
+            status="succeeded",
+            attempt=1,
+            detail={"deployment_receipt": {"source_revision": "e" * 40, "workflow_operation_keys": ["operations-workflow:88:1"]}},
+            receipt_ref="operations-runtime:88:1",
+        )
+    )
+    await session.commit()
+    async with session_factory() as recovered:
+        await record_repair_pr(recovered, current, {"pull_number": 42, "head": "a" * 40, "base": "b" * 40, "checks_verified": True})
+        snapshot = await read_operations_tasks(recovered, current)
+        repairs = snapshot["cycles"][0]["repair_cycles"]
+        assert [item["repair_cycle"] for item in repairs] == [1, 2]
+        assert [item["tasks"][0]["diagnosis_code"] for item in repairs] == ["test_failure", "runtime_failure"]
+        assert [item["kind"] for item in repairs[0]["evidence"]] == ["operations_repair_pr"]
+        assert [item["kind"] for item in repairs[1]["evidence"]] == [
+            "operations_repair_pr",
+            "operations_repair_merge",
+            "deployment_verification",
+        ]
+        assert repairs[1]["evidence"][-1]["source_revision"] == "e" * 40
+        assert (
+            len(
+                (
+                    await recovered.scalars(
+                        select(OrchestrationAction).where(
+                            OrchestrationAction.execution_id == execution.id,
+                            OrchestrationAction.kind == "operations_repair_pr",
+                        )
+                    )
+                ).all()
+            )
+            == 2
+        )
+
+
+async def test_admission_tasks_are_persisted_once_before_worker_progress(session):  # noqa: F811
+    from src.orchestration.operations_tasks import seed_operations_tasks
+
+    node = await prepare(session)
+    execution = await cycle(session, node, 1)
+    await seed_operations_tasks(session, execution)
+    await seed_operations_tasks(session, execution)
+    tasks = (
+        await session.scalars(
+            select(OrchestrationAction).where(
+                OrchestrationAction.execution_id == execution.id,
+                OrchestrationAction.kind == "operations_task",
+            )
+        )
+    ).all()
+    assert len(tasks) == 6
+    assert all(task.detail["state"] == "open" for task in tasks)
+    assert (await read_operations_tasks(session, assignment(node)))["title"] == node.title

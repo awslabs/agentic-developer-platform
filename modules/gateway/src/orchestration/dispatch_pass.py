@@ -1020,7 +1020,8 @@ async def _dispatch_one_unclaimed(
 
         recovery = await retry_context(session, node, observed_attempts)
         if recovery is not None:
-            envelope["orchestration"]["developer_recovery"] = recovery
+            key = "operations_recovery" if recovery.get("reason") == "operations_runtime_unverified" else "developer_recovery"
+            envelope["orchestration"][key] = recovery
 
     if correction is not None:
         detail = correction.detail
@@ -1130,6 +1131,11 @@ async def _dispatch_one_unclaimed(
                 detail="operational story has no admitted execution",
             )
         )
+    if operational_delivery:
+        from .models import OrchestrationExecution
+        from .operations_tasks import seed_operations_tasks
+
+        await seed_operations_tasks(session, await session.get(OrchestrationExecution, admission.execution_id))
     shared_continuation = execution_admitted and await _shared_continuation(session, node)
     receipt_required = execution_admitted and not shared_continuation and not operational_delivery
     if execution_admitted:

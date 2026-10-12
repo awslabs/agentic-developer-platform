@@ -6,7 +6,7 @@ const name = 'pipeline-actions';
 const workflow = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml$/);
 const run_id = z.number().int().positive();
 
-export const operationsStoryToolNames = ['actions_runs', 'actions_run', 'actions_logs', 'actions_dispatch', 'actions_rerun', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_merge'] as const;
+export const operationsStoryToolNames = ['actions_runs', 'actions_run', 'actions_logs', 'actions_dispatch', 'actions_rerun', 'repair_tasks', 'repair_progress', 'repair_files', 'repair_read', 'repair_write', 'repair_publish', 'repair_status', 'repair_merge'] as const;
 
 export async function invokeOperationsStoryTool(operation: typeof operationsStoryToolNames[number], args: object): Promise<string> {
   const payload = JSON.stringify(args);
@@ -26,6 +26,8 @@ export function operationsStoryTools() {
     return { content: [{ type: 'text' as const, text }] };
   };
   const server = createSdkMcpServer({ name, version: '1.0.0', tools: [
+    tool('repair_tasks', 'Read durable task progress, PRs and deployment receipts before resuming work.', {}, args => call('repair_tasks', args)),
+    tool('repair_progress', 'Record the current diagnosis or repair stage; this is not runtime proof.', { cycle: z.number().int().min(1).max(1000).optional(), stage: z.enum(['diagnose', 'repair', 'test', 'publish', 'deploy', 'verify']), state: z.enum(['in_progress', 'done', 'blocked']), diagnosis_code: z.string().regex(/^[A-Za-z0-9_.-]{1,64}$/).optional() }, args => call('repair_progress', args)),
     tool('repair_files', 'List current repair workspace files.', { prefix: z.string().optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() }, args => call('repair_files', args)),
     tool('repair_read', 'Read a repair file and its digest.', { path: z.string().min(1) }, args => call('repair_read', args)),
     tool('repair_write', 'Write a focused repair with its expected file digest.', { path: z.string().min(1), content: z.string().max(32768), expected_sha256: z.string().regex(/^[a-f0-9]{64}$/).nullable() }, args => call('repair_write', args)),

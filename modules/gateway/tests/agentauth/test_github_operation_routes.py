@@ -734,3 +734,40 @@ def test_real_worker_review_payload_is_accepted_by_the_route(harness, monkeypatc
     review = helper.publish_review(pull_number=7, body="review notes", event=event)
     assert review["id"] == 11
     assert StubProvider.instances[0].calls == [f"review:7:{event}"]
+
+
+def test_operations_status_journals_pr_identity_after_reauthorization(harness, stubs, monkeypatch):
+    observed = []
+    repair = {"pull_number": 7, "head": HEAD, "base": "b" * 40, "checks_verified": True}
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def commit(self):
+            observed.append("committed")
+
+    monkeypatch.setattr("src.shared.database.get_session_factory", lambda: Session)
+
+    async def authorize_operation(_session, **kwargs):
+        stubs.authorizations += 1
+        return SimpleNamespace(assignment=stubs.assignment, operation=kwargs["operation"], operations_repair=True, plan_version=2)
+
+    async def perform(*_args, **_kwargs):
+        return {"repair": repair}
+
+    async def record(_session, assignment, status):
+        observed.append((assignment, status))
+
+    monkeypatch.setattr(gor, "authorize_operation", authorize_operation)
+    monkeypatch.setattr(gor, "_perform", perform)
+    monkeypatch.setattr("src.orchestration.operations_tasks.record_repair_pr", record)
+    client, _ = harness()
+    client = TestClient(client.app, raise_server_exceptions=True)
+    response = client.post(PATH, json={"operation": "read_repository", "pull_number": 7}, headers=headers())
+    assert response.status_code == 200
+    assert observed == [(stubs.assignment, repair), "committed"]
+    assert stubs.authorizations == 2

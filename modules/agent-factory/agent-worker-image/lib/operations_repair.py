@@ -1,4 +1,6 @@
 """Operations repair tools over the existing workspace and mediated GitHub client."""
+import base64
+import hashlib
 import json
 import os
 import sys
@@ -16,11 +18,27 @@ def invoke(name, args):
     state = github.read_repository()["repository"]
     workspace = CodexWorkspace(root, provider="github", repository=state["repository"],
                                source_revision=state["default_branch_head"])
+    if name == "repair_tasks":
+        return github._request({"operation": "read_repair_tasks"})
+    if name == "repair_progress":
+        return github._request({"operation": "record_repair_task", "task_stage": args["stage"],
+                                "task_state": args["state"], "task_cycle": args.get("cycle", 1), "diagnosis_code": args.get("diagnosis_code")})
     if name == "repair_read":
         return workspace.read_file(**args)
     if name == "repair_files":
         return workspace.list_files(**args)
     if name == "repair_write":
+        content = args.get("content")
+        if not isinstance(content, str):
+            raise github.MediatedRefused("repair content must be UTF-8 text")
+        encoded = content.encode("utf-8")
+        receipt = github._request({
+            "operation": "validate_repair_edit",
+            "repository": state["repository"],
+            "changes": [{"path": args.get("path"), "content_base64": base64.b64encode(encoded).decode("ascii"), "mode": "100644"}],
+        })
+        if receipt.get("path") != args.get("path") or receipt.get("sha256") != hashlib.sha256(encoded).hexdigest():
+            raise github.MediatedRefused("repair validation receipt differs from edit")
         return workspace.write_file(**args)
     if name == "repair_publish":
         # A repeated call after a lost response can reuse the confirmed local receipt.

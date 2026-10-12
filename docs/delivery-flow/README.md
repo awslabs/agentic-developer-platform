@@ -214,14 +214,26 @@ adp flow gate approve|reject GATE_ID --expect-plan-hash HASH
 - Code stories complete on an **observed merged PR**. Flagged operational stories
   with accepted `runtime_verified:<component>` expectations complete only after
   the gateway has attached a bounded, authenticated operations report **and** the
-  engine has observed the named evidence: a D3 runtime receipt for that component,
-  or a successful correlated workflow run with a verified context artifact for
-  its allow-listed workflow. Agent prose or workflow success without context
+  engine has observed a D3 runtime receipt for that component. A successful
+  correlated workflow run with a verified context artifact establishes workflow
+  provenance, not runtime health. Agent prose or workflow success alone
   holds with a typed reason (`evidence_missing`, `operations_report_missing` or
   `operations_assignment_changed`); passed decisions record the report and
   observed evidence IDs. Evaluations still need human acceptance (or a machine
   specification); gates need a human answer. Neither a merged PR nor an
   operational-story result substitutes for live deployment qualification.
+- An operational story without a PR can obtain runtime evidence only when its
+  accepted policy permits deployment verification and the reviewed manifest
+  names the exact workflow, revision, component and registered target. The
+  gateway re-reads the run and release artifact and verifies actual runtime
+  state through that connection; the worker receives neither the role nor its
+  credentials. The Actions run response includes a receipt ID or bounded hold reason.
+- Flagged operations dispatches persist the parent node and open diagnosis, repair,
+  test, publication, deployment and verification tasks in the execution ledger.
+  `repair_tasks` reloads earlier attempts and repair cycles after a restart;
+  `repair_progress` records a bounded stage and diagnosis code. The gateway records
+  observed PR heads/bases and automated-check status, merges and deployment receipt
+  references beside these tasks. Task progress is not evidence of runtime success.
 - **Budget exhausted** shows as `budget_reservations_pending` / "no headroom for a further
   action". Raise it through the budget revision path (platform admin); do not pour more
   budget into one node without reading its decisions first.
@@ -310,6 +322,6 @@ evidence, not proof that a PR was merged or live acceptance succeeded.
 
 ### Operations deployment repairs
 
-An operations story can own diagnosis, repair, CI checks, merge and deployment verification in the same run. It uses the existing workspace and gateway-mediated PR operations; it does not dispatch a developer or reviewer. The accepted execution policy must permit `operate`, `repair` and `merge`. Workflow edits remain restricted to the story's deployment workflow allowlist.
+An operations story can own diagnosis, repair, CI checks, merge and deployment verification in the same run. It uses the existing workspace and gateway-mediated PR operations; it does not dispatch a developer or reviewer. The accepted execution policy must permit `operate`, `repair` and `merge`. A schema-v3 policy must also list exact repository-relative `repair_paths`; an empty list permits no edits. Before changing a local workspace file, the worker asks the gateway to validate the edit against the current claim, accepted repository and path scope. The gateway checks the same paths again before publication or merge. Workflow edits must also name one of the story's allowed deployment workflows; approval and credential policy files are not deployment repairs.
 
-The worker exposes `repair_files`, `repair_read`, `repair_write`, `repair_publish`, `repair_status` and `repair_merge`. Publication starts the repository's existing CI. Merge checks the exact PR head, current base, CI results and repository protections. A failed check returns to the repair loop. Successful merge receipts persist in the existing execution journal and advance the revision used for deployment evidence. Matching automatic push deployments are observed before another dispatch. Runtime evidence, rather than a merged PR, still determines story completion. Existing budget and time limits apply throughout.
+The worker exposes `repair_files`, `repair_read`, `repair_write`, `repair_publish`, `repair_status` and `repair_merge`. Publication starts the repository's existing CI. The accepted schema-v3 policy must name nonempty `repair_required_checks` for a merge. The gateway checks those exact successful check-run names at the PR head, refuses a moved branch or base, and rechecks immediately before merge. Workflow repairs cannot change triggers, permissions, job authority or credential-bearing step inputs while updating an allowed step. A failed check returns to the repair loop. Successful merge receipts persist in the existing execution journal and advance the revision used for deployment evidence. Matching automatic push deployments are observed before another dispatch. Runtime evidence, rather than a merged PR, still determines story completion. Existing budget and time limits apply throughout.

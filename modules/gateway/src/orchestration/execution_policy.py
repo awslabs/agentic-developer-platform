@@ -543,6 +543,8 @@ class ExecutionPolicy(BaseModel):
     # serializer below drops the key entirely so an older accepted document's bytes
     # and hash are unchanged by this field existing (#5224).
     coordination: CoordinationScope | None = None
+    repair_paths: list[str] = Field(default_factory=list, max_length=256)
+    repair_required_checks: list[str] = Field(default_factory=list, max_length=64)
 
     # --- Server-stamped. A submitted document must leave all three unset. ---
     # Not "may leave unset": :func:`stamp_policy` rejects a document that sets any
@@ -619,7 +621,30 @@ class ExecutionPolicy(BaseModel):
             document.pop("user_credentials", None)
         if self.coordination is None:
             document.pop("coordination", None)
+        if not self.repair_paths:
+            document.pop("repair_paths", None)
+        if not self.repair_required_checks:
+            document.pop("repair_required_checks", None)
         return document
+
+    @model_validator(mode="after")
+    def _bound_repair_paths(self) -> ExecutionPolicy:
+        if self.repair_paths:
+            if self.schema_version != 3 or not {Action.OPERATE, Action.REPAIR} <= set(self.allowed_actions):
+                raise ValueError("repair paths require a v3 operations repair policy")
+            if len(set(self.repair_paths)) != len(self.repair_paths) or any(
+                not 0 < len(path) <= 1024 or "\\" in path or ":" in path or any(part in {"", ".", "..", ".git"} for part in path.split("/"))
+                for path in self.repair_paths
+            ):
+                raise ValueError("repair paths must be unique, exact repository-relative files")
+        if self.repair_required_checks:
+            if self.schema_version != 3 or not self.repair_paths:
+                raise ValueError("required repair checks need a v3 scoped repair policy")
+            if len(set(self.repair_required_checks)) != len(self.repair_required_checks) or any(
+                not name or len(name) > 128 or any(ord(char) < 32 for char in name) for name in self.repair_required_checks
+            ):
+                raise ValueError("required repair checks must be unique bounded names")
+        return self
 
     @model_validator(mode="after")
     def _coordination_requires_v3(self) -> ExecutionPolicy:

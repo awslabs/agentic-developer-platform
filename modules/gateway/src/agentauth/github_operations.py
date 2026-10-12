@@ -184,6 +184,9 @@ class GitHubOperation(StrEnum):
     # bounded archive, and the two deserve distinct authorization and size
     # statements. Read-only — it mints no write permission and cannot alter a ref.
     FETCH_REPOSITORY_ARCHIVE = "fetch_repository_archive"
+    VALIDATE_REPAIR_EDIT = "validate_repair_edit"
+    READ_REPAIR_TASKS = "read_repair_tasks"
+    RECORD_REPAIR_TASK = "record_repair_task"
     # Publish a commit to the exact assigned working branch. Never to the default
     # branch and never to another branch — the branch is derived, not requested.
     PUBLISH_COMMIT = "publish_commit"
@@ -211,6 +214,9 @@ class GitHubOperation(StrEnum):
 _OPERATION_ACTIONS: dict[GitHubOperation, Action | None] = {
     GitHubOperation.READ_REPOSITORY: None,
     GitHubOperation.FETCH_REPOSITORY_ARCHIVE: None,
+    GitHubOperation.VALIDATE_REPAIR_EDIT: None,
+    GitHubOperation.READ_REPAIR_TASKS: None,
+    GitHubOperation.RECORD_REPAIR_TASK: None,
     GitHubOperation.PUBLISH_COMMIT: None,
     GitHubOperation.UPSERT_PULL_REQUEST: None,
     GitHubOperation.PUBLISH_REVIEW: None,
@@ -223,6 +229,8 @@ _OPERATION_ACTIONS: dict[GitHubOperation, Action | None] = {
 MUTATING_OPERATIONS: frozenset[GitHubOperation] = frozenset(
     {
         GitHubOperation.PUBLISH_COMMIT,
+        GitHubOperation.VALIDATE_REPAIR_EDIT,
+        GitHubOperation.RECORD_REPAIR_TASK,
         GitHubOperation.UPSERT_PULL_REQUEST,
         GitHubOperation.PUBLISH_REVIEW,
         GitHubOperation.MERGE_PULL_REQUEST,
@@ -275,6 +283,9 @@ _ACTION_OPERATIONS: dict[Action, frozenset[GitHubOperation]] = {
         {
             GitHubOperation.READ_REPOSITORY,
             GitHubOperation.FETCH_REPOSITORY_ARCHIVE,
+            GitHubOperation.VALIDATE_REPAIR_EDIT,
+            GitHubOperation.READ_REPAIR_TASKS,
+            GitHubOperation.RECORD_REPAIR_TASK,
             GitHubOperation.PUBLISH_COMMIT,
             GitHubOperation.UPSERT_PULL_REQUEST,
         }

@@ -1,11 +1,15 @@
+import base64
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+import yaml
 
 from src.agentauth.github_operations import OperationRefusedError
-from src.agentauth.github_provider import GitHubProvider, ProviderConflictError
+from src.agentauth.github_provider import GitHubProvider, ProviderConflictError, ProviderUnavailableError
 from src.agentauth.operations_repair import merge_repair, repair_status
 from tests.agentauth.test_github_provider import BRANCH, DEFAULT_HEAD, HEAD, REPOSITORY_ID, Counter, Recorder, _assignment
 
@@ -30,14 +34,28 @@ def provider_data():
             "GET /repos/acme/widgets/pulls/7": lambda: httpx.Response(200, json=pull),
             f"GET /repos/acme/widgets/commits/{HEAD}/check-runs": lambda: httpx.Response(200, json=checks),
             f"GET /repos/acme/widgets/commits/{HEAD}/status": httpx.Response(200, json={"total_count": 0, "state": "pending"}),
+            "GET /repos/acme/widgets/git/ref/heads/main": lambda: httpx.Response(
+                200, json={"object": {"sha": "d" * 40 if pull["merged"] else DEFAULT_HEAD}}
+            ),
             "PUT /repos/acme/widgets/pulls/7/merge": httpx.Response(200, json={"merged": True, "sha": "d" * 40}),
+            "GET /repos/acme/widgets/commits/" + "d" * 40: httpx.Response(
+                200, json={"sha": "d" * 40, "parents": [{"sha": DEFAULT_HEAD}, {"sha": HEAD}]}
+            ),
         }
     )
     return rec, pull, checks, files
 
 
 def authorization():
-    return SimpleNamespace(policy=SimpleNamespace(permits=lambda action: True), workflow_allowlist={"deploy.yml"})
+    return SimpleNamespace(
+        operations_repair=True,
+        policy=SimpleNamespace(
+            permits=lambda action: True,
+            repair_paths=["src/service.py", "src/deploy.py", ".github/workflows/deploy.yml"],
+            repair_required_checks=["tests"],
+        ),
+        workflow_allowlist={"deploy.yml"},
+    )
 
 
 @asynccontextmanager
@@ -55,7 +73,9 @@ async def test_operations_merges_after_checks_without_reviewer(provider_data):
     assert [body for method, path, body in rec.requests if method == "PUT"] == [{"sha": HEAD, "merge_method": "merge"}]
 
 
-@pytest.mark.parametrize("failure", ["failure", "cancelled", "in_progress", "wrong_head", "no_checks", "protected", "base_moved"])
+@pytest.mark.parametrize(
+    "failure", ["failure", "cancelled", "in_progress", "wrong_head", "no_checks", "required_missing", "protected", "base_moved", "branch_moved"]
+)
 async def test_not_ready_never_merges(provider_data, failure):
     rec, pull, checks, _ = provider_data
     if failure in {"failure", "cancelled"}:
@@ -66,14 +86,169 @@ async def test_not_ready_never_merges(provider_data, failure):
         checks["check_runs"][0]["head_sha"] = "e" * 40
     elif failure == "no_checks":
         checks.update(total_count=0, check_runs=[])
+    elif failure == "required_missing":
+        checks["check_runs"][0]["name"] = "unrelated-green-check"
     elif failure == "protected":
         pull["mergeable_state"] = "blocked"
+    elif failure == "branch_moved":
+        rec.branch_head = "e" * 40
     else:
         pull["base"]["sha"] = "e" * 40
     async with provider(rec) as gh:
         result = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
     assert result["merged"] is False
     assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
+@pytest.mark.parametrize("change", ["base", "checks", "claim"])
+async def test_pre_merge_recheck_refuses_changed_base_checks_or_claim(provider_data, change):
+    rec, pull, checks, _ = provider_data
+
+    async def reauthorize():
+        if change == "base":
+            pull["base"]["sha"] = "e" * 40
+        elif change == "checks":
+            checks["check_runs"][0]["conclusion"] = "failure"
+        else:
+            raise OperationRefusedError("claim expired")
+
+    async with provider(rec) as gh:
+        with pytest.raises((OperationRefusedError, ProviderConflictError)):
+            await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), reauthorize)
+    assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
+@pytest.mark.parametrize(
+    "updated",
+    [
+        "name: deploy\non: [push, pull_request_target]\npermissions: {contents: read}\n"
+        "jobs: {deploy: {runs-on: self-hosted, steps: [{run: 'echo fixed'}]}}\n",
+        "name: deploy\non: push\npermissions: write-all\njobs: {deploy: {runs-on: self-hosted, steps: [{run: 'echo fixed'}]}}\n",
+        "name: deploy\non: push\npermissions: {contents: read}\n"
+        "jobs: {deploy: {runs-on: self-hosted, steps: [{run: 'echo ${{ secrets.TOKEN }}'}]}}\n",
+    ],
+)
+async def test_workflow_repair_refuses_expanded_authority(provider_data, updated):
+    rec, _, _, files = provider_data
+    files[:] = [{"filename": ".github/workflows/deploy.yml"}]
+    original = "name: deploy\non: push\npermissions: {contents: read}\njobs: {deploy: {runs-on: self-hosted, steps: [{run: 'echo original'}]}}\n"
+    responses = iter([original, updated])
+
+    def workflow():
+        content = next(responses)
+        return httpx.Response(
+            200,
+            json={"type": "file", "encoding": "base64", "size": len(content), "content": base64.b64encode(content.encode()).decode()},
+        )
+
+    rec.overrides["GET /repos/acme/widgets/contents/.github/workflows/deploy.yml"] = workflow
+    async with provider(rec) as gh:
+        with pytest.raises(OperationRefusedError, match="workflow"):
+            await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
+    assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
+async def test_scoped_workflow_repair_can_change_step_without_expanding_authority(provider_data):
+    rec, _, _, files = provider_data
+    files[:] = [{"filename": ".github/workflows/deploy.yml"}]
+    original = "name: deploy\non: push\npermissions: {contents: read}\njobs: {deploy: {runs-on: self-hosted, steps: [{run: 'echo original'}]}}\n"
+    updated = original.replace("echo original", "echo fixed")
+    responses = iter([original, updated, original, updated])
+
+    def workflow():
+        content = next(responses)
+        encoded = base64.b64encode(content.encode()).decode()
+        return httpx.Response(200, json={"type": "file", "encoding": "base64", "size": len(content), "content": encoded[:12] + "\n" + encoded[12:]})
+
+    rec.overrides["GET /repos/acme/widgets/contents/.github/workflows/deploy.yml"] = workflow
+    async with provider(rec) as gh:
+        result = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
+    assert result == {"merged": True, "sha": "d" * 40}
+    assert len([method for method, _, _ in rec.requests if method == "PUT"]) == 1
+
+
+@pytest.mark.parametrize("expression", ["secrets.TOKEN", "secrets['TOKEN']", "secrets [ 'TOKEN' ]", "secrets . TOKEN", "SECRETS['TOKEN']", "secrets"])
+async def test_merge_refuses_credential_context_in_any_spelling(provider_data, expression):
+    recorder, _, _, files = provider_data
+    files[:] = [{"filename": ".github/workflows/deploy.yml"}]
+    original = "on: push\njobs:\n  deploy:\n    runs-on: self-hosted\n    steps:\n      - run: echo original\n"
+    updated = original.replace("echo original", "echo ${{ " + expression + " }}")
+    documents = iter([original, updated, original, updated])
+
+    def workflow():
+        content = next(documents).encode()
+        return httpx.Response(200, json={"type": "file", "encoding": "base64", "size": len(content), "content": base64.b64encode(content).decode()})
+
+    recorder.overrides["GET /repos/acme/widgets/contents/.github/workflows/deploy.yml"] = workflow
+    async with provider(recorder) as github:
+        with pytest.raises(OperationRefusedError, match="credential authority"):
+            await merge_repair(github, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
+    assert all(method == "GET" for method, _, _ in recorder.requests)
+
+
+@pytest.mark.parametrize("operation", ["validate_repair_edit", "publish_commit"])
+@pytest.mark.parametrize("change", ["trigger", "permissions", "secret", "bracket_secret", "delete", "symlink", "safe"])
+async def test_workflow_authority_is_checked_before_publication(monkeypatch, operation, change):
+    from src.agentauth.github_operation_routes import OperationRequest, _perform
+
+    original = {
+        "on": {"push": {"branches": ["main"]}},
+        "permissions": {"contents": "read"},
+        "jobs": {"deploy": {"runs-on": "self-hosted", "steps": [{"run": "echo original"}]}},
+    }
+    baseline = yaml.safe_dump(original).encode()
+    if change == "trigger":
+        original["on"] = "push"
+    elif change == "permissions":
+        original["permissions"] = "write-all"
+    elif change in {"secret", "bracket_secret"}:
+        expression = "secrets.NEW_CREDENTIAL" if change == "secret" else "secrets [ 'NEW_CREDENTIAL' ]"
+        original["jobs"]["deploy"]["steps"][0]["run"] = "echo ${{ " + expression + " }}"
+    else:
+        original["jobs"]["deploy"]["steps"][0]["run"] = "echo fixed"
+    proposed = yaml.safe_dump(original).encode()
+    recorder = Recorder(
+        overrides={
+            "GET /repos/acme/widgets/contents/.github/workflows/deploy.yml": httpx.Response(
+                200, json={"type": "file", "encoding": "base64", "size": len(baseline), "content": base64.b64encode(baseline).decode()}
+            )
+        }
+    )
+    token = AsyncMock(return_value="test-token")
+    monkeypatch.setattr("src.agentauth.github_operation_routes.installation_token", token)
+    monkeypatch.setattr("src.agentauth.github_operation_routes.GitHubProvider", lambda **kwargs: provider(recorder))
+    monkeypatch.setattr("src.agentauth.operations_repair.ensure_repair_readiness", AsyncMock())
+    authorized = authorization()
+    authorized.assignment = _assignment()
+    request = OperationRequest(
+        operation=operation,
+        expected_head=HEAD,
+        message="Repair deployment",
+        changes=[
+            {
+                "path": ".github/workflows/deploy.yml",
+                "content_base64": None if change == "delete" else base64.b64encode(proposed).decode(),
+                "deleted": change == "delete",
+                "mode": "120000" if change == "symlink" else "100644",
+            }
+        ],
+    )
+    current = AsyncMock(return_value=authorized)
+    if change == "safe":
+        result = await _perform(request, authorized, current, now=datetime.now(UTC))
+        assert result.get("commit_sha") if operation == "publish_commit" else result.get("sha256")
+        if operation == "publish_commit":
+            assert any(method == "PATCH" and "/git/refs/heads/" in path for method, path, _ in recorder.requests)
+        else:
+            assert token.await_args.kwargs["permissions"]["contents"] == "read"
+            assert set(token.await_args.kwargs["permissions"].values()) == {"read"}
+    else:
+        with pytest.raises(OperationRefusedError):
+            await _perform(request, authorized, current, now=datetime.now(UTC))
+    if change != "safe" or operation == "validate_repair_edit":
+        assert all(method == "GET" for method, _, _ in recorder.requests)
+    if change not in {"delete", "symlink"}:
+        assert any(path.endswith(f"deploy.yml?ref={DEFAULT_HEAD}") for _, path, _ in recorder.requests)
 
 
 async def test_changed_head_and_unlisted_workflow_refused(provider_data):
@@ -90,9 +265,65 @@ async def test_changed_head_and_unlisted_workflow_refused(provider_data):
 async def test_response_loss_reconciles_merged_pr_without_second_merge(provider_data):
     rec, pull, _, _ = provider_data
     pull.update(merged=True, merge_commit_sha="d" * 40, state="closed")
+    pull["base"]["sha"] = "d" * 40
     async with provider(rec) as gh:
         result = await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
     assert result == {"merged": True, "sha": "d" * 40}
+    assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
+async def test_lost_merge_response_reconciles_exact_tested_pr(provider_data):
+    rec, pull, _, _ = provider_data
+
+    def response_lost():
+        pull.update(merged=True, merge_commit_sha="d" * 40, state="closed")
+        pull["base"]["sha"] = "d" * 40
+        raise httpx.ReadTimeout("response lost")
+
+    rec.overrides["PUT /repos/acme/widgets/pulls/7/merge"] = response_lost
+    async with provider(rec) as gh:
+        with pytest.raises(ProviderUnavailableError):
+            await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
+        assert await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter()) == {
+            "merged": True,
+            "sha": "d" * 40,
+        }
+    assert len([method for method, _, _ in rec.requests if method == "PUT"]) == 1
+
+
+@pytest.mark.parametrize("contains_merge", [True, False])
+async def test_reconciled_merge_checks_current_default_branch_ancestry(provider_data, contains_merge):
+    rec, pull, _, _ = provider_data
+    pull.update(merged=True, merge_commit_sha="d" * 40, state="closed")
+    rec.overrides["GET /repos/acme/widgets/git/ref/heads/main"] = httpx.Response(200, json={"object": {"sha": "e" * 40}})
+    rec.overrides["GET /repos/acme/widgets/compare/" + "d" * 40] = httpx.Response(
+        200,
+        json={"status": "ahead" if contains_merge else "diverged", "merge_base_commit": {"sha": "d" * 40}},
+    )
+    async with provider(rec) as gh:
+        if contains_merge:
+            assert (await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter()))["sha"] == "d" * 40
+        else:
+            with pytest.raises(OperationRefusedError, match="current base"):
+                await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
+    assert not any(method == "PUT" for method, _, _ in rec.requests)
+
+
+@pytest.mark.parametrize("failure", ["head", "checks", "parent"])
+async def test_reconciled_merge_refuses_changed_identity_or_failed_checks(provider_data, failure):
+    rec, pull, checks, _ = provider_data
+    pull.update(merged=True, merge_commit_sha="d" * 40, state="closed")
+    if failure == "head":
+        pull["head"]["sha"] = "e" * 40
+    elif failure == "checks":
+        checks["check_runs"][0]["conclusion"] = "failure"
+    else:
+        rec.overrides["GET /repos/acme/widgets/commits/" + "d" * 40] = httpx.Response(
+            200, json={"sha": "d" * 40, "parents": [{"sha": DEFAULT_HEAD}, {"sha": "e" * 40}]}
+        )
+    async with provider(rec) as gh:
+        with pytest.raises((OperationRefusedError, ProviderConflictError)):
+            await merge_repair(gh, SimpleNamespace(pull_number=7, expected_head=HEAD), authorization(), Counter())
     assert not any(method == "PUT" for method, _, _ in rec.requests)
 
 
@@ -110,3 +341,59 @@ def test_workflow_repairs_stay_in_operations_allowlist_without_global_deploy():
     allowed.policy.permits = lambda action: action is Action.OPERATE
     with pytest.raises(OperationRefusedError):
         check_paths([".github/workflows/deploy.yml"], allowed)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/unapproved.py",
+        ".github/workflows/other.yml",
+        ".github/actions/deploy/action.yml",
+        "src/../src/deploy.py",
+        "src\\deploy.py",
+        ".adp/policy.json",
+        "src/credential_policy.py",
+    ],
+)
+def test_repair_edit_refuses_paths_outside_scope_and_authority_files(path):
+    from src.agentauth.operations_repair import check_paths
+
+    allowed = authorization()
+    if path != "src/unapproved.py":
+        allowed.policy.repair_paths.append(path)
+    with pytest.raises(OperationRefusedError):
+        check_paths([path], allowed)
+
+
+async def test_edit_validation_rechecks_current_operations_authority_without_a_provider_token(monkeypatch):
+    import base64
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    from src.agentauth.github_operation_routes import OperationRequest, _perform
+
+    async def no_token(**_kwargs):
+        raise AssertionError("validation must not mint a GitHub token")
+
+    monkeypatch.setattr("src.agentauth.github_operation_routes.installation_token", no_token)
+    monkeypatch.setattr("src.agentauth.operations_repair.ensure_repair_readiness", AsyncMock())
+    authorized = authorization()
+    authorized.assignment = SimpleNamespace(repository="acme/widgets", branch="agent/issue-1")
+    content = b"healthy = True\n"
+    request = OperationRequest(
+        operation="validate_repair_edit",
+        repository="acme/widgets",
+        changes=[{"path": "src/deploy.py", "content_base64": base64.b64encode(content).decode()}],
+    )
+    current = AsyncMock(return_value=authorized)
+    receipt = await _perform(request, authorized, current, now=datetime.now(UTC))
+    import hashlib
+
+    assert receipt == {"path": "src/deploy.py", "sha256": hashlib.sha256(content).hexdigest()}
+    current.assert_awaited_once()
+    current.return_value = SimpleNamespace(assignment=authorized.assignment)
+    with pytest.raises(OperationRefusedError, match="scope changed"):
+        await _perform(request, authorized, current, now=datetime.now(UTC))
+    authorized.operations_repair = False
+    with pytest.raises(OperationRefusedError, match="operations story"):
+        await _perform(request, authorized, current, now=datetime.now(UTC))

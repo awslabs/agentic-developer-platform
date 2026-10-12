@@ -85,7 +85,7 @@ async def test_logs_return_only_masked_64kb_tail(read_broker):
 async def test_correlated_success_context_is_recorded_only_after_revalidation(monkeypatch):
     from unittest.mock import AsyncMock
 
-    from src.orchestration import operations_workflow_evidence
+    from src.orchestration import operations_runtime_evidence, operations_workflow_evidence
     from src.orchestration.deployment_workflow_provider import WorkflowContext
 
     binding = SimpleNamespace(repo="owner/repo", org_id="org", installation_id=12, provider_repository_id=789)
@@ -107,6 +107,7 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
         "display_title": "ADP deployment run-1",
         "head_sha": "b" * 40,
         "head_branch": "main",
+        "repository": {"id": 789},
     }
     context = WorkflowContext(
         schema_version=1,
@@ -127,6 +128,7 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     verify_definition = AsyncMock(return_value={"environment": "dev"})
     provider = SimpleNamespace(context=AsyncMock(return_value=(context, 99, "f" * 64)))
     recorded = AsyncMock(return_value="action-id")
+    verified = AsyncMock(return_value="runtime-id")
     session = SimpleNamespace(commit=AsyncMock())
 
     class Sessions:
@@ -144,9 +146,12 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     monkeypatch.setattr(actions_routes, "installation_token", AsyncMock(return_value="gateway-token"))
     monkeypatch.setattr(actions_routes, "get_session_factory", Sessions())
     monkeypatch.setattr(operations_workflow_evidence, "record_correlated_workflow", recorded)
+    monkeypatch.setattr(operations_runtime_evidence, "verify_operations_runtime", verified)
     await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
     assert recorded.await_count == 1 and session.commit.await_count == 1
-    assert reauthorize.await_count == 2
+    await verified.await_args.kwargs["reauthorize"]()
+    assert verified.await_args.kwargs["context_action_id"] == "action-id"
+    assert reauthorize.await_count == 3
     run["head_sha"] = "c" * 40
     await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
     assert recorded.await_count == 1
@@ -168,12 +173,128 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     assert verify_definition.await_args.kwargs["observing_push"] is True
 
 
+async def test_repaired_push_requires_current_revision_and_push_provenance(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.orchestration import operations_runtime_evidence, operations_workflow_evidence
+    from src.orchestration.deployment_workflow_provider import WorkflowContext
+
+    binding = SimpleNamespace(repo="owner/repo", org_id="org", installation_id=12, provider_repository_id=789)
+    issued = SimpleNamespace(node_id="node-1", workflow_allowlist={"deploy.yml"}, plan_version=1)
+    revision = "c" * 40
+    execution = {
+        "invocation_id": {"S": "operations-run"},
+        "persona": {"S": "operations"},
+        "source_revision": {"S": revision},
+        "definition_revision": {"S": revision},
+        "default_branch": {"S": "main"},
+    }
+    run = {
+        "id": 42,
+        "run_attempt": 2,
+        "path": ".github/workflows/deploy.yml",
+        "event": "push",
+        "status": "completed",
+        "conclusion": "success",
+        "display_title": "Automatic deployment",
+        "head_sha": revision,
+        "head_branch": "main",
+        "repository": {"id": 789},
+    }
+    context = WorkflowContext(
+        schema_version=1,
+        repository_id=789,
+        run_id=42,
+        run_attempt=2,
+        workflow_path=run["path"],
+        workflow_revision=revision,
+        source_revision=revision,
+        account_id="123456789012",
+        region="us-east-1",
+        resource_kind="test-target",
+        resource_id="fictional-target",
+        inputs={"environment": "dev"},
+        correlation="automatic-push-42",
+    )
+    provider = SimpleNamespace(context=AsyncMock(return_value=(context, 99, "f" * 64)))
+    current_head = AsyncMock(return_value=revision)
+    recorded = AsyncMock(return_value="context-id")
+    verified = AsyncMock(return_value="runtime-id")
+    session = SimpleNamespace(commit=AsyncMock())
+
+    class Sessions:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return session
+
+        async def __aexit__(self, *_args):
+            return False
+
+    monkeypatch.setattr(actions_routes, "_authority", AsyncMock(return_value=(issued, binding, execution)))
+    monkeypatch.setattr(actions_routes, "_definition", AsyncMock(return_value={"environment": "dev"}))
+    monkeypatch.setattr(actions_routes, "installation_token", AsyncMock(return_value="gateway-token"))
+    monkeypatch.setattr(actions_routes, "get_session_factory", Sessions())
+    monkeypatch.setattr(operations_workflow_evidence, "current_push_head", current_head)
+    monkeypatch.setattr(operations_workflow_evidence, "record_correlated_workflow", recorded)
+    monkeypatch.setattr(operations_runtime_evidence, "verify_operations_runtime", verified)
+
+    result = await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    assert result == {"workflow_evidence_id": "context-id", "runtime_evidence_id": "runtime-id"}
+    assert recorded.await_count == verified.await_count == 1
+    current_head.return_value = "d" * 40
+    assert await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider) is None
+    assert recorded.await_count == 1
+    current_head.return_value = revision
+    run["repository"] = {"id": 790}
+    assert await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider) is None
+    run["repository"] = {"id": 789}
+    provider.context.return_value = (context.model_copy(update={"correlation": "operations-run"}), 99, "f" * 64)
+    with pytest.raises(actions_routes.OperationRefusedError):
+        await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    provider.context.return_value = (context.model_copy(update={"inputs": {"environment": "dev", "adp_correlation": "operations-run"}}), 99, "f" * 64)
+    with pytest.raises(actions_routes.OperationRefusedError):
+        await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    assert recorded.await_count == 1
+
+
+async def test_push_head_is_bound_to_repository_and_immutable_sha():
+    from src.orchestration.operations_workflow_evidence import current_push_head
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    binding = SimpleNamespace(repo="owner/repo", provider_repository_id=789)
+    response = {"id": 789, "default_branch": "main"}
+    branch = {"object": {"sha": "c" * 40}}
+    calls = []
+
+    async def request(_binding, _method, path):
+        calls.append(path)
+        return SimpleNamespace(json=lambda: branch if "/git/ref/" in path else response)
+
+    provider = SimpleNamespace(request=request)
+    assert await current_push_head(provider, binding, "main") == "c" * 40
+    assert calls == ["/repos/owner/repo", "/repos/owner/repo/git/ref/heads/main"]
+    response["id"] = 790
+    with pytest.raises(CycleBlockedError, match="operations_push_repository_changed"):
+        await current_push_head(provider, binding, "main")
+    response["id"] = 789
+    response["default_branch"] = "release"
+    with pytest.raises(CycleBlockedError, match="operations_push_repository_changed"):
+        await current_push_head(provider, binding, "main")
+    response["default_branch"] = "main"
+    branch["object"]["sha"] = "main"
+    with pytest.raises(CycleBlockedError, match="operations_push_head_unavailable"):
+        await current_push_head(provider, binding, "main")
+
+
 async def test_run_route_forwards_provider_run_to_engine_observer(read_broker, monkeypatch):
     from unittest.mock import AsyncMock
 
-    capture = AsyncMock()
+    capture = AsyncMock(return_value={"workflow_evidence_id": "context-id", "runtime_evidence_id": "runtime-id"})
     monkeypatch.setattr(actions_routes, "_capture_correlated_run", capture)
     result = await actions_routes._observe(None, None, run_id=42)
     assert result["run"]["id"] == 42
+    assert result["runtime_evidence_id"] == "runtime-id"
     assert capture.await_count == 1
     assert capture.await_args.kwargs["raw"] is read_broker[0]

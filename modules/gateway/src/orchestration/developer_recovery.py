@@ -1,4 +1,4 @@
-"""Retry settled developer failures within the accepted flow's repair allowance.
+"""Retry settled developer failures and unverified operations runs within the accepted allowance.
 
 This pass only makes work eligible. Normal dispatch still resolves identity,
 claims, policy/budget, PR truth and model configuration before consuming an
@@ -15,7 +15,7 @@ from sqlalchemy import or_, select
 
 from src.shared.models.base import utcnow
 
-from .developer_personas import DEVELOPER_PERSONAS
+from .developer_personas import DEVELOPER_PERSONAS, OPERATIONS_PERSONAS
 from .dispatch_pass import attempt_run_id
 from .execution_policy import Action
 from .flow_execution import flow_is_paused
@@ -32,8 +32,8 @@ KIND = "developer_retry_scheduled"
 CHECKED = "developer_retry_checked"
 
 
-def recovery_id(node_id, attempt):
-    return str(uuid5(NAMESPACE_URL, f"developer-retry:{node_id}:{attempt}"))
+def recovery_id(node_id, attempt, *, operations=False):
+    return str(uuid5(NAMESPACE_URL, f"{'operations' if operations else 'developer'}-retry:{node_id}:{attempt}"))
 
 
 def aware(value):
@@ -41,9 +41,17 @@ def aware(value):
 
 
 async def retry_context(session, node, previous_attempt):
-    row = await session.get(OrchestrationDecision, recovery_id(node.id, previous_attempt))
-    if row and row.org_id == node.org_id and row.node_id == node.id and row.kind == KIND and row.actor_id == ACTOR and row.actor_kind == "service":
-        return json.loads(row.reason)
+    for operations in (True, False):
+        row = await session.get(OrchestrationDecision, recovery_id(node.id, previous_attempt, operations=operations))
+        if (
+            row
+            and row.org_id == node.org_id
+            and row.node_id == node.id
+            and row.kind == ("operations_retry_scheduled" if operations else KIND)
+            and row.actor_id == ("system:operations-recovery" if operations else ACTOR)
+            and row.actor_kind == "service"
+        ):
+            return json.loads(row.reason)
     return None
 
 
@@ -65,6 +73,7 @@ async def recover_developer(session, node, *, now):
     if event is None or event.kind != "result_observed" or event.actor_id != "system:orchestration-results" or event.actor_kind != "service":
         return "failure_requires_operator"
     failure = json.loads(event.reason or "{}")
+    runtime_unverified = failure.get("operations_retry") is True and failure.get("hold_reason") == "evidence_missing"
     run_id = attempt_run_id(node.id, node.attempts)
     if failure.get("attempt") != node.attempts or failure.get("run_id") != run_id or not failure.get("failed_execution_id"):
         return "failure_not_settled"
@@ -137,9 +146,12 @@ async def recover_developer(session, node, *, now):
     if successor:
         return "continuation_requires_reconciliation"
     assignment = await session.get(OrchestrationRunReport, run_id)
+    operations = assignment is not None and assignment.persona in OPERATIONS_PERSONAS
+    if runtime_unverified and not operations:
+        return "not_a_failed_developer"
     details = {}
     if assignment is not None:
-        if assignment.persona not in DEVELOPER_PERSONAS:
+        if assignment.persona not in (OPERATIONS_PERSONAS if operations else DEVELOPER_PERSONAS):
             return "not_a_failed_developer"
         details = (assignment.terminal_receipt or {}).get("failure") or {}
         if (
@@ -151,20 +163,81 @@ async def recover_developer(session, node, *, now):
         terminal = await run_result_for_assignment(session, node=node, dispatch={"run_id": run_id, "attempt": node.attempts})
     else:
         terminal = await protected_failure_for_assignment(node=node, dispatch={"run_id": run_id})
-    if not terminal or terminal.get("status") != "failed" or terminal.get("terminal_outcome", "failed") != "failed":
+    expected_outcome = "complete" if runtime_unverified else "failed"
+    if not terminal or terminal.get("status") != expected_outcome or terminal.get("terminal_outcome", expected_outcome) != expected_outcome:
         return "worker_exit_unverified"
-    if assignment is None and terminal.get("persona") not in DEVELOPER_PERSONAS:
+    if assignment is None and (operations or terminal.get("persona") not in DEVELOPER_PERSONAS):
         return "not_a_failed_developer"
     if now < retry_at:
         return "retry_backoff"
+    if operations:
+        from .accepted_node import accepted_node_contract
+        from .operations_evidence import operational_expectations
+
+        contract = await accepted_node_contract(session, node)
+        if (
+            contract is None
+            or contract.plan_version != inputs.plan_version
+            or contract.node.executor is None
+            or contract.node.executor.role != "operate"
+            or contract.node.executor.persona != assignment.persona
+            or contract.node.repository_identity != assignment.repo
+            or (assignment.dispatch_metadata.get("orchestration") or {}).get("executor_role") != "operate"
+            or (assignment.dispatch_metadata.get("handoff_expect") or {}).get("accepted_plan_version") != inputs.plan_version
+            or (assignment.dispatch_metadata.get("handoff_expect") or {}).get("execution_id") != execution.id
+            or (assignment.dispatch_metadata.get("handoff_expect") or {}).get("claim_id") != execution.claim_id
+            or (assignment.dispatch_metadata.get("handoff_expect") or {}).get("claim_generation") != execution.claim_generation
+            or await operational_expectations(session, node, {"conclusion_authority": "evidence"}) is None
+        ):
+            return "operations_assignment_changed"
+        if Action.OPERATE not in policy.allowed_actions or Action.OPERATE in policy.human_gates:
+            return "operations_requires_approval"
+        diagnoses = (
+            await session.execute(
+                select(OrchestrationExecution.cycle, OrchestrationExecution.id, OrchestrationAction.detail, OrchestrationAction.created_at)
+                .join(OrchestrationAction, OrchestrationAction.execution_id == OrchestrationExecution.id)
+                .where(
+                    OrchestrationExecution.org_id == node.org_id,
+                    OrchestrationExecution.node_id == node.id,
+                    OrchestrationExecution.accepted_plan_version == inputs.plan_version,
+                    OrchestrationAction.kind == "operations_task",
+                    OrchestrationAction.operation_key.like("operations-task:%:diagnose"),
+                )
+                .order_by(OrchestrationExecution.cycle.desc(), OrchestrationAction.created_at.desc())
+            )
+        ).all()
+        latest = next((row for row in diagnoses if row.cycle == node.attempts and (row.detail or {}).get("diagnosis_code")), None)
+        previous = next((row for row in diagnoses if row.cycle < node.attempts and (row.detail or {}).get("diagnosis_code")), None)
+        if (
+            latest
+            and previous
+            and latest.detail["diagnosis_code"] == previous.detail["diagnosis_code"]
+            and (runtime_unverified or details.get("category") != "transport")
+        ):
+            repaired = await session.scalar(
+                select(OrchestrationAction.id)
+                .where(
+                    OrchestrationAction.org_id == node.org_id,
+                    OrchestrationAction.execution_id == latest.id,
+                    OrchestrationAction.kind == "operations_repair_merge",
+                    OrchestrationAction.status == "succeeded",
+                    OrchestrationAction.created_at > latest.created_at,
+                )
+                .limit(1)
+            )
+            if repaired is None:
+                return "deterministic_failure_unchanged"
     # The result observer's settled execution and released exact-generation claim
     # are durable exit evidence. An advisory activity row can never enter here.
     decision = transition(
         node.state,
         NodeState.READY,
         actor_kind=ActorKind.SERVICE,
-        reason="Retry the settled developer failure within the accepted repair allowance.",
-        developer_retry_authorized=True,
+        reason="Retry the settled operations report within the accepted repair allowance."
+        if operations
+        else "Retry the settled developer failure within the accepted repair allowance.",
+        developer_retry_authorized=not operations,
+        operations_retry_authorized=operations,
     )
     if not decision.allowed:
         raise ValueError(decision.rejection_reason)
@@ -175,19 +248,19 @@ async def recover_developer(session, node, *, now):
         "execution_id": execution.id,
         "plan_version": inputs.plan_version,
         "retry_at": retry_at.isoformat(),
-        "reason": "developer_failed",
+        "reason": "operations_runtime_unverified" if runtime_unverified else "operations_failed" if operations else "developer_failed",
         "failure_category": details.get("category", "unknown"),
         "previous_exit_code": details.get("exit_code"),
         "preserve_existing_work": True,
     }
     session.add(
         OrchestrationDecision(
-            id=recovery_id(node.id, node.attempts),
+            id=recovery_id(node.id, node.attempts, operations=operations),
             org_id=node.org_id,
             flow_id=node.flow_id,
             node_id=node.id,
-            kind=KIND,
-            actor_id=ACTOR,
+            kind="operations_retry_scheduled" if operations else KIND,
+            actor_id="system:operations-recovery" if operations else ACTOR,
             actor_role="engine",
             actor_kind="service",
             from_state="failed",
@@ -202,7 +275,7 @@ async def recover_developer(session, node, *, now):
 
 
 async def recover_failed_developers(session):
-    """Bounded, fair sweep, including failures already settled before deployment."""
+    """Bounded, fair sweep of settled developer and operations work."""
     from .execution_runner import RunnerConfig
 
     if not RunnerConfig.from_env().enabled:

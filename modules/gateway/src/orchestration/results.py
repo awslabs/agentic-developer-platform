@@ -484,6 +484,7 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                     report.waiting += 1
                     continue
                 observation: dict = {}
+                operations_retry = False
                 receipt_identity = None
                 if recovered_without_run_record:
                     observation["recovered_without_run_record"] = True
@@ -531,6 +532,7 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                             report.errors += 1
                         if not url:
                             target, detail = NodeState.AWAITING_MERGE, hold
+                            operations_retry = operational and authenticated_assignment and hold == "evidence_missing"
                         else:
                             target, detail = (
                                 NodeState.PASSED,
@@ -561,7 +563,9 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                 if locked.state != observed_state or locked.attempts != dispatch["attempt"]:
                     report.waiting += 1
                     continue
-                if policy_failure:
+                if operations_retry and await current_identity(session, org_id=locked.org_id, node_id=locked.id) is None:
+                    operations_retry = False
+                if policy_failure or operations_retry:
                     # A continuation can own the same node attempt. Serialize
                     # with its claim transfer before applying the original run's
                     # failure, using the existing node -> flow/claim/plan/execution
@@ -620,6 +624,10 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         report.waiting += 1
                         report.reasons[node.id] = "A continuation was recorded for this attempt; reconcile it before retrying the original worker."
                         continue
+                    if operations_retry:
+                        target = NodeState.FAILED
+                        detail = "Operations worker exited without verified runtime evidence; retry within the accepted limits."
+                        observation["operations_retry"] = True
                 if node.kind == NodeKind.STORY.value and status == "complete" and observation.get("conclusion_authority") == "evidence":
                     from .operations_evidence import observed_operations_evidence
 
@@ -628,6 +636,18 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                     if target is NodeState.PASSED and (confirmed != url or revalidated.get("evidence_ids") != observation.get("evidence_ids")):
                         target, detail = NodeState.AWAITING_MERGE, hold or "evidence_changed"
                         observation.pop("evidence_ids", None)
+                        observation["hold_reason"] = detail
+                    if operations_retry and confirmed:
+                        target = NodeState.PASSED
+                        operations_retry = False
+                        observation.pop("operations_retry", None)
+                        observation.pop("hold_reason", None)
+                        observation["evidence_ids"] = revalidated["evidence_ids"]
+                        detail = f"Runtime evidence verified for operational story: {confirmed}"
+                    elif operations_retry and hold != "evidence_missing":
+                        target, detail = NodeState.AWAITING_MERGE, hold
+                        operations_retry = False
+                        observation.pop("operations_retry", None)
                         observation["hold_reason"] = detail
                 if node.kind == NodeKind.STORY.value and status == "complete" and observation.get("conclusion_authority") != "evidence":
                     try:
@@ -718,7 +738,7 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                     )
                 ).rowcount
                 if rows:
-                    if policy_failure:
+                    if policy_failure or operations_retry:
                         from .work_claims import Disposition, ReleaseReason, release_work
 
                         ended = await advance_execution(
