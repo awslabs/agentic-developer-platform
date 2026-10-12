@@ -288,12 +288,17 @@ jobs:
   # Coverage is main-only: --cov measured +58% wall clock (138s -> 218s on the
   # same slice). Nothing gates on the number, so PRs don't pay for it.
   #
-  # Known imbalance: pytest-split partitions by test COUNT, not duration, so the
-  # shard holding the slow tests/cli files runs ~5min while others finish in
-  # 40-150s. Wall clock is therefore the slowest shard, not the average. Storing
-  # a durations file (`pytest --store-durations`, committed, which switches
-  # pytest-split to duration-based balancing) would even these out to ~2.5min;
-  # deliberately left as a follow-up so this change stays reviewable.
+  # Shards are balanced by DURATION, not test count (#7416). pytest-split reads
+  # the committed modules/gateway/.test_durations (recorded 2026-10-11 from a
+  # full single-process run of every shard) and partitions so each shard holds
+  # ~1/8 of total test time. Without it, count-based splitting put the whole
+  # tests/agentauth + tests/admin block (3,178 tests, ~85 min single-process)
+  # into one shard, which ran 15 min while the other seven finished in 2-7.
+  # Tests missing from the file get pytest-split's default estimate until the
+  # file is refreshed. Refresh by running, from modules/gateway, every group of
+  #   pytest tests/ -q -m "not live_only and not chat_ports" --splits 8 --group N \
+  #     --store-durations --durations-path /tmp/durations-N.json
+  # and merging the eight JSON objects into .test_durations (round to 3 dp).
   test-shard:
     name: Test shard ${{ matrix.shard }}
     runs-on: arc-runner-org
