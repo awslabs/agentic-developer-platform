@@ -13,6 +13,7 @@ from typing import Any
 from src.proxy.schemas import (
     AnthropicMessagesRequest,
     AnthropicMessagesResponse,
+    AnthropicRole,
     AnthropicTextContent,
     AnthropicUsage,
     BedrockInvokeRequest,
@@ -229,9 +230,17 @@ class FormatTranslator:
             Bedrock InvokeModel request body
         """
         try:
-            # Convert messages
+            # Convert messages. A `system`-role message is valid on the Anthropic
+            # Messages API but Bedrock's payload only knows user/assistant turns
+            # and one top-level system prompt, so system messages are folded into
+            # that prompt in order (#7424). Their text is kept verbatim as text
+            # blocks so cache_control markers survive.
             messages: list[BedrockMessage] = []
+            system_blocks: list[dict[str, Any]] = []
             for msg in request.messages:
+                if msg.role is AnthropicRole.SYSTEM:
+                    system_blocks.extend(self._system_blocks_from_message(msg.content))
+                    continue
                 content = self._convert_anthropic_content_to_bedrock(msg.content)
                 messages.append(BedrockMessage(role=msg.role.value, content=content))
 
@@ -242,7 +251,9 @@ class FormatTranslator:
                 messages=messages,
             )
 
-            if request.system:
+            if system_blocks:
+                bedrock_request.system = self._merge_system(request.system, system_blocks)
+            elif request.system:
                 bedrock_request.system = request.system
 
             if request.temperature is not None:
@@ -461,6 +472,26 @@ class FormatTranslator:
                         )
 
         return bedrock_content if bedrock_content else [{"type": "text", "text": ""}]
+
+    @staticmethod
+    def _system_blocks_from_message(content: str | list[Any]) -> list[dict[str, Any]]:
+        """Text blocks for a `system`-role message; non-text blocks are refused."""
+        if isinstance(content, str):
+            return [{"type": "text", "text": content}]
+        blocks: list[dict[str, Any]] = []
+        for block in content:
+            data = block.model_dump(exclude_none=True) if hasattr(block, "model_dump") else dict(block)
+            if data.get("type") != "text":
+                raise ValueError("system messages may only contain text blocks")
+            blocks.append(data)
+        return blocks
+
+    @staticmethod
+    def _merge_system(existing: str | list[dict[str, Any]] | None, blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Top-level system first, then system-role messages in conversation order."""
+        if isinstance(existing, str):
+            return [{"type": "text", "text": existing}, *blocks]
+        return [*(existing or []), *blocks]
 
     def _convert_anthropic_content_to_bedrock(
         self,

@@ -23,10 +23,17 @@ class OpenAIRole(str, Enum):
 
 
 class AnthropicRole(str, Enum):
-    """Anthropic message role types."""
+    """Anthropic message role types.
+
+    The Messages API schema lists ``system`` as a message role and current Claude
+    clients (Claude Desktop's local agent, claude-cli 2.1.x) send it inside
+    ``messages``. Bedrock's Anthropic payload has no such role, so the translator
+    folds those messages into the top-level ``system`` prompt (#7424).
+    """
 
     USER = "user"
     ASSISTANT = "assistant"
+    SYSTEM = "system"
 
 
 class FinishReason(str, Enum):

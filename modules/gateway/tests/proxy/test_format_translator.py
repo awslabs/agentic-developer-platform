@@ -6,11 +6,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from src.proxy.format_translator import FormatTranslator
+from src.proxy.format_translator import FormatTranslationError, FormatTranslator
 from src.proxy.schemas import (
+    AnthropicImageContent,
     AnthropicMessage,
     AnthropicMessagesRequest,
     AnthropicRole,
+    AnthropicTextContent,
     BedrockInvokeRequest,
     BedrockInvokeResponse,
     OpenAIChatCompletionRequest,
@@ -526,3 +528,66 @@ class TestErrorHandling:
         result = format_translator.bedrock_to_openai(response, "claude-3.5-sonnet")
         # Empty content returns None per OpenAI convention
         assert result.choices[0].message.content is None
+
+
+class TestSystemRoleMessagesFoldIntoBedrockSystem:
+    """Claude Desktop's local agent and claude-cli 2.1 send `system`-role messages (#7424)."""
+
+    def test_system_role_messages_are_folded_in_order_after_the_top_level_system(self, format_translator: FormatTranslator) -> None:
+        request = AnthropicMessagesRequest(
+            model="claude-sonnet-5-5",
+            max_tokens=64,
+            system="Top-level instructions.",
+            messages=[
+                AnthropicMessage(role=AnthropicRole.USER, content="Hello"),
+                AnthropicMessage(role=AnthropicRole.SYSTEM, content="Mid-conversation instructions."),
+                AnthropicMessage(role=AnthropicRole.ASSISTANT, content="Hi"),
+                AnthropicMessage(
+                    role=AnthropicRole.SYSTEM,
+                    content=[AnthropicTextContent(type="text", text="Cached instructions.", cache_control={"type": "ephemeral"})],
+                ),
+                AnthropicMessage(role=AnthropicRole.USER, content="Continue"),
+            ],
+        )
+        result = format_translator.anthropic_to_bedrock(request)
+        assert [message.role for message in result.messages] == ["user", "assistant", "user"]
+        assert result.system == [
+            {"type": "text", "text": "Top-level instructions."},
+            {"type": "text", "text": "Mid-conversation instructions."},
+            {"type": "text", "text": "Cached instructions.", "cache_control": {"type": "ephemeral"}},
+        ]
+
+    def test_system_role_message_without_a_top_level_system_becomes_the_system_prompt(self, format_translator: FormatTranslator) -> None:
+        request = AnthropicMessagesRequest(
+            model="claude-sonnet-5-5",
+            max_tokens=64,
+            messages=[
+                AnthropicMessage(role=AnthropicRole.SYSTEM, content="Only instructions."),
+                AnthropicMessage(role=AnthropicRole.USER, content="Hello"),
+            ],
+        )
+        result = format_translator.anthropic_to_bedrock(request)
+        assert result.system == [{"type": "text", "text": "Only instructions."}]
+        assert [message.role for message in result.messages] == ["user"]
+
+    def test_requests_without_system_role_messages_are_unchanged(
+        self, format_translator: FormatTranslator, sample_anthropic_request: AnthropicMessagesRequest
+    ) -> None:
+        result = format_translator.anthropic_to_bedrock(sample_anthropic_request)
+        assert result.system == sample_anthropic_request.system
+        assert len(result.messages) == len(sample_anthropic_request.messages)
+
+    def test_system_role_message_with_a_non_text_block_is_refused(self, format_translator: FormatTranslator) -> None:
+        request = AnthropicMessagesRequest(
+            model="claude-sonnet-5-5",
+            max_tokens=64,
+            messages=[
+                AnthropicMessage(
+                    role=AnthropicRole.SYSTEM,
+                    content=[AnthropicImageContent(type="image", source={"type": "base64", "media_type": "image/png", "data": "AAAA"})],
+                ),
+                AnthropicMessage(role=AnthropicRole.USER, content="Hello"),
+            ],
+        )
+        with pytest.raises(FormatTranslationError):
+            format_translator.anthropic_to_bedrock(request)
