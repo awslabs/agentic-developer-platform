@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'modules/tools/interceptor/**'
+      - 'modules/tools/orchestrate.sh'
       - 'modules/tools/deploy.sh'
       - '.github/workflows/tools-interceptor-ci.yml'
       - '.github/workflows/tools-interceptor-deploy.yml'
@@ -25,6 +26,6 @@ jobs:
       - name: Lint interceptor and contract tests
         run: ruff check modules/tools/interceptor
       - name: Validate deploy entrypoint syntax
-        run: bash -n modules/tools/deploy.sh
+        run: bash -n modules/tools/deploy.sh modules/tools/orchestrate.sh
       - name: Test interceptor and Gateway payload contract
         run: python -m pytest -q modules/tools/interceptor/tests

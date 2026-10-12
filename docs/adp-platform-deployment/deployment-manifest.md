@@ -110,6 +110,32 @@ Deploy: `modules/agent-factory/scripts/deploy-gateway.sh`
 | SQS consumer | ScaledJob | `kubectl get scaledjobs -n adp-gateway-agents` | ScaledJob listed |
 | Consumer image | ECR | `aws ecr describe-images --repository-name adp-agent-gateway --query 'imageDetails[0].imageTags'` | Image tagged |
 
+## Tools Module (separate deploy and teardown)
+
+The independent tools gateway uses the isolated Terraform key `tools/platform/<environment>.tfstate`
+in the privately configured tools state bucket. The module script is `modules/tools/deploy.sh`; the
+platform launcher passes `--tools-only` through to it. `--plan` checks prerequisites and prints stage
+order without applying; the protected platform release uses `--infra --targets` for its saved Terraform
+plan, readiness check and SSM outputs. The tool-Lambda, façade, authenticated `tools/list` and CI
+bootstrap stages still stop until their reviewed implementation assets are available. Neither an open
+PR nor a passing mocked stage check is live deployment evidence.
+
+| Resource | Owner | Expected verification after authorized deploy |
+|----------|-------|-----------------------------------------------|
+| AgentCore gateway, targets, scoped invocation role and KMS key | Tools Terraform | Private state, `READY` gateway readback, and an unchanged Terraform plan on immediate rerun |
+| Tools release values under `/adp/<env>/tools/` | Protected tools platform workflow | `release.json` agrees with SSM and the reviewed source revision |
+| Façade Deployment and immutable ECR image | Façade owner (TLS-S10) | Pinned running digest, then authenticated gateway `tools/list` smoke; not yet verifiable from this checkout |
+| Interceptor `live` Lambda alias | Protected interceptor workflow | Published version and code hash in release receipt; restore by an approved alias flip |
+
+`platform/scripts/undeploy.sh --tools-only --dry-run` selects tools before its gateway/platform
+providers. Set the original private `ADP_TOOLS_TFVARS_JSON` and, if different from the platform bucket,
+`ADP_TOOLS_STATE_BUCKET`; never put their real values in public docs. The state-bound deletion plan
+must list the exact façade identity and tools-owned Terraform resources before a real run. A real
+`--tools-only` run requires typing the confirmed account ID even with `--yes`; it removes the
+validated façade before gateway targets and KMS, retains both state backends, and rejects a changed
+façade or SSM parameter. Do not use teardown as a rollback or infer live success without the
+post-deploy reviewer's transcript.
+
 ## Engineering Insights Module
 
 Module: `modules/insights/`. Terraform state key:

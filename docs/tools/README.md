@@ -26,6 +26,15 @@ KMS-signed, tenant-and-tool-bound assertion only after AgentCore's IAM resource 
 the gateway caller role; it does not create entitlements or receipts. Its signer in the façade
 and deployed two-user proof remain part of the later integration and L1 evaluation.
 
+For operators, the [tools module entry point](architecture.md#gateway-foundation-pipeline-tls-c02) now
+selects guarded deploy stages, and `platform/scripts/deploy-all.sh --tools-only --ci` checks prerequisites
+without applying. The protected workflows still own releases. Tool-Lambda publication, the façade
+image/Deployment and authenticated `tools/list` smoke are not available from the current script;
+its full run fails closed rather than claiming those stages succeeded. Use
+`platform/scripts/undeploy.sh --tools-only --dry-run` only with the confirmed target and original
+private Terraform inputs to inspect tools removal; real removal requires typing the account ID and is
+not an alias rollback. These commands do not establish that laptop tools are live.
+
 **After `TLS-E1` wave 1–2 (planned; commands will be verified at the L2 live gate and this section replaced by
 `TLS-D02`):**
 

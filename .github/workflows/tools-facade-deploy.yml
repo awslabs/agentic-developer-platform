@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - 'modules/tools/facade/**'
+      - 'modules/tools/deploy.sh'
+      - 'modules/tools/orchestrate.sh'
       - 'modules/tools/scripts/facade_receipt.py'
       - '.github/workflows/tools-facade-deploy.yml'
   workflow_dispatch:
@@ -94,6 +96,11 @@ jobs:
       ADP_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
       ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision || github.sha }}
       ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+      ADP_TOOLS_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+      ADP_TOOLS_AWS_REGION: ${{ vars.ADP_TOOLS_AWS_REGION || 'us-east-1' }}
+      ADP_TOOLS_ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+      ADP_TOOLS_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
       ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
       ADP_TOOLS_EKS_CLUSTER_NAME: ${{ vars.ADP_TOOLS_EKS_CLUSTER_NAME }}
       ADP_TOOLS_NAMESPACE: ${{ vars.ADP_TOOLS_NAMESPACE }}

@@ -45,6 +45,7 @@ GATEWAY_ONLY=false
 AGENT_FACTORY_ONLY=false
 AGENT_CONTEXT_ONLY=false
 INSIGHTS_ONLY=false
+TOOLS_ONLY=false
 SKIP_AGENT_CONTEXT=false
 AGENT_CONTEXT_ENABLED="${AGENT_CONTEXT_ENABLED:-false}"
 DESTROY=false
@@ -68,6 +69,7 @@ while [ "$#" -gt 0 ]; do
     --agent-factory-only) AGENT_FACTORY_ONLY=true ;;
     --agent-context-only) AGENT_CONTEXT_ONLY=true ;;
     --insights-only) INSIGHTS_ONLY=true ;;
+    --tools-only) TOOLS_ONLY=true ;;
     --skip-agent-context) SKIP_AGENT_CONTEXT=true ;;
     --superplane-only|--skip-superplane)
       echo "Superplane is deployed from modules/domain-apps/superplane/; use its deploy.sh or module workflows." >&2
@@ -107,6 +109,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --agent-factory-only   Platform + agent-factory only"
       echo "  --agent-context-only   Platform + agent-context only"
       echo "  --insights-only        Deploy isolated Insights infrastructure only"
+      echo "  --tools-only           Deploy the independently gated tools module"
       echo ""
       echo "Skip:"
       echo "  --skip-frontend        Skip frontend build and deploy"
@@ -149,10 +152,18 @@ if [ "$UPDATE_MODE" = true ] && [ "$CI_MODE" = true ]; then
   fail "--update and --ci are mutually exclusive"
 fi
 _SCOPE_COUNT=0
-for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$INSIGHTS_ONLY"; do
+for _scope in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY"; do
   [ "$_scope" != true ] || _SCOPE_COUNT=$((_SCOPE_COUNT + 1))
 done
 [ "$_SCOPE_COUNT" -le 1 ] || fail "Choose only one scope flag"
+if [ "$TOOLS_ONLY" = true ]; then
+  [ "$DESTROY" = false ] && [ "$UPDATE_MODE" = false ] && [ "$LOCAL_MODE" = false ] && [ -z "$FROM_PHASE" ] || fail "--tools-only cannot combine with destroy, update, local, or from"
+  export ADP_TOOLS_ENVIRONMENT="$ENVIRONMENT" ADP_TOOLS_AWS_REGION="$AWS_REGION" ADP_TOOLS_ACCOUNT_ID="$ADP_ACCOUNT_ID"
+  args=()
+  [ "$CI_MODE" = false ] || args+=(--plan)
+  [ "$RESUME" = false ] || args+=(--resume)
+  exec bash "$ROOT_DIR/modules/tools/deploy.sh" "${args[@]}"
+fi
 if [ "$INSIGHTS_ONLY" = true ]; then
   [ "$DESTROY" = false ] && [ "$UPDATE_MODE" = false ] && [ "$RESUME" = false ] && [ "$LOCAL_MODE" = false ] || fail "--insights-only cannot combine with destroy, update, resume, or local modes"
   args=(--infra --env "$ENVIRONMENT" --region "$AWS_REGION")

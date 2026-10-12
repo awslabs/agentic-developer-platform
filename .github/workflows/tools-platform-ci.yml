@@ -9,6 +9,7 @@ on:
       - '.github/workflows/tools-platform-ci.yml'
       - '.github/workflows/tools-platform-deploy.yml'
       - 'modules/tools/deploy.sh'
+      - 'modules/tools/orchestrate.sh'
   workflow_dispatch:
 permissions:
   contents: read

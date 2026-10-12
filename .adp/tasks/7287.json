@@ -1,0 +1,488 @@
+{
+  "version": 2,
+  "issue": 7287,
+  "updated_at": "2026-10-12T02:45:29.479Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-c08",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "deploy",
+      "title": "Deploy the whole tools module safely and repeatably",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C08-AC01-c1",
+        "TLS-C08-AC01-c2",
+        "TLS-C08-AC01-t1",
+        "TLS-C08-AC01-t2",
+        "TLS-C08-AC01-c3",
+        "TLS-C08-AC01-c4",
+        "TLS-C08-AC01-t3"
+      ],
+      "completed": 3,
+      "total": 7
+    },
+    {
+      "id": "preflight",
+      "title": "Stop safely before a deploy when prerequisites are missing",
+      "status": "done",
+      "taskIds": [
+        "TLS-C08-AC04-c1",
+        "TLS-C08-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "wiring",
+      "title": "Make pipelines and operators use the same tools deploy path",
+      "status": "done",
+      "taskIds": [
+        "TLS-C08-AC02-c1",
+        "TLS-C08-AC02-c-wire",
+        "TLS-C08-AC02-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "teardown",
+      "title": "Remove tools resources safely without touching shared state",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C08-AC03-c1",
+        "TLS-C08-AC03-t1",
+        "TLS-C08-AC03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "docs",
+      "title": "Explain how to deploy and recover the tools module",
+      "status": "done",
+      "taskIds": [
+        "TLS-C08-AC04-c2",
+        "TLS-C08-AC04-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-C08-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-C08-AC01",
+      "title": "Orchestrate tools deploy stages with guarded preflight, plan mode and resumable state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/deploy.sh",
+        "modules/tools/orchestrate.sh"
+      ],
+      "note": "Prior completion and verification retained; unchanged in this CI repair.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Deploy the whole tools module safely and repeatably"
+      },
+      "commits": [
+        "d53f9af"
+      ],
+      "started_at": "2026-10-12T02:07:38.054Z",
+      "finished_at": "2026-10-12T02:13:04.846Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and verification retained; unchanged in this CI repair."
+    },
+    {
+      "id": "TLS-C08-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-C08-AC01",
+      "title": "Connect tools-only platform launch to the shared deploy entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/deploy-all.sh"
+      ],
+      "note": "Prior completion retained; shared launcher scope tests pass in the current lifecycle suite.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Deploy the whole tools module safely and repeatably"
+      },
+      "started_at": "2026-10-12T02:13:04.846Z",
+      "finished_at": "2026-10-12T02:13:04.846Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; shared launcher scope tests pass in the current lifecycle suite."
+    },
+    {
+      "id": "TLS-C08-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-C08-AC01",
+      "title": "Run shell fixture tests for stage order, resume and no-op repeat deployment",
+      "status": "done",
+      "covers": [
+        "TLS-C08-AC01-c1",
+        "TLS-C08-AC01-c2"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_release_script.py"
+      ],
+      "note": "Prior fixture verification retained; not rerun in this workflow-only repair. Live digest and rollout behavior remain unverified.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Deploy the whole tools module safely and repeatably"
+      },
+      "commits": [
+        "5420b8f"
+      ],
+      "started_at": "2026-10-12T02:13:04.846Z",
+      "finished_at": "2026-10-12T02:13:04.846Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture verification retained; not rerun in this workflow-only repair. Live digest and rollout behavior remain unverified."
+    },
+    {
+      "id": "TLS-C08-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-C08-AC01",
+      "title": "Verify first deployment and immediate no-change rerun against the existing dev platform",
+      "status": "blocked",
+      "covers": [
+        "TLS-C08-AC01-c1",
+        "TLS-C08-AC01-c2",
+        "TLS-C08-AC01-c3",
+        "TLS-C08-AC01-c4"
+      ],
+      "files": [],
+      "note": "Unchanged: post-deploy environment-reviewer work; no live deployment performed.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Deploy the whole tools module safely and repeatably"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: post-deploy environment-reviewer work; no live deployment performed."
+    },
+    {
+      "id": "TLS-C08-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-C08-AC04",
+      "title": "Reject plan mode when platform prerequisites are missing before any apply",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/orchestrate.sh"
+      ],
+      "note": "Prior completion and verification retained; unchanged in this repair.",
+      "planStep": {
+        "id": "preflight",
+        "title": "Stop safely before a deploy when prerequisites are missing"
+      },
+      "started_at": "2026-10-12T02:13:04.846Z",
+      "finished_at": "2026-10-12T02:13:04.846Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and verification retained; unchanged in this repair."
+    },
+    {
+      "id": "TLS-C08-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-C08-AC04",
+      "title": "Run shell fixture tests for missing kube context, gateway SSM parameter and ECR",
+      "status": "done",
+      "covers": [
+        "TLS-C08-AC04-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_release_script.py"
+      ],
+      "note": "Prior passing evidence retained; unchanged tests were not rerun in this workflow-only repair.",
+      "planStep": {
+        "id": "preflight",
+        "title": "Stop safely before a deploy when prerequisites are missing"
+      },
+      "started_at": "2026-10-12T02:13:04.846Z",
+      "finished_at": "2026-10-12T02:13:04.846Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged tests were not rerun in this workflow-only repair."
+    },
+    {
+      "id": "TLS-C08-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-C08-AC02",
+      "title": "Make all three protected workflows call shared deployment stages without duplicated deploy logic",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-platform-deploy.yml",
+        ".github/workflows/tools-interceptor-deploy.yml",
+        ".github/workflows/tools-facade-deploy.yml"
+      ],
+      "note": "Prior completion retained; tools deployment workflows are unchanged.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Make pipelines and operators use the same tools deploy path"
+      },
+      "commits": [
+        "df4b843"
+      ],
+      "started_at": "2026-10-12T02:13:04.846Z",
+      "finished_at": "2026-10-12T02:14:32.114Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; tools deployment workflows are unchanged."
+    },
+    {
+      "id": "TLS-C08-AC02-c-wire",
+      "kind": "code",
+      "criterion": "TLS-C08-AC02",
+      "title": "Wire pipeline inputs and stage outputs into the shared script",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-facade-deploy.yml",
+        ".github/workflows/tools-platform-ci.yml",
+        ".github/workflows/tools-interceptor-ci.yml"
+      ],
+      "note": "Prior completion retained; no changes required for this repair.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Make pipelines and operators use the same tools deploy path"
+      },
+      "started_at": "2026-10-12T02:14:32.114Z",
+      "finished_at": "2026-10-12T02:14:32.114Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no changes required for this repair."
+    },
+    {
+      "id": "TLS-C08-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-C08-AC02",
+      "title": "Run workflow contract tests for shared stage invocation and retained dispatch guards",
+      "status": "done",
+      "covers": [
+        "TLS-C08-AC02-c1",
+        "TLS-C08-AC02-c-wire"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_stage_workflows.py",
+        "modules/tools/interceptor/tests/test_deploy.py"
+      ],
+      "note": "Prior verification retained; these unchanged suites were not rerun in this repair.",
+      "planStep": {
+        "id": "wiring",
+        "title": "Make pipelines and operators use the same tools deploy path"
+      },
+      "commits": [
+        "1be3ee3"
+      ],
+      "started_at": "2026-10-12T02:14:32.114Z",
+      "finished_at": "2026-10-12T02:14:32.114Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; these unchanged suites were not rerun in this repair."
+    },
+    {
+      "id": "TLS-C08-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-C08-AC03",
+      "title": "Add reverse-order tools removal under the existing typed account confirmation gate",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/scripts/teardown.py",
+        "platform/scripts/undeploy-phases.sh",
+        "modules/tools/deploy.sh",
+        ".github/workflows/undeploy.yml"
+      ],
+      "note": "Preserved the signing-key repair and synchronized workflow destroy-order output and skip-phase help with the tools phase. Authorization and confirmation gates are unchanged.",
+      "planStep": {
+        "id": "teardown",
+        "title": "Remove tools resources safely without touching shared state"
+      },
+      "commits": [
+        "59ea39a"
+      ],
+      "started_at": "2026-10-12T02:14:32.114Z",
+      "finished_at": "2026-10-12T02:18:01.202Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Preserved the signing-key repair and synchronized workflow destroy-order output and skip-phase help with the tools phase. Authorization and confirmation gates are unchanged."
+    },
+    {
+      "id": "TLS-C08-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-C08-AC03",
+      "title": "Run shell fixture tests for dry-run, typed account rejection and reverse-order removal",
+      "status": "done",
+      "covers": [
+        "TLS-C08-AC03-c1"
+      ],
+      "files": [
+        "platform/scripts/tests/test_teardown.py",
+        "modules/tools/platform/tests/test_release_script.py",
+        "modules/gateway/tests/features/test_superplane_registration.py"
+      ],
+      "note": "Observed the destroy-order assertion fail before repair. After repair, the lifecycle suite passed: 114 tests and 10 subtests. Another 128 CI-selection and workflow-injection tests passed. Required remote CI remains controller-owned.",
+      "planStep": {
+        "id": "teardown",
+        "title": "Remove tools resources safely without touching shared state"
+      },
+      "commits": [
+        "e8ca302"
+      ],
+      "started_at": "2026-10-12T02:18:01.202Z",
+      "finished_at": "2026-10-12T02:18:01.202Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Observed the destroy-order assertion fail before repair. After repair, the lifecycle suite passed: 114 tests and 10 subtests. Another 128 CI-selection and workflow-injection tests passed. Required remote CI remains controller-owned."
+    },
+    {
+      "id": "TLS-C08-AC03-t2",
+      "kind": "test",
+      "criterion": "TLS-C08-AC03",
+      "title": "Verify dry-run and real tools teardown on the named deployed target",
+      "status": "blocked",
+      "covers": [
+        "TLS-C08-AC03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: post-deploy environment-reviewer work; no live teardown performed.",
+      "planStep": {
+        "id": "teardown",
+        "title": "Remove tools resources safely without touching shared state"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: post-deploy environment-reviewer work; no live teardown performed."
+    },
+    {
+      "id": "TLS-C08-AC04-c2",
+      "kind": "code",
+      "criterion": "TLS-C08-AC04",
+      "title": "Document tools stage entry points and dependencies in public deployment guidance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md",
+        "docs/adp-platform-deployment/deployment-manifest.md"
+      ],
+      "note": "Prior completion retained; no documentation files changed in this batch.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain how to deploy and recover the tools module"
+      },
+      "commits": [
+        "a07f994"
+      ],
+      "started_at": "2026-10-12T02:18:01.202Z",
+      "finished_at": "2026-10-12T02:20:31.382Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no documentation files changed in this batch."
+    },
+    {
+      "id": "TLS-C08-AC04-t2",
+      "kind": "test",
+      "criterion": "TLS-C08-AC04",
+      "title": "Run public-docs scanner and verify documented commands match script help",
+      "status": "done",
+      "covers": [
+        "TLS-C08-AC04-c2"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_stage_workflows.py",
+        "scripts/check-public-docs.py"
+      ],
+      "note": "Prior CLI-help and public-docs verification retained; not rerun because those files are unchanged.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain how to deploy and recover the tools module"
+      },
+      "commits": [
+        "521dd50"
+      ],
+      "started_at": "2026-10-12T02:20:31.382Z",
+      "finished_at": "2026-10-12T02:20:31.382Z",
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior CLI-help and public-docs verification retained; not rerun because those files are unchanged."
+    },
+    {
+      "id": "TLS-C08-AC01-c3",
+      "kind": "code",
+      "criterion": "TLS-C08-AC01",
+      "title": "Integrate tool-Lambda publishing and target synchronization into the shared stages",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/tools/orchestrate.sh",
+        "modules/tools/agentcore/infra"
+      ],
+      "note": "Prior unfinished status preserved: depends on TLS-S05 artifacts. Not addressed by this CI repair.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Deploy the whole tools module safely and repeatably"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior unfinished status preserved: depends on TLS-S05 artifacts. Not addressed by this CI repair."
+    },
+    {
+      "id": "TLS-C08-AC01-c4",
+      "kind": "code",
+      "criterion": "TLS-C08-AC01",
+      "title": "Publish the façade image, verify tools/list and provide protected bootstrap",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/tools/orchestrate.sh",
+        "modules/tools/facade"
+      ],
+      "note": "Prior unfinished status preserved: depends on TLS-S10 artifacts and contracts. Not addressed by this CI repair.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Deploy the whole tools module safely and repeatably"
+      },
+      "started_at": "2026-10-12T02:20:31.382Z",
+      "finished_at": null,
+      "run_id": "orch:ebbe34ef-ebfe-59e8-ae0d-37de28e718f0",
+      "attempt": 1,
+      "checkpoint_note": "Prior unfinished status preserved: depends on TLS-S10 artifacts and contracts. Not addressed by this CI repair."
+    },
+    {
+      "id": "TLS-C08-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-C08-AC01",
+      "title": "Run fixture tests for Lambda publish, façade digest, bootstrap and authenticated tools/list",
+      "status": "blocked",
+      "covers": [
+        "TLS-C08-AC01-c3",
+        "TLS-C08-AC01-c4"
+      ],
+      "files": [
+        "modules/tools/platform/tests"
+      ],
+      "note": "Prior unfinished status preserved; these provider-stage behaviors were not implemented or verified by this repair.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Deploy the whole tools module safely and repeatably"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior unfinished status preserved; these provider-stage behaviors were not implemented or verified by this repair."
+    }
+  ]
+}

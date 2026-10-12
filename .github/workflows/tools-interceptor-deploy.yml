@@ -7,6 +7,7 @@ on:
     paths:
       - 'modules/tools/interceptor/**'
       - 'modules/tools/deploy.sh'
+      - 'modules/tools/orchestrate.sh'
       - '.github/workflows/tools-interceptor-deploy.yml'
   workflow_dispatch:
     inputs:

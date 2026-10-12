@@ -413,8 +413,9 @@ input is present, all three must be valid and agree with the checked-out main-an
 approved workflow definition. The protected `adp-tools-deploy-dev` environment is intended for automatic
 dev delivery without a manual reviewer; prod remains dispatch-only under its required reviewer. A pre-role
 test job checks the façade package, then the deploy job verifies the exact configured account and assumed
-role. Only the shared `deploy.sh --facade` stage builds, pushes and rolls the image; the workflow reads back
-the Deployment's digest and, for forward releases, confirms ECR holds that digest under the selected
+role. The workflow calls the shared `deploy.sh --facade` stage, which must build, push and roll the image once
+TLS-S10 supplies the service and Deployment; today it fails closed instead of uploading an image. After a
+successful stage, the workflow reads back the Deployment's digest and, for forward releases, confirms ECR holds that digest under the selected
 source tag. It then publishes `adp-deployment-context-tools-facade-deploy.yml-<attempt>` and
 `adp-release-tools-facade-<attempt>/release.json`. The latter uses the engine release schema, including
 its source/workflow revisions and `image_digest`. TLS-C02/C03 own the other tools workflows, and TLS-C04
@@ -423,8 +424,8 @@ owns D3 verification. No agent receives an AWS role.
 **Foundation deployment to dev (not verified here).** Merged TLS-C02 adds the gateway infrastructure workflow and its main-branch
 push/dispatch triggers; merged TLS-C03 adds the interceptor release stage. Other tools components and their
 deploy stages belong to later stories.
-The broader end-to-end `deploy.sh` described above remains the TLS-C08 target, not a claim about this
-gateway-only release. An engine dispatch also requires an enabled, reviewed D1 manifest entry, the exact
+The shared module entry point selects all stages, but does not yet constitute an end-to-end release:
+missing tool-Lambda and façade assets and the authenticated `tools/list` client stop their stages. An engine dispatch also requires an enabled, reviewed D1 manifest entry, the exact
 approved release revision, and a verified environment connection and physical target. Those external
 prerequisites have not been verified for this pipeline. Protected GitHub
 environments control deployment authority and required reviewers; agents do not acquire an AWS role.
@@ -474,6 +475,39 @@ to SSM and uploads `release.json` in the `adp-release-tools-platform` artifact w
 revisions, gateway identifiers, the verified permitted caller role and target IDs. These SSM values
 identify one *internal* AgentCore endpoint for the later façade; they are not laptop/pod URLs or new
 Cognito client IDs. No SSM publication follows a failed readiness check.
+
+**Tools module commands (TLS-C08; deploy stages not yet all releasable).** `bash modules/tools/deploy.sh --help`
+lists the stage flags. With no stage flags, the script selects `--infra`, `--tool-lambdas`,
+`--interceptor`, `--facade`, `--targets`, then `--verify`. `--plan` checks the selected stage prerequisites
+and prints their order without applying or writing the private `.adp-deploy-state.json`; it is not a
+Terraform change-count report. A missing kube context, gateway internal-plane SSM parameter, or façade
+ECR repository stops a full plan before any apply. For an infrastructure-only Terraform plan, the
+protected tools-platform job passes `ADP_TOOLS_MODE=plan` to `--infra --targets`. Normal runs recheck
+Terraform; `--resume` skips only completed stages for the same account, region, environment and source
+revision. A new source starts new stage state. The file contains target identifiers and stays untracked.
+
+`platform/scripts/deploy-all.sh --tools-only` forwards to the shared module; `--ci` adds `--plan`.
+The existing `tools-platform-deploy.yml`, `tools-interceptor-deploy.yml` and
+`tools-facade-deploy.yml` select their respective shared stages from protected main-branch runs. They
+do not grant deploy authority to a developer laptop or agent. The module currently accepts the
+platform Terraform release and the interceptor Lambda alias publisher. `--tool-lambdas`, `--facade`,
+`--verify` and administrator-only `--bootstrap-ci` stop with explicit missing-artifact messages;
+do not call their presence proof of a deployed tools platform. TLS-S05 supplies the Lambda publisher,
+TLS-S10 the façade image/Deployment, and live L1 must exercise an authenticated `tools/list` against
+the deployed gateway, not only a mocked response.
+
+`platform/scripts/undeploy.sh --tools-only --dry-run` plans deletion from the dedicated tools state
+key `tools/platform/<env>.tfstate` and lists state-backed resources and the matching façade Deployment,
+without deleting either shared or tools state buckets. The operator must provide the original private
+`ADP_TOOLS_TFVARS_JSON`; use `ADP_TOOLS_STATE_BUCKET` when tools state is in a different bucket from
+the existing platform state bucket. A real `--tools-only` run requires typing the complete confirmed
+AWS account ID, even with `--yes` or the internal `--phase tools` option. The engine verifies the
+state-bound EKS cluster and pinned façade image/UID before deletion, removes the façade before
+gateway targets and KMS, and compares SSM parameter versions before clearing tools outputs. Its
+private Terraform override permits deletion of the tools gateway and optional assertion-signing KMS keys only during teardown;
+the deploy script rejects that override if it remains in the checkout. Inspect private teardown
+plans and retention needs before confirming; a pipeline rollback is a release/alias flip, not teardown.
+Actual dry-run and deletion on the dev target are post-deploy reviewer checks, not a code or PR claim.
 
 The protected environments must privately supply `ADP_DEPLOY_ROLE_ARN`, `ADP_TOOLS_ACCOUNT_ID`,
 `ADP_TOOLS_STATE_BUCKET`, optional `ADP_TOOLS_REGION`, and `ADP_TOOLS_DEPLOY_TFVARS_JSON`.

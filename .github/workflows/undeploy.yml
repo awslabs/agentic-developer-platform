@@ -13,7 +13,7 @@ on:
         type: boolean
         default: false
       skip_phases:
-        description: 'Comma-separated phases to skip (superplane,insights,agent-context,agent-factory,webhook-ingress,gateway,platform).'
+        description: 'Comma-separated phases to skip (superplane,insights,tools,agent-context,agent-factory,webhook-ingress,gateway,platform).'
         required: false
         default: ''
       include_bootstrap:
@@ -208,11 +208,12 @@ jobs:
           echo "### Destroy Order" >> "$GITHUB_STEP_SUMMARY"
           echo "1. superplane" >> "$GITHUB_STEP_SUMMARY"
           echo "2. insights" >> "$GITHUB_STEP_SUMMARY"
-          echo "3. agent-context" >> "$GITHUB_STEP_SUMMARY"
-          echo "4. agent-factory" >> "$GITHUB_STEP_SUMMARY"
-          echo "5. webhook-ingress" >> "$GITHUB_STEP_SUMMARY"
-          echo "6. gateway" >> "$GITHUB_STEP_SUMMARY"
-          echo "7. platform" >> "$GITHUB_STEP_SUMMARY"
+          echo "3. tools" >> "$GITHUB_STEP_SUMMARY"
+          echo "4. agent-context" >> "$GITHUB_STEP_SUMMARY"
+          echo "5. agent-factory" >> "$GITHUB_STEP_SUMMARY"
+          echo "6. webhook-ingress" >> "$GITHUB_STEP_SUMMARY"
+          echo "7. gateway" >> "$GITHUB_STEP_SUMMARY"
+          echo "8. platform" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "**Note**: Terraform state backend is NOT destroyed unless \`include_bootstrap\` is enabled." >> "$GITHUB_STEP_SUMMARY"
 

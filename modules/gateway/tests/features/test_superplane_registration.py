@@ -156,7 +156,7 @@ class TestUndeployRegistration:
         body = _UNDEPLOY_WORKFLOW.read_text()
         assert "bash platform/scripts/undeploy.sh" in body
         assert "--skip" in body
-        assert f"{PHASE},insights,agent-context" in body
+        assert f"{PHASE},insights,tools,agent-context" in body
         assert "teardown.py" in _UNDEPLOY.read_text()
 
     def test_workflow_summary_matches_shared_phase_order(self):

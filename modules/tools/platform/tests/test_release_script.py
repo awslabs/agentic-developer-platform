@@ -27,6 +27,7 @@ class ReleaseScriptTests(unittest.TestCase):
         executable_dir.mkdir()
         executables = {
             "git": '''#!/usr/bin/env bash
+if [[ "$1" == -C ]]; then shift 2; fi
 if [[ "$1" == rev-parse ]]; then
   if [[ "$2" == HEAD ]]; then echo "$ADP_SOURCE_REVISION"; else echo "${FAKE_MAIN_SHA:-$ADP_SOURCE_REVISION}"; fi
   exit 0
@@ -45,13 +46,19 @@ esac
 ''',
             "aws": '''#!/usr/bin/env bash
 case "$1 $2" in
-  'sts get-caller-identity') printf '{"Account":"123456789012","Arn":"arn:aws:sts::123456789012:assumed-role/adp-tools-trusted-deployment/ci"}\\n' ;;
+  'sts get-caller-identity')
+    if [[ " $* " == *' --query Account '* ]]; then echo 123456789012
+    elif [[ " $* " == *' --query Arn '* ]]; then echo arn:aws:sts::123456789012:assumed-role/adp-tools-trusted-deployment/ci
+    else printf '{"Account":"123456789012","Arn":"arn:aws:sts::123456789012:assumed-role/adp-tools-trusted-deployment/ci"}\\n'; fi ;;
   'bedrock-agentcore-control get-gateway') printf '{"status":"%s","gatewayId":"example","gatewayArn":"%s","gatewayUrl":"%s","kmsKeyArn":"%s"}\\n' "${FAKE_GATEWAY_STATUS:-READY}" "$FAKE_GATEWAY_ARN" "$FAKE_GATEWAY_URL" "$FAKE_KEY_ARN" ;;
   'ssm put-parameter') printf '%s\\n' "$*" >> "$FAKE_AWS_LOG" ;;
+  'ssm get-parameter') [[ "${FAKE_MISSING_SSM:-}" != true ]] ;;
+  'ecr describe-repositories') [[ "${FAKE_MISSING_ECR:-}" != true ]] ;;
   *) exit 2 ;;
 esac
 ''',
             "sleep": "#!/usr/bin/env bash\nexit 0\n",
+            "kubectl": "#!/usr/bin/env bash\n[[ ${FAKE_MISSING_CONTEXT:-} != true ]]\n",
         }
         for name, text in executables.items():
             destination = executable_dir / name
@@ -124,6 +131,73 @@ esac
         self.assertIn(f"--name /adp/dev/tools/caller-role-arn --value {ROLE}", writes)
         self.assertIn("--name /adp/dev/tools/release", writes)
 
+    def test_stage_selection_and_resume_use_target_bound_state(self):
+        state = self.directory / "deploy-state.json"
+        self.env["ADP_TOOLS_DEPLOY_STATE_FILE"] = str(state)
+        command = ["bash", str(SCRIPT), "--infra"]
+        first = subprocess.run(command, env=self.env, cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(json.loads(state.read_text())["completed"], ["infra"])
+        self.assertEqual(self.tf_log.read_text().count(" apply "), 1)
+        resume = subprocess.run([*command, "--resume"], env=self.env, cwd=ROOT,
+                                capture_output=True, text=True)
+        self.assertEqual(resume.returncode, 0, resume.stderr)
+        self.assertIn("Resuming: infra already complete", resume.stdout)
+        self.assertEqual(self.tf_log.read_text().count(" apply "), 1)
+        rerun = subprocess.run(command, env=self.env, cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(rerun.returncode, 0, rerun.stderr)
+        self.assertEqual(self.tf_log.read_text().count(" apply "), 2)
+        self.env["ADP_TOOLS_ENVIRONMENT"] = "prod"
+        mismatch = subprocess.run([*command, "--resume"], env=self.env, cwd=ROOT,
+                                  capture_output=True, text=True)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertIn("different target", mismatch.stderr)
+
+    def test_no_change_plan_does_not_reapply_infrastructure(self):
+        self.env["ADP_TOOLS_DEPLOY_STATE_FILE"] = str(self.directory / "deploy-state.json")
+        self.plan.write_text(json.dumps({"resource_changes": []}))
+        result = subprocess.run(["bash", str(SCRIPT), "--infra"], env=self.env,
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("0 to add, 0 to change, 0 to destroy", result.stdout)
+        self.assertNotIn(" apply ", self.tf_log.read_text())
+        self.assertEqual(json.loads((self.directory / "deploy-state.json").read_text())["completed"], ["infra"])
+
+    def test_stage_plan_never_applies_or_writes_state(self):
+        self.env["ADP_TOOLS_DEPLOY_STATE_FILE"] = str(self.directory / "deploy-state.json")
+        self.env["ADP_TOOLS_MODE"] = "plan"
+        result = subprocess.run(["bash", str(SCRIPT), "--plan", "--infra", "--targets"],
+                                env=self.env, cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines(), ["Plan: infra", "Plan: targets"])
+        self.assertFalse(self.tf_log.exists())
+        self.assertFalse((self.directory / "deploy-state.json").exists())
+
+    def test_plan_fails_before_apply_when_platform_prerequisites_are_missing(self):
+        self.env.update(ADP_TOOLS_EKS_CLUSTER_NAME="example-eks", FAKE_MISSING_CONTEXT="true")
+        command = ["bash", str(SCRIPT), "--plan", "--facade"]
+        for missing, expected in [("FAKE_MISSING_CONTEXT", "kube context"),
+                                  ("FAKE_MISSING_SSM", "internal-plane SSM parameter"),
+                                  ("FAKE_MISSING_ECR", "ECR repository")]:
+            self.env[missing] = "true"
+            result = subprocess.run(command, env=self.env, cwd=ROOT,
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(expected, result.stderr)
+            self.assertFalse(self.tf_log.exists())
+            self.assertFalse(self.aws_log.exists())
+            self.env.pop(missing)
+
+    def test_tools_only_launch_uses_shared_script_and_rejects_conflicting_scopes(self):
+        launcher = (ROOT / "platform/scripts/deploy-all.sh").read_text()
+        self.assertIn('--tools-only) TOOLS_ONLY=true', launcher)
+        self.assertIn('"$AGENT_CONTEXT_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY"', launcher)
+        self.assertIn('exec bash "$ROOT_DIR/modules/tools/deploy.sh" "${args[@]}"', launcher)
+        help_result = subprocess.run(["bash", str(ROOT / "platform/scripts/deploy-all.sh"), "--help"],
+                                     env=self.env, cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn("--tools-only", help_result.stdout)
+
     def test_mismatched_caller_role_cannot_publish(self):
         outputs = json.loads(self.outputs.read_text())
         outputs["caller_role_arn"]["value"] = f"arn:aws:iam::{ACCOUNT}:role/other-role"
@@ -141,6 +215,15 @@ esac
         self.assertNotIn(" apply ", self.tf_log.read_text())
         self.assertFalse(self.aws_log.exists())
         self.assertFalse(self.release_dir.exists())
+
+    def test_deploy_rejects_leftover_teardown_override(self):
+        override = ROOT / "modules/tools/platform/infra/adp_teardown_target_override.tf.json"
+        self.addCleanup(override.unlink, missing_ok=True)
+        override.write_text('{}')
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("teardown provider/KMS override", result.stderr)
+        self.assertFalse(self.tf_log.exists())
 
     def test_apply_refuses_non_ci_or_unreviewed_source(self):
         self.env["GITHUB_ACTIONS"] = "false"

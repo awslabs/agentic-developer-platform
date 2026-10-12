@@ -22,9 +22,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 ENGINE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-ORDER = ('superplane', 'insights', 'agent_context', 'agent_factory', 'webhook_ingress', 'gateway', 'platform')
+ORDER = ('superplane', 'insights', 'tools', 'agent_context', 'agent_factory', 'webhook_ingress', 'gateway', 'platform')
 MODULES = {
     'insights': ('modules/insights/platform', 'modules/insights'),
+    'tools': ('modules/tools/platform/infra', 'tools/platform'),
     'superplane': ('modules/domain-apps/superplane/infra/control-plane', 'modules/superplane'),
     'agent_context': ('modules/agent-context/terraform', 'modules/agent-context'),
     'agent_factory': ('modules/agent-factory/infra', 'modules/agent-factory'),
@@ -37,7 +38,7 @@ DEPENDENTS = {
     'agent_context': ('superplane',),
     'agent_factory': ('superplane',),
     'webhook_ingress': ('superplane', 'agent_factory'),
-    'gateway': ('superplane', 'agent_context', 'agent_factory', 'webhook_ingress'),
+    'gateway': ('superplane', 'tools', 'agent_context', 'agent_factory', 'webhook_ingress'),
     'platform': ORDER[:-1],
 }
 
@@ -206,11 +207,18 @@ class Run:
     def active(self, state):
         return {a for a, _, _ in instances(state)} - protected(state, self.retain_vpc)
 
+    def state_backend(self, phase):
+        if phase == 'tools':
+            return (os.environ.get('ADP_TOOLS_STATE_BUCKET') or self.bucket,
+                    f'tools/platform/{self.environment}.tfstate')
+        return self.bucket, f'{self.environment}/{MODULES[phase][1]}/terraform.tfstate'
+
     def load_states(self):
-        for phase, (_, key) in MODULES.items():
+        for phase in MODULES:
+            bucket, key = self.state_backend(phase)
             target = self.directory / f'{phase}-discovered.tfstate'
-            result = aws('s3api', 'get-object', '--bucket', self.bucket,
-                         '--key', f'{self.environment}/{key}/terraform.tfstate',
+            result = aws('s3api', 'get-object', '--bucket', bucket,
+                         '--key', key,
                          '--expected-bucket-owner', self.account, str(target),
                          absent=('NoSuchKey',))
             self.states[phase] = json.loads(target.read_text()) if result is not None else {}
@@ -321,6 +329,17 @@ class Run:
             saved = tools.factory_settings(state)
             saved.update(gateway_deployed=bool(list(instances(self.states['gateway']))),
                          seed_agent_registry=False)
+        if phase == 'tools':
+            supplied = os.environ.get('ADP_TOOLS_TFVARS_JSON')
+            if not supplied:
+                raise TeardownError('tools: supply the original private ADP_TOOLS_TFVARS_JSON for a reviewed destroy plan')
+            values = json.loads(supplied)
+            if not isinstance(values, dict) or values.get('aws_account_id') != self.account or not values.get('adp_gateway_role_arn'):
+                raise TeardownError('tools: Terraform inputs do not match the confirmed account or gateway role')
+            path = self.directory / 'tools.tfvars.json'
+            write_json(path, values)
+            return ['-var-file=' + str(path), '-var=environment=' + self.environment,
+                    '-var=aws_region=' + self.region]
         if saved is not None:
             if not isinstance(saved, dict):
                 raise TeardownError('Invalid recorded release configuration')
@@ -386,17 +405,57 @@ class Run:
                 artifact.write_bytes(content)
         return args
 
+    def tools_facade(self, delete=False):
+        if not (self.directory / 'kubeconfig').exists():
+            return False
+        raw = self.kube('get', 'deployment', 'tools-facade', '-n', 'adp-tools',
+                        '--ignore-not-found', '-o', 'json')
+        deployment = json.loads(raw) if raw.strip() else {}
+        if not deployment.get('metadata', {}).get('uid'):
+            if delete and (self.directory / 'tools-facade.json').exists():
+                raise TeardownError('Tools façade changed since the preflight snapshot')
+            return False
+        image = [container.get('image') for container in deployment['spec']['template']['spec']['containers']
+                 if container.get('name') == 'tools-facade']
+        expected = rf'{self.account}\.dkr\.ecr\.{self.region}\.amazonaws\.com/adp-tools-facade@sha256:[0-9a-f]{{64}}'
+        if (deployment['metadata'].get('namespace') != 'adp-tools' or len(image) != 1
+                or not isinstance(image[0], str) or not re.fullmatch(expected, image[0])):
+            raise TeardownError('Tools façade identity or pinned image differs from expected ownership')
+        identity = {'uid': deployment['metadata']['uid'], 'image': image[0]}
+        snapshot = self.directory / 'tools-facade.json'
+        if delete:
+            if not snapshot.exists() or json.loads(snapshot.read_text()) != identity:
+                raise TeardownError('Tools façade changed since the preflight snapshot')
+            self.kube('delete', 'deployment', 'tools-facade', '-n', 'adp-tools',
+                      '--wait=true', '--timeout=300s')
+        else:
+            write_json(snapshot, identity)
+            print('tools: tools-facade Deployment selected before gateway targets', flush=True)
+        return True
+
     def prepare(self, phase):
         state = self.states[phase]
         if not self.active(state):
+            if phase == 'tools' and self.tools_facade():
+                raise TeardownError('Tools façade exists but tools Terraform state is absent')
             print(f'{phase}: no resources selected for deletion')
             return False
+        if phase == 'tools' and not (self.directory / 'kubeconfig').exists():
+            raise TeardownError('Tools teardown requires a state-verified EKS kube context')
         directory = self.root / MODULES[phase][0]
         backend = self.directory / f'{phase}-backend.json'
-        write_json(backend, {'bucket': self.bucket, 'key': f'{self.environment}/{MODULES[phase][1]}/terraform.tfstate',
-                             'region': self.region, 'encrypt': True, 'dynamodb_table': 'adp-terraform-locks'})
+        bucket, key = self.state_backend(phase)
+        config = {'bucket': bucket, 'key': key, 'region': self.region, 'encrypt': True}
+        if phase != 'tools':
+            config['dynamodb_table'] = 'adp-terraform-locks'
+        write_json(backend, config)
         override = directory / 'adp_teardown_target_override.tf.json'
         data = {'provider': {'aws': {'region': self.region, 'allowed_account_ids': [self.account]}}}
+        if phase == 'tools':
+            data['resource'] = {'aws_kms_key': {
+                'gateway': {'lifecycle': {'prevent_destroy': False}},
+                'assertion': {'lifecycle': {'prevent_destroy': False}},
+            }}
         if override.exists() and json.loads(override.read_text()) != data:
             raise TeardownError(f'Different teardown target override already exists at {override}')
         write_json(override, data)
@@ -406,6 +465,8 @@ class Run:
         self.states[phase] = actual
         self.prepared[phase] = self.inputs(phase, actual)
         self.plan(phase, 'preflight')
+        if phase == 'tools':
+            self.tools_facade()
         self.runtime_logs(phase)
         self.runtime_secrets(phase)
         self.runtime_parameters(phase)
@@ -456,6 +517,7 @@ class Run:
         manifest = json.loads(path.read_text()) if path.exists() else {}
         checks = {
             'aws_lambda_function': ('lambda', 'get-function-configuration', '--function-name', 'arn', ('ResourceNotFoundException',)),
+            'aws_bedrockagentcore_gateway': ('bedrock-agentcore-control', 'get-gateway', '--gateway-identifier', 'id', ('ResourceNotFoundException',)),
             'aws_eks_cluster': ('eks', 'describe-cluster', '--name', 'id', ('ResourceNotFoundException',)),
             'aws_ecr_repository': ('ecr', 'describe-repositories', '--repository-names', 'name', ('RepositoryNotFoundException',)),
             'aws_db_instance': ('rds', 'describe-db-instances', '--db-instance-identifier', 'arn', ('DBInstanceNotFound',)),
@@ -732,15 +794,17 @@ class Run:
                     absent=('ResourceNotFoundException',))
 
     def runtime_parameters(self, phase, delete=False):
-        if phase != 'gateway':
+        if phase not in ('gateway', 'tools'):
             return
-        path = self.directory / 'gateway-runtime-parameters.json'
+        path = self.directory / f'{phase}-runtime-parameters.json'
         recorded = json.loads(path.read_text()) if path.exists() else {}
-        suffixes = ('frontend-bucket', 'cloudfront-id', 'cloudfront-domain', 'internal-alb-arn',
-                    'internal-alb-dns', 'internal-alb-security-group-ids')
+        suffixes = (('frontend-bucket', 'cloudfront-id', 'cloudfront-domain', 'internal-alb-arn',
+                     'internal-alb-dns', 'internal-alb-security-group-ids') if phase == 'gateway' else
+                    ('gateway-id', 'gateway-arn', 'gateway-url', 'kms-key-arn',
+                     'caller-role-arn', 'targets', 'release', 'facade-url', 'agentcore-arn'))
         if not delete:
             for suffix in suffixes:
-                name = f'/adp/{self.environment}/gateway/{suffix}'
+                name = f'/adp/{self.environment}/{phase}/{suffix}'
                 response = aws('ssm', 'get-parameter', '--name', name, absent=('ParameterNotFound',))
                 if response is not None:
                     parameter = response['Parameter']
@@ -819,6 +883,8 @@ class Run:
                 return
         self.runtime_logs(phase)
         # Phase preflight has succeeded before any namespace/data mutation.
+        if phase == 'tools':
+            self.tools_facade(delete=True)
         if phase == 'superplane':
             names = [a['value'] for _, k, a in instances(self.states[phase]) if k == 'aws_ssm_parameter'
                      and a.get('name', '').endswith(('/superplane/namespace', '/superplane/skypilot-namespace'))]
@@ -856,7 +922,7 @@ class Run:
         for resource in rows:
             before = resource['change']['before']
             if resource['type'] == 'aws_s3_bucket':
-                if before['id'] == self.bucket:
+                if before['id'] in (self.bucket, self.state_backend(phase)[0]):
                     raise TeardownError('Refusing to empty Terraform backend during a module phase')
                 empty_bucket(before['id'], self.account)
             if resource['type'] == 'aws_ecr_repository':
@@ -885,6 +951,7 @@ def parser():
     result.add_argument('--from', dest='from_phase', choices=ORDER)
     result.add_argument('--phase', choices=ORDER, help=argparse.SUPPRESS)
     result.add_argument('--insights-only', action='store_true', help='Destroy only Insights after typed account confirmation')
+    result.add_argument('--tools-only', action='store_true', help='Destroy only tools after typed account confirmation')
     result.add_argument('--yes', action='store_true', help='Skip general prompt; typed account confirmation remains required')
     result.add_argument('--check-backend-empty', action='store_true', help=argparse.SUPPRESS)
     result.add_argument('--bootstrap', action='store_true', help='Delete backend after all module states are empty (separate confirmation)')
@@ -897,8 +964,12 @@ def parser():
 def main(argv=None):
     args = parser().parse_args(argv)
     os.umask(0o077)
+    if args.insights_only and args.tools_only:
+        raise TeardownError('Choose only one module-only teardown')
     if args.insights_only and (args.phase or args.from_phase or args.skip or args.bootstrap):
         raise TeardownError('--insights-only cannot combine with another phase selection or backend deletion')
+    if args.tools_only and (args.phase or args.from_phase or args.skip or args.bootstrap):
+        raise TeardownError('--tools-only cannot combine with another phase selection or backend deletion')
     if not re.fullmatch(r'[a-zA-Z0-9_-]+', args.environment):
         raise TeardownError('Invalid environment')
     # Inherited Terraform flags could bypass refresh, add targets or change a plan.
@@ -916,10 +987,12 @@ def main(argv=None):
         phases = [args.phase]
     if args.insights_only:
         phases = ['insights']
+    if args.tools_only:
+        phases = ['tools']
     print(f"Target: {account}, {args.region}, {args.environment}; caller: {identity['Arn']}", flush=True)
     if args.purge_deleted_secrets:
         print('Selected secrets will be permanently purged without recovery; retained credentials are excluded.', flush=True)
-    if not args.dry_run and not args.phase and not args.check_backend_empty:
+    if not args.dry_run and (not args.phase or args.phase == 'tools') and not args.check_backend_empty:
         print('Delete ADP runtime and data; keep backend, GitHub credentials and encryption keys.', flush=True)
         if input('Type the full AWS account ID to confirm: ').strip() != account:
             raise TeardownError('Account confirmation did not match')

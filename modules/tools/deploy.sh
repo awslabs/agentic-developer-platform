@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ $# -eq 0 || " ${1:-} " == " --help " || " $* " == *" --plan "* || " $* " == *" --resume "* || " $* " == *" --facade "* || " $* " == *" --tool-lambdas "* || " $* " == *" --verify "* || " $* " == *" --bootstrap-ci "* || ( $# -eq 1 && ( "$1" == --infra || "$1" == --targets ) ) ]]; then
+  exec bash "$(dirname "$0")/orchestrate.sh" "$@"
+fi
+
 if [[ $# -eq 1 && "$1" == --interceptor ]]; then
   exec bash "$(dirname "$0")/interceptor/deploy.sh" "$@"
 fi
@@ -46,6 +50,7 @@ trap 'rm -rf "$workdir"' EXIT
 printf '%s' "${ADP_TOOLS_TFVARS_JSON:?Set private Terraform variables}" > "$workdir/variables.tfvars.json"
 jq -e --arg account "$expected_account" 'type == "object" and .aws_account_id == $account and (.adp_gateway_role_arn | type == "string")' "$workdir/variables.tfvars.json" >/dev/null
 infra_dir=$(cd "$(dirname "$0")/platform/infra" && pwd)
+[[ ! -e "$infra_dir/adp_teardown_target_override.tf.json" ]] || { echo "Remove the tools teardown provider/KMS override before deploying" >&2; exit 2; }
 terraform -chdir="$infra_dir" init -input=false \
   -backend-config="bucket=$ADP_TOOLS_STATE_BUCKET" \
   -backend-config="key=tools/platform/${environment}.tfstate" \
@@ -70,7 +75,12 @@ fi
 [[ "$plan_status" -eq 0 ]] || exit "$plan_status"
 [[ "$mode" == apply ]] || exit 0
 
-terraform -chdir="$infra_dir" apply -input=false -no-color "$workdir/platform.tfplan"
+changes=$(terraform -chdir="$infra_dir" show -json "$workdir/platform.tfplan" | jq '[.resource_changes[]? | select(.change.actions != ["no-op"])] | length')
+if [[ "$changes" -eq 0 ]]; then
+  echo 'Tools platform Terraform: 0 to add, 0 to change, 0 to destroy'
+else
+  terraform -chdir="$infra_dir" apply -input=false -no-color "$workdir/platform.tfplan"
+fi
 terraform -chdir="$infra_dir" output -json > "$workdir/outputs.json"
 gateway_id=$(jq -er '.gateway_id.value | select(type == "string" and length > 0)' "$workdir/outputs.json")
 jq -e '.gateway_arn.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null

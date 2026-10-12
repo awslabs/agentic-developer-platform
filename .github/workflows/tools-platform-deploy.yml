@@ -8,6 +8,7 @@ on:
       - 'modules/tools/platform/infra/**'
       - 'modules/tools/platform/scripts/**'
       - 'modules/tools/deploy.sh'
+      - 'modules/tools/orchestrate.sh'
       - '.github/workflows/tools-platform-deploy.yml'
   workflow_dispatch:
     inputs:

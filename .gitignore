@@ -90,3 +90,6 @@ modules/gateway/contracts/
 # Private teardown plans, state backups and target binding
 .adp-teardown/
 **/adp_teardown_target_override.tf.json
+
+.adp-deploy-state.json
+.adp-deploy-state.json.lock

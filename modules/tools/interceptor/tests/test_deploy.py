@@ -116,8 +116,7 @@ def calls(env):
 
 
 @pytest.mark.parametrize("arguments", [
-    [], ["--infra"], ["--targets"], ["--unknown"],
-    ["--interceptor", "--infra", "--targets"],
+    ["--unknown"], ["--interceptor", "--infra", "--targets"],
     ["--infra", "--targets", "--interceptor"],
 ])
 def test_shared_entrypoint_refuses_incomplete_or_mixed_stages(tmp_path, arguments):

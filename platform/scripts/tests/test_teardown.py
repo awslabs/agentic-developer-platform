@@ -33,6 +33,114 @@ class TeardownTests(unittest.TestCase):
         self.run = t.Run(self.temp.name, '123456789012', 'us-east-1', 'dev')
         self.run.states = {p: {} for p in t.ORDER}
 
+    def test_tools_selection_precedes_gateway_and_uses_isolated_state_key(self):
+        self.run.states['tools'] = state(('aws_bedrockagentcore_gateway', 'tools', {'id': 'gateway'}))
+        for phase in ('gateway', 'platform'):
+            with self.subTest(phase=phase), self.assertRaisesRegex(t.TeardownError, 'tools'):
+                self.run.check_selection([phase])
+        self.assertLess(t.ORDER.index('tools'), t.ORDER.index('gateway'))
+        with patch.dict(t.os.environ, {'ADP_TOOLS_STATE_BUCKET': 'private-tools-state'}):
+            self.assertEqual(self.run.state_backend('tools'),
+                             ('private-tools-state', 'tools/platform/dev.tfstate'))
+        self.assertEqual(self.run.state_backend('platform'),
+                         (self.run.bucket, 'dev/platform/terraform.tfstate'))
+
+    def test_tools_only_dry_run_plans_only_tools_and_real_run_requires_typed_account(self):
+        selected = []
+        with patch.object(t, 'Run', return_value=self.run), \
+             patch.object(self.run, 'load_states'), patch.object(self.run, 'setup_kube'), \
+             patch.object(self.run, 'check_selection', side_effect=lambda phases: selected.extend(phases)), \
+             patch.object(self.run, 'prepare', return_value=False), \
+             patch.object(self.run, 'quiesce'), patch.object(self.run, 'execute'), \
+             patch.object(t, 'aws', return_value={'Account': '123456789012', 'Arn': 'operator'}), \
+             patch.object(t, 'command', return_value='source-sha'), \
+             patch.dict(t.os.environ, {}, clear=True):
+            with patch('builtins.input', side_effect=AssertionError('dry-run prompted')):
+                t.main(['--tools-only', '--dry-run', '--root', self.temp.name])
+            self.assertEqual(selected, ['tools'])
+            with patch('builtins.input', return_value='wrong-account'):
+                with self.assertRaisesRegex(t.TeardownError, 'Account confirmation did not match'):
+                    t.main(['--tools-only', '--root', self.temp.name, '--yes'])
+                with self.assertRaisesRegex(t.TeardownError, 'Account confirmation did not match'):
+                    t.main(['--phase', 'tools', '--root', self.temp.name])
+            self.assertEqual(selected, ['tools'])
+            with patch('builtins.input', return_value='123456789012'):
+                t.main(['--tools-only', '--root', self.temp.name])
+            self.assertEqual(selected, ['tools', 'tools'])
+        with self.assertRaisesRegex(t.TeardownError, 'cannot combine'):
+            t.main(['--tools-only', '--bootstrap', '--root', self.temp.name])
+
+    def test_tools_preflight_binds_private_inputs_and_kms_destroy_override(self):
+        self.run.states['tools'] = state(
+            ('aws_kms_key', 'gateway', {'id': 'key'}),
+            ('aws_kms_key', 'assertion', {'id': 'assertion-key'}))
+        (self.run.directory / 'kubeconfig').touch()
+        supplied = {'aws_account_id': self.run.account,
+                    'adp_gateway_role_arn': 'arn:aws:iam::123456789012:role/gateway',
+                    'interceptor_lambda_arn': 'arn:aws:lambda:us-east-1:123456789012:function:example-interceptor',
+                    'interceptor_execution_role_arn': 'arn:aws:iam::123456789012:role/example-interceptor'}
+        with patch.dict(t.os.environ, {'ADP_TOOLS_TFVARS_JSON': json.dumps(supplied),
+                                        'ADP_TOOLS_STATE_BUCKET': 'private-tools-state'}), \
+             patch.object(self.run, 'tf', return_value=json.dumps(self.run.states['tools'])), \
+             patch.object(self.run, 'plan'), patch.object(self.run, 'tools_facade'), \
+             patch.object(self.run, 'runtime_secrets'), patch.object(self.run, 'runtime_parameters'):
+            self.assertTrue(self.run.prepare('tools'))
+        backend = json.loads((self.run.directory / 'tools-backend.json').read_text())
+        self.assertEqual(backend['key'], 'tools/platform/dev.tfstate')
+        self.assertEqual(backend['bucket'], 'private-tools-state')
+        self.assertNotIn('dynamodb_table', backend)
+        override = self.run.root / 'modules/tools/platform/infra/adp_teardown_target_override.tf.json'
+        self.addCleanup(override.unlink, missing_ok=True)
+        self.assertEqual(json.loads(override.read_text())['resource']['aws_kms_key'], {
+            'gateway': {'lifecycle': {'prevent_destroy': False}},
+            'assertion': {'lifecycle': {'prevent_destroy': False}},
+        })
+        variables = self.run.directory / 'tools.tfvars.json'
+        self.assertEqual(variables.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(variables.read_text())['aws_account_id'], self.run.account)
+
+    def test_facade_preflight_snapshot_prevents_replaced_deployment_deletion(self):
+        (self.run.directory / 'kubeconfig').touch()
+        image = f'123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-tools-facade@sha256:{"a" * 64}'
+        snapshot = {'metadata': {'uid': 'original', 'namespace': 'adp-tools'},
+                    'spec': {'template': {'spec': {'containers': [{'name': 'tools-facade', 'image': image}]}}}}
+        replaced = json.loads(json.dumps(snapshot))
+        replaced['metadata']['uid'] = 'replacement'
+        with patch.object(self.run, 'kube', side_effect=[json.dumps(snapshot), json.dumps(replaced)]) as kube:
+            self.assertTrue(self.run.tools_facade())
+            with self.assertRaisesRegex(t.TeardownError, 'changed since the preflight'):
+                self.run.tools_facade(delete=True)
+        self.assertFalse(any(call.args[0] == 'delete' for call in kube.call_args_list))
+
+    def test_tools_phase_never_empties_separate_state_backend(self):
+        self.run.prepared['tools'] = ['-var-file=private']
+        bucket = change('aws_s3_bucket', 'state', {'id': 'private-tools-state'})
+        with patch.dict(t.os.environ, {'ADP_TOOLS_STATE_BUCKET': 'private-tools-state'}), \
+             patch.object(self.run, 'tools_facade'), patch.object(self.run, 'runtime_logs'), \
+             patch.object(self.run, 'lambda_cleanup'), patch.object(self.run, 'stop_keda'), \
+             patch.object(self.run, 'stage'), patch.object(self.run, 'stop_builds'), \
+             patch.object(self.run, 'plan', return_value=(None, [bucket])), \
+             patch.object(t, 'empty_bucket') as empty:
+            with self.assertRaisesRegex(t.TeardownError, 'Refusing to empty Terraform backend'):
+                self.run.execute('tools')
+        empty.assert_not_called()
+
+    def test_facade_deletion_runs_before_gateway_plan_and_preserves_backend(self):
+        self.run.prepared['tools'] = ['-var-file=private']
+        actions = []
+        def record(name):
+            return lambda *args, **kwargs: actions.append(name)
+        with patch.object(self.run, 'tools_facade', side_effect=record('facade')), \
+             patch.object(self.run, 'runtime_logs'), patch.object(self.run, 'runtime_secrets'), \
+             patch.object(self.run, 'runtime_parameters'), patch.object(self.run, 'lambda_cleanup', side_effect=record('lambda')), \
+             patch.object(self.run, 'stop_keda'), patch.object(self.run, 'stage'), \
+             patch.object(self.run, 'stop_builds'), patch.object(self.run, 'plan', side_effect=lambda *args: (actions.append('gateway-plan') or (None, []))), \
+             patch.object(self.run, 'apply'), patch.object(self.run, 'tf', return_value='{}'), \
+             patch.object(self.run, 'verify'):
+            self.run.execute('tools')
+        self.assertLess(actions.index('facade'), actions.index('lambda'))
+        self.assertLess(actions.index('lambda'), actions.index('gateway-plan'))
+
     def test_absent_optional_module_needs_no_module_tooling(self):
         with patch.object(self.run, 'tf', side_effect=AssertionError('unexpected Terraform')):
             self.assertFalse(self.run.prepare('superplane'))
