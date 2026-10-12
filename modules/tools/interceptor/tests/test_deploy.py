@@ -36,6 +36,11 @@ metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else 
 }
 if operation == ['sts', 'get-caller-identity']:
     print(os.environ.get('AWS_TEST_EXPECTED_ACCOUNT', os.environ['ACCOUNT_ID']))
+elif operation == ['lambda', 'get-function-configuration']:
+    print(os.environ.get('AWS_TEST_INTERCEPTOR_CONFIGURATION', json.dumps({
+        'ADP_TOOLS_GATEWAY_ROLE_ARN': 'arn:aws:iam::123456789012:role/example-gateway',
+        'ADP_TOOLS_ASSERTION_KEY_ARN': 'arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000',
+    })))
 elif operation == ['lambda', 'update-function-code']:
     print('42')
 elif operation == ['lambda', 'get-function']:
@@ -85,6 +90,7 @@ else:
         **os.environ,
         "PATH": f"{tmp_path}:{os.environ['PATH']}",
         "ACCOUNT_ID": "123456789012",
+        "AWS_REGION": "us-east-1",
         "TOOLS_INTERCEPTOR_FUNCTION_NAME": "example-interceptor",
         "ADP_TOOLS_RELEASE_DIR": str(tmp_path / "release"),
         "AWS_TEST_SHA": digest,
@@ -305,3 +311,18 @@ def test_final_readback_refuses_routing_added_after_alias_update(tmp_path, rollb
     assert result.returncode != 0
     assert state.read_text() == ("41" if rollback else "42")
     assert not (tmp_path / "release/release.json").exists()
+
+
+@pytest.mark.parametrize("configuration", [
+    {},
+    {"ADP_TOOLS_GATEWAY_ROLE_ARN": "arn:aws:iam::000000000000:role/wrong", "ADP_TOOLS_ASSERTION_KEY_ARN": "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"},
+    {"ADP_TOOLS_GATEWAY_ROLE_ARN": "arn:aws:iam::123456789012:role/example-gateway", "ADP_TOOLS_ASSERTION_KEY_ARN": "arn:aws:kms:us-west-2:123456789012:key/00000000-0000-0000-0000-000000000000"},
+])
+def test_publish_requires_matching_assertion_configuration_before_version_change(tmp_path, configuration):
+    env, _, state = aws_stub(tmp_path)
+    env["AWS_TEST_INTERCEPTOR_CONFIGURATION"] = json.dumps(configuration)
+    result = run_deploy(env)
+    assert result.returncode != 0
+    assert state.read_text() == "1"
+    assert not (tmp_path / "release/release.json").exists()
+    assert ["lambda", "update-function-code"] not in [call[:2] for call in calls(env)]

@@ -152,9 +152,40 @@ forwarded; the gateway writes an **authorization audit receipt** (principal, too
 and returns principal, decision and receipt id. The facade separately persists the execution and operation
 state in §5 before provider dispatch. A successful authorization receipt does not prove that provider work
 started or finished. Denials are receipts too. The AgentCore interceptor Lambda stays
-thin: it verifies the IAM caller is the façade role and the principal assertion's signature, re-checks tenant
-and tool against the assertion, and otherwise denies — a second fence, not a second policy. The RESPONSE
-interceptor stamps the receipt id on the result [TLS-S03, TLS-S10].
+thin: AgentCore's IAM gateway resource policy enforces the sole caller role **before** Lambda runs;
+the Lambda verifies the principal assertion's signature and re-checks tenant, method, tool and arguments.
+AgentCore's documented MCP interceptor event has request headers but **no authenticated IAM caller ARN**:
+a caller-supplied role header is not evidence of IAM identity. The RESPONSE interceptor adds the signed
+receipt id to the MCP result's `_meta.adp_receipt_id`, provider-error `data.adp_receipt_id`,
+or streaming-frame `params._meta.adp_receipt_id` without discarding the provider response
+[TLS-S03, TLS-S10].
+
+**Second-fence assertion contract (TLS-S03):** The façade must call the gateway only after the ADP gateway
+has authorized the operation and written its audit receipt. The façade supplies `x-adp-tenant` and
+`x-adp-assertion` as request headers. The latter is base64url-encoded UTF-8 JSON with `claims` and a
+base64url `signature`. Claims are `caller_role_arn`, `principal` (`user_id`, `tenant_id`, `team_id`),
+`method`, `tool`, `arguments_sha256`, `receipt_id`, `issued_at` and `expires_at` (integer Unix seconds).
+`tool` is the MCP tool name for `tools/call`, or `tools/list` for discovery. Compute the digest over
+`tools/call`'s `params.arguments` or `tools/list`'s `params` (default `{}`), serialized as UTF-8 JSON
+with sorted keys, compact separators and unescaped Unicode. The gateway caller role signs the same
+canonical JSON of `claims` using KMS `RSASSA_PSS_SHA_256`; the Lambda verifies that signature with the
+configured key and requires a lifetime of at most 60 seconds. A missing/invalid signature, expiry or
+KMS failure yields `untrusted_assertion`; a mismatch with `x-adp-tenant` yields `tenant_mismatch`;
+a different method, tool or argument digest yields `tool_mismatch`. Denials never forward to a target.
+
+The platform output `assertion_signing_key_arn` identifies an asymmetric KMS key; the configured
+caller role alone is granted `kms:Sign`, and the Lambda execution role has `kms:Verify`.
+Set `ADP_TOOLS_ASSERTION_KEY_ARN` on the Lambda to that exact output and
+`ADP_TOOLS_GATEWAY_ROLE_ARN` to the same role allowed by the gateway resource policy.
+Configure the Lambda execution-role ARN in the platform's `interceptor_execution_role_arn` input
+when attaching an interceptor. `tools-interceptor-deploy.yml` refuses a new Lambda version if
+these environment settings are absent or point at another account/region; it does **not** set
+them automatically or prove the configured key matches the platform output. The resource policy
+and `pass_request_headers` gateway setting must also be deployed. The TLS-S10 façade assertion
+producer and live two-user evaluation are separate work; neither is established by this Lambda
+or mock-provider tests. AgentCore's documented MCP transformed request includes a body, not a
+confirmed header-forwarding contract to tool targets; `x-adp-principal`/`x-adp-receipt` target
+headers still need an integration proof before claiming that behavior.
 
 The predicate above governs new provider mutations. Creating an execution freezes the initially authorized
 grants; every later action intersects them with current policy, consent and applicable Task/persona/run

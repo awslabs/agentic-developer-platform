@@ -1,26 +1,68 @@
+import base64
+import hashlib
+import hmac
 import json
 from pathlib import Path
 
+import boto3
 import pytest
-from tools_interceptor.handler import handler
+from tools_interceptor.handler import _encoded, handler
 
 FIXTURES = Path(__file__).parent / "fixtures"
+KEY = b"unit-test-signing-key"
+ROLE = "arn:aws:iam::123456789012:role/example-gateway"
+KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000000"
+
+
+def _b64(data):
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+@pytest.fixture
+def kms(monkeypatch):
+    class FakeKMS:
+        def verify(self, **parameters):
+            assert parameters["KeyId"] == KEY_ARN
+            assert parameters["MessageType"] == "RAW"
+            assert parameters["SigningAlgorithm"] == "RSASSA_PSS_SHA_256"
+            expected = hmac.digest(KEY, parameters["Message"], "sha256")
+            return {"SignatureValid": hmac.compare_digest(parameters["Signature"], expected)}
+
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", KEY_ARN)
+    monkeypatch.setenv("ADP_TOOLS_GATEWAY_ROLE_ARN", ROLE)
+    monkeypatch.setattr(boto3, "client", lambda service: FakeKMS() if service == "kms" else None)
+
+
+def signed_event(fixture, *, claims_update=None, body_update=None, tenant="tenant-1", now=1000):
+    event = json.loads((FIXTURES / fixture).read_text())
+    request = event["mcp"]["gatewayRequest"]
+    body = request["body"]
+    if body_update:
+        body.update(body_update)
+    method = body["method"]
+    args = body.get("params", {}) if method == "tools/list" else body.get("params", {}).get("arguments", {})
+    claims = {
+        "caller_role_arn": ROLE,
+        "principal": {"user_id": "user-1", "tenant_id": "tenant-1", "team_id": "team-1"},
+        "method": method,
+        "tool": body.get("params", {}).get("name", method),
+        "arguments_sha256": hashlib.sha256(_encoded(args)).hexdigest(),
+        "receipt_id": "receipt-1", "issued_at": now - 1, "expires_at": now + 30,
+    }
+    if claims_update:
+        claims.update(claims_update)
+    envelope = {"claims": claims, "signature": _b64(hmac.digest(KEY, _encoded(claims), "sha256"))}
+    request["headers"] = {"x-adp-assertion": _b64(_encoded(envelope)), "x-adp-tenant": tenant}
+    return event
 
 
 @pytest.mark.parametrize("fixture", ["request.json", "response.json"])
-def test_documented_gateway_payload_denied_until_policy_is_installed(fixture):
+def test_documented_gateway_payload_denied_without_authority(fixture):
     event = json.loads((FIXTURES / fixture).read_text())
     result = handler(event, None)
 
     assert result["interceptorOutputVersion"] == "1.0"
-    assert result["mcp"]["transformedGatewayResponse"] == {
-        "statusCode": 403,
-        "body": {
-            "jsonrpc": "2.0",
-            "id": event["mcp"]["gatewayRequest"]["body"]["id"],
-            "error": {"code": -32000, "message": "Tool access denied"},
-        },
-    }
+    assert result["mcp"]["transformedGatewayResponse"]["body"]["error"]["message"] == "untrusted_assertion"
     assert "transformedGatewayRequest" not in result["mcp"]
 
 
@@ -29,3 +71,191 @@ def test_malformed_payload_cannot_forward(event):
     result = handler(event, None)
     assert result["mcp"]["transformedGatewayResponse"]["statusCode"] == 403
     assert "transformedGatewayRequest" not in result["mcp"]
+
+
+@pytest.mark.parametrize("fixture", ["request.json", "response.json"])
+def test_authorized_request_and_receipt_response(kms, monkeypatch, fixture):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event(fixture)
+    result = handler(event, None)
+    if fixture == "request.json":
+        assert result["mcp"] == {"transformedGatewayRequest": {"body": event["mcp"]["gatewayRequest"]["body"]}}
+        assert "transformedGatewayResponse" not in result["mcp"]
+    else:
+        response = result["mcp"]["transformedGatewayResponse"]
+        assert response["statusCode"] == 200
+        assert response["body"]["result"] == {"tools": [], "_meta": {"adp_receipt_id": "receipt-1"}}
+        assert "transformedGatewayRequest" not in result["mcp"]
+
+
+def test_valid_call_bound_to_arguments_and_receipt(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json", body_update={"params": {"name": "example_tool", "arguments": {"q": "one"}}})
+    assert handler(event, None)["mcp"]["transformedGatewayResponse"]["body"]["result"]["_meta"]["adp_receipt_id"] == "receipt-1"
+    event["mcp"]["gatewayRequest"]["body"]["params"]["arguments"]["q"] = "two"
+    assert_denied(event, "tool_mismatch")
+
+
+def assert_denied(event, reason):
+    result = handler(event, None)["mcp"]
+    assert result["transformedGatewayResponse"]["statusCode"] == 403
+    assert result["transformedGatewayResponse"]["body"]["error"]["message"] == reason
+    assert "transformedGatewayRequest" not in result
+
+
+@pytest.mark.parametrize("tenant,claims_update,body_update,reason", [
+    ("other-tenant", None, None, "tenant_mismatch"),
+    ("tenant-1", {"principal": {"user_id": "user-1", "tenant_id": "other-tenant", "team_id": "team-1"}}, None, "tenant_mismatch"),
+    ("tenant-1", {"tool": "other_tool"}, None, "tool_mismatch"),
+    ("tenant-1", None, {"params": {"name": "other_tool"}}, "tool_mismatch"),
+])
+def test_signed_mismatches_never_forward(kms, monkeypatch, tenant, claims_update, body_update, reason):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json", tenant=tenant, claims_update=claims_update)
+    if body_update:
+        event["mcp"]["gatewayRequest"]["body"].update(body_update)
+    assert_denied(event, reason)
+
+
+@pytest.mark.parametrize("claims_update", [
+    {"caller_role_arn": "arn:aws:iam::123456789012:role/other"},
+    {"issued_at": 900, "expires_at": 930},
+    {"issued_at": 1000, "expires_at": 1100},
+    {"receipt_id": ""},
+])
+def test_untrusted_claims_never_forward(kms, monkeypatch, claims_update):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    assert_denied(signed_event("request.json", claims_update=claims_update), "untrusted_assertion")
+
+
+def test_tampered_signature_and_spoofed_role_header_never_forward(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json")
+    headers = event["mcp"]["gatewayRequest"]["headers"]
+    headers["x-adp-caller-role"] = ROLE
+    envelope = json.loads(base64.urlsafe_b64decode(headers["x-adp-assertion"] + "=="))
+    envelope["claims"]["principal"]["tenant_id"] = "other-tenant"
+    headers["x-adp-assertion"] = _b64(_encoded(envelope))
+    assert_denied(event, "untrusted_assertion")
+
+
+def test_list_arguments_are_bound_to_signature(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", body_update={"params": {"cursor": "first"}})
+    assert "transformedGatewayRequest" in handler(event, None)["mcp"]
+    event["mcp"]["gatewayRequest"]["body"]["params"]["cursor"] = "second"
+    assert_denied(event, "tool_mismatch")
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    (lambda event: event["mcp"]["gatewayRequest"]["headers"].update({"x-adp-tenant": "other-tenant"}), "tenant_mismatch"),
+    (lambda event: event["mcp"]["gatewayRequest"]["body"].update({"method": "tools/list"}), "tool_mismatch"),
+    (lambda event: event["mcp"]["gatewayRequest"]["body"]["params"].update({"name": "other_tool"}), "tool_mismatch"),
+    (lambda event: event["mcp"]["gatewayRequest"]["body"]["params"].update({"arguments": {"q": "different"}}), "tool_mismatch"),
+])
+def test_post_signature_mismatch_never_forwards(kms, monkeypatch, mutation, reason):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json")
+    mutation(event)
+    assert_denied(event, reason)
+
+
+@pytest.mark.parametrize("bad_header", ["not-base64!", "", "e30", None])
+def test_invalid_assertion_header_never_forwards(kms, monkeypatch, bad_header):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json")
+    event["mcp"]["gatewayRequest"]["headers"]["x-adp-assertion"] = bad_header
+    assert_denied(event, "untrusted_assertion")
+
+
+def test_duplicate_case_variant_assertion_header_never_forwards(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json")
+    event["mcp"]["gatewayRequest"]["headers"]["X-Adp-Assertion"] = "forged"
+    assert_denied(event, "untrusted_assertion")
+
+
+def test_kms_failure_denies_without_lambda_exception(kms, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    class FailedKMS:
+        def verify(self, **parameters):
+            raise ClientError({"Error": {"Code": "AccessDeniedException", "Message": "unavailable"}}, "Verify")
+
+    monkeypatch.setattr(boto3, "client", lambda service: FailedKMS())
+    assert_denied(signed_event("request.json"), "untrusted_assertion")
+
+
+def test_role_spoof_without_signed_claim_never_forwards(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = json.loads((FIXTURES / "request.json").read_text())
+    event["mcp"]["gatewayRequest"]["headers"]["x-adp-caller-role"] = ROLE
+    assert_denied(event, "untrusted_assertion")
+
+
+@pytest.mark.parametrize("provider_data", [{"retryable": True}, "provider-detail", None])
+def test_authorized_provider_error_keeps_error_and_receipt(kms, monkeypatch, provider_data):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json")
+    event["mcp"]["gatewayResponse"] = {
+        "statusCode": 500,
+        "body": {"jsonrpc": "2.0", "id": 2, "error": {
+            "code": -32001, "message": "Provider failed", "data": provider_data,
+        }},
+    }
+    response = handler(event, None)["mcp"]["transformedGatewayResponse"]
+    assert response["statusCode"] == 500
+    assert response["body"]["error"]["code"] == -32001
+    assert response["body"]["error"]["message"] == "Provider failed"
+    assert response["body"]["error"]["data"]["adp_receipt_id"] == "receipt-1"
+    if isinstance(provider_data, dict):
+        assert response["body"]["error"]["data"]["retryable"] is True
+    else:
+        assert response["body"]["error"]["data"]["provider_data"] == provider_data
+
+
+def test_authorized_streaming_frame_keeps_payload_and_receipt(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json")
+    event["mcp"]["gatewayResponse"] = {
+        "isStreamingResponse": True,
+        "body": {"jsonrpc": "2.0", "id": "elicit-1", "method": "elicitation/create", "params": {
+            "message": "Confirm action", "requestedSchema": {},
+        }},
+    }
+    response = handler(event, None)["mcp"]["transformedGatewayResponse"]
+    assert response["isStreamingResponse"] is True
+    assert response["body"]["method"] == "elicitation/create"
+    assert response["body"]["params"]["message"] == "Confirm action"
+    assert response["body"]["params"]["_meta"]["adp_receipt_id"] == "receipt-1"
+
+
+def test_response_interception_keeps_signed_mismatch_denial(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json", tenant="other-tenant")
+    event["mcp"]["gatewayResponse"]["body"] = {
+        "jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "tenant_mismatch"},
+    }
+    assert_denied(event, "tenant_mismatch")
+
+
+@pytest.mark.parametrize("tenant,forwarded", [("tenant-1", True), ("other-tenant", False)])
+def test_local_gateway_emulator_only_invokes_provider_after_request_allow(kms, monkeypatch, tenant, forwarded):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", tenant=tenant)
+    request_result = handler(event, None)["mcp"]
+    provider_calls = []
+    if "transformedGatewayRequest" in request_result:
+        provider_calls.append(request_result["transformedGatewayRequest"]["body"])
+        response_event = {"interceptorInputVersion": "1.0", "mcp": {
+            **event["mcp"],
+            "gatewayResponse": {"statusCode": 200, "body": {
+                "jsonrpc": "2.0", "id": 1, "result": {"tools": []},
+            }},
+        }}
+        response_result = handler(response_event, None)["mcp"]["transformedGatewayResponse"]
+        assert response_result["body"]["result"]["_meta"]["adp_receipt_id"] == "receipt-1"
+    else:
+        assert request_result["transformedGatewayResponse"]["body"]["error"]["message"] == "tenant_mismatch"
+    assert bool(provider_calls) is forwarded

@@ -38,6 +38,22 @@ if [[ -n "${ROLLBACK_TO_VERSION:-}" ]]; then
   [[ "$code_sha256" =~ ^[a-zA-Z0-9+/]{43}=$ ]] || { echo 'Rollback version hash missing' >&2; exit 1; }
   aws lambda update-alias --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --name live --revision-id "$revision" --function-version "$version" >/dev/null
 else
+  configuration=$(aws lambda get-function-configuration --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --query Environment.Variables --output json)
+  INTERCEPTOR_CONFIGURATION="$configuration" python3 - "$ACCOUNT_ID" "${AWS_REGION:?Set the confirmed region}" <<'PYCONFIG'
+import json
+import os
+import re
+import sys
+
+variables = json.loads(os.environ["INTERCEPTOR_CONFIGURATION"])
+account, region = sys.argv[1:]
+role = variables.get("ADP_TOOLS_GATEWAY_ROLE_ARN", "") if isinstance(variables, dict) else ""
+key = variables.get("ADP_TOOLS_ASSERTION_KEY_ARN", "") if isinstance(variables, dict) else ""
+if not re.fullmatch(rf"arn:aws:iam::{account}:role/[A-Za-z0-9_+=,.@/-]+", role):
+    raise SystemExit("Interceptor gateway role is not configured in the target account")
+if not re.fullmatch(rf"arn:aws:kms:{region}:{account}:key/[a-fA-F0-9-]+", key):
+    raise SystemExit("Interceptor assertion verification key is not configured in the target region")
+PYCONFIG
   temp_dir=$(mktemp -d)
   archive="$temp_dir/interceptor.zip"
   trap 'rm -f "$archive"; rmdir "$temp_dir"' EXIT

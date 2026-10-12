@@ -1,16 +1,145 @@
+"""Fail-closed MCP interception after AgentCore's IAM resource-policy check."""
+
+import base64
+import hashlib
+import json
+import logging
+import os
+import time
+
+from botocore.exceptions import BotoCoreError, ClientError
+
+LOGGER = logging.getLogger(__name__)
+MAX_ASSERTION_SECONDS = 60
+
+
+def _encoded(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _decode(value):
+    if not isinstance(value, str) or len(value) > 16384:
+        raise ValueError("Invalid assertion encoding")
+    return base64.b64decode(value + "=" * (-len(value) % 4), altchars=b"-_", validate=True)
+
+
+def _headers(request):
+    headers = request.get("headers")
+    if not isinstance(headers, dict):
+        raise TypeError("Request headers unavailable")
+    normalized = {key.lower(): value for key, value in headers.items() if isinstance(key, str)}
+    if len(normalized) != len(headers):
+        raise ValueError("Ambiguous request headers")
+    return normalized
+
+
+def _verify_assertion(headers, now, response=False):
+    envelope = json.loads(_decode(headers.get("x-adp-assertion")))
+    claims, signature = envelope["claims"], _decode(envelope["signature"])
+    if not isinstance(claims, dict) or not signature:
+        raise ValueError("Invalid assertion")
+    key_arn = os.environ["ADP_TOOLS_ASSERTION_KEY_ARN"]
+    expected_role = os.environ["ADP_TOOLS_GATEWAY_ROLE_ARN"]
+    if not key_arn or not expected_role or claims.get("caller_role_arn") != expected_role:
+        raise ValueError("Untrusted assertion role")
+    issued, expires = claims["issued_at"], claims["expires_at"]
+    if (type(issued) is not int or type(expires) is not int
+            or expires <= issued or expires - issued > MAX_ASSERTION_SECONDS
+            or (not response and not issued <= now < expires)):
+        raise ValueError("Expired assertion")
+    import boto3
+
+    verified = boto3.client("kms").verify(
+        KeyId=key_arn, Message=_encoded(claims), MessageType="RAW",
+        Signature=signature, SigningAlgorithm="RSASSA_PSS_SHA_256",
+    )
+    if verified.get("SignatureValid") is not True:
+        raise ValueError("Invalid signature")
+    principal = claims.get("principal")
+    if (not isinstance(principal, dict)
+            or not all(isinstance(principal.get(field), str) and principal[field]
+                       for field in ("user_id", "tenant_id", "team_id"))
+            or not isinstance(claims.get("receipt_id"), str) or not claims["receipt_id"]):
+        raise ValueError("Missing principal or receipt")
+    return claims
+
+
+def _check_binding(claims, request, headers):
+    body = request.get("body")
+    if not isinstance(body, dict) or body.get("jsonrpc") != "2.0":
+        raise ValueError("Malformed MCP request")
+    method = body.get("method")
+    if method == "tools/list":
+        tool, arguments = "tools/list", body.get("params", {})
+    elif method == "tools/call" and isinstance(body.get("params"), dict):
+        tool = body["params"].get("name")
+        arguments = body["params"].get("arguments", {})
+    else:
+        return "tool_mismatch"
+    if not isinstance(tool, str) or not tool or not isinstance(arguments, dict):
+        return "tool_mismatch"
+    if (not isinstance(headers.get("x-adp-tenant"), str)
+            or headers["x-adp-tenant"] != claims["principal"]["tenant_id"]):
+        return "tenant_mismatch"
+    if (claims.get("method") != method or claims.get("tool") != tool
+            or claims.get("arguments_sha256") != hashlib.sha256(_encoded(arguments)).hexdigest()):
+        return "tool_mismatch"
+    return None
+
+
+def _deny(request, reason):
+    body = request.get("body") if isinstance(request, dict) else None
+    request_id = body.get("id") if isinstance(body, dict) else None
+    LOGGER.info("Tool interceptor denied: %s", reason)
+    return {"interceptorOutputVersion": "1.0", "mcp": {
+        "transformedGatewayResponse": {"statusCode": 403, "body": {
+            "jsonrpc": "2.0", "id": request_id,
+            "error": {"code": -32000, "message": reason},
+        }}
+    }}
+
+
 def handler(event, context):
-    request = event.get("mcp", {}).get("gatewayRequest", {}).get("body", {})
-    request_id = request.get("id") if isinstance(request, dict) else None
-    return {
-        "interceptorOutputVersion": "1.0",
-        "mcp": {
-            "transformedGatewayResponse": {
-                "statusCode": 403,
-                "body": {
-                    "jsonrpc": "2.0",
-                    "id": request_id,
-                    "error": {"code": -32000, "message": "Tool access denied"},
-                },
-            }
-        },
-    }
+    mcp = event.get("mcp", {}) if isinstance(event, dict) else {}
+    if not isinstance(mcp, dict):
+        return _deny({}, "untrusted_assertion")
+    request = mcp.get("gatewayRequest")
+    if not isinstance(request, dict):
+        return _deny({}, "untrusted_assertion")
+    try:
+        headers = _headers(request)
+        response = "gatewayResponse" in mcp
+        claims = _verify_assertion(headers, int(time.time()), response=response)
+        reason = _check_binding(claims, request, headers)
+        if reason:
+            return _deny(request, reason)
+        if response:
+            gateway_response = mcp["gatewayResponse"]
+            body = gateway_response["body"]
+            if "result" in body and isinstance(body["result"], dict):
+                result = body["result"]
+                body = {**body, "result": {**result, "_meta": {
+                    **result.get("_meta", {}), "adp_receipt_id": claims["receipt_id"]
+                }}}
+            elif "error" in body and isinstance(body["error"], dict):
+                error = body["error"]
+                data = error.get("data", {})
+                if not isinstance(data, dict):
+                    data = {"provider_data": data}
+                body = {**body, "error": {**error, "data": {**data, "adp_receipt_id": claims["receipt_id"]}}}
+            elif gateway_response.get("isStreamingResponse") is True and isinstance(body.get("params"), dict):
+                params = body["params"]
+                body = {**body, "params": {**params, "_meta": {
+                    **params.get("_meta", {}), "adp_receipt_id": claims["receipt_id"]
+                }}}
+            else:
+                raise ValueError("Unrecognized MCP response")
+            return {"interceptorOutputVersion": "1.0", "mcp": {
+                "transformedGatewayResponse": {**gateway_response, "body": body}
+            }}
+        LOGGER.info("Tool interceptor allowed: receipt=%s", claims["receipt_id"])
+        return {"interceptorOutputVersion": "1.0", "mcp": {
+            "transformedGatewayRequest": {"body": request["body"]}
+        }}
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RuntimeError, BotoCoreError, ClientError):
+        return _deny(request, "untrusted_assertion")

@@ -43,6 +43,7 @@ run "gateway_without_targets" {
       aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].streaming_configuration[0].enable_response_streaming &&
       length(aws_bedrockagentcore_gateway.tools.interceptor_configuration) == 0 &&
       length(aws_iam_role_policy.gateway_interceptor) == 0 &&
+      length(aws_kms_key.assertion) == 0 &&
       output.caller_role_arn == var.adp_gateway_role_arn
     )
     error_message = "The gateway must enable semantic search, sessions and streaming without a future interceptor."
@@ -87,22 +88,6 @@ run "deny_crew_pod_role" {
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] != "arn:aws:iam::123456789012:role/crew-pod"
     )
     error_message = "The gateway must explicitly deny InvokeGateway to a different role, including crew pods."
-  }
-}
-
-run "configured_interceptor" {
-  command = apply
-  variables {
-    interceptor_lambda_arn = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
-  }
-  assert {
-    condition = (
-      aws_bedrockagentcore_gateway.tools.interceptor_configuration[0].interception_points == toset(["REQUEST", "RESPONSE"]) &&
-      aws_bedrockagentcore_gateway.tools.interceptor_configuration[0].interceptor[0].lambda[0].arn == var.interceptor_lambda_arn &&
-      aws_bedrockagentcore_gateway.tools.interceptor_configuration[0].input_configuration[0].pass_request_headers &&
-      jsondecode(aws_iam_role_policy.gateway_interceptor[0].policy).Statement[0].Resource == var.interceptor_lambda_arn
-    )
-    error_message = "Only the configured interceptor may run at request and response points with forwarded headers."
   }
 }
 
@@ -164,4 +149,37 @@ run "deny_other_account_target" {
     }]
   }
   expect_failures = [var.targets]
+}
+
+run "deny_interceptor_without_verification_role" {
+  command = plan
+  variables {
+    interceptor_lambda_arn = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+  }
+  expect_failures = [var.interceptor_lambda_arn]
+}
+
+run "configured_interceptor" {
+  command = apply
+  variables {
+    interceptor_lambda_arn         = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    interceptor_execution_role_arn = "arn:aws:iam::123456789012:role/example-interceptor"
+  }
+  assert {
+    condition = (
+      aws_bedrockagentcore_gateway.tools.interceptor_configuration[0].interception_points == toset(["REQUEST", "RESPONSE"]) &&
+      aws_bedrockagentcore_gateway.tools.interceptor_configuration[0].interceptor[0].lambda[0].arn == var.interceptor_lambda_arn &&
+      aws_bedrockagentcore_gateway.tools.interceptor_configuration[0].input_configuration[0].pass_request_headers &&
+      jsondecode(aws_iam_role_policy.gateway_interceptor[0].policy).Statement[0].Resource == var.interceptor_lambda_arn &&
+      aws_kms_key.assertion[0].key_usage == "SIGN_VERIFY" &&
+      aws_kms_key.assertion[0].customer_master_key_spec == "RSA_2048" &&
+      !contains(jsondecode(aws_kms_key.assertion[0].policy).Statement[0].Action, "kms:Sign") &&
+      jsondecode(aws_kms_key.assertion[0].policy).Statement[1].Principal.AWS == var.adp_gateway_role_arn &&
+      jsondecode(aws_kms_key.assertion[0].policy).Statement[1].Action == "kms:Sign" &&
+      jsondecode(aws_kms_key.assertion[0].policy).Statement[2].Principal.AWS == var.interceptor_execution_role_arn &&
+      !contains(jsondecode(aws_kms_key.assertion[0].policy).Statement[2].Action, "kms:Sign") &&
+      output.assertion_signing_key_arn == aws_kms_key.assertion[0].arn
+    )
+    error_message = "Only the configured interceptor may run at request and response points with forwarded headers."
+  }
 }

@@ -1,0 +1,500 @@
+{
+  "version": 2,
+  "issue": 7251,
+  "updated_at": "2026-10-12T02:04:06.992Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-s03",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "fence",
+      "title": "Allow only trusted, call-bound gateway requests",
+      "status": "done",
+      "taskIds": [
+        "TLS-S03-AC01-c1",
+        "TLS-S03-AC01-c-wire",
+        "TLS-S03-AC01-t1",
+        "TLS-S03-AC01-t2",
+        "TLS-S03-AC01-c2",
+        "TLS-S03-AC01-t3",
+        "TLS-S03-AC01-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "mismatch",
+      "title": "Reject calls outside the asserted tenant or tool",
+      "status": "done",
+      "taskIds": [
+        "TLS-S03-AC02-c1",
+        "TLS-S03-AC02-t1",
+        "TLS-S03-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "untrusted",
+      "title": "Keep missing or forged authority outside the gateway",
+      "status": "done",
+      "taskIds": [
+        "TLS-S03-AC03-c1",
+        "TLS-S03-AC03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "live",
+      "title": "Make the second fence observable in the deployed tools flow",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S03-AC04-c1",
+        "TLS-S03-AC04-c-wire",
+        "TLS-S03-AC04-t1",
+        "TLS-S03-AC04-t2"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "docs",
+      "title": "Explain the security boundary and its release status",
+      "status": "done",
+      "taskIds": [
+        "TLS-S03-AC05-c1",
+        "TLS-S03-AC05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S03-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S03-AC01",
+      "title": "Verify bounded gateway-signed assertions and forward valid requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/interceptor/tools_interceptor/handler.py"
+      ],
+      "note": "Implementation preserved by the prepared merge; signed-request acceptance tests pass.",
+      "planStep": {
+        "id": "fence",
+        "title": "Allow only trusted, call-bound gateway requests"
+      },
+      "commits": [
+        "c52bce7"
+      ],
+      "started_at": "2026-10-12T01:40:36.381Z",
+      "finished_at": "2026-10-12T01:43:14.658Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved by the prepared merge; signed-request acceptance tests pass."
+    },
+    {
+      "id": "TLS-S03-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S03-AC01",
+      "title": "Carry the verified principal and receipt across request and response interception",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/interceptor/tools_interceptor/handler.py"
+      ],
+      "note": "Local fixtures verify assertion checking and signed receipt stamping. Target-header forwarding remains unverified under AC04.",
+      "planStep": {
+        "id": "fence",
+        "title": "Allow only trusted, call-bound gateway requests"
+      },
+      "started_at": "2026-10-12T01:43:14.658Z",
+      "finished_at": "2026-10-12T01:43:14.658Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Local fixtures verify assertion checking and signed receipt stamping. Target-header forwarding remains unverified under AC04."
+    },
+    {
+      "id": "TLS-S03-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S03-AC01",
+      "title": "Run unit and local emulator-fixture allow and response-stamping tests",
+      "status": "done",
+      "covers": [
+        "TLS-S03-AC01-c1",
+        "TLS-S03-AC01-c-wire"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Revalidated in the prepared merge: 119 affected Python tests and five subtests passed.",
+      "planStep": {
+        "id": "fence",
+        "title": "Allow only trusted, call-bound gateway requests"
+      },
+      "started_at": "2026-10-12T01:43:14.658Z",
+      "finished_at": "2026-10-12T01:43:14.658Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the prepared merge: 119 affected Python tests and five subtests passed."
+    },
+    {
+      "id": "TLS-S03-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S03-AC01",
+      "title": "Test that valid entitled calls forward and expose the receipt on response",
+      "status": "done",
+      "covers": [
+        "TLS-S03-AC01-c1",
+        "TLS-S03-AC01-c-wire"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Authorized fixture forwards and exposes its receipt. Entitlement decisions are supplied externally, not evaluated by this test.",
+      "planStep": {
+        "id": "fence",
+        "title": "Allow only trusted, call-bound gateway requests"
+      },
+      "started_at": "2026-10-12T01:43:14.658Z",
+      "finished_at": "2026-10-12T01:43:14.658Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Authorized fixture forwards and exposes its receipt. Entitlement decisions are supplied externally, not evaluated by this test."
+    },
+    {
+      "id": "TLS-S03-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S03-AC02",
+      "title": "Reject tenant or tool mismatches without forwarding",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/interceptor/tools_interceptor/handler.py"
+      ],
+      "note": "Tenant, method, tool, and argument-digest binding remain intact; mismatch tests pass.",
+      "planStep": {
+        "id": "mismatch",
+        "title": "Reject calls outside the asserted tenant or tool"
+      },
+      "commits": [
+        "e07a6dd"
+      ],
+      "started_at": "2026-10-12T01:43:14.658Z",
+      "finished_at": "2026-10-12T01:43:51.305Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Tenant, method, tool, and argument-digest binding remain intact; mismatch tests pass."
+    },
+    {
+      "id": "TLS-S03-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S03-AC02",
+      "title": "Run unit tests for tenant and tool mismatch denials",
+      "status": "done",
+      "covers": [
+        "TLS-S03-AC02-c1"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Tenant and tool mismatch denial tests passed in the prepared merge.",
+      "planStep": {
+        "id": "mismatch",
+        "title": "Reject calls outside the asserted tenant or tool"
+      },
+      "started_at": "2026-10-12T01:43:51.305Z",
+      "finished_at": "2026-10-12T01:43:51.305Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Tenant and tool mismatch denial tests passed in the prepared merge."
+    },
+    {
+      "id": "TLS-S03-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S03-AC02",
+      "title": "Test mismatch no-forward behavior against a valid signed assertion",
+      "status": "done",
+      "covers": [
+        "TLS-S03-AC02-c1"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Post-signature mutation tests passed and verify denial without forwarding.",
+      "planStep": {
+        "id": "mismatch",
+        "title": "Reject calls outside the asserted tenant or tool"
+      },
+      "started_at": "2026-10-12T01:43:51.305Z",
+      "finished_at": "2026-10-12T01:43:51.305Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Post-signature mutation tests passed and verify denial without forwarding."
+    },
+    {
+      "id": "TLS-S03-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S03-AC03",
+      "title": "Deny untrusted callers and invalid assertions by default",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/interceptor/tools_interceptor/handler.py",
+        "modules/tools/platform/infra/main.tf"
+      ],
+      "note": "Fail-closed assertion handling and gateway IAM resource-policy restriction remain intact. No live IAM invocation was performed.",
+      "planStep": {
+        "id": "untrusted",
+        "title": "Keep missing or forged authority outside the gateway"
+      },
+      "commits": [
+        "7adf432"
+      ],
+      "started_at": "2026-10-12T01:43:51.305Z",
+      "finished_at": "2026-10-12T01:44:44.118Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Fail-closed assertion handling and gateway IAM resource-policy restriction remain intact. No live IAM invocation was performed."
+    },
+    {
+      "id": "TLS-S03-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S03-AC03",
+      "title": "Run unit tests for wrong-role and invalid-signature no-forward denials",
+      "status": "done",
+      "covers": [
+        "TLS-S03-AC03-c1"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py",
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Wrong signed role, spoofed header, invalid signature, and KMS-failure tests passed; all nine Terraform mock-provider tests passed.",
+      "planStep": {
+        "id": "untrusted",
+        "title": "Keep missing or forged authority outside the gateway"
+      },
+      "started_at": "2026-10-12T01:44:44.118Z",
+      "finished_at": "2026-10-12T01:44:44.118Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Wrong signed role, spoofed header, invalid signature, and KMS-failure tests passed; all nine Terraform mock-provider tests passed."
+    },
+    {
+      "id": "TLS-S03-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-S03-AC04",
+      "title": "Wire the interceptor into the deployed gateway and façade path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/main.tf",
+        "modules/tools/platform/infra/outputs.tf",
+        "modules/tools/interceptor/deploy.sh"
+      ],
+      "note": "Retains the existing board status for implemented signing-key permissions, output, and release preflight. Local checks pass; deployment and façade integration are not established.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the second fence observable in the deployed tools flow"
+      },
+      "commits": [
+        "a6b1b1c"
+      ],
+      "started_at": "2026-10-12T01:44:44.118Z",
+      "finished_at": "2026-10-12T01:48:26.261Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Retains the existing board status for implemented signing-key permissions, output, and release preflight. Local checks pass; deployment and façade integration are not established."
+    },
+    {
+      "id": "TLS-S03-AC04-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S03-AC04",
+      "title": "Connect authorization and receipt provenance across gateway and interceptor",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unfinished and unchanged: the TLS-S10 integration owner must supply the façade signer/internal authorization route and verify target-header provenance. Outside this merge-repair batch.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the second fence observable in the deployed tools flow"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unfinished and unchanged: the TLS-S10 integration owner must supply the façade signer/internal authorization route and verify target-header provenance. Outside this merge-repair batch."
+    },
+    {
+      "id": "TLS-S03-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-S03-AC04",
+      "title": "Evaluate two live users through deployed tools-list and activity receipts",
+      "status": "blocked",
+      "covers": [
+        "TLS-S03-AC04-c1",
+        "TLS-S03-AC04-c-wire"
+      ],
+      "files": [],
+      "note": "Not run. The L1 evaluation owner remains responsible after protected deployment and TLS-S10 integration.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the second fence observable in the deployed tools flow"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. The L1 evaluation owner remains responsible after protected deployment and TLS-S10 integration."
+    },
+    {
+      "id": "TLS-S03-AC05-c1",
+      "kind": "code",
+      "criterion": "TLS-S03-AC05",
+      "title": "Document the interceptor boundary and user-visible integration status",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Existing documentation remains unchanged and distinguishes the implemented security boundary from deferred integration and live verification.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain the security boundary and its release status"
+      },
+      "commits": [
+        "62f6ada"
+      ],
+      "started_at": "2026-10-12T01:48:26.261Z",
+      "finished_at": "2026-10-12T01:49:32.066Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Existing documentation remains unchanged and distinguishes the implemented security boundary from deferred integration and live verification."
+    },
+    {
+      "id": "TLS-S03-AC05-t1",
+      "kind": "test",
+      "criterion": "TLS-S03-AC05",
+      "title": "Check documentation diff and run public-document safety check",
+      "status": "done",
+      "covers": [
+        "TLS-S03-AC05-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Documentation inspection completed; public-document safety check passed for 1,510 files with zero findings.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain the security boundary and its release status"
+      },
+      "started_at": "2026-10-12T01:49:32.066Z",
+      "finished_at": "2026-10-12T01:49:32.066Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Documentation inspection completed; public-document safety check passed for 1,510 files with zero findings."
+    },
+    {
+      "id": "TLS-S03-AC04-t2",
+      "kind": "test",
+      "criterion": "TLS-S03-AC04",
+      "title": "Check signing-key permissions and release preflight with local mock fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S03-AC04-c1"
+      ],
+      "files": [
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl",
+        "modules/tools/interceptor/tests/test_deploy.py"
+      ],
+      "note": "Release-preflight Python tests, Terraform validation, and nine mock-provider tests passed in the prepared merge.",
+      "planStep": {
+        "id": "live",
+        "title": "Make the second fence observable in the deployed tools flow"
+      },
+      "started_at": "2026-10-12T01:48:26.261Z",
+      "finished_at": "2026-10-12T01:48:26.261Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Release-preflight Python tests, Terraform validation, and nine mock-provider tests passed in the prepared merge."
+    },
+    {
+      "id": "TLS-S03-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S03-AC01",
+      "title": "Preserve signed receipt and provider responses on error and streaming paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/interceptor/tools_interceptor/handler.py"
+      ],
+      "note": "Existing provider-error and streaming receipt handling remains unchanged; affected regressions pass.",
+      "planStep": {
+        "id": "fence",
+        "title": "Allow only trusted, call-bound gateway requests"
+      },
+      "commits": [
+        "3c3098c"
+      ],
+      "started_at": "2026-10-12T01:49:32.066Z",
+      "finished_at": "2026-10-12T01:51:44.769Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Existing provider-error and streaming receipt handling remains unchanged; affected regressions pass."
+    },
+    {
+      "id": "TLS-S03-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S03-AC01",
+      "title": "Test provider-error and streaming RESPONSE receipt stamping with local MCP fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S03-AC01-c2"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Provider-error and streaming fixture tests passed in the prepared merge.",
+      "planStep": {
+        "id": "fence",
+        "title": "Allow only trusted, call-bound gateway requests"
+      },
+      "started_at": "2026-10-12T01:51:44.769Z",
+      "finished_at": "2026-10-12T01:51:44.769Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Provider-error and streaming fixture tests passed in the prepared merge."
+    },
+    {
+      "id": "TLS-S03-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S03-AC01",
+      "title": "Run a two-stage local gateway fixture with allow and no-forward denial",
+      "status": "done",
+      "covers": [
+        "TLS-S03-AC01-c1",
+        "TLS-S03-AC01-c-wire",
+        "TLS-S03-AC01-c2"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Two-stage fixture passed: authorized requests reach the simulated provider; denied requests do not.",
+      "planStep": {
+        "id": "fence",
+        "title": "Allow only trusted, call-bound gateway requests"
+      },
+      "commits": [
+        "b6bc748"
+      ],
+      "started_at": "2026-10-12T01:51:44.769Z",
+      "finished_at": "2026-10-12T01:51:44.769Z",
+      "run_id": "orch:5e194bc3-3a65-5cee-9609-c5a71520445e",
+      "attempt": 1,
+      "checkpoint_note": "Two-stage fixture passed: authorized requests reach the simulated provider; denied requests do not."
+    }
+  ]
+}

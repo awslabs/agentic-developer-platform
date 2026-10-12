@@ -21,7 +21,10 @@ caller role and KMS key in SSM; a drift job flags unreviewed infrastructure chan
 semantic search, sessions and streaming, but an interceptor is attached only when a later release supplies
 its Lambda ARN. This does not add a second login, client ID or direct AgentCore URL for laptops or pods.
 Its code or an open PR does not mean the gateway is deployed, or that laptop tools work; those journeys
-require the façade, interceptor and live L1 verification.
+require the façade, interceptor and live L1 verification. The interceptor code verifies a
+KMS-signed, tenant-and-tool-bound assertion only after AgentCore's IAM resource policy restricts
+the gateway caller role; it does not create entitlements or receipts. Its signer in the façade
+and deployed two-user proof remain part of the later integration and L1 evaluation.
 
 **After `TLS-E1` wave 1–2 (planned; commands will be verified at the L2 live gate and this section replaced by
 `TLS-D02`):**

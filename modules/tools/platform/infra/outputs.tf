@@ -22,3 +22,8 @@ output "kms_key_arn" {
 output "target_ids" {
   value = { for name, target in aws_bedrockagentcore_gateway_target.tools : name => target.target_id }
 }
+
+output "assertion_signing_key_arn" {
+  description = "Asymmetric key for gateway-signed principal assertions; empty until the interceptor is configured."
+  value       = length(aws_kms_key.assertion) > 0 ? aws_kms_key.assertion[0].arn : ""
+}

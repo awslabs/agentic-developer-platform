@@ -34,8 +34,21 @@ variable "interceptor_lambda_arn" {
   type        = string
   default     = ""
   validation {
-    condition     = var.interceptor_lambda_arn == "" || can(regex("^arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)?$", var.interceptor_lambda_arn))
+    condition     = var.interceptor_lambda_arn == "" || (var.interceptor_execution_role_arn != "" && can(regex("^arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)?$", var.interceptor_lambda_arn)))
     error_message = "Supply an interceptor Lambda function ARN in the target account and region."
+  }
+}
+
+variable "interceptor_execution_role_arn" {
+  description = "Execution role granted verification only on the assertion signing key; required with an interceptor."
+  type        = string
+  default     = ""
+  validation {
+    condition = var.interceptor_execution_role_arn == "" || (
+      can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", var.interceptor_execution_role_arn)) &&
+      startswith(var.interceptor_execution_role_arn, "arn:aws:iam::${var.aws_account_id}:role/")
+    )
+    error_message = "Supply an interceptor execution role in the target account."
   }
 }
 

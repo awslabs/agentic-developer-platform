@@ -17,6 +17,43 @@ resource "aws_kms_key" "gateway" {
   }
 }
 
+resource "aws_kms_key" "assertion" {
+  count                    = var.interceptor_lambda_arn != "" ? 1 : 0
+  description              = "Tools principal assertion signing (${var.environment})"
+  key_usage                = "SIGN_VERIFY"
+  customer_master_key_spec = "RSA_2048"
+  deletion_window_in_days  = 30
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AllowAccountIAM"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:aws:iam::${var.aws_account_id}:root" }
+        Action    = ["kms:Create*", "kms:Describe*", "kms:Enable*", "kms:List*", "kms:Put*", "kms:Update*", "kms:Revoke*", "kms:Disable*", "kms:Get*", "kms:Delete*", "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion"]
+        Resource  = "*"
+      },
+      {
+        Sid       = "SignFromGatewayOnly"
+        Effect    = "Allow"
+        Principal = { AWS = var.adp_gateway_role_arn }
+        Action    = "kms:Sign"
+        Resource  = "*"
+      },
+      {
+        Sid       = "VerifyFromInterceptorOnly"
+        Effect    = "Allow"
+        Principal = { AWS = var.interceptor_execution_role_arn }
+        Action    = ["kms:Verify", "kms:DescribeKey"]
+        Resource  = "*"
+      }
+    ]
+  })
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "aws_kms_alias" "gateway" {
   name          = "alias/${var.kms_key_alias != "" ? var.kms_key_alias : "adp-tools-${var.environment}"}"
   target_key_id = aws_kms_key.gateway.key_id
