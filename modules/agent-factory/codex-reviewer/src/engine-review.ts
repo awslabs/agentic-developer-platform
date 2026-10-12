@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { parseVerdict, requiresChanges, reviewOutputSchema,
   type CodexEngineReviewEnvelope, type ReviewVerdict } from "./contracts.js";
-import { GitHubClient, formatReviewComment } from "./github.js";
+import { GitHubClient, GitHubRequestError, formatReviewComment } from "./github.js";
 import { authenticatedGit, childEnvironment, repositoryUrl, selectedModel,
   WORKER_SANDBOX_MODE, type ReviewRuntime } from "./reviewer.js";
 import { ProcessError, run } from "./process.js";
@@ -552,33 +552,47 @@ async function runEngineReviewLoop(
     runtime.observer?.explanation('Publishing the review and checking merge delivery.');
     return controller.deliver!(finish(), envelope);
   });
-  let observationFailures = 0;
-  let deliveryFailures = 0;
+  let lastDeliveryError = "";
+  // Keep the inspected head and threads through temporary outages. Every retry
+  // reauthorizes at the gateway, and the existing delivery deadline still bounds waiting.
+  const retryDelivery = async (error: unknown, operation: string): Promise<boolean> => {
+    runtime.observer?.control?.signal.throwIfAborted();
+    const code = error instanceof Error && "code" in error && typeof error.code === "string"
+      && /^[a-z][a-z0-9_]{0,79}$/.test(error.code) ? error.code
+      : error instanceof GitHubRequestError ? `github_http_${error.status}`
+      : error instanceof ProcessError ? "reviewer_bridge_failed" : "delivery_operation_failed";
+    lastDeliveryError = `${operation}: ${code}`;
+    const temporary = (error instanceof Error && "retryable" in error && error.retryable === true)
+      || (error instanceof GitHubRequestError && (error.status === 429 || error.status >= 500));
+    if (!temporary) return false;
+    runtime.observer?.explanation(`${lastDeliveryError}; retaining this review and waiting to retry.`);
+    await wait(60000);
+    return true;
+  };
   let queued = false;
-  let repairRetries = 0;
   while (true) {
     await reviewOperation(runtime.observer, async () => {});
     if (result.repair_blocked) return { ...finish(), delivery_blocked: result.repair_blocked };
-    if (now() >= deadline) return { ...finish(), delivery_blocked: "Delivery deadline exceeded while waiting for CI or merge; inspected head retained for recovery" };
+    if (now() >= deadline) return { ...finish(), delivery_blocked: "Delivery deadline exceeded while waiting for CI or merge; inspected head retained for recovery" + (lastDeliveryError ? ` (${lastDeliveryError})` : "") };
     if (Object.values(result.report.stages).some(stage => stage !== "completed")) return finish();
     let checks: ReviewerChecks;
     try {
       checks = await controller.checks(result.sha);
-      observationFailures = 0;
     } catch (error) {
-      runtime.observer?.control?.signal.throwIfAborted();
-      if (!(error instanceof Error) || !("retryable" in error) || error.retryable !== true || ++observationFailures >= 3) {
-        return { ...finish(), delivery_blocked: "CI observation unavailable or authorization withdrawn" };
-      }
-      await wait(60000);
-      continue;
+      if (await retryDelivery(error, "CI observation blocked")) continue;
+      return { ...finish(), delivery_blocked: lastDeliveryError };
     }
     if (checks.head_sha !== result.sha) return { ...finish(), delivery_blocked: "PR head changed while waiting for checks" };
     if (!checks.open && !checks.merged) return { ...finish(), delivery_blocked: "PR closed while waiting for checks" };
     if (checks.merged) {
-      const delivery = await deliver();
-      if (delivery.state === "merged") return { ...finish(), merged: true };
-      throw new Error("Merged PR delivery could not be verified");
+      try {
+        const delivery = await deliver();
+        if (delivery.state === "merged") return { ...finish(), merged: true };
+        return { ...finish(), delivery_blocked: "Merged PR delivery could not be verified" };
+      } catch (error) {
+        if (await retryDelivery(error, "Merge verification blocked")) continue;
+        return { ...finish(), delivery_blocked: lastDeliveryError };
+      }
     }
     if (queued) {
       try {
@@ -587,9 +601,9 @@ async function runEngineReviewLoop(
         if (delivery.state === "blocked") return { ...finish(), delivery_blocked: delivery.reason ?? "Merge queue blocked" };
         if (delivery.queued) { await wait(60000); continue; }
         queued = false; // Queue removed the entry; current CI/base may need repair.
-      } catch {
-        runtime.observer?.control?.signal.throwIfAborted();
-        return { ...finish(), delivery_blocked: "Merge queue observation unavailable" };
+      } catch (error) {
+        if (await retryDelivery(error, "Merge queue observation blocked")) continue;
+        return { ...finish(), delivery_blocked: lastDeliveryError };
       }
     }
     // Moving main alone does not require a source edit. The canonical observer
@@ -619,14 +633,9 @@ async function runEngineReviewLoop(
       let delivery: ReviewerMerge;
       try { delivery = await deliver(); }
       catch (error) {
-        runtime.observer?.control?.signal.throwIfAborted();
-        if (!(error instanceof Error) || !("retryable" in error) || error.retryable !== true || ++deliveryFailures >= 3) {
-          return { ...finish(), delivery_blocked: "Review publication or merge unavailable; inspect delivery evidence" };
-        }
-        await wait(60000);
-        continue;
+        if (await retryDelivery(error, "Review publication or merge blocked")) continue;
+        return { ...finish(), delivery_blocked: lastDeliveryError };
       }
-      deliveryFailures = 0;
       if (delivery.state === "merged") return { ...finish(), merged: true };
       if (delivery.state === "blocked") return { ...finish(), delivery_blocked: delivery.reason ?? "Merge blocked" };
       if (delivery.state === "pending") { queued = delivery.queued === true; await wait(60000); continue; }
@@ -643,9 +652,8 @@ async function runEngineReviewLoop(
       evidence: checks,
     }];
     if (envelope.cycle.allow_story_repairs) {
-      if (repairRetries >= 3) return { ...finish(),
-        delivery_blocked: "Automatic repair retry limit reached (3); unresolved findings or CI require intervention" };
-      repairRetries++;
+      // Useful repairs share the existing model/time/spend allowance. Stop on
+      // no progress below, rather than imposing a second three-turn cutoff.
       const repairStarted = now();
       result = await runEngineReviewPass({ ...envelope, cycle: { ...envelope.cycle,
         head_sha: result.sha, action: needsRepair ? "repair" : "review", findings,

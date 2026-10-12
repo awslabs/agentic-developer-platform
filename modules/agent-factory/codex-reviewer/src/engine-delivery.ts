@@ -17,7 +17,7 @@ async function publish(result: EngineReviewResult, envelope: CodexEngineReviewEn
     input: JSON.stringify({ result, cycle: envelope.cycle }),
   });
   const receipt = JSON.parse(output.stdout);
-  if (receipt.error) throw Object.assign(new Error(receipt.error), { retryable: receipt.retryable });
+  if (receipt.error) throw Object.assign(new Error(receipt.error), { code: receipt.error, retryable: receipt.retryable });
   if (receipt.recorded !== true || receipt.head_sha !== result.sha) throw new Error("Review evidence was not acknowledged");
 }
 

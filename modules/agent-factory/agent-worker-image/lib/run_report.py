@@ -18,6 +18,8 @@ import botocore.awsrequest
 import botocore.session
 import requests
 
+from lib.reviewer_errors import review_refusal
+
 _assignment: dict | None = None
 
 
@@ -131,10 +133,8 @@ def request(path: str = "", body: dict | None = None, *, timeout: int = 15, max_
                 stream=True,
             ) as response:
                 if response.status_code not in (200, 201):
-                    raise RunReportError(
-                        f"run_report_http_{response.status_code}",
-                        retryable=response.status_code >= 500 or response.status_code == 429,
-                    )
+                    code, retryable = review_refusal(response, path, f"run_report_http_{response.status_code}")
+                    raise RunReportError(code, retryable=retryable)
                 raw = response.raw.read(max_bytes + 1, decode_content=True)
                 if len(raw) > max_bytes:
                     raise RunReportError("invalid_run_report_receipt")

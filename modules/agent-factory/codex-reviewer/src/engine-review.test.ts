@@ -9,6 +9,7 @@ import { parseEnvelope, type CodexEngineReviewEnvelope } from "./contracts.js";
 import { engineReport, engineReviewBody, parseEngineVerdict, parseRepairMilestone, runEngineReview, observePublishedRepair, type EngineVerdict } from "./engine-review.js";
 import { readTaskBoardFile, writeTaskBoardFile, type Task } from "./task-board.js";
 import { runStandaloneReview } from "./standalone-review.js";
+import { GitHubRequestError } from "./github.js";
 import { deliverEngineReview } from "./engine-delivery.js";
 
 const exec = promisify(execFile);
@@ -763,41 +764,87 @@ test("unresolved review findings with no repair progress stop without merge", as
   assert.equal(result.merged, false);
 });
 
-test("changing commits cannot bypass the automatic repair retry limit", async t => {
+test("more than three useful CI repairs retain one reviewer and reach merge", async t => {
   const state = await fixture(t);
   state.envelope.cycle.reviewer_owned_delivery = true;
   let repairs = 0;
   const result = await runEngineReview(state.envelope, state.runtime, {
-    github: state.github,
-    review: async () => approved,
-    fix: async () => {
-      await writeFile(join(state.workspace, "code.txt"), `attempt ${++repairs}\n`);
-    },
-    checks: async head => checkObservation(head, "failed", state.sha),
-    deliver: async () => assert.fail("failing CI must not merge"),
+    github: state.github, review: async () => approved,
+    fix: async () => { await writeFile(join(state.workspace, "code.txt"), `repair ${++repairs}\n`); },
+    checks: async head => checkObservation(head, repairs < 5 ? "failed" : "passed", state.sha),
+    deliver: async () => { assert.equal(repairs, 5); return { state: "merged" }; },
   });
-  assert.equal(repairs, 3);
-  assert.equal(result.merged, false);
-  assert.match("delivery_blocked" in result ? result.delivery_blocked : "", /retry limit reached \(3\)/);
+  assert.equal(result.merged, true);
+  assert.equal(result.repair_base_sha, state.sha);
   assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), result.sha);
 });
 
-test("checkpoint labels cannot bypass the concrete-defect repair retry limit", async t => {
+test("useful checkpoints do not reset the existing model execution allowance", async t => {
   const state = await fixture(t);
   state.envelope.cycle.reviewer_owned_delivery = true;
-  let repairs = 0;
-  const result = await runEngineReview(state.envelope, state.runtime, {
+  const { ModelExecutionBudget } = await import("./model-budget.js");
+  let elapsed = 0, repairs = 0;
+  const budget = new ModelExecutionBudget(5, () => elapsed);
+  await assert.rejects(runEngineReview(state.envelope, state.runtime, {
     github: state.github, review: async () => blocked,
-    fix: async () => {
-      await writeFile(join(state.workspace, "code.txt"), `attempt ${++repairs}\n`);
+    fix: async () => budget.run(async () => {
+      elapsed++;
+      await writeFile(join(state.workspace, "code.txt"), `repair ${++repairs}\n`);
       return { outcome: "checkpoint", summary: "More work", remainingWork: ["Finish story"] };
-    },
+    }),
     checks: async head => checkObservation(head, "passed", state.sha),
-    deliver: async () => assert.fail("An unresolved defect must not merge"),
+    deliver: async () => assert.fail("Unresolved defects must not merge"),
+  }), /model execution deadline exhausted/);
+  assert.equal(repairs, 5);
+});
+
+for (const operation of ["checks", "deliver", "queue", "merged", "github"] as const) {
+  test(`${operation} recovers after more than three temporary failures without another model turn`, async t => {
+    const state = await fixture(t);
+    state.envelope.cycle.reviewer_owned_delivery = true;
+    let failures = 0, waits = 0, reviews = 0, deliveries = 0, now = 0;
+    const temporary = () => {
+      if (operation === "github") throw new GitHubRequestError(503, "private upstream detail");
+      throw Object.assign(new Error("private upstream detail"), { code: "spend_unknown", retryable: true }); };
+    const result = await runEngineReview(state.envelope, state.runtime, {
+      github: state.github, now: () => now, deliveryTimeoutMs: 600000,
+      review: async () => { reviews++; return approved; },
+      fix: async () => assert.fail("Provider recovery must not repair source"),
+      checks: async head => {
+        if (operation === "checks" && failures++ < 4) temporary();
+        return { ...checkObservation(head, "passed", state.sha), merged: operation === "merged" };
+      },
+      deliver: async () => {
+        deliveries++;
+        if (operation === "queue" && deliveries === 1) return { state: "pending", queued: true };
+        if (operation !== "checks" && failures++ < 4) temporary();
+        return { state: "merged" };
+      },
+      wait: async ms => { waits++; now += ms; },
+    });
+    assert.equal(result.merged, true);
+    assert.equal(reviews, 1);
+    assert.equal(waits, operation === "queue" ? 5 : 4);
   });
-  assert.equal(repairs, 4, "Initial batch plus three bounded retries");
-  assert.equal(result.merged, false);
-  assert.match("delivery_blocked" in result ? result.delivery_blocked : "", /retry limit/);
+}
+
+test("temporary refusal remains bounded and retains only the safe reason", async t => {
+  const state = await fixture(t);
+  state.envelope.cycle.reviewer_owned_delivery = true;
+  let now = 0, observations = 0;
+  const result = await runEngineReview(state.envelope, state.runtime, {
+    github: state.github, now: () => now, deliveryTimeoutMs: 240000,
+    review: async () => approved,
+    fix: async () => assert.fail("An accounting block must not spend model calls"),
+    checks: async () => { observations++; throw Object.assign(new Error("SECRET upstream body"), { code: "spend_unknown", retryable: true }); },
+    deliver: async () => assert.fail("Never merge while authorization is blocked"),
+    wait: async ms => { now += ms; },
+  });
+  assert.equal(observations, 4);
+  assert.equal(now, 240000);
+  const reason = "delivery_blocked" in result ? result.delivery_blocked : "";
+  assert.match(reason, /deadline exceeded.*spend_unknown/);
+  assert.doesNotMatch(reason, /SECRET/);
 });
 
 test("no-progress repair never approves failed CI or loops model calls", async t => {
@@ -819,10 +866,11 @@ test("head movement and nonretryable policy refusal stop retained delivery", asy
     state.envelope.cycle.reviewer_owned_delivery = true;
     const result = await runEngineReview(state.envelope, state.runtime, { github: state.github, deliver: async () => ({ state: "merged" }),
       review: async () => approved, fix: async () => assert.fail("must not repair"),
-      checks: async () => { if (refusal) throw Object.assign(new Error("policy expired"), { retryable: false }); return checkObservation("e".repeat(40)); },
+      checks: async () => { if (refusal) throw Object.assign(new Error("SECRET"), { code: "policy_expired", retryable: false }); return checkObservation("e".repeat(40)); },
       wait: async () => assert.fail("must not retry"),
     });
     assert.ok("delivery_blocked" in result);
+    if (refusal) assert.equal(result.delivery_blocked, "CI observation blocked: policy_expired");
   }
 });
 

@@ -124,8 +124,8 @@ def main():
         print(json.dumps({"recorded": True, "head_sha": value["result"]["sha"]}))
     except run_report.RunReportError as error:
         print(json.dumps({"error": error.code, "retryable": error.retryable}))
-    except status_gateway_client.StatusGatewayError:
-        print(json.dumps({"error": "Review evidence was not accepted", "retryable": False}))
+    except status_gateway_client.StatusGatewayError as error:
+        print(json.dumps({"error": error.code, "retryable": error.retryable}))
 
 
 if __name__ == "__main__":
