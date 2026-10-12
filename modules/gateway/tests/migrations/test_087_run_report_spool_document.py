@@ -7,11 +7,11 @@ from alembic.script import ScriptDirectory
 from tests.migrations.conftest_postgres import GATEWAY_ROOT, downgrade, upgrade
 
 
-def test_spool_migration_is_the_single_head():
+def test_spool_migration_precedes_executor_inventory():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["087_run_report_spool_document"]
+    assert script.get_heads() == ["088_crew_executor_inventory"]
     assert script.get_revision("087_run_report_spool_document").down_revision == "086_orchestration_node_metadata"
 
 

@@ -1,0 +1,477 @@
+{
+  "version": 2,
+  "issue": 7221,
+  "updated_at": "2026-10-12T01:00:33.119Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/target-inventory",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "inventory",
+      "title": "Keep one durable executor and generation for each owner",
+      "status": "done",
+      "taskIds": [
+        "COS-S14-AC01-c1",
+        "COS-S14-AC01-t1",
+        "COS-S14-AC01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "admin",
+      "title": "Show administrators only their tenant's executors",
+      "status": "done",
+      "taskIds": [
+        "COS-S14-AC02-c1",
+        "COS-S14-AC02-c-wire",
+        "COS-S14-AC02-t1",
+        "COS-S14-AC02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "fence",
+      "title": "Never serve a stale executor endpoint",
+      "status": "done",
+      "taskIds": [
+        "COS-S14-AC03-c1",
+        "COS-S14-AC03-c-wire",
+        "COS-S14-AC03-t1",
+        "COS-S14-AC03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "schema",
+      "title": "Upgrade and roll back the inventory schema safely",
+      "status": "done",
+      "taskIds": [
+        "COS-S14-AC04-c1",
+        "COS-S14-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "live",
+      "title": "Make live executor identity verifiable after deployment",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S14-AC05-c1",
+        "COS-S14-AC05-t1",
+        "COS-S14-AC05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "owner",
+      "title": "Preserve ownership and safely fence replacement generations",
+      "status": "done",
+      "taskIds": [
+        "COS-S14-AC06-c1",
+        "COS-S14-AC06-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S14-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S14-AC01",
+      "title": "Register one active executor generation per tenant and user under concurrent ensures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved through the prepared merge; local inventory regression tests pass.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Keep one durable executor and generation for each owner"
+      },
+      "commits": [
+        "8858fe2"
+      ],
+      "started_at": "2026-10-11T23:39:06.518Z",
+      "finished_at": "2026-10-11T23:41:01.277Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved through the prepared merge; local inventory regression tests pass."
+    },
+    {
+      "id": "COS-S14-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S14-AC01",
+      "title": "Run concurrent ensure integration fixture against inventory database",
+      "status": "done",
+      "covers": [
+        "COS-S14-AC01-c1"
+      ],
+      "files": [],
+      "note": "Existing completion status preserved. SQLite concurrency passes locally; real PostgreSQL fixtures skipped because pgserver is unavailable.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Keep one durable executor and generation for each owner"
+      },
+      "commits": [
+        "bb85d89"
+      ],
+      "started_at": "2026-10-11T23:41:01.277Z",
+      "finished_at": "2026-10-11T23:41:01.277Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion status preserved. SQLite concurrency passes locally; real PostgreSQL fixtures skipped because pgserver is unavailable."
+    },
+    {
+      "id": "COS-S14-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S14-AC01",
+      "title": "Reject second live row while preserving tenant dimension",
+      "status": "done",
+      "covers": [
+        "COS-S14-AC01-c1"
+      ],
+      "files": [],
+      "note": "Local uniqueness, tenant separation, and replacement-generation fixtures pass.",
+      "planStep": {
+        "id": "inventory",
+        "title": "Keep one durable executor and generation for each owner"
+      },
+      "started_at": "2026-10-11T23:41:01.277Z",
+      "finished_at": "2026-10-11T23:41:01.277Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Local uniqueness, tenant separation, and replacement-generation fixtures pass."
+    },
+    {
+      "id": "COS-S14-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S14-AC02",
+      "title": "List executor records only within authorized tenant scope",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Tenant-scoped implementation preserved; admin regression tests pass.",
+      "planStep": {
+        "id": "admin",
+        "title": "Show administrators only their tenant's executors"
+      },
+      "commits": [
+        "6a0c1a4",
+        "8fc0776"
+      ],
+      "started_at": "2026-10-11T23:41:01.277Z",
+      "finished_at": "2026-10-11T23:43:02.281Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Tenant-scoped implementation preserved; admin regression tests pass."
+    },
+    {
+      "id": "COS-S14-AC02-c-wire",
+      "kind": "code",
+      "criterion": "COS-S14-AC02",
+      "title": "Connect inventory listing to authenticated admin route",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Authenticated route wiring preserved; route and audit-inventory tests pass.",
+      "planStep": {
+        "id": "admin",
+        "title": "Show administrators only their tenant's executors"
+      },
+      "started_at": "2026-10-11T23:43:02.281Z",
+      "finished_at": "2026-10-11T23:43:02.281Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Authenticated route wiring preserved; route and audit-inventory tests pass."
+    },
+    {
+      "id": "COS-S14-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S14-AC02",
+      "title": "Test tenant-scoped admin HTTP listing with fixture records",
+      "status": "done",
+      "covers": [
+        "COS-S14-AC02-c1",
+        "COS-S14-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Authenticated tenant-scoped HTTP fixtures pass.",
+      "planStep": {
+        "id": "admin",
+        "title": "Show administrators only their tenant's executors"
+      },
+      "started_at": "2026-10-11T23:43:02.281Z",
+      "finished_at": "2026-10-11T23:43:02.281Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Authenticated tenant-scoped HTTP fixtures pass."
+    },
+    {
+      "id": "COS-S14-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S14-AC02",
+      "title": "Test cross-tenant and ownerless inventory rejection",
+      "status": "done",
+      "covers": [
+        "COS-S14-AC02-c1",
+        "COS-S14-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Cross-tenant, unauthorized-member, and ownerless-row fixtures pass.",
+      "planStep": {
+        "id": "admin",
+        "title": "Show administrators only their tenant's executors"
+      },
+      "started_at": "2026-10-11T23:43:02.281Z",
+      "finished_at": "2026-10-11T23:43:02.281Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Cross-tenant, unauthorized-member, and ownerless-row fixtures pass."
+    },
+    {
+      "id": "COS-S14-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S14-AC03",
+      "title": "Reject expired and fenced generations in EKS target resolver",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Resolver implementation preserved; matching, expired, and mismatched lease tests pass.",
+      "planStep": {
+        "id": "fence",
+        "title": "Never serve a stale executor endpoint"
+      },
+      "commits": [
+        "26d7090"
+      ],
+      "started_at": "2026-10-11T23:43:02.281Z",
+      "finished_at": "2026-10-11T23:45:36.917Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Resolver implementation preserved; matching, expired, and mismatched lease tests pass."
+    },
+    {
+      "id": "COS-S14-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-S14-AC03",
+      "title": "Connect resolver fencing to proxy conflict response",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Proxy wiring preserved; fenced resolution returns HTTP 409 in the passing fixture.",
+      "planStep": {
+        "id": "fence",
+        "title": "Never serve a stale executor endpoint"
+      },
+      "started_at": "2026-10-11T23:45:36.917Z",
+      "finished_at": "2026-10-11T23:45:36.917Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Proxy wiring preserved; fenced resolution returns HTTP 409 in the passing fixture."
+    },
+    {
+      "id": "COS-S14-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S14-AC03",
+      "title": "Test matching healthy and expired lease resolver fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S14-AC03-c1"
+      ],
+      "files": [],
+      "note": "Matching and expired lease fixtures pass.",
+      "planStep": {
+        "id": "fence",
+        "title": "Never serve a stale executor endpoint"
+      },
+      "commits": [
+        "0447bc7"
+      ],
+      "started_at": "2026-10-11T23:45:36.917Z",
+      "finished_at": "2026-10-11T23:45:36.917Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Matching and expired lease fixtures pass."
+    },
+    {
+      "id": "COS-S14-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S14-AC03",
+      "title": "Test fenced lease refusal and proxy 409 fixture",
+      "status": "done",
+      "covers": [
+        "COS-S14-AC03-c1",
+        "COS-S14-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Fencing, proxy conflict, and revoked-membership fixtures pass.",
+      "planStep": {
+        "id": "fence",
+        "title": "Never serve a stale executor endpoint"
+      },
+      "started_at": "2026-10-11T23:45:36.917Z",
+      "finished_at": "2026-10-11T23:45:36.917Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Fencing, proxy conflict, and revoked-membership fixtures pass."
+    },
+    {
+      "id": "COS-S14-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S14-AC04",
+      "title": "Add reversible executor inventory migration and partial uniqueness index",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Migration preserved; local migration and index checks pass.",
+      "planStep": {
+        "id": "schema",
+        "title": "Upgrade and roll back the inventory schema safely"
+      },
+      "commits": [
+        "ce33218"
+      ],
+      "started_at": "2026-10-11T23:45:36.917Z",
+      "finished_at": "2026-10-11T23:47:28.192Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Migration preserved; local migration and index checks pass."
+    },
+    {
+      "id": "COS-S14-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S14-AC04",
+      "title": "Run Alembic upgrade/downgrade fixture and assert partial unique index",
+      "status": "done",
+      "covers": [
+        "COS-S14-AC04-c1"
+      ],
+      "files": [],
+      "note": "Existing completion status preserved. SQLite round trip and PostgreSQL index compilation checks pass; real PostgreSQL fixtures skipped locally.",
+      "planStep": {
+        "id": "schema",
+        "title": "Upgrade and roll back the inventory schema safely"
+      },
+      "commits": [
+        "52cb984"
+      ],
+      "started_at": "2026-10-11T23:47:28.192Z",
+      "finished_at": "2026-10-11T23:47:28.192Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion status preserved. SQLite round trip and PostgreSQL index compilation checks pass; real PostgreSQL fixtures skipped locally."
+    },
+    {
+      "id": "COS-S14-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S14-AC05",
+      "title": "Keep ready EKS inventory target references available for live matching",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Target-reference implementation preserved; local ready-row fixture passes.",
+      "planStep": {
+        "id": "live",
+        "title": "Make live executor identity verifiable after deployment"
+      },
+      "commits": [
+        "3d93e53"
+      ],
+      "started_at": "2026-10-11T23:47:28.192Z",
+      "finished_at": "2026-10-11T23:48:44.807Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Target-reference implementation preserved; local ready-row fixture passes."
+    },
+    {
+      "id": "COS-S14-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S14-AC05",
+      "title": "Test ready EKS row and target reference with local fixture",
+      "status": "done",
+      "covers": [
+        "COS-S14-AC05-c1"
+      ],
+      "files": [],
+      "note": "Local pod-identity and stale-replacement assertions pass.",
+      "planStep": {
+        "id": "live",
+        "title": "Make live executor identity verifiable after deployment"
+      },
+      "started_at": "2026-10-11T23:48:44.807Z",
+      "finished_at": "2026-10-11T23:48:44.807Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Local pod-identity and stale-replacement assertions pass."
+    },
+    {
+      "id": "COS-S14-AC05-t2",
+      "kind": "test",
+      "criterion": "COS-S14-AC05",
+      "title": "Operator compares deployed ready inventory row with pod",
+      "status": "blocked",
+      "covers": [
+        "COS-S14-AC05-c1"
+      ],
+      "files": [],
+      "note": "Preserved as pending operator work after migration and deployment. No live verification was performed; this does not block the merge-repair handoff.",
+      "planStep": {
+        "id": "live",
+        "title": "Make live executor identity verifiable after deployment"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved as pending operator work after migration and deployment. No live verification was performed; this does not block the merge-repair handoff."
+    },
+    {
+      "id": "COS-S14-AC06-c1",
+      "kind": "code",
+      "criterion": "COS-S14-AC06",
+      "title": "Preserve owner identity and authoritative generation through replacement with a transaction-safe fence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Owner and publication-fence implementation preserved; local regression fixtures pass.",
+      "planStep": {
+        "id": "owner",
+        "title": "Preserve ownership and safely fence replacement generations"
+      },
+      "commits": [
+        "31b6a12",
+        "de78ca8"
+      ],
+      "started_at": "2026-10-11T23:48:44.807Z",
+      "finished_at": "2026-10-12T00:03:47.829Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Owner and publication-fence implementation preserved; local regression fixtures pass."
+    },
+    {
+      "id": "COS-S14-AC06-t1",
+      "kind": "test",
+      "criterion": "COS-S14-AC06",
+      "title": "Test A/B owner replacement and conditional generation fixture",
+      "status": "done",
+      "covers": [
+        "COS-S14-AC06-c1"
+      ],
+      "files": [],
+      "note": "Owner isolation, replacement, and publication/end ordering fixtures pass locally.",
+      "planStep": {
+        "id": "owner",
+        "title": "Preserve ownership and safely fence replacement generations"
+      },
+      "started_at": "2026-10-12T00:03:47.829Z",
+      "finished_at": "2026-10-12T00:03:47.829Z",
+      "run_id": "orch:c4aeedc9-1e70-5226-a11f-d2a80dcc92d3",
+      "attempt": 1,
+      "checkpoint_note": "Owner isolation, replacement, and publication/end ordering fixtures pass locally."
+    }
+  ]
+}

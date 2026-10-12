@@ -1,0 +1,143 @@
+"""DynamoDB lease and SQL inventory must agree before returning an endpoint."""
+
+from decimal import Decimal
+
+import pytest
+from fastapi import FastAPI
+from httpx import ASGITransport, AsyncClient
+from pydantic import ValidationError
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from src.crew.inventory import CrewExecutorInventory
+from src.crew.proxy import current_crew_owner, get_target_resolver, router
+from src.crew.targets import CrewLeaseFencedError, CrewOwner, CrewTargetPolicy, EksPodTarget
+from src.shared.models.crew_executor import CrewExecutor
+
+
+class LeaseTable:
+    def __init__(self):
+        self.item = None
+        self.reads = []
+
+    def get_item(self, **kwargs):
+        self.reads.append((kwargs["Key"], kwargs["ConsistentRead"]))
+        return {"Item": self.item} if self.item else {}
+
+
+@pytest.fixture
+async def target(tmp_path):
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'target.sqlite'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(CrewExecutor.__table__.create)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    table = LeaseTable()
+    resolver = EksPodTarget(CrewExecutorInventory(factory), table)
+    owner = CrewOwner("tenant-a", "user-a")
+    executor = await resolver.ensure(owner)
+    assert executor.state == "provisioning" and executor.target_ref is None
+    table.item = {
+        "PK": "crew#tenant-a#user-a",
+        "SK": "executor",
+        "tenantId": "tenant-a",
+        "ownerUserId": "user-a",
+        "crewLease": {
+            "tenant_id": "tenant-a",
+            "user_id": "user-a",
+            "target_kind": "eks-pod",
+            "target_ref": "pod-a",
+            "generation": Decimal(1),
+            "expires_at": Decimal(200),
+            "endpoint": "http://crew-pod.example.test",
+        },
+    }
+    await resolver.record_ready(owner, generation=executor.generation, pod_uid="pod-a", now=100)
+    try:
+        yield resolver, owner, table, factory
+    finally:
+        await engine.dispose()
+
+
+async def test_matching_lease_resolves_and_expired_lease_refuses(target):
+    resolver, owner, table, _ = target
+    found = await resolver.resolve(owner, now=100)
+    assert found.endpoint == "http://crew-pod.example.test"
+    assert found.health == "ready" and found.lease.generation == 1
+    assert table.reads[-1] == ({"PK": "crew#tenant-a#user-a", "SK": "executor"}, True)
+    with pytest.raises(CrewLeaseFencedError, match="lease_fenced"):
+        await resolver.resolve(owner, now=200)
+
+
+async def test_ready_row_tracks_current_pod_and_declines_stale_replacement(target):
+    resolver, owner, table, factory = target
+    async with factory() as session:
+        row = await session.scalar(select(CrewExecutor).where(CrewExecutor.tenant_id == owner.tenant_id))
+        assert (row.user_id, row.state, row.target_kind, row.target_ref, row.generation) == (owner.user_id, "ready", "eks-pod", "pod-a", 1)
+        assert row.last_started_at is not None
+    async with factory.begin() as session:
+        await session.execute(update(CrewExecutor).where(CrewExecutor.tenant_id == owner.tenant_id).values(state="stopped"))
+    table.item["crewLease"]["target_ref"] = "pod-old"
+    with pytest.raises(CrewLeaseFencedError):
+        await resolver.record_ready(owner, generation=1, pod_uid="pod-a", now=110)
+    with pytest.raises(CrewLeaseFencedError):
+        await resolver.record_ready(owner, generation=2, pod_uid="pod-old", now=110)
+    async with factory() as session:
+        row = await session.scalar(select(CrewExecutor).where(CrewExecutor.tenant_id == owner.tenant_id))
+        assert row.state == "stopped"
+
+
+async def test_default_policy_allows_eks_but_ec2_only_policy_denies_it(target):
+    resolver, owner, table, factory = target
+    assert resolver.policy.allowed_targets == frozenset({"eks-pod"})
+    assert CrewTargetPolicy.from_tenant_settings({}).allowed_targets == frozenset({"eks-pod"})
+    assert CrewTargetPolicy.from_tenant_settings({"crew": {"allowed_targets": ["ec2-instance"]}}).allowed_targets == frozenset({"ec2-instance"})
+    with pytest.raises(ValidationError):
+        CrewTargetPolicy.from_tenant_settings({"crew": {"allowed_targets": ["unknown"]}})
+    ec2_only = EksPodTarget(CrewExecutorInventory(factory), table, policy=CrewTargetPolicy(allowed_targets=frozenset({"ec2-instance"})))
+    with pytest.raises(CrewLeaseFencedError, match="target_not_allowed"):
+        await ec2_only.ensure(CrewOwner("tenant-b", "user-b"))
+    with pytest.raises(CrewLeaseFencedError, match="target_not_allowed"):
+        await ec2_only.resolve(owner, now=100)
+
+
+@pytest.mark.parametrize("field,value", [("generation", 2), ("target_ref", "pod-old"), ("target_kind", "ec2-instance")])
+async def test_mismatched_lease_refuses(target, field, value):
+    resolver, owner, table, _ = target
+    table.item["crewLease"][field] = value
+    with pytest.raises(CrewLeaseFencedError, match="lease_fenced"):
+        await resolver.resolve(owner, now=100)
+
+
+async def test_absent_or_other_owner_lease_refuses(target):
+    resolver, owner, table, _ = target
+    table.item = None
+    with pytest.raises(CrewLeaseFencedError):
+        await resolver.resolve(owner, now=100)
+    table.item = {"tenantId": "tenant-b", "ownerUserId": "user-a", "crewLease": {}}
+    with pytest.raises(CrewLeaseFencedError):
+        await resolver.resolve(owner, now=100)
+
+
+async def test_fenced_lease_returns_proxy_409(target):
+    resolver, _, table, _ = target
+    table.item["crewLease"]["generation"] = Decimal(2)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_target_resolver] = lambda: resolver
+    app.dependency_overrides[current_crew_owner] = lambda: CrewOwner("tenant-a", "user-a")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/crew/target")
+    assert response.status_code == 409
+    assert response.json() == {"detail": {"error": "lease_fenced"}}
+    assert response.headers["cache-control"] == "no-store"
+
+
+async def test_end_fences_current_generation_and_not_replacement(target):
+    resolver, owner, _, factory = target
+    assert await resolver.end(owner, generation=2) is False
+    assert await resolver.end(owner, generation=1) is True
+    async with factory() as session:
+        row = await session.scalar(select(CrewExecutor).where(CrewExecutor.tenant_id == owner.tenant_id))
+        assert row.state == "ending" and row.lease_generation is None and row.lease_expires_at is None
+    with pytest.raises(CrewLeaseFencedError):
+        await resolver.resolve(owner, now=100)

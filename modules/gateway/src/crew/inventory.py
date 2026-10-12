@@ -1,0 +1,86 @@
+"""Transactional, inert registration of an owner-scoped executor generation."""
+
+from __future__ import annotations
+
+import hashlib
+from typing import TYPE_CHECKING
+
+from sqlalchemy import func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from src.shared.models.crew_executor import CrewExecutor
+
+if TYPE_CHECKING:
+    from src.crew.targets import CrewRunBinding
+
+
+class CrewLeaseFencedError(Exception):
+    """No currently authorized endpoint or publication generation exists."""
+
+
+async def list_crew_executors(session, *, tenant_id: str, limit: int = 100, offset: int = 0) -> list[CrewExecutor]:
+    if not tenant_id:
+        raise ValueError("tenant is required")
+    result = await session.scalars(
+        select(CrewExecutor)
+        .where(CrewExecutor.tenant_id == tenant_id)
+        .order_by(CrewExecutor.created_at.desc(), CrewExecutor.id)
+        .limit(limit)
+        .offset(offset)
+    )
+    return list(result)
+
+
+class CrewExecutorInventory:
+    def __init__(self, session_factory):
+        self.session_factory = session_factory
+
+    async def lock_current_generation(self, session, binding: CrewRunBinding, *, now: int) -> CrewExecutor:
+        """Fence a same-DB publication; write its pointer before committing this session.
+
+        Replacement/end must update this row in the control DB first. The
+        conditional UPDATE locks the owner row until the caller's transaction
+        commits, so a fence cannot interleave between this check and publication.
+        """
+        predicate = (
+            CrewExecutor.tenant_id == binding.tenant_id,
+            CrewExecutor.user_id == binding.user_id,
+            CrewExecutor.target_kind == binding.target_kind,
+            CrewExecutor.state == "ready",
+            CrewExecutor.generation == binding.generation,
+            CrewExecutor.lease_generation == binding.generation,
+            CrewExecutor.lease_expires_at > now,
+        )
+        result = await session.execute(update(CrewExecutor).where(*predicate).values(lease_generation=CrewExecutor.lease_generation))
+        if result.rowcount != 1:
+            raise CrewLeaseFencedError("lease_fenced")
+        return await session.scalar(select(CrewExecutor).where(*predicate))
+
+    async def ensure(self, *, tenant_id: str, user_id: str) -> CrewExecutor:
+        if not tenant_id or not user_id:
+            raise ValueError("tenant and user are required")
+        async with self.session_factory() as session:
+            async with session.begin():
+                active = (CrewExecutor.tenant_id == tenant_id, CrewExecutor.user_id == user_id, CrewExecutor.state != "deleted")
+                dialect = session.bind.dialect.name
+                if dialect == "postgresql":
+                    owner_key = f"{len(tenant_id)}:{tenant_id}{user_id}".encode()
+                    lock_id = int.from_bytes(hashlib.sha256(owner_key).digest()[:8], "big", signed=True)
+                    await session.execute(select(func.pg_advisory_xact_lock(lock_id)))
+                generation = await session.scalar(
+                    select(func.coalesce(func.max(CrewExecutor.generation), 0) + 1).where(
+                        CrewExecutor.tenant_id == tenant_id, CrewExecutor.user_id == user_id
+                    )
+                )
+                insert = pg_insert if dialect == "postgresql" else sqlite_insert
+                statement = (
+                    insert(CrewExecutor)
+                    .values(tenant_id=tenant_id, user_id=user_id, target_kind="eks-pod", state="provisioning", generation=generation)
+                    .on_conflict_do_nothing(index_elements=["tenant_id", "user_id"], index_where=text("state <> 'deleted'"))
+                )
+                await session.execute(statement)
+                row = await session.scalar(select(CrewExecutor).where(*active))
+                if row is None:
+                    raise RuntimeError("executor registration did not produce an active owner row")
+                return row

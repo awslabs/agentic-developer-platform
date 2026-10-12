@@ -47,6 +47,7 @@ from src.admin.config import (
     AdminRole,
     Permission,
 )
+from src.admin.crew_executors import router as crew_executor_router
 from src.admin.exceptions import AccessDeniedError
 from src.admin.hierarchy import router as hierarchy_router
 from src.admin.log_service import LogService
@@ -118,6 +119,7 @@ from src.shared.schemas.auth import TokenContext
 logger = logging.getLogger(__name__)
 
 router = APIRouter(route_class=AuditedAdminRoute, prefix="/admin", tags=["admin"])
+router.include_router(crew_executor_router)
 
 
 # Issue #133: CRITICAL SECURITY FIX

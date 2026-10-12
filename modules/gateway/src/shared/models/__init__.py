@@ -13,6 +13,7 @@ from src.shared.models.bedrock_routing import (
 )
 from src.shared.models.budget import BudgetConfig, BudgetUsage, PersonBudgetConfig
 from src.shared.models.cli_auth import CliAuthRequest
+from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import (
     Department,
@@ -40,6 +41,7 @@ from src.shared.models.vault import (
 
 __all__ = [
     "CliAuthRequest",
+    "CrewExecutor",
     "ActionProvenance",
     "Base",
     "TenantMixin",
