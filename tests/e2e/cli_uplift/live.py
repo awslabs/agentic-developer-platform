@@ -21,7 +21,7 @@ import shlex
 import time
 from urllib.parse import quote
 
-from . import bundle, cleanup, config
+from . import assistant_fault_control, bundle, cleanup, config
 from . import ports as ports_module
 
 
@@ -581,7 +581,7 @@ def _worker_config(cfg):
     return build
 
 
-def _journey(ssm, cfg, install, journeys=None):
+def _journey(ssm, cfg, install, journeys=None, *, fault_controller=None):
     """Resolve a case's purpose to a callable that runs it on the instance.
 
     Returns None only for a purpose with no shipped script — which the stage
@@ -595,6 +595,9 @@ def _journey(ssm, cfg, install, journeys=None):
     if journeys is not None:
         return (journeys or {}).get if isinstance(journeys, dict) else journeys
     worker = _run_worker(ssm, cfg, install)
+    fault_controller = (
+        fault_controller or assistant_fault_control.AssistantFaultController()
+    )
     available = set(bundle.purposes())
 
     def resolve(purpose):
@@ -633,6 +636,35 @@ def _journey(ssm, cfg, install, journeys=None):
                 "assistant_stream",
                 "assistant_sources",
             }:
+                return worker(instance_id, purpose, payload, manifest=ctx["manifest"])
+            if purpose == "assistant_sessions":
+                result = worker(instance_id, purpose, payload)
+                result = {**result, "detail": dict(result.get("detail") or {})}
+                result.pop("reservation_limitation", None)
+                result["detail"].pop("reservation_limitation", None)
+                limitation = fault_controller.reservation_limitation(
+                    ctx.get("manifest"), payload["evaluation_id"]
+                )
+                if limitation is not None:
+                    result["reservation_limitation"] = limitation
+                return result
+            if purpose == "assistant_faults":
+                target = payload.get("fault_target")
+                if not isinstance(target, dict):
+                    raise ports_module.PortError(
+                        "E47 requires a separately prepared run-owned session target; "
+                        "E46 ends its sessions before E47"
+                    )
+                users = payload.get("assistant_users") or {}
+                receipt = fault_controller.authorize(
+                    ctx.get("manifest"),
+                    payload["evaluation_id"],
+                    payload["fault"],
+                    target,
+                    users.get(target.get("user_label")),
+                )
+                if receipt is not None:
+                    payload["fault_receipt"] = receipt
                 return worker(instance_id, purpose, payload, manifest=ctx["manifest"])
             return worker(instance_id, purpose, payload)
 
@@ -746,6 +778,8 @@ def _journey_payload(cfg, ctx):
         "human_task_coding": cfg.get("human_task_coding") or {},
         "human_task_chat": cfg.get("human_task_chat") or {},
         "assistant_users": cfg.get("assistant_users") or {},
+        "fault": ctx.get("fault", "none"),
+        "fault_target": ctx.get("assistant_fault_target"),
         "assistant_provider_activity": cfg.get("assistant_provider_activity") or {},
         "websocket_url": cfg.get("websocket_url") or "",
         "vault_lifecycle": cfg.get("vault_lifecycle") or {},
@@ -1495,6 +1529,8 @@ def _deleters(aws, cfg, http=None, ssm=None):
             # delete for it. See `delete_destination` — the residual case is a
             # product gap and is reported as an outstanding resource, not swallowed.
             "bedrock_destination": delete_destination(http, session),
+            "assistant_session": unsupported("assistant_session"),
+            "assistant_worker": unsupported("assistant_worker"),
             # Historical E18 evidence remains a real cleanup obligation. The
             # admin session above is not the ordinary resource owner's session;
             # never guess ownership or treat an unimplemented delete as success.
@@ -1550,7 +1586,16 @@ def wire(cfg, supplied=None, *, journeys=None):
         # the module that must be written. The old resolver defaulted to
         # `lambda _purpose: None`, so nine cases reported "no driver registered"
         # while the mapping looked wired.
-        "journey": _journey(ssm, cfg, install, journeys),
+        "journey": _journey(
+            ssm,
+            cfg,
+            install,
+            journeys,
+            fault_controller=assistant_fault_control.AssistantFaultController(
+                inspect=supplied.get("assistant_fault_inspect"),
+                mutate=supplied.get("assistant_fault_mutate"),
+            ),
+        ),
     }
     resolved.update(
         {

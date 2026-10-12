@@ -26,6 +26,7 @@ from __future__ import annotations
 import shlex
 
 from . import (
+    assistant_fault_control,
     assistant_oracles,
     assistant_provider_sources,
     bundle,
@@ -904,6 +905,17 @@ def journeys_stage(cfg, ports):
         for case_id, purpose in JOURNEY_DRIVERS.items():
             if not selected(ctx, case_id):
                 continue
+            if (
+                case_id == "E47"
+                and ctx["fault"] not in assistant_fault_control.ASSISTANT_FAULTS
+            ):
+                record_selected(
+                    ctx,
+                    case_id,
+                    cases.NOT_RUN,
+                    {"detail": "E47 requires an explicit assistant fault"},
+                )
+                continue
             driver = ports["journey"](purpose)
             if driver is None:
                 record_selected(
@@ -920,7 +932,19 @@ def journeys_stage(cfg, ports):
                     },
                 )
                 continue
-            evidence = driver(instance, ctx) or {}
+            try:
+                evidence = driver(instance, ctx) or {}
+            except ports_module.PortError as error:
+                if case_id == "E47" and (
+                    "lacks a verified run-owned inspection" in str(error)
+                    or "mutation capability is unavailable" in str(error)
+                    or "requires a separately prepared run-owned session" in str(error)
+                ):
+                    record_selected(ctx, case_id, cases.BLOCKED, {"detail": str(error)})
+                    continue
+                raise
+            if case_id == "E46" and isinstance(evidence.get("fault_target"), dict):
+                ctx["assistant_fault_target"] = evidence["fault_target"]
             # Resources the journey itself removed AND asserted absent. A pair, so
             # a bare id cannot mark the wrong kind's record deleted.
             proved_removed = {
@@ -1024,7 +1048,55 @@ def journeys_stage(cfg, ports):
             detail = artifacts["detail"]
             ctx["transcript"].extend(artifacts["transcript"])
             ctx["correlation"].update(artifacts["correlation"])
-            if case_id in {"E45", "E46", "E47", "E48", "E49"}:
+            if (
+                case_id == "E46"
+                and evidence.get("success")
+                and not detail.get("lifecycle_verified")
+            ):
+                evidence = {**evidence, "success": False}
+                detail = {
+                    **detail,
+                    "oracle_error": "E46 lifecycle and destruction evidence is incomplete",
+                }
+            if case_id == "E46" and evidence.get("reservation_limitation"):
+                limitation = report.redact(evidence["reservation_limitation"])
+                evidence = {**evidence, "success": False}
+                if (
+                    isinstance(limitation, dict)
+                    and limitation.get("criterion") == "QUAL03"
+                    and limitation.get("status") == "known_limitation"
+                    and limitation.get("reservation_recorded") is True
+                    and limitation.get("pod_observed") is False
+                    and limitation.get("observation_source")
+                    == "reservation_and_pod_readback"
+                    and isinstance(limitation.get("reservation_id"), str)
+                    and limitation["reservation_id"]
+                ):
+                    detail = {
+                        **detail,
+                        "reservation_limitation": limitation,
+                        "oracle_error": "QUAL03 creation reservation has no observed pod; known limitation",
+                    }
+                else:
+                    detail = {
+                        **detail,
+                        "oracle_error": "QUAL03 reservation proof is invalid",
+                    }
+            if (
+                case_id == "E47"
+                and evidence.get("success")
+                and (
+                    detail.get("fault") != ctx["fault"]
+                    or detail.get("outcome") not in {"completed", "interrupted"}
+                    or not detail.get("cursor")
+                )
+            ):
+                evidence = {**evidence, "success": False}
+                detail = {
+                    **detail,
+                    "oracle_error": "E47 fault reconciliation evidence is incomplete",
+                }
+            if case_id in {"E45", "E48", "E49"}:
                 evidence = {**evidence, "success": False}
                 detail = {**detail, "unimplemented": True}
             status = cases.PASSED if evidence.get("success") else cases.FAILED

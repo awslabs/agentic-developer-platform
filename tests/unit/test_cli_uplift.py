@@ -4135,8 +4135,8 @@ def test_live_stages_block_github_cases_when_no_isolated_fixture_exists(tmp_path
 def test_assistant_only_reports_gaps_without_allocating_ec2(
     tmp_path, configured, monkeypatch
 ):
-    # No runnable drivers: retain the pre-allocation guard even if a baseline
-    # module is unavailable in the selected release.
+    # No runnable drivers: retain the pre-allocation guard if the baseline and
+    # session modules are unavailable in the selected release.
     purposes = bundle.purposes()
     monkeypatch.setattr(
         bundle,
@@ -4144,7 +4144,14 @@ def test_assistant_only_reports_gaps_without_allocating_ec2(
         lambda: tuple(
             k
             for k in purposes
-            if k not in {"assistant_baseline", "assistant_stream", "assistant_sources"}
+            if k
+            not in {
+                "assistant_baseline",
+                "assistant_sessions",
+                "assistant_faults",
+                "assistant_stream",
+                "assistant_sources",
+            }
         ),
     )
     users = {
@@ -5119,11 +5126,9 @@ def test_every_purpose_a_stage_can_ask_for_is_shipped_or_named_as_missing():
     # must be reported as an implementation gap rather than a skip.
     assert sorted(asked - shipped) == [
         "agent_task",
-        "assistant_faults",
         "assistant_installations",
         "assistant_isolation",
         "assistant_latency",
-        "assistant_sessions",
         "bedrock_rungs",
         "github_app",
         "github_login",
@@ -8514,6 +8519,27 @@ def test_dispatch_faults_match_the_runner_and_exclude_anything_destructive():
     assert set(offered) == set(runner.FAULTS)
 
 
+def test_ac05_workflow_preserves_legacy_faults_and_defaults():
+    from tests.e2e.cli_uplift import assistant_fault_control
+
+    _, triggers = workflow()
+    dispatch = triggers["workflow_dispatch"]["inputs"]["inject_fault"]
+    called = triggers["workflow_call"]["inputs"]["inject_fault"]
+    legacy = (
+        "none",
+        "wrong_account",
+        "missing_usage",
+        "cleanup_failure",
+        "expired_token",
+        "instance_loss",
+    )
+    for choices in (dispatch["options"], runner.FAULTS):
+        assert tuple(fault for fault in choices if fault in legacy) == legacy
+        assert set(choices) == set(legacy) | assistant_fault_control.ASSISTANT_FAULTS
+    assert dispatch["default"] == called["default"] == "none"
+    assert runner.parse_args(["--config", "synthetic.json"]).fault == "none"
+
+
 def test_dispatch_requires_the_expected_revision():
     """Results must be bound to a deployment, so there is no 'whatever is live'."""
     _, triggers = workflow()
@@ -8668,7 +8694,11 @@ def test_runbook_names_only_real_suites():
 
 def test_runbook_names_only_real_faults():
     doc = runbook()
-    section = doc[doc.index("## Fault injection") : doc.index("## Troubleshooting")]
+    section = doc[
+        doc.index("## Fault injection") : doc.index(
+            "### Assistant qualification handoff"
+        )
+    ]
     offered = {
         name for name in re.findall(r"`(\w+)`", section) if not name.startswith("test_")
     }
@@ -8687,6 +8717,27 @@ def test_runbook_documents_every_runner_mode():
         "status",
         "cleanup",
     }
+
+
+def test_ac06_runbook_keeps_assistant_qualification_with_authorized_operator():
+    doc = runbook()
+    section = doc[
+        doc.index("### Assistant qualification handoff") : doc.index(
+            "## Troubleshooting"
+        )
+    ]
+    for field in (
+        "assistant_qualification",
+        "known_limitations",
+        "deployed_revision",
+        "cleanup_seconds",
+        "fault_proof",
+    ):
+        assert field in section
+    assert "pending_operator_review" in section
+    assert "#6937" in section
+    assert "run-owned" in section
+    assert "IAM/RBAC" in section
 
 
 def test_runbook_does_not_tell_an_operator_to_read_the_revision_from_health():

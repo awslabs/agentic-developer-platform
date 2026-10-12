@@ -84,10 +84,22 @@ def test_assistant_selection_and_missing_fixture_never_accept(users):
     )
 
 
+def test_e46_fixture_accepts_only_a2_run_owned_membership(users):
+    users["a2"].update(membership_id="example-owned-member", membership_run_owned=True)
+    fixtures.validate_fixture("assistant_users", users)
+
+
 @pytest.mark.parametrize(
     "change",
     [
         lambda users: users.pop("a2"),
+        lambda users: users["a1"].update(
+            membership_id="foreign", membership_run_owned=True
+        ),
+        lambda users: users["a2"].update(membership_id="foreign"),
+        lambda users: users["a2"].update(
+            membership_id="foreign", membership_run_owned=False
+        ),
         lambda users: users["b1"].update(tenant_id="tenant-a"),
         lambda users: users["a2"].update(canonical_user_id="a1-canonical"),
         lambda users: users["b1"].update(fixture_name="synthetic/assistant/a1"),
@@ -1020,9 +1032,10 @@ def test_assistant_stage_grades_injected_evidence_without_faking_qualification(i
         )
         if invalid:
             assert matrix[identifier]["detail"]["oracle_error"]
-    for identifier in (f"E{index}" for index in range(45, 50)):
+    for identifier in ("E45", "E46", "E48", "E49"):
         assert matrix[identifier]["status"] == cases.FAILED
         assert matrix[identifier]["detail"]["unimplemented"] is True
+    assert matrix["E47"]["status"] == cases.NOT_RUN
     assert cases.accept(matrix, ("assistant",), cleanup_ok=True)[0] != cases.PASSED
 
 
@@ -2886,3 +2899,1209 @@ def test_baseline_rejects_worker_lifecycle_from_another_turn(
     state["chunks"] = [{"type": "ag_ui", "task_id": "task-1", "event": event}]
     code, evidence = run()
     assert code == 1 and evidence["success"] is False
+
+
+@pytest.mark.parametrize(
+    ("duplicate_session", "duplicate_committed", "ttl_only"),
+    [
+        (False, False, False),
+        (True, False, False),
+        (False, True, False),
+        (False, False, True),
+    ],
+)
+def test_e46_dispatch_runs_persistent_sessions_and_cleanup(
+    monkeypatch,
+    tmp_path,
+    capsys,
+    users,
+    duplicate_session,
+    duplicate_committed,
+    ttl_only,
+):
+    import re
+    import time
+
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_sessions")
+    monkeypatch.setattr(module.common, "assert_owned_instance", lambda _config: None)
+    monkeypatch.setattr(
+        module.assistant_baseline,
+        "session_for",
+        lambda _config, fixture: fixture["login_user_id"],
+    )
+    users["a2"].update(membership_run_owned=True, membership_id="owned-member")
+    monkeypatch.setattr(module, "controller_ready", lambda _config, _fixture: True)
+    sessions = {}
+    by_slot = {}
+    requests = []
+    elapsed = [0.0]
+    original_monotonic = time.monotonic
+    monkeypatch.setattr(
+        module.time, "monotonic", lambda: original_monotonic() + elapsed[0]
+    )
+
+    def advance(seconds):
+        elapsed[0] += seconds
+        if seconds == 300:
+            sessions[by_slot["a2", 1]]["health"] = "ended"
+            sessions[by_slot["a2", 1]]["removed"] = True
+
+    monkeypatch.setattr(module.time, "sleep", advance)
+
+    class Socket:
+        def __init__(self, user):
+            self.user = user
+            self.sent = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def send(self, document):
+            self.sent = document
+            if document["action"] == "create-session":
+                requests.append(self.user)
+                slot = 1 + sum(label == self.user for label in requests[:-1])
+                sid = (
+                    "chat-duplicate"
+                    if duplicate_session
+                    else "chat-" + document["request_id"]
+                )
+                by_slot[self.user, slot] = sid
+                sessions.setdefault(
+                    sid,
+                    {
+                        "owner": self.user,
+                        "mode": "ephemeral",
+                        "health": "idle",
+                        "messages": [],
+                        "removed": False,
+                        "revoked": False,
+                    },
+                )
+            else:
+                assert document["action"] == "message"
+                assert document["persona"] == module.PERSONA
+                item = sessions[document["session_id"]]
+                if item["owner"] != self.user or item["revoked"] or item["removed"]:
+                    return
+                assert item["mode"] == "persistent"
+
+        def receive(self):
+            if self.sent["action"] == "message":
+                return {"type": "session_invalid"}
+            return {
+                "request_id": self.sent["request_id"],
+                "session_id": by_slot[
+                    self.user, sum(label == self.user for label in requests)
+                ],
+            }
+
+    monkeypatch.setattr(
+        module.assistant_client, "connect", lambda _url, user: Socket(user)
+    )
+
+    def collect(client, sid):
+        text = client.sent["text"]
+        item = sessions[sid]
+        if "marker" not in item:
+            item["marker"] = re.search(r"[a-f0-9]{12}", text).group()
+        task = sid + "-task-" + str(len(item["messages"]) // 2 + 1)
+        item["messages"].extend(
+            [
+                {"role": "user", "content": text},
+                {"role": "assistant", "content": item["marker"], "task_id": task},
+            ]
+        )
+        if duplicate_committed:
+            item["messages"].append(dict(item["messages"][-1]))
+        return task, item["marker"], 1
+
+    monkeypatch.setattr(module.assistant_baseline, "collect", collect)
+
+    def http(url, user, *, method="GET", body=None, expected_status=200):
+        if url.endswith("/auth/me"):
+            return {
+                "user_id": user,
+                "org_id": users[user]["tenant_id"],
+                "account_type": "human",
+                "is_admin": False,
+            }
+        sid = url.split("/chat/sessions/", 1)[1].split("/", 1)[0]
+        item = sessions[sid]
+        if item["owner"] != user or item["revoked"]:
+            raise module.assistant_client.ClientError(
+                "Assistant HTTP request returned 404"
+            )
+        if url.endswith("/mode"):
+            if method == "PUT":
+                item["mode"] = body["mode"]
+                item["health"] = "active" if body["mode"] == "persistent" else "idle"
+                item["removed"] = body["mode"] == "ephemeral"
+            return {
+                "mode": item["mode"],
+                "health": item["health"],
+                **({"idle_timeout_seconds": 300} if item["health"] == "active" else {}),
+            }
+        if url.endswith("/end"):
+            assert method == "POST" and body is None
+            item["health"] = "ended"
+            item["removed"] = True
+            return {"health": "ended"}
+        fixture = users[user]
+        return {
+            "session_id": sid,
+            "user_id": fixture["canonical_user_id"],
+            "tenant_id": fixture["tenant_id"],
+            "messages": item["messages"],
+            "truncated": False,
+        }
+
+    monkeypatch.setattr(module.assistant_client, "http_json", http)
+
+    def observe(config, fixture, sid):
+        assert fixture == users[sessions[sid]["owner"]]
+        assert sessions[sid]["removed"] is True
+        return {
+            "evaluation_id": config["evaluation_id"],
+            "session_id": sid,
+            "observed_absent": True,
+            "observation_source": "ttl_expiry" if ttl_only else "worker_teardown",
+        }
+
+    monkeypatch.setattr(module, "controller_observe", observe)
+
+    def revoke(config, fixture, sid):
+        item = sessions[sid]
+        item["revoked"] = True
+        item["removed"] = True
+        return {
+            "evaluation_id": config["evaluation_id"],
+            "session_id": sid,
+            "membership_id": fixture["membership_id"],
+            "revoked": True,
+            "observed_absent": True,
+            "observation_source": "worker_teardown",
+            "cleanup_seconds": 1,
+        }
+
+    monkeypatch.setattr(module, "controller_revoke", revoke)
+    payload = tmp_path / "e46.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "evaluation_id": "synthetic-run",
+                "work_dir": str(tmp_path),
+                "gateway_url": "https://example.invalid",
+                "websocket_url": "wss://example.invalid/ws",
+                "assistant_users": users,
+            }
+        )
+    )
+
+    def run():
+        code = dispatcher.main(["assistant_sessions", str(payload)])
+        return code, json.loads(capsys.readouterr().out.splitlines()[-1])
+
+    code, evidence = run()
+    if duplicate_session:
+        assert code == 1 and evidence["success"] is False
+        assert requests == ["a1", "a2"]
+        code, resumed = run()
+        assert code == 1 and resumed["success"] is False
+        assert requests == ["a1", "a2"]
+    elif duplicate_committed or ttl_only:
+        assert code == 1 and evidence["success"] is False
+        assert (
+            "missing or duplicated in committed history"
+            if duplicate_committed
+            else "not TTL-only cleanup"
+        ) in evidence["error"]
+        assert requests == ["a1", "a2", "b1"] * 2
+    else:
+        assert code == 0 and evidence["success"] is True, evidence
+        assert evidence["detail"]["lifecycle_verified"] is True
+        assert evidence["detail"]["sessions_created"] == 6
+        assert evidence["detail"]["worker_turns"] == 12
+        assert len(evidence["detail"]["cleanup_seconds"]) == 6
+        assert requests == ["a1", "a2", "b1"] * 2
+        assert all(item["removed"] for item in sessions.values())
+        code, resumed = run()
+        assert code == 0 and resumed["detail"]["resumed"] is True
+        assert len(requests) == 6
+        assert "assistant_sessions" in bundle.purposes()
+
+
+@pytest.mark.parametrize(
+    "owned_membership,controller_ready", [(False, True), (True, False)]
+)
+def test_e46_requires_owned_revocation_authority_before_creating_sessions(
+    monkeypatch, tmp_path, capsys, users, owned_membership, controller_ready
+):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_sessions")
+    monkeypatch.setattr(module.common, "assert_owned_instance", lambda _config: None)
+    users["a2"].update(
+        membership_run_owned=owned_membership, membership_id="owned-member"
+    )
+    monkeypatch.setattr(
+        module, "controller_ready", lambda _config, _fixture: controller_ready
+    )
+    creations = []
+    monkeypatch.setattr(
+        module.assistant_client, "connect", lambda *_args: creations.append(1)
+    )
+    payload = tmp_path / "e46-unready.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "evaluation_id": "synthetic-unready",
+                "work_dir": str(tmp_path),
+                "gateway_url": "https://example.invalid",
+                "websocket_url": "wss://example.invalid/ws",
+                "assistant_users": users,
+            }
+        )
+    )
+
+    assert dispatcher.main(["assistant_sessions", str(payload)]) == 1
+    evidence = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert evidence["success"] is False
+    expected = (
+        "no sessions created" if owned_membership else "requires a run-owned membership"
+    )
+    assert expected in evidence["error"]
+    assert not creations
+    assert not list(tmp_path.glob("assistant-sessions-*.json"))
+
+
+@pytest.mark.parametrize(
+    ("fault", "receipt", "observed", "interrupted", "defect"),
+    [
+        ("none", False, False, False, None),
+        ("assistant_disconnect", False, True, False, None),
+        ("assistant_duplicate_delivery", True, True, False, None),
+        ("assistant_worker_loss", False, False, False, None),
+        ("assistant_worker_loss", True, True, False, None),
+        ("assistant_worker_loss", True, True, True, None),
+        ("assistant_worker_loss", True, True, True, "retryable"),
+        ("assistant_queue_unavailable", True, True, False, None),
+        ("assistant_supervisor_restart", True, True, False, None),
+        ("assistant_duplicate_delivery", True, False, False, "duplicate_terminal"),
+        ("assistant_disconnect", False, False, False, "replay_gap"),
+        ("assistant_disconnect", False, False, False, "trailing_gap"),
+        ("assistant_worker_loss", True, False, False, "stale_lease"),
+        ("assistant_worker_loss", True, False, False, "uncertain_completed"),
+        ("assistant_disconnect", False, False, False, "duplicate_input"),
+    ],
+)
+def test_e47_dispatch_requires_opt_in_and_controller_receipt(
+    monkeypatch, tmp_path, capsys, users, fault, receipt, observed, interrupted, defect
+):
+    import hashlib
+    from contextlib import nullcontext
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_faults")
+    monkeypatch.setattr(module.common, "assert_owned_instance", lambda _config: None)
+    monkeypatch.setattr(
+        module.assistant_baseline,
+        "session_for",
+        lambda _config, fixture: fixture["login_user_id"],
+    )
+    calls = []
+    connections = []
+    monkeypatch.setattr(
+        module.assistant_client,
+        "connect",
+        lambda url, session: (connections.append((url, session)), nullcontext())[1],
+    )
+    session_id = "chat-owned"
+    cursor = "a" * 32 + ":0"
+    replay = {
+        "status": "ok",
+        "events": [
+            {
+                "sequence": 1,
+                "event_id": "event-owned",
+                "cursor": "a" * 32 + ":1",
+                "kind": "terminal",
+                "payload": {
+                    "session_id": session_id,
+                    "task_id": "task-owned",
+                    "delivery_id": "delivery-owned",
+                    "terminal_delivery": True,
+                    "automatic_replay_permitted": False,
+                    "accounting_status": (
+                        "not_used"
+                        if defect == "retryable"
+                        else "unresolved"
+                        if interrupted
+                        else "settled"
+                    ),
+                    "status": "interrupted" if interrupted else "completed",
+                    **({"retryable": defect == "retryable"} if interrupted else {}),
+                },
+            }
+        ],
+        "cursor": "a" * 32 + ":1",
+        "latest_sequence": 1,
+        "has_more": False,
+    }
+
+    def http(url, session):
+        calls.append(url)
+        assert session == "a1" and "/chat/sessions/chat-owned" in url
+        if "/events?cursor=" in url:
+            assert url.endswith("?cursor=" + cursor)
+            return replay
+        if url.endswith("/mode"):
+            return {"mode": "persistent", "health": "active"}
+        return {
+            "session_id": session_id,
+            "user_id": users["a1"]["canonical_user_id"],
+            "tenant_id": users["a1"]["tenant_id"],
+            "truncated": False,
+            "messages": [{"role": "user", "content": "Run the selected fault"}]
+            * (2 if defect == "duplicate_input" else 1),
+        }
+
+    monkeypatch.setattr(module.assistant_client, "http_json", http)
+    if defect == "duplicate_terminal":
+        replay["events"].append(
+            {
+                **replay["events"][0],
+                "sequence": 2,
+                "cursor": "a" * 32 + ":2",
+                "event_id": "duplicate-terminal",
+            }
+        )
+        replay["cursor"] = "a" * 32 + ":2"
+        replay["latest_sequence"] = 2
+    elif defect == "replay_gap":
+        replay["events"][0]["sequence"] = 2
+        replay["events"][0]["cursor"] = "a" * 32 + ":2"
+        replay["cursor"] = "a" * 32 + ":2"
+        replay["latest_sequence"] = 2
+    elif defect == "trailing_gap":
+        replay["latest_sequence"] = 2
+    elif defect == "uncertain_completed":
+        replay["events"][0]["payload"]["accounting_status"] = "unresolved"
+    payload = tmp_path / "e47.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "fault": fault,
+                "evaluation_id": "synthetic-run",
+                "gateway_url": "https://example.invalid",
+                "websocket_url": "wss://example.invalid/ws",
+                "assistant_users": users,
+                "fault_target": {
+                    "evaluation_id": "synthetic-run",
+                    "user_label": "a1",
+                    "session_id": session_id,
+                    "worker_id": "worker-owned",
+                    "cursor": cursor,
+                    "turn_digest": hashlib.sha256(
+                        b"Run the selected fault"
+                    ).hexdigest(),
+                    "task_id": "task-owned",
+                },
+                **(
+                    {
+                        "fault_receipt": {
+                            "evaluation_id": "synthetic-run",
+                            "fault": fault,
+                            "session_id": session_id,
+                            "worker_id": "worker-owned",
+                            "injected": True,
+                            "delivery_kind": "result",
+                            "delivery_attempts": 2,
+                            "delivery_id": "delivery-owned",
+                            "lost_before_commit": True,
+                            "old_lease_write_denied": True,
+                            "old_generation": 1,
+                            "replacement_generation": 2,
+                            "unavailable_seconds": 5,
+                            "consumer_resumed": True,
+                            "restarted": True,
+                        }
+                    }
+                    if receipt
+                    else {}
+                ),
+            }
+        )
+    )
+    if defect == "stale_lease":
+        document = json.loads(payload.read_text())
+        document["fault_receipt"]["old_lease_write_denied"] = False
+        payload.write_text(json.dumps(document))
+    code = dispatcher.main(["assistant_faults", str(payload)])
+    evidence = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert code == (0 if observed else 1) and evidence["success"] is observed
+    if observed:
+        assert evidence["stage"] == "replay_observed"
+        assert evidence["detail"]["outcome"] == (
+            "interrupted" if interrupted else "completed"
+        )
+        if interrupted:
+            assert evidence["detail"]["accounting_status"] == (
+                "not_used" if defect == "retryable" else "unresolved"
+            )
+            assert evidence["detail"]["automatic_replay_permitted"] is False
+        assert evidence["detail"]["events_replayed"] == 1
+        assert evidence["detail"]["fault_proof"]
+        assert len(calls) == 4
+        assert len(connections) == (2 if fault == "assistant_disconnect" else 0)
+        matrix = {"E47": cases.new_matrix(("assistant",))["E47"]}
+        context = stage_context(matrix)
+        context["fault"] = fault
+        stages.journeys_stage(
+            {},
+            {
+                "journey": lambda purpose: (lambda *_args: evidence)
+                if purpose == "assistant_faults"
+                else None
+            },
+        )(context)
+        assert matrix["E47"]["status"] == cases.PASSED
+    elif defect:
+        violation = {
+            "duplicate_terminal": "missing or duplicate committed events",
+            "replay_gap": "missing, repeated, or reordered event",
+            "trailing_gap": "latest sequence has a gap",
+            "stale_lease": "fenced or visibly interrupted pre-commit outcome",
+            "uncertain_completed": "non-replayed interrupted outcome",
+            "duplicate_input": "accepted turn is absent",
+        }
+        assert violation[defect] in evidence["error"]
+        assert len(calls) == (
+            2
+            if defect == "duplicate_input"
+            else 3
+            if defect in {"replay_gap", "trailing_gap"}
+            else 4
+        )
+    else:
+        assert evidence["stage"] == "start" and calls == []
+    assert "assistant_faults" in bundle.purposes()
+
+
+@pytest.mark.parametrize(
+    ("fault", "invalid"),
+    [
+        ("assistant_duplicate_delivery", {"delivery_attempts": 1}),
+        ("assistant_duplicate_delivery", {"delivery_id": "other-result"}),
+        ("assistant_worker_loss", {"lost_before_commit": False}),
+        ("assistant_worker_loss", {"old_lease_write_denied": False}),
+        ("assistant_queue_unavailable", {"unavailable_seconds": 31}),
+        ("assistant_queue_unavailable", {"consumer_resumed": False}),
+        ("assistant_supervisor_restart", {"old_lease_write_denied": False}),
+        ("assistant_supervisor_restart", {"replacement_generation": 1}),
+    ],
+)
+def test_e47_fault_specific_proof_refuses_unbounded_or_unfenced_actions(fault, invalid):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_faults")
+    receipt = {
+        "delivery_kind": "notification",
+        "delivery_attempts": 2,
+        "delivery_id": "delivery-owned",
+        "lost_before_commit": True,
+        "old_lease_write_denied": True,
+        "old_generation": 1,
+        "replacement_generation": 2,
+        "unavailable_seconds": 5,
+        "consumer_resumed": True,
+        "restarted": True,
+    }
+    receipt.update(invalid)
+    with pytest.raises(module.common.RemoteError, match="E47"):
+        module.fault_proof(fault, receipt, {"delivery_id": "delivery-owned"}, [])
+
+
+def test_e47_duplicate_notification_must_be_the_replayed_event():
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_faults")
+    receipt = {
+        "delivery_kind": "notification",
+        "delivery_attempts": 2,
+        "delivery_id": "notification-owned",
+    }
+    outcome = {"delivery_id": "terminal-owned"}
+    events = [{"kind": "ag_ui", "event_id": "notification-owned"}]
+    assert module.fault_proof(
+        "assistant_duplicate_delivery", receipt, outcome, events
+    ) == {
+        "delivery_kind": "notification",
+        "delivery_attempts": 2,
+    }
+    with pytest.raises(module.common.RemoteError, match="duplicate delivery"):
+        module.fault_proof("assistant_duplicate_delivery", receipt, outcome, [])
+
+
+@pytest.mark.parametrize("late_terminal", [True, False])
+def test_e47_waits_only_two_minutes_for_visible_fault_outcome(
+    monkeypatch, late_terminal
+):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_faults")
+    elapsed = [0]
+    calls = []
+    monkeypatch.setattr(module.time, "monotonic", lambda: elapsed[0])
+    monkeypatch.setattr(
+        module.time,
+        "sleep",
+        lambda seconds: elapsed.__setitem__(0, elapsed[0] + seconds),
+    )
+    cursor = "a" * 32 + ":0"
+
+    def http(_url, _session):
+        calls.append(elapsed[0])
+        visible = late_terminal and elapsed[0] == 2
+        return {
+            "status": "ok",
+            "has_more": False,
+            "cursor": "a" * 32 + (":1" if visible else ":0"),
+            "latest_sequence": 1 if visible else 0,
+            "events": (
+                [
+                    {
+                        "sequence": 1,
+                        "cursor": "a" * 32 + ":1",
+                        "event_id": "event-owned",
+                        "kind": "terminal",
+                        "payload": {"task_id": "task-owned"},
+                    }
+                ]
+                if visible
+                else []
+            ),
+        }
+
+    monkeypatch.setattr(module.assistant_client, "http_json", http)
+    if late_terminal:
+        assert (
+            len(
+                module.replay(
+                    "https://example.invalid", "a1", "chat-owned", cursor, "task-owned"
+                )["events"]
+            )
+            == 1
+        )
+        assert calls == [0, 1, 2]
+    else:
+        with pytest.raises(module.common.RemoteError, match="120 seconds"):
+            module.replay(
+                "https://example.invalid", "a1", "chat-owned", cursor, "task-owned"
+            )
+        assert elapsed[0] == 120
+
+
+def test_e47_worker_loss_without_replacement_requires_visible_interruption():
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_faults")
+    receipt = {
+        "lost_before_commit": True,
+        "old_lease_write_denied": True,
+        "old_generation": 1,
+    }
+    assert module.fault_proof(
+        "assistant_worker_loss", receipt, {"status": "interrupted"}, []
+    ) == {
+        "old_lease_write_denied": True,
+        "replacement_generation": None,
+    }
+    with pytest.raises(module.common.RemoteError, match="pre-commit"):
+        module.fault_proof(
+            "assistant_worker_loss", receipt, {"status": "completed"}, []
+        )
+
+
+@pytest.fixture
+def assistant_controller_case(tmp_path, users):
+    from tests.e2e.cli_uplift import assistant_fault_control
+
+    evaluation_id = "synthetic-run"
+    snapshots = []
+    manifest = cleanup.Manifest(
+        tmp_path / "manifest.json",
+        evaluation_id,
+        on_change=lambda document, **_kwargs: snapshots.append(deepcopy(document)),
+    )
+    target = {
+        "evaluation_id": evaluation_id,
+        "session_id": "chat-owned",
+        "worker_id": "worker-owned",
+        "user_label": "a1",
+        "consumer_id": "consumer-owned",
+    }
+    inspected = {
+        "controller_identity": "harness_controller",
+        "evaluation_id": evaluation_id,
+        "session_id": "chat-owned",
+        "worker_id": "worker-owned",
+        "owner_user_id": users["a1"]["canonical_user_id"],
+        "session_run_owned": True,
+        "worker_run_owned": True,
+        "consumer_id": "consumer-owned",
+        "consumer_run_owned": True,
+        "supervisor_run_owned": True,
+    }
+    mutations = []
+
+    def mutate(**action):
+        mutations.append(action)
+        recorded = snapshots[-1]
+        assert (
+            recorded["diagnostic_intents"][
+                "assistant_fault_" + action["fault"] + ":" + evaluation_id
+            ]["worker_id"]
+            == "worker-owned"
+        )
+        assert {entry["kind"] for entry in recorded["resources"]} == {
+            "assistant_session",
+            "assistant_worker",
+        }
+        assert "token" not in action and "session" not in action
+        return {
+            **action,
+            "controller_identity": "harness_controller",
+            "injected": True,
+            "delivery_kind": "result",
+            "delivery_attempts": 2,
+            "delivery_id": "delivery-owned",
+            "lost_before_commit": True,
+            "old_lease_write_denied": True,
+            "old_generation": 1,
+            "replacement_generation": 2,
+            "unavailable_seconds": 5,
+            "consumer_resumed": True,
+            "restarted": True,
+        }
+
+    controller = assistant_fault_control.AssistantFaultController(
+        inspect=lambda **_target: inspected,
+        mutate=mutate,
+    )
+    return manifest, target, users["a1"], inspected, mutations, snapshots, controller
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "assistant_duplicate_delivery",
+        "assistant_worker_loss",
+        "assistant_queue_unavailable",
+        "assistant_supervisor_restart",
+        "assistant_disconnect",
+    ],
+)
+def test_ac03_owned_controller_injects_only_after_durable_manifest(
+    monkeypatch, assistant_controller_case, fault
+):
+    manifest, target, fixture, _inspected, mutations, snapshots, controller = (
+        assistant_controller_case
+    )
+    controller.register(manifest, "synthetic-run", fault, target, fixture)
+    assert len(manifest.outstanding()) == 2
+    payload = {
+        "evaluation_id": "synthetic-run",
+        "fault": fault,
+        "fault_target": target,
+        "assistant_users": {"a1": fixture},
+    }
+    monkeypatch.setattr(live, "_journey_payload", lambda _cfg, _ctx: dict(payload))
+    forwarded = []
+    monkeypatch.setattr(
+        live,
+        "_run_worker",
+        lambda *_args: lambda _instance,
+        _purpose,
+        document,
+        **_kwargs: forwarded.append(document) or {"success": True},
+    )
+    drive = live._journey(None, {}, lambda *_args: None, fault_controller=controller)(
+        "assistant_faults"
+    )
+    assert drive("i-owned", {"manifest": manifest}) == {"success": True}
+    assert len(forwarded) == 1
+    if fault == "assistant_disconnect":
+        assert not mutations and "fault_receipt" not in forwarded[0]
+    else:
+        assert len(mutations) == 1
+        assert (
+            forwarded[0]["fault_receipt"]["controller_identity"] == "harness_controller"
+        )
+        assert snapshots[-1]["diagnostic_intents"]
+    assert all(entry["status"] == cleanup.PENDING for entry in manifest.outstanding())
+    ok, results = cleanup.sweep(manifest, {}, prefix="synthetic-run")
+    assert not ok and {item["kind"] for item in results} == {
+        "assistant_session",
+        "assistant_worker",
+    }
+
+
+@pytest.mark.parametrize(
+    "unowned", ["absent", "foreign", "reused", "shared_queue", "shared_supervisor"]
+)
+def test_ac03_unowned_target_refused_before_controller_mutation(
+    assistant_controller_case, unowned
+):
+    from tests.e2e.cli_uplift import ports
+
+    manifest, target, fixture, inspected, mutations, _snapshots, controller = (
+        assistant_controller_case
+    )
+    fault = (
+        "assistant_queue_unavailable"
+        if unowned == "shared_queue"
+        else (
+            "assistant_supervisor_restart"
+            if unowned == "shared_supervisor"
+            else "assistant_worker_loss"
+        )
+    )
+    if unowned != "absent":
+        controller.register(manifest, "synthetic-run", fault, target, fixture)
+    if unowned == "foreign":
+        inspected["owner_user_id"] = "another-user"
+    elif unowned == "reused":
+        manifest.mark("assistant_worker", "worker-owned", cleanup.REUSED)
+    elif unowned == "shared_queue":
+        inspected["consumer_run_owned"] = False
+    elif unowned == "shared_supervisor":
+        inspected["supervisor_run_owned"] = False
+    with pytest.raises(ports.PortError, match="run-owned|unowned|missing"):
+        controller.authorize(manifest, "synthetic-run", fault, target, fixture)
+    assert not mutations
+
+
+def test_ac03_ordinary_user_cannot_request_controller_fault(assistant_controller_case):
+    from tests.e2e.cli_uplift import assistant_fault_control, ports
+
+    manifest, target, fixture, _inspected, mutations, _snapshots, controller = (
+        assistant_controller_case
+    )
+    controller.register(
+        manifest, "synthetic-run", "assistant_worker_loss", target, fixture
+    )
+    user = assistant_client.UserSession(
+        {
+            "access_token": "synthetic",
+            "id_token": "synthetic",
+            "expires_at": 4102444800,
+        }
+    )
+    with pytest.raises(assistant_client.ClientError, match="privileged routes"):
+        assistant_client.http_json(
+            "https://example.invalid/internal/fault",
+            user,
+            opener=lambda _request: pytest.fail("user fault reached controller"),
+        )
+    with pytest.raises(ports.PortError, match="mutation capability"):
+        assistant_fault_control.AssistantFaultController(
+            inspect=controller.inspect
+        ).authorize(manifest, "synthetic-run", "assistant_worker_loss", target, fixture)
+    assert not mutations
+
+
+def test_ac03_controller_never_replays_uncertain_fault_action(
+    assistant_controller_case,
+):
+    from tests.e2e.cli_uplift import ports
+
+    manifest, target, fixture, _inspected, mutations, _snapshots, controller = (
+        assistant_controller_case
+    )
+    controller.register(
+        manifest, "synthetic-run", "assistant_worker_loss", target, fixture
+    )
+    controller.authorize(
+        manifest, "synthetic-run", "assistant_worker_loss", target, fixture
+    )
+    with pytest.raises(ports.PortError, match="already attempted"):
+        controller.authorize(
+            manifest, "synthetic-run", "assistant_worker_loss", target, fixture
+        )
+    assert len(mutations) == 1
+
+
+@pytest.mark.parametrize("reason", ["inspection", "target"])
+def test_ac03_missing_capability_or_prepared_target_is_blocked(reason):
+    from tests.e2e.cli_uplift import ports
+
+    matrix = {"E47": cases.new_matrix(("assistant",))["E47"]}
+    ctx = stage_context(matrix)
+    ctx["fault"] = "assistant_worker_loss"
+    error = (
+        "Assistant fault controller lacks a verified run-owned inspection or mutation capability"
+        if reason == "inspection"
+        else "E47 requires a separately prepared run-owned session target"
+    )
+
+    def missing(_instance, _ctx):
+        raise ports.PortError(error)
+
+    stages.journeys_stage(
+        {},
+        {"journey": lambda purpose: missing if purpose == "assistant_faults" else None},
+    )(ctx)
+    assert matrix["E47"]["status"] == cases.BLOCKED
+    assert error in matrix["E47"]["detail"]["detail"]
+
+
+def test_ac04_never_observed_reservation_vetoes_pass_through_dispatch_and_report(
+    monkeypatch, assistant_controller_case
+):
+    from tests.e2e.cli_uplift import assistant_fault_control, report
+
+    manifest, _target, _fixture, _inspected, _mutations, _snapshots, _controller = (
+        assistant_controller_case
+    )
+    observed = []
+
+    def inspect_reservations(**scope):
+        observed.append(scope)
+        return {
+            **scope,
+            "controller_identity": "harness_controller",
+            "creation_run_owned": True,
+            "reservation_persisted": True,
+            "pod_observed": False,
+            "observation_source": "reservation_and_pod_readback",
+            "reservation_id": "reservation-owned",
+        }
+
+    controller = assistant_fault_control.AssistantFaultController(
+        inspect_reservations=inspect_reservations
+    )
+    monkeypatch.setattr(
+        live, "_journey_payload", lambda _cfg, _ctx: {"evaluation_id": "synthetic-run"}
+    )
+    monkeypatch.setattr(
+        live,
+        "_run_worker",
+        lambda *_args: lambda *_args: {
+            "success": True,
+            "detail": {"lifecycle_verified": True},
+        },
+    )
+    evidence = live._journey(
+        None, {}, lambda *_args: None, fault_controller=controller
+    )("assistant_sessions")("i-owned", {"manifest": manifest})
+    assert observed == [{"evaluation_id": "synthetic-run"}]
+    matrix = {"E46": cases.new_matrix(("case:E46",))["E46"]}
+    context = stage_context(matrix)
+    stages.journeys_stage(
+        {},
+        {
+            "journey": lambda purpose: (lambda *_args: evidence)
+            if purpose == "assistant_sessions"
+            else None
+        },
+    )(context)
+    assert matrix["E46"]["status"] == cases.FAILED
+    limitation = matrix["E46"]["detail"]["reservation_limitation"]
+    assert limitation["status"] == "known_limitation"
+    assert limitation["pod_observed"] is False
+    document = report.build(
+        matrix=matrix,
+        suites=("case:E46",),
+        config={},
+        evaluation_id="synthetic-run",
+        attempt_id="synthetic-attempt",
+        cleanup_ok=True,
+        timing={},
+        correlation={},
+    )
+    assert document["status"] != cases.PASSED
+    assert document["full_acceptance"] is False
+    assert document["cases"][0]["detail"]["reservation_limitation"] == limitation
+
+
+def test_qual03_separate_limitation_row_is_schema_checked_and_never_a_pass(tmp_path):
+    from tests.e2e.cli_uplift import report
+
+    matrix = {"E46": cases.new_matrix(("case:E46",))["E46"]}
+    limitation = {
+        "criterion": "QUAL03",
+        "status": "known_limitation",
+        "reservation_recorded": True,
+        "pod_observed": False,
+        "observation_source": "reservation_and_pod_readback",
+        "reservation_id": "reservation-owned",
+    }
+    cases.record(matrix, "E46", cases.FAILED, {"reservation_limitation": limitation})
+    evaluation_id = "adp-e2e-20260915-143022-a1b2c3"
+
+    def build():
+        return report.build(
+            matrix=matrix,
+            suites=("case:E46",),
+            config={"expected_revision": "a" * 40},
+            evaluation_id=evaluation_id,
+            attempt_id=evaluation_id + "-a1",
+            cleanup_ok=True,
+            timing={
+                "started_at": "2026-09-15T14:30:22Z",
+                "ended_at": "2026-09-15T14:30:23Z",
+                "duration_seconds": 1,
+            },
+            correlation={},
+        )
+
+    document = build()
+    assert document["status"] == cases.FAILED
+    assert document["full_acceptance"] is False
+    assert document["counts"][cases.FAILED] == 1
+    assert len(document["cases"]) == 1
+    assert document["known_limitations"] == [
+        {
+            "id": "QUAL03",
+            "source_case": "E46",
+            "status": "known_limitation",
+            "detail": limitation,
+        }
+    ]
+    assert report.validate(document) == []
+    paths = report.write(tmp_path, document, matrix, evaluation_id)
+    assert (
+        json.loads(Path(paths["report"]).read_text())["known_limitations"]
+        == (document["known_limitations"])
+    )
+    summary = report.summary(matrix, ("case:E46",), evaluation_id, cleanup_ok=True)
+    assert "| `QUAL03` | #7174 | assistant | 🚧 known_limitation |" in summary
+    assert "1 passed, 1 failed" not in summary
+
+    invalid = deepcopy(document)
+    invalid["known_limitations"][0]["detail"].pop("pod_observed")
+    assert any("pod_observed" in error for error in report.validate(invalid))
+    invalid = deepcopy(document)
+    invalid["known_limitations"][0]["status"] = "passed"
+    assert any("known_limitations" in error for error in report.validate(invalid))
+
+    matrix["E46"]["status"] = cases.PASSED
+    assert build()["status"] == cases.FAILED
+    assert any("QUAL03" in reason for reason in build()["reasons"])
+    matrix["E46"]["detail"] = {}
+    assert build()["known_limitations"] == []
+
+
+@pytest.mark.parametrize("unverified", ["worker", "foreign", "pod_seen"])
+def test_ac04_reservation_limitation_requires_controller_and_unobserved_pod(
+    monkeypatch, assistant_controller_case, unverified
+):
+    from tests.e2e.cli_uplift import assistant_fault_control, ports
+
+    manifest = assistant_controller_case[0]
+    monkeypatch.setattr(
+        live, "_journey_payload", lambda _cfg, _ctx: {"evaluation_id": "synthetic-run"}
+    )
+    monkeypatch.setattr(
+        live,
+        "_run_worker",
+        lambda *_args: lambda *_args: {
+            "success": True,
+            "detail": {
+                "lifecycle_verified": True,
+                "reservation_limitation": {"status": "known_limitation"},
+            },
+            "reservation_limitation": {"status": "known_limitation"},
+        },
+    )
+    proof = {
+        "controller_identity": "harness_controller",
+        "evaluation_id": "synthetic-run",
+        "creation_run_owned": True,
+        "reservation_persisted": True,
+        "pod_observed": False,
+        "observation_source": "reservation_and_pod_readback",
+        "reservation_id": "reservation-owned",
+    }
+    if unverified == "foreign":
+        proof["evaluation_id"] = "another-run"
+    if unverified == "pod_seen":
+        proof["pod_observed"] = True
+    controller = assistant_fault_control.AssistantFaultController(
+        inspect_reservations=None if unverified == "worker" else lambda **_scope: proof
+    )
+    drive = live._journey(None, {}, lambda *_args: None, fault_controller=controller)(
+        "assistant_sessions"
+    )
+    if unverified == "worker":
+        result = drive("i-owned", {"manifest": manifest})
+        assert "reservation_limitation" not in result
+        assert "reservation_limitation" not in result["detail"]
+    else:
+        with pytest.raises(ports.PortError, match="did not prove"):
+            drive("i-owned", {"manifest": manifest})
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "none",
+        "wrong_account",
+        "missing_usage",
+        "cleanup_failure",
+        "expired_token",
+        "instance_loss",
+        "assistant_unlisted",
+    ],
+)
+def test_ac05_default_legacy_and_unlisted_faults_do_not_inject_e47(fault):
+    from tests.e2e.cli_uplift import runner
+
+    if fault != "assistant_unlisted":
+        assert (
+            runner.parse_args(["--config", "synthetic.json", "--fault", fault]).fault
+            == fault
+        )
+    else:
+        with pytest.raises(SystemExit):
+            runner.parse_args(["--config", "synthetic.json", "--fault", fault])
+
+    matrix = cases.new_matrix(("assistant",))
+    matrix = {case_id: matrix[case_id] for case_id in ("E46", "E47")}
+    context = stage_context(matrix)
+    context["fault"] = fault
+    driven = []
+
+    def resolve(purpose):
+        driven.append(purpose)
+        if purpose == "assistant_sessions":
+            return lambda *_args: {
+                "success": True,
+                "detail": {"lifecycle_verified": True},
+            }
+        raise AssertionError("A non-assistant fault must not invoke E47")
+
+    stages.journeys_stage({}, {"journey": resolve})(context)
+    assert driven == ["assistant_sessions"]
+    assert matrix["E46"]["status"] == cases.PASSED
+    assert matrix["E47"]["status"] == cases.NOT_RUN
+    assert "explicit assistant fault" in matrix["E47"]["detail"]["detail"]
+
+
+def test_ac05_parser_defaults_to_no_injected_fault():
+    from tests.e2e.cli_uplift import runner
+
+    assert runner.parse_args(["--config", "synthetic.json"]).fault == "none"
+
+
+def test_ac06_report_indexes_fault_and_cleanup_without_granting_live_acceptance(
+    tmp_path,
+):
+    from tests.e2e.cli_uplift import report
+
+    matrix = cases.new_matrix(("case:E46", "case:E47"))
+    for case_id in ("E01", "C01"):
+        cases.record(matrix, case_id, cases.PASSED)
+    cleanup_seconds = {
+        f"{user}:{slot}": 2.5 for user in ("a1", "a2", "b1") for slot in (1, 2)
+    }
+    cases.record(
+        matrix,
+        "E46",
+        cases.PASSED,
+        {
+            "lifecycle_verified": True,
+            "cleanup_seconds": cleanup_seconds,
+        },
+    )
+    cases.record(
+        matrix,
+        "E47",
+        cases.PASSED,
+        {
+            "fault": "assistant_worker_loss",
+            "outcome": "interrupted",
+            "accounting_status": "unresolved",
+            "fault_proof": {
+                "old_lease_write_denied": True,
+                "access_token": "synthetic-secret",
+            },
+        },
+    )
+    evaluation_id = "adp-e2e-20260915-143022-a1b2c3"
+    expected = "a" * 40
+
+    def build(*, preflight=None, cleanup_ok=True):
+        return report.build(
+            matrix=matrix,
+            suites=("case:E46", "case:E47"),
+            config={"expected_revision": expected},
+            evaluation_id=evaluation_id,
+            attempt_id=evaluation_id + "-a1",
+            cleanup_ok=cleanup_ok,
+            timing={
+                "started_at": "2026-09-15T14:30:22Z",
+                "ended_at": "2026-09-15T14:30:23Z",
+                "duration_seconds": 1,
+            },
+            correlation={},
+            preflight=preflight,
+        )
+
+    document = build(preflight={"deployed_revision": expected})
+    assert report.validate(document) == []
+    assert document["status"] == cases.PASSED
+    assert len(document["assistant_qualification"]) == 2
+    lifecycle, fault = document["assistant_qualification"]
+    assert lifecycle == {
+        "source_case": "E46",
+        "qualification_status": "pending_operator_review",
+        "case_status": cases.PASSED,
+        "expected_revision": expected,
+        "deployed_revision": expected,
+        "cleanup_status": "complete",
+        "cleanup_seconds": cleanup_seconds,
+        "fault": None,
+        "outcome": None,
+        "accounting_status": None,
+        "fault_proof": None,
+    }
+    assert fault["source_case"] == "E47"
+    assert fault["qualification_status"] == "pending_operator_review"
+    assert fault["fault"] == "assistant_worker_loss"
+    assert fault["outcome"] == "interrupted"
+    assert fault["accounting_status"] == "unresolved"
+    assert fault["fault_proof"] == {"old_lease_write_denied": True}
+    paths = report.write(tmp_path, document, matrix, evaluation_id)
+    published = json.loads(Path(paths["report"]).read_text())
+    assert published["assistant_qualification"] == document["assistant_qualification"]
+    assert "synthetic-secret" not in json.dumps(published)
+
+    missing_revision = build(preflight={})
+    assert report.validate(missing_revision) == []
+    assert all(
+        row["deployed_revision"] is None
+        for row in missing_revision["assistant_qualification"]
+    )
+    assert all(
+        row["qualification_status"] == "pending_operator_review"
+        for row in missing_revision["assistant_qualification"]
+    )
+    incomplete = build(preflight={"deployed_revision": expected}, cleanup_ok=False)
+    assert incomplete["status"] != cases.PASSED
+    assert all(
+        row["cleanup_status"] == "failed"
+        for row in incomplete["assistant_qualification"]
+    )
+    matrix["E47"]["status"] = cases.FAILED
+    failed_fault = build(preflight={"deployed_revision": expected})
+    assert failed_fault["assistant_qualification"][1]["fault_proof"] is None
+    invalid = deepcopy(document)
+    invalid["assistant_qualification"][0]["qualification_status"] = "passed"
+    assert any("qualification_status" in error for error in report.validate(invalid))

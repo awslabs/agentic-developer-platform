@@ -340,8 +340,61 @@ aws ec2 describe-instances --region us-east-1 \
 ## Fault injection
 
 Supported injections: `wrong_account`, `missing_usage`, `cleanup_failure`,
-`expired_token`, `instance_loss`; `none` disables injection. These apply to the
-corresponding scenarios; a login checkpoint does not test inference usage.
+`expired_token`, `instance_loss`, `assistant_duplicate_delivery`,
+`assistant_disconnect`, `assistant_worker_loss`, `assistant_queue_unavailable`,
+and `assistant_supervisor_restart`. `none` disables injection and the assistant
+suite then runs E46 without E47. These apply to the corresponding scenarios;
+a login checkpoint does not test inference usage. Assistant fault selectors
+require a run-owned session; all but `assistant_disconnect` additionally require
+a controller-verified, run-scoped injection receipt. Live worker/queue actions
+remain unavailable until their exact permissions and ownership check are approved.
+The harness controller must be able to read the actual session owner, worker/pod
+identity, lease generation, and evaluation ID, then register the server-issued
+session and worker in the durable run manifest **before** any mutation. It must
+independently observe worker teardown for E46 (including membership revocation)
+and for cleanup; a session's TTL or mode alone is not proof of pod absence. E47
+requires an independently prepared live session because E46 ends all its sessions.
+
+The scoped controller action required per selector is: redeliver one identified
+notification or result at most three times; drop and reconnect only the run's
+client; stop only the run-owned worker before result commit and prove the old
+lease is fenced; pause only that run's queue consumer for at most 30 seconds and
+resume it; or restart only a run-owned supervisor and prove its previous lease
+cannot write. The operator must verify the exact service/RBAC permissions and
+approve any IAM change separately. No controller capability exists by default,
+and ordinary-user tokens never carry it. Shared queues and shared supervisors
+must not be mutated. If the controller cannot verify scope or independently
+clean up a run-owned session and worker, the fault is refused or cleanup is
+reported non-clean; neither a fabricated receipt nor TTL expiry is a pass.
+
+### Assistant qualification handoff (#6937)
+
+Only the authorized qualification operator runs these after merge. Verify the
+target revision, enabled persistent mode, renewed A1/A2/B1 fixtures and a
+run-owned membership before selecting `suites=assistant`. The controller must
+independently inspect run ownership, register the exact session and worker in
+the durable manifest, revoke the run-owned membership, observe worker teardown,
+and clean up both resources. E47 needs a separately prepared, run-owned
+persistent session: E46 explicitly ends its own sessions. For worker loss,
+duplicate delivery, queue outage or supervisor restart, verify the specific
+bounded action and IAM/RBAC scope described above before opting in. Do not
+grant ordinary-user clients those permissions or mutate shared consumers.
+
+Start with `fault=none` for E46, then use one explicit assistant fault per fresh
+run. Keep the immutable evaluation ID to resume or clean up an interrupted run.
+In the sanitized `report.json`, read `assistant_qualification` for each selected
+E46/E47 case: it preserves `expected_revision`, `deployed_revision`,
+`case_status`, the independently checked `cleanup_status`, E46 per-session
+`cleanup_seconds`, and E47 `fault`, `outcome`, `accounting_status` and
+`fault_proof`.
+Every row says `pending_operator_review`, even if its case passed; compare the
+case details and `known_limitations` against SES01–SES04, WARM03 and QUAL03
+under #6937. A missing deployed revision, unobserved teardown, unresolved
+reservation or residual manifest resource is not live acceptance. An E47 run
+without a prepared target or controller capability reports BLOCKED; E46 refuses
+to create sessions when revocation and teardown observation are unavailable.
+Record the exact missing capability, seek approval for any IAM/RBAC change
+separately, and do not substitute a fabricated receipt.
 
 ## Troubleshooting
 

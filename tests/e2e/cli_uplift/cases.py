@@ -736,6 +736,12 @@ def accept(matrix, names, *, cleanup_ok=True, stages=None):
         if offenders:
             reasons.append(f"{label}: " + ", ".join(offenders))
 
+    reservation = (matrix.get("E46") or {}).get("detail") or {}
+    if "reservation_limitation" in reservation:
+        reasons.append(
+            "known limitation: QUAL03 creation reservation has no observed pod"
+        )
+
     if not cleanup_ok:
         reasons.append("cleanup did not complete")
 

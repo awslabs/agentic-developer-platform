@@ -68,6 +68,8 @@ SUPERPLANE_RECOVERY_BLOCKER = (
 # first (they hold the ENI), then the things they referenced.
 ORDER = (
     "ec2_instance",
+    "assistant_worker",
+    "assistant_session",
     "iam_instance_profile",
     "iam_role",
     "security_group",

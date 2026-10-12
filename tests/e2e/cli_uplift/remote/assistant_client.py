@@ -57,7 +57,9 @@ def ordinary_env(home, environ=None):
     }
 
 
-def http_json(url, session, *, opener=None):
+def http_json(
+    url, session, *, opener=None, method="GET", body=None, expected_status=200
+):
     if not url.startswith("https://") or urllib.parse.urlsplit(url).username:
         raise ClientError(
             "Assistant HTTP requests require an HTTPS target without embedded credentials"
@@ -65,23 +67,41 @@ def http_json(url, session, *, opener=None):
     path = urllib.parse.urlsplit(url).path
     if any(segment in {"admin", "internal", "fault"} for segment in path.split("/")):
         raise ClientError("Ordinary assistant clients cannot request privileged routes")
+    if (
+        method not in {"GET", "POST", "PUT"}
+        or (method == "GET" and body is not None)
+        or (method == "PUT" and body is None)
+    ):
+        raise ClientError("Assistant HTTP method or body is invalid")
+    if body is not None and (
+        not isinstance(body, dict) or len(json.dumps(body)) > 8192
+    ):
+        raise ClientError("Assistant HTTP body exceeds limit or is invalid")
+
     if opener is None:
         try:
             from . import assistant_process
         except ImportError:
             import assistant_process
         with assistant_process.start(url, session, "http") as client:
-            return client.call("http")
+            if method == "GET" and expected_status == 200:
+                return client.call("http")
+            return client.call(
+                "http", method=method, document=body, expected_status=expected_status
+            )
     request = urllib.request.Request(
         url,
+        data=json.dumps(body).encode() if body is not None else None,
+        method=method,
         headers={
             "Authorization": "Bearer " + session.token(),
             "Accept": "application/json",
+            **({"Content-Type": "application/json"} if body is not None else {}),
         },
     )
     try:
         with opener(request, timeout=15) as response:
-            if response.status != 200:
+            if response.status != expected_status:
                 raise ClientError(f"Assistant HTTP request returned {response.status}")
             data = response.read(1024 * 1024 + 1)
             if len(data) > 1024 * 1024:

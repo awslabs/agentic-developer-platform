@@ -1,0 +1,766 @@
+{
+  "version": 2,
+  "issue": 7174,
+  "updated_at": "2026-10-11T23:45:01.719Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/lifecycle-driver",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Exercise real session and fault journeys instead of reporting them unimplemented",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t2",
+        "E46-c1",
+        "E46-t1",
+        "E47-c1",
+        "E47-t1"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "P2",
+      "title": "Make loss, duplication, stale writes, and delayed cleanup visible",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Keep injected faults opt-in and limited to resources this run owns",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Report the unresolved reservation edge without granting a pass",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "QUAL03-c1",
+        "QUAL03-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P5",
+      "title": "Keep other evaluations and existing fault choices unchanged",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Prepare traceable qualification evidence without starting a live run",
+      "status": "blocked",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-t1",
+        "AC-06-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P7",
+      "title": "Preserve both assistant implementations when integrating the current base",
+      "status": "in_progress",
+      "taskIds": [
+        "MERGE-c1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Drive ordered, interleaved E46 sessions through assistant transport",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_sessions.py"
+      ],
+      "note": "Existing implementation preserved; dispatcher tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise real session and fault journeys instead of reporting them unimplemented"
+      },
+      "commits": [
+        "e05ae5e"
+      ],
+      "started_at": "2026-10-11T22:26:43.241Z",
+      "finished_at": "2026-10-11T22:30:57.110Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; dispatcher tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run substituted-transport E46 dispatcher and bundle unit test",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise real session and fault journeys instead of reporting them unimplemented"
+      },
+      "started_at": "2026-10-11T22:30:57.110Z",
+      "finished_at": "2026-10-11T22:30:57.110Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Drive opt-in E47 delivery, reconnect, and worker fault journeys",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_faults.py"
+      ],
+      "note": "Existing implementation preserved; substituted fault tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise real session and fault journeys instead of reporting them unimplemented"
+      },
+      "commits": [
+        "0f9a955"
+      ],
+      "started_at": "2026-10-11T22:30:57.110Z",
+      "finished_at": "2026-10-11T22:41:44.008Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; substituted fault tests passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire both drivers into dispatcher, bundle, and case results",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/dispatcher.py",
+        "tests/e2e/cli_uplift/stages.py"
+      ],
+      "note": "Conflict resolution retains sessions, faults, streams and sources; dispatcher self-check passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise real session and fault journeys instead of reporting them unimplemented"
+      },
+      "started_at": "2026-10-11T22:41:44.008Z",
+      "finished_at": "2026-10-11T22:41:44.008Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Conflict resolution retains sessions, faults, streams and sources; dispatcher self-check passed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run substituted-transport E47 dispatcher and bundle unit test",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise real session and fault journeys instead of reporting them unimplemented"
+      },
+      "started_at": "2026-10-11T22:41:44.008Z",
+      "finished_at": "2026-10-11T22:41:44.008Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reconcile accepted turns and require observed sandbox destruction",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_sessions.py",
+        "tests/e2e/cli_uplift/remote/assistant_faults.py"
+      ],
+      "note": "Existing turn and teardown oracles preserved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make loss, duplication, stale writes, and delayed cleanup visible"
+      },
+      "commits": [
+        "3872f90"
+      ],
+      "started_at": "2026-10-11T22:57:58.673Z",
+      "finished_at": "2026-10-11T23:01:44.060Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Existing turn and teardown oracles preserved."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit test for committed-once or visible retryable reconciliation",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make loss, duplication, stale writes, and delayed cleanup visible"
+      },
+      "started_at": "2026-10-11T23:01:44.060Z",
+      "finished_at": "2026-10-11T23:01:44.060Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative unit test rejecting duplicate committed turns",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make loss, duplication, stale writes, and delayed cleanup visible"
+      },
+      "started_at": "2026-10-11T23:01:44.060Z",
+      "finished_at": "2026-10-11T23:01:44.060Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative unit test rejecting replay gaps and stale-lease writes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make loss, duplication, stale writes, and delayed cleanup visible"
+      },
+      "started_at": "2026-10-11T23:01:44.060Z",
+      "finished_at": "2026-10-11T23:01:44.060Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative unit test rejecting TTL-only cleanup evidence",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make loss, duplication, stale writes, and delayed cleanup visible"
+      },
+      "started_at": "2026-10-11T23:01:44.060Z",
+      "finished_at": "2026-10-11T23:01:44.060Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Authorize faults only through controller and owned manifest resources",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/assistant_fault_control.py"
+      ],
+      "note": "Host-only authorization boundary preserved; no permissions changed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep injected faults opt-in and limited to resources this run owns"
+      },
+      "commits": [
+        "e34c322"
+      ],
+      "started_at": "2026-10-11T23:01:44.060Z",
+      "finished_at": "2026-10-11T23:08:40.485Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Host-only authorization boundary preserved; no permissions changed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unit test for authorized run-owned controller fault",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Synthetic controller test passed; no live fault was injected.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep injected faults opt-in and limited to resources this run owns"
+      },
+      "started_at": "2026-10-11T23:08:40.485Z",
+      "finished_at": "2026-10-11T23:08:40.485Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic controller test passed; no live fault was injected."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative unit test refusing unowned fault targets before mutation",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep injected faults opt-in and limited to resources this run owns"
+      },
+      "started_at": "2026-10-11T23:08:40.485Z",
+      "finished_at": "2026-10-11T23:08:40.485Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run negative unit test denying ordinary-user fault requests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep injected faults opt-in and limited to resources this run owns"
+      },
+      "started_at": "2026-10-11T23:08:40.485Z",
+      "finished_at": "2026-10-11T23:08:40.485Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Report never-observed creation reservation as known limitation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/assistant_fault_control.py",
+        "tests/e2e/cli_uplift/live.py",
+        "tests/e2e/cli_uplift/stages.py"
+      ],
+      "note": "Existing non-PASS reservation reporting preserved.",
+      "planStep": {
+        "id": "P4",
+        "title": "Report the unresolved reservation edge without granting a pass"
+      },
+      "commits": [
+        "638621c"
+      ],
+      "started_at": "2026-10-11T23:08:40.485Z",
+      "finished_at": "2026-10-11T23:13:14.626Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Existing non-PASS reservation reporting preserved."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run negative unit test for never-observed pod and non-PASS verdict",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P4",
+        "title": "Report the unresolved reservation edge without granting a pass"
+      },
+      "started_at": "2026-10-11T23:13:14.626Z",
+      "finished_at": "2026-10-11T23:13:14.626Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Preserve original fault selectors and default none while adding assistant selectors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/assistant_fault_control.py",
+        "tests/e2e/cli_uplift/stages.py"
+      ],
+      "note": "Fault selectors and default preserved; regression tests passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep other evaluations and existing fault choices unchanged"
+      },
+      "commits": [
+        "a157203"
+      ],
+      "started_at": "2026-10-11T23:16:57.227Z",
+      "finished_at": "2026-10-11T23:21:08.394Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Fault selectors and default preserved; regression tests passed."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run offline guard, schema, and default-fault regression suite",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py",
+        "tests/unit/test_cli_uplift.py"
+      ],
+      "note": "Local workflow Python suites plus CLI regression: 1,532 passed. Ruff and schema parity passed. Required CI and pinned Terraform checks remain controller-owned.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep other evaluations and existing fault choices unchanged"
+      },
+      "started_at": "2026-10-11T23:21:08.394Z",
+      "finished_at": "2026-10-11T23:21:08.394Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Local workflow Python suites plus CLI regression: 1,532 passed. Ruff and schema parity passed. Required CI and pinned Terraform checks remain controller-owned."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Emit live-ready fault and cleanup evidence for qualification operator",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/report.py",
+        "tests/e2e/cli_uplift/report.schema.json",
+        "docs/regression-testing/cli-uplift-evaluation.md"
+      ],
+      "note": "Existing evidence index and pending-review handoff preserved.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prepare traceable qualification evidence without starting a live run"
+      },
+      "commits": [
+        "de3c9bf"
+      ],
+      "started_at": "2026-10-11T23:21:08.394Z",
+      "finished_at": "2026-10-11T23:27:46.481Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Existing evidence index and pending-review handoff preserved."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run authorized live assistant faults on qualification target",
+      "status": "blocked",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Not run. Deferred to #6937 operator after merge, target authorization, renewed fixtures, persistent-mode verification and scoped controller capabilities. Not a merge-conflict repair blocker.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prepare traceable qualification evidence without starting a live run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Deferred to #6937 operator after merge, target authorization, renewed fixtures, persistent-mode verification and scoped controller capabilities. Not a merge-conflict repair blocker."
+    },
+    {
+      "id": "E46-c1",
+      "kind": "code",
+      "criterion": "E46",
+      "title": "Enforce two sessions per user, isolation, lifecycle revocation, and cleanup timing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_sessions.py"
+      ],
+      "note": "Existing implementation preserved; live controller capability remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise real session and fault journeys instead of reporting them unimplemented"
+      },
+      "commits": [
+        "ac79c70"
+      ],
+      "started_at": "2026-10-11T22:41:44.008Z",
+      "finished_at": "2026-10-11T22:51:14.367Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; live controller capability remains unverified."
+    },
+    {
+      "id": "E46-t1",
+      "kind": "test",
+      "criterion": "E46",
+      "title": "Run session lifecycle and isolation substituted-transport unit tests",
+      "status": "done",
+      "covers": [
+        "E46-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise real session and fault journeys instead of reporting them unimplemented"
+      },
+      "started_at": "2026-10-11T22:51:14.367Z",
+      "finished_at": "2026-10-11T22:51:14.367Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "E47-c1",
+      "kind": "code",
+      "criterion": "E47",
+      "title": "Cover duplicate delivery, cursor replay, worker loss, queue outage, and supervisor restart",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_faults.py"
+      ],
+      "note": "Existing offline implementation preserved; live mutations remain unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise real session and fault journeys instead of reporting them unimplemented"
+      },
+      "commits": [
+        "6bb1080"
+      ],
+      "started_at": "2026-10-11T22:51:14.367Z",
+      "finished_at": "2026-10-11T22:57:58.673Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Existing offline implementation preserved; live mutations remain unverified."
+    },
+    {
+      "id": "E47-t1",
+      "kind": "test",
+      "criterion": "E47",
+      "title": "Run bounded fault journey substituted-transport unit tests",
+      "status": "done",
+      "covers": [
+        "E47-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Exercise real session and fault journeys instead of reporting them unimplemented"
+      },
+      "started_at": "2026-10-11T22:57:58.673Z",
+      "finished_at": "2026-10-11T22:57:58.673Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "QUAL03-c1",
+      "kind": "code",
+      "criterion": "QUAL03",
+      "title": "Preserve distinct limitation evidence for unobserved reservation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/cases.py",
+        "tests/e2e/cli_uplift/report.py",
+        "tests/e2e/cli_uplift/report.schema.json"
+      ],
+      "note": "Existing limitation row preserved; schema parity passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Report the unresolved reservation edge without granting a pass"
+      },
+      "commits": [
+        "a810480"
+      ],
+      "started_at": "2026-10-11T23:13:14.626Z",
+      "finished_at": "2026-10-11T23:16:57.227Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Existing limitation row preserved; schema parity passed."
+    },
+    {
+      "id": "QUAL03-t1",
+      "kind": "test",
+      "criterion": "QUAL03",
+      "title": "Run reservation limitation result-shape unit test",
+      "status": "done",
+      "covers": [
+        "QUAL03-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed in the merged working tree.",
+      "planStep": {
+        "id": "P4",
+        "title": "Report the unresolved reservation edge without granting a pass"
+      },
+      "started_at": "2026-10-11T23:16:57.227Z",
+      "finished_at": "2026-10-11T23:16:57.227Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run offline qualification evidence and operator-handoff unit tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py",
+        "tests/unit/test_cli_uplift.py"
+      ],
+      "note": "Passed in the merged working tree; does not establish live acceptance.",
+      "planStep": {
+        "id": "P6",
+        "title": "Prepare traceable qualification evidence without starting a live run"
+      },
+      "started_at": "2026-10-11T23:27:46.481Z",
+      "finished_at": "2026-10-11T23:27:46.481Z",
+      "run_id": "orch:ca072aaf-3ba9-5819-9cf0-020aacafc164",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the merged working tree; does not establish live acceptance."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "Preserve story and current base behavior",
+      "title": "Resolve the prepared base merge without dropping assistant drivers",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-05-c1"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/remote/dispatcher.py",
+        "tests/unit/test_cli_uplift.py"
+      ],
+      "note": "Resolved all three conflict regions in two files, retained all driver registrations, reconciled missing-driver expectations, and staged only those resolutions. No unmerged index entries remain; no commit was created.",
+      "planStep": {
+        "id": "P7",
+        "title": "Preserve both assistant implementations when integrating the current base"
+      },
+      "started_at": "2026-10-11T23:45:01.719Z",
+      "finished_at": "2026-10-11T23:45:01.719Z",
+      "run_id": "0a04ac81-405b-5bef-bbc9-84e18fa4f9f1",
+      "attempt": 1,
+      "checkpoint_note": "Resolved all three conflict regions in two files, retained all driver registrations, reconciled missing-driver expectations, and staged only those resolutions. No unmerged index entries remain; no commit was created."
+    }
+  ]
+}

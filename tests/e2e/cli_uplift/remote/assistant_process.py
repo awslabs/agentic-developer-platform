@@ -368,16 +368,38 @@ def worker():
                 path = urllib.parse.urlunsplit(
                     ("", "", parsed.path or "/", parsed.query, "")
                 )
+                method = request.get("method", "GET")
+                body = request.get("document")
+                if (
+                    method not in {"GET", "POST", "PUT"}
+                    or (method == "GET" and body is not None)
+                    or (method == "PUT" and body is None)
+                ):
+                    raise assistant_client.ClientError(
+                        "Assistant HTTP method or body is invalid"
+                    )
+                if body is not None and (
+                    not isinstance(body, dict) or len(json.dumps(body)) > 8192
+                ):
+                    raise assistant_client.ClientError(
+                        "Assistant HTTP body exceeds limit or is invalid"
+                    )
                 client.request(
-                    "GET",
+                    method,
                     path,
+                    body=json.dumps(body) if body is not None else None,
                     headers={
                         "Authorization": "Bearer " + session.token(),
                         "Accept": "application/json",
+                        **(
+                            {"Content-Type": "application/json"}
+                            if body is not None
+                            else {}
+                        ),
                     },
                 )
                 response = client.getresponse()
-                if response.status != 200:
+                if response.status != request.get("expected_status", 200):
                     raise assistant_client.ClientError(
                         f"Assistant HTTP request returned {response.status}"
                     )

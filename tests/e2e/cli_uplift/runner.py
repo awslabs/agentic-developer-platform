@@ -68,6 +68,11 @@ FAULTS = (
     "missing_usage",
     "cleanup_failure",
     "expired_token",
+    "assistant_duplicate_delivery",
+    "assistant_disconnect",
+    "assistant_worker_loss",
+    "assistant_queue_unavailable",
+    "assistant_supervisor_restart",
     "instance_loss",
 )
 

@@ -85,6 +85,55 @@
         }
       }
     },
+    "known_limitations": {
+      "type": "array",
+      "description": "Separate qualification findings; not matrix cases and not counted as passes. Optional for historical reports.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "source_case", "status", "detail"],
+        "properties": {
+          "id": { "enum": ["QUAL03"] },
+          "source_case": { "enum": ["E46"] },
+          "status": { "enum": ["known_limitation"] },
+          "detail": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["criterion", "status", "reservation_recorded", "pod_observed", "observation_source", "reservation_id"],
+            "properties": {
+              "criterion": { "enum": ["QUAL03"] },
+              "status": { "enum": ["known_limitation"] },
+              "reservation_recorded": { "enum": [true] },
+              "pod_observed": { "enum": [false] },
+              "observation_source": { "enum": ["reservation_and_pod_readback"] },
+              "reservation_id": { "type": "string", "pattern": "^.{1,128}$" }
+            }
+          }
+        }
+      }
+    },
+    "assistant_qualification": {
+      "type": "array",
+      "description": "Sanitized pointers to assistant case evidence for post-merge qualification; never an automatic acceptance verdict. Optional for historical reports.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source_case", "qualification_status", "case_status", "expected_revision", "deployed_revision", "cleanup_status", "cleanup_seconds", "fault", "outcome", "accounting_status", "fault_proof"],
+        "properties": {
+          "source_case": { "enum": ["E46", "E47"] },
+          "qualification_status": { "enum": ["pending_operator_review"] },
+          "case_status": { "enum": ["passed", "failed", "blocked", "not_run"] },
+          "expected_revision": { "type": ["string", "null"] },
+          "deployed_revision": { "type": ["string", "null"] },
+          "cleanup_status": { "enum": ["complete", "failed"] },
+          "cleanup_seconds": { "type": ["object", "null"] },
+          "fault": { "enum": [null, "assistant_duplicate_delivery", "assistant_disconnect", "assistant_worker_loss", "assistant_queue_unavailable", "assistant_supervisor_restart"] },
+          "outcome": { "enum": [null, "completed", "interrupted"] },
+          "accounting_status": { "enum": [null, "not_used", "settled", "unresolved"] },
+          "fault_proof": { "type": ["object", "null"] }
+        }
+      }
+    },
     "cleanup": {
       "enum": ["complete", "failed"],
       "description": "`failed` forces status to failed even when every case passed."

@@ -100,6 +100,66 @@ def sanitize_command(argv):
     return " ".join(parts)
 
 
+def qualification_rows(matrix):
+    entry = matrix.get("E46") or {}
+    limitation = (entry.get("detail") or {}).get("reservation_limitation")
+    if not isinstance(limitation, dict):
+        return []
+    return [
+        {
+            "id": "QUAL03",
+            "source_case": "E46",
+            "status": "known_limitation",
+            "detail": redact(limitation),
+        }
+    ]
+
+
+def assistant_qualification_rows(matrix, config, preflight, cleanup_ok):
+    revision = (preflight or {}).get("deployed_revision")
+    rows = []
+    for case_id in ("E46", "E47"):
+        entry = matrix.get(case_id)
+        if entry is None:
+            continue
+        detail = entry.get("detail") or {}
+        verified = entry["status"] == cases.PASSED
+        rows.append(
+            redact(
+                {
+                    "source_case": case_id,
+                    "qualification_status": "pending_operator_review",
+                    "case_status": entry["status"],
+                    "expected_revision": config.get("expected_revision"),
+                    "deployed_revision": revision,
+                    "cleanup_status": "complete" if cleanup_ok else "failed",
+                    "cleanup_seconds": (
+                        detail.get("cleanup_seconds")
+                        if verified and case_id == "E46"
+                        else None
+                    ),
+                    "fault": detail.get("fault")
+                    if verified and case_id == "E47"
+                    else None,
+                    "outcome": detail.get("outcome")
+                    if verified and case_id == "E47"
+                    else None,
+                    "accounting_status": (
+                        detail.get("accounting_status")
+                        if verified and case_id == "E47"
+                        else None
+                    ),
+                    "fault_proof": (
+                        detail.get("fault_proof")
+                        if verified and case_id == "E47"
+                        else None
+                    ),
+                }
+            )
+        )
+    return rows
+
+
 def build(
     *,
     matrix,
@@ -147,6 +207,10 @@ def build(
         "partial": not cases.is_full(suites),
         "counts": cases.tally(matrix),
         "cases": rows,
+        "known_limitations": qualification_rows(matrix),
+        "assistant_qualification": assistant_qualification_rows(
+            matrix, config, preflight, cleanup_ok
+        ),
         "cleanup": "complete" if cleanup_ok else "failed",
         "expected_revision": config.get("expected_revision"),
         "harness_commit": config.get("harness_commit"),
@@ -273,6 +337,11 @@ def summary(
         icon = ICONS.get(entry["status"], entry["status"])
         lines.append(
             f"| `{case_id}` | {case.owner} | {case.suite} | {icon} {entry['status']}{note} | {case.summary} |"
+        )
+    for row in qualification_rows(matrix):
+        lines.append(
+            f"| `{row['id']}` | #7174 | assistant | 🚧 known_limitation | "
+            "Creation reservation has no observed pod (source E46; proof in report.json) |"
         )
     return "\n".join(lines) + "\n"
 

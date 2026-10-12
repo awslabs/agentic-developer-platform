@@ -85,7 +85,9 @@ on:
         description: 'Bounded fault injection, to prove the evaluation fails loudly'
         required: false
         type: choice
-        options: [none, wrong_account, missing_usage, cleanup_failure, expired_token, instance_loss]
+        options: [none, wrong_account, missing_usage, cleanup_failure, expired_token, instance_loss,
+                  assistant_duplicate_delivery, assistant_disconnect, assistant_worker_loss,
+                  assistant_queue_unavailable, assistant_supervisor_restart]
         default: none
   workflow_call:
     outputs:
