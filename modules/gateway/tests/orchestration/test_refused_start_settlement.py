@@ -129,3 +129,31 @@ async def test_refused_start_is_settled_after_the_abandoned_claim_was_released(s
     report = await observe_results(session, run_store=object())
     await session.refresh(node)
     assert node.state == "failed", report.reasons
+
+
+@pytest.mark.parametrize(
+    ("block_code", "retryable", "expected_state"),
+    [
+        ("delivery_recovery_required", False, "failed"),  # a redelivered pod found the vanished owner's spool (#7511)
+        ("delivery_recovery_required", True, "running"),
+        ("report_spool_unavailable", False, "running"),  # another refusal after start is not liveness evidence
+        (None, None, "running"),
+    ],
+)
+async def test_started_worker_that_vanished_is_settled_by_the_redelivered_refusal(session, monkeypatch, block_code, retryable, expected_state):
+    node, run_id = await _running_story(session)
+    row = {**_refused_row(node, block_code=block_code, retryable=retryable), "worker_started": True}
+    monkeypatch.setattr("src.orchestration.delivery_adoption.observe_historical_delivery", AsyncMock(return_value=None))
+    monkeypatch.setattr("src.orchestration.results.run_result_for_assignment", AsyncMock(return_value=row))
+    monkeypatch.setattr("src.orchestration.results.protected_failure_for_assignment", AsyncMock(return_value=None))
+    monkeypatch.setattr("src.orchestration.policy_admission.load_in_force_policy", AsyncMock(return_value=AdmissionInputs(_policy(), 1)))
+    report = await observe_results(session, run_store=object())
+    await session.refresh(node)
+    assert node.state == expected_state, report.reasons
+    if expected_state == "failed":
+        decision = (
+            await session.scalars(
+                select(OrchestrationDecision).where(OrchestrationDecision.node_id == node.id, OrchestrationDecision.to_state == "failed")
+            )
+        ).first()
+        assert "disappeared" in (decision.reason or "")

@@ -398,6 +398,27 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                 if row is None:
                     row = await protected_failure_for_assignment(node=node, dispatch=dispatch)
                     authenticated_assignment = row is not None
+                elif (
+                    row.get("status") == "in_progress"
+                    and row.get("worker_started")
+                    and row.get("block_code") == "delivery_recovery_required"
+                    and row.get("retryable") is False
+                ):
+                    # #7511: the worker acknowledged /started and then vanished without
+                    # a terminal report. SQS redelivers its message only once the pod's
+                    # visibility heartbeat has stopped, and the redelivered pod found the
+                    # acknowledged owner's spool and refused to take over. That refusal
+                    # is positive evidence the owner is gone; without it the execution
+                    # stayed active until the six-hour watchdog burned another attempt.
+                    row = {
+                        "tenant_id": node.org_id,
+                        "engine_node_id": node.id,
+                        "engine_attempt": node.attempts,
+                        "status": "failed",
+                        "status_source": "owner_vanished",
+                        "terminal_outcome": "failed",
+                        "failure_reason": "delivery_recovery_required",
+                    }
                 elif row.get("status") == "in_progress" and not row.get("worker_started"):
                     # #7393: an assignment whose worker never acknowledged /started can
                     # never produce the terminal receipt this branch waits for. The
@@ -518,6 +539,11 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         detail = (
                             "Worker did not start before the startup deadline; dispatch cancelled. "
                             "Resume after resolving startup to retry within the accepted limits."
+                        )
+                    elif row.get("status_source") == "owner_vanished":
+                        detail = (
+                            "Worker acknowledged its start and then disappeared; a redelivered worker refused to take over "
+                            "(delivery_recovery_required). Resume to retry within the accepted limits."
                         )
                     elif row.get("status_source") == "refused_start":
                         detail = (
