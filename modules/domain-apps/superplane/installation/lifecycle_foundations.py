@@ -30,12 +30,13 @@ def validate(env):
         "Lifecycle policy must contain bounded UTF-8 JSON",
     )
     from .runtime_approval import decode_json
-    from workspace_provisioning.lifecycle_policy import LifecyclePolicy
+    from workspace_provisioning.lifecycle_policy import select_policy
 
     document = decode_json(raw.encode())
     require(
         isinstance(document, dict)
-        and set(document) == {"version", "tenants"}
+        and {"version", "tenants"} <= set(document)
+        and not set(document) - {"version", "tenants", "workspace_policies"}
         and type(document["version"]) is int
         and document["version"] == 1
         and isinstance(document["tenants"], dict)
@@ -43,7 +44,7 @@ def validate(env):
         "Lifecycle policy must name only this immutable domain organization",
     )
     try:
-        policy = LifecyclePolicy.model_validate(document["tenants"][env["org_id"]])
+        policy = select_policy(document, env["org_id"])
     except Exception:
         raise Refusal(
             "Lifecycle policy does not satisfy the maintained runtime schema"
@@ -63,6 +64,14 @@ def validate(env):
         and policy.operation_max_runtime_seconds <= worker["active_deadline_seconds"],
         "Lifecycle provider sessions need more than 900 seconds within the worker deadline",
     )
+    for workspace in document.get("workspace_policies", {}).get(env["org_id"], {}):
+        scoped = select_policy(document, env["org_id"], workspace)
+        require(
+            900
+            < scoped.operation_max_runtime_seconds
+            <= worker["active_deadline_seconds"],
+            "Workspace policy runtime exceeds the installed worker deadline",
+        )
     state = config["state"]
     require(
         isinstance(state, dict) and set(state) == {"storage_class", "capacity"},

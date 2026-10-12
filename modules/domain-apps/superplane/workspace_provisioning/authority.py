@@ -11,7 +11,7 @@ from account_factory.modes import (
 )
 
 from .artifacts import digest
-from .lifecycle_policy import policy_document, policy_digest
+from .lifecycle_policy import policy_document, policy_digest, select_policy
 from .preview import preview_workspace
 from .runtime_config import LifecycleRefused, validate_runtime_config
 
@@ -48,7 +48,7 @@ async def current_operation(operation, context):
     return current
 
 
-def load_policy(context, org_id):
+def load_policy(context, org_id, workspace_id=None):
     path = getattr(context, "policy_file", None)
     if path:
         path = Path(path)
@@ -65,7 +65,10 @@ def load_policy(context, org_id):
             document.get("tenants"), dict
         ):
             raise LifecycleRefused("lifecycle policy document is invalid")
-        policy = document["tenants"].get(org_id)
+        try:
+            policy = policy_document(select_policy(document, org_id, workspace_id))
+        except (ValueError, TypeError) as error:
+            raise LifecycleRefused("lifecycle workspace policy is invalid") from error
     elif getattr(context, "policy_fixture", None) is True:
         policy = context.policy
     else:
@@ -86,7 +89,9 @@ def validated_request(operation, context):
         org_id=operation.grant.lease.org_id,
         workspace_id=operation.grant.lease.workspace_id,
     )
-    policy = load_policy(context, operation.grant.lease.org_id)
+    policy = load_policy(
+        context, operation.grant.lease.org_id, operation.grant.lease.workspace_id
+    )
     if parameters["lifecycle_policy_sha256"] != policy_digest(policy):
         raise LifecycleRefused("approved lifecycle policy changed")
     config = validate_runtime_config(policy["runtime"])

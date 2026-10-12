@@ -101,3 +101,46 @@ def policy_document(value):
 
 def policy_digest(value):
     return digest(policy_document(value))
+
+
+def select_policy(document, org_id, workspace_id=None):
+    """Select an installer-owned workspace policy without changing legacy digests.
+
+    Profiles are complete policies keyed by both tenant and immutable workspace.
+    They are not caller overrides and cannot change the management identity.
+    """
+    if (
+        not isinstance(document, dict)
+        or set(document) - {"version", "tenants", "workspace_policies"}
+        or type(document.get("version")) is not int
+        or document["version"] != 1
+        or not isinstance(document.get("tenants"), dict)
+    ):
+        raise ValueError("invalid lifecycle policy document")
+    profiles = document.get("workspace_policies", {})
+    if not isinstance(profiles, dict) or set(profiles) - set(document["tenants"]):
+        raise ValueError("workspace policies require an installed tenant")
+    selected = None
+    for tenant, entries in profiles.items():
+        if not isinstance(entries, dict):
+            raise ValueError("workspace policies must be keyed by workspace UUID")
+        parent = LifecyclePolicy.model_validate(document["tenants"][tenant])
+        for workspace, value in entries.items():
+            if not isinstance(workspace, str) or str(UUID(workspace)) != workspace:
+                raise ValueError("workspace policy identity is not canonical")
+            policy = LifecyclePolicy.model_validate(value)
+            if any(
+                getattr(policy, key) != getattr(parent, key)
+                for key in (
+                    "adp_org_id",
+                    "aws_organization_id",
+                    "management_account_id",
+                    "management_cluster",
+                )
+            ):
+                raise ValueError("workspace policy changed management identity")
+            if tenant == str(org_id) and workspace == str(workspace_id):
+                selected = policy
+    if str(org_id) not in document["tenants"]:
+        raise ValueError("no lifecycle policy for this organization")
+    return selected or LifecyclePolicy.model_validate(document["tenants"][str(org_id)])

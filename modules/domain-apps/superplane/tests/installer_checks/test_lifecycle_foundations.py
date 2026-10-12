@@ -492,3 +492,29 @@ def test_lock_recovery_waits_for_existing_storage_probe(setup):
     with pytest.raises(Refusal, match="nonterminal"):
         Installer.recover_lock(installer, installer.run_id)
     installer.release_lock.assert_not_called()
+
+
+def test_scoped_policy_retains_default_and_validates_worker_deadline(setup):
+    env, _ = setup
+    document = json.loads(env[owner.KEY]["policy_json"])
+    original = copy.deepcopy(document["tenants"][env["org_id"]])
+    profile = copy.deepcopy(original)
+    profile["permitted_regions"] = ["us-west-2"]
+    document["workspace_policies"] = {
+        env["org_id"]: {"00000000-0000-5000-8000-000000000001": profile}
+    }
+
+    def save():
+        raw = json.dumps(document)
+        env[owner.KEY]["policy_json"] = raw
+        env["paid_worker"]["lifecycle_policy_sha256"] = hashlib.sha256(
+            raw.encode()
+        ).hexdigest()
+
+    save()
+    owner.validate(env)
+    assert document["tenants"][env["org_id"]] == original
+    profile["operation_max_runtime_seconds"] = 7200
+    save()
+    with pytest.raises(Refusal, match="deadline"):
+        owner.validate(env)

@@ -1185,3 +1185,33 @@ administration authority. Only its consumed immutable retry receipt confers
 worker authority; original decisions, expiry, attempt limits and exact-plan apply
 approval remain intact. See [planning recovery](docs/planning-start-recovery.md)
 and [budget confirmation](docs/planning-budget-amendments.md).
+
+
+### Workspace policy selection across AWS regions
+
+The installation may supply complete `workspace_policies` alongside the legacy
+`tenants` policy map. Profiles are keyed by domain organization UUID and immutable
+request-derived workspace UUID. They select that workspace's regional AZ defaults,
+retained KMS key, scoped provider, bootstrap actors and runtime. Unlisted workspaces
+retain the original tenant policy and its exact approval digest. Profiles cannot
+change the tenant's ADP identity, AWS organization or management cluster/account.
+API preview, continuation, execution and retirement select the same scoped policy.
+
+The workspace region is independent from the Terraform backend and management
+regions. Provider policy `state_region` selects only the lock table, while
+`management_region` grants only management NAT observation there. The public
+bootstrap recipe accepts an explicit management NAT `region`; workspace reads and
+mutations remain in the approved target region. Provider enrollment stores its
+record in the management region and reads the target region's exact secret ARN.
+Existing configurations omit these fields and retain their prior behavior.
+
+This is configured regional capability, not a claim that every AWS region or
+live workspace is verified. Regional EKS versions/images, quotas, account opt-in,
+KMS keys and exact provider authorization must be checked before admission.
+
+Account registration continues to constrain personal vault references. An
+installation-owned `spda1:` handle is selected by the protected workspace policy
+and enrolled for the exact request/workspace/account, rather than added to the
+account's personal-vault reference list. This does not resolve or authorize the
+handle at preview: the current protected Gateway enrollment, beneficiary, role,
+policy, version and session checks remain mandatory before execution.

@@ -80,3 +80,48 @@ run "session_tag_trust_uses_supported_conditions" {
     error_message = "ExternalId must protect AssumeRole while both actions retain exact principal and session-tag restrictions."
   }
 }
+
+run "workspace_and_management_regions_are_independent" {
+  command = apply
+  variables {
+    aws_region                 = "us-west-2"
+    state_region               = "us-east-1"
+    management_region          = "us-east-1"
+    node_image_repository_arns = ["arn:aws:ecr:us-east-1:111122223333:repository/reviewed-controller"]
+    execution = {
+      kms_key_arn                   = "arn:aws:kms:us-west-2:111122223333:key/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+      actor_role_arns               = ["arn:aws:iam::111122223333:role/registrar", "arn:aws:iam::111122223333:role/installer", "arn:aws:iam::111122223333:role/supervisor"]
+      state_bucket                  = "fixture-state"
+      lock_table                    = "fixture-locks"
+      validation_image_id           = "ami-0123456789abcdef0"
+      validation_instance_type      = "t3.small"
+      validation_subnet_id          = "subnet-0123456789abcdef0"
+      validation_security_group_ids = ["sg-0123456789abcdef0"]
+    }
+  }
+  assert {
+    condition     = alltrue([for statement in jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement : !contains(statement.Action, "dynamodb:DescribeTable") && !contains(statement.Action, "dynamodb:PutItem") || statement.Resource == "arn:aws:dynamodb:us-east-1:111122223333:table/fixture-locks"])
+    error_message = "State locks must stay in their configured region."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && length(local.execution_policy.Statement) == 49 && jsonencode(local.execution_policy.Statement[48].Action) == jsonencode(["ec2:DescribeNatGateways"]) && local.execution_policy.Statement[48].Condition.StringEquals["aws:RequestedRegion"] == "us-east-1"
+    error_message = "Only NAT observation may read the management region."
+  }
+  assert {
+    condition     = alltrue([for policy in aws_iam_policy.execution : length(policy.policy) <= 6144])
+    error_message = "Regional provider shards must fit AWS policy limits."
+  }
+  assert {
+    condition     = length([for statement in jsondecode(aws_iam_policy.child_boundary.policy).Statement : statement if contains(statement.Action, "ecr:GetAuthorizationToken") && try(contains(statement.Condition.StringEquals["aws:RequestedRegion"], "us-east-1"), false)]) == 1
+    error_message = "Regional nodes need token access for the exact reviewed image regions."
+  }
+}
+
+run "additional_gateway_provider_grant_is_exact" {
+  command = apply
+  variables { gateway_access_enabled = true }
+  assert {
+    condition     = length(aws_iam_policy.gateway_access) == 1 && aws_iam_role_policy_attachment.gateway_access[0].role == "gateway" && jsondecode(aws_iam_policy.gateway_access[0].policy).Statement[0].Resource == aws_iam_role.provider.arn && jsondecode(aws_iam_policy.gateway_access[0].policy).Statement[3].Resource == aws_secretsmanager_secret.external_id.arn
+    error_message = "Additional Gateway access must name only this provider role and exact secret."
+  }
+}

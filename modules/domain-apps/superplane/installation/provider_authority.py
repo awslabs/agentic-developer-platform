@@ -157,7 +157,7 @@ def enroll(
 ):
     require(
         isinstance(document, dict)
-        and set(document)
+        and set(document) - {"management_region"}
         == {
             "version",
             "environment",
@@ -230,6 +230,11 @@ def enroll(
     elif not revoke:
         require(value["generation"] == 1)
     account, region = value["account_id"], value["region"]
+    management_region = document.get("management_region", region)
+    require(
+        isinstance(management_region, str)
+        and re.fullmatch(r"[a-z]{2}(-[a-z]+)+-[0-9]+", management_region)
+    )
     caller = session.client("sts", region_name=region).get_caller_identity()
     operator = document["operator_role_arn"]
     require(
@@ -247,7 +252,7 @@ def enroll(
     require(
         owner["Arn"] == operator and owner["RoleId"] == document["operator_role_id"]
     )
-    ddb = session.client("dynamodb", region_name=region)
+    ddb = session.client("dynamodb", region_name=management_region)
     table = f"adp-{environment}-superplane-provider-authorities"
     key = {"record_id": {"S": value["credential_id"]}}
     expected = {
@@ -306,7 +311,7 @@ def enroll(
         [version for version, stages in versions.items() if "AWSCURRENT" in stages]
         == [value["secret_version"]]
     )
-    response = session.client("s3", region_name=region).get_object(
+    response = session.client("s3", region_name=management_region).get_object(
         Bucket=f"adp-terraform-state-{account}",
         Key=f"domain-routes/{environment}/superplane/public-route.json",
     )
@@ -322,12 +327,12 @@ def enroll(
         and route.get("enabled") is True
         and route.get("installation_id") == value["installation_id"]
     )
-    cluster = session.client("eks", region_name=region).describe_cluster(
+    cluster = session.client("eks", region_name=management_region).describe_cluster(
         name=document["management_cluster"]
     )["cluster"]
     require(
         cluster["arn"]
-        == f"arn:aws:eks:{region}:{account}:cluster/{document['management_cluster']}"
+        == f"arn:aws:eks:{management_region}:{account}:cluster/{document['management_cluster']}"
         and cluster["status"] == "ACTIVE"
     )
     configured = config_reader(document["gateway_namespace"], cluster)
@@ -357,7 +362,7 @@ def enroll(
         and binding["worker_namespace"] == route["namespace"]
     )
     require(re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", document["registry_table"]))
-    registry = session.client("ssm", region_name=region).get_parameter(
+    registry = session.client("ssm", region_name=management_region).get_parameter(
         Name=f"/adp/{environment}/gateway/agent-registry-table"
     )["Parameter"]["Value"]
     require(registry == document["registry_table"])

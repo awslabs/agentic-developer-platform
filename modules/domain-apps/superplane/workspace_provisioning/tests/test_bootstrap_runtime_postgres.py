@@ -76,7 +76,7 @@ def bootstrap_harness(tmp_path_factory, request):
         yield harness
 
 
-@pytest.mark.parametrize("public_api", [False, True])
+@pytest.mark.parametrize("public_api", [False, True, "regional"])
 def test_production_bootstrap_composer_registers_with_retained_sts_and_revoked_grants(
     bootstrap_harness, tmp_path, monkeypatch, public_api
 ):
@@ -122,6 +122,8 @@ def test_production_bootstrap_composer_registers_with_retained_sts_and_revoked_g
             "vpc_id": "vpc-0123456789abcdef0",
             "nat_gateway_ids": ["nat-0123456789abcdef0"],
         }
+        if public_api == "regional":
+            config["management_public_access"]["region"] = "eu-west-1"
         outputs.update(
             cluster_endpoint_public_access=True,
             cluster_endpoint_public_access_cidrs=["52.22.137.37/32"],
@@ -288,7 +290,26 @@ def test_production_bootstrap_composer_registers_with_retained_sts_and_revoked_g
 
             def client(self, service, **kwargs):
                 assert service in ({"eks", "ec2", "sts"} if public_api else {"eks"})
-                return cloud
+                region = kwargs.get("region_name", identities.REGION)
+
+                class RegionalClient:
+                    def __getattr__(self, method):
+                        attribute = getattr(cloud, method)
+                        if not callable(attribute):
+                            return attribute
+
+                        def invoke(*args, **arguments):
+                            expected = identities.REGION
+                            if service == "ec2" and method == "describe_nat_gateways":
+                                expected = config["management_public_access"].get(
+                                    "region", expected
+                                )
+                            assert region == expected
+                            return getattr(cloud, method)(*args, **arguments)
+
+                        return invoke
+
+                return RegionalClient()
 
         provider = Session("provider")
         actors, credentials, requests = [], [], []
@@ -420,10 +441,10 @@ def test_production_bootstrap_composer_registers_with_retained_sts_and_revoked_g
         )
         assert outcome.ready, repr(outcome.refusal)
         endpoint_kinds = {item.kind for item in outcome.inventory.prerequisites}
-        assert ("EksPublicEndpoint" in endpoint_kinds) is public_api
-        assert (
-            "SecurityGroupRule/cluster-endpoint" in endpoint_kinds
-        ) is not public_api
+        assert ("EksPublicEndpoint" in endpoint_kinds) is bool(public_api)
+        assert ("SecurityGroupRule/cluster-endpoint" in endpoint_kinds) is not bool(
+            public_api
+        )
         anchor = await bootstrap_result_anchor(operation, context, outcome)
         assert (
             anchor["registration"]["namespace_uid"]
