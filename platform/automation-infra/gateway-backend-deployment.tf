@@ -60,6 +60,9 @@ locals {
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/agent-gateway/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/webhook-ingress/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gitlab/oidc-client-id",
+    # The clean-room evaluations run as this identity and bind themselves to the
+    # dev account before touching anything.
+    "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/platform/account-id",
   ]
   gateway_backend_ssm_write = [for name in [
     "internal-alb-arn", "internal-alb-dns", "internal-alb-security-group-ids",
@@ -84,6 +87,9 @@ locals {
     "cloudwatch:DescribeAlarms", "cloudfront:GetDistributionConfig",
     "elasticloadbalancing:DescribeLoadBalancers", "elasticloadbalancing:DescribeTags",
     "apigateway:GET",
+    # Direct token counting is the evaluation's independent reference for the
+    # gateway's count_tokens answer; it reads nothing and writes nothing.
+    "bedrock:CountTokens",
   ]
 }
 
