@@ -706,6 +706,22 @@ export class ChatDataClient {
     });
   }
 
+  async publishToolCall(toolCallId: string, name: string, args: unknown): Promise<void> {
+    if (!identifier.safeParse(toolCallId).success || !identifier.safeParse(name).success) throw new ChatDataError('invalid_request');
+    const argsBytes = Buffer.byteLength(JSON.stringify(args));
+    const eventArgs = argsBytes <= 16_000 ? args : {
+      _adp_tool_event: { arguments_omitted: true, utf8_bytes: argsBytes, limit_bytes: 16_000 },
+    };
+    await this.#withBinding(async binding => {
+      if (binding.session_mode !== 'persistent' || !this.#crewRunId) throw new ChatDataError('scope_mismatch');
+      await this.#request('tool-events', JSON.stringify({ run_id: binding.run_id, session_id: binding.session_id,
+        operation_id: `tool_${toolCallId}`, tool_call_id: toolCallId, name, args: eventArgs }), {
+        Authorization: `Bearer ${binding.capability}`, 'X-Adp-Workload-Token': await this.#readWorkloadToken(),
+        'x-agent-runid': this.#crewRunId,
+      }, false, 'model');
+    });
+  }
+
   async sessionRequest(operation: SessionOperation, sessionId: string, payload: Record<string, unknown> = {}): Promise<unknown> {
     if (!Object.hasOwn(sessionOperations, operation)) throw new ChatDataError('invalid_request');
     const allowed: readonly string[] = sessionOperations[operation];

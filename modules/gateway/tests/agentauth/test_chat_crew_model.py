@@ -1,5 +1,6 @@
 """A verified persistent pod cannot present another pod's crew run for inference."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -244,3 +245,150 @@ async def test_binding_is_rechecked_immediately_before_provider(bound, monkeypat
     response = await invoke(bound, bound.run_id)
     assert response.status_code == 404, response.text
     bound.provider.assert_not_awaited()
+
+
+async def test_tool_events_are_ordered_and_attributed_by_gateway(bound, monkeypatch):
+    published = []
+
+    async def create(authority, launch, operation_id, authorize):
+        await authorize()
+
+        async def publish(event):
+            await authorize()
+            published.append(event)
+
+        return SimpleNamespace(publish=publish)
+
+    monkeypatch.setattr(chat_model.ChatDeliveryRelay, "create", create)
+    response = await bound.client.post(
+        "/v1/chat/model/tool-events",
+        json={
+            "run_id": "run-user",
+            "session_id": "session-a",
+            "operation_id": "tool_call-1",
+            "tool_call_id": "call-1",
+            "name": "write_file",
+            "args": {"file_path": "/tmp/workspace/a.txt"},
+        },
+        headers={"Authorization": f"Bearer {bound.token}", "X-Adp-Workload-Token": "sandbox-token", "x-agent-runid": bound.run_id},
+    )
+    assert response.status_code == 200, response.text
+    assert published == [
+        {"event_type": "TOOL_CALL_START", "toolCallId": "call-1", "toolCallName": "write_file"},
+        {"event_type": "TOOL_CALL_ARGS", "toolCallId": "call-1", "delta": '{"file_path":"/tmp/workspace/a.txt"}'},
+        {"event_type": "TOOL_CALL_END", "toolCallId": "call-1"},
+    ]
+    assert "human" not in response.text
+
+
+@pytest.mark.parametrize("character", ["x", "界", "😀"])
+async def test_tool_event_utf8_boundary_and_omission_preserve_order(bound, monkeypatch, character):
+    published = []
+
+    async def create(authority, launch, operation_id, authorize):
+        await authorize()
+
+        async def publish(event):
+            await authorize()
+            published.append(event)
+
+        return SimpleNamespace(publish=publish)
+
+    monkeypatch.setattr(chat_model.ChatDeliveryRelay, "create", create)
+    headers = {"Authorization": f"Bearer {bound.token}", "X-Adp-Workload-Token": "sandbox-token", "x-agent-runid": bound.run_id}
+    empty = {"file_path": "/tmp/workspace/a.txt", "content": ""}
+    remaining = 16_000 - len(json.dumps(empty, separators=(",", ":")).encode())
+    content = character * (remaining // len(character.encode())) + "x" * (remaining % len(character.encode()))
+    for size in (15_999, 16_000, 16_001):
+        published.clear()
+        args = {**empty, "content": "x" * (remaining - 1) if size < 16_000 else content + "x" * (size - 16_000)}
+        serialized = json.dumps(args, ensure_ascii=False, separators=(",", ":"))
+        assert len(serialized.encode()) == size
+        response = await bound.client.post(
+            "/v1/chat/model/tool-events",
+            json={
+                "run_id": "run-user",
+                "session_id": "session-a",
+                "operation_id": "tool_call-1",
+                "tool_call_id": "call-1",
+                "name": "write_file",
+                "args": args,
+            },
+            headers=headers,
+        )
+        assert response.status_code == (200 if size <= 16_000 else 422), response.text
+        if size <= 16_000:
+            assert [event["event_type"] for event in published] == ["TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END"]
+            assert published[1]["delta"] == serialized
+        else:
+            assert published == []
+
+    omitted = {"_adp_tool_event": {"arguments_omitted": True, "utf8_bytes": 20_049, "limit_bytes": 16_000}}
+    response = await bound.client.post(
+        "/v1/chat/model/tool-events",
+        json={
+            "run_id": "run-user",
+            "session_id": "session-a",
+            "operation_id": "tool_call-2",
+            "tool_call_id": "call-2",
+            "name": "write_file",
+            "args": omitted,
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200, response.text
+    assert [event["event_type"] for event in published] == ["TOOL_CALL_START", "TOOL_CALL_ARGS", "TOOL_CALL_END"]
+    assert json.loads(published[1]["delta"]) == omitted
+
+
+async def test_tool_events_reject_other_crew_run_and_revoked_lease(bound, monkeypatch):
+    publish = AsyncMock()
+
+    async def create(authority, launch, operation_id, authorize):
+        await authorize()
+        return SimpleNamespace(publish=publish)
+
+    monkeypatch.setattr(chat_model.ChatDeliveryRelay, "create", create)
+
+    async def send(run_id):
+        return await bound.client.post(
+            "/v1/chat/model/tool-events",
+            json={
+                "run_id": "run-user",
+                "session_id": "session-a",
+                "operation_id": "tool_call-1",
+                "tool_call_id": "call-1",
+                "name": "write_file",
+                "args": {},
+            },
+            headers={"Authorization": f"Bearer {bound.token}", "X-Adp-Workload-Token": "sandbox-token", "x-agent-runid": run_id},
+        )
+
+    assert (await send("00000000-0000-4000-8000-000000000009")).status_code == 404
+    assert bound.crew.revoke_for_lease(tenant_id="tenant", session_id="session-a", lease_generation=int(bound.lease["generation"]))
+    assert (await send(bound.run_id)).status_code == 404
+    publish.assert_not_awaited()
+
+
+async def test_tool_events_reject_expired_lease_and_client_supplied_identity(bound, monkeypatch):
+    publish = AsyncMock()
+    monkeypatch.setattr(chat_model.ChatDeliveryRelay, "create", publish)
+    headers = {"Authorization": f"Bearer {bound.token}", "X-Adp-Workload-Token": "sandbox-token", "x-agent-runid": bound.run_id}
+    event = {
+        "run_id": "run-user",
+        "session_id": "session-a",
+        "operation_id": "tool_call-1",
+        "tool_call_id": "call-1",
+        "name": "write_file",
+        "args": {},
+    }
+    rejected = await bound.client.post("/v1/chat/model/tool-events", json={**event, "root_human_id": "forged"}, headers=headers)
+    assert rejected.status_code == 422
+
+    table = bound.runtime[2]
+    header = table.get_item(Key={"PK": "session#session-a", "SK": "header"}, ConsistentRead=True)["Item"]
+    header["chatLease"]["expires_at"] = int(datetime.now(UTC).timestamp()) - 1
+    table.put_item(Item=header)
+    expired = await bound.client.post("/v1/chat/model/tool-events", json=event, headers=headers)
+    assert expired.status_code == 404
+    publish.assert_not_awaited()

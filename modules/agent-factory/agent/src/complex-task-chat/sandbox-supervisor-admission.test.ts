@@ -255,6 +255,8 @@ test('mints persistent identity before pod creation and injects only the returne
     create: jest.fn(async requested => {
       events.push('create');
       expect(requested.spec.containers[0].env).toContainEqual({ name: 'ADP_RUN_ID', value: minted });
+      expect(requested.spec.containers[0].env).toContainEqual({ name: 'ADP_EXECUTOR', value: 'claude-code' });
+      expect(requested.spec.containers[0].volumeMounts).not.toContainEqual(expect.objectContaining({ name: 'crew-home' }));
       return { metadata: { ...requested.metadata, name, uid: pod.uid }, spec: requested.spec };
     }),
     remove: jest.fn(async (_name: string, _uid: string) => {}),
@@ -273,7 +275,13 @@ test('mints persistent identity before pod creation and injects only the returne
     events.push('admit');
     return new Response(JSON.stringify(receipt));
   }) as unknown as typeof fetch;
-  await withAdmittedSandboxPod(persistent, api, identity, async () => {}, signed, load);
+  const prior = process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
+  process.env.ADP_CHAT_PERSISTENT_EXECUTOR = 'claude-code';
+  try { await withAdmittedSandboxPod(persistent, api, identity, async () => {}, signed, load); }
+  finally {
+    if (prior === undefined) delete process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
+    else process.env.ADP_CHAT_PERSISTENT_EXECUTOR = prior;
+  }
   expect(events).toEqual(['mint', 'create', 'admit']);
   const denied = jest.fn(async () => new Response('refused', { status: 403 })) as unknown as typeof fetch;
   await expect(withAdmittedSandboxPod(persistent, api, identity, async () => {}, denied, load)).rejects.toThrow('admission refused');

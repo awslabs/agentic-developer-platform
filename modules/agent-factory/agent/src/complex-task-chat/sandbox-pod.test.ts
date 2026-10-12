@@ -17,6 +17,17 @@ test.each([undefined, 'ephemeral'] as const)('one-shot spec remains byte-identic
     'bf22c7dc15a7a0cbc8b53af478d2295e24f0194bb22fe3a9ea5552f92beda1d9');
 });
 
+test('selected Claude sessions use only the scratch mount and never change ephemeral pod selection', () => {
+  const selected = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a',
+    ownerKey: 'a'.repeat(52), runBindingId: '00000000-0000-4000-8000-000000000001', executor: 'claude-code' }, gatewayBinding);
+  const pod = selected.spec.containers[0];
+  expect(pod.env).toContainEqual({ name: 'ADP_EXECUTOR', value: 'claude-code' });
+  expect(pod.volumeMounts).toContainEqual({ name: 'scratch', mountPath: '/tmp' });
+  expect(pod.volumeMounts).not.toContainEqual(expect.objectContaining({ name: 'crew-home' }));
+  expect(selected.spec.volumes).not.toContainEqual(expect.objectContaining({ name: 'crew-home' }));
+  expect(() => buildSandboxPod({ ...assignment, executor: 'claude-code' }, gatewayBinding)).toThrow();
+});
+
 test('fresh pod binds the role-free account, short-lived workload token and bounded scratch', () => {
   const pod = buildSandboxPod(assignment, gatewayBinding);
   expect(pod.metadata.generateName).toMatch(/^chat-turn-[0-9a-f]{12}-$/);

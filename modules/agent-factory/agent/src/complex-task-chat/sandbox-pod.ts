@@ -14,6 +14,7 @@ export interface SandboxPodInput {
   sessionMode?: 'ephemeral' | 'persistent';
   ownerKey?: string;
   runBindingId?: string;
+  executor?: 'sandbox-loop' | 'claude-code';
 }
 
 export function sandboxCreationName(runId: string): string {
@@ -24,6 +25,8 @@ export function sandboxCreationName(runId: string): string {
 export function validateSandboxAssignment(input: SandboxPodInput): void {
   if (!RUN_ID.test(input.runId) || !IMAGE.test(input.image) || (input.podName !== undefined && input.podName !== sandboxCreationName(input.runId)) ||
       (input.sessionMode !== undefined && !['ephemeral', 'persistent'].includes(input.sessionMode)) ||
+      (input.executor !== undefined && !['sandbox-loop', 'claude-code'].includes(input.executor)) ||
+      (input.executor === 'claude-code' && input.sessionMode !== 'persistent') ||
       (input.sessionMode === 'persistent' && (typeof input.sessionId !== 'string' || !RUN_ID.test(input.sessionId)))) {
     throw new Error('Trusted chat sandbox assignment requires a run and pinned image');
   }
@@ -87,7 +90,7 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
           },
         },
         { name: 'scratch', emptyDir: { sizeLimit: persistent ? '2Gi' : '512Mi' } },
-        ...(persistent ? [{ name: 'crew-home', persistentVolumeClaim: { claimName: `crew-home-${input.ownerKey}` } }] : []),
+        ...(persistent && input.executor !== 'claude-code' ? [{ name: 'crew-home', persistentVolumeClaim: { claimName: `crew-home-${input.ownerKey}` } }] : []),
         { name: 'gateway-ca', configMap: { name: binding.caConfigMap, defaultMode: 292,
           items: [{ key: 'ca.crt', path: 'ca.crt' }] } },
       ],
@@ -108,14 +111,14 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
           { name: 'ADP_WORKLOAD_TOKEN_FILE', value: '/var/run/adp-model/token' },
           { name: 'CLAUDE_CONFIG_DIR', value: '/tmp/workspace/.claude' },
           { name: 'HOME', value: '/tmp/workspace' },
-          ...(persistent ? [{ name: 'ADP_EXECUTOR', value: 'sandbox-loop' },
+          ...(persistent ? [{ name: 'ADP_EXECUTOR', value: input.executor ?? 'sandbox-loop' },
             { name: 'KIROCREW_HOME', value: '/tmp/workspace' },
             { name: 'ADP_RUN_ID', value: input.runBindingId! }] : []),
         ],
         volumeMounts: [
           { name: 'sandbox-identity', mountPath: '/var/run/adp-model', readOnly: true },
           { name: 'scratch', mountPath: '/tmp' },
-          ...(persistent ? [{ name: 'crew-home', mountPath: '/tmp/workspace' }] : []),
+          ...(persistent && input.executor !== 'claude-code' ? [{ name: 'crew-home', mountPath: '/tmp/workspace' }] : []),
           { name: 'gateway-ca', mountPath: '/var/run/adp-chat-ca', readOnly: true },
         ],
         securityContext: {

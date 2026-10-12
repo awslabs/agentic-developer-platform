@@ -1,0 +1,381 @@
+{
+  "version": 2,
+  "issue": 7208,
+  "updated_at": "2026-10-12T14:39:33.098Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/claude-code-executor",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Answer persistent turns with the credential-free Claude executor",
+      "status": "done",
+      "taskIds": [
+        "COS-S04-AC01-c1",
+        "COS-S04-AC01-c-wire",
+        "COS-S04-AC01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Preserve session isolation and surface tool failures safely",
+      "status": "done",
+      "taskIds": [
+        "COS-S04-AC02-c1",
+        "COS-S04-AC02-t1",
+        "COS-S04-AC03-c1",
+        "COS-S04-AC03-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Recover cleanly when an SDK turn is interrupted",
+      "status": "done",
+      "taskIds": [
+        "COS-S04-AC04-c1",
+        "COS-S04-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Keep usage attributable and hand off live acceptance",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S04-AC05-c1",
+        "COS-S04-AC05-t1",
+        "COS-S04-AC05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Restore the required gateway lint check",
+      "status": "done",
+      "taskIds": [
+        "COS-S04-CI-lint"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S04-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S04-AC01",
+      "title": "Run an accepted turn through the scoped SDK executor",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-turn.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.ts"
+      ],
+      "note": "Prior verified repair retained: cache-hint normalization and explicit disabled thinking. Executor code is unchanged in this formatting batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Answer persistent turns with the credential-free Claude executor"
+      },
+      "commits": [
+        "7314f25",
+        "2a84b13",
+        "abfd6ee"
+      ],
+      "started_at": "2026-10-12T13:07:33.009Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 2,
+      "checkpoint_note": "Prior verified repair retained: cache-hint normalization and explicit disabled thinking. Executor code is unchanged in this formatting batch."
+    },
+    {
+      "id": "COS-S04-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S04-AC01",
+      "title": "Wire the selected executor into the persistent turn publisher",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.ts",
+        "modules/gateway/src/agentauth/chat_model.py"
+      ],
+      "note": "Bounded event publication is unchanged. Gateway route formatting now passes CI’s formatter; syntax-tree comparison and six tool-event tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Answer persistent turns with the credential-free Claude executor"
+      },
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Bounded event publication is unchanged. Gateway route formatting now passes CI’s formatter; syntax-tree comparison and six tool-event tests passed."
+    },
+    {
+      "id": "COS-S04-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S04-AC01",
+      "title": "Prove file creation, streamed events and run-scoped calls with SDK emulators; check container when available",
+      "status": "done",
+      "covers": [
+        "COS-S04-AC01-c1",
+        "COS-S04-AC01-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-turn.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.test.ts",
+        "modules/agent-factory/agent/scripts/crew-adapter-smoke.js",
+        "modules/gateway/tests/agentauth/test_chat_crew_model.py"
+      ],
+      "note": "Prior emulator and nine-scenario real-SDK evidence retained. Six affected gateway tool-event tests reran successfully after formatting. Container execution remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Answer persistent turns with the credential-free Claude executor"
+      },
+      "commits": [
+        "4984664",
+        "138daf3"
+      ],
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Prior emulator and nine-scenario real-SDK evidence retained. Six affected gateway tool-event tests reran successfully after formatting. Container execution remains unverified."
+    },
+    {
+      "id": "COS-S04-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S04-AC02",
+      "title": "Keep SDK startup exclusive to selected persistent sessions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-admission.ts"
+      ],
+      "note": "Prior verification retained; selection behavior is untouched by this formatting-only repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve session isolation and surface tool failures safely"
+      },
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; selection behavior is untouched by this formatting-only repair."
+    },
+    {
+      "id": "COS-S04-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S04-AC02",
+      "title": "Assert ephemeral turns spawn no SDK process in entrypoint tests",
+      "status": "done",
+      "covers": [
+        "COS-S04-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-pod.test.ts"
+      ],
+      "note": "Prior passing isolation tests retained; unchanged tests were not rerun for this formatting-only correction.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve session isolation and surface tool failures safely"
+      },
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing isolation tests retained; unchanged tests were not rerun for this formatting-only correction."
+    },
+    {
+      "id": "COS-S04-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S04-AC03",
+      "title": "Return unsafe workspace writes as model-visible tool errors",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-turn.ts"
+      ],
+      "note": "Prior unsafe-write and model-visible input-error verification retained. Workspace behavior is unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve session isolation and surface tool failures safely"
+      },
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Prior unsafe-write and model-visible input-error verification retained. Workspace behavior is unchanged."
+    },
+    {
+      "id": "COS-S04-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S04-AC03",
+      "title": "Prove an outside-scratch write returns a tool error in emulation; check container when available",
+      "status": "done",
+      "covers": [
+        "COS-S04-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-turn.test.ts"
+      ],
+      "note": "Prior passing emulation retained; no container run was performed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve session isolation and surface tool failures safely"
+      },
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing emulation retained; no container run was performed."
+    },
+    {
+      "id": "COS-S04-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S04-AC04",
+      "title": "Cancel the SDK run when session fencing or lease aborts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-turn.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts"
+      ],
+      "note": "Prior verification retained; cancellation and gateway-denial propagation are unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover cleanly when an SDK turn is interrupted"
+      },
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; cancellation and gateway-denial propagation are unchanged."
+    },
+    {
+      "id": "COS-S04-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S04-AC04",
+      "title": "Verify interrupted SDK turns stop heartbeats and a next turn succeeds",
+      "status": "done",
+      "covers": [
+        "COS-S04-AC04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-turn.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-session-heartbeat.test.ts"
+      ],
+      "note": "Prior passing fencing, heartbeat, and recovery tests retained; these unchanged paths were not rerun.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover cleanly when an SDK turn is interrupted"
+      },
+      "commits": [
+        "11e189f"
+      ],
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing fencing, heartbeat, and recovery tests retained; these unchanged paths were not rerun."
+    },
+    {
+      "id": "COS-S04-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S04-AC05",
+      "title": "Preserve run-scoped model usage attribution for persistent turns",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.ts",
+        "modules/gateway/src/agentauth/chat_model.py"
+      ],
+      "note": "Attribution behavior is unchanged. Cross-run, expired-lease, and forged-identity tool-event rejection tests passed after formatting.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep usage attributable and hand off live acceptance"
+      },
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Attribution behavior is unchanged. Cross-run, expired-lease, and forged-identity tool-event rejection tests passed after formatting."
+    },
+    {
+      "id": "COS-S04-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S04-AC05",
+      "title": "Verify live persistent tool use and root-human usage attribution after deployment",
+      "status": "blocked",
+      "covers": [
+        "COS-S04-AC05-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned after merge and deployment. No live verification was performed; deferred acceptance does not independently block code review.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep usage attributable and hand off live acceptance"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned after merge and deployment. No live verification was performed; deferred acceptance does not independently block code review."
+    },
+    {
+      "id": "COS-S04-AC05-t2",
+      "kind": "test",
+      "criterion": "COS-S04-AC05",
+      "title": "Verify run and root-human usage attribution in gateway emulator tests",
+      "status": "done",
+      "covers": [
+        "COS-S04-AC05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_crew_model.py"
+      ],
+      "note": "Prior attribution evidence from the 68-test gateway run retained. This batch reran only the six affected tool-event tests.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep usage attributable and hand off live acceptance"
+      },
+      "started_at": "2026-10-12T14:04:33.971Z",
+      "finished_at": "2026-10-12T14:04:33.971Z",
+      "run_id": "orch:bdaa13b9-6e39-5a09-8e67-b3f61958ebc9",
+      "attempt": 1,
+      "checkpoint_note": "Prior attribution evidence from the 68-test gateway run retained. This batch reran only the six affected tool-event tests."
+    },
+    {
+      "id": "COS-S04-CI-lint",
+      "kind": "test",
+      "criterion": "Required current-head CI",
+      "title": "Restore the required gateway lint check",
+      "status": "done",
+      "covers": [
+        "COS-S04-AC01-c-wire",
+        "COS-S04-AC01-t1"
+      ],
+      "files": [
+        "modules/gateway/src/agentauth/chat_model.py",
+        "modules/gateway/tests/agentauth/test_chat_crew_model.py"
+      ],
+      "note": "Reproduced the formatter failure and applied a mechanical formatting-only correction. All local Lint-job commands, syntax-tree equivalence checks, and six affected tests pass. Remote CI confirmation remains controller-owned.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore the required gateway lint check"
+      },
+      "started_at": "2026-10-12T14:39:33.098Z",
+      "finished_at": "2026-10-12T14:39:33.098Z",
+      "run_id": "030558a8-56a2-5494-84b3-25fa145bdba1",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the formatter failure and applied a mechanical formatting-only correction. All local Lint-job commands, syntax-tree equivalence checks, and six affected tests pass. Remote CI confirmation remains controller-owned."
+    }
+  ]
+}

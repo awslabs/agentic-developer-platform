@@ -80,7 +80,7 @@ async function prepareClient(client: ChatDataClient, scope: Awaited<ReturnType<C
     throw new Error('Chat sandbox model scope unavailable');
   }
   const data = new SandboxDataRuntime(client, scope, turn);
-  return { client, turn, data, context: await data.prepare() };
+  return { client, turn, data, model, context: await data.prepare() };
 }
 
 export async function prepareSandboxTurn(
@@ -93,10 +93,10 @@ export async function prepareSandboxTurn(
 }
 
 export async function startSandboxTurn(env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal): Promise<void> {
-  if (env.ADP_EXECUTOR === 'claude-code' || env.ADP_EXECUTOR === 'kirocrew') {
+  if (env.ADP_EXECUTOR === 'kirocrew') {
     throw new Error(`ADP_EXECUTOR ${env.ADP_EXECUTOR} is not built in this image`);
   }
-  if (env.ADP_EXECUTOR !== undefined && env.ADP_EXECUTOR !== 'sandbox-loop') {
+  if (env.ADP_EXECUTOR !== undefined && !['sandbox-loop', 'claude-code'].includes(env.ADP_EXECUTOR)) {
     throw new Error(`Unknown ADP_EXECUTOR: ${env.ADP_EXECUTOR}`);
   }
   return executeSandboxLoop(env, signal);
@@ -119,7 +119,12 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal):
   for (;;) {
     let following: Awaited<ReturnType<ChatDataClient['nextMailboxTurn']>> = null;
     await withSessionHeartbeat(prepared.client, async scopedSignal => {
-      retained = await executeSandboxTurn(prepared, scopedSignal, retained);
+      if (env.ADP_EXECUTOR === 'claude-code') {
+        if (await prepared.client.sessionMode() !== 'persistent' || !env.ADP_RUN_ID) throw new ChatDataError('scope_mismatch');
+        await (await import('./crew-turn')).executeCrewTurn(prepared, scopedSignal);
+      } else {
+        retained = await executeSandboxTurn(prepared, scopedSignal, retained);
+      }
       if (await prepared.client.sessionMode() !== 'persistent') return;
       const sequence = prepared.turn.session_sequence;
       if (!sequence) throw new ChatDataError('invalid_response');
@@ -137,7 +142,7 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal):
     const model = await client.modelDecision();
     if (model.runId !== scope.run_id || !model.modelId || model.generation < 1) throw new ChatDataError('scope_mismatch');
     const data = new SandboxDataRuntime(client, scope, turn);
-    prepared = { client, turn, data, context: await data.prepare() };
+    prepared = { client, turn, data, model, context: await data.prepare() };
   }
 }
 

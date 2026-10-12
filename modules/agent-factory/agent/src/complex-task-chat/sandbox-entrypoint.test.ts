@@ -66,7 +66,6 @@ describe('fixed-template sandbox executable', () => {
 
   it.each([
     ['bogus', 'Unknown ADP_EXECUTOR: bogus'],
-    ['claude-code', 'ADP_EXECUTOR claude-code is not built in this image'],
     ['kirocrew', 'ADP_EXECUTOR kirocrew is not built in this image'],
   ])('exits nonzero and logs a clear startup error for executor %s', (executor, message) => {
     const root = join(__dirname, '..', '..');
@@ -118,6 +117,8 @@ describe('fixed-template sandbox executable', () => {
       'src/complex-task-chat/context/store/gateway-history.ts',
       'src/complex-task-chat/context/summarize/gateway-summarizer.ts',
       'src/complex-task-chat/context/tokens/char-estimator.ts',
+      'src/complex-task-chat/crew-model-adapter.ts',
+      'src/complex-task-chat/crew-turn.ts',
       'src/complex-task-chat/gateway/chat-data-client.ts',
       'src/complex-task-chat/gateway/chat-model-contract.ts',
       'src/complex-task-chat/gateway/chat-model-stream.ts',
@@ -141,8 +142,8 @@ describe('fixed-template sandbox executable', () => {
     ]);
     expect(result.metafile!.outputs[Object.keys(result.metafile!.outputs)[0]].imports.map(item => item.path))
       .toEqual(expect.arrayContaining(['zod', 'node:fs']));
-    const allowedImports = new Set(['zod', 'node:crypto', 'node:fs', 'crypto', 'fs', 'fs/promises', 'path',
-      'node:timers/promises', 'node:child_process', 'node:fs/promises', 'node:net']);
+    const allowedImports = new Set(['zod', '@anthropic-ai/claude-agent-sdk', 'node:crypto', 'node:fs', 'crypto', 'fs', 'fs/promises', 'path',
+      'node:timers/promises', 'node:child_process', 'node:fs/promises', 'node:net', 'node:http', 'node:path']);
     expect(result.metafile!.outputs[Object.keys(result.metafile!.outputs)[0]].imports.every(item => allowedImports.has(item.path))).toBe(true);
     expect(Object.keys(result.metafile!.inputs).every(path => !path.includes('node_modules/@aws-sdk/') &&
       !path.includes('node_modules/@smithy/'))).toBe(true);
@@ -188,6 +189,12 @@ describe('fixed-template sandbox executable', () => {
   it('refuses a model policy decision bound to another run', async () => {
     modelDecision.mockResolvedValue({ modelId: 'approved-model', runId: 'run-other', tenantId: 'tenant-a', generation: 1 });
     await expect(prepareSandboxTurn(env, async () => 'sandbox.workload.token')).rejects.toThrow('model scope unavailable');
+  });
+
+  it('does not load the SDK for an ephemeral session requesting claude-code', async () => {
+    await expect(startSandboxTurn({ ...env, ADP_EXECUTOR: 'claude-code' })).rejects.toMatchObject({ code: 'scope_mismatch' });
+    expect(prepareData).toHaveBeenCalledTimes(1);
+    expect(ChatDataClient.prototype.submitTurnResult).not.toHaveBeenCalled();
   });
 
   it('waits only for initial admission and reads the owner turn once', async () => {

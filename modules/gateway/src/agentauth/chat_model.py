@@ -244,6 +244,59 @@ class SandboxModelInvocation(BaseModel):
     deliver_response: bool = Field(default=False, strict=True)
 
 
+class SandboxToolEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    run_id: Identifier
+    session_id: Identifier
+    operation_id: Identifier
+    tool_call_id: Identifier
+    name: Identifier
+    args: dict
+
+
+@router.post("/v1/chat/model/tool-events")
+@contract_errors
+async def sandbox_tool_event(
+    body: SandboxToolEvent,
+    request: Request,
+    token: str = Depends(bearer),
+    services=Depends(sandbox_runtime),
+) -> JSONResponse:
+    args_json = json.dumps(body.args, ensure_ascii=False, separators=(",", ":"))
+    if len(args_json.encode()) > 16_000:
+        raise HTTPException(422, detail={"error": "chat_tool_event_too_large"})
+    authority, launch, _, crew_identity = await _sandbox_launch(
+        request,
+        token,
+        services,
+        body.run_id,
+        body.session_id,
+        crew_run=True,
+    )
+    if crew_identity is None or body.operation_id != f"tool_{body.tool_call_id}":
+        raise ChatAuthorizationRefusedError("chat tool event refused")
+
+    async def authorize():
+        _, current, _, current_crew = await _sandbox_launch(
+            request,
+            token,
+            services,
+            body.run_id,
+            body.session_id,
+            crew_run=True,
+        )
+        if current != launch or current_crew != crew_identity:
+            raise ChatAuthorizationRefusedError("chat tool lease changed")
+        await run_in_threadpool(_accepted_turn, authority, launch)
+
+    relay = await ChatDeliveryRelay.create(authority, launch, body.operation_id, authorize)
+    await relay.publish({"event_type": "TOOL_CALL_START", "toolCallId": body.tool_call_id, "toolCallName": body.name})
+    await relay.publish({"event_type": "TOOL_CALL_ARGS", "toolCallId": body.tool_call_id, "delta": args_json})
+    await relay.publish({"event_type": "TOOL_CALL_END", "toolCallId": body.tool_call_id})
+    return JSONResponse({"accepted": True}, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/v1/chat/model/invoke")
 @contract_errors
 async def sandbox_model_invoke(
@@ -272,6 +325,7 @@ async def sandbox_model_invoke(
         await run_in_threadpool(_accepted_turn, authority, launch)
 
     relay = await ChatDeliveryRelay.create(authority, launch, body.operation_id, authorize) if body.deliver_response else None
+
     if request.headers.get("accept") == MEDIA_TYPE:
         await authorize()
         return model_stream_response(

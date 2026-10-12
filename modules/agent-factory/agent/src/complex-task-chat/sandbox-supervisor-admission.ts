@@ -310,8 +310,13 @@ export async function withAdmittedSandboxPod<Result>(
   cleanupOnFailure = true,
 ): Promise<Result> {
   let completed = false;
+  const selectedExecutor = process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
+  if (selectedExecutor !== undefined && !['sandbox-loop', 'claude-code'].includes(selectedExecutor)) {
+    throw new Error('Unsupported persistent chat executor selection');
+  }
   const podAssignment = assignment.sessionMode === 'persistent' ?
-    { ...assignment, runBindingId: assignment.runBindingId ?? (await mintCrewRun(assignment, identity, send, load)).run_id } : assignment;
+    { ...assignment, executor: (selectedExecutor ?? assignment.executor ?? 'sandbox-loop') as 'sandbox-loop' | 'claude-code',
+      runBindingId: assignment.runBindingId ?? (await mintCrewRun(assignment, identity, send, load)).run_id } : assignment;
   return withSandboxPod(podAssignment, api, async pod => {
     const result = await run(pod, await admitSandboxPod(assignment, pod, identity, send, load));
     completed = true;

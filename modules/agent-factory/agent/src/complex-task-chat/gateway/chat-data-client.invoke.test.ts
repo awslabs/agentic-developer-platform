@@ -74,6 +74,49 @@ describe('scoped text-model invocation transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('posts tool events only through a persistent run-bound gateway capability', async () => {
+    const crewRunId = '00000000-0000-4000-8000-000000000001';
+    fetchMock.mockReset().mockResolvedValueOnce(json({ ...binding, session_mode: 'persistent' }))
+      .mockResolvedValueOnce(json({ accepted: true }));
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test',
+      workloadToken: async () => 'sandbox.workload.token', crewRunId });
+    await client.publishToolCall('call-1', 'write_file', { file_path: '/tmp/workspace/a.txt' });
+    expect(fetchMock.mock.calls[1][0]).toBe('https://gateway.example.test/v1/chat/model/tool-events');
+    expect(fetchMock.mock.calls[1][1]?.headers).toMatchObject({
+      Authorization: 'Bearer synthetic.capability', 'x-agent-runid': crewRunId,
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1]?.body as string)).toEqual({
+      run_id: 'run-a', session_id: 'session-a', operation_id: 'tool_call-1',
+      tool_call_id: 'call-1', name: 'write_file', args: { file_path: '/tmp/workspace/a.txt' },
+    });
+    fetchMock.mockReset().mockResolvedValueOnce(json(binding));
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test', workloadToken: async () => 'sandbox.workload.token' });
+    await expect(client.publishToolCall('call-1', 'write_file', {})).rejects.toMatchObject({ code: 'scope_mismatch' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['x', '界', '😀'])('bounds %s tool arguments by UTF-8 bytes without failing valid calls', async character => {
+    const crewRunId = '00000000-0000-4000-8000-000000000001';
+    fetchMock.mockReset().mockResolvedValueOnce(json({ ...binding, session_mode: 'persistent' }))
+      .mockImplementation(async () => json({ accepted: true }));
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test',
+      workloadToken: async () => 'sandbox.workload.token', crewRunId });
+    const empty = { file_path: '/tmp/workspace/a.txt', content: '' };
+    const remaining = 16_000 - Buffer.byteLength(JSON.stringify(empty));
+    const content = character.repeat(Math.floor(remaining / Buffer.byteLength(character))) +
+      'x'.repeat(remaining % Buffer.byteLength(character));
+    for (const size of [15_999, 16_000, 16_001, 20_049]) {
+      const args = { ...empty, content: size < 16_000 ? 'x'.repeat(remaining - 1) : content + 'x'.repeat(size - 16_000) };
+      expect(Buffer.byteLength(JSON.stringify(args))).toBe(size);
+      await expect(client.publishToolCall(`call-${size}`, 'write_file', args)).resolves.toBeUndefined();
+      const published = JSON.parse(fetchMock.mock.calls.at(-1)![1]!.body as string);
+      expect(published.args).toEqual(size <= 16_000 ? args : {
+        _adp_tool_event: { arguments_omitted: true, utf8_bytes: size, limit_bytes: 16_000 },
+      });
+      expect(Buffer.byteLength(JSON.stringify(published.args))).toBeLessThanOrEqual(16_000);
+    }
+  });
+
   it('refuses a missing Crew run binding before inference', async () => {
     fetchMock.mockReset().mockResolvedValueOnce(json({ ...binding, session_mode: 'persistent' }));
     await expect(client.invokeTextModel('summary-1', request)).rejects.toMatchObject({ code: 'scope_mismatch' });
