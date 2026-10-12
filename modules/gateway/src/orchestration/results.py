@@ -612,7 +612,14 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         or claim is None
                         or not (
                             claim.active_run_id == dispatch["run_id"]
-                            or (claim.state == "released" and claim.release_reason == "failed" and claim.claim_event_id == dispatch["run_id"])
+                            # A claim the exiting worker released as failed, or one the
+                            # engine released as abandoned once the pod was proven gone,
+                            # still names this run as its last owner (#7419).
+                            or (
+                                claim.state == "released"
+                                and claim.release_reason in {"failed", "abandoned"}
+                                and claim.claim_event_id == dispatch["run_id"]
+                            )
                         )
                     ):
                         report.waiting += 1

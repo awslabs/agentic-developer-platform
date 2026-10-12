@@ -23,7 +23,7 @@ session_factory = session_factory_fixture
 session = session_fixture
 
 
-async def _running_story(session):
+async def _running_story(session, *, claim_state="held", release_reason=None):
     await _make_org(session)
     flow = await _make_flow(session)
     node = await _make_node(session, flow, node_ref="ops", issue_ref="7349")
@@ -44,6 +44,11 @@ async def _running_story(session):
     await session.flush()
     created = await create_execution(session, identity=ExecutionIdentity(node.org_id, node.id, 4, 1, claim.id, 4), flow_id=flow.id)
     assert created.kind is OutcomeKind.APPLIED
+    if claim_state == "released":
+        # The engine released the claim once the pod was proven gone (abandoned);
+        # the run id stays on the row as its last owner.
+        claim.state, claim.release_reason, claim.claim_event_id, claim.active_run_id = "released", release_reason, run_id, None
+        await session.flush()
     session.add(
         OrchestrationDecision(
             org_id=flow.org_id,
@@ -109,3 +114,18 @@ async def test_refused_start_settles_the_attempt_only_for_non_retryable_refusals
         assert decision is not None and block_code in (decision.reason or "")
     else:
         assert report.waiting == 1
+
+
+async def test_refused_start_is_settled_after_the_abandoned_claim_was_released(session, monkeypatch):
+    """Production shape of #7349 attempt 4: the pod exited, the engine released the claim as abandoned, the row still named the run."""
+    node, run_id = await _running_story(session, claim_state="released", release_reason="abandoned")
+    monkeypatch.setattr("src.orchestration.delivery_adoption.observe_historical_delivery", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        "src.orchestration.results.run_result_for_assignment",
+        AsyncMock(return_value=_refused_row(node, block_code="membership_revoked", retryable=False)),
+    )
+    monkeypatch.setattr("src.orchestration.results.protected_failure_for_assignment", AsyncMock(return_value=None))
+    monkeypatch.setattr("src.orchestration.policy_admission.load_in_force_policy", AsyncMock(return_value=AdmissionInputs(_policy(), 1)))
+    report = await observe_results(session, run_store=object())
+    await session.refresh(node)
+    assert node.state == "failed", report.reasons

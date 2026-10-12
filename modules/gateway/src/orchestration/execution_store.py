@@ -367,7 +367,10 @@ async def _live_authority_conflict(
     released_failure = (
         released_failure_run_id is not None
         and claim.state == ClaimState.RELEASED.value
-        and claim.release_reason == "failed"
+        # Released by the exiting worker as failed, or by the engine as abandoned
+        # once the pod was proven gone: either way this run was the last owner
+        # and the failure reconciler may settle it (#7419).
+        and claim.release_reason in {"failed", "abandoned"}
         and claim.active_run_id is None
         and claim.claim_event_id == released_failure_run_id
     )
