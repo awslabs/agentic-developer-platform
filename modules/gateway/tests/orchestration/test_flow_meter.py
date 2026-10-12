@@ -254,3 +254,77 @@ def test_quote_prices_requested_output_and_refuses_unbounded_provider_features()
     for changes in ({"max_tokens": None}, {"model": "unknown"}, {"mcp_servers": ["remote"]}, {"messages": [{"content": [{"type": "image"}]}]}):
         with pytest.raises(ValueError):
             quote(dict(body, **changes))
+
+
+# --- An unreported request must not strand the flow (#7451) ----------------------
+
+
+async def _expired_marker(meter, request_id="lost-call", amount=Decimal(20)):
+    """A strict reservation whose usage never arrived: marker expired, reservation live."""
+    await meter.store.reserve(request_id, amount, [meter.target])
+    assert await meter.store.snapshot(meter.target) is not None  # live marker: pending, but readable
+    meter.clock[0] += 3661  # the strict marker lasts 61 minutes; the reservation itself 48 hours
+    assert await meter.store.expired_pending_requests(meter.target) == []  # recently expired: a receipt may still be on its way
+    meter.clock[0] += 3661  # expired for a further full lifetime: abandoned
+    assert await meter.store.snapshot(meter.target) is None
+    assert await meter.store.reserve("next-call", Decimal(1), [meter.target]) is None
+
+
+async def test_expired_unreported_request_is_settled_at_its_bound_and_recorded(meter, db_session_factory):
+    from src.budget.enforcement_settings import BudgetAccountingGap
+
+    await _expired_marker(meter)
+    assert await meter.store.expired_pending_requests(meter.target) == ["lost-call"]
+    async with db_session_factory() as session:
+        snapshot = await flow_meter.reconcile_flow_meter(session, org_id=meter.policy.org_id, flow_id="flow", policy=meter.policy)
+        assert snapshot is not None and snapshot.total_usd == Decimal(20) and not snapshot.has_pending
+        gap = await session.get(BudgetAccountingGap, "lost-call")
+        assert gap is not None and gap.scope_key == meter.target.key()
+    # The flow can spend again; the bound stays charged and is never lowered.
+    assert (await meter.store.reserve("next-call", Decimal(1), [meter.target])).admitted
+    assert (await meter.store.snapshot(meter.target)).total_usd == Decimal(21)
+
+
+async def test_live_marker_is_never_settled_early(meter, db_session_factory):
+    await meter.store.reserve("in-flight", Decimal(5), [meter.target])
+    assert await meter.store.expired_pending_requests(meter.target) == []
+    assert await meter.store.settle_expired_pending("in-flight", meter.target) is False
+    async with db_session_factory() as session:
+        snapshot = await flow_meter.reconcile_flow_meter(session, org_id=meter.policy.org_id, flow_id="flow", policy=meter.policy)
+    assert snapshot is not None and snapshot.has_pending
+
+
+async def test_receipt_still_wins_over_settlement_at_bound(meter, db_session_factory):
+    from src.budget.enforcement_settings import BudgetAccountingGap
+    from src.shared.models.budget import BudgetSettlementReceipt
+
+    await _expired_marker(meter, "late-receipt", Decimal(20))
+    async with db_session_factory() as session:
+        session.add(
+            BudgetSettlementReceipt(
+                org_id=meter.policy.org_id,
+                request_id="late-receipt",
+                allocation_key="test",
+                user_id="worker",
+                total_tokens=0,
+                cost_usd=Decimal("0.25"),
+                reservation_scope_keys=[meter.target.key()],
+            )
+        )
+        await session.commit()
+        snapshot = await flow_meter.reconcile_flow_meter(session, org_id=meter.policy.org_id, flow_id="flow", policy=meter.policy)
+        assert snapshot is not None and snapshot.total_usd == Decimal("0.25")
+        assert await session.get(BudgetAccountingGap, "late-receipt") is None
+
+
+async def test_unknown_usage_waits_a_full_grace_period_for_its_receipt(meter, db_session_factory):
+    await meter.store.reserve("unknown-usage", Decimal(5), [meter.target])
+    await meter.store.mark_unknown("unknown-usage", meter.target)
+    assert await meter.store.snapshot(meter.target) is None
+    meter.clock[0] += 3600
+    assert await meter.store.expired_pending_requests(meter.target) == []
+    assert await meter.store.settle_expired_pending("unknown-usage", meter.target) is False
+    async with db_session_factory() as session:
+        assert await flow_meter.reconcile_flow_meter(session, org_id=meter.policy.org_id, flow_id="flow", policy=meter.policy) is None
+    meter.clock[0] += 61
+    assert await meter.store.expired_pending_requests(meter.target) == ["unknown-usage"]

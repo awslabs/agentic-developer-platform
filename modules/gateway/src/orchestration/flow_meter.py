@@ -123,6 +123,20 @@ async def reconcile_flow_meter(session, *, org_id: str, flow_id: str, policy: Ex
             for receipt in receipts:
                 if target.key() in (receipt.reservation_scope_keys or []):
                     await store.reconcile_receipt(receipt.request_id, receipt.cost_usd, target)
+        # A strict marker that expired with no receipt (the proxy never reached
+        # _log_usage: pod rolled mid-stream, worker killed) is settled at its full
+        # reserved bound and recorded as an accounting gap, instead of leaving the
+        # whole meter unreadable and the flow refused forever (#7451).
+        from src.budget.enforcement_settings import BudgetAccountingGap
+
+        for request_id in await store.expired_pending_requests(target):
+            if await store.settle_expired_pending(request_id, target):
+                if await session.get(BudgetAccountingGap, request_id) is None:
+                    session.add(BudgetAccountingGap(request_id=request_id, scope_key=target.key()))
+                    await session.flush()
+                logging.getLogger(__name__).warning(
+                    "Flow meter settled an unreported request at its reserved bound org=%s flow=%s request_id=%s", org_id, flow_id, request_id
+                )
     except Exception:
         logging.getLogger(__name__).warning("Flow receipt reconciliation deferred; unreconciled reservations retained", exc_info=True)
     return await read_flow_meter(org_id=org_id, flow_id=flow_id, policy=policy)

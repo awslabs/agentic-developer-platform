@@ -749,8 +749,9 @@ async def authorize_node_dispatch(
         # Fresh flows still establish their accounting baseline when possible.
         # Failure is informational while OFF; it must not deny admission. This
         # never resets a previously initialized or already-running flow.
-        from .flow_meter import prepare_flow_meter
+        from .flow_meter import prepare_flow_meter, reconcile_flow_meter
 
+        await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
         await prepare_flow_meter(org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, nodes=flow_nodes)
         return decision
 
@@ -802,8 +803,12 @@ async def authorize_node_dispatch(
             f"flow allowance of ${inputs.policy.limits.max_spend_usd} is exhausted once in-flight admissions are counted",
         )
 
-    from .flow_meter import prepare_flow_meter
+    from .flow_meter import prepare_flow_meter, reconcile_flow_meter
 
+    # Repair missed settlement first: a receipt that never reached Redis, or a
+    # request whose strict marker expired with no receipt, must not refuse every
+    # story of the flow as "allowance unavailable" (#7451).
+    await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
     if not await prepare_flow_meter(org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, nodes=flow_nodes):
         await release_flow_admission(
             org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy, settled_usd=context.observed_spend_usd or Decimal(0), node_id=node.id

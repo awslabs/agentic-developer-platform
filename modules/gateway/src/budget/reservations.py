@@ -74,6 +74,12 @@ from src.shared.redis_client import create_redis_client
 logger = get_logger(__name__)
 
 _KEY_PREFIX = "budget:resv"
+# A strict reservation's `pending:` marker lives this long; writers delete it on
+# settlement. mark_unknown() rewrites it as already expired. A request is only
+# treated as abandoned (#7451) once its marker has been expired for a further
+# full lifetime, so a receipt that is merely late still wins.
+PENDING_MARKER_SECONDS = 3660
+ABANDONED_PENDING_GRACE_SECONDS = PENDING_MARKER_SECONDS
 
 # Check EVERY key's headroom before incrementing ANY of them.
 #
@@ -185,7 +191,7 @@ for i = 1, #KEYS do
     end
     redis.call('HSET', KEYS[i], request_id, amount .. ':' .. deadline)
     if strict then
-        redis.call('HSET', KEYS[i], 'pending:' .. request_id, '0:' .. (now + 3660))
+        redis.call('HSET', KEYS[i], 'pending:' .. request_id, '0:' .. (now + 3660))  -- PENDING_MARKER_SECONDS
     end
     redis.call('EXPIRE', KEYS[i], ttl)
 end
@@ -501,7 +507,7 @@ class ReservationStore:
         if not target.require_initialization or request_id == "__initialized__":
             return False
         script = """
-        local key, id, now = KEYS[1], ARGV[1], tonumber(ARGV[2])
+        local key, id, now, grace = KEYS[1], ARGV[1], tonumber(ARGV[2]), tonumber(ARGV[3])
         local anchor = redis.call('HGET', key, '__initialized__')
         local entry = redis.call('HGET', key, id)
         if not anchor or not entry or redis.call('HEXISTS', key, 'unbounded:' .. id) == 1 then return 0 end
@@ -549,6 +555,64 @@ class ReservationStore:
         return 1
         """
         return bool(await (await self._get_client()).eval(script, 1, target.key(), request_id, str(actual_usd), self._clock()))
+
+    async def expired_pending_requests(self, target: ReservationTarget) -> list[str]:
+        """Request ids whose strict `pending:` marker has been expired for a full grace period while the reservation is live.
+
+        These are the requests that never settled: no usage, no receipt, and a
+        marker the writer would have deleted on settlement. Each one makes
+        :meth:`snapshot` unavailable for the whole meter until it is dealt with.
+        A marker that expired recently (including one mark_unknown() just wrote)
+        is still waiting for its receipt and is not reported.
+        """
+        entries = await (await self._get_client()).hgetall(target.key())
+        now = self._clock()
+        cutoff = now - ABANDONED_PENDING_GRACE_SECONDS
+        expired: list[str] = []
+        for field, value in entries.items():
+            if not field.startswith("pending:"):
+                continue
+            request_id = field.split(":", 1)[1]
+            marker_deadline = value.split(":")[1]
+            reservation = entries.get(request_id)
+            if float(marker_deadline) <= cutoff and reservation is not None and float(reservation.split(":")[1]) > now:
+                expired.append(request_id)
+        return sorted(expired)
+
+    async def settle_expired_pending(self, request_id: str, target: ReservationTarget) -> bool:
+        """Charge a request whose usage never arrived at its full reserved bound (#7451).
+
+        A strict marker that expired with no receipt used to leave the meter
+        unreadable forever: snapshot() refuses any expired field, reconcile_receipt()
+        refuses expired fields, and nothing else touched the marker. The engine then
+        refused every story of the flow with budget_unavailable / spend_unknown and
+        no operator route existed.
+
+        Settling at the bound is the conservative direction the accounting already
+        prefers: the reservation field keeps its admitted amount (never lowered), the
+        marker is removed so the meter reads again, and the caller records a
+        BudgetAccountingGap for audit. Only a marker expired for longer than
+        ABANDONED_PENDING_GRACE_SECONDS on a LIVE reservation qualifies; a live or
+        recently expired marker still awaits its receipt and is untouched.
+        """
+        if not target.require_initialization or request_id == "__initialized__":
+            return False
+        script = """
+        local key, id, now, grace = KEYS[1], ARGV[1], tonumber(ARGV[2]), tonumber(ARGV[3])
+        local anchor = redis.call('HGET', key, '__initialized__')
+        local entry = redis.call('HGET', key, id)
+        local marker = redis.call('HGET', key, 'pending:' .. id)
+        if not anchor or not entry or not marker or redis.call('HEXISTS', key, 'unbounded:' .. id) == 1 then return 0 end
+        local a, d = string.match(anchor, '^([^:]+):([^:]+)$')
+        if tonumber(a) ~= 0 or not tonumber(d) or tonumber(d) <= now then return 0 end
+        local amount, deadline = string.match(entry, '^([^:]+):([^:]+)$')
+        if not tonumber(amount) or tonumber(amount) < 0 or not tonumber(deadline) or tonumber(deadline) <= now then return 0 end
+        local _, marker_deadline = string.match(marker, '^([^:]+):([^:]+)$')
+        if not tonumber(marker_deadline) or tonumber(marker_deadline) > now - grace then return 0 end
+        redis.call('HDEL', key, 'pending:' .. id, 'bounded:' .. id)
+        return 1
+        """
+        return bool(await (await self._get_client()).eval(script, 1, target.key(), request_id, self._clock(), ABANDONED_PENDING_GRACE_SECONDS))
 
     async def mark_unknown(self, request_id: str, target: ReservationTarget) -> None:
         """Retain the reserved upper bound and block new spend until a receipt."""
