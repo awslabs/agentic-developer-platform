@@ -1,0 +1,155 @@
+"""Exercise the canonical gateway operation store with a fake EC2 inventory."""
+
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import event, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+from src.shared.models.base import Base
+from src.shared.models.dev_box import (
+    DevBox,
+    DevBoxInstance,
+    DevBoxOperation,
+    DevBoxPolicy,
+    DevBoxTemplate,
+)
+from src.shared.models.onboarding import TenantMembership
+from src.shared.models.organization import Organization, User
+from src.shared.models.vault import UserIdentity
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+CONTROLLER_PATH = Path(__file__).resolve().parents[1] / "controller" / "launch.py"
+SPEC = importlib.util.spec_from_file_location("dev_box_controller_launch", CONTROLLER_PATH)
+MODULE = importlib.util.module_from_spec(SPEC)
+
+sys.modules[SPEC.name] = MODULE
+SPEC.loader.exec_module(MODULE)
+
+
+class FakeEC2:
+    def __init__(self):
+        self.instance = None
+        self.visible = False
+        self.calls = []
+        self.lose_response = True
+
+    def run_instances(self, **kwargs):
+        self.calls.append(kwargs)
+        tags = kwargs["TagSpecifications"][0]["Tags"]
+        self.instance = {
+            "InstanceId": "i-owned-example", "ClientToken": kwargs["ClientToken"],
+            "Tags": tags, "State": {"Name": "running"},
+        }
+        if self.lose_response:
+            raise ConnectionError("the provider response was lost")
+        return {"Instances": [self.instance]}
+
+    def describe_instances(self, *, Filters):
+        assert any(item["Name"] == "client-token" for item in Filters)
+        return {"Reservations": [{"Instances": [self.instance]}]} if self.visible and self.instance else {"Reservations": []}
+
+
+@pytest_asyncio.fixture
+async def controller_database():
+    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def foreign_keys(connection, _record):
+        connection.execute("PRAGMA foreign_keys=ON")
+
+    tables = [Organization.__table__, User.__table__, UserIdentity.__table__, TenantMembership.__table__, DevBoxPolicy.__table__, DevBoxTemplate.__table__,
+              DevBox.__table__, DevBoxInstance.__table__, DevBoxOperation.__table__]
+    async with engine.begin() as connection:
+        await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add_all([
+            Organization(id="example-org", name="Example Org"),
+            User(id="example-owner", org_id="example-org", team_id="example-team", email="owner@example.test", cognito_sub="example-sub"),
+        ])
+        await session.flush()
+        session.add(TenantMembership(user_id="example-owner", tenant_id="example-org", revoked_at=None))
+        session.add(DevBoxPolicy(id="policy", org_id="example-org", deployment_id="example-deployment", enabled=True,
+                                 max_live_boxes=1, max_running_boxes=1, allowed_sizes=["t3.small"], max_disk_gb=50))
+        await session.flush()
+        session.add(DevBoxTemplate(id="template", name="assistant", revision="r1", profile="crew", instance_size="t3.small",
+                                   disk_gb=40, image_ref="ami-example", approved=True))
+        await session.flush()
+        session.add(DevBox(id="box", user_id="example-owner", org_id="example-org", deployment_id="example-deployment",
+                           template_id="template", template_revision="r1", profile="crew", machine_generation=1,
+                           status="requested", desired_state="running", observed_state="unknown"))
+        await session.flush()
+        session.add(DevBoxOperation(id="operation", box_id="box", user_id="example-owner", org_id="example-org",
+                                    deployment_id="example-deployment", machine_generation=1, action="setup", status="pending",
+                                    idempotency_key="setup-key", request_digest="digest", actor_user_id="example-owner",
+                                    provider_token="a" * 64, progress="admitted", retries=0))
+        await session.commit()
+    yield factory
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_lost_launch_response_recovers_after_restart_without_another_launch(controller_database):
+    ec2 = FakeEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "first-worker", launch)
+    async with controller_database() as session:
+        operation = await session.get(DevBoxOperation, "operation")
+        instance = await session.scalar(select(DevBoxInstance))
+        assert operation.status == "unknown"
+        assert operation.provider_request_ref == "launch:" + "a" * 64
+        assert instance.provider_instance_id is None
+        assert instance.image_ref == "ami-example"
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "restarted-worker", launch)
+    assert len(ec2.calls) == 1
+    ec2.visible = True
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "restarted-worker", launch)
+    assert len(ec2.calls) == 1
+    async with controller_database() as session:
+        operation = await session.get(DevBoxOperation, "operation")
+        instance = await session.scalar(select(DevBoxInstance))
+        box = await session.get(DevBox, "box")
+        assert operation.status == "succeeded"
+        assert operation.provider_request_ref == "i-owned-example"
+        assert instance.provider_instance_id == "i-owned-example"
+        assert instance.readiness_class == "machine_running"
+        assert box.observed_state == "running"
+        assert box.auth_readiness == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_lease_renewal_fences_other_workers_and_old_epochs(controller_database):
+    from controller.fencing import claim, renew
+
+    lease = await claim(controller_database, "operation", "worker-one", ("setup",), lease_seconds=1)
+    assert lease is not None
+    async with controller_database() as session:
+        before = (await session.get(DevBoxOperation, "operation")).lease_expires_at
+    assert await renew(controller_database, "operation", "worker-one", lease, lease_seconds=60)
+    assert not await renew(controller_database, "operation", "worker-one", lease - 1, lease_seconds=60)
+    assert await claim(controller_database, "operation", "worker-two", ("setup",)) is None
+    async with controller_database() as session:
+        operation = await session.get(DevBoxOperation, "operation")
+        assert operation.lease_expires_at > before
+        assert operation.lease_owner == "worker-one"
+
+
+@pytest.mark.asyncio
+async def test_owner_revocation_blocks_delayed_setup_before_ec2(controller_database):
+    from datetime import UTC, datetime
+
+    async with controller_database() as session:
+        membership = await session.scalar(select(TenantMembership))
+        membership.revoked_at = datetime.now(UTC)
+        await session.commit()
+    ec2 = FakeEC2()
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", MODULE.LaunchTemplate("lt-example", "4", "us-east-1"))
+    assert ec2.calls == []
+    async with controller_database() as session:
+        operation = await session.get(DevBoxOperation, "operation")
+        assert operation.error_class == "owner_membership_revoked"
+        assert operation.status == "unknown"

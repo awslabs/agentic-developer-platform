@@ -784,6 +784,7 @@ def _journey_payload(cfg, ctx):
         "human_task_coding": cfg.get("human_task_coding") or {},
         "human_task_chat": cfg.get("human_task_chat") or {},
         "assistant_users": cfg.get("assistant_users") or {},
+        "dev_box_lifecycle": cfg.get("dev_box_lifecycle") or {},
         "assistant_latency": cfg.get("assistant_latency") or {},
         "fault": ctx.get("fault", "none"),
         "fault_target": ctx.get("assistant_fault_target"),

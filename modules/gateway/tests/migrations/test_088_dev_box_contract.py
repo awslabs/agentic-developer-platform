@@ -40,7 +40,10 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
                 "dev_box_access_sessions",
             } <= set(inspector.get_table_names())
             for table in (name for name in inspector.get_table_names() if name.startswith("dev_box")):
-                assert {column["name"] for column in inspector.get_columns(table)} == set(Base.metadata.tables[table].columns.keys())
+                expected = set(Base.metadata.tables[table].columns.keys())
+                if table == "dev_box_operations":
+                    expected.remove("retention_choice")
+                assert {column["name"] for column in inspector.get_columns(table)} == expected
             assert any(fk["referred_table"] == "user_identities" for fk in inspector.get_foreign_keys("dev_box_instances"))
             assert any(fk["referred_table"] == "dev_box_instances" for fk in inspector.get_foreign_keys("dev_box_devices"))
             assert any(

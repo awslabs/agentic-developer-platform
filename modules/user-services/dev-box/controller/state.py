@@ -1,0 +1,119 @@
+"""Reconcile fenced instance start and stop; uncertainty is observed, never replayed."""
+
+import asyncio
+
+from botocore.exceptions import BotoCoreError, ClientError
+from sqlalchemy import select
+from src.shared.models.dev_box import DevBoxInstance, DevBoxOperation
+
+from controller.fencing import (
+    claim,
+    current,
+    finish,
+    maintained_lease,
+    require_access_fenced,
+)
+from controller.launch import ownership_tags
+from controller.storage import workspace
+
+
+def owned_instance(ec2, instance_id, tags):
+    response = ec2.describe_instances(InstanceIds=[instance_id])
+    instances = [item for reservation in response.get("Reservations", []) for item in reservation.get("Instances", [])]
+    if len(instances) != 1 or instances[0].get("InstanceId") != instance_id:
+        raise ValueError("Recorded instance is not uniquely observable")
+    actual = {tag["Key"]: tag["Value"] for tag in instances[0].get("Tags", [])}
+    if any(actual.get(key) != value for key, value in tags.items()):
+        raise ValueError("Recorded instance ownership differs from operation")
+    return instances[0]
+
+
+async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_template=None, *, fence=None):
+    lease_generation = await claim(session_factory, operation_id, worker_id, ("start", "stop"))
+    if lease_generation is None:
+        return False
+    async with session_factory() as db:
+        operation, box, error = await current(db, operation_id, worker_id, lease_generation)
+        if operation is None:
+            await db.rollback()
+            return False
+        instance = None if error else await db.scalar(select(DevBoxInstance).where(
+            DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == box.machine_generation,
+        ))
+        if not error and (instance is None or not instance.provider_instance_id):
+            error = "instance_unobserved"
+        if not error and operation.action == "stop":
+            error = await require_access_fenced(box, "stop", fence)
+        first_attempt = operation.progress != "start_intent" if operation.action == "start" else operation.progress == "admitted"
+        if error:
+            finish(operation, error)
+            await db.commit()
+            return True
+        instance_id = instance.provider_instance_id
+        tags = ownership_tags(box, operation)
+        if operation.action == "stop":
+            operation.progress = "stop_intent"
+        await db.commit()
+
+    try:
+        observed = await asyncio.to_thread(owned_instance, ec2, instance_id, tags)
+    except ValueError:
+        observed = None
+        error = "ownership_unknown"
+    except (OSError, BotoCoreError, ClientError):
+        observed = None
+        error = "provider_unknown"
+    target = "stopped" if operation.action == "stop" else "running"
+    if observed and operation.action == "start" and not error:
+        error = await workspace(session_factory, ec2, operation_id, worker_id, lease_generation, observed, launch_template, allow_create=False)
+    if observed and observed["State"]["Name"] != target and first_attempt and not error:
+        async with session_factory() as db:
+            _, _, stale = await current(db, operation_id, worker_id, lease_generation)
+            await db.rollback()
+        if stale:
+            observed = None
+            error = stale
+        else:
+            try:
+                if operation.action == "start":
+                    async with session_factory() as db:
+                        _, _, stale = await current(db, operation_id, worker_id, lease_generation)
+                        if stale:
+                            await db.rollback()
+                            raise ValueError("Start admission changed before provider call")
+                        pending = await db.get(DevBoxOperation, operation_id)
+                        pending.progress = "start_intent"
+                        await db.commit()
+                action = ec2.stop_instances if operation.action == "stop" else ec2.start_instances
+                async with maintained_lease(session_factory, operation_id, worker_id, lease_generation):
+                    await asyncio.to_thread(action, InstanceIds=[instance_id])
+                observed = await asyncio.to_thread(owned_instance, ec2, instance_id, tags)
+            except ValueError:
+                observed = None
+                error = "ownership_unknown"
+            except (OSError, BotoCoreError, ClientError):
+                observed = None
+                error = "provider_unknown"
+    async with session_factory() as db:
+        current_operation, box, stale = await current(db, operation_id, worker_id, lease_generation)
+        if current_operation is None:
+            await db.rollback()
+            return False
+        if stale:
+            observed = None
+            error = stale
+        if observed and observed["State"]["Name"] == target and not error:
+            instance = await db.scalar(select(DevBoxInstance).where(
+                DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == box.machine_generation,
+            ))
+            instance.observed_state = target
+            box.observed_state = target
+            box.status = target
+            current_operation.status = "succeeded"
+            current_operation.progress = "instance_observed"
+            current_operation.error_class = None
+        else:
+            error = error or "state_not_observed"
+        finish(current_operation, error)
+        await db.commit()
+    return True

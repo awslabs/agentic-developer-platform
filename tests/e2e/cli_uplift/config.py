@@ -231,6 +231,23 @@ def validate(config):
 
     result = {**DEFAULTS, **config}
 
+    lifecycle = result.get("dev_box_lifecycle")
+    if lifecycle is not None:
+        require(isinstance(lifecycle, dict), "dev_box_lifecycle must be an object")
+        if lifecycle.get("approved") is True:
+            require(
+                lifecycle.get("account") == result["platform_account"]
+                and lifecycle.get("region") == result["region"]
+                and all(
+                    isinstance(lifecycle.get(name), str)
+                    and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", lifecycle[name])
+                    for name in ("template", "profile")
+                )
+                and type(lifecycle.get("approved_budget_usd")) in (int, float)
+                and 0 < lifecycle["approved_budget_usd"] <= result["daily_budget_usd"],
+                "Dev Box live fixture requires exact target identity, template, profile and bounded budget",
+            )
+
     if result.get("gateway_deployment") is not None:
         require(
             isinstance(result["gateway_deployment"], str)

@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 PURPOSES = {
     "assistant_latency": ("assistant_latency", {}),
     "assistant_baseline": ("assistant_baseline", {}),
+    "dev_box_lifecycle": ("dev_box_lifecycle", {}),
     "assistant_sessions": ("assistant_sessions", {}),
     "assistant_faults": ("assistant_faults", {}),
     "assistant_stream": ("assistant_stream", {}),

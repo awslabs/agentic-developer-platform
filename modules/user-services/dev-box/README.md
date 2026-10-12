@@ -74,3 +74,73 @@ The gateway migration is the sole Dev Box schema authority; downstream stories
 extend it rather than create competing schema heads. Before deploy, configure
 approved private networking, IAM/image, size and budget through #7369 and obtain
 operator approval. Actual two-owner cloud qualification remains #7217's work.
+
+## Controller operation path
+
+The gateway's owner API records admitted operations; it never calls EC2 from the
+request. The module release archive includes `controller/`, whose polling entrypoint
+reads those same gateway database records and reconciles them against the exact
+approved release and Terraform outputs. A controller runtime must install the
+matching gateway package, mount the verified release manifest and outputs, set
+`BG_DEV_BOX_DEPLOYMENT_ID` to that manifest's deployment, and run
+`python -m controller.worker --manifest <approved-manifest> --outputs <verified-outputs>`
+from the extracted module directory. The runtime principal must be authorized to
+assume the release's dedicated controller role; the worker checks the account and
+assumed role, refreshes the session, and limits its polling to its deployment.
+Do not enable admission until that runtime has been deployed and observed. The
+foundation deployment alone publishes the module archive but does **not** start
+this worker or establish guest identity or assistant-profile readiness. Later
+lifecycle actions and operator-owned cloud qualification remain separate checks.
+
+Until guest revocation is implemented, the controller refuses a stop when guest
+authentication has been enabled. Start refuses to act until owned workspace-disk
+verification is integrated. Both remain visible as unknown operations with an
+explicit error class rather than silently changing or losing workspace state.
+
+When the verified controller release supplies an encrypted workspace policy, setup
+records a stable volume client token before creation and does not succeed until
+both the machine and its owned, compatible disk are independently observed.
+Stop leaves that disk attached. Start verifies the recorded disk, encryption,
+zone, size and attachment before starting the recorded machine. Replacement
+requires a stopped old machine and an explicit request; the controller observes
+its owned disk detached before launching a new machine generation and attaching
+the same disk. A lost attach/detach response stays unknown until observed. Old
+instance and disk records remain available for attribution and later release.
+Guest admission remains suspended until the identity-fence callback is supplied
+by the separate guest-identity implementation; an active guest without that
+callback cannot be stopped or replaced by this worker.
+
+## Explicit release and retention
+
+Release accepts only an authenticated owner's explicit
+`POST /cloud-desktops/{desktop_id}/release` request with an `Idempotency-Key`
+and JSON `{"workspace_retention":"retain"}` or
+`{"workspace_retention":"delete"}`. This choice is stored on the operation and
+cannot change on idempotent replay. The worker fences guest access, then
+terminates only recorded, ownership-verified machine generations. It keeps the
+box reserved and the operation unknown while a provider result is uncertain.
+For `delete`, it removes only the recorded owned disk after machines are
+verified terminated, and records independent volume disappearance before
+marking release complete. For `retain`, the disk and any recorded snapshots
+remain attributed; a retained disk still counts against the policy capacity
+limit after release. Owner-scoped `GET /cloud-desktops/{desktop_id}/resources`
+shows retention and deletion state during recovery and after release. Neither
+a provider acknowledgement nor a controller restart is proof of deletion.
+
+## Assistant EC2 scenario and CI
+
+The existing CLI uplift assistant suite includes E51, a two-owner Dev Box
+setup/stop/start/replacement/release journey. It remains blocked unless the
+private run configuration includes `dev_box_lifecycle` with `approved: true`,
+the exact `platform_account` as `account`, the exact `region`, an approved
+`template` and `profile`, and an `approved_budget_usd` within the harness's
+configured daily limit. Do not select it without operator-approved spend and a
+verified running controller. On-instance intent and operation IDs are journaled;
+after a crash, reconcile and release recorded resources rather than submitting
+another setup. The API-only journey does **not** assert live provider/SSM proof,
+so even a successful local journey remains BLOCKED in the suite until #7217's
+operator-owned qualification checks independent provider inventory, identity
+fencing, retained cost and cleanup for the deployed revision. No CI job
+provisions a cloud fixture. Module CI runs the gateway-mounted controller,
+fake EC2/SSM lifecycle tests and the offline assistant harness in addition to
+the release/image checks.

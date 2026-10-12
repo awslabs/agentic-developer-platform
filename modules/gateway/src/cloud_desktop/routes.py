@@ -5,7 +5,7 @@ import json
 import os
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -15,7 +15,7 @@ from src.auth.middleware import get_current_user_context
 from src.shared.database import get_db
 from src.shared.identity.workspaces import workspace_user
 from src.shared.models.base import new_uuid
-from src.shared.models.dev_box import DevBox, DevBoxEvent, DevBoxOperation, DevBoxPolicy, DevBoxTemplate
+from src.shared.models.dev_box import DevBox, DevBoxEvent, DevBoxOperation, DevBoxPolicy, DevBoxResource, DevBoxTemplate
 from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(prefix="/cloud-desktops", tags=["cloud-desktops"])
@@ -28,11 +28,19 @@ class SetupRequest(BaseModel):
     profile: str = Field(min_length=1, max_length=128)
 
 
+class ReleaseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_retention: Literal["retain", "delete"]
+
+
 class OperationResponse(BaseModel):
     contract_version: Literal[1] = 1
     desktop_id: str
     operation_id: str
     status: str
+    progress: str
+    error_class: str | None = None
 
 
 def deployment_id() -> str:
@@ -56,7 +64,13 @@ def scope(box: DevBox) -> dict:
 
 
 def receipt(operation: DevBoxOperation) -> OperationResponse:
-    return OperationResponse(desktop_id=operation.box_id, operation_id=operation.id, status=operation.status)
+    return OperationResponse(
+        desktop_id=operation.box_id,
+        operation_id=operation.id,
+        status=operation.status,
+        progress=operation.progress,
+        error_class=operation.error_class,
+    )
 
 
 def digest(action: str, data: dict) -> str:
@@ -99,7 +113,9 @@ async def owned_box(db: AsyncSession, desktop_id: str, user_id: str, org_id: str
     return box
 
 
-async def save_operation(db: AsyncSession, box: DevBox, action: str, key: str, request_digest: str) -> DevBoxOperation:
+async def save_operation(
+    db: AsyncSession, box: DevBox, action: str, key: str, request_digest: str, retention_choice: str | None = None
+) -> DevBoxOperation:
     operation_id = new_uuid()
     operation = DevBoxOperation(
         id=operation_id,
@@ -109,6 +125,7 @@ async def save_operation(db: AsyncSession, box: DevBox, action: str, key: str, r
         request_digest=request_digest,
         actor_user_id=box.user_id,
         provider_token=digest("provider", {"operation_id": operation_id}),
+        retention_choice=retention_choice,
         status="pending",
     )
     db.add(operation)
@@ -153,7 +170,18 @@ async def setup(
     count = await db.scalar(
         select(func.count(DevBox.id)).where(DevBox.org_id == context.org_id, DevBox.deployment_id == deployment, DevBox.status != "released")
     )
-    if count >= min(policy.max_live_boxes, policy.max_running_boxes):
+    retained = await db.scalar(
+        select(func.count(func.distinct(DevBoxResource.box_id)))
+        .join(DevBox, DevBox.id == DevBoxResource.box_id)
+        .where(
+            DevBox.org_id == context.org_id,
+            DevBox.deployment_id == deployment,
+            DevBox.status == "released",
+            DevBoxResource.retention_state == "retained",
+            DevBoxResource.deletion_state != "verified_deleted",
+        )
+    )
+    if count + retained >= min(policy.max_live_boxes, policy.max_running_boxes):
         raise HTTPException(403, "Dev Box quota reached")
     box = DevBox(
         id=new_uuid(),
@@ -224,17 +252,22 @@ async def get_operation(
 @router.post("/{desktop_id}/{action}", response_model=OperationResponse, status_code=status.HTTP_202_ACCEPTED)
 async def change_state(
     desktop_id: str,
-    action: Literal["start", "stop", "release"],
+    action: Literal["start", "stop", "replace", "release"],
+    request: ReleaseRequest | None = Body(default=None),
     idempotency_key: str = Header(min_length=1, max_length=128),
     context: TokenContext = Depends(get_current_user_context),
     db: AsyncSession = Depends(get_db),
 ):
     deployment = deployment_id()
     user_id = await owner(db, context)
-    if action == "start":
+    if action in ("start", "replace"):
         await policy_for_update(db, context.org_id, deployment)
     box = await owned_box(db, desktop_id, user_id, context.org_id, deployment, lock=True)
-    request_digest = digest(action, {"desktop_id": desktop_id})
+    if action == "release" and request is None:
+        raise HTTPException(422, "An explicit workspace retention choice is required")
+    if action != "release" and request is not None:
+        raise HTTPException(422, "Retention choice is only valid for release")
+    request_digest = digest(action, {"desktop_id": desktop_id, **(request.model_dump() if request else {})})
     previous = await replay(db, user_id, context.org_id, deployment, idempotency_key, request_digest)
     if previous:
         return receipt(previous)
@@ -243,5 +276,67 @@ async def change_state(
     active = await db.scalar(select(DevBoxOperation.id).where(DevBoxOperation.box_id == box.id, DevBoxOperation.status.in_(["pending", "unknown"])))
     if active:
         raise HTTPException(409, "A desktop operation is already active")
-    box.desired_state = {"start": "running", "stop": "stopped", "release": "released"}[action]
-    return receipt(await save_operation(db, box, action, idempotency_key, request_digest))
+    if action == "replace":
+        disk = await db.scalar(
+            select(DevBoxResource).where(
+                DevBoxResource.box_id == box.id,
+                DevBoxResource.resource_kind == "workspace_disk",
+                DevBoxResource.encrypted.is_(True),
+                DevBoxResource.retention_state == "retained",
+                DevBoxResource.provider_resource_id.like("vol-%"),
+            )
+        )
+        if box.status != "stopped" or box.observed_state != "stopped" or box.auth_readiness != "unknown" or disk is None:
+            raise HTTPException(409, "Stop and verify the owned workspace before replacement")
+        box.machine_generation += 1
+        box.observed_state = "unknown"
+        box.status = "requested"
+    if action == "release" and request.workspace_retention == "delete":
+        resources = await db.scalars(select(DevBoxResource).where(DevBoxResource.box_id == box.id))
+        for resource in resources:
+            if resource.retention_state == "retained":
+                resource.retention_state = "delete_requested"
+    box.desired_state = {"start": "running", "stop": "stopped", "replace": "running", "release": "released"}[action]
+    return receipt(
+        await save_operation(
+            db,
+            box,
+            action,
+            idempotency_key,
+            request_digest,
+            retention_choice=request.workspace_retention if request else None,
+        )
+    )
+
+
+@router.get("/{desktop_id}/resources")
+async def get_resources(desktop_id: str, context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)):
+    deployment = deployment_id()
+    user_id = await owner(db, context)
+    await owned_box(db, desktop_id, user_id, context.org_id, deployment)
+    resources = await db.scalars(
+        select(DevBoxResource)
+        .where(
+            DevBoxResource.box_id == desktop_id,
+            DevBoxResource.user_id == user_id,
+            DevBoxResource.org_id == context.org_id,
+            DevBoxResource.deployment_id == deployment,
+        )
+        .order_by(DevBoxResource.id)
+    )
+    return {
+        "contract_version": 1,
+        "items": [
+            {
+                "resource_id": resource.id,
+                "resource_kind": resource.resource_kind,
+                "provider_resource_id": resource.provider_resource_id,
+                "machine_generation": resource.machine_generation,
+                "retention_state": resource.retention_state,
+                "deletion_state": resource.deletion_state,
+                "encrypted": resource.encrypted,
+                "size_gb": resource.size_gb,
+            }
+            for resource in resources
+        ],
+    }

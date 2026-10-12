@@ -344,9 +344,30 @@ def preflight_stage(cfg, ports):
             )
             else None,
         )
+        lifecycle = cfg.get("dev_box_lifecycle")
+        if (
+            isinstance(lifecycle, dict)
+            and lifecycle.get("approved") is True
+            and lifecycle.get("template")
+            and lifecycle.get("profile")
+        ):
+            available.add(cases.DEV_BOX_LIFECYCLE)
         record["fixture_classes"] = sorted(available)
         record["missing_fixtures"] = preflight.missing_fixture_report(cfg, available)
         blocked = cases.block_missing_fixtures(ctx["matrix"], available)
+        if selected(ctx, "E51") and not (
+            isinstance(cfg.get("dev_box_lifecycle"), dict)
+            and cfg["dev_box_lifecycle"].get("approved") is True
+            and cfg["dev_box_lifecycle"].get("template")
+            and cfg["dev_box_lifecycle"].get("profile")
+        ):
+            record_selected(
+                ctx,
+                "E51",
+                cases.BLOCKED,
+                {"missing_fixtures": [cases.DEV_BOX_LIFECYCLE]},
+            )
+            blocked["E51"] = [cases.DEV_BOX_LIFECYCLE]
         if selected(ctx, "E44") and not cfg.get("assistant_provider_activity"):
             record_selected(
                 ctx,
@@ -843,6 +864,7 @@ JOURNEY_DRIVERS = {
     "E48": "assistant_installations",
     "E49": "assistant_latency",
     "E50": "assistant_baseline",
+    "E51": "dev_box_lifecycle",
     "D01": "hosted_chat",
     "D02": "vault_lifecycle",
     "D03": "hierarchy_lifecycle",
@@ -1063,12 +1085,19 @@ def journeys_stage(cfg, ports):
                         **detail,
                         "oracle_error": "Supported assistant baseline evidence is incomplete",
                     }
+            if case_id == "E51" and evidence.get("success"):
+                evidence = {**evidence, "success": False}
+                detail = {
+                    **detail,
+                    "status": "BLOCKED",
+                    "reason": "Independent deployed provider and SSM qualification belongs to #7217",
+                }
             artifacts = {
                 "detail": detail,
                 "transcript": evidence.get("transcript") or [],
                 "correlation": evidence.get("correlation") or {},
             }
-            if case_id in {f"E{index}" for index in range(43, 51)}:
+            if case_id in {f"E{index}" for index in range(43, 52)}:
                 artifacts = {
                     name: assistant_oracles.redact_canary(
                         report.redact(value), evidence.get("canary")
@@ -1160,6 +1189,8 @@ def journeys_stage(cfg, ports):
                 and not evidence.get("error")
                 and detail.get("status") == "BLOCKED"
             ):
+                status = cases.BLOCKED
+            if case_id == "E51" and detail.get("status") == "BLOCKED":
                 status = cases.BLOCKED
             record_selected(ctx, case_id, status, detail)
 

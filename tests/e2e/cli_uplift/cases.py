@@ -153,6 +153,7 @@ SUPERPLANE_DOMAIN = "superplane_domain"
 TENANT_ISOLATION = "tenant_isolation"
 ASSISTANT_USERS = "assistant_users"
 ASSISTANT_LEDGER = "assistant_installation_ledger"
+DEV_BOX_LIFECYCLE = "dev_box_lifecycle"
 
 CASES = (
     Case(
@@ -504,6 +505,13 @@ CASES = (
         "assistant",
         "Supported authenticated WebSocket baseline with server-owned session and correlated final response",
         (EC2, PLATFORM, COGNITO, ASSISTANT_USERS),
+    ),
+    Case(
+        "E51",
+        "#7370 COS-DB03-LIVE",
+        "assistant",
+        "Two-owner Dev Box setup, persistent workspace, replacement and explicit verified release",
+        (EC2, PLATFORM, COGNITO, ASSISTANT_USERS, DEV_BOX_LIFECYCLE),
     ),
 )
 

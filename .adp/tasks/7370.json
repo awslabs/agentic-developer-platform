@@ -1,0 +1,626 @@
+{
+  "version": 2,
+  "issue": 7370,
+  "updated_at": "2026-10-12T13:21:00.257Z",
+  "node_address": "cos-runtime-7197/epic-7197/targets/host-lifecycle",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "launch",
+      "title": "Recover setup safely after lost responses and restarts",
+      "status": "done",
+      "taskIds": [
+        "COS-DB03-AC01-c1",
+        "COS-DB03-AC01-c-wire",
+        "COS-DB03-AC01-t1",
+        "COS-DB03-AC01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "fencing",
+      "title": "Prevent concurrent or stale workers from changing the wrong machine",
+      "status": "done",
+      "taskIds": [
+        "COS-DB03-AC02-c1",
+        "COS-DB03-AC02-t1",
+        "COS-DB03-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "storage",
+      "title": "Keep the workspace intact through stop, start, and replacement",
+      "status": "done",
+      "taskIds": [
+        "COS-DB03-AC03-c1",
+        "COS-DB03-AC03-t1",
+        "COS-DB03-AC03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "release",
+      "title": "Release only owned resources without hiding pending or retained costs",
+      "status": "done",
+      "taskIds": [
+        "COS-DB03-AC04-c1",
+        "COS-DB03-AC04-t1",
+        "COS-DB03-AC04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "qualification",
+      "title": "Make lifecycle checks reproducible and hand live acceptance to the operator",
+      "status": "blocked",
+      "taskIds": [
+        "COS-DB03-LIVE-c1",
+        "COS-DB03-LIVE-t1",
+        "COS-DB03-LIVE-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve Dev Box and current base behavior in the combined revision",
+      "status": "done",
+      "taskIds": [
+        "COS-DB03-MERGE-c1",
+        "COS-DB03-MERGE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore the required lint and offline guard checks without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "COS-DB03-CI-c1",
+        "COS-DB03-CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "module-ci",
+      "title": "Run controller and rollback checks together without fixture interference",
+      "status": "done",
+      "taskIds": [
+        "COS-DB03-CI-module-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "ci-inventory",
+      "title": "Keep the assistant workflow inventory aligned with Dev Box CI",
+      "status": "done",
+      "taskIds": [
+        "COS-DB03-CI-inventory-c1",
+        "COS-DB03-CI-inventory-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-DB03-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-DB03-AC01",
+      "title": "Persist and reconcile launch intent through leased controller work",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/controller/launch.py"
+      ],
+      "note": "Prior completion preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "launch",
+        "title": "Recover setup safely after lost responses and restarts"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged in this batch."
+    },
+    {
+      "id": "COS-DB03-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB03-AC01",
+      "title": "Wire admitted gateway operations to the production controller path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/controller/worker.py"
+      ],
+      "note": "Prior completion preserved; runtime activation is not claimed.",
+      "planStep": {
+        "id": "launch",
+        "title": "Recover setup safely after lost responses and restarts"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; runtime activation is not claimed."
+    },
+    {
+      "id": "COS-DB03-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-DB03-AC01",
+      "title": "Exercise mounted API and controller with fake EC2, SSM, and database",
+      "status": "done",
+      "covers": [
+        "COS-DB03-AC01-c1",
+        "COS-DB03-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Prior passing evidence preserved; not rerun for this documentation-only repair.",
+      "planStep": {
+        "id": "launch",
+        "title": "Recover setup safely after lost responses and restarts"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun for this documentation-only repair."
+    },
+    {
+      "id": "COS-DB03-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-DB03-AC01",
+      "title": "Recover lost launch response and restart without blind relaunch",
+      "status": "done",
+      "covers": [
+        "COS-DB03-AC01-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_controller_launch.py"
+      ],
+      "note": "Prior passing evidence preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "launch",
+        "title": "Recover setup safely after lost responses and restarts"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; not rerun in this batch."
+    },
+    {
+      "id": "COS-DB03-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-DB03-AC02",
+      "title": "Fence stale leases and generations before changing host state",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/controller/fencing.py"
+      ],
+      "note": "Prior completion preserved; unchanged.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Prevent concurrent or stale workers from changing the wrong machine"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged."
+    },
+    {
+      "id": "COS-DB03-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-DB03-AC02",
+      "title": "Race concurrent start and stop through database-backed controller tests",
+      "status": "done",
+      "covers": [
+        "COS-DB03-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Prevent concurrent or stale workers from changing the wrong machine"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "COS-DB03-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-DB03-AC02",
+      "title": "Reject stale controller actions and commits after replacement",
+      "status": "done",
+      "covers": [
+        "COS-DB03-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Prevent concurrent or stale workers from changing the wrong machine"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "COS-DB03-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-DB03-AC03",
+      "title": "Preserve and reattach owned encrypted workspace across lifecycle actions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/controller/storage.py"
+      ],
+      "note": "Prior completion preserved; unchanged.",
+      "planStep": {
+        "id": "storage",
+        "title": "Keep the workspace intact through stop, start, and replacement"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged."
+    },
+    {
+      "id": "COS-DB03-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-DB03-AC03",
+      "title": "Verify storage lifecycle with fake-provider workspace fixtures",
+      "status": "done",
+      "covers": [
+        "COS-DB03-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Prior passing evidence preserved; live persistence qualification remains separate.",
+      "planStep": {
+        "id": "storage",
+        "title": "Keep the workspace intact through stop, start, and replacement"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved; live persistence qualification remains separate."
+    },
+    {
+      "id": "COS-DB03-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-DB03-AC03",
+      "title": "Reject foreign or incompatible disk attachment in storage fixtures",
+      "status": "done",
+      "covers": [
+        "COS-DB03-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "storage",
+        "title": "Keep the workspace intact through stop, start, and replacement"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "COS-DB03-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-DB03-AC04",
+      "title": "Reconcile explicit release against independently verified owned inventory",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/controller/cleanup.py"
+      ],
+      "note": "Prior completion preserved; unchanged.",
+      "planStep": {
+        "id": "release",
+        "title": "Release only owned resources without hiding pending or retained costs"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged."
+    },
+    {
+      "id": "COS-DB03-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-DB03-AC04",
+      "title": "Resume interrupted cleanup with independently inventoried fake resources",
+      "status": "done",
+      "covers": [
+        "COS-DB03-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "release",
+        "title": "Release only owned resources without hiding pending or retained costs"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "COS-DB03-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-DB03-AC04",
+      "title": "Keep foreign and retained resources attributed in cleanup recovery tests",
+      "status": "done",
+      "covers": [
+        "COS-DB03-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Prior passing evidence preserved.",
+      "planStep": {
+        "id": "release",
+        "title": "Release only owned resources without hiding pending or retained costs"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence preserved."
+    },
+    {
+      "id": "COS-DB03-LIVE-c1",
+      "kind": "code",
+      "criterion": "COS-DB03-LIVE",
+      "title": "Extend the existing assistant EC2 scenario harness and module CI",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/dev-box-ci.yml",
+        "tests/e2e/cli_uplift/remote/dev_box_lifecycle.py"
+      ],
+      "note": "Prior implementation preserved. Its gateway push trigger is now included in the required workflow inventory.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Make lifecycle checks reproducible and hand live acceptance to the operator"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved. Its gateway push trigger is now included in the required workflow inventory."
+    },
+    {
+      "id": "COS-DB03-LIVE-t1",
+      "kind": "test",
+      "criterion": "COS-DB03-LIVE",
+      "title": "Verify two-owner lifecycle on the deployed host with live provider observations",
+      "status": "blocked",
+      "covers": [
+        "COS-DB03-LIVE-c1"
+      ],
+      "files": [],
+      "note": "Unchanged deferred task: #7217's platform operator owns authorized qualification after deployment. Not performed and not a blocker for this repair.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Make lifecycle checks reproducible and hand live acceptance to the operator"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged deferred task: #7217's platform operator owns authorized qualification after deployment. Not performed and not a blocker for this repair."
+    },
+    {
+      "id": "COS-DB03-LIVE-t2",
+      "kind": "test",
+      "criterion": "COS-DB03-LIVE",
+      "title": "Exercise guarded assistant lifecycle scenarios and module CI tests locally",
+      "status": "done",
+      "covers": [
+        "COS-DB03-LIVE-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py",
+        "tests/unit/test_cli_dev_box_scenarios.py"
+      ],
+      "note": "Prior local evidence preserved. Supplied controller evidence reports the module check passing at 0102bf4f.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Make lifecycle checks reproducible and hand live acceptance to the operator"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence preserved. Supplied controller evidence reports the module check passing at 0102bf4f."
+    },
+    {
+      "id": "COS-DB03-MERGE-c1",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Join lifecycle and usage migration histories without rewriting either branch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/091_merge_dev_box_crew_usage.py"
+      ],
+      "note": "Prior merge repair preserved; the supplied controller observation requires no further base repair.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve Dev Box and current base behavior in the combined revision"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior merge repair preserved; the supplied controller observation requires no further base repair."
+    },
+    {
+      "id": "COS-DB03-MERGE-t1",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify combined migration upgrades, preserved records and rollback",
+      "status": "done",
+      "covers": [
+        "COS-DB03-MERGE-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_091_merge_dev_box_crew_usage.py"
+      ],
+      "note": "Prior PostgreSQL migration evidence preserved.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve Dev Box and current base behavior in the combined revision"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL migration evidence preserved."
+    },
+    {
+      "id": "COS-DB03-CI-c1",
+      "kind": "code",
+      "criterion": "Required checks: Lint and Offline guards",
+      "title": "Correct the PR's pinned import-order and formatting failures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair preserved unchanged.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required lint and offline guard checks without changing behavior"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved unchanged."
+    },
+    {
+      "id": "COS-DB03-CI-t1",
+      "kind": "test",
+      "criterion": "Required checks: Lint and Offline guards",
+      "title": "Verify corrected lint commands and affected offline behavior",
+      "status": "done",
+      "covers": [
+        "COS-DB03-CI-c1"
+      ],
+      "files": [],
+      "note": "Supplied controller evidence confirms Lint and Offline guards passed at 0102bf4f. Required checks on the forthcoming repair remain pending.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required lint and offline guard checks without changing behavior"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Supplied controller evidence confirms Lint and Offline guards passed at 0102bf4f. Required checks on the forthcoming repair remain pending."
+    },
+    {
+      "id": "COS-DB03-CI-module-t1",
+      "kind": "test",
+      "criterion": "Required check: module",
+      "title": "Isolate controller fixtures from gateway rollback fixtures",
+      "status": "done",
+      "covers": [
+        "COS-DB03-AC01-t2",
+        "COS-DB03-LIVE-t2"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_controller_launch.py"
+      ],
+      "note": "Prior fixture repair preserved; supplied controller evidence confirms the module check passed at 0102bf4f.",
+      "planStep": {
+        "id": "module-ci",
+        "title": "Run controller and rollback checks together without fixture interference"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture repair preserved; supplied controller evidence confirms the module check passed at 0102bf4f."
+    },
+    {
+      "id": "COS-DB03-CI-inventory-c1",
+      "kind": "code",
+      "criterion": "Required checks: Test shard 7 and Test",
+      "title": "Record Dev Box CI in the required assistant workflow inventory",
+      "status": "done",
+      "covers": [
+        "COS-DB03-LIVE-c1"
+      ],
+      "files": [
+        "docs/chief-of-staff/architecture.md"
+      ],
+      "note": "Mechanical one-line repair records the gateway push trigger and test-only behavior. No workflow or security guard changed.",
+      "planStep": {
+        "id": "ci-inventory",
+        "title": "Keep the assistant workflow inventory aligned with Dev Box CI"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical one-line repair records the gateway push trigger and test-only behavior. No workflow or security guard changed."
+    },
+    {
+      "id": "COS-DB03-CI-inventory-t1",
+      "kind": "test",
+      "criterion": "Required checks: Test shard 7 and Test",
+      "title": "Verify the inventory repair through deployment-boundary tests and gateway shard 7",
+      "status": "done",
+      "covers": [
+        "COS-DB03-CI-inventory-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_assistant_deploy_boundary.py"
+      ],
+      "note": "Reproduced the missing dev-box-ci.yml inventory failure. After repair: 122 focused tests passed; full shard 7 reported 4,556 passed, 1 Checkov-dependent skip, and 1 unexpected pass. Public-documentation scan and diff checks passed. Existing assertions remained unchanged.",
+      "planStep": {
+        "id": "ci-inventory",
+        "title": "Keep the assistant workflow inventory aligned with Dev Box CI"
+      },
+      "started_at": "2026-10-12T13:21:00.257Z",
+      "finished_at": "2026-10-12T13:21:00.257Z",
+      "run_id": "e84807e5-47d0-5925-9011-e581c5adde7b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the missing dev-box-ci.yml inventory failure. After repair: 122 focused tests passed; full shard 7 reported 4,556 passed, 1 Checkov-dependent skip, and 1 unexpected pass. Public-documentation scan and diff checks passed. Existing assertions remained unchanged."
+    }
+  ]
+}

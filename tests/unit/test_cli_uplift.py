@@ -1012,7 +1012,7 @@ def test_block_missing_fixtures_only_blocks_dependent_cases():
         "E42",
         "E25",
         "E27",
-        *[f"E{number}" for number in range(43, 51)],
+        *[f"E{number}" for number in range(43, 52)],
     }
     assert matrix["E01"]["status"] == cases.NOT_RUN
     assert matrix["E28"]["status"] == cases.NOT_RUN
@@ -1769,7 +1769,7 @@ def test_schema_accepts_owned_diagnostic_namespace(diagnostic):
     assert report.validate(document) == []
 
 
-@pytest.mark.parametrize("invalid_id", ("D00", "D07", "E51", "C02", "diagnostic"))
+@pytest.mark.parametrize("invalid_id", ("D00", "D07", "E52", "C02", "diagnostic"))
 def test_schema_still_rejects_unknown_case_identifiers(invalid_id):
     document = published_report()
     document["cases"][0]["id"] = invalid_id
@@ -4174,6 +4174,11 @@ def test_assistant_only_reports_gaps_without_allocating_ec2(
     assert result.code == 1
     assert not document.get("instance_id")
     assert document["stages"]["ec2"] != "complete"
+    assert document["matrix"]["E51"]["status"] == cases.BLOCKED
+    assert (
+        cases.DEV_BOX_LIFECYCLE
+        in document["matrix"]["E51"]["detail"]["missing_fixtures"]
+    )
     for case_id in (f"E{number}" for number in range(43, 51)):
         entry = document["matrix"][case_id]
         if configured and case_id not in {"E44", "E48", "E49"}:
@@ -8618,7 +8623,7 @@ def test_example_config_leaves_unestablished_fixtures_absent():
         "E42",
         "E25",
         "E27",
-        *[f"E{number}" for number in range(43, 51)],
+        *[f"E{number}" for number in range(43, 52)],
     }
     # The rest of the matrix stays runnable: one absent fixture class must not
     # take down the cases that do not depend on it.

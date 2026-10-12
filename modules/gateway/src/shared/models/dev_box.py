@@ -155,6 +155,7 @@ class DevBoxOperation(ScopedBoxRecord, Base):
     request_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     actor_user_id: Mapped[str] = mapped_column(String(255), ForeignKey("users.id"), nullable=False)
     provider_token: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    retention_choice: Mapped[str | None] = mapped_column(String(16))
     provider_request_ref: Mapped[str | None] = mapped_column(String(255))
     progress: Mapped[str] = mapped_column(String(64), nullable=False, default="admitted")
     lease_owner: Mapped[str | None] = mapped_column(String(128))

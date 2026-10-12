@@ -93,7 +93,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$DEV_BOX_ADP_SOURCE_REVISION"
-          tar -czf dev-box-module.tar.gz --exclude=".terraform*" --exclude="*.tfstate*" --exclude="__pycache__" --exclude="tests" -C modules/user-services/dev-box image infra release.py runtime.py engine_evidence.py deploy.sh
+          tar -czf dev-box-module.tar.gz --exclude=".terraform*" --exclude="*.tfstate*" --exclude="__pycache__" --exclude="tests" -C modules/user-services/dev-box image infra controller release.py runtime.py engine_evidence.py deploy.sh
           export DEV_BOX_INFRA_SHA256="$(sha256sum modules/user-services/dev-box/infra/main.tf | cut -d' ' -f1)"
           export DEV_BOX_MODULE_SHA256="$(sha256sum dev-box-module.tar.gz | cut -d' ' -f1)"
           python modules/user-services/dev-box/release.py --from-env \

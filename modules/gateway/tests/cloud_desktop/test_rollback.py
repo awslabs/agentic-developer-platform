@@ -65,7 +65,12 @@ async def test_rollback_preserves_stopped_box_and_retained_workspace_disk(databa
         assert await db.scalar(select(DevBoxResource.id).where(DevBoxResource.box_id == box.id)) == "disk-a"
     assert owner.get(f"/cloud-desktops/{setup['desktop_id']}").json()["status"] == "stopped"
     assert create(owner, key="new-setup").status_code == 403
-    assert owner.post(f"/cloud-desktops/{setup['desktop_id']}/release", headers={"Idempotency-Key": "release"}).status_code == 202
+    assert (
+        owner.post(
+            f"/cloud-desktops/{setup['desktop_id']}/release", headers={"Idempotency-Key": "release"}, json={"workspace_retention": "retain"}
+        ).status_code
+        == 202
+    )
     async with database() as db:
         assert (await db.get(DevBoxResource, "disk-a")).retention_state == "retained"
 
@@ -100,14 +105,17 @@ async def test_rollback_denies_new_setup_and_start_but_allows_cleanup_and_member
     assert stop.status_code == 202 and stop.json()["status"] == "pending"
     async with database.begin() as db:
         (await db.get(DevBoxOperation, stop.json()["operation_id"])).status = "succeeded"
-    release = alice.post(f"/cloud-desktops/{desktop_id}/release", headers={"Idempotency-Key": "release"})
+    release = alice.post(f"/cloud-desktops/{desktop_id}/release", headers={"Idempotency-Key": "release"}, json={"workspace_retention": "retain"})
     assert release.status_code == 202 and release.json()["status"] == "pending"
     assert alice.get(f"/cloud-desktops/{desktop_id}").json()["desired_state"] == "released"
     async with database.begin() as db:
         member = await db.scalar(select(TenantMembership).where(TenantMembership.user_id == "alice", TenantMembership.tenant_id == "one"))
         member.revoked_at = datetime.now(UTC)
     assert alice.get(f"/cloud-desktops/{desktop_id}").status_code == 403
-    assert alice.post(f"/cloud-desktops/{desktop_id}/release", headers={"Idempotency-Key": "again"}).status_code == 403
+    assert (
+        alice.post(f"/cloud-desktops/{desktop_id}/release", headers={"Idempotency-Key": "again"}, json={"workspace_retention": "retain"}).status_code
+        == 403
+    )
     async with database() as db:
         box = await db.get(DevBox, desktop_id)
         assert box.desired_state == "released" and box.observed_state == "unknown"

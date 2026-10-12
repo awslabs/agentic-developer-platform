@@ -62,7 +62,7 @@ def users():
 
 def test_assistant_selection_and_missing_fixture_never_accept(users):
     assert [case.id for case in cases.suite_cases("assistant")] == [
-        f"E{index}" for index in range(43, 51)
+        f"E{index}" for index in range(43, 52)
     ]
     assert set(cases.suite_cases("assistant")).isdisjoint(cases.suite_cases("nightly"))
     assert stages.JOURNEY_DRIVERS["E43"] == "assistant_stream"
@@ -73,7 +73,7 @@ def test_assistant_selection_and_missing_fixture_never_accept(users):
                 matrix, {cases.EC2, cases.COGNITO, cases.PLATFORM}
             )
         )
-        == 8
+        == 9
     )
     assert all(row["status"] == cases.BLOCKED for row in matrix.values())
     assert cases.is_full(("assistant",)) is False

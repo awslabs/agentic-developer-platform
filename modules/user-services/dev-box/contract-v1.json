@@ -19,6 +19,7 @@
     "status": "pending",
     "progress": "admitted",
     "provider_token": "0000000000000000000000000000000000000000000000000000000000000000",
+    "retention_choice": null,
     "readiness_class": null,
     "error_class": null
   },
