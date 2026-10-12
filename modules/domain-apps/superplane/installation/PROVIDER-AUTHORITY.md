@@ -247,7 +247,9 @@ creates no human approval, workspace or operation authority.
 
 ## Restricted beneficiary-tag repair
 
-Gateway tags provider sessions with the enrolled internal `user_id`. A provider
+Set Terraform `beneficiary_user_id` to the Gateway internal user ID returned by
+the authenticated identity, not the Cognito login subject. Gateway tags provider
+sessions with that enrolled internal `user_id`. A provider
 role mistakenly provisioned with that same beneficiary's login `subject` can be
 corrected through `--repair-beneficiary-tag-from PREVIOUS_DOCUMENT`, together
 with `--document SUCCESSOR_DOCUMENT` and `--previous-policy-document SNAPSHOT`.
