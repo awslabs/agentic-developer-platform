@@ -26,6 +26,7 @@ from src.shared.tracing import setup_tracing, shutdown_tracing
 logger = logging.getLogger("bedrockgateway")
 
 UNIT_MODULES = [
+    "src.cloud_desktop.routes",
     "src.domain_proxy.superplane",
     "src.auth.routes",
     "src.auth.workspaces",  # Process-local tenant discovery/context; retain /auth legacy aliases.

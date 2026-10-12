@@ -23,7 +23,9 @@ def inventory_revision():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     script = ScriptDirectory.from_config(config)
-    assert script.get_heads() == ["088_crew_executor_inventory"]
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert "088_crew_executor_inventory" in {revision.revision for revision in script.walk_revisions("base", heads[0])}
     revision = script.get_revision("088_crew_executor_inventory")
     assert revision.down_revision == "087_run_report_spool_document"
     return revision.module

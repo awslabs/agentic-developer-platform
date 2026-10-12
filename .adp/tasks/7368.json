@@ -1,0 +1,516 @@
+{
+  "version": 2,
+  "issue": 7368,
+  "updated_at": "2026-10-12T01:23:23.752Z",
+  "node_address": "cos-runtime-7197/epic-7197/targets/host-inventory",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "admission",
+      "title": "Admit one owner host without duplicate reservations",
+      "status": "done",
+      "taskIds": [
+        "COS-DB01-AC01-c1",
+        "COS-DB01-AC01-c-wire",
+        "COS-DB01-AC01-t1",
+        "COS-DB01-AC01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "isolation",
+      "title": "Keep another owner's inventory and actions private",
+      "status": "done",
+      "taskIds": [
+        "COS-DB01-AC02-c1",
+        "COS-DB01-AC02-c-wire",
+        "COS-DB01-AC02-t1",
+        "COS-DB01-AC02-t2",
+        "COS-DB01-AC02-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "schema",
+      "title": "Keep one durable machine slot across concurrent requests",
+      "status": "done",
+      "taskIds": [
+        "COS-DB01-AC03-c1",
+        "COS-DB01-AC03-t1",
+        "COS-DB01-AC03-t2",
+        "COS-DB01-AC03-c-merge",
+        "COS-DB01-AC03-t-merge"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "lifecycle",
+      "title": "Report machine changes as pending until verified",
+      "status": "done",
+      "taskIds": [
+        "COS-DB01-AC04-c1",
+        "COS-DB01-AC04-t1",
+        "COS-DB01-AC04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "live",
+      "title": "Prove the deployed host lifecycle with two owners",
+      "status": "blocked",
+      "taskIds": [
+        "COS-DB01-LIVE-c1",
+        "COS-DB01-LIVE-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-DB01-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-DB01-AC01",
+      "title": "Persist scoped setup, idempotency and reservation atomically",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/routes.py",
+        "modules/gateway/src/shared/models/dev_box.py"
+      ],
+      "note": "Implementation preserved; admission and reservation regressions passed on the repaired tree.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit one owner host without duplicate reservations"
+      },
+      "commits": [
+        "4357d3b"
+      ],
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; admission and reservation regressions passed on the repaired tree."
+    },
+    {
+      "id": "COS-DB01-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB01-AC01",
+      "title": "Mount setup, list and read routes in the gateway",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py",
+        "modules/gateway/src/cloud_desktop/routes.py"
+      ],
+      "note": "Both gateway route registrations are retained; Dev Box registration and mounted-route tests passed.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit one owner host without duplicate reservations"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Both gateway route registrations are retained; Dev Box registration and mounted-route tests passed."
+    },
+    {
+      "id": "COS-DB01-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-DB01-AC01",
+      "title": "Test duplicate mounted HTTP setup and database reservation",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC01-c1",
+        "COS-DB01-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Passed: matching replay retains one reservation and operation; altered digest returns 409.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit one owner host without duplicate reservations"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Passed: matching replay retains one reservation and operation; altered digest returns 409."
+    },
+    {
+      "id": "COS-DB01-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-DB01-AC01",
+      "title": "Test disabled policy and unapproved template denial",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Passed: denied requests leave no reservation.",
+      "planStep": {
+        "id": "admission",
+        "title": "Admit one owner host without duplicate reservations"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Passed: denied requests leave no reservation."
+    },
+    {
+      "id": "COS-DB01-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-DB01-AC02",
+      "title": "Resolve owner from authenticated workspace membership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/routes.py"
+      ],
+      "note": "Prior inspection retained; workspace authentication and mounted-route regressions passed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep another owner's inventory and actions private"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Prior inspection retained; workspace authentication and mounted-route regressions passed."
+    },
+    {
+      "id": "COS-DB01-AC02-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB01-AC02",
+      "title": "Enforce owner and deployment scope on reads and actions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/routes.py"
+      ],
+      "note": "Scope predicates remain unchanged; mounted-route positive and negative tests passed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep another owner's inventory and actions private"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Scope predicates remain unchanged; mounted-route positive and negative tests passed."
+    },
+    {
+      "id": "COS-DB01-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-DB01-AC02",
+      "title": "Test permitted owners through mounted routes",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC02-c1",
+        "COS-DB01-AC02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Passed: permitted owners can request and inspect their own inventory.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep another owner's inventory and actions private"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Passed: permitted owners can request and inspect their own inventory."
+    },
+    {
+      "id": "COS-DB01-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-DB01-AC02",
+      "title": "Test forged owner and foreign inventory denial",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC02-c1",
+        "COS-DB01-AC02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Passed: forged ownership and foreign reads, actions and operation polling are denied.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep another owner's inventory and actions private"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Passed: forged ownership and foreign reads, actions and operation polling are denied."
+    },
+    {
+      "id": "COS-DB01-AC02-t3",
+      "kind": "test",
+      "criterion": "COS-DB01-AC02",
+      "title": "Test revoked membership cannot read or reserve",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Passed: revoked membership cannot read inventory or admit another reservation.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep another owner's inventory and actions private"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Passed: revoked membership cannot read inventory or admit another reservation."
+    },
+    {
+      "id": "COS-DB01-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-DB01-AC03",
+      "title": "Define canonical scoped schema and single migration head",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/models/dev_box.py",
+        "modules/gateway/alembic/versions/088_dev_box_contract.py"
+      ],
+      "note": "Original schema migration preserved. The new merge revision restores one head; PostgreSQL migration and concurrency tests passed.",
+      "planStep": {
+        "id": "schema",
+        "title": "Keep one durable machine slot across concurrent requests"
+      },
+      "commits": [
+        "c622d44",
+        "4d30295",
+        "38b85f2"
+      ],
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Original schema migration preserved. The new merge revision restores one head; PostgreSQL migration and concurrency tests passed."
+    },
+    {
+      "id": "COS-DB01-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-DB01-AC03",
+      "title": "Test concurrent setup at the PostgreSQL quota boundary",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_concurrency.py"
+      ],
+      "note": "Passed using temporary local PostgreSQL: competing owners produce one admitted reservation.",
+      "planStep": {
+        "id": "schema",
+        "title": "Keep one durable machine slot across concurrent requests"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Passed using temporary local PostgreSQL: competing owners produce one admitted reservation."
+    },
+    {
+      "id": "COS-DB01-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-DB01-AC03",
+      "title": "Test PostgreSQL upgrade, downgrade and identity constraints",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_088_dev_box_contract.py",
+        "modules/user-services/dev-box/tests/test_dev_box_fixture.py"
+      ],
+      "note": "Passed: migration round trip, scoped foreign keys, reservation constraints and canonical identity reference.",
+      "planStep": {
+        "id": "schema",
+        "title": "Keep one durable machine slot across concurrent requests"
+      },
+      "commits": [
+        "4aa46fe",
+        "b8fb0ac"
+      ],
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Passed: migration round trip, scoped foreign keys, reservation constraints and canonical identity reference."
+    },
+    {
+      "id": "COS-DB01-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-DB01-AC04",
+      "title": "Record fenced lifecycle intent and truthful operation states",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/routes.py",
+        "modules/user-services/dev-box/contract-v1.json"
+      ],
+      "note": "Lifecycle behavior remains unchanged; pending-state and conflict regressions passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Report machine changes as pending until verified"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Lifecycle behavior remains unchanged; pending-state and conflict regressions passed."
+    },
+    {
+      "id": "COS-DB01-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-DB01-AC04",
+      "title": "Test pending and unknown operation polling",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Passed: polling retains pending or unknown state without asserting readiness.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Report machine changes as pending until verified"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Passed: polling retains pending or unknown state without asserting readiness."
+    },
+    {
+      "id": "COS-DB01-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-DB01-AC04",
+      "title": "Test conflicting stop and release with idempotent replay",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Passed: conflicts return 409, matching requests replay, and cleanup remains pending when new admission is disabled.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Report machine changes as pending until verified"
+      },
+      "started_at": "2026-10-12T00:40:34.511Z",
+      "finished_at": "2026-10-12T00:40:34.511Z",
+      "run_id": "orch:9e738c3a-df04-502d-a02e-0ff11393fadf",
+      "attempt": 1,
+      "checkpoint_note": "Passed: conflicts return 409, matching requests replay, and cleanup remains pending when new admission is disabled."
+    },
+    {
+      "id": "COS-DB01-LIVE-c1",
+      "kind": "code",
+      "criterion": "COS-DB01-LIVE",
+      "title": "Connect the deployed provider-backed host path",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged and deferred: #7369–#7372 own the host pipeline and provider path; operator deployment is outside this repair assignment.",
+      "planStep": {
+        "id": "live",
+        "title": "Prove the deployed host lifecycle with two owners"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged and deferred: #7369–#7372 own the host pipeline and provider path; operator deployment is outside this repair assignment."
+    },
+    {
+      "id": "COS-DB01-LIVE-t1",
+      "kind": "test",
+      "criterion": "COS-DB01-LIVE",
+      "title": "Run the two-owner live host qualification",
+      "status": "blocked",
+      "covers": [
+        "COS-DB01-LIVE-c1"
+      ],
+      "files": [],
+      "note": "Not run. Operator and acceptance owner #7217 retain provider, access, attribution and cleanup qualification after deployment.",
+      "planStep": {
+        "id": "live",
+        "title": "Prove the deployed host lifecycle with two owners"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Operator and acceptance owner #7217 retain provider, access, attribution and cleanup qualification after deployment."
+    },
+    {
+      "id": "COS-DB01-AC03-c-merge",
+      "kind": "code",
+      "criterion": "COS-DB01-AC03",
+      "title": "Reconcile Dev Box and Crew inventory migration histories",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/models/__init__.py",
+        "modules/gateway/alembic/versions/089_merge_dev_box_crew.py"
+      ],
+      "note": "Mechanical merge repair: retain both model registrations and join both existing migrations without rewriting them. Alembic reports one head; no unmerged index entries remain.",
+      "planStep": {
+        "id": "schema",
+        "title": "Keep one durable machine slot across concurrent requests"
+      },
+      "started_at": "2026-10-12T01:23:23.752Z",
+      "finished_at": "2026-10-12T01:23:23.752Z",
+      "run_id": "0dd20230-033a-5230-9aab-6a986417ccec",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical merge repair: retain both model registrations and join both existing migrations without rewriting them. Alembic reports one head; no unmerged index entries remain."
+    },
+    {
+      "id": "COS-DB01-AC03-t-merge",
+      "kind": "test",
+      "criterion": "COS-DB01-AC03",
+      "title": "Verify both inventory upgrade paths preserve owner records",
+      "status": "done",
+      "covers": [
+        "COS-DB01-AC03-c-merge"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_087_run_report_spool_document.py",
+        "modules/gateway/tests/migrations/test_088_crew_executor_inventory.py",
+        "modules/gateway/tests/migrations/test_088_dev_box_contract.py",
+        "modules/gateway/tests/migrations/test_089_merge_dev_box_crew.py"
+      ],
+      "note": "Reproduced the two-head failure before repair. New lineage, registration and PostgreSQL upgrade/rollback regressions passed within the 100-test validation batch.",
+      "planStep": {
+        "id": "schema",
+        "title": "Keep one durable machine slot across concurrent requests"
+      },
+      "started_at": "2026-10-12T01:23:23.752Z",
+      "finished_at": "2026-10-12T01:23:23.752Z",
+      "run_id": "0dd20230-033a-5230-9aab-6a986417ccec",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the two-head failure before repair. New lineage, registration and PostgreSQL upgrade/rollback regressions passed within the 100-test validation batch."
+    }
+  ]
+}
