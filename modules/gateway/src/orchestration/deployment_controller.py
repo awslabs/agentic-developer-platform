@@ -104,7 +104,7 @@ class DeploymentServices(WorkflowServices):
         now = datetime.now(UTC)
         if outstanding:
             require(now < datetime.fromisoformat(outstanding[0].detail["observation_deadline"]), "deployment_runtime_observation_deadline_reached")
-        components = components_for_paths(await self.provider.changed_files(binding))
+        components = components_for_paths(await self.provider.changed_files(binding), manifest)
         if not outstanding:
             require(bool(handoffs), "deployment_handoff_missing")
             handoff = handoffs[0]

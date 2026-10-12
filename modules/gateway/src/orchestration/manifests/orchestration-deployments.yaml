@@ -92,6 +92,68 @@
 
 schema_version: 1
 
+# WHY `path_rules` LIVES HERE (#7457)
+# ---------------------------------
+# The engine decides which pipeline a merged change needs by mapping the changed
+# repository paths to components and then selecting the entries that cover those
+# components. That mapping used to be an if-chain in Python, so every new module,
+# workflow file or script needed an engine release before its deployment phase
+# could even be evaluated — the opposite of letting an agent add a pipeline in
+# the same pull request as the code it deploys. As manifest data it is reviewed
+# with the pipelines it names, under the same review as the entries below.
+#
+# Rules are evaluated in order; the first match wins, so put narrower rules
+# before broader ones. `pattern` is a shell glob over the full repository path
+# (`*` crosses `/`). `component: ignore` marks paths that never need a deployment
+# (documentation, CI-only definitions, tests, the engine's own task records). A
+# path that matches no rule blocks the deployment phase with
+# `deployment_component_unmapped`: unknown stays unknown, and the fix is a rule
+# in the pull request that introduces the path.
+path_rules:
+  # Insights
+  - { pattern: "modules/insights/*", component: insights }
+  - { pattern: ".github/workflows/insights-deploy.yml", component: insights }
+  # Gateway: frontend and migrations before the backend catch-all
+  - { pattern: "modules/gateway/frontend/*", component: gateway-frontend }
+  - { pattern: "modules/gateway/alembic/*", component: gateway-migrations }
+  - { pattern: ".github/workflows/run-gateway-migrations.yml", component: gateway-migrations }
+  # Tools platform, façade and interceptor
+  - { pattern: "modules/tools/platform/*", component: tools-platform }
+  - { pattern: ".github/workflows/tools-platform-deploy.yml", component: tools-platform }
+  - { pattern: "modules/tools/facade/*", component: tools-facade }
+  - { pattern: "modules/tools/scripts/facade_receipt.py", component: tools-facade }
+  - { pattern: ".github/workflows/tools-facade-deploy.yml", component: tools-facade }
+  - { pattern: "modules/tools/interceptor/*", component: tools-interceptor }
+  - { pattern: ".github/workflows/tools-interceptor-deploy.yml", component: tools-interceptor }
+  # The shared tools deploy entry points release the platform (which carries the targets).
+  - { pattern: "modules/tools/deploy.sh", component: tools-platform }
+  - { pattern: "modules/tools/orchestrate.sh", component: tools-platform }
+  # CI-only definitions never deploy anything.
+  - { pattern: ".github/workflows/tools-ci.yml", component: ignore }
+  - { pattern: ".github/workflows/tools-platform-ci.yml", component: ignore }
+  - { pattern: ".github/workflows/tools-interceptor-ci.yml", component: ignore }
+  - { pattern: "codebuild/bs-tools-facade-smoke.yml", component: ignore }
+  # Knowledge door
+  - { pattern: "modules/agent-context/door/*", component: knowledge-door }
+  - { pattern: "modules/agent-context/scripts/door_release_evidence.py", component: knowledge-door }
+  - { pattern: ".github/workflows/agent-context-deploy.yml", component: knowledge-door }
+  # Tests, documentation and the engine's own records
+  - { pattern: "modules/gateway/tests/*", component: ignore }
+  - { pattern: "modules/agent-context/tests/*", component: ignore }
+  - { pattern: "tests/*", component: ignore }
+  - { pattern: "docs/*", component: ignore }
+  - { pattern: "aidlc/*", component: ignore }
+  - { pattern: "*.md", component: ignore }
+  - { pattern: ".adp/*", component: ignore }
+  - { pattern: ".gitignore", component: ignore }
+  # Gateway backend catch-all (after the narrower gateway rules above)
+  - { pattern: "modules/gateway/*", component: gateway-backend }
+  - { pattern: ".github/workflows/gateway-deploy.yml", component: gateway-backend }
+  # Agent factory
+  - { pattern: "modules/agent-factory/agent-worker-image/*", component: agent-worker }
+  - { pattern: "modules/agent-factory/agent/*", component: agent-worker }
+  - { pattern: "modules/agent-factory/webhook-ingress/*", component: agent-webhook }
+
 entries:
   - entry_id: adp-dev-insights
     status: unresolved

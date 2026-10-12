@@ -77,6 +77,7 @@ costs a corrupted deployment.
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import re
 from dataclasses import dataclass, field
@@ -578,12 +579,53 @@ class ManifestEntry:
         return any(wanted == selector.strip().casefold() for selector in self.component_selectors)
 
 
+IGNORE_RULE = "ignore"
+
+
+@dataclass(frozen=True)
+class PathRule:
+    """One reviewed mapping from a changed repository path to a component.
+
+    The engine must never guess which pipeline a merged change needs. Before
+    #7457 the mapping was an if-chain in Python, so every new module, workflow
+    file or script needed an engine release before its deployment phase could
+    even be evaluated. As manifest data it is reviewed in the same pull request
+    that adds the pipeline, under the same review as any other approval.
+
+    `pattern` is a shell-style glob matched against the whole repository path
+    (`*` crosses `/`, so `modules/tools/platform/*` covers the subtree). Rules are
+    evaluated in order and the first match wins, which is what lets a narrower
+    rule (`modules/gateway/frontend/*`) precede a broader one (`modules/gateway/*`).
+    `component` names the component selector an entry must cover, or
+    `IGNORE_RULE` for paths that never need a deployment (documentation, CI-only
+    definitions, the engine's own task records). A path no rule matches still
+    blocks with `deployment_component_unmapped`: unknown stays unknown.
+    """
+
+    pattern: str
+    component: str
+
+    def __post_init__(self) -> None:
+        if not str(self.pattern or "").strip() or any(ch.isspace() for ch in self.pattern):
+            raise ManifestError("invalid_path_rule", "A path rule needs a non-empty glob pattern without whitespace.")
+        if not str(self.component or "").strip():
+            raise ManifestError("invalid_path_rule", f"Path rule {self.pattern!r} must name a component or {IGNORE_RULE!r}.")
+
+    def matches(self, path: str) -> bool:
+        return fnmatch.fnmatchcase(path, self.pattern)
+
+    @property
+    def ignored(self) -> bool:
+        return self.component == IGNORE_RULE
+
+
 @dataclass(frozen=True)
 class DeploymentManifest:
-    """The reviewed set of deployment entries, keyed by entry id."""
+    """The reviewed set of deployment entries, keyed by entry id, and the path rules that select them."""
 
     schema_version: int
     entries: tuple[ManifestEntry, ...]
+    path_rules: tuple[PathRule, ...] = ()
 
     def __post_init__(self) -> None:
         if self.schema_version != MANIFEST_SCHEMA_VERSION:
@@ -604,6 +646,10 @@ class DeploymentManifest:
     def entry(self, entry_id: str) -> ManifestEntry | None:
         wanted = str(entry_id or "").strip().casefold()
         return next((e for e in self.entries if e.entry_id.strip().casefold() == wanted), None)
+
+    def path_rule(self, path: str) -> PathRule | None:
+        """The first reviewed rule covering `path`, or None when the path is unmapped."""
+        return next((rule for rule in self.path_rules if rule.matches(path)), None)
 
 
 @dataclass(frozen=True)
@@ -877,7 +923,7 @@ def parse_manifest(document: dict) -> DeploymentManifest:
     if not isinstance(document, dict):
         raise ManifestError("invalid_manifest", "A manifest document must be a mapping.")
 
-    unknown = set(document) - {"schema_version", "entries"}
+    unknown = set(document) - {"schema_version", "entries", "path_rules"}
     if unknown:
         raise ManifestError("unknown_manifest_key", f"Manifest declares unsupported top-level key(s): {sorted(unknown)}.")
 
@@ -890,7 +936,22 @@ def parse_manifest(document: dict) -> DeploymentManifest:
         raise ManifestError("invalid_manifest", "A manifest must declare an entries list.")
 
     entries = tuple(_parse_entry(raw) for raw in raw_entries)
-    return DeploymentManifest(schema_version=raw_version, entries=entries)
+    raw_rules = document.get("path_rules", [])
+    if not isinstance(raw_rules, list):
+        raise ManifestError("invalid_manifest", "path_rules must be a list of {pattern, component} mappings.")
+    return DeploymentManifest(schema_version=raw_version, entries=entries, path_rules=tuple(_parse_path_rule(raw) for raw in raw_rules))
+
+
+def _parse_path_rule(raw: object) -> PathRule:
+    if not isinstance(raw, dict):
+        raise ManifestError("invalid_path_rule", "Each path rule must be a mapping.")
+    unknown = set(raw) - {"pattern", "component"}
+    if unknown:
+        raise ManifestError("unknown_manifest_key", f"Path rule declares unsupported key(s): {sorted(unknown)}.")
+    pattern, component = raw.get("pattern"), raw.get("component")
+    if not isinstance(pattern, str) or not isinstance(component, str):
+        raise ManifestError("invalid_path_rule", "A path rule needs string pattern and component values.")
+    return PathRule(pattern=pattern, component=component)
 
 
 _ENTRY_KEYS = frozenset(

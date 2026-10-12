@@ -108,39 +108,26 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), default=convert)
 
 
-def components_for_paths(paths):
-    """Code-owned component mapping; issue prose never selects a workflow."""
+def components_for_paths(paths, manifest=None):
+    """Reviewed component selection for changed paths; issue prose never selects a workflow.
+
+    The mapping is the manifest's `path_rules` (reviewed with the pipelines they
+    name), so an agent that adds a deployment workflow extends the mapping in the
+    same pull request. Rules are ordered and the first match wins. A path no rule
+    covers blocks with `deployment_component_unmapped`: the engine never guesses
+    which pipeline a change needs (#7457).
+    """
+    # A manifest that declares no rules inherits the packaged ones: an environment
+    # overlay that only lists its own targets must not turn every path unmapped.
+    rules = manifest if manifest is not None and manifest.path_rules else load_packaged_manifest()
     components = set()
     for path in paths:
-        if path.startswith("modules/insights/") or path == ".github/workflows/insights-deploy.yml":
-            components.add("insights")
-        elif path.startswith("modules/gateway/frontend/"):
-            components.add("gateway-frontend")
-        elif path.startswith("modules/gateway/alembic/") or path == ".github/workflows/run-gateway-migrations.yml":
-            components.add("gateway-migrations")
-        elif path.startswith("modules/tools/platform/"):
-            components.add("tools-platform")
-        elif path.startswith("modules/tools/facade/") or path in (
-            "modules/tools/scripts/facade_receipt.py",
-            ".github/workflows/tools-facade-deploy.yml",
-        ):
-            components.add("tools-facade")
-        elif path in (".github/workflows/tools-ci.yml", "codebuild/bs-tools-facade-smoke.yml"):
-            continue
-        elif path.startswith("modules/tools/interceptor/"):
-            components.add("tools-interceptor")
-        elif path.startswith("modules/agent-context/door/"):
-            components.add("knowledge-door")
-        elif path.startswith("modules/gateway/tests/") or path.startswith(("tests/", "docs/", "aidlc/")) or path.endswith(".md"):
-            continue
-        elif path.startswith("modules/gateway/") or path == ".github/workflows/gateway-deploy.yml":
-            components.add("gateway-backend")
-        elif path.startswith("modules/agent-factory/agent-worker-image/") or path.startswith("modules/agent-factory/agent/"):
-            components.add("agent-worker")
-        elif path.startswith("modules/agent-factory/webhook-ingress/"):
-            components.add("agent-webhook")
-        else:
+        rule = rules.path_rule(path)
+        if rule is None:
             raise CycleBlockedError("deployment_component_unmapped", BlockCode.HUMAN_INPUT_REQUIRED)
+        if rule.ignored:
+            continue
+        components.add(rule.component)
     return tuple(sorted(components or {"documentation"}))
 
 
@@ -272,7 +259,7 @@ class WorkflowServices:
             observation_deadline = min(policy.expires_at, started + timedelta(seconds=policy.limits.max_wall_clock_seconds))
             manifest = self.manifest_loader()
             paths = await self.provider.changed_files(binding)
-            components = components_for_paths(paths)
+            components = components_for_paths(paths, manifest)
             entries = select_deployment_entries(manifest, components, policy.environment_connection_ids)
             completed = {(row.detail or {}).get("manifest_entry_id") for row in rows if (row.detail or {}).get("runtime_verified") is True}
             remaining = [entry for key, entry in sorted(entries.items()) if key not in completed]

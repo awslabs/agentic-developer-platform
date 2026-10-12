@@ -63,3 +63,90 @@ def test_facade_change_routes_to_its_own_unresolved_manifest():
 @pytest.mark.parametrize("path", [".github/workflows/tools-ci.yml", "codebuild/bs-tools-facade-smoke.yml"])
 def test_tools_ci_artifacts_do_not_trigger_a_deployment(path):
     assert components_for_paths([path]) == ("documentation",)
+
+
+# --- Manifest-driven path rules (#7457) ----------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("path", "component"),
+    [
+        (".github/workflows/tools-platform-deploy.yml", "tools-platform"),
+        (".github/workflows/tools-interceptor-deploy.yml", "tools-interceptor"),
+        ("modules/tools/deploy.sh", "tools-platform"),
+        ("modules/tools/orchestrate.sh", "tools-platform"),
+        ("modules/agent-context/scripts/door_release_evidence.py", "knowledge-door"),
+        (".github/workflows/agent-context-deploy.yml", "knowledge-door"),
+        ("modules/gateway/frontend/src/App.tsx", "gateway-frontend"),
+        ("modules/gateway/alembic/versions/099_x.py", "gateway-migrations"),
+        ("modules/gateway/src/orchestration/x.py", "gateway-backend"),
+    ],
+)
+def test_pipeline_and_release_paths_select_their_component(path, component):
+    assert components_for_paths([path]) == (component,)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".adp/tasks/7246.json",
+        ".github/workflows/tools-platform-ci.yml",
+        ".github/workflows/tools-interceptor-ci.yml",
+        "modules/agent-context/tests/unit/test_x.py",
+        "modules/gateway/tests/orchestration/test_x.py",
+        ".gitignore",
+    ],
+)
+def test_records_tests_and_ci_definitions_never_trigger_a_deployment(path):
+    assert components_for_paths([path]) == ("documentation",)
+
+
+def test_rules_are_ordered_so_narrow_gateway_paths_win_over_the_backend_catch_all():
+    assert components_for_paths(["modules/gateway/frontend/src/App.tsx", "modules/gateway/src/x.py", "modules/gateway/alembic/v.py"]) == (
+        "gateway-backend",
+        "gateway-frontend",
+        "gateway-migrations",
+    )
+
+
+def test_paths_outside_every_rule_still_block():
+    with pytest.raises(CycleBlockedError, match="deployment_component_unmapped"):
+        components_for_paths(["platform/scripts/teardown.py"])
+
+
+def test_rules_come_from_the_manifest_not_from_code():
+    from src.orchestration.deployment_manifest import DeploymentManifest, PathRule
+
+    manifest = DeploymentManifest(
+        schema_version=1,
+        entries=(),
+        path_rules=(PathRule("services/widgets/*", "widgets"), PathRule("*.md", "ignore")),
+    )
+    assert components_for_paths(["services/widgets/app.py", "README.md"], manifest) == ("widgets",)
+    with pytest.raises(CycleBlockedError, match="deployment_component_unmapped"):
+        components_for_paths(["services/other/app.py"], manifest)
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"pattern": "", "component": "x"},
+        {"pattern": "a b", "component": "x"},
+        {"pattern": "a/*", "component": ""},
+        {"pattern": "a/*", "component": "x", "extra": 1},
+        {"pattern": 5, "component": "x"},
+        "a/*",
+    ],
+)
+def test_malformed_path_rules_are_refused(rule):
+    from src.orchestration.deployment_manifest import ManifestError, parse_manifest
+
+    with pytest.raises(ManifestError):
+        parse_manifest({"schema_version": 1, "entries": [], "path_rules": [rule]})
+
+
+def test_packaged_rules_cover_every_component_an_entry_selects():
+    manifest = load_packaged_manifest()
+    selectable = {selector for entry in manifest.entries for selector in entry.component_selectors}
+    mapped = {rule.component for rule in manifest.path_rules if not rule.ignored}
+    assert selectable <= mapped
