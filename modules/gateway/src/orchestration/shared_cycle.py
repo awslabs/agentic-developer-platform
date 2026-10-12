@@ -93,7 +93,10 @@ async def validate_current_report_assignment(session, row):
     else:
         # A protected dispatch has no continuation marker (#7419). Its fence is the
         # in-force plan the execution record was admitted under; an amendment that
-        # supersedes that version supersedes the assignment with it.
+        # supersedes that version supersedes the assignment with it, unless the
+        # amendment verifiably preserved this node (#7535).
+        from .plan_lineage import ancestor_plan
+
         plan = await session.scalar(
             select(OrchestrationAcceptedPlan).where(
                 OrchestrationAcceptedPlan.org_id == row.org_id,
@@ -101,7 +104,7 @@ async def validate_current_report_assignment(session, row):
                 OrchestrationAcceptedPlan.superseded_at.is_(None),
             )
         )
-        if plan is None or plan.version != identity.accepted_plan_version:
+        if plan is None or await ancestor_plan(session, plan, identity.accepted_plan_version, node_id=identity.node_id) is None:
             raise RunReportError("execution_assignment_superseded")
     operation = (metadata.get("review_cycle_input") or {}).get("operation_key")
     if operation:

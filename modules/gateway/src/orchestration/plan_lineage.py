@@ -47,7 +47,14 @@ async def ancestor_plan(session, plan, version, *, node_id=None):
             or marker.get("mode") != "shared_worker_role"
             or marker.get("delivery_mode") != "code_only"
         ):
-            return None
+            # Not a paused-wave receipt. An ordinary human amendment still keeps
+            # this node's execution authority when it left the node's execution
+            # definition and prerequisites untouched (#7535).
+            base = await _node_preserving_hop(session, plan, node_id=node_id)
+            if base is None:
+                return None
+            plan = base
+            continue
         receipt = await session.get(OrchestrationDecision, plan.accepted_by_decision_id)
         try:
             data = json.loads(receipt.reason) if receipt else {}
@@ -91,6 +98,64 @@ async def ancestor_plan(session, plan, version, *, node_id=None):
         except (ValueError, KeyError, TypeError, AttributeError):
             return None
     return None
+
+
+async def _node_preserving_hop(session, plan, *, node_id):
+    """The base of `plan` when the amendment that produced `plan` preserved `node_id`.
+
+    `amend_plan` refuses to change a started node's execution definition or its
+    incoming edges, so an accepted amendment is itself the proof that such a node's
+    assignment carried over. Without this hop every ordinary amendment (a new
+    gate, a re-pinned evaluation, a budget change) stranded every in-flight
+    execution of a protected flow behind `authority_unverifiable` (#7535). The
+    rule is deliberately narrow: one human `plan_amended` hop at a time, the node
+    present on both sides with identical definition and prerequisites.
+    """
+    if node_id is None or not plan.accepted_by_decision_id:
+        return None
+    from .amend import _execution_definition
+    from .models import OrchestrationFlow
+
+    receipt = await session.get(OrchestrationDecision, plan.accepted_by_decision_id)
+    if (
+        receipt is None
+        or receipt.org_id != plan.org_id
+        or receipt.flow_id != plan.flow_id
+        or receipt.kind != "plan_amended"
+        or receipt.actor_kind != "human"
+        or not receipt.actor_id
+    ):
+        return None
+    base = await session.scalar(
+        select(OrchestrationAcceptedPlan).where(
+            OrchestrationAcceptedPlan.org_id == plan.org_id,
+            OrchestrationAcceptedPlan.flow_id == plan.flow_id,
+            OrchestrationAcceptedPlan.version == plan.version - 1,
+        )
+    )
+    if base is None or base.superseded_at is None or not isinstance(base.plan_document, dict) or not isinstance(plan.plan_document, dict):
+        return None
+    node = await session.get(OrchestrationNode, node_id)
+    flow = await session.get(OrchestrationFlow, plan.flow_id) if node is not None else None
+    if node is None or flow is None or node.org_id != plan.org_id or node.flow_id != plan.flow_id:
+        return None
+    address = f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}"
+    try:
+        before = [item for item in base.plan_document.get("nodes", []) if item.get("address") == address]
+        after = [item for item in plan.plan_document.get("nodes", []) if item.get("address") == address]
+        if len(before) != 1 or len(after) != 1:
+            return None
+        if _execution_definition(before[0]) != _execution_definition(after[0]):
+            return None
+        if before[0].get("kind") != after[0].get("kind") or before[0].get("issue_ref") != after[0].get("issue_ref"):
+            return None
+        incoming_before = {source for source, target in edge_set(base.plan_document) if target == address}
+        incoming_after = {source for source, target in edge_set(plan.plan_document) if target == address}
+        if incoming_before != incoming_after:
+            return None
+    except (KeyError, TypeError, AttributeError):
+        return None
+    return base
 
 
 async def execution_plan_matches(session, *, org_id, flow_id, node_id, version, current_version=None):

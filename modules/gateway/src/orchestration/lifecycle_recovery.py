@@ -51,7 +51,19 @@ async def protected_assignment(session, *, node, request):
     if inputs.refusal or inputs.policy is None or inputs.plan_version != request.expected_plan_version or inputs.policy.expires_at <= utcnow():
         raise RecoveryRefusedError("accepted_policy_changed_or_expired")
     identity = await identity_for_attempt(session, org_id=node.org_id, node_id=node.id, attempt=request.expected_attempt)
-    if identity is None or node.attempts != request.expected_attempt or identity.accepted_plan_version != inputs.plan_version:
+    if identity is None or node.attempts != request.expected_attempt:
+        raise RecoveryRefusedError("report_assignment_changed")
+    from .plan_lineage import execution_plan_matches
+
+    # The assignment survives amendments that preserved this node (#7535).
+    if not await execution_plan_matches(
+        session,
+        org_id=node.org_id,
+        flow_id=node.flow_id,
+        node_id=node.id,
+        version=identity.accepted_plan_version,
+        current_version=inputs.plan_version,
+    ):
         raise RecoveryRefusedError("report_assignment_changed")
     loaded = await load_execution(session, identity=identity)
     if loaded is None or loaded.record is None:
