@@ -152,6 +152,9 @@ resource "aws_iam_role_policy" "gateway_backend" {
   }
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = "sts:GetCallerIdentity", Resource = "*" },
+    # The clean-room evaluation's independent reference for the gateway's
+    # count_tokens answer; reads nothing and writes nothing.
+    { Effect = "Allow", Action = "bedrock:CountTokens", Resource = "*" },
     { Effect = "Allow", Action = "eks:DescribeCluster", Resource = local.gateway_backend_cluster },
     { Effect = "Allow", Action = "iam:GetRole", Resource = "arn:aws:iam::${local.gateway_backend_account}:role/adp-${var.environment}-role-gateway-service" },
     { Effect = "Allow", Action = "ssm:GetParameter", Resource = local.gateway_backend_ssm_read },
