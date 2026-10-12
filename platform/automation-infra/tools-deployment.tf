@@ -67,6 +67,11 @@ locals {
     "bedrock-agentcore:UpdateGatewayTarget", "bedrock-agentcore:DeleteGatewayTarget", "bedrock-agentcore:ListGatewayTargets",
     "bedrock-agentcore:SynchronizeGatewayTargets", "bedrock-agentcore:PutResourcePolicy", "bedrock-agentcore:GetResourcePolicy",
     "bedrock-agentcore:DeleteResourcePolicy", "bedrock-agentcore:TagResource", "bedrock-agentcore:ListTagsForResource",
+    # Creating a gateway makes the service register a workload identity in the
+    # account's default directory on the caller's behalf; without these the
+    # gateway is created and then settles FAILED.
+    "bedrock-agentcore:CreateWorkloadIdentity", "bedrock-agentcore:GetWorkloadIdentity",
+    "bedrock-agentcore:UpdateWorkloadIdentity", "bedrock-agentcore:ListWorkloadIdentities",
     "lambda:CreateFunction", "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionConfiguration",
     "lambda:UpdateFunctionCode", "lambda:PublishVersion", "lambda:ListVersionsByFunction", "lambda:GetAlias",
     "lambda:CreateAlias", "lambda:UpdateAlias", "lambda:ListAliases", "lambda:GetPolicy", "lambda:AddPermission",
