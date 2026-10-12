@@ -9,7 +9,10 @@ IDENTITY = ("org_id", "workspace_id", "operation_id", "plan_digest", "source_key
 
 
 def record_id(value):
-    return "sppa1:" + digest({key: value[key] for key in IDENTITY})
+    identity = {key: value[key] for key in IDENTITY}
+    if value.get("version") == 2:
+        identity["inspection_id"] = value["inspection_id"]
+    return "sppa1:" + digest(identity)
 
 
 def validate(value, *, fresh=True):
@@ -25,7 +28,14 @@ def validate(value, *, fresh=True):
         retained = snapshot["resources"]
         cluster, eip = retained["aws_eks_cluster.workspace"], retained["aws_eip.nat[0]"]
         valid = (
-            value.get("version") == 1
+            type(value.get("version")) is int
+            and value["version"] in {1, 2}
+            and (
+                value["version"] == 1
+                and "inspection_id" not in value
+                or value["version"] == 2
+                and re.fullmatch(r"[a-f0-9]{16}", value.get("inspection_id", ""))
+            )
             and value.get("record_id") == record_id(value)
             and value.get("evidence_kind") == boundary.get("kind") == observation.get("kind") == "partial-apply-state-v1"
             and value.get("apply_started") is observation.get("apply_started") is True

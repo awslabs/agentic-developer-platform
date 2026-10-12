@@ -69,6 +69,7 @@ def harness(tmp_path_factory, request):
                 "050_planning_budget_confirmation",
                 "051_saved_plan_completion",
                 "052_partial_apply_repair",
+                "053_partial_preparation_refresh",
             ):
                 path = (
                     Path(__file__).resolve().parents[2]

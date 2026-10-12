@@ -1011,3 +1011,69 @@ def test_partial_owner_keeps_actual_state_distinct_from_empty_backend(
         )
         assert proof["snapshot"] == snapshot and reads == [True]
         assert c.setup.state.writes == before
+
+
+def test_fresh_partial_record_requires_new_collection_and_keeps_original_expiry(
+    monkeypatch,
+):
+    import copy
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
+    original = {
+        k: k
+        for k in ("org_id", "workspace_id", "operation_id", "plan_digest", "source_key")
+    }
+    original.update(
+        version=1,
+        source_fence=1,
+        record_id="sppa1:" + "a" * 64,
+        checked_at=now.isoformat(),
+        expires_at=(now + timedelta(hours=1)).isoformat(),
+    )
+    collections = []
+    publications = []
+
+    def collect(*args, **kwargs):
+        collections.append(kwargs)
+        return copy.deepcopy(original)
+
+    monkeypatch.setattr(owner, "collect", collect)
+    monkeypatch.setattr(
+        owner,
+        "_publish",
+        lambda enrollment, evidence, session: publications.append(
+            copy.deepcopy(evidence)
+        )
+        or {"record_id": evidence["record_id"]},
+    )
+    installer = SimpleNamespace(
+        receipt={"remote_lock": True},
+        owner="installed",
+        run_id="1" * 16,
+        save=lambda: None,
+    )
+    enrollment = {"authority": {"installation_id": "installed"}}
+    owner.record(
+        installer,
+        enrollment,
+        {},
+        {},
+        "probe",
+        None,
+        partial_apply=True,
+        fresh_inspection=True,
+        check_only=False,
+    )
+    assert len(collections) == len(publications) == 1
+    current = publications[0]
+    assert current["version"] == 2 and current["inspection_id"] == installer.run_id
+    assert current["record_id"] != original["record_id"]
+    for key in original.keys() - {"version", "record_id"}:
+        assert current[key] == original[key]
+    assert original["version"] == 1 and "inspection_id" not in original
+    with pytest.raises(ValueError):
+        owner.record(
+            installer, enrollment, {}, {}, "probe", None, fresh_inspection=True
+        )
+    assert len(collections) == 1

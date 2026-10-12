@@ -153,6 +153,42 @@ def test_historical_validation_does_not_make_expired_proof_executable():
         validate(value)
 
 
+def test_new_inspection_keeps_one_hour_expiry_and_distinct_immutable_key():
+    original = evidence()
+    fresh = {**copy.deepcopy(original), "version": 2, "inspection_id": "1" * 16}
+    fresh["record_id"] = record_id(fresh)
+    assert fresh["record_id"] != original["record_id"]
+    assert validate(fresh) == fresh
+    fresh["expires_at"] = (datetime.fromisoformat(fresh["checked_at"]) + timedelta(hours=2)).isoformat()
+    with pytest.raises(ValueError):
+        validate(fresh)
+
+
+def test_selected_inspection_must_exist_and_bind_exact_source(monkeypatch):
+    value = evidence()
+    value.update(version=2, inspection_id="2" * 16)
+    value["record_id"] = record_id(value)
+    with mock_aws():
+        client = boto3.client("dynamodb", region_name="us-east-1")
+        client.create_table(
+            TableName="authority",
+            KeySchema=[{"AttributeName": "record_id", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "record_id", "AttributeType": "S"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        client.put_item(
+            TableName="authority",
+            Item={"record_id": {"S": value["record_id"]}, "document": {"S": canonical(value)}, "revision": {"S": digest(value)}},
+        )
+        monkeypatch.setattr(owner, "aws_client", lambda _: client)
+        monkeypatch.setattr(owner, "tables", lambda: ("authority", "unused"))
+        identity = {k: value[k] for k in IDENTITY}
+        assert owner.read_evidence(identity, value["record_id"]) == value
+        for changed, selected in [({**identity, "source_fence": 2}, value["record_id"]), (identity, "sppa1:" + "0" * 64)]:
+            with pytest.raises(HTTPException):
+                owner.read_evidence(changed, selected)
+
+
 async def test_delivery_binds_actual_artifact_to_protected_receipt(monkeypatch):
     import json
 
@@ -168,3 +204,51 @@ async def test_delivery_binds_actual_artifact_to_protected_receipt(monkeypatch):
     reader.return_value = {"artifact_id": "c" * 64}
     with pytest.raises(HTTPException):
         await owner.verify_repair_delivery(binding, operation)
+
+
+@pytest.mark.parametrize("obstruction", [None, "orphan", "unadmitted", "fresh", "intent", "artifact", "active", "limit"])
+async def test_fresh_inspection_checks_all_prior_admissions(monkeypatch, obstruction):
+    from contextlib import asynccontextmanager
+
+    old = evidence()
+    now = datetime.now(UTC)
+    old.update(checked_at=(now - timedelta(hours=2)).isoformat(), expires_at=(now - timedelta(hours=1)).isoformat())
+    fresh = evidence()
+    fresh.update(version=2, inspection_id="3" * 16)
+    fresh["record_id"] = record_id(fresh)
+    if obstruction == "fresh":
+        old = evidence()
+    row = {"operation_id": "prior", "owner_evidence_json": canonical(old), "owner_evidence_sha256": digest(old)}
+    registered = [] if obstruction == "orphan" else [row]
+    admitted = [] if obstruction == "unadmitted" else [{"operation_id": "prior"}]
+    if obstruction == "limit":
+        registered = [{**row, "operation_id": str(i)} for i in range(5)]
+        admitted = [{"operation_id": str(i)} for i in range(5)]
+    domain = SimpleNamespace(fetch=AsyncMock(return_value=registered), fetchval=AsyncMock(return_value=obstruction == "artifact"))
+    calls = []
+
+    async def check(sql, operation):
+        calls.append((sql, operation))
+        assert operation == "prior"
+        return ("harness_provider_call_intent" in sql and obstruction == "intent") or ("harness_operation_leases" in sql and obstruction == "active")
+
+    ledger = SimpleNamespace(fetch=AsyncMock(return_value=admitted), fetchval=check)
+
+    @asynccontextmanager
+    async def domain_connect(binding):
+        yield domain
+
+    @asynccontextmanager
+    async def operation_connect(binding):
+        yield ledger
+
+    monkeypatch.setattr(owner, "domain_connect", domain_connect)
+    monkeypatch.setattr(owner, "operation_connect", operation_connect)
+    operation = {"operation_id": "new", "org_id": "org", "workspace_id": "workspace"}
+    if obstruction:
+        with pytest.raises(HTTPException):
+            await owner.verify_expired_preparations(object(), operation, fresh)
+    else:
+        await owner.verify_expired_preparations(object(), operation, fresh)
+        assert len(calls) == 2
+    assert domain.fetch.call_args.args[1:] == ledger.fetch.call_args.args[1:] == ("org", "workspace", "apply", "new")

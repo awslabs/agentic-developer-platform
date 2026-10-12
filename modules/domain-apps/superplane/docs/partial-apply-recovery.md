@@ -11,7 +11,7 @@ Source implementation and tests do not establish live workspace readiness.
 Use the existing Installer maintenance lock and retain the current state, policy,
 image bindings and owner receipts. Pause dispatch and KEDA. Install compatible
 Gateway, API, paid-worker and operation consumers with Harness schema 15 and
-domain revision `052_partial_apply_repair`. The API migration creates an immutable
+domain revision `053_partial_preparation_refresh`. The API migration creates an immutable
 preparation registry and adds a separate recovery decision scope. Existing
 migration-owner default grants supply the domain runtime access; no broader
 schema or cross-tenant permissions are added. Keep matching consumers until all
@@ -66,6 +66,26 @@ backend before and after planning. The ordinary native guard checks ownership;
 a further repair guard requires a complete/applyable plan, every retained ID
 unchanged, and only the exact tainted EIP's delete/create replacement. The proposal
 cannot use ordinary lifecycle continuation to authorize its own apply.
+
+## When an unstarted preparation's proof expires
+
+Never edit or extend the protected record. Once it expires, the installation owner
+may perform a full new inspection with
+`planning_recovery.record(..., partial_apply=True, fresh_inspection=True)` under a
+new maintained run. Its immutable version-2 record includes that run's inspection
+ID and retains the one-hour maximum lifetime. Pass its `record_id` as
+`owner_evidence_id` in both the preparation preview and admission bodies. The
+requester must obtain a new exact preparation approval; old approval decisions do
+not authorize this request.
+
+Succession is refused if any previous preparation has a still-fresh proof, a live
+lease, a provider intent, an artifact, or missing registered provenance. At most
+five inspection admissions are allowed for the original apply. Every prior
+admission, attempt counter and immutable proof remains retained; the original
+paid apply, budget, workspace and infrastructure state remain unchanged. A started
+preparation requires recovery of its actual execution, not a new inspection.
+Gateway independently checks predecessor admissions before issuing authority.
+The repair review selects the exact proof bound to the successful artifact.
 
 ## Review and resume the original paid apply
 

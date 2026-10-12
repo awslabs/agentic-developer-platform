@@ -23,7 +23,23 @@ class PartialApplyRepairService(ProviderRecoveryService):
         _, operation = await self.original(workspace_id)
         return await self._terms(operation, artifact_id)
 
+    async def owner_evidence_id(self, operation, artifact_id):
+        async with self.composition.domain_connect() as domain:
+            registered = await domain.fetchrow(
+                "SELECT p.owner_evidence_json FROM workspace_lifecycle_artifacts a "
+                "JOIN workspace_partial_apply_preparations p ON p.operation_id=a.source_operation_id "
+                "WHERE a.artifact_id=$1 AND a.org_id=$2 AND a.workspace_id=$3 AND p.source_operation_id=$4",
+                artifact_id,
+                operation["org_id"],
+                operation["workspace_id"],
+                operation["operation_id"],
+            )
+        if registered is None:
+            raise ApprovalDenied("registered repair artifact unavailable")
+        return json.loads(registered["owner_evidence_json"])["record_id"]
+
     async def _terms(self, operation, artifact_id):
+        selected = await self.owner_evidence_id(operation, artifact_id)
         proof = await self.composition.dispatcher.transport.post(
             "/partial-apply-observation",
             {
@@ -33,6 +49,7 @@ class PartialApplyRepairService(ProviderRecoveryService):
                 "operation_id": operation["operation_id"],
                 "requester": operation["requester"],
                 "expected_version": operation["version"],
+                "owner_evidence_id": selected,
             },
             distinguish_denial=True,
         )

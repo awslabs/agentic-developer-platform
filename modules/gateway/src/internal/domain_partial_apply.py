@@ -1,6 +1,7 @@
 """Credential-owner verification of retained partial apply facts under source locks."""
 
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -25,9 +26,10 @@ def require(value):
         raise HTTPException(409, "partial apply recovery evidence refused")
 
 
-def read_evidence(identity):
+def read_evidence(identity, selected_id=None):
     table, _ = tables()
-    key = record_id(identity)
+    key = selected_id or record_id(identity)
+    require(isinstance(key, str) and re.fullmatch(r"sppa1:[a-f0-9]{64}", key))
     item = aws_client("dynamodb").get_item(TableName=table, Key={"record_id": {"S": key}}, ConsistentRead=True).get("Item")
     require(item is not None and set(item) == {"record_id", "document", "revision"})
     value = validate(json.loads(item["document"]["S"]))
@@ -35,7 +37,7 @@ def read_evidence(identity):
     return value
 
 
-async def prove(db, store, binding, operation, lease, call):
+async def prove(db, store, binding, operation, lease, call, *, owner_evidence_id=None):
     request = harness("identity").decode_payload(operation["request_payload"])
     p = request.parameters
     lifecycle = json.loads(p["lifecycle_request"])
@@ -55,7 +57,7 @@ async def prove(db, store, binding, operation, lease, call):
     require(reserved(credential[0]))
     identity = {k: operation[k] for k in ("org_id", "workspace_id", "operation_id", "plan_digest")}
     identity.update(source_key=call["idempotency_key"], source_fence=call["fence_token"])
-    evidence = await run_in_threadpool(read_evidence, identity)
+    evidence = await run_in_threadpool(read_evidence, identity, owner_evidence_id)
     authority = await run_in_threadpool(read_authority, credential[0])
     require(
         evidence["source_version"] == operation["version"]
@@ -147,7 +149,7 @@ async def prove(db, store, binding, operation, lease, call):
             and expiry.tzinfo is not None
             and expiry <= checked <= datetime.now(UTC)
         )
-    require(await run_in_threadpool(read_evidence, identity) == evidence)
+    require(await run_in_threadpool(read_evidence, evidence) == evidence)
     require(await run_in_threadpool(read_authority, credential[0]) == authority)
     return {
         "evidence_kind": "partial-apply-state-v1",
@@ -163,7 +165,7 @@ async def prove(db, store, binding, operation, lease, call):
     }
 
 
-async def source_facts(connection, db, store, binding, *, operation_id, requester, expected_version):
+async def source_facts(connection, db, store, binding, *, operation_id, requester, expected_version, owner_evidence_id=None):
     await connection.fetchrow(
         "SELECT operation_id FROM harness_operations WHERE operation_id=$1 AND org_id=$2 FOR UPDATE", operation_id, binding.org_id
     )
@@ -202,14 +204,21 @@ async def source_facts(connection, db, store, binding, *, operation_id, requeste
     for table in ("harness_provider_report", "harness_allocation_resource", "harness_recovery_settlements", "harness_provider_retries"):
         require(not await connection.fetchval("SELECT EXISTS(SELECT 1 FROM " + table + " WHERE operation_id=$1)", operation_id))
     await revalidate_original_humans(operation, adp_org_id=binding.adp_org_id)
-    return await prove(db, store, binding, operation, lease, call)
+    return await prove(db, store, binding, operation, lease, call, owner_evidence_id=owner_evidence_id)
 
 
 async def observe(db, store, binding, body):
     require(binding.current_identity_enforced)
     async with operation_connect(binding) as connection, connection.transaction():
         proof = await source_facts(
-            connection, db, store, binding, operation_id=body.operation_id, requester=body.requester, expected_version=body.expected_version
+            connection,
+            db,
+            store,
+            binding,
+            operation_id=body.operation_id,
+            requester=body.requester,
+            expected_version=body.expected_version,
+            owner_evidence_id=getattr(body, "owner_evidence_id", None),
         )
         require(proof["owner_evidence"]["workspace_id"] == body.workspace_id)
         return proof
@@ -235,13 +244,17 @@ async def verify_preparation(binding, operation, db):
             workspace_id=operation["workspace_id"],
             requester=operation["requester"],
             expected_version=int(p["partial_apply_source_version"]),
+            owner_evidence_id=p["partial_apply_owner_evidence_id"],
         ),
     )
     evidence = proof["owner_evidence"]
     async with operation_connect(binding) as connection:
         original = await paid_operation(binding, evidence["operation_id"], connection=connection)
     previous = dict(harness("identity").decode_payload(original["request_payload"]).parameters)
-    scope = digest([operation["org_id"], operation["workspace_id"], original["operation_id"], evidence["source_fence"]])
+    identity = [operation["org_id"], operation["workspace_id"], original["operation_id"], evidence["source_fence"]]
+    if evidence["version"] == 2:
+        identity.append(evidence["record_id"])
+    scope = digest(identity)
     identifier = str(uuid.uuid5(uuid.NAMESPACE_URL, "superplane-partial-apply:" + scope))
     expected = {
         k: v
@@ -298,6 +311,60 @@ async def verify_preparation(binding, operation, db):
         and row["owner_evidence_sha256"] == digest(evidence)
         and json.loads(row["owner_evidence_json"]) == evidence
     )
+    if evidence["version"] == 2:
+        await verify_expired_preparations(binding, operation, evidence)
+
+
+async def verify_expired_preparations(binding, operation, evidence):
+    """Refuse orphaned, active or started predecessors before granting authority."""
+    async with domain_connect(binding) as domain:
+        predecessors = await domain.fetch(
+            "SELECT * FROM workspace_partial_apply_preparations WHERE org_id=$1 AND workspace_id=$2 "
+            "AND source_operation_id=$3 AND operation_id<>$4 LIMIT 5",
+            operation["org_id"],
+            operation["workspace_id"],
+            evidence["operation_id"],
+            operation["operation_id"],
+        )
+        async with operation_connect(binding) as connection:
+            admissions = await connection.fetch(
+                "SELECT operation_id FROM harness_operations WHERE org_id=$1 AND workspace_id=$2 "
+                "AND action='provision' AND request_payload::jsonb->'parameters'->>'lifecycle_phase'='prepare-partial-apply' "
+                "AND request_payload::jsonb->'parameters'->>'partial_apply_source_operation_id'=$3 "
+                "AND operation_id<>$4 LIMIT 5",
+                operation["org_id"],
+                operation["workspace_id"],
+                evidence["operation_id"],
+                operation["operation_id"],
+            )
+        require(len(predecessors) < 5 and len(admissions) < 5)
+        require({r["operation_id"] for r in predecessors} == {r["operation_id"] for r in admissions})
+        for previous in predecessors:
+            old = json.loads(previous["owner_evidence_json"])
+            validate(old, fresh=False)
+            require(
+                previous["owner_evidence_sha256"] == digest(old)
+                and old["record_id"] != evidence["record_id"]
+                and datetime.fromisoformat(old["expires_at"]) <= datetime.fromisoformat(evidence["checked_at"])
+            )
+            require(
+                not await domain.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM workspace_lifecycle_artifacts WHERE source_operation_id=$1)", previous["operation_id"]
+                )
+            )
+            async with operation_connect(binding) as connection:
+                require(
+                    not await connection.fetchval(
+                        "SELECT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE operation_id=$1)", previous["operation_id"]
+                    )
+                )
+                require(
+                    not await connection.fetchval(
+                        "SELECT EXISTS(SELECT 1 FROM harness_operation_leases WHERE operation_id=$1 "
+                        "AND holder IS NOT NULL AND expires_at>clock_timestamp())",
+                        previous["operation_id"],
+                    )
+                )
 
 
 async def reviewed_artifact(binding, operation, evidence, artifact_id, *, fresh=True):
@@ -401,8 +468,8 @@ async def recover(binding, body, store, db, *, authorize_producer):
 
     async def evidence(operation, lease, call):
         current = await paid_operation(binding, body.operation_id)
-        proof = await prove(db, store, binding, current, lease, call)
         terms = await decision_terms(binding, body, current)
+        proof = await prove(db, store, binding, current, lease, call, owner_evidence_id=terms["owner_evidence_id"])
         require(terms["owner_evidence_id"] == proof["owner_evidence_id"] and terms["owner_evidence_sha256"] == digest(proof["owner_evidence"]))
         proof["repair"] = terms["repair"]
         return proof

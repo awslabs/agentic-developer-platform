@@ -781,7 +781,9 @@ def record(
     completion=False,
     maintenance_receipt=None,
     partial_apply=False,
+    fresh_inspection=False,
 ):
+    require(not fresh_inspection or partial_apply)
     require(
         installer.receipt.get("remote_lock")
         and installer.owner == enrollment["authority"]["installation_id"]
@@ -797,6 +799,24 @@ def record(
         maintenance_receipt=maintenance_receipt,
         partial_apply=partial_apply,
     )
+    if fresh_inspection:
+        # A complete new collector run supplies a new one-hour proof. The prior
+        # immutable proof and any admission bound to it remain untouched.
+        require(re.fullmatch(r"[a-f0-9]{16}", installer.run_id))
+        evidence.update(version=2, inspection_id=installer.run_id)
+        identity = {
+            k: evidence[k]
+            for k in (
+                "org_id",
+                "workspace_id",
+                "operation_id",
+                "plan_digest",
+                "source_key",
+                "source_fence",
+                "inspection_id",
+            )
+        }
+        evidence["record_id"] = "sppa1:" + contract().digest(identity)
     if check_only:
         return {
             "state": "planning-evidence-reviewed",

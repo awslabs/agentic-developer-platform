@@ -8,6 +8,7 @@ from workspace_provisioning.partial_apply_request import (
     preparation_request,
     registration_values,
     source_admission,
+    expired_predecessors,
 )
 
 from app.adapters.operation_authority_source import GrantBackedAuthority
@@ -16,7 +17,7 @@ from app.services.lifecycle_proposals import workspace_scope
 from app.services.provisioning import start_planned_provision
 
 
-async def preview(composition, db, org_id, workspace_id):
+async def preview(composition, db, org_id, workspace_id, *, owner_evidence_id=None):
     workspace, principal = await workspace_scope(db, org_id, workspace_id)
     require(
         workspace.status == "Provisioning"
@@ -42,6 +43,7 @@ async def preview(composition, db, org_id, workspace_id):
             "operation_id": source.operation_id,
             "requester": principal.subject,
             "expected_version": source.version,
+            **({"owner_evidence_id": owner_evidence_id} if owner_evidence_id else {}),
         },
         distinguish_denial=True,
     )
@@ -76,7 +78,15 @@ async def preview(composition, db, org_id, workspace_id):
 
 
 async def admit(
-    composition, db, org_id, workspace_id, request_id, revision, approval_id
+    composition,
+    db,
+    org_id,
+    workspace_id,
+    request_id,
+    revision,
+    approval_id,
+    *,
+    owner_evidence_id=None,
 ):
     from app.operation_activation import require_installed_lifecycle_binding
 
@@ -84,16 +94,18 @@ async def admit(
     workspace, principal = await workspace_scope(db, org_id, workspace_id)
     await db.refresh(workspace, with_for_update=True)
     async with composition.operation_connect() as connection:
-        rows = await connection.fetch(
+        history = await connection.fetch(
             "SELECT o.*,c.approval_id,c.requester FROM harness_operations o JOIN harness_approval_consumption c USING(operation_id) "
             "WHERE o.org_id=$1 AND o.workspace_id=$2 AND o.action='provision' "
             "AND o.request_payload::jsonb->'parameters'->>'lifecycle_phase'='prepare-partial-apply' "
-            "AND o.request_payload::jsonb->'parameters'->>'partial_apply_source_operation_id'=$3 LIMIT 2",
+            "AND o.request_payload::jsonb->'parameters'->>'partial_apply_source_operation_id'=$3 LIMIT 6",
             str(org_id),
             str(workspace_id),
             workspace.provisioning_operation_id,
         )
-    require(len(rows) <= 1, "multiple preparation admissions require investigation")
+    require(len(history) <= 5, "preparation inspection limit reached")
+    rows = [r for r in history if r["idempotency_key"] == str(request_id)]
+    require(len(rows) <= 1, "preparation identity is ambiguous")
     if rows:
         record = dict(rows[0])
         require(record["requester"] == principal.subject, "original requester required")
@@ -125,13 +137,19 @@ async def admit(
             await db.commit()
             return receipt(record, workspace)
     _, principal, source, evidence, request, review = await preview(
-        composition, db, org_id, workspace_id
+        composition, db, org_id, workspace_id, owner_evidence_id=owner_evidence_id
     )
     require(
         request.idempotency_key == str(request_id) and review["revision"] == revision,
         "preparation review changed",
     )
     if not rows:
+        require(len(history) < 5, "preparation inspection limit reached")
+        async with (
+            composition.operation_connect() as connection,
+            composition.domain_connect() as domain,
+        ):
+            await expired_predecessors(connection, domain, source, evidence)
         approval = await GrantBackedAuthority(async_session_factory).approval_for(
             principal=principal, request=request
         )

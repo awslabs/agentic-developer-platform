@@ -52,8 +52,9 @@ class ApprovedEnvelope(_Approves):
 
 
 @pytest.mark.parametrize("lost_reply", [False, True])
+@pytest.mark.parametrize("fresh_inspection", [False, True])
 def test_original_apply_uses_only_fresh_repair_artifact_and_preserves_inventory(
-    harness, tmp_path, monkeypatch, lost_reply
+    harness, tmp_path, monkeypatch, lost_reply, fresh_inspection
 ):
     scenario = Scenario(
         harness,
@@ -159,6 +160,14 @@ def test_original_apply_uses_only_fresh_repair_artifact_and_preserves_inventory(
             "credential_id": "fixture-provider",
             "snapshot": snapshot,
         }
+        if fresh_inspection:
+            now = datetime.now(UTC)
+            evidence.update(
+                version=2,
+                inspection_id="1" * 16,
+                checked_at=now.isoformat(),
+                expires_at=(now + timedelta(hours=1)).isoformat(),
+            )
         request = preparation_request(source, evidence)
         planning = await scenario.admit(
             {**request.parameters, "idempotency_key": request.idempotency_key}

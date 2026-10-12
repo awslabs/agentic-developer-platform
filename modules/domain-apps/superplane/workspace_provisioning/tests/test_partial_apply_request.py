@@ -99,6 +99,36 @@ def test_same_source_has_one_separate_zero_spend_preparation(source_case):
     assert source.__dict__ == before
 
 
+def test_fresh_inspection_has_its_own_exact_approval_identity(source_case):
+    source, old, original = source_case
+    previous = preparation_request(source, old)
+    fresh = {
+        **old,
+        "version": 2,
+        "inspection_id": "1" * 16,
+        "record_id": "sppa1:" + "d" * 64,
+    }
+    current = preparation_request(source, fresh)
+    assert current.idempotency_key != previous.idempotency_key
+    assert current == preparation_request(source, fresh)
+    assert (
+        current.parameters["partial_apply_source_operation_id"] == source.operation_id
+    )
+    assert (
+        current.parameters["partial_apply_source_fence"]
+        == previous.parameters["partial_apply_source_fence"]
+    )
+    assert (
+        current.parameters["lifecycle_allocation_max_cost_micros"]
+        == original["lifecycle_allocation_max_cost_micros"]
+    )
+    assert (
+        current.parameters["max_cost_micros"]
+        == current.parameters["max_resource_units"]
+        == "0"
+    )
+
+
 @pytest.mark.parametrize(
     "key,value",
     [
