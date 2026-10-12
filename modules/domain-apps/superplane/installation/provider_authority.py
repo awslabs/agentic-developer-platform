@@ -211,6 +211,29 @@ def repaired_network_reads_policy(snapshot, previous, schema, version):
     return repaired
 
 
+def repaired_nodegroup_role_read_policy(snapshot, previous, schema, version):
+    """Add only GetRole for the existing EKS managed-nodegroup service role."""
+    require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
+    require(schema.digest(snapshot) == previous["policy_sha256"])
+    require(set(snapshot["managed"]) == set(previous["managed_policy_arns"]))
+    arn = previous["role_arn"].replace(":role/", ":policy/") + "-identity"
+    shard = snapshot["managed"][arn]
+    require(isinstance(version, str) and re.fullmatch(r"v[1-9][0-9]*", version))
+    require(re.fullmatch(r"v[1-9][0-9]*", shard["version"]))
+    require(int(version[1:]) > int(shard["version"][1:]))
+    statement = {
+        "Effect": "Allow",
+        "Action": ["iam:GetRole"],
+        "Resource": f"arn:aws:iam::{previous['account_id']}:role/aws-service-role/"
+        "eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup",
+    }
+    require(statement not in shard["document"]["Statement"])
+    repaired = copy.deepcopy(snapshot)
+    repaired["managed"][arn]["version"] = version
+    repaired["managed"][arn]["document"]["Statement"].append(statement)
+    return repaired
+
+
 def enroll(
     document,
     session,
@@ -223,6 +246,7 @@ def enroll(
     renew=False,
     repair_beneficiary_tag=False,
     repair_network_reads_version=None,
+    repair_nodegroup_role_read_version=None,
 ):
     require(
         isinstance(document, dict)
@@ -271,6 +295,17 @@ def enroll(
             and not repair_beneficiary_tag
         )
     )
+    require(
+        repair_nodegroup_role_read_version is None
+        or (
+            previous_document is not None
+            and previous_tag_policy is not None
+            and not renew
+            and not revoke
+            and not repair_beneficiary_tag
+            and repair_network_reads_version is None
+        )
+    )
     previous = None
     if previous_document is not None:
         require(isinstance(previous_document, dict))
@@ -306,7 +341,14 @@ def enroll(
                 else repaired_session_tag_policy
             )
             repaired = (
-                repaired_network_reads_policy(
+                repaired_nodegroup_role_read_policy(
+                    previous_tag_policy,
+                    previous,
+                    schema,
+                    repair_nodegroup_role_read_version,
+                )
+                if repair_nodegroup_role_read_version is not None
+                else repaired_network_reads_policy(
                     previous_tag_policy, previous, schema, repair_network_reads_version
                 )
                 if repair_network_reads_version is not None
@@ -576,9 +618,14 @@ def main():
         metavar="PREVIOUS_DOCUMENT",
         help="Add only the pinned Terraform provider's regional EIP and prefix-list reads",
     )
+    mode.add_argument(
+        "--repair-nodegroup-role-read-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Add only GetRole for the existing EKS managed-nodegroup service role",
+    )
     parser.add_argument(
         "--repaired-policy-version",
-        help="Exact new state-validation managed-policy version from the reviewed apply",
+        help="Exact changed managed-policy version from the reviewed apply",
     )
     mode.add_argument(
         "--renew-from",
@@ -597,17 +644,20 @@ def main():
                 args.repair_session_tag_trust_from
                 or args.repair_beneficiary_tag_from
                 or args.repair_network_reads_from
+                or args.repair_nodegroup_role_read_from
             )
             == bool(args.previous_policy_document)
         )
         require(
-            bool(args.repair_network_reads_from) == bool(args.repaired_policy_version)
+            bool(args.repair_network_reads_from or args.repair_nodegroup_role_read_from)
+            == bool(args.repaired_policy_version)
         )
         prior_path = (
             args.rotate_binding_from
             or args.repair_session_tag_trust_from
             or args.repair_beneficiary_tag_from
             or args.repair_network_reads_from
+            or args.repair_nodegroup_role_read_from
             or args.renew_from
         )
         result = enroll(
@@ -617,7 +667,12 @@ def main():
             revoke=args.revoke,
             renew=bool(args.renew_from),
             repair_beneficiary_tag=bool(args.repair_beneficiary_tag_from),
-            repair_network_reads_version=args.repaired_policy_version,
+            repair_network_reads_version=args.repaired_policy_version
+            if args.repair_network_reads_from
+            else None,
+            repair_nodegroup_role_read_version=args.repaired_policy_version
+            if args.repair_nodegroup_role_read_from
+            else None,
             previous_document=private_document(prior_path) if prior_path else None,
             previous_tag_policy=private_document(args.previous_policy_document)
             if args.previous_policy_document

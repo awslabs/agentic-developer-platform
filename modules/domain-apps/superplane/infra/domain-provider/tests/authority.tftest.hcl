@@ -75,11 +75,18 @@ run "active_policy" {
     error_message = "Tagged EKS nodes need owned template/subnet, pinned image/type, IMDSv2 and atomic ownership tags; validator permissions alone are insufficient."
   }
 
+  assert {
+    condition = jsonencode(jsondecode(aws_iam_policy.execution["identity"].policy).Statement[10]) == jsonencode({
+      Effect   = "Allow", Action = ["iam:GetRole"]
+      Resource = "arn:aws:iam::111122223333:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup"
+    })
+    error_message = "EKS must read only its exact existing nodegroup service role, without account-wide IAM mutation."
+  }
 }
 run "closed_partition_covers_every_statement_once" {
   command = plan
   assert {
-    condition     = sort([for index in flatten(values(local.policy_shard_indexes)) : tostring(index)]) == sort([for index in range(52) : tostring(index)])
+    condition     = sort([for index in flatten(values(local.policy_shard_indexes)) : tostring(index)]) == sort([for index in range(53) : tostring(index)])
     error_message = "The exact four shards must partition every intended statement with no omission or duplicate."
   }
 }
@@ -135,7 +142,7 @@ run "workspace_and_management_regions_are_independent" {
     error_message = "State locks must stay in their configured region."
   }
   assert {
-    condition     = jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && length(local.execution_policy.Statement) == 53 && jsonencode(local.execution_policy.Statement[52].Action) == jsonencode(["ec2:DescribeNatGateways"]) && local.execution_policy.Statement[52].Condition.StringEquals["aws:RequestedRegion"] == "us-east-1"
+    condition     = jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && length(local.execution_policy.Statement) == 54 && jsonencode(local.execution_policy.Statement[53].Action) == jsonencode(["ec2:DescribeNatGateways"]) && local.execution_policy.Statement[53].Condition.StringEquals["aws:RequestedRegion"] == "us-east-1"
     error_message = "Only NAT observation may read the management region."
   }
   assert {

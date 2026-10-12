@@ -3,9 +3,9 @@ locals {
   # preserves each complete statement without splitting multi-resource grants.
   policy_shard_indexes = {
     network          = concat(range(2, 6), range(37, 45), [47])
-    identity         = range(13, 23)
+    identity         = concat(range(13, 23), [52])
     lifecycle        = concat(range(6, 13), [23, 24, 25, 45, 46])
-    state-validation = concat([0, 1], range(26, 37), range(48, 52), local.cross_region_management ? [52] : [])
+    state-validation = concat([0, 1], range(26, 37), range(48, 52), local.cross_region_management ? [53] : [])
   }
 
   cross_region_management = var.management_region != null && var.management_region != var.aws_region
@@ -109,7 +109,12 @@ locals {
       # later. No managed-policy writer is granted to the provider.
       { Effect = "Deny", Action = ["iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicyVersion"], Resource = "*" },
       { Effect = "Deny", Action = ["ec2:DeleteTags", "iam:UntagOpenIDConnectProvider", "eks:UntagResource"], Resource = "*", Condition = { "ForAnyValue:StringEquals" = { "aws:TagKeys" = ["OrgId", "WorkspaceId"] } } },
-      ], local.validation_statements, local.ec2_create_statements, local.node_launch_statements, local.cross_region_management ? [
+      ], local.validation_statements, local.ec2_create_statements, local.node_launch_statements, [{
+        # EKS verifies this existing account prerequisite on CreateNodegroup.
+        # Provisioning may inspect it, but must never create or manage it.
+        Effect   = "Allow", Action = ["iam:GetRole"]
+        Resource = "arn:aws:iam::${var.account_id}:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup"
+      }], local.cross_region_management ? [
       { Effect = "Allow", Action = ["ec2:DescribeNatGateways"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.management_region } } }
     ] : [])))
   }
