@@ -448,7 +448,7 @@ def validate(
         # #6048 advances it to 038 for explicit cluster grant scopes.
         # #6127 advances it to 043 for current workspace grant-change evidence.
         require(
-            head == "051_saved_plan_completion",
+            head == "052_partial_apply_repair",
             "release schema must include credential-reference, replay-safe create, and workspace operation state",
         )
         sources = lock.get("image_sources", {})

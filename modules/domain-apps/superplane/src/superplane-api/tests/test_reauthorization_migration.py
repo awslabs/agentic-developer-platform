@@ -56,7 +56,7 @@ async def test_reauthorization_history_is_immutable(isolated_database):
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "051_saved_plan_completion"
+        ).scalar_one() == "052_partial_apply_repair"
 
 
 async def test_provider_scope_preserves_history_and_refuses_downgrade(
@@ -105,7 +105,7 @@ async def test_provider_scope_preserves_history_and_refuses_downgrade(
         ).scalar_one() == 2
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "051_saved_plan_completion"
+        ).scalar_one() == "052_partial_apply_repair"
 
 
 async def test_daily_budget_amendment_terms_and_decision_are_immutable(
@@ -171,7 +171,7 @@ async def test_daily_budget_amendment_terms_and_decision_are_immutable(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "051_saved_plan_completion"
+        ).scalar_one() == "052_partial_apply_repair"
 
 
 async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
@@ -233,7 +233,7 @@ async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
         ).scalar_one() == terms
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "051_saved_plan_completion"
+        ).scalar_one() == "052_partial_apply_repair"
 
 
 async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgraded(
@@ -258,7 +258,64 @@ async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgrad
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "051_saved_plan_completion"
+        ).scalar_one() == "052_partial_apply_repair"
         assert (
             await db.execute(text("SELECT scope FROM operation_reauthorizations"))
         ).scalar_one() == "saved-plan-completion"
+
+
+async def test_partial_repair_registry_and_decision_history_are_retained(
+    isolated_database,
+):
+    _, engine, url, _, schema, _ = isolated_database
+    result = migrate(url, schema, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    async with engine.begin() as db:
+        await db.execute(
+            text("""INSERT INTO workspace_partial_apply_preparations
+        (operation_id,org_id,workspace_id,source_operation_id,source_fence,source_version,
+         plan_digest,original_allocation_id,owner_evidence_sha256,owner_evidence_json)
+        VALUES ('preparation','org','workspace','original',1,2,
+                repeat('a',64),'original-allocation',repeat('b',64),'{}')""")
+        )
+    for statement in (
+        "UPDATE workspace_partial_apply_preparations SET source_fence=2",
+        "UPDATE workspace_partial_apply_preparations SET owner_evidence_json='[]'",
+        "DELETE FROM workspace_partial_apply_preparations",
+    ):
+        with pytest.raises(Exception, match="immutable"):
+            async with engine.begin() as db:
+                await db.execute(text(statement))
+    result = migrate(url, schema, "downgrade", "051_saved_plan_completion")
+    assert result.returncode != 0 and "cannot discard partial apply" in result.stderr
+    insert = """INSERT INTO operation_reauthorizations
+    (reauthorization_id,idempotency_key,original_approval_id,operation_id,org_id,workspace_id,
+     requester,approved_by,plan_digest,expected_version,expires_at,created_at,scope,amendment_json)
+    VALUES ('repair','review','original','operation','org','workspace','human','approver',
+            'digest',2,now()+interval '1 hour',now(),'partial-apply-repair',:terms)"""
+    with pytest.raises(Exception, match="planning_budget_terms"):
+        async with engine.begin() as db:
+            await db.execute(text(insert), {"terms": None})
+    async with engine.begin() as db:
+        await db.execute(
+            text(insert), {"terms": '{"repair":{"artifact_id":"exact-plan"}}'}
+        )
+        await db.execute(
+            text(
+                "UPDATE operation_reauthorizations SET result='allowed-once',decided_at=now()"
+            )
+        )
+    with pytest.raises(Exception, match="immutable"):
+        async with engine.begin() as db:
+            await db.execute(
+                text("UPDATE operation_reauthorizations SET amendment_json='{}'")
+            )
+    async with engine.connect() as db:
+        assert (
+            await db.execute(text("SELECT version_num FROM alembic_version"))
+        ).scalar_one() == "052_partial_apply_repair"
+        assert (
+            await db.execute(
+                text("SELECT count(*) FROM workspace_partial_apply_preparations")
+            )
+        ).scalar_one() == 1

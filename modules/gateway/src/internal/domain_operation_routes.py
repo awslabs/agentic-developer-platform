@@ -100,6 +100,13 @@ class DispatchRecoveryRequest(DomainScope):
     expected_version: int = Field(strict=True, ge=1)
 
 
+class PartialApplyObservation(DomainScope):
+    workspace_id: str = Field(min_length=1, max_length=255)
+    operation_id: str = Field(min_length=1, max_length=255)
+    requester: str = Field(min_length=1, max_length=255)
+    expected_version: int = Field(strict=True, ge=1)
+
+
 class Empty(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -595,6 +602,32 @@ async def complete_saved_plan(body: DispatchRecoveryRequest, request: Request, d
         result = await recover(binding, body, bootstrap_store(), db, authorize_producer=lambda: producer(request, body), completion=True)
     except (harness("identity").OperationRefused, ValueError, KeyError, TypeError):
         raise HTTPException(409, "original saved plan completion evidence unavailable") from None
+    producer(request, body)
+    return result
+
+
+@router.post("/partial-apply-observation")
+async def partial_apply_observation(body: PartialApplyObservation, request: Request, db=Depends(get_db)):
+    from src.internal.domain_partial_apply import observe
+
+    binding = producer(request, body)
+    try:
+        result = await observe(db, bootstrap_store(), binding, body)
+    except (harness("identity").OperationRefused, ValueError, KeyError, TypeError):
+        raise HTTPException(409, "original partial apply evidence unavailable") from None
+    producer(request, body)
+    return result
+
+
+@router.post("/repair-partial-apply")
+async def repair_partial_apply(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
+    from src.internal.domain_partial_apply import recover
+
+    binding = producer(request, body)
+    try:
+        result = await recover(binding, body, bootstrap_store(), db, authorize_producer=lambda: producer(request, body))
+    except (harness("identity").OperationRefused, ValueError, KeyError, TypeError):
+        raise HTTPException(409, "partial apply repair authority unavailable") from None
     producer(request, body)
     return result
 

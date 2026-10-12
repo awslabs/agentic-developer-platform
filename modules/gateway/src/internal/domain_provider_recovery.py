@@ -246,6 +246,11 @@ async def recovered_delivery(binding, envelope, store):
             and proof.get("apply_started") is False
             and proof.get("issued_sessions_expired") is True
             and proof.get("owner_evidence_id")
+            or proof.get("evidence_kind") == "partial-apply-state-v1"
+            and receipt["recovery_scope"] == "partial-apply-repair"
+            and proof.get("apply_started") is True
+            and proof.get("issued_sessions_expired") is True
+            and proof.get("owner_evidence_id")
         )
         or proof.get("original_authority_expired") is not True
     ):

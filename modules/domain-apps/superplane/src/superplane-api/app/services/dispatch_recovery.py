@@ -19,6 +19,7 @@ from app.services.operation_approvals import (
 
 
 class DispatchRecoveryService(ApprovalService):
+    lifecycle_phase = "prepare-infrastructure"
     recovery_scope = "undispatched"
     recoverable_state = "unknown"
     recovery_endpoint = "/recover-undispatched"
@@ -55,7 +56,7 @@ class DispatchRecoveryService(ApprovalService):
         request = decode_payload(row["request_payload"])
         if (
             request.action != "provision"
-            or native_lifecycle_phase(request.parameters) != "prepare-infrastructure"
+            or native_lifecycle_phase(request.parameters) != self.lifecycle_phase
         ):
             raise ApprovalDenied(
                 "only an original initial phase can use dispatch recovery"

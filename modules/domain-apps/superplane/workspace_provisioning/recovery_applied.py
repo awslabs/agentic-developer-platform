@@ -32,6 +32,9 @@ class AppliedRecovery(ProposalRecovery):
             operation, self.context, require_fresh=False
         )
         metadata = json.loads(row["artifact_metadata_json"])
+        from .partial_apply_execution import result_source
+
+        prepared = await result_source(operation, self.context, source, metadata)
         if (
             step.step_id not in APPLIED_PHASES
             or source is None
@@ -40,14 +43,14 @@ class AppliedRecovery(ProposalRecovery):
             or metadata.get("allocation_source_operation_id") != lease.operation_id
             or row["target_json"] != source["target_json"]
             or metadata.get("module_sha256")
-            != json.loads(source["artifact_metadata_json"]).get("module_sha256")
+            != json.loads(prepared["artifact_metadata_json"]).get("module_sha256")
             or not isinstance(metadata.get("provider_snapshot"), dict)
             or not metadata["provider_snapshot"]
         ):
             raise OperationRefused(
                 "completed apply lacks its original reviewed provider result"
             )
-        await asyncio.to_thread(verify_prepared_artifact, source, self.context)
+        await asyncio.to_thread(verify_prepared_artifact, prepared, self.context)
         facts = await self.context.authority.lifecycle(
             lease,
             key,
@@ -64,7 +67,7 @@ class AppliedRecovery(ProposalRecovery):
             )
         # Recheck the saved source after the external observation, as well as the
         # live claim. A changed file or revoked run cannot settle the paid task.
-        await asyncio.to_thread(verify_prepared_artifact, source, self.context)
+        await asyncio.to_thread(verify_prepared_artifact, prepared, self.context)
         current = await self.context.authority.resolve_recovery(lease)
         if not same_recovery_operation(current, operation):
             raise OperationRefused(

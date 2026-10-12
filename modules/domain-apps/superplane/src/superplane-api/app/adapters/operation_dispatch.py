@@ -160,6 +160,26 @@ class OperationDispatcher:
                 and workspace["teardown_operation_id"] == row["operation_id"]
             ):
                 return workspace
+            if (
+                row["action"] == "provision"
+                and decode_payload(row["request_payload"]).parameters.get(
+                    "lifecycle_phase"
+                )
+                == "prepare-partial-apply"
+                and workspace["status"] == "Provisioning"
+                and workspace["cluster_id"] is None
+                and not workspace["is_default"]
+                and await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM workspace_partial_apply_preparations "
+                    "WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 AND plan_digest=$4 AND source_operation_id=$5)",
+                    row["operation_id"],
+                    row["org_id"],
+                    row["workspace_id"],
+                    row["plan_digest"],
+                    workspace["provisioning_operation_id"],
+                )
+            ):
+                return workspace
             if await connection.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM controller_deployment_operations cd "
                 "JOIN deployments d ON d.id::text=cd.deployment_id "
@@ -218,6 +238,18 @@ class OperationDispatcher:
 
     async def _registration(self, row):
         request = decode_payload(row["request_payload"])
+        if request.parameters.get("lifecycle_phase") == "prepare-partial-apply":
+            from workspace_provisioning.partial_apply_request import registration_values
+
+            async with self.connect() as connection, self.domain_connect() as domain:
+                await registration_values(
+                    connection,
+                    domain,
+                    operation_id=row["operation_id"],
+                    org_id=row["org_id"],
+                    workspace_id=row["workspace_id"],
+                )
+            return True
         if request.parameters.get("lifecycle_phase") == "prepare-retirement-access":
             from workspace_provisioning.control_registry import registration_values
 

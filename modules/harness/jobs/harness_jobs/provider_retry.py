@@ -35,6 +35,8 @@ async def effective_step_key(connection, record, step):
     key = step_key(record, step)
     receipts = await receipts_for(connection, record.operation_id)
     for receipt in receipts:
+        if receipt["recovery_scope"] == "partial-apply-repair":
+            partial_repair_identity(json.loads(receipt["proof"]))
         if receipt["original_key"] != key or any(
             receipt[name] != getattr(record, name)
             for name in ("org_id", "workspace_id", "plan_digest")
@@ -53,6 +55,8 @@ async def active_call_rows(connection, operation_id, rows):
     receipts = await receipts_for(connection, operation_id)
     previous, excluded = None, set()
     for receipt in receipts:
+        if receipt["recovery_scope"] == "partial-apply-repair":
+            partial_repair_identity(json.loads(receipt["proof"]))
         original = await connection.fetchrow(
             "SELECT * FROM harness_provider_call_intent WHERE idempotency_key=$1",
             receipt["original_key"],
@@ -127,6 +131,84 @@ def saved_completion_identity(proof):
     return {key: observation[key] for key in ("files", "target", "terraform_version")}
 
 
+def partial_repair_identity(proof):
+    """This scope explicitly records a partial mutation and a different saved plan."""
+    repair = proof.get("repair", {})
+    owner = proof.get("owner_evidence", {})
+    if (
+        proof.get("evidence_kind") != "partial-apply-state-v1"
+        or proof.get("apply_started") is not True
+        or proof.get("original_authority_expired") is not True
+        or proof.get("issued_sessions_expired") is not True
+        or not proof.get("owner_evidence_id")
+        or proof["owner_evidence_id"] != owner.get("record_id")
+        or "attempt_extension" in proof
+    ):
+        raise OperationRefused(
+            "protected partial apply source authority is unavailable"
+        )
+    return validate_partial_repair_plan(owner, repair)
+
+
+def validate_partial_repair_plan(owner, repair):
+    """Pure plan shape check; it establishes no expiry, authority or execution fact."""
+    if (
+        not isinstance(repair, dict)
+        or set(repair)
+        != {
+            "artifact_id",
+            "preparation_operation_id",
+            "plan_file_sha256",
+            "plan_json_sha256",
+            "snapshot_sha256",
+            "changes",
+        }
+        or any(
+            not isinstance(repair.get(k), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", repair[k])
+            for k in (
+                "artifact_id",
+                "plan_file_sha256",
+                "plan_json_sha256",
+                "snapshot_sha256",
+            )
+        )
+        or not repair.get("preparation_operation_id")
+        or repair["artifact_id"] == owner.get("original_artifact_id")
+        or repair["preparation_operation_id"] == owner.get("operation_id")
+        or not isinstance(owner.get("snapshot", {}).get("resources"), dict)
+        or not owner["snapshot"]["resources"]
+        or not isinstance(repair.get("changes"), dict)
+        or not repair["changes"].get("preserved")
+        or repair["changes"].get("replaced")
+        != [
+            {
+                "address": "aws_eip.nat[0]",
+                "id": owner["snapshot"]["resources"]
+                .get("aws_eip.nat[0]", {})
+                .get("id"),
+                "actions": ["delete", "create"],
+            }
+        ]
+    ):
+        raise OperationRefused(
+            "partial apply requires protected retained inventory "
+            "and a separately approved repair plan"
+        )
+    snapshot_sha = hashlib.sha256(
+        json.dumps(
+            owner["snapshot"], sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode()
+    ).hexdigest()
+    if repair["snapshot_sha256"] != snapshot_sha or set(
+        repair["changes"]["preserved"]
+    ) != set(owner["snapshot"]["resources"]) - {"aws_eip.nat[0]"}:
+        raise OperationRefused(
+            "repair does not preserve the complete protected partial inventory"
+        )
+    return repair
+
+
 async def recover_uncredentialed(
     connection,
     *,
@@ -155,6 +237,7 @@ async def recover_uncredentialed(
             "uncredentialed-planning",
             "unstarted-planning",
             "saved-plan-completion",
+            "partial-apply-repair",
         }
         or connection.is_in_transaction()
         or "workspace:provision" not in principal.permissions
@@ -210,6 +293,10 @@ async def recover_uncredentialed(
                 raise OperationRefused(
                     "original operation already used its credential recovery"
                 )
+            if receipts and recovery_scope == "partial-apply-repair":
+                raise OperationRefused(
+                    "partial apply repair already has its single immutable receipt"
+                )
             lease = await connection.fetchrow(
                 (
                     "SELECT * FROM harness_operation_leases WHERE "
@@ -248,6 +335,15 @@ async def recover_uncredentialed(
                     "credential recovery requires one original admitted call"
                 )
             call, step = calls[0], steps[0]
+            if recovery_scope == "partial-apply-repair" and (
+                record.action != "provision"
+                or step.provider != "superplane-lifecycle"
+                or step.step_id != "apply-infrastructure"
+                or step.operation_kind != "apply-infrastructure"
+            ):
+                raise OperationRefused(
+                    "partial repair is restricted to the original infrastructure apply"
+                )
             if (
                 call["idempotency_key"]
                 != await effective_step_key(connection, record, step)
@@ -277,6 +373,27 @@ async def recover_uncredentialed(
             deadline = await authorize(dict(operation), dict(paid))
             proof = await prove_not_started(dict(operation), dict(lease), dict(call))
             deadline = min(deadline, await authorize(dict(operation), dict(paid)))
+            if recovery_scope == "partial-apply-repair":
+                partial_repair_identity(proof)
+                owner = proof["owner_evidence"]
+                if (
+                    any(
+                        owner.get(k) != operation[k]
+                        for k in (
+                            "operation_id",
+                            "org_id",
+                            "workspace_id",
+                            "plan_digest",
+                        )
+                    )
+                    or owner.get("source_fence") != lease["fence_token"]
+                    or owner.get("source_version") != expected_version
+                    or owner.get("source_key") != call["idempotency_key"]
+                    or owner.get("original_artifact_id") != step.target
+                ):
+                    raise OperationRefused(
+                        "partial inventory belongs to another source execution"
+                    )
             if (
                 not isinstance(proof, dict)
                 or proof.get("original_authority_expired") is not True
@@ -301,6 +418,11 @@ async def recover_uncredentialed(
                     .get("observation", {})
                     .get("offline_guard_passed")
                     is True
+                    or recovery_scope == "partial-apply-repair"
+                    and proof.get("evidence_kind") == "partial-apply-state-v1"
+                    and proof.get("apply_started") is True
+                    and proof.get("issued_sessions_expired") is True
+                    and proof.get("owner_evidence_id")
                 )
                 or deadline <= datetime.now(UTC) + timedelta(seconds=900)
             ):
@@ -361,7 +483,11 @@ async def recover_uncredentialed(
                 idempotency_key=call["idempotency_key"],
                 outcome=CallOutcome.FAILED,
                 detail=(
-                    "Protected owner verified the retained initial proposal; "
+                    "Protected owner observed retained resources "
+                    "from failed partial apply; "
+                    "a separately approved new repair plan may finish this allocation"
+                    if recovery_scope == "partial-apply-repair"
+                    else "Protected owner verified the retained initial proposal; "
                     "only final validation remains"
                     if recovery_scope == "saved-plan-completion"
                     else "Protected owner proved initial planning did not start "
@@ -411,7 +537,7 @@ async def recover_uncredentialed(
             )
             await connection.execute(
                 "UPDATE harness_operations SET version=version+1,detail='Original "
-                "planning retry authorized from protected owner evidence',"
+                "operation continuation authorized from protected owner evidence',"
                 "updated_at=clock_timestamp() WHERE operation_id=$1",
                 operation_id,
             )

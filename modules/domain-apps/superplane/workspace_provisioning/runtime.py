@@ -7,6 +7,7 @@ from datetime import timedelta
 
 from .artifacts import (
     continuation_parameters,
+    digest,
     initial_execution_steps,
     read_artifact,
     record_artifact,
@@ -75,14 +76,45 @@ async def validate_phase(operation, context, *, require_fresh=True):
     parameters = operation.request.parameters
     lease = operation.grant.lease
     row = None
+    if parameters.get("lifecycle_phase") == "prepare-partial-apply":
+        from .partial_apply_request import registration_values
+
+        async with context.connect() as connection, context.domain_connect() as domain:
+            await registration_values(
+                connection,
+                domain,
+                operation_id=lease.operation_id,
+                org_id=lease.org_id,
+                workspace_id=lease.workspace_id,
+            )
+        (step,) = parse_execution_steps(parameters["execution_steps"])
+        return config, request, authorization, None, step
     if parameters.get("lifecycle_artifact_id"):
-        row = await read_artifact(
-            context.domain_connect,
-            artifact_id=parameters["lifecycle_artifact_id"],
-            org_id=lease.org_id,
-            workspace_id=lease.workspace_id,
-            require_fresh=require_fresh,
-        )
+        try:
+            row = await read_artifact(
+                context.domain_connect,
+                artifact_id=parameters["lifecycle_artifact_id"],
+                org_id=lease.org_id,
+                workspace_id=lease.workspace_id,
+                require_fresh=require_fresh,
+            )
+        except LifecycleRefused as exc:
+            if (
+                str(exc) != "plan proposal expired; prepare a fresh plan"
+                or parameters.get("lifecycle_phase") != "apply-infrastructure"
+            ):
+                raise
+            from .partial_apply_execution import selected_repair
+
+            if await selected_repair(operation, context, fresh=True) is None:
+                raise
+            row = await read_artifact(
+                context.domain_connect,
+                artifact_id=parameters["lifecycle_artifact_id"],
+                org_id=lease.org_id,
+                workspace_id=lease.workspace_id,
+                require_fresh=False,
+            )
         from .planning_budget import verify_budget_artifact
 
         await verify_budget_artifact(row, context.connect, context.domain_connect)
@@ -252,6 +284,13 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             )
         completion_receipt = None
         directory = None
+        repair = None
+        if phase == "apply-infrastructure":
+            from .partial_apply_execution import selected_repair, repair_directory
+
+            repair = await selected_repair(current, context)
+            if repair is not None:
+                directory = repair_directory(current, context, repair[0], call)
         if phase == "prepare-infrastructure" and row is None:
             from harness_jobs.provider_retry import receipt_for
             from .planning_boundary import archive_preparation
@@ -307,9 +346,41 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             region=request.region,
             verify=verify,
         )
-        if phase == "prepare-infrastructure":
+        if phase in {"prepare-infrastructure", "prepare-partial-apply"}:
             from .terraform import prepare
 
+            repair_snapshot = None
+            if phase == "prepare-partial-apply":
+                from .partial_apply_request import registration_values
+                from .partial_apply_backend import read_snapshot
+
+                async with (
+                    context.connect() as connection,
+                    context.domain_connect() as domain,
+                ):
+                    _, evidence = await registration_values(
+                        connection,
+                        domain,
+                        operation_id=lease.operation_id,
+                        org_id=lease.org_id,
+                        workspace_id=lease.workspace_id,
+                    )
+                repair_snapshot = evidence["snapshot"]
+                repair_target = {
+                    "account_id": account_id,
+                    "aws_region": request.region,
+                    "environment": config["environment"],
+                    "org_id": lease.org_id,
+                    "workspace_id": lease.workspace_id,
+                }
+                await asyncio.to_thread(
+                    read_snapshot,
+                    session,
+                    config["backend"],
+                    repair_target,
+                    expected=repair_snapshot,
+                )
+                await current_operation(current, context)
             if completion_receipt is not None:
                 from .saved_plan_completion import finish
 
@@ -328,7 +399,27 @@ async def _run_validated_lifecycle(operation, context, phase_state):
                     if completion_receipt is not None
                     else {}
                 ),
+                **(
+                    {"partial_repair": repair_snapshot}
+                    if repair_snapshot is not None
+                    else {}
+                ),
             )
+            if repair_snapshot is not None:
+                await asyncio.to_thread(
+                    read_snapshot,
+                    session,
+                    config["backend"],
+                    repair_target,
+                    expected=repair_snapshot,
+                )
+                await current_operation(current, context)
+                metadata["partial_repair"].update(
+                    source_operation_id=evidence["operation_id"],
+                    source_artifact_id=evidence["original_artifact_id"],
+                    owner_evidence_id=evidence["record_id"],
+                    owner_evidence_sha256=digest(evidence),
+                )
             if amendment is not None:
                 from .planning_budget import approved_budget, amended_review
 
@@ -357,9 +448,32 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             from .terraform import apply
             from .provider_observation import observe_applied_target
 
+            selected = repair[1] if repair is not None else row
+            if repair is not None:
+                from .partial_apply_backend import read_snapshot
+
+                repair_snapshot = json.loads(repair[0]["proof"])["owner_evidence"][
+                    "snapshot"
+                ]
+                await asyncio.to_thread(
+                    read_snapshot,
+                    session,
+                    config["backend"],
+                    json.loads(selected["target_json"]),
+                    expected=repair_snapshot,
+                )
             target, metadata = await asyncio.to_thread(
-                apply, current, context, config, row, process
+                apply, current, context, config, selected, process
             )
+            if repair is not None:
+                from .partial_apply_execution import verify_completed_inventory
+
+                verify_completed_inventory(metadata, repair_snapshot)
+                metadata.update(
+                    source_artifact_id=row["artifact_id"],
+                    repair_artifact_id=selected["artifact_id"],
+                    partial_repair_receipt=repair[0]["reauthorization_id"],
+                )
 
             async def sdk_read(service, method, **arguments):
                 await current_operation(current, context)
@@ -378,6 +492,20 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             metadata["provider_snapshot"] = await observe_applied_target(
                 outputs, sdk_read
             )
+            if repair is not None:
+                from .partial_apply_plan import EIP, require
+
+                old_eip = repair_snapshot["resources"][EIP]["id"]
+                absent = await sdk_read(
+                    "ec2",
+                    "describe_addresses",
+                    Filters=[{"Name": "allocation-id", "Values": [old_eip]}],
+                )
+                require(
+                    absent.get("Addresses") == [],
+                    "replaced EIP absence has not been observed",
+                )
+                metadata["replaced_eip_absent"] = old_eip
         elif phase == "bootstrap-workspace":
             from .bootstrap_runtime import bootstrap
             from .bootstrap_result import bootstrap_result_anchor
