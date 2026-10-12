@@ -243,3 +243,27 @@ predecessors; lost responses reconcile only the exact successor. General policy
 rotation, re-enrollment and expiry extension remain unsupported. The genuine
 beneficiary must refresh provider validation after advancement. This repair
 creates no human approval, workspace or operation authority.
+
+
+## Restricted beneficiary-tag repair
+
+Gateway tags provider sessions with the enrolled internal `user_id`. A provider
+role mistakenly provisioned with that same beneficiary's login `subject` can be
+corrected through `--repair-beneficiary-tag-from PREVIOUS_DOCUMENT`, together
+with `--document SUCCESSOR_DOCUMENT` and `--previous-policy-document SNAPSHOT`.
+The snapshot has the same private format and handling requirements as the trust
+repair above. Capture it before applying the separately reviewed saved Terraform
+plan through the existing provider state, while execution is quiesced.
+
+The plan must change only `aws:RequestTag/adp:user_id` in the existing AssumeRole
+and TagSession statements, from the enrolled subject to the enrolled internal
+user ID. The owner command authenticates the complete previous policy snapshot,
+requires the exact split trust recipe, and verifies the resulting live digest.
+It preserves the principal, ExternalId, other tags, grants, role ID, secret,
+boundary, beneficiary identity, request, workspace and expiry. The successor
+changes only `policy_sha256` and increments `generation` once.
+
+Run the command read-only first, review the result, then repeat with `--write`.
+The same conditional predecessor and idempotent retry checks apply. This is not
+a general policy update or a change of beneficiary. Refresh normal authenticated
+provider validation after advancement; the repair grants no workspace approval.
