@@ -719,3 +719,61 @@ async def test_bound_knowledge_result_uses_dispatch_event_not_exclusive_workflow
         else:
             with pytest.raises(CycleBlockedError, match="workflow_run_not_successful_or_changed"):
                 await call
+
+
+@pytest.mark.parametrize("failure", [None, "missing", "digest", "predicate", "unbound"])
+async def test_s3_scan_archive_preserves_provider_and_predicate_checks(evidence, failure):
+    from src.orchestration.repository_evaluation_contract import WorkflowReceipt
+
+    path = ".github/workflows/security-scan.yml"
+    definition = b"on:\n  workflow_dispatch:\nenv:\n  ADP_REPOSITORY_EVIDENCE_STORE: s3-oidc-v1\njobs: {}\n"
+    evidence.responses["/repos/o/r/contents/" + path] = dict(
+        type="file",
+        encoding="base64",
+        size=len(definition),
+        content=base64.b64encode(definition).decode(),
+        sha=hashlib.sha1(b"blob " + str(len(definition)).encode() + b"\0" + definition).hexdigest(),
+    )
+    run = evidence.responses["/repos/o/r/actions/runs/10"]
+    run["path"] = path
+    evidence.responses["/repos/o/r/actions/workflows/security-scan.yml/runs"] = {"workflow_runs": [run]}
+    workflow = evidence.spec.workflows[0].model_copy(
+        update={
+            "path": path,
+            "artifacts": [evidence.spec.workflows[0].artifacts[0].model_copy(update={"name": "security-reconciliation-{run_attempt}"})],
+        }
+    )
+    if failure == "predicate":
+        evidence.document["coverage"] = False
+        evidence.binary = archive_for(json.dumps(evidence.document).encode())
+    calls = []
+
+    def read_archive(**kw):
+        calls.append(kw)
+        if failure == "missing":
+            return None
+        digest = "0" * 64 if failure == "digest" else hashlib.sha256(evidence.binary).hexdigest()
+        return evidence.binary, digest, "s3://evidence/descriptor.json?versionId=v1"
+
+    def transport(request):
+        assert "/artifacts" not in request.url.path  # Quota-independent, including discovery.
+        return httpx.Response(200, json=evidence.responses[request.url.path])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        provider = RepositoryEvidenceProvider(client=client, clock=lambda: evidence.now, evidence_store=SimpleNamespace(read_archive=read_archive))
+        provider.token = AsyncMock(return_value="read-only")
+        producer = SimpleNamespace(target=SimpleNamespace(account_id="123456789012", region="us-east-1"), inputs={})
+        bound = SimpleNamespace(run_id=10, run_attempt=2, context=SimpleNamespace(workflow_revision="b" * 40, source_revision="b" * 40))
+        arguments = dict(revisions={}, max_age_seconds=3600, producer=producer, bound_run=None if failure == "unbound" else bound)
+        binding = SimpleNamespace(repo="o/r", provider_repository_id=123)
+        if failure in {"missing", "digest", "unbound"}:
+            with pytest.raises(CycleBlockedError):
+                await provider.workflow(binding, workflow, **arguments)
+        else:
+            result = await provider.workflow(binding, workflow, **arguments)
+            WorkflowReceipt.model_validate(result)
+            assert result["artifacts"][0]["artifact_id"] is None
+            assert result["artifacts"][0]["artifact_ref"].endswith("versionId=v1")
+            assert result["criteria"][0]["passed"] is (failure != "predicate")
+            assert calls[0]["source_revision"] == "b" * 40
+            assert calls[0]["attempt"] == 2 and calls[0]["account"] == "123456789012"

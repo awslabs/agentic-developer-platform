@@ -78,8 +78,8 @@ def verified_archive(artifact, content):
 class RepositoryEvidenceProvider(WorkflowProvider):
     """No provider mutations or worker credentials; one repository-scoped reader."""
 
-    def __init__(self, *, client=None, clock=lambda: datetime.now(UTC), reviews=None):
-        super().__init__(client=client, clock=clock)
+    def __init__(self, *, client=None, clock=lambda: datetime.now(UTC), reviews=None, evidence_store=None):
+        super().__init__(client=client, clock=clock, evidence_store=evidence_store)
         self.reviews = reviews or GitHubEvidenceSource()
         self._tokens = {}
 
@@ -252,20 +252,61 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                 job.get("status") == "completed" and job.get("conclusion") == "success" and job.get("run_id") == run_id, "required_job_not_successful"
             )
             job_receipts.append(dict(name=name, job_id=job["id"]))
-        artifacts = await self.pages(binding, f"/repos/{binding.repo}/actions/runs/{run_id}/artifacts", "artifacts")
+        transport = document.get("env", {}).get("ADP_REPOSITORY_EVIDENCE_STORE", "github-artifact")
+        require(transport in {"github-artifact", "s3-oidc-v1"}, "artifact_transport_unknown")
+        s3_artifacts = transport == "s3-oidc-v1"
+        if s3_artifacts:
+            require(
+                workflow.path == ".github/workflows/security-scan.yml" and producer is not None and bound_run is not None,
+                "s3_artifacts_require_bound_scan_target",
+            )
+        artifacts = [] if s3_artifacts else await self.pages(binding, f"/repos/{binding.repo}/actions/runs/{run_id}/artifacts", "artifacts")
         artifact_receipts, outcomes, archives = [], [], {}
         for expected in workflow.artifacts:
             # An attempt suffix prevents a rerun reusing a prior attempt's archive.
             name = expected.name.replace("{run_id}", str(run_id)).replace("{run_attempt}", str(attempt))
-            matches = [artifact for artifact in artifacts if artifact.get("name") == name and artifact.get("expired") is False]
-            require(len(matches) == 1, "artifact_missing_or_ambiguous")
-            artifact = matches[0]
-            require(0 < artifact.get("size_in_bytes", 0) <= MAX_ARCHIVE, "artifact_size")
-            require(timestamp(artifact["created_at"]) >= timestamp(run["run_started_at"]), "artifact_prior_attempt")
-            response = await self.request(
-                binding, "GET", f"/repos/{binding.repo}/actions/artifacts/{int(artifact['id'])}/zip", max_bytes=MAX_ARCHIVE, follow_redirects=True
-            )
-            digest, files = verified_archive(artifact, response.content)
+            artifact_ref = None
+            if s3_artifacts:
+                from deployment_evidence.store import EvidenceStore
+
+                names = {
+                    f"adp-repository-scan-{attempt}": "scan",
+                    f"adp-repository-scan-cleanup-{attempt}": "cleanup",
+                    f"security-reconciliation-{attempt}": "reconciliation",
+                }
+                require(name in names, "s3_artifact_name_unknown")
+                try:
+                    result = await asyncio.to_thread(
+                        (self.evidence_store or EvidenceStore()).read_archive,
+                        account=producer.target.account_id,
+                        environment=producer.inputs.get("environment", "dev"),
+                        region=producer.target.region,
+                        repository=binding.repo,
+                        repository_id=binding.provider_repository_id,
+                        run_id=run_id,
+                        attempt=attempt,
+                        kind="repository-artifact",
+                        name=names[name],
+                        workflow_path=workflow.path,
+                        workflow_revision=expected_head,
+                        source_revision=source,
+                    )
+                except Exception:
+                    raise CycleBlockedError("repository_evaluation_s3_archive_unverifiable") from None
+                require(result is not None, "artifact_missing_or_ambiguous")
+                content, signed_digest, artifact_ref = result
+                artifact = {"id": None, "digest": "sha256:" + signed_digest}
+            else:
+                matches = [artifact for artifact in artifacts if artifact.get("name") == name and artifact.get("expired") is False]
+                require(len(matches) == 1, "artifact_missing_or_ambiguous")
+                artifact = matches[0]
+                require(0 < artifact.get("size_in_bytes", 0) <= MAX_ARCHIVE, "artifact_size")
+                require(timestamp(artifact["created_at"]) >= timestamp(run["run_started_at"]), "artifact_prior_attempt")
+                response = await self.request(
+                    binding, "GET", f"/repos/{binding.repo}/actions/artifacts/{int(artifact['id'])}/zip", max_bytes=MAX_ARCHIVE, follow_redirects=True
+                )
+                content = response.content
+            digest, files = verified_archive(artifact, content)
             require(expected.path in files, "artifact_file_missing")
             data = files[expected.path]
             payload = parse_document(data)
@@ -291,7 +332,14 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                     "scan_scope_coverage_images_or_cleanup_changed",
                 )
             artifact_receipts.append(
-                dict(artifact_id=artifact["id"], name=name, digest=digest, path=expected.path, sha256=hashlib.sha256(data).hexdigest())
+                dict(
+                    artifact_id=artifact["id"],
+                    name=name,
+                    digest=digest,
+                    path=expected.path,
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    **({"artifact_ref": artifact_ref} if artifact_ref else {}),
+                )
             )
             outcomes.extend(dict(criterion_id=item.criterion_id, passed=predicate_passes(item, payload)) for item in expected.predicates)
         qualified = None

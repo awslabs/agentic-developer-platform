@@ -100,10 +100,9 @@ environment or UI information.
 | Workflow | Uploads retained on GitHub | Reader / required cutover |
 |---|---|---|
 | `eval-cli-uplift` | Authenticated engine context; `e32-qualification-result` | Gateway deployment and repository-evaluation providers authenticate the run and archive; deploy authenticated S3 readers before switching these publishers |
-| `security-scan` | Authenticated context, cleanup evidence, typed scan receipt, sanitized reconciliation | Keep the producer evidence set intact while deployment/repository-evaluation readers migrate and preserve scan scope, image, cleanup and attempt checks |
 | `orchestration-live-tests` | Evaluation archive; qualification inventory/results | Evaluation provider validates the archive; `resume`/`cleanup` downloads the originating run's inventory through `actions/download-artifact` |
 
-These eight uploads and the one inventory download remain deliberately paired
+These four uploads and the one inventory download remain deliberately paired
 with their consumers. They still depend on GitHub artifact availability/quota.
 A follow-up cutover must deploy authenticated readers, validate current-attempt
 provenance and cleanup restoration, preserve historical reads, then switch the
@@ -123,3 +122,27 @@ This storage is the immediate ADP CI integration. The generic
 [Engineering Insights capability](README.md) still needs project onboarding,
 authorized downloads, ingestion and S3 Tables projections. None of those
 services are implied by moving these files to the existing bucket.
+
+## Security Scan evidence
+
+The dispatch-only `security-scan` workflow retains its authenticated context,
+cleanup archive, typed scan receipt and sanitized reconciliation in the private
+`adp-<environment>-deployment-evidence-<account>` bucket. It has no GitHub artifact
+upload dependency. Raw scanner findings remain in the existing security-scans
+bucket, and child cleanup state stays at its existing private location.
+
+Context uses the existing `s3-oidc-v1` deployment evidence transport. Archives
+retain their ZIP layout; a GitHub OIDC signature binds each descriptor to its
+repository, workflow revision, run and attempt, as well as the exact archive
+version, SHA-256 and source revision. The job summary records the signed object
+URI, version and digest. The reader downloads the signed archive version and
+checks its digest before inspecting files or evaluating predicates. Storage is
+private, versioned, encrypted and subject to the deployment-evidence bucket's
+30-day lifecycle. Upload failures still fail the evidence step.
+
+Repository evaluation uses the accepted scan producer's account and region and
+its authenticated bound run. Historical workflow definitions without the S3
+transport marker still use GitHub artifacts. An unbound read-only evaluation of
+a new S3 scan must first acquire an accepted scan target and bound run; it cannot
+infer authority from a user-provided bucket URL. Deploy the updated gateway/tick
+reader before accepting automated evaluations against this workflow revision.

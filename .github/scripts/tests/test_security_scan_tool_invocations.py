@@ -415,8 +415,10 @@ def test_one_off_producer_binds_definition_source_target_and_rerun_artifacts(wor
     assert "repository-scan-receipt.py" in context_script
     assert 'test "$GITHUB_SHA" = "$EXPECTED_DEFINITION_REVISION"' in context_script
     assert workflow["env"]["EXPECTED_DEFINITION_REVISION"] == "${{ inputs.adp_definition_revision }}"
-    uploads = [step for step in context["steps"] if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
-    assert uploads[0]["with"]["name"] == "adp-deployment-context-security-scan.yml-${{ github.run_attempt }}"
+    assert "publish-deployment-evidence.py context security-scan.yml" in job_script(workflow, "context")
+    assert "actions/upload-artifact@" not in WORKFLOW_PATH.read_text()
+    assert workflow["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert workflow["env"]["ADP_REPOSITORY_EVIDENCE_STORE"] == "s3-oidc-v1"
 
     for name, job in workflow["jobs"].items():
         checkouts = [step for step in job.get("steps", []) if step.get("uses") == "actions/checkout@v7"]

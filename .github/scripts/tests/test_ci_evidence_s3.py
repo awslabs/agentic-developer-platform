@@ -250,12 +250,6 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'adp-deployment-context-${{ github.run_attempt }}',
             'adp-release-insights-${{ github.run_attempt }}',
         },
-        'security-scan.yml': {
-            'adp-deployment-context-security-scan.yml-${{ github.run_attempt }}',
-            'adp-repository-scan-cleanup-${{ github.run_attempt }}',
-            'adp-repository-scan-${{ github.run_attempt }}',
-            'security-reconciliation-${{ github.run_attempt }}',
-        },
         'orchestration-live-tests.yml': {
             'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',
             'qualification-${{ github.event.inputs.mode }}-${{ github.run_id }}',

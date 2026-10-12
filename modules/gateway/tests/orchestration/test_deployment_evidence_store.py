@@ -237,3 +237,99 @@ def test_publisher_creates_only_and_never_logs_or_passes_token_in_argv(tmp_path)
     with pytest.raises(ValueError, match="this deployment"):
         publisher.publish(env, path, "context", "gateway-deploy.yml", aws=aws, request_token=lambda _: pytest.fail("must not sign"))
     assert calls == []
+
+
+@pytest.mark.parametrize("mutation", [None, "bytes", "version", "source", "attempt", "key", "size"])
+def test_signed_scan_archive_roundtrip_and_tampering(tmp_path, monkeypatch, signed, mutation):
+    import zipfile
+
+    env = dict(
+        GITHUB_REPOSITORY_ID="17",
+        GITHUB_RUN_ID="42",
+        GITHUB_RUN_ATTEMPT="2",
+        GITHUB_REPOSITORY="org/repo",
+        GITHUB_WORKFLOW_REF="org/repo/.github/workflows/security-scan.yml@refs/heads/main",
+        ACCOUNT_ID="123456789012",
+        ENVIRONMENT="dev",
+        ADP_WORKFLOW_REVISION="a" * 40,
+        EXPECTED_SOURCE_REVISION="b" * 40,
+    )
+    monkeypatch.setattr(publisher.subprocess, "check_output", lambda *a, **kw: "b" * 40)
+    path = tmp_path / "evidence"
+    path.mkdir()
+    (path / "scan-receipt.json").write_text('{"coverage_complete":true}')
+    (path / "provenance").mkdir()
+    (path / "provenance" / "image.json").write_text('{"digest":"actual"}')
+    stored = {}
+
+    def aws(parts):
+        if parts[0] == "sts":
+            return {"Account": env["ACCOUNT_ID"]}
+        key = parts[parts.index("--key") + 1]
+        assert parts[parts.index("--if-none-match") + 1] == "*"
+        assert key not in stored
+        stored[key] = Path(parts[parts.index("--body") + 1]).read_bytes()
+        return {"VersionId": "v1"}
+
+    signed.claims["workflow_ref"] = env["GITHUB_WORKFLOW_REF"]
+    signed.expected["workflow_path"] = ".github/workflows/security-scan.yml"
+
+    def sign(aud):
+        return jwt.encode({**signed.claims, "aud": aud}, signed.key, algorithm="RS256", headers={"kid": "test"})
+
+    publisher.publish_archive(env, path, "scan", aws=aws, request_token=sign)
+    descriptor_key = object_key(17, 42, 2, "repository-artifact", "scan")
+    descriptor = json.loads(base64.b64decode(json.loads(stored[descriptor_key])["payload"]))
+    if mutation in {"source", "key", "size"}:
+        descriptor[{"source": "source_revision", "key": "key", "size": "size"}[mutation]] = {
+            "source": "c" * 40,
+            "key": "other/key",
+            "size": 999999999,
+        }[mutation]
+        data = json.dumps(descriptor).encode()
+        stored[descriptor_key] = envelope(data, sign(audience(data)))
+    calls = []
+
+    def get(**kw):
+        calls.append(kw)
+        key = kw["Key"]
+        data = stored[key]
+        if key.endswith(".zip") and mutation == "bytes":
+            data = b"x" * len(data)
+        return dict(
+            ContentLength=len(data),
+            Body=io.BytesIO(data),
+            VersionId="wrong" if mutation == "version" else "v1",
+            ServerSideEncryption="AES256",
+            LastModified=signed.expected["published_at"],
+        )
+
+    store = EvidenceStore(
+        s3=SimpleNamespace(get_object=get), keys=SimpleNamespace(get_signing_key_from_jwt=lambda _: SimpleNamespace(key=signed.key.public_key()))
+    )
+    expected = {k: v for k, v in signed.expected.items() if k != "published_at"}
+    expected.update(
+        account=env["ACCOUNT_ID"], environment="dev", region="us-east-1", kind="repository-artifact", name="scan", source_revision="b" * 40
+    )
+    if mutation == "attempt":
+        # Copying an old signed descriptor to this attempt still cannot authenticate it.
+        stored[object_key(17, 42, 3, "repository-artifact", "scan")] = stored[descriptor_key]
+        expected["attempt"] = 3
+    if mutation:
+        with pytest.raises((ValueError, jwt.PyJWTError)):
+            store.read_archive(**expected)
+    else:
+        content, digest, ref = store.read_archive(**expected)
+        assert hashlib.sha256(content).hexdigest() == digest
+        assert ref.endswith("?versionId=v1")
+        assert calls[-1]["VersionId"] == "v1"
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            assert set(archive.namelist()) == {"scan-receipt.json", "provenance/image.json"}
+            assert archive.read("scan-receipt.json") == (path / "scan-receipt.json").read_bytes()
+
+
+def test_scan_archive_refuses_symlinks_before_aws(tmp_path):
+    path = tmp_path / "linked"
+    path.symlink_to("/etc/passwd")
+    with pytest.raises(ValueError, match="regular archive"):
+        publisher.publish_archive({}, path, "scan", aws=lambda _: pytest.fail("no AWS call"), request_token=lambda _: pytest.fail("no signature"))

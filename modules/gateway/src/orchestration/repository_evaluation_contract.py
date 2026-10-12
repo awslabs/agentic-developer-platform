@@ -189,11 +189,21 @@ class JobReceipt(Contract):
 
 
 class ArtifactReceipt(Contract):
-    artifact_id: Count
+    artifact_id: Count | None
+    artifact_ref: str | None = Field(default=None, max_length=2048)
     name: Name
     digest: Digest
     path: Name
     sha256: Digest
+
+    @model_validator(mode="after")
+    def artifact_identity(self):
+        if self.artifact_id is None:
+            if not self.artifact_ref or not self.artifact_ref.startswith("s3://") or "?versionId=" not in self.artifact_ref:
+                raise ValueError("S3 artifact requires a versioned evidence reference")
+        elif self.artifact_ref is not None:
+            raise ValueError("artifact must have exactly one storage identity")
+        return self
 
 
 class CriterionReceipt(Contract):
@@ -240,6 +250,9 @@ def harness_digest():
     ):
         data = Path(__file__).with_name(name).read_bytes()
         digest.update(name.encode() + b"\0" + data + b"\0")
+    from deployment_evidence import store
+
+    digest.update(b"deployment_evidence/store.py\0" + Path(store.__file__).read_bytes() + b"\0")
     return digest.hexdigest()
 
 
