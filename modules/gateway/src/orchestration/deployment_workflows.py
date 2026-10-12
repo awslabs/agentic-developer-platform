@@ -201,7 +201,12 @@ class WorkflowServices:
         record, binding, merge = await load_delivery_merge(session, identity=context.identity, node=node)
         flow = await session.get(OrchestrationFlow, node.flow_id, populate_existing=True)
         claim = await session.get(OrchestrationWorkClaim, context.identity.claim_id, populate_existing=True)
-        if flow is None or flow.state != "running" or claim is None or not claim.active_run_id:
+        # A flow is live while `pending` or `running`, exactly as the merge
+        # controller, continuation, recovery and report paths read it. Nothing
+        # in the engine moves an accepted flow out of `pending`, so requiring
+        # `running` here left every K2 deployment phase blocked with this code
+        # after the story itself had already passed (#7444).
+        if flow is None or flow.state not in {"pending", "running"} or claim is None or not claim.active_run_id:
             raise CycleBlockedError("deployment_flow_or_claim_unavailable", BlockCode.AUTHORITY_UNVERIFIABLE)
         return node, binding, merge, claim.active_run_id, flow
 

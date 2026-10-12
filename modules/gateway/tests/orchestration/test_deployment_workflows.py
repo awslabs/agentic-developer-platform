@@ -18,7 +18,13 @@ from src.orchestration.deployment_workflows import PHASES, WORKFLOW_KIND, Deploy
 from src.orchestration.execution_runner import RunnerConfig, run_execution_runner
 from src.orchestration.execution_state import ExecutionPhase, ExecutionStatus, PhaseAdvance
 from src.orchestration.execution_store import advance_execution, load_execution
-from src.orchestration.models import OrchestrationAction, OrchestrationEnvironmentLease, OrchestrationExecution, OrchestrationWorkClaim
+from src.orchestration.models import (
+    OrchestrationAction,
+    OrchestrationEnvironmentLease,
+    OrchestrationExecution,
+    OrchestrationFlow,
+    OrchestrationWorkClaim,
+)
 from src.shared.models.base import Base
 from tests.orchestration.test_merge_controller import merge  # noqa: F401
 from tests.orchestration.test_merge_controller import tick as merge_tick
@@ -161,6 +167,37 @@ async def test_automatic_workflow_adopted_without_second_dispatch(deployment, tr
     async with ctx.factory() as db:
         lease = await db.scalar(select(OrchestrationEnvironmentLease))
         assert lease.owner_action_id == receipt.lease_holder_action_id
+
+
+async def _set_flow_state(ctx, value):
+    async with ctx.factory() as db:
+        flow = await db.get(OrchestrationFlow, ctx.flow.id)
+        flow.state = value
+        await db.commit()
+
+
+async def test_pending_flow_is_live_for_the_deployment_phase(deployment):
+    """No code path moves an accepted flow out of `pending`; every other liveness
+    check treats it as live. Requiring `running` here left the K2 deployment phase
+    of every passed story blocked with deployment_flow_or_claim_unavailable (#7444)."""
+    ctx = deployment
+    await _set_flow_state(ctx, "pending")
+    ctx.runs.append(ctx.make_run())
+    first = await tick(ctx)
+    assert first.effects_succeeded == 1, (first, (await state(ctx))[0].block_detail)
+    await tick(ctx)
+    execution, _, node, _ = await state(ctx)
+    assert execution.phase == "awaiting_runtime_verification" and node.state == "passed"
+
+
+async def test_finished_flow_still_blocks_the_deployment_phase(deployment):
+    ctx = deployment
+    await _set_flow_state(ctx, "completed")
+    ctx.runs.append(ctx.make_run())
+    await tick(ctx)
+    execution, _, _, _ = await state(ctx)
+    assert execution.phase == "deployment_pending"
+    assert execution.block_detail == "deployment_flow_or_claim_unavailable"
 
 
 async def test_timeout_after_success_restart_uses_recorded_definition(deployment):
