@@ -141,7 +141,22 @@ async def protected_inputs(session, *, org_id, flow_id, assignment):
     started = await flow_started_at(session, org_id=org_id, flow_id=flow_id)
     if started is not None and (datetime.now(UTC) - started).total_seconds() >= inputs.policy.limits.max_wall_clock_seconds:
         _refuse("wall_clock_limit_exceeded", BlockCode.ATTEMPTS_EXHAUSTED)
-    return inputs, {"mode": "protected_authority", "prior_spend_usd": "0", "worker_role_arn": None, "initial_runs": None}
+    # Membership is keyed by canonical users.id; the accepted policy records the
+    # approver's Cognito sub. Dispatch admission resolves the same way; an
+    # unresolved principal answered membership_revoked here instead (#7419).
+    from src.shared.identity.resolver import UnresolvableUserEntityError, resolve_root_user_entity_id
+
+    try:
+        principal = await resolve_root_user_entity_id(session, org_id, inputs.policy.principal_id)
+    except UnresolvableUserEntityError:
+        _refuse("protected_principal_unresolvable")
+    return inputs, {
+        "mode": "protected_authority",
+        "prior_spend_usd": "0",
+        "worker_role_arn": None,
+        "initial_runs": None,
+        "principal_user_id": principal,
+    }
 
 
 async def initialize_shared_meter(*, org_id, flow_id, policy, marker) -> bool:
@@ -547,7 +562,7 @@ async def authorize_shared_model(session, assignment):
         policy=inputs.policy,
         plan_version=inputs.plan_version,
         node=node,
-        principal_user_id=inputs.policy.principal_id,
+        principal_user_id=marker.get("principal_user_id") or inputs.policy.principal_id,
         credential_scope=scope,
         spend=SpendObservation(total_usd=meter.total_usd if meter else None),
         provider_repository_id=assignment.provider_repository_id,

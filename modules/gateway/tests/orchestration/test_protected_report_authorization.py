@@ -235,3 +235,24 @@ async def test_without_protected_authority_the_shared_contract_applies(protected
     assert not await shared_policy.is_protected_assignment(protected.session, row)
     with pytest.raises(CycleBlockedError, match="shared_worker_continuation_disabled"):
         await shared_policy.authorize_shared_model(protected.session, row)
+
+
+async def test_policy_principal_recorded_as_a_cognito_sub_resolves_to_the_member(protected):
+    """Production policies record the approver's sub; memberships are keyed by users.id."""
+    document = dict(protected.plan.plan_document)
+    document["execution_policy"] = {**document["execution_policy"], "principal_id": f"sub:{APPROVER}"}
+    protected.plan.plan_document = document
+    await protected.session.flush()
+    row = await assignment(protected)
+    policy, principal, node, flow = await shared_policy.authorize_shared_model(protected.session, row)
+    assert principal == f"sub:{APPROVER}" and node is protected.node
+
+
+async def test_unknown_policy_principal_is_refused_not_revoked(protected):
+    document = dict(protected.plan.plan_document)
+    document["execution_policy"] = {**document["execution_policy"], "principal_id": "nobody-here"}
+    protected.plan.plan_document = document
+    await protected.session.flush()
+    row = await assignment(protected)
+    with pytest.raises(CycleBlockedError, match="protected_principal_unresolvable|membership_revoked"):
+        await shared_policy.authorize_shared_model(protected.session, row)
