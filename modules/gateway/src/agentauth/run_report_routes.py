@@ -245,7 +245,11 @@ async def attach_operations_report(body: OperationsReport, request: Request):
             or contract.node.executor is None
             or contract.node.executor.role != "operate"
             or contract.node.executor.persona != row.persona
-            or contract.node.repository_identity != row.repo
+            # The accepted node may leave its repository identity unset; the
+            # dispatched repository was then bounded by the accepted policy's
+            # repository ids at admission and by the operations grant (#7349).
+            # When the node names one, the report must come from it.
+            or contract.node.repository_identity not in (None, row.repo)
             or contract.plan_version != fences.get("accepted_plan_version")
             or not contract.node.evidence_expectations
             or any(not item.startswith("runtime_verified:") for item in contract.node.evidence_expectations)

@@ -83,7 +83,7 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         or contract is None
         or contract.plan_version != issued.plan_version
         or effective_pins != pins
-        or contract.node.repository_identity != binding.repo
+        or contract.node.repository_identity not in (None, binding.repo)
         or contract.node.executor is None
         or contract.node.executor.role != "operate"
         or contract.node.executor.persona != execution["persona"]["S"]

@@ -101,7 +101,10 @@ async def test_report_only_prose_holds_without_runtime_receipt(session, monkeypa
     assert binding_required(dispatch)
 
 
-async def test_receipt_backed_result_records_ids_after_authenticated_report(session, session_factory, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("repository_identity", ["aws-e/adp", None])
+async def test_receipt_backed_result_records_ids_after_authenticated_report(session, session_factory, monkeypatch, repository_identity):  # noqa: F811
+    # A node that leaves its repository identity unset still receives the
+    # report of the repository the engine dispatched (#7349, attempt 8).
     monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
     node = await prepare(session)
     node.state, node.attempts = "running", 1
@@ -158,7 +161,7 @@ async def test_receipt_backed_result_records_ids_after_authenticated_report(sess
         node=SimpleNamespace(
             executor=SimpleNamespace(role="operate", persona="operations"),
             evidence_expectations=["runtime_verified:tools-facade"],
-            repository_identity="aws-e/adp",
+            repository_identity=repository_identity,
             required_inputs=[
                 SimpleNamespace(source=prefix + value)
                 for prefix, value in (

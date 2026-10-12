@@ -46,7 +46,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
     if (
         report.persona != contract.node.executor.persona
         or metadata.get("executor_role") != "operate"
-        or report.dispatch_metadata.get("source_ref", {}).get("repo") != contract.node.repository_identity
+        or contract.node.repository_identity not in (None, report.dispatch_metadata.get("source_ref", {}).get("repo"))
         or fences.get("accepted_plan_version") != contract.plan_version
     ):
         return None, "operations_assignment_changed"
@@ -103,7 +103,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or receipt.valid_until <= datetime.now(UTC)
             or receipt.claim_id != execution.claim_id
             or receipt.claim_generation != execution.claim_generation
-            or receipt.repo != contract.node.repository_identity
+            or contract.node.repository_identity not in (None, receipt.repo)
             or receipt.operation_key != action.operation_key
             or receipt.source_revision != pins["source_revision"]
             or receipt.delivery_complete is not True
@@ -135,7 +135,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or receipt.claim_id != execution.claim_id
             or receipt.claim_generation != execution.claim_generation
             or receipt.operation_key != action.operation_key
-            or receipt.repo != contract.node.repository_identity
+            or contract.node.repository_identity not in (None, receipt.repo)
             or receipt.source_revision != pins["source_revision"]
             or receipt.definition_revision != pins["definition_revision"]
             or receipt.workflow not in workflows
