@@ -108,8 +108,13 @@ def components_for_paths(paths):
             components.add("gateway-migrations")
         elif path.startswith("modules/tools/platform/"):
             components.add("tools-platform")
-        elif path.startswith("modules/tools/facade/"):
+        elif path.startswith("modules/tools/facade/") or path in (
+            "modules/tools/scripts/facade_receipt.py",
+            ".github/workflows/tools-facade-deploy.yml",
+        ):
             components.add("tools-facade")
+        elif path in (".github/workflows/tools-ci.yml", "codebuild/bs-tools-facade-smoke.yml"):
+            continue
         elif path.startswith("modules/tools/interceptor/"):
             components.add("tools-interceptor")
         elif path.startswith("modules/agent-context/door/"):

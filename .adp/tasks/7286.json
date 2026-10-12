@@ -1,0 +1,515 @@
+{
+  "version": 2,
+  "issue": 7286,
+  "updated_at": "2026-10-12T01:12:17.519Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-c07",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "ci",
+      "title": "Run tools checks without triggering gateway checks",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C07-AC01-c1",
+        "TLS-C07-AC01-t1",
+        "TLS-C07-AC01-t2",
+        "TLS-C07-AC01-c2",
+        "TLS-C07-AC01-t3",
+        "TLS-C07-CI-r1"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "deploy",
+      "title": "Publish and deploy a traceable façade image",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C07-AC02-c1",
+        "TLS-C07-AC02-c2",
+        "TLS-C07-AC02-c-wire",
+        "TLS-C07-AC02-t1",
+        "TLS-C07-AC02-t2",
+        "TLS-C07-AC02-t3",
+        "TLS-C07-AC02-t4",
+        "TLS-C07-CI-r2"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "rollback",
+      "title": "Restore the previous façade image without touching gateway pods",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C07-AC03-c1",
+        "TLS-C07-AC03-t1",
+        "TLS-C07-AC03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "docs",
+      "title": "Explain how the façade is released and recovered",
+      "status": "done",
+      "taskIds": [
+        "TLS-C07-AC04-c1",
+        "TLS-C07-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-C07-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-C07-AC01",
+      "title": "Add façade-scoped tools CI with lint, unit and contract tests, and a no-push image build",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-ci.yml"
+      ],
+      "note": "Prior implementation and pinned-dependency repair preserved; unchanged in this batch. Façade package execution remains pending.",
+      "planStep": {
+        "id": "ci",
+        "title": "Run tools checks without triggering gateway checks"
+      },
+      "commits": [
+        "870bbbe"
+      ],
+      "started_at": "2026-10-12T00:03:34.951Z",
+      "finished_at": "2026-10-12T00:05:47.356Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and pinned-dependency repair preserved; unchanged in this batch. Façade package execution remains pending."
+    },
+    {
+      "id": "TLS-C07-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-C07-AC01",
+      "title": "Check workflow filters and jobs with local workflow-contract tests and a façade-only fixture",
+      "status": "done",
+      "covers": [
+        "TLS-C07-AC01-c1"
+      ],
+      "files": [
+        "tests/unit/test_tools_ci.py"
+      ],
+      "note": "Prior successful workflow-contract validation carried forward; not rerun for this inventory-only repair.",
+      "planStep": {
+        "id": "ci",
+        "title": "Run tools checks without triggering gateway checks"
+      },
+      "started_at": "2026-10-12T00:05:47.356Z",
+      "finished_at": "2026-10-12T00:05:47.356Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior successful workflow-contract validation carried forward; not rerun for this inventory-only repair."
+    },
+    {
+      "id": "TLS-C07-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-C07-AC01",
+      "title": "Check a façade-only PR's tools and gateway CI run list",
+      "status": "blocked",
+      "covers": [
+        "TLS-C07-AC01-c1"
+      ],
+      "files": [],
+      "note": "Carried forward unfinished; no isolated façade-only PR run list collected.",
+      "planStep": {
+        "id": "ci",
+        "title": "Run tools checks without triggering gateway checks"
+      },
+      "started_at": "2026-10-12T00:05:47.356Z",
+      "finished_at": null,
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward unfinished; no isolated façade-only PR run list collected."
+    },
+    {
+      "id": "TLS-C07-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-C07-AC02",
+      "title": "Define the façade image repository in tools platform Terraform",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/ecr.tf",
+        "modules/tools/platform/versions.tf"
+      ],
+      "note": "Prior completed status carried forward; Terraform is unchanged and was not revalidated.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Publish and deploy a traceable façade image"
+      },
+      "commits": [
+        "674bcd6"
+      ],
+      "started_at": "2026-10-12T00:06:44.595Z",
+      "finished_at": "2026-10-12T00:08:03.361Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status carried forward; Terraform is unchanged and was not revalidated."
+    },
+    {
+      "id": "TLS-C07-AC02-c2",
+      "kind": "code",
+      "criterion": "TLS-C07-AC02",
+      "title": "Build, test and publish a digest-pinned façade image with an engine-compatible deployment receipt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-facade-deploy.yml",
+        "modules/tools/scripts/facade_receipt.py"
+      ],
+      "note": "Existing implementation preserved. Image publication and rollout remain unrun.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Publish and deploy a traceable façade image"
+      },
+      "commits": [
+        "c9769e3"
+      ],
+      "started_at": "2026-10-12T00:08:03.361Z",
+      "finished_at": "2026-10-12T00:10:37.004Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved. Image publication and rollout remain unrun."
+    },
+    {
+      "id": "TLS-C07-AC02-c-wire",
+      "kind": "code",
+      "criterion": "TLS-C07-AC02",
+      "title": "Connect the workflow to the shared deployment script and D3 health handoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-facade-deploy.yml",
+        "modules/gateway/src/orchestration/deployment_workflows.py",
+        "modules/gateway/src/orchestration/manifests/orchestration-deployments.yaml"
+      ],
+      "note": "Existing integration and prior validation preserved. The façade stage and D3 adapter remain separately owned prerequisites.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Publish and deploy a traceable façade image"
+      },
+      "commits": [
+        "0c0ec65"
+      ],
+      "started_at": "2026-10-12T00:10:37.004Z",
+      "finished_at": "2026-10-12T00:13:40.257Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Existing integration and prior validation preserved. The façade stage and D3 adapter remain separately owned prerequisites."
+    },
+    {
+      "id": "TLS-C07-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-C07-AC02",
+      "title": "Run local workflow, Terraform and deployment-command contract tests",
+      "status": "done",
+      "covers": [
+        "TLS-C07-AC02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_manifest.py",
+        "modules/gateway/tests/orchestration/test_deployment_component_paths.py"
+      ],
+      "note": "Prior tools, gateway and Terraform evidence carried forward; this batch reran the affected evidence-storage suites instead.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Publish and deploy a traceable façade image"
+      },
+      "started_at": "2026-10-12T00:13:40.257Z",
+      "finished_at": "2026-10-12T00:13:40.257Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior tools, gateway and Terraform evidence carried forward; this batch reran the affected evidence-storage suites instead."
+    },
+    {
+      "id": "TLS-C07-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-C07-AC02",
+      "title": "Verify engine-dispatched deployment against its live release artifact",
+      "status": "blocked",
+      "covers": [
+        "TLS-C07-AC02-c2",
+        "TLS-C07-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Carried forward unfinished; post-merge deployment and health evidence remain with the engine and environment reviewer.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Publish and deploy a traceable façade image"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward unfinished; post-merge deployment and health evidence remain with the engine and environment reviewer."
+    },
+    {
+      "id": "TLS-C07-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-C07-AC03",
+      "title": "Restore a previous image digest through the same Deployment rollout path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-facade-deploy.yml",
+        "modules/tools/scripts/facade_receipt.py"
+      ],
+      "note": "Existing routing preserved. Shared façade-stage no-build/no-push behavior remains an upstream prerequisite.",
+      "planStep": {
+        "id": "rollback",
+        "title": "Restore the previous façade image without touching gateway pods"
+      },
+      "commits": [
+        "c3149ea"
+      ],
+      "started_at": "2026-10-12T00:13:40.257Z",
+      "finished_at": "2026-10-12T00:15:35.290Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Existing routing preserved. Shared façade-stage no-build/no-push behavior remains an upstream prerequisite."
+    },
+    {
+      "id": "TLS-C07-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-C07-AC03",
+      "title": "Test digest validation and rollback workflow routing locally",
+      "status": "done",
+      "covers": [
+        "TLS-C07-AC03-c1"
+      ],
+      "files": [
+        "tests/unit/test_tools_facade_deploy.py"
+      ],
+      "note": "Prior successful rollback validation carried forward; not rerun for this inventory-only repair.",
+      "planStep": {
+        "id": "rollback",
+        "title": "Restore the previous façade image without touching gateway pods"
+      },
+      "started_at": "2026-10-12T00:15:35.290Z",
+      "finished_at": "2026-10-12T00:15:35.290Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior successful rollback validation carried forward; not rerun for this inventory-only repair."
+    },
+    {
+      "id": "TLS-C07-AC03-t2",
+      "kind": "test",
+      "criterion": "TLS-C07-AC03",
+      "title": "Verify live rollback timing and unaffected gateway pods",
+      "status": "blocked",
+      "covers": [
+        "TLS-C07-AC03-c1"
+      ],
+      "files": [],
+      "note": "Carried forward unfinished; live verification remains with the named post-merge reviewer.",
+      "planStep": {
+        "id": "rollback",
+        "title": "Restore the previous façade image without touching gateway pods"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Carried forward unfinished; live verification remains with the named post-merge reviewer."
+    },
+    {
+      "id": "TLS-C07-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-C07-AC04",
+      "title": "Document façade CI, deployment, receipt and rollback behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Prior completed status and resolved merge preserved; documentation unchanged in this batch.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain how the façade is released and recovered"
+      },
+      "commits": [
+        "578c969"
+      ],
+      "started_at": "2026-10-12T00:15:35.290Z",
+      "finished_at": "2026-10-12T00:17:42.362Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status and resolved merge preserved; documentation unchanged in this batch."
+    },
+    {
+      "id": "TLS-C07-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-C07-AC04",
+      "title": "Check the documentation diff and run the public-documentation validator",
+      "status": "done",
+      "covers": [
+        "TLS-C07-AC04-c1"
+      ],
+      "files": [
+        "scripts/check-public-docs.py"
+      ],
+      "note": "Prior successful public-documentation validation carried forward; no documentation changes or rerun.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain how the façade is released and recovered"
+      },
+      "started_at": "2026-10-12T00:17:42.362Z",
+      "finished_at": "2026-10-12T00:17:42.362Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior successful public-documentation validation carried forward; no documentation changes or rerun."
+    },
+    {
+      "id": "TLS-C07-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-C07-AC02",
+      "title": "Validate the façade ECR repository with a mocked Terraform plan",
+      "status": "done",
+      "covers": [
+        "TLS-C07-AC02-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/facade_ecr.tftest.hcl"
+      ],
+      "note": "Prior completed status carried forward; mocked Terraform validation was not rerun.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Publish and deploy a traceable façade image"
+      },
+      "started_at": "2026-10-12T00:08:03.361Z",
+      "finished_at": "2026-10-12T00:08:03.361Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status carried forward; mocked Terraform validation was not rerun."
+    },
+    {
+      "id": "TLS-C07-AC02-t4",
+      "kind": "test",
+      "criterion": "TLS-C07-AC02",
+      "title": "Test engine workflow guards and reject unverifiable façade release receipts",
+      "status": "done",
+      "covers": [
+        "TLS-C07-AC02-c2"
+      ],
+      "files": [
+        "tests/unit/test_tools_facade_deploy.py",
+        "modules/gateway/tests/orchestration/test_tools_facade_release_contract.py"
+      ],
+      "note": "Prior workflow-guard and release-schema validation carried forward; unchanged and not rerun.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Publish and deploy a traceable façade image"
+      },
+      "started_at": "2026-10-12T00:10:37.004Z",
+      "finished_at": "2026-10-12T00:10:37.004Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior workflow-guard and release-schema validation carried forward; unchanged and not rerun."
+    },
+    {
+      "id": "TLS-C07-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-C07-AC01",
+      "title": "Make the no-push façade image check runnable on ARC without a Docker daemon",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-ci.yml",
+        "codebuild/bs-tools-facade-smoke.yml",
+        "modules/gateway/src/orchestration/deployment_workflows.py"
+      ],
+      "note": "Existing builder and prior validation preserved; unchanged in this batch.",
+      "planStep": {
+        "id": "ci",
+        "title": "Run tools checks without triggering gateway checks"
+      },
+      "commits": [
+        "966ca92"
+      ],
+      "started_at": "2026-10-12T00:17:42.362Z",
+      "finished_at": "2026-10-12T00:19:46.504Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Existing builder and prior validation preserved; unchanged in this batch."
+    },
+    {
+      "id": "TLS-C07-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-C07-AC01",
+      "title": "Verify the no-push CI builder without publishing an image",
+      "status": "done",
+      "covers": [
+        "TLS-C07-AC01-c2"
+      ],
+      "files": [
+        "tests/unit/test_tools_ci.py"
+      ],
+      "note": "Prior local simulation evidence carried forward. Actual CodeBuild execution remains unverified.",
+      "planStep": {
+        "id": "ci",
+        "title": "Run tools checks without triggering gateway checks"
+      },
+      "started_at": "2026-10-12T00:19:46.504Z",
+      "finished_at": "2026-10-12T00:19:46.504Z",
+      "run_id": "orch:f29815ec-5ec7-54cb-9f03-d0624db9104e",
+      "attempt": 1,
+      "checkpoint_note": "Prior local simulation evidence carried forward. Actual CodeBuild execution remains unverified."
+    },
+    {
+      "id": "TLS-C07-CI-r1",
+      "kind": "test",
+      "criterion": "TLS-C07-AC01",
+      "title": "Register and verify the façade builder's restricted cloud operations",
+      "status": "done",
+      "covers": [
+        "TLS-C07-AC01-c2"
+      ],
+      "files": [
+        "platform/automation-infra/ordinary-workflow-aws.json",
+        "platform/automation-infra/tests/test_trust_contract.py"
+      ],
+      "note": "Prior completed status carried forward; automation-trust suite was not rerun.",
+      "planStep": {
+        "id": "ci",
+        "title": "Run tools checks without triggering gateway checks"
+      },
+      "started_at": "2026-10-12T00:37:45.395Z",
+      "finished_at": "2026-10-12T00:37:45.395Z",
+      "run_id": "9bef857f-bb20-5085-a9a9-c1aacfca87e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status carried forward; automation-trust suite was not rerun."
+    },
+    {
+      "id": "TLS-C07-CI-r2",
+      "kind": "test",
+      "criterion": "TLS-C07-AC02",
+      "title": "Register the façade's exact engine artifact handoffs",
+      "status": "done",
+      "covers": [
+        "TLS-C07-AC02-c2"
+      ],
+      "files": [
+        ".github/scripts/tests/test_ci_evidence_s3.py"
+      ],
+      "note": "Preserved façade entries and registered the three exact incoming interceptor/platform receipt names to repair the assigned required checks. Shared evidence suite: 44 passed. Negative probes reject renamed, additional and missing artifacts; strict equality remains intact.",
+      "planStep": {
+        "id": "deploy",
+        "title": "Publish and deploy a traceable façade image"
+      },
+      "started_at": "2026-10-12T00:37:45.395Z",
+      "finished_at": "2026-10-12T00:37:45.395Z",
+      "run_id": "9bef857f-bb20-5085-a9a9-c1aacfca87e4",
+      "attempt": 1,
+      "checkpoint_note": "Preserved façade entries and registered the three exact incoming interceptor/platform receipt names to repair the assigned required checks. Shared evidence suite: 44 passed. Negative probes reject renamed, additional and missing artifacts; strict equality remains intact."
+    }
+  ]
+}

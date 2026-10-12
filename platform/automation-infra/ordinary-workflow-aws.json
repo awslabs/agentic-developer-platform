@@ -101,5 +101,16 @@
       "ecr describe-images",
       "examples literal"
     ]
+  },
+  "tools-ci.yml/smoke-build": {
+    "authority": "runtime",
+    "operations": [
+      "codebuild batch-get-builds",
+      "codebuild batch-get-projects",
+      "codebuild start-build",
+      "codebuild stop-build",
+      "s3 cp",
+      "sts get-caller-identity"
+    ]
   }
 }

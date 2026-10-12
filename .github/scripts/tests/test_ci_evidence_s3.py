@@ -226,6 +226,13 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     # These transports have authenticated runtime readers or restore consumers.
     # Remove an exception only together with its reader migration and rollout.
     handoffs = {
+        'agent-context-deploy.yml': {
+            'adp-deployment-context-${{ github.run_attempt }}',
+            'adp-release-knowledge-door-${{ github.run_attempt }}',
+        },
+        'eval-claude-desktop-gateway.yml': {
+            'adp-deployment-context-eval-claude-desktop-gateway.yml-${{ github.run_attempt }}',
+        },
         'eval-cli-uplift.yml': {
             'adp-deployment-context-eval-cli-uplift.yml-${{ github.run_attempt }}',
             'e32-qualification-result',
@@ -243,6 +250,17 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         'orchestration-live-tests.yml': {
             'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',
             'qualification-${{ github.event.inputs.mode }}-${{ github.run_id }}',
+        },
+        'tools-facade-deploy.yml': {
+            'adp-deployment-context-tools-facade-deploy.yml-${{ github.run_attempt }}',
+            'adp-release-tools-facade-${{ github.run_attempt }}',
+        },
+        'tools-interceptor-deploy.yml': {
+            'adp-deployment-context-tools-interceptor-deploy.yml-${{ github.run_attempt }}',
+            'adp-release-tools-interceptor-${{ github.run_attempt }}',
+        },
+        'tools-platform-deploy.yml': {
+            'adp-release-tools-platform',
         },
     }
     actual = {}

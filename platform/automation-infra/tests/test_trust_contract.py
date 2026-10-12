@@ -462,6 +462,22 @@ def test_ordinary_cloud_operations_match_reviewed_inventory():
             }, job
 
 
+def test_tools_smoke_build_preserves_nonpublishing_gateway_pr_boundary():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/tools-ci.yml').read_text())
+    job = workflow['jobs']['smoke-build']
+    assert job.get('permissions', workflow['permissions']) == {'contents': 'read'}
+    assert 'environment' not in job
+    build = next(step for step in job['steps'] if step.get('uses') == './.github/actions/codebuild-run')
+    assert build['with'] == {
+        'project_name': 'adp-dev-gateway-build',
+        'region': 'us-east-1',
+        'state_bucket': 'adp-terraform-state-${{ steps.identity.outputs.id }}',
+        'source_namespace': 'adp-dev-gateway-build-pr',
+        'service_role_arn': 'arn:aws:iam::${{ steps.identity.outputs.id }}:role/adp-dev-codebuild-gateway-pr',
+        'buildspec': 'codebuild/bs-tools-facade-smoke.yml',
+    }
+
+
 def test_generated_workflow_job_uses_org_pool():
     source = (ROOT / "modules/agent-factory/runner-infra/scripts/add-auto-fix-to-repo.sh").read_text()
     generated = source.split("AUTO_FIX_JOB=$(cat << 'EOF'\n", 1)[1].split("\nEOF", 1)[0]

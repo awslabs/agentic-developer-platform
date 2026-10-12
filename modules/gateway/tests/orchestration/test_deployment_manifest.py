@@ -966,6 +966,7 @@ class TestShippedManifest:
         ("component", "workflow_path", "adapter"),
         [
             ("tools-platform", ".github/workflows/tools-platform-deploy.yml", "agentcore-gateway-verification"),
+            ("tools-facade", ".github/workflows/tools-facade-deploy.yml", "tools-facade-health-verification"),
             ("tools-interceptor", ".github/workflows/tools-interceptor-deploy.yml", "lambda-version-verification"),
             ("knowledge-door", ".github/workflows/agent-context-deploy.yml", "door-identity-verification"),
         ],

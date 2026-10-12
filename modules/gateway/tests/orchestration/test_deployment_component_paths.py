@@ -12,6 +12,8 @@ from src.orchestration.review_cycle import CycleBlockedError
     [
         ("modules/tools/platform/gateway.tf", "tools-platform"),
         ("modules/tools/facade/server.py", "tools-facade"),
+        ("modules/tools/scripts/facade_receipt.py", "tools-facade"),
+        (".github/workflows/tools-facade-deploy.yml", "tools-facade"),
         ("modules/tools/interceptor/handler.py", "tools-interceptor"),
         ("modules/agent-context/door/server.py", "knowledge-door"),
     ],
@@ -38,6 +40,7 @@ def test_unsupported_tools_path_is_not_skipped_among_supported_paths():
     ("path", "entry_id", "workflow_path"),
     [
         ("modules/tools/platform/main.tf", "adp-dev-tools-platform", ".github/workflows/tools-platform-deploy.yml"),
+        ("modules/tools/facade/server.py", "adp-dev-tools-facade", ".github/workflows/tools-facade-deploy.yml"),
         ("modules/tools/interceptor/handler.py", "adp-dev-tools-interceptor", ".github/workflows/tools-interceptor-deploy.yml"),
         ("modules/agent-context/door/server.py", "adp-dev-knowledge-door", ".github/workflows/agent-context-deploy.yml"),
     ],
@@ -50,7 +53,13 @@ def test_changed_path_reaches_exactly_one_packaged_workflow(path, entry_id, work
     assert entries[entry_id].status is EntryStatus.UNRESOLVED
 
 
-def test_facade_change_cannot_deploy_through_platform_manifest():
+def test_facade_change_routes_to_its_own_unresolved_manifest():
     components = components_for_paths(["modules/tools/facade/server.py"])
-    with pytest.raises(CycleBlockedError, match="deployment_component_has_no_approved_manifest"):
-        select_deployment_entries(load_packaged_manifest(), components, frozenset())
+    entries = select_deployment_entries(load_packaged_manifest(), components, frozenset())
+    assert tuple(entries) == ("adp-dev-tools-facade",)
+    assert entries["adp-dev-tools-facade"].status is EntryStatus.UNRESOLVED
+
+
+@pytest.mark.parametrize("path", [".github/workflows/tools-ci.yml", "codebuild/bs-tools-facade-smoke.yml"])
+def test_tools_ci_artifacts_do_not_trigger_a_deployment(path):
+    assert components_for_paths([path]) == ("documentation",)

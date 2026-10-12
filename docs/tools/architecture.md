@@ -322,7 +322,7 @@ expiry/termination evidence and artifact retention are part of the durable recor
 
 ## 10. Deployment — agents hold no platform role
 
-**One module, one entrypoint.** Like every other independently deployable module, `modules/tools/deploy.sh`
+**Planned one module, one entrypoint.** Like every other independently deployable module, `modules/tools/deploy.sh`
 deploys the whole tools platform end to end — Terraform (gateway, KMS, ECR, Identity providers), tool Lambdas,
 interceptor, façade image and Deployment, target sync, `tools/list` smoke — idempotently and resumably, with
 stage flags and a `--plan` dry-run. `deploy-all.sh --tools-only` and the tools step in `platform/scripts/undeploy.sh`
@@ -331,14 +331,33 @@ so an operator on a laptop, a self-managed customer and the engine-triggered wor
 
 **Build and test isolation.** The tools platform is a separate component, not a route group inside the gateway:
 `modules/tools/facade` (the façade service), `modules/tools/interceptor`, `modules/tools/platform` (Terraform) and
-`modules/tools/agentcore` (tool Lambdas). `tools-ci.yml` and the tools deploy workflows are path-filtered to
-`modules/tools/**`; `gateway-ci.yml` is not touched by them, so a tools fix never runs the gateway suite and a
-tools release never rolls the gateway pods. The façade imports no gateway code — it calls the gateway's
+`modules/tools/agentcore` (tool Lambdas). `tools-ci.yml` selects `modules/tools/**` changes for Ruff,
+façade/interceptor unit and contract tests, and a façade image build without a push. The image smoke
+build runs on the existing Docker-capable CodeBuild project with its nonpublishing PR role; ARC itself
+has no Docker daemon and no validation service is provisioned. The façade deployment
+workflow selects `modules/tools/facade/**` (plus its own receipt helper and workflow) on `main` for dev;
+prod is dispatch-only. `gateway-ci.yml` filters are unchanged, so a façade-only PR does not select gateway
+CI. This implementation also changes the engine's gateway manifest and component mapping, which correctly
+select gateway CI on this mixed PR. The façade imports no gateway code — it calls the gateway's
 internal plane (`/internal/v1/tools/authorize`, vault broker routes) over HTTP, the same way the Lambda
 interceptor would have. Gateway-side changes for tools are deliberately small and few: the internal authorize
 route [TLS-S10], consent toggles [TLS-S08] and tenant entitlements [TLS-S17]; those three run gateway CI
 because they are gateway changes. The one shared artefact is the `adp mcp` shim, which ships in the adp CLI
 bundle under `modules/gateway/cli` and therefore runs the CLI tests in gateway CI when it changes.
+
+**Façade pipeline and protected rollout (TLS-C07).** `tools-facade-deploy.yml` responds to a path-filtered
+`push` on `main` for dev or to `workflow_dispatch` for dev/prod. Dispatch accepts the engine triplet
+`adp_correlation`, `adp_source_revision`, `adp_definition_revision` and an environment; when any engine
+input is present, all three must be valid and agree with the checked-out main-ancestor source and the
+approved workflow definition. The protected `adp-tools-deploy-dev` environment is intended for automatic
+dev delivery without a manual reviewer; prod remains dispatch-only under its required reviewer. A pre-role
+test job checks the façade package, then the deploy job verifies the exact configured account and assumed
+role. Only the shared `deploy.sh --facade` stage builds, pushes and rolls the image; the workflow reads back
+the Deployment's digest and, for forward releases, confirms ECR holds that digest under the selected
+source tag. It then publishes `adp-deployment-context-tools-facade-deploy.yml-<attempt>` and
+`adp-release-tools-facade-<attempt>/release.json`. The latter uses the engine release schema, including
+its source/workflow revisions and `image_digest`. TLS-C02/C03 own the other tools workflows, and TLS-C04
+owns D3 verification. No agent receives an AWS role.
 
 **Foundation deployment to dev.** TLS-C02 adds the gateway infrastructure workflow and its main-branch
 push/dispatch triggers; TLS-C03 adds the interceptor release stage. Other tools components and their
@@ -423,8 +442,9 @@ The engine deployment contract calls for inputs `adp_correlation`, `adp_source_r
 `adp_definition_revision`, a bounded context and an `adp-release-<component>-<attempt>` artifact. The
 named workflow runs on `arc-runner-org` under its protected GitHub environment; its reviewer releases
 that job and a registered D3 adapter must verify the deployed target before the engine counts it as
-runtime-verified. The Door workflow and interceptor pipeline are separate releases; the tools-platform workflow and
-D3 adapters are owned by TLS-C02/C04, while TLS-C03 owns the interceptor pipeline.
+runtime-verified. The Door workflow, interceptor pipeline and façade pipeline are separate releases.
+TLS-C02/C03 own the platform/interceptor workflows, TLS-C07 owns the façade workflow, and TLS-C04 owns
+the D3 adapters.
 
 | Component | Paths → component (`components_for_paths`) | Deploy workflow | D3 adapter | Story |
 |---|---|---|---|---|
@@ -436,6 +456,25 @@ D3 adapters are owned by TLS-C02/C04, while TLS-C03 owns the interceptor pipelin
 | gateway routes, CLI | `modules/gateway/**` | `gateway-deploy.yml` | `gateway-health-verification` | existing |
 | frontend | `modules/gateway/frontend/**` | `gateway-frontend-deploy.yml` | `gateway-health-verification` | existing |
 | live evidence | — | `tools-live-evaluation.yml` (dispatch-only; headless MCP client as test users) | — | TLS-C06 |
+
+**Façade handoff and rollback (TLS-C07; not yet deployed).** The engine maps façade source, its release
+helper and the deploy workflow to `tools-facade`; the CI workflow alone does not cause a deployment. The
+packaged façade manifest entry names `tools-facade-health-verification` but stays `unresolved`: the
+environment owner must verify its dev connection/target and pin the reviewed definition/release before
+enabling it. TLS-C08 must supply the `deploy.sh --facade` stage and TLS-C04 must register the D3 adapter;
+a valid workflow receipt is not live proof of `/healthz`, gateway `tools/list`, or running pod digest.
+
+Manual `workflow_dispatch` may set `rollback_to_digest` to a previous `sha256:` image digest in the
+façade's immutable, scan-on-push ECR repository. The workflow rejects malformed or push-triggered rollback
+requests before requesting the protected role. After establishing that role, it rejects missing, foreign
+and already-running images before reporting success; it passes
+`ADP_TOOLS_FACADE_ROLLBACK_IMAGE` to the same `deploy.sh --facade` stage. TLS-C08 must implement that
+stage's rollback branch as **no build/no push**, rolling only the façade Deployment; rollback skips
+package/build checks, verifies the resulting Deployment image and waits at most 110 seconds for the rollout.
+The reviewer still needs live run logs and `kubectl rollout history` to establish the two-minute outcome
+and unchanged gateway pods. Keep the older digest tagged, and follow the lifecycle safety rules below
+before routing new traffic to an older binary. No rollback, D3 adapter, or protected environment has been
+verified live by this implementation.
 
 **TLS-C01 foundation state (not a deployment claim):** Changes under `modules/tools/platform/**`,
 `modules/tools/interceptor/**` and `modules/agent-context/door/**` now map to their respective components;

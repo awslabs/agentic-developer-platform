@@ -1,0 +1,80 @@
+name: Tools CI
+
+on:
+  pull_request:
+    paths:
+      - 'modules/tools/**'
+      - '.github/workflows/tools-ci.yml'
+      - 'tests/unit/test_tools_ci.py'
+      - '.github/scripts/tools_ci_packages.py'
+      - 'codebuild/bs-tools-facade-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: arc-runner-org
+    timeout-minutes: 25
+    outputs:
+      facade: ${{ steps.packages.outputs.facade }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Select implemented packages and reject removal or incomplete scaffolds
+        id: packages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || '' }}
+        run: python .github/scripts/tools_ci_packages.py --base "$BASE_SHA"
+      - name: Install workflow test dependencies
+        run: python -m pip install pytest==9.0.3 PyYAML==6.0.3 ruff==0.9.6
+      - name: Verify tools CI contract
+        run: python -m pytest -q tests/unit/test_tools_ci.py
+      - name: Verify façade package
+        if: steps.packages.outputs.facade == 'true'
+        run: |
+          python -m pip install -e 'modules/tools/facade[dev]'
+          ruff check modules/tools/facade
+          python -m pytest -q modules/tools/facade/tests
+      - name: Verify interceptor package
+        if: steps.packages.outputs.interceptor == 'true'
+        run: |
+          python -m pip install -e modules/tools/interceptor
+          ruff check modules/tools/interceptor
+          python -m pytest -q modules/tools/interceptor/tests
+
+  smoke-build:
+    name: Build façade image without publishing
+    needs: verify
+    if: needs.verify.outputs.facade == 'true'
+    runs-on: arc-runner-org
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the existing Docker-capable build project
+        id: identity
+        run: |
+          set -euo pipefail
+          account_id=$(aws sts get-caller-identity --query Account --output text)
+          [[ "$account_id" =~ ^[0-9]{12}$ ]]
+          project_arn=$(aws codebuild batch-get-projects --names adp-dev-gateway-build --region us-east-1 --query 'projects[0].arn' --output text)
+          [[ "$project_arn" == "arn:aws:codebuild:us-east-1:${account_id}:project/adp-dev-gateway-build" ]]
+          echo "id=$account_id" >> "$GITHUB_OUTPUT"
+      - name: Smoke-build image under the existing nonpublishing PR role
+        uses: ./.github/actions/codebuild-run
+        with:
+          project_name: adp-dev-gateway-build
+          region: us-east-1
+          state_bucket: adp-terraform-state-${{ steps.identity.outputs.id }}
+          source_namespace: adp-dev-gateway-build-pr
+          service_role_arn: arn:aws:iam::${{ steps.identity.outputs.id }}:role/adp-dev-codebuild-gateway-pr
+          buildspec: codebuild/bs-tools-facade-smoke.yml
