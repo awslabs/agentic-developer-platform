@@ -207,7 +207,9 @@ async def reconcile_release(session_factory, ec2, operation_id, worker_id, launc
             await db.commit()
             return True
         instances = list(await db.scalars(select(DevBoxInstance.id).where(DevBoxInstance.box_id == box.id).order_by(DevBoxInstance.machine_generation)))
-        resources = list(await db.scalars(select(DevBoxResource.id).where(DevBoxResource.box_id == box.id)))
+        resources = list(await db.scalars(select(DevBoxResource.id).where(
+            DevBoxResource.box_id == box.id, DevBoxResource.resource_kind.in_(("workspace_disk", "snapshot")),
+        )))
         unresolved = await db.scalar(select(DevBoxOperation.id).where(
             DevBoxOperation.box_id == box.id, DevBoxOperation.action.in_(("setup", "replace")),
             DevBoxOperation.provider_request_ref.like("launch:%"),

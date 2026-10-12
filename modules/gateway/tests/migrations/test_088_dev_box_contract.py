@@ -39,10 +39,25 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
                 "dev_box_devices",
                 "dev_box_access_sessions",
             } <= set(inspector.get_table_names())
+            later_columns = {
+                "dev_box_operations": {"retention_choice"},
+                "dev_boxes": {"assistant_activity_at", "assistant_busy_until_at"},
+                "dev_box_policies": {
+                    "max_storage_gb",
+                    "max_running_hours",
+                    "instance_hour_rate_usd",
+                    "disk_gb_hour_rate_usd",
+                    "snapshot_gb_hour_rate_usd",
+                },
+                "dev_box_resources": {
+                    "last_observed_at",
+                    "last_observed_state",
+                    "last_rate_usd",
+                    "coverage_gap_at",
+                },
+            }
             for table in (name for name in inspector.get_table_names() if name.startswith("dev_box")):
-                expected = set(Base.metadata.tables[table].columns.keys())
-                if table == "dev_box_operations":
-                    expected.remove("retention_choice")
+                expected = set(Base.metadata.tables[table].columns.keys()) - later_columns.get(table, set())
                 assert {column["name"] for column in inspector.get_columns(table)} == expected
             assert any(fk["referred_table"] == "user_identities" for fk in inspector.get_foreign_keys("dev_box_instances"))
             assert any(fk["referred_table"] == "dev_box_instances" for fk in inspector.get_foreign_keys("dev_box_devices"))
@@ -118,5 +133,18 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
         with engine.connect() as connection:
             assert not any(table.startswith("dev_box") for table in inspect(connection).get_table_names())
             assert "user_identities" in inspect(connection).get_table_names()
+    finally:
+        engine.dispose()
+
+
+def test_dev_box_head_schema_matches_current_models(pg_url):
+    upgrade(pg_url, "head")
+    engine = create_engine(pg_url)
+    try:
+        with engine.connect() as connection:
+            inspector = inspect(connection)
+            for table in Base.metadata.tables.values():
+                if table.name.startswith("dev_box"):
+                    assert {column["name"] for column in inspector.get_columns(table.name)} == set(table.columns.keys())
     finally:
         engine.dispose()

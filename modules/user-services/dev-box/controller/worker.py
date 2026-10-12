@@ -8,18 +8,92 @@ import logging
 import os
 import socket
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import boto3
 from sqlalchemy import select
 from src.shared.database import get_session_factory
-from src.shared.models.dev_box import DevBoxOperation
+from src.shared.models.base import new_uuid
+from src.shared.models.dev_box import DevBox, DevBoxEvent, DevBoxOperation, DevBoxPolicy
 
 from controller.cleanup import reconcile_release
 from controller.launch import LaunchTemplate, reconcile_setup
 from controller.state import reconcile_state
+from controller.usage import reconcile_usage
 
 logger = logging.getLogger(__name__)
+
+
+def aware(value):
+    return value.replace(tzinfo=UTC) if value and value.tzinfo is None else value
+
+
+async def schedule_stops(session_factory, deployment_id, *, now=None):
+    now = now or datetime.now(UTC)
+    async with session_factory() as db:
+        box_ids = list((await db.scalars(select(DevBox.id).where(
+            DevBox.deployment_id == deployment_id, DevBox.desired_state == "running",
+            DevBox.status == "running",
+        ).order_by(DevBox.id))).all())
+    scheduled = 0
+    for box_id in box_ids:
+        async with session_factory() as db:
+            box = await db.scalar(select(DevBox).where(DevBox.id == box_id).with_for_update())
+            if box is None or box.desired_state != "running" or box.status != "running":
+                await db.rollback()
+                continue
+            policy = await db.scalar(select(DevBoxPolicy).where(
+                DevBoxPolicy.org_id == box.org_id, DevBoxPolicy.deployment_id == deployment_id,
+            ))
+            lease_end = aware(box.lease_expires_at)
+            if lease_end is None and policy and policy.max_lease_minutes and policy.max_lease_minutes > 0:
+                lease_end = aware(box.created_at) + timedelta(minutes=policy.max_lease_minutes)
+            lease_expired = lease_end is not None and lease_end <= now
+            latest = max(aware(value) for value in (
+                box.created_at, box.last_activity_at, box.assistant_activity_at,
+            ) if value is not None)
+            idle = (policy is not None and policy.idle_stop_minutes is not None and policy.idle_stop_minutes > 0
+                    and latest + timedelta(minutes=policy.idle_stop_minutes) <= now
+                    and (box.assistant_busy_until_at is None or aware(box.assistant_busy_until_at) <= now))
+            if not lease_expired and not idle:
+                await db.rollback()
+                continue
+            active = await db.scalar(select(DevBoxOperation.id).where(
+                DevBoxOperation.box_id == box.id, DevBoxOperation.status.in_(("pending", "unknown")),
+            ))
+            if active:
+                await db.rollback()
+                continue
+            cause = "max_lease" if lease_expired else "idle"
+            operation_id = new_uuid()
+            operation = DevBoxOperation(
+                id=operation_id, box_id=box.id, user_id=box.user_id, org_id=box.org_id,
+                deployment_id=box.deployment_id, machine_generation=box.machine_generation,
+                action="stop", status="pending", progress="admitted", actor_user_id=box.user_id,
+                idempotency_key=f"auto-stop:{cause}:{box.machine_generation}:{int((lease_end if lease_expired else latest).timestamp())}",
+                request_digest=hashlib.sha256(f"{box.id}:{cause}:{latest}".encode()).hexdigest(),
+                provider_token=hashlib.sha256(operation_id.encode()).hexdigest(), created_at=now,
+            )
+            box.desired_state = "stopped"
+            db.add(operation)
+            await db.flush()
+            db.add(DevBoxEvent(
+                id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id,
+                deployment_id=box.deployment_id, machine_generation=box.machine_generation,
+                operation_id=operation_id, event_type=f"{cause}_stop_admitted", created_at=now,
+            ))
+            if box.assistant_busy_until_at:
+                db.add(DevBoxEvent(
+                    id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id,
+                    deployment_id=box.deployment_id, machine_generation=box.machine_generation,
+                    operation_id=operation_id,
+                    event_type="assistant_busy_timeout" if aware(box.assistant_busy_until_at) <= now else "assistant_busy_interrupted",
+                    created_at=now,
+                ))
+            await db.commit()
+            scheduled += 1
+    return scheduled
 
 
 def controller_clients(sts, manifest, outputs):
@@ -68,7 +142,9 @@ def validate_release(manifest, outputs, deployment_id):
     )
 
 
-async def scan_once(session_factory, ec2, ssm, deployment_id, launch_template, worker_id):
+async def scan_once(session_factory, ec2, ssm, deployment_id, launch_template, worker_id, *, fence=None):
+    await schedule_stops(session_factory, deployment_id)
+    await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
     async with session_factory() as db:
         operations = list((await db.execute(
             select(DevBoxOperation.id, DevBoxOperation.action)
@@ -84,11 +160,12 @@ async def scan_once(session_factory, ec2, ssm, deployment_id, launch_template, w
         elif action == "release":
             await reconcile_release(session_factory, ec2, operation_id, worker_id, launch_template)
         else:
-            await reconcile_state(session_factory, ec2, operation_id, worker_id, launch_template)
+            await reconcile_state(session_factory, ec2, operation_id, worker_id, launch_template, fence=fence)
+    await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
     return len(operations)
 
 
-async def serve(session_factory, client_factory, deployment_id, launch_template, *, interval=10):
+async def serve(session_factory, client_factory, deployment_id, launch_template, *, interval=10, fence=None):
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
     refreshed_at = 0
     while True:
@@ -96,7 +173,7 @@ async def serve(session_factory, client_factory, deployment_id, launch_template,
             if time.monotonic() - refreshed_at >= 2400:
                 ec2, ssm = client_factory()
                 refreshed_at = time.monotonic()
-            await scan_once(session_factory, ec2, ssm, deployment_id, launch_template, worker_id)
+            await scan_once(session_factory, ec2, ssm, deployment_id, launch_template, worker_id, fence=fence)
         except Exception:
             logger.exception("Dev Box reconciliation tick failed")
         await asyncio.sleep(interval)

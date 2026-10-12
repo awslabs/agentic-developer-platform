@@ -21,6 +21,11 @@ class DevBoxPolicy(Base):
     max_running_boxes: Mapped[int] = mapped_column(Integer, nullable=False)
     allowed_sizes: Mapped[list] = mapped_column(JSON, nullable=False)
     max_disk_gb: Mapped[int] = mapped_column(Integer, nullable=False)
+    max_storage_gb: Mapped[int | None] = mapped_column(Integer)
+    max_running_hours: Mapped[int | None] = mapped_column(Integer)
+    instance_hour_rate_usd: Mapped[Decimal | None] = mapped_column(Numeric(15, 6))
+    disk_gb_hour_rate_usd: Mapped[Decimal | None] = mapped_column(Numeric(15, 6))
+    snapshot_gb_hour_rate_usd: Mapped[Decimal | None] = mapped_column(Numeric(15, 6))
     max_lease_minutes: Mapped[int | None] = mapped_column(Integer)
     idle_stop_minutes: Mapped[int | None] = mapped_column(Integer)
     budget_usd: Mapped[Decimal | None] = mapped_column(Numeric(15, 6))
@@ -71,6 +76,8 @@ class DevBox(Base):
     machine_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     auth_readiness: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown", server_default="unknown")
     last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assistant_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assistant_busy_until_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -127,6 +134,10 @@ class DevBoxResource(ScopedBoxRecord, Base):
     encrypted: Mapped[bool | None] = mapped_column()
     retention_state: Mapped[str] = mapped_column(String(32), nullable=False, default="retained")
     deletion_state: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
+    last_observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_observed_state: Mapped[str | None] = mapped_column(String(32))
+    last_rate_usd: Mapped[Decimal | None] = mapped_column(Numeric(15, 6))
+    coverage_gap_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DevBoxOperation(ScopedBoxRecord, Base):

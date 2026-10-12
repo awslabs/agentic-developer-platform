@@ -1,6 +1,8 @@
 """Mounted Dev Box API exercises real admission rows, not a mocked controller."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -14,7 +16,7 @@ from src.auth.middleware import get_current_user_context
 from src.cloud_desktop.routes import router
 from src.shared.database import get_db
 from src.shared.models.base import Base
-from src.shared.models.dev_box import DevBox, DevBoxEvent, DevBoxInstance, DevBoxOperation, DevBoxPolicy, DevBoxResource, DevBoxTemplate
+from src.shared.models.dev_box import DevBox, DevBoxEvent, DevBoxInstance, DevBoxOperation, DevBoxPolicy, DevBoxResource, DevBoxTemplate, DevBoxUsage
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
 from src.shared.models.vault import UserIdentity
@@ -30,6 +32,11 @@ def context(subject, org="one"):
 @pytest.fixture
 async def database(monkeypatch):
     monkeypatch.setenv("BG_DEV_BOX_DEPLOYMENT_ID", "test-deployment")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES", "2")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES", "2")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB", "200")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS", "200")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD", "100")
     engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
 
     @event.listens_for(engine.sync_engine, "connect")
@@ -46,6 +53,7 @@ async def database(monkeypatch):
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxResource.__table__,
+        DevBoxUsage.__table__,
         DevBoxOperation.__table__,
         DevBoxEvent.__table__,
     ]
@@ -79,6 +87,14 @@ async def database(monkeypatch):
                     max_running_boxes=1,
                     allowed_sizes=["small"],
                     max_disk_gb=50,
+                    max_storage_gb=100,
+                    max_running_hours=100,
+                    instance_hour_rate_usd=Decimal("0.10"),
+                    disk_gb_hour_rate_usd=Decimal("0.0001"),
+                    snapshot_gb_hour_rate_usd=Decimal("0.0001"),
+                    budget_usd=Decimal("50"),
+                    max_lease_minutes=60,
+                    idle_stop_minutes=10,
                 ),
                 DevBoxPolicy(
                     id="p2",
@@ -89,6 +105,14 @@ async def database(monkeypatch):
                     max_running_boxes=1,
                     allowed_sizes=["small"],
                     max_disk_gb=50,
+                    max_storage_gb=100,
+                    max_running_hours=100,
+                    instance_hour_rate_usd=Decimal("0.10"),
+                    disk_gb_hour_rate_usd=Decimal("0.0001"),
+                    snapshot_gb_hour_rate_usd=Decimal("0.0001"),
+                    budget_usd=Decimal("50"),
+                    max_lease_minutes=60,
+                    idle_stop_minutes=10,
                 ),
                 DevBoxTemplate(id="t1", name="assistant", revision="r1", profile="crew", instance_size="small", disk_gb=30, approved=True),
             ]
@@ -128,6 +152,163 @@ async def test_duplicate_request_and_changed_digest_have_one_reservation(databas
         assert await db.scalar(select(func.count(DevBox.id))) == 1
         assert await db.scalar(select(func.count(DevBoxOperation.id))) == 1
         assert await db.scalar(select(func.count(DevBoxEvent.id))) == 1
+
+
+@pytest.mark.asyncio
+async def test_running_reservation_includes_pending_and_uncertain_stop(database):
+    alice = client(database, context("alice-sub"))
+    bob = client(database, context("bob-sub"))
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.max_live_boxes = 2
+        await db.commit()
+    setup = create(alice).json()
+    assert create(bob).status_code == 403
+    assert create(alice).json() == setup
+    async with database() as db:
+        operation = await db.get(DevBoxOperation, setup["operation_id"])
+        operation.status = "succeeded"
+        box = await db.get(DevBox, setup["desktop_id"])
+        box.status = "running"
+        box.observed_state = "running"
+        await db.commit()
+    stop = alice.post(f"/cloud-desktops/{setup['desktop_id']}/stop", headers={"Idempotency-Key": "stop"}).json()
+    assert create(bob).status_code == 403
+    async with database() as db:
+        operation = await db.get(DevBoxOperation, stop["operation_id"])
+        operation.status = "succeeded"
+        box = await db.get(DevBox, setup["desktop_id"])
+        box.status = "stopped"
+        box.observed_state = "stopped"
+        await db.commit()
+    admitted = create(bob)
+    assert admitted.status_code == 202, admitted.text
+    assert alice.post(f"/cloud-desktops/{setup['desktop_id']}/start", headers={"Idempotency-Key": "start"}).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_deployment_capacity_counts_other_tenants_and_requires_configuration(database, monkeypatch):
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.max_live_boxes = 2
+        policy.max_running_boxes = 2
+        await db.commit()
+    alice = client(database, context("alice-sub"))
+    bob = client(database, context("bob-sub"))
+    other = client(database, context("other-sub", "two"))
+    monkeypatch.delenv("BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES")
+    assert create(alice).status_code == 403
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES", "2")
+    assert create(alice).status_code == 202
+    assert create(other).status_code == 202
+    assert create(bob).status_code == 403
+    async with database() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 2
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    (
+        ("max_storage_gb", 20),
+        ("max_running_hours", 0),
+        ("budget_usd", Decimal("0.10")),
+        ("disk_gb_hour_rate_usd", None),
+    ),
+)
+@pytest.mark.asyncio
+async def test_admission_requires_capacity_prices_and_conservative_budget(database, field, value):
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        setattr(policy, field, value)
+        await db.commit()
+    http = client(database, context("alice-sub"))
+    denied = create(http)
+    assert denied.status_code == 403, denied.text
+    async with database() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 0
+
+
+@pytest.fixture
+async def concurrent_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("BG_DEV_BOX_DEPLOYMENT_ID", "test-deployment")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES", "1")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES", "1")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB", "200")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS", "200")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD", "100")
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'admission.sqlite'}", connect_args={"timeout": 10})
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def enable_fks(connection, _record):
+        connection.execute("PRAGMA foreign_keys=ON")
+
+    @event.listens_for(engine.sync_engine, "begin")
+    def serialize_sqlite_transactions(connection):
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+    tables = [
+        Organization.__table__,
+        User.__table__,
+        TenantMembership.__table__,
+        UserIdentity.__table__,
+        DevBoxPolicy.__table__,
+        DevBoxTemplate.__table__,
+        DevBox.__table__,
+        DevBoxResource.__table__,
+        DevBoxOperation.__table__,
+        DevBoxEvent.__table__,
+        DevBoxUsage.__table__,
+    ]
+    async with engine.begin() as connection:
+        await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(Organization(id="one", name="One"))
+        session.add_all(
+            [
+                User(id=identity, org_id="one", team_id="team", email=f"{identity}@example.test", cognito_sub=f"{identity}-sub")
+                for identity in ("alice", "bob")
+            ]
+        )
+        await session.flush()
+        session.add_all([TenantMembership(user_id=identity, tenant_id="one", revoked_at=None) for identity in ("alice", "bob")])
+        session.add(
+            DevBoxPolicy(
+                id="p1",
+                org_id="one",
+                deployment_id="test-deployment",
+                enabled=True,
+                max_live_boxes=1,
+                max_running_boxes=1,
+                allowed_sizes=["small"],
+                max_disk_gb=50,
+                max_lease_minutes=60,
+                idle_stop_minutes=10,
+                max_storage_gb=100,
+                max_running_hours=100,
+                instance_hour_rate_usd=Decimal("0.10"),
+                disk_gb_hour_rate_usd=Decimal("0.0001"),
+                snapshot_gb_hour_rate_usd=Decimal("0.0001"),
+                budget_usd=Decimal("50"),
+            )
+        )
+        session.add(DevBoxTemplate(id="t1", name="assistant", revision="r1", profile="crew", instance_size="small", disk_gb=30, approved=True))
+        await session.commit()
+    yield factory
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_admission_and_replay_share_one_transactional_reservation(concurrent_database):
+    alice = client(concurrent_database, context("alice-sub"))
+    bob = client(concurrent_database, context("bob-sub"))
+    responses = await asyncio.gather(asyncio.to_thread(create, alice), asyncio.to_thread(create, bob))
+    assert sorted(response.status_code for response in responses) == [202, 403]
+    winner = alice if responses[0].status_code == 202 else bob
+    assert create(winner).json() == responses[0 if winner is alice else 1].json()
+    async with concurrent_database() as session:
+        assert await session.scalar(select(func.count(DevBox.id))) == 1
+        assert await session.scalar(select(func.count(DevBoxOperation.id))) == 1
 
 
 @pytest.mark.asyncio
@@ -304,7 +485,8 @@ class FakeEC2:
 
     def describe_volumes(self, **kwargs):
         if "VolumeIds" in kwargs and hasattr(self, "volume"):
-            assert kwargs["VolumeIds"] == [self.volume["VolumeId"]]
+            if kwargs["VolumeIds"] != [self.volume["VolumeId"]]:
+                return {"Volumes": []}
         return {"Volumes": [self.volume]} if hasattr(self, "volume") else {"Volumes": []}
 
     def attach_volume(self, **kwargs):
@@ -453,7 +635,8 @@ class StateEC2:
         self.actions = []
 
     def describe_instances(self, **kwargs):
-        assert kwargs["InstanceIds"] == [self.instance["InstanceId"]]
+        if kwargs["InstanceIds"] != [self.instance["InstanceId"]]:
+            return {"Reservations": []}
         return {"Reservations": [{"Instances": [self.instance]}]}
 
     def stop_instances(self, **kwargs):
@@ -501,6 +684,197 @@ async def admitted_running_instance(database, http):
             "State": {"Name": "running"},
         }
     )
+
+
+@pytest.mark.asyncio
+async def test_idle_stop_is_durable_and_worker_finishes_after_browser_exits(database, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once, schedule_stops
+
+    http = client(database, context("alice-sub"))
+    setup, ec2 = await admitted_running_instance(database, http)
+    now = datetime.now(UTC)
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        box.created_at = now - timedelta(minutes=30)
+        box.last_activity_at = now - timedelta(minutes=20)
+        box.assistant_activity_at = now - timedelta(minutes=20)
+        await db.commit()
+    assert await schedule_stops(database, "test-deployment", now=now) == 1
+    assert await schedule_stops(database, "test-deployment", now=now) == 0
+    async with database() as db:
+        pending = await db.scalar(select(DevBoxOperation).where(DevBoxOperation.action == "stop"))
+        assert pending.status == "pending" and pending.idempotency_key.startswith("auto-stop:idle:")
+    assert await scan_once(database, ec2, None, "test-deployment", LaunchTemplate("lt-example", "1", "us-east-1"), "restarted-worker") == 1
+    assert ec2.actions == [("stop", ["i-original"])]
+    async with database() as db:
+        assert (await db.get(DevBoxOperation, pending.id)).status == "succeeded"
+
+
+@pytest.mark.asyncio
+async def test_host_activity_and_assistant_busy_timeout_are_independent(database, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.worker import schedule_stops
+
+    http = client(database, context("alice-sub"))
+    setup, _ = await admitted_running_instance(database, http)
+    identifier = setup["desktop_id"]
+    now = datetime.now(UTC)
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        box.created_at = now - timedelta(minutes=30)
+        box.last_activity_at = now - timedelta(minutes=20)
+        box.assistant_activity_at = now - timedelta(minutes=20)
+        await db.commit()
+    assert http.post(f"/cloud-desktops/{identifier}/activity", json={"kind": "host"}).status_code == 202
+    assert await schedule_stops(database, "test-deployment", now=now) == 0
+    assert http.post(f"/cloud-desktops/{identifier}/activity", json={"kind": "assistant", "busy": True}).status_code == 202
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        box.last_activity_at = now - timedelta(minutes=20)
+        box.assistant_activity_at = now - timedelta(minutes=20)
+        box.assistant_busy_until_at = now + timedelta(minutes=1)
+        await db.commit()
+    assert await schedule_stops(database, "test-deployment", now=now) == 0
+    assert await schedule_stops(database, "test-deployment", now=now + timedelta(minutes=2)) == 1
+    async with database() as db:
+        events = list((await db.scalars(select(DevBoxEvent.event_type))).all())
+        assert "assistant_busy_timeout" in events
+
+
+@pytest.mark.asyncio
+async def test_fresh_activity_cancels_queued_idle_stop_without_mutating_provider(database, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once, schedule_stops
+
+    http = client(database, context("alice-sub"))
+    setup, ec2 = await admitted_running_instance(database, http)
+    identifier = setup["desktop_id"]
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        box.created_at = datetime.now(UTC) - timedelta(minutes=30)
+        box.last_activity_at = datetime.now(UTC) - timedelta(minutes=20)
+        await db.commit()
+    assert await schedule_stops(database, "test-deployment") == 1
+    assert http.post(f"/cloud-desktops/{identifier}/activity", json={"kind": "host"}).status_code == 202
+    assert await scan_once(database, ec2, None, "test-deployment", LaunchTemplate("lt-example", "1", "us-east-1"), "worker") == 0
+    assert ec2.actions == []
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        stop = await db.scalar(select(DevBoxOperation).where(DevBoxOperation.action == "stop"))
+        assert box.desired_state == "running" and stop.error_class == "superseded_by_activity"
+
+
+@pytest.mark.asyncio
+async def test_lease_expiry_stops_even_recently_active_host(database, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once, schedule_stops
+
+    http = client(database, context("alice-sub"))
+    setup, ec2 = await admitted_running_instance(database, http)
+    now = datetime.now(UTC)
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        box.lease_expires_at = now - timedelta(seconds=1)
+        box.last_activity_at = now
+        box.assistant_busy_until_at = now + timedelta(minutes=10)
+        await db.commit()
+    assert http.post(f"/cloud-desktops/{setup['desktop_id']}/activity", json={"kind": "host"}).status_code == 409
+    assert await schedule_stops(database, "test-deployment", now=now) == 1
+    async with database() as db:
+        assert "assistant_busy_interrupted" in list((await db.scalars(select(DevBoxEvent.event_type))).all())
+    assert await scan_once(database, ec2, None, "test-deployment", LaunchTemplate("lt-example", "1", "us-east-1"), "worker") == 1
+    assert ec2.actions == [("stop", ["i-original"])]
+
+
+@pytest.mark.asyncio
+async def test_activity_is_rejected_after_provider_stop_intent(database, monkeypatch):
+    import threading
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once, schedule_stops
+
+    http = client(database, context("alice-sub"))
+    setup, ec2 = await admitted_running_instance(database, http)
+    started = threading.Event()
+    resume = threading.Event()
+
+    def delayed_stop(**kwargs):
+        started.set()
+        if not resume.wait(timeout=5):
+            raise TimeoutError("Timed out waiting for concurrent activity")
+        return StateEC2.stop_instances(ec2, **kwargs)
+
+    monkeypatch.setattr(ec2, "stop_instances", delayed_stop)
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        box.created_at = datetime.now(UTC) - timedelta(minutes=30)
+        box.last_activity_at = datetime.now(UTC) - timedelta(minutes=20)
+        await db.commit()
+    assert await schedule_stops(database, "test-deployment") == 1
+    worker = asyncio.create_task(scan_once(database, ec2, None, "test-deployment", LaunchTemplate("lt-example", "1", "us-east-1"), "worker"))
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        result = await asyncio.to_thread(http.post, f"/cloud-desktops/{setup['desktop_id']}/activity", json={"kind": "host"})
+        assert result.status_code == 409
+    finally:
+        resume.set()
+        await worker
+    assert ec2.actions == [("stop", ["i-original"])]
+
+
+@pytest.mark.asyncio
+async def test_pending_work_defers_stop_and_guest_without_fence_stays_unknown(database, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once, schedule_stops
+
+    http = client(database, context("alice-sub"))
+    setup, ec2 = await admitted_running_instance(database, http)
+    now = datetime.now(UTC)
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        box.created_at = now - timedelta(minutes=30)
+        box.last_activity_at = now - timedelta(minutes=20)
+        box.auth_readiness = "machine_registered"
+        db.add(
+            DevBoxOperation(
+                id="outstanding",
+                box_id=box.id,
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+                machine_generation=box.machine_generation,
+                action="start",
+                status="pending",
+                actor_user_id=box.user_id,
+                idempotency_key="outstanding",
+                request_digest="e" * 64,
+                provider_token="f" * 64,
+            )
+        )
+        await db.commit()
+    assert await schedule_stops(database, "test-deployment", now=now) == 0
+    async with database() as db:
+        (await db.get(DevBoxOperation, "outstanding")).status = "succeeded"
+        await db.commit()
+    assert await schedule_stops(database, "test-deployment", now=now) == 1
+    launch = LaunchTemplate("lt-example", "1", "us-east-1")
+    assert await scan_once(database, ec2, None, "test-deployment", launch, "worker") == 1
+    assert ec2.actions == []
+    calls = []
+
+    async def fence(box_id, generation, action):
+        calls.append((box_id, generation, action))
+        return True
+
+    assert await scan_once(database, ec2, None, "test-deployment", launch, "worker", fence=fence) == 1
+    assert calls == [(setup["desktop_id"], 1, "stop")]
+    assert ec2.actions == [("stop", ["i-original"])]
 
 
 @pytest.mark.asyncio
@@ -657,12 +1031,250 @@ async def boot_workspace(database, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_provider_usage_keeps_retained_storage_after_verified_compute_stop(database, monkeypatch):
+    from controller.usage import observe_resource
+
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    start = datetime.now(UTC) - timedelta(minutes=1)
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        policy = await db.get(DevBoxPolicy, "p1")
+        resources = list((await db.scalars(select(DevBoxResource))).all())
+        machine = next(item for item in resources if item.resource_kind == "instance")
+        disk = next(item for item in resources if item.resource_kind == "workspace_disk")
+        snapshot = DevBoxResource(
+            id="snapshot-usage",
+            box_id=box.id,
+            user_id=box.user_id,
+            org_id=box.org_id,
+            deployment_id=box.deployment_id,
+            machine_generation=1,
+            resource_kind="snapshot",
+            provider_resource_id="snap-owned-example",
+            size_gb=8,
+            retention_state="retained",
+            deletion_state="present",
+        )
+        db.add(snapshot)
+        for resource, state, rate, hours in (
+            (machine, "running", policy.instance_hour_rate_usd, 2),
+            (disk, "present", policy.disk_gb_hour_rate_usd, 2),
+            (snapshot, "present", policy.snapshot_gb_hour_rate_usd, 3),
+        ):
+            resource.last_observed_at = start - timedelta(hours=hours)
+            resource.last_observed_state = state
+            resource.last_rate_usd = rate
+        await db.commit()
+
+    def snapshots(**kwargs):
+        assert kwargs["SnapshotIds"] == ["snap-owned-example"]
+        return {
+            "Snapshots": [
+                {
+                    "SnapshotId": "snap-owned-example",
+                    "VolumeSize": 8,
+                    "Tags": [
+                        {"Key": key, "Value": value}
+                        for key, value in {
+                            "adp:component": "dev-box",
+                            "adp:deployment-id": box.deployment_id,
+                            "adp:owner-id": box.user_id,
+                            "adp:box-id": box.id,
+                            "adp:generation": "1",
+                        }.items()
+                    ],
+                }
+            ]
+        }
+
+    monkeypatch.setattr(ec2, "describe_snapshots", snapshots, raising=False)
+    for resource_id in (machine.id, disk.id, snapshot.id):
+        assert await observe_resource(database, ec2, resource_id, launch_template, now=start)
+    async with database() as db:
+        totals = {
+            kind: await db.scalar(
+                select(func.sum(DevBoxUsage.cost_usd))
+                .join(DevBoxResource, DevBoxResource.id == DevBoxUsage.resource_id)
+                .where(DevBoxResource.resource_kind == kind)
+            )
+            for kind in ("instance", "workspace_disk", "snapshot")
+        }
+        assert totals == {"instance": Decimal("0.200000"), "workspace_disk": Decimal("0.006000"), "snapshot": Decimal("0.002400")}
+    stopped = http.post(f"/cloud-desktops/{box.id}/stop", headers={"Idempotency-Key": "stop-cost"})
+    assert stopped.status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker")
+    async with database() as db:
+        assert (await db.get(DevBoxResource, machine.id)).last_observed_state == "stopped"
+        disk_record = await db.get(DevBoxResource, disk.id)
+        disk_record.last_observed_at = start
+        snapshot_record = await db.get(DevBoxResource, snapshot.id)
+        snapshot_record.last_observed_at = start
+        await db.commit()
+    assert await observe_resource(database, ec2, disk.id, launch_template, now=start + timedelta(hours=1))
+    assert await observe_resource(database, ec2, snapshot.id, launch_template, now=start + timedelta(hours=1))
+    async with database() as db:
+        compute_rows = list((await db.scalars(select(DevBoxUsage).where(DevBoxUsage.resource_id == machine.id))).all())
+        disk_total = await db.scalar(select(func.sum(DevBoxUsage.cost_usd)).where(DevBoxUsage.resource_id == disk.id))
+        assert all(row.interval_end <= start.replace(tzinfo=None) + timedelta(minutes=2) for row in compute_rows)
+        assert disk_total >= Decimal("0.009000")
+    release = http.post(f"/cloud-desktops/{box.id}/release", headers={"Idempotency-Key": "retain-cost"}, json={"workspace_retention": "retain"})
+    assert release.status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker")
+    async with database() as db:
+        assert (await db.get(DevBox, box.id)).status == "released"
+        assert (await db.get(DevBoxResource, disk.id)).deletion_state == "present"
+    assert await observe_resource(database, ec2, disk.id, launch_template, now=start + timedelta(hours=2))
+
+
+@pytest.mark.asyncio
+async def test_owner_status_shows_known_cost_retained_storage_and_policy_reason_without_provider_secrets(database, monkeypatch):
+    from controller.usage import observe_resource
+
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    now = datetime.now(UTC)
+    async with database() as db:
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk"))
+        disk.last_observed_at = now - timedelta(hours=2)
+        disk.last_observed_state = "present"
+        disk.last_rate_usd = Decimal("0.0001")
+        await db.commit()
+    assert await observe_resource(database, ec2, disk.id, launch_template, now=now)
+    first = http.get(f"/cloud-desktops/{setup['desktop_id']}")
+    assert first.status_code == 200
+    cost = first.json()["infrastructure_cost"]
+    assert Decimal(cost["known_cost_usd"]) >= Decimal("0.006000")
+    assert cost["reconciled_cost_usd"] is None
+    assert cost["retained_resources"][0]["kind"] == "workspace_disk"
+    assert "vol-owned-example" not in first.text and "kms-example" not in first.text
+    released = http.post(
+        f"/cloud-desktops/{setup['desktop_id']}/release", headers={"Idempotency-Key": "retain-status"}, json={"workspace_retention": "retain"}
+    )
+    assert released.status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker")
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.enabled = False
+        await db.commit()
+    final = http.get(f"/cloud-desktops/{setup['desktop_id']}")
+    assert final.json()["infrastructure_cost"]["policy_denial_reason"] == "admission_disabled"
+    assert final.json()["infrastructure_cost"]["retained_resources"][0]["deletion_state"] == "present"
+    assert Decimal(final.json()["infrastructure_cost"]["known_cost_usd"]) > Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_policy_status_reports_denial_without_exposing_another_owner(database, monkeypatch):
+    alice = client(database, context("alice-sub"))
+    bob = client(database, context("bob-sub"))
+    other = client(database, context("other-sub", "two"))
+    assert alice.get("/cloud-desktops/policy").json() == {
+        "contract_version": 1,
+        "admission_allowed": True,
+        "reason": None,
+    }
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.budget_usd = Decimal("0.10")
+        await db.commit()
+    denied = alice.get("/cloud-desktops/policy")
+    assert denied.status_code == 200
+    assert denied.json()["reason"] == "Dev Box budget allowance exhausted"
+    assert create(alice).status_code == 403
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD", "invalid")
+    assert alice.get("/cloud-desktops/policy").json()["reason"] == "Dev Box deployment budget is not configured"
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD", "100")
+    async with database() as db:
+        policy = await db.get(DevBoxPolicy, "p1")
+        policy.budget_usd = Decimal("50")
+        await db.commit()
+    setup = create(alice).json()
+    assert bob.get("/cloud-desktops/policy").json()["reason"] == "Dev Box live capacity reached"
+    assert other.get("/cloud-desktops/policy").json()["admission_allowed"] is True
+    assert bob.get(f"/cloud-desktops/{setup['desktop_id']}").status_code == 404
+    assert bob.get("/cloud-desktops").json()["items"] == []
+    async with database() as db:
+        membership = await db.scalar(select(TenantMembership).where(TenantMembership.user_id == "alice"))
+        membership.revoked_at = datetime.now(UTC)
+        await db.commit()
+    assert alice.get("/cloud-desktops/policy").status_code == 403
+    assert alice.get(f"/cloud-desktops/{setup['desktop_id']}").status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_missing_provider_observation_leaves_gap_unknown_not_free_or_reconciled(database, monkeypatch):
+    from controller.usage import observe_resource
+
+    http, setup, ec2, launch_template, _ = await boot_workspace(database, monkeypatch)
+    start = datetime.now(UTC) - timedelta(hours=4)
+    async with database() as db:
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk"))
+        disk.last_observed_at = start
+        disk.last_observed_state = "present"
+        disk.last_rate_usd = Decimal("0.0001")
+        await db.commit()
+    normal_observation = ec2.describe_volumes
+
+    def provider_unavailable(**kwargs):
+        raise ConnectionError("Billing-period provider inventory is unavailable")
+
+    monkeypatch.setattr(ec2, "describe_volumes", provider_unavailable)
+    assert not await observe_resource(database, ec2, disk.id, launch_template, now=start + timedelta(hours=1))
+    monkeypatch.setattr(ec2, "describe_volumes", normal_observation)
+    assert await observe_resource(database, ec2, disk.id, launch_template, now=start + timedelta(hours=2))
+    async with database() as db:
+        assert (await db.get(DevBoxResource, disk.id)).last_observed_state == "present"
+        assert await db.scalar(select(func.count(DevBoxUsage.id)).where(DevBoxUsage.resource_id == disk.id)) == 0
+    assert await observe_resource(database, ec2, disk.id, launch_template, now=start + timedelta(hours=3))
+    async with database() as db:
+        rows = list((await db.scalars(select(DevBoxUsage).where(DevBoxUsage.resource_id == disk.id))).all())
+        assert len(rows) == 1
+        assert rows[0].interval_start == (start + timedelta(hours=2)).replace(tzinfo=None)
+        assert rows[0].cost_usd == Decimal("0.003000")
+        assert rows[0].reconciled is False
+    status = http.get(f"/cloud-desktops/{setup['desktop_id']}").json()["infrastructure_cost"]
+    assert status["coverage"] == "partial_unknown"
+    assert status["total_cost_usd"] is None
+    assert Decimal(status["known_cost_usd"]) >= Decimal("0.003000")
+
+
+@pytest.mark.asyncio
+async def test_partial_cleanup_retains_attribution_until_provider_confirms_disk_deletion(database, monkeypatch):
+    from controller.usage import observe_resource
+
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    start = datetime.now(UTC) - timedelta(hours=1)
+    async with database() as db:
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk"))
+        disk.last_observed_at = start
+        disk.last_observed_state = "present"
+        disk.last_rate_usd = Decimal("0.0001")
+        await db.commit()
+    release = http.post(
+        f"/cloud-desktops/{setup['desktop_id']}/release", headers={"Idempotency-Key": "delete-with-cost"}, json={"workspace_retention": "delete"}
+    )
+    assert release.status_code == 202
+    ec2.lose_termination = True
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "first-worker")
+    async with database() as db:
+        pending = await db.get(DevBoxOperation, release.json()["operation_id"])
+        recorded = await db.get(DevBoxResource, disk.id)
+        total = await db.scalar(select(func.sum(DevBoxUsage.cost_usd)).where(DevBoxUsage.resource_id == disk.id))
+        assert pending.status == "unknown"
+        assert recorded.deletion_state == "present" and recorded.last_observed_state == "present"
+        assert total >= Decimal("0.003000")
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "second-worker")
+    async with database() as db:
+        assert (await db.get(DevBoxOperation, release.json()["operation_id"])).status == "succeeded"
+        assert (await db.get(DevBoxResource, disk.id)).deletion_state == "verified_deleted"
+    assert not await observe_resource(database, ec2, disk.id, launch_template, now=datetime.now(UTC) + timedelta(days=1))
+
+
+@pytest.mark.asyncio
 async def test_owned_encrypted_workspace_survives_stop_start_and_replacement(database, monkeypatch):
     http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
     ec2.volume["Files"] = {"draft.txt": "unchanged"}
     identifier = setup["desktop_id"]
     async with database() as db:
-        resources = list(await db.scalars(select(DevBoxResource)))
+        resources = list(await db.scalars(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk")))
         assert len(resources) == 1
         assert resources[0].provider_resource_id == "vol-owned-example"
         assert resources[0].encrypted is True
@@ -691,7 +1303,7 @@ async def test_owned_encrypted_workspace_survives_stop_start_and_replacement(dat
     assert ec2.actions.count(("detach", "i-example-owned")) == 1
     async with database() as db:
         instances = list(await db.scalars(select(DevBoxInstance).order_by(DevBoxInstance.machine_generation)))
-        resources = list(await db.scalars(select(DevBoxResource)))
+        resources = list(await db.scalars(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk")))
         assert [(item.machine_generation, item.provider_instance_id) for item in instances] == [
             (1, "i-example-owned"),
             (2, "i-example-replacement"),
@@ -716,7 +1328,7 @@ async def test_start_refuses_foreign_or_incompatible_workspace(database, monkeyp
         ec2.volume["Attachments"][0]["InstanceId"] = "i-foreign"
     else:
         async with database() as db:
-            disk = await db.scalar(select(DevBoxResource))
+            disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk"))
             db.add(
                 DevBoxResource(
                     id="another-disk",
@@ -827,7 +1439,7 @@ async def test_release_retries_partial_cleanup_without_touching_foreign_inventor
     operation_url = f"/cloud-desktops/{identifier}/operations/{release.json()['operation_id']}"
     async with database() as db:
         operation = await db.get(DevBoxOperation, release.json()["operation_id"])
-        disk = await db.scalar(select(DevBoxResource))
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk"))
         assert operation.retention_choice == "delete" and disk.retention_state == "delete_requested"
     ec2.lose_termination = True
     await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-three")
@@ -842,7 +1454,7 @@ async def test_release_retries_partial_cleanup_without_touching_foreign_inventor
     assert ec2.instances["i-foreign"]["State"]["Name"] == "running"
     assert ec2.foreign_disk["State"] == "available"
     async with database() as db:
-        disk = await db.scalar(select(DevBoxResource))
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk"))
         events = list(
             await db.scalars(
                 select(DevBoxEvent).where(
@@ -876,14 +1488,14 @@ async def test_release_retain_keeps_owned_disk_attributed_and_reserved(database,
     assert ec2.volume["State"] == "available"
     visible = http.get(f"/cloud-desktops/{identifier}/resources")
     assert visible.status_code == 200
-    assert visible.json()["items"][0]["retention_state"] == "retained"
+    assert next(item for item in visible.json()["items"] if item["resource_kind"] == "workspace_disk")["retention_state"] == "retained"
     foreign_owner = client(database, context("bob-sub"))
     assert foreign_owner.get(f"/cloud-desktops/{identifier}/resources").status_code == 404
     assert ("delete_volume", "vol-owned-example") not in ec2.actions
     assert http.get(f"/cloud-desktops/{identifier}").json()["status"] == "released"
     assert create(http, key="new-box-with-retained-disk").status_code == 403
     async with database() as db:
-        disk = await db.scalar(select(DevBoxResource))
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk"))
         assert disk.retention_state == "retained" and disk.deletion_state == "present"
         assert disk.provider_resource_id == "vol-owned-example"
 
@@ -907,7 +1519,7 @@ async def test_release_never_claims_deleted_until_owned_disk_disappears(database
     assert http.get(operation_url).json()["status"] == "unknown"
     assert http.get(f"/cloud-desktops/{identifier}").json()["status"] != "released"
     async with database() as db:
-        disk = await db.scalar(select(DevBoxResource))
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk"))
         assert disk.deletion_state != "verified_deleted"
     if failure == "foreign_owner":
         assert ("delete_volume", "vol-owned-example") not in ec2.actions

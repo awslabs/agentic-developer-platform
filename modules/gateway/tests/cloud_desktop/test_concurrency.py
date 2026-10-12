@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import httpx
 import pytest
@@ -25,6 +26,11 @@ pytest_plugins = ("tests.migrations.conftest_postgres",)
 async def test_concurrent_setup_never_exceeds_one_live_slot(pg_url, monkeypatch):
     upgrade(pg_url, "head")
     monkeypatch.setenv("BG_DEV_BOX_DEPLOYMENT_ID", "dev")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES", "1")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES", "1")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB", "100")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS", "100")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD", "100")
     engine = create_async_engine(to_async_url(pg_url))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
@@ -49,6 +55,13 @@ async def test_concurrent_setup_never_exceeds_one_live_slot(pg_url, monkeypatch)
                         max_running_boxes=1,
                         allowed_sizes=["small"],
                         max_disk_gb=40,
+                        max_storage_gb=100,
+                        max_running_hours=100,
+                        instance_hour_rate_usd=Decimal("0.10"),
+                        disk_gb_hour_rate_usd=Decimal("0.0001"),
+                        snapshot_gb_hour_rate_usd=Decimal("0.0001"),
+                        budget_usd=Decimal("50"),
+                        max_lease_minutes=60,
                     ),
                     DevBoxTemplate(id="template", name="assistant", revision="r1", profile="crew", instance_size="small", disk_gb=30, approved=True),
                 ]

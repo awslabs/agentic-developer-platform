@@ -4,7 +4,10 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import func, or_, select, update
+from fastapi import HTTPException
+from sqlalchemy import or_, select, update
+
+from src.cloud_desktop.capacity import check_capacity
 from src.shared.models.dev_box import (
     DevBox,
     DevBoxOperation,
@@ -69,11 +72,9 @@ async def current(db, operation_id, worker_id, lease_generation):
         if (not policy.enabled or template.instance_size not in policy.allowed_sizes
                 or template.disk_gb > policy.max_disk_gb):
             return operation, box, "entitlement_revoked"
-        reservations = await db.scalar(select(func.count(DevBox.id)).where(
-            DevBox.org_id == box.org_id, DevBox.deployment_id == box.deployment_id,
-            DevBox.status != "released", DevBox.desired_state == "running",
-        ))
-        if reservations > policy.max_running_boxes:
+        try:
+            await check_capacity(db, policy, box.deployment_id, new_box=False, admitted=True)
+        except HTTPException:
             return operation, box, "quota_changed"
     return operation, box, None
 

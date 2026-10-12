@@ -1,0 +1,542 @@
+{
+  "version": 2,
+  "issue": 7372,
+  "updated_at": "2026-10-12T14:38:12.100Z",
+  "node_address": "cos-runtime-7197/epic-7197/targets/host-policy-cost",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Admit hosts only when their owners have capacity",
+      "status": "done",
+      "taskIds": [
+        "COS-DB05-AC01-c1",
+        "COS-DB05-AC01-c-wire",
+        "COS-DB05-AC01-t1",
+        "COS-DB05-AC01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Stop idle or expired hosts without discarding new activity",
+      "status": "blocked",
+      "taskIds": [
+        "COS-DB05-AC02-c1",
+        "COS-DB05-AC02-c-wire",
+        "COS-DB05-AC02-t1",
+        "COS-DB05-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Show infrastructure costs even while compute is stopped",
+      "status": "done",
+      "taskIds": [
+        "COS-DB05-AC03-c1",
+        "COS-DB05-AC03-c-wire",
+        "COS-DB05-AC03-t1",
+        "COS-DB05-AC03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Let owners see safe status and policy denials",
+      "status": "done",
+      "taskIds": [
+        "COS-DB05-AC04-c1",
+        "COS-DB05-AC04-c-wire",
+        "COS-DB05-AC04-t1",
+        "COS-DB05-AC04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P5",
+      "title": "Qualify the deployed host with two owners",
+      "status": "blocked",
+      "taskIds": [
+        "COS-DB05-LIVE-c1",
+        "COS-DB05-LIVE-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "R1",
+      "title": "Preserve story and base behavior through the prepared merge",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-7372-migration"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "R2",
+      "title": "Restore required CI without changing application behavior",
+      "status": "done",
+      "taskIds": [
+        "REPAIR-7372-lint"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-DB05-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-DB05-AC01",
+      "title": "Enforce configured concurrent user, organization and deployment admission bounds including pending boxes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/capacity.py"
+      ],
+      "note": "Prior implementation preserved; quota and PostgreSQL concurrency fixtures passed after formatting.",
+      "planStep": {
+        "id": "P1",
+        "title": "Admit hosts only when their owners have capacity"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; quota and PostgreSQL concurrency fixtures passed after formatting."
+    },
+    {
+      "id": "COS-DB05-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB05-AC01",
+      "title": "Wire reservation checks and verified provider reconciliation into controller admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/routes.py"
+      ],
+      "note": "Prior implementation preserved; affected admission and controller fixtures passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Admit hosts only when their owners have capacity"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; affected admission and controller fixtures passed."
+    },
+    {
+      "id": "COS-DB05-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-DB05-AC01",
+      "title": "Run transactional controller admission tests with concurrent and replayed provider fixtures",
+      "status": "done",
+      "covers": [
+        "COS-DB05-AC01-c1",
+        "COS-DB05-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_concurrency.py"
+      ],
+      "note": "PostgreSQL concurrent admission fixture passed again with Python 3.12.",
+      "planStep": {
+        "id": "P1",
+        "title": "Admit hosts only when their owners have capacity"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "PostgreSQL concurrent admission fixture passed again with Python 3.12."
+    },
+    {
+      "id": "COS-DB05-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-DB05-AC01",
+      "title": "Run restart and premature-reservation-release negative tests with database/provider substitutes",
+      "status": "done",
+      "covers": [
+        "COS-DB05-AC01-c1",
+        "COS-DB05-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Restart and uncertain-stop reservation fixtures passed after formatting.",
+      "planStep": {
+        "id": "P1",
+        "title": "Admit hosts only when their owners have capacity"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Restart and uncertain-stop reservation fixtures passed after formatting."
+    },
+    {
+      "id": "COS-DB05-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-DB05-AC02",
+      "title": "Persist assistant and host activity with idle and maximum-lease stop decisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/controller/worker.py"
+      ],
+      "note": "Implementation unchanged; controller fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop idle or expired hosts without discarding new activity"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; controller fixtures passed."
+    },
+    {
+      "id": "COS-DB05-AC02-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB05-AC02",
+      "title": "Send scheduled decisions through the durable fenced stop operation",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/controller/worker.py"
+      ],
+      "note": "Existing unfinished production guest-identity fencing integration with #7371 is preserved. Substitute tests do not establish production integration.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop idle or expired hosts without discarding new activity"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing unfinished production guest-identity fencing integration with #7371 is preserved. Substitute tests do not establish production integration."
+    },
+    {
+      "id": "COS-DB05-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-DB05-AC02",
+      "title": "Run lease reconciler tests with idle and expired host fixtures",
+      "status": "done",
+      "covers": [
+        "COS-DB05-AC02-c1",
+        "COS-DB05-AC02-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_controller_launch.py"
+      ],
+      "note": "Lease reconciler fixtures passed with substitutes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop idle or expired hosts without discarding new activity"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Lease reconciler fixtures passed with substitutes."
+    },
+    {
+      "id": "COS-DB05-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-DB05-AC02",
+      "title": "Run stale-activity and outstanding-operation race tests with provider substitutes",
+      "status": "done",
+      "covers": [
+        "COS-DB05-AC02-c1",
+        "COS-DB05-AC02-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_controller_launch.py"
+      ],
+      "note": "Stale cancellation, deferral and fail-closed fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop idle or expired hosts without discarding new activity"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Stale cancellation, deferral and fail-closed fixtures passed."
+    },
+    {
+      "id": "COS-DB05-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-DB05-AC03",
+      "title": "Account for unique running, retained disk and snapshot intervals with coverage metadata",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/controller/cost.py"
+      ],
+      "note": "Implementation unchanged; interval-cost fixtures passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show infrastructure costs even while compute is stopped"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; interval-cost fixtures passed."
+    },
+    {
+      "id": "COS-DB05-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB05-AC03",
+      "title": "Connect provider observations and persisted usage to resource-status reporting",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/user-services/dev-box/controller/usage.py",
+        "modules/gateway/src/cloud_desktop/status.py"
+      ],
+      "note": "Behavior preserved; affected cost and owner-status fixtures passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show infrastructure costs even while compute is stopped"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Behavior preserved; affected cost and owner-status fixtures passed."
+    },
+    {
+      "id": "COS-DB05-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-DB05-AC03",
+      "title": "Run independent interval-cost fixture tests for stopped compute and retained storage",
+      "status": "done",
+      "covers": [
+        "COS-DB05-AC03-c1",
+        "COS-DB05-AC03-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_cost.py"
+      ],
+      "note": "Compute, disk and snapshot cost fixtures passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show infrastructure costs even while compute is stopped"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Compute, disk and snapshot cost fixtures passed."
+    },
+    {
+      "id": "COS-DB05-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-DB05-AC03",
+      "title": "Run missing-billing and partial-cleanup attribution tests with provider substitutes",
+      "status": "done",
+      "covers": [
+        "COS-DB05-AC03-c1",
+        "COS-DB05-AC03-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_cost.py"
+      ],
+      "note": "Unknown coverage and interrupted-cleanup attribution fixtures passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Show infrastructure costs even while compute is stopped"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Unknown coverage and interrupted-cleanup attribution fixtures passed."
+    },
+    {
+      "id": "COS-DB05-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-DB05-AC04",
+      "title": "Return sanitized owner-scoped cost, retained obligations and denial reasons",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/status.py"
+      ],
+      "note": "Formatting only; sanitized owner-status fixtures passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Let owners see safe status and policy denials"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Formatting only; sanitized owner-status fixtures passed."
+    },
+    {
+      "id": "COS-DB05-AC04-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB05-AC04",
+      "title": "Mount status and cost reads through live tenant authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/routes.py"
+      ],
+      "note": "Authorization behavior unchanged; mounted-route fixtures passed. No deployed endpoint was tested.",
+      "planStep": {
+        "id": "P4",
+        "title": "Let owners see safe status and policy denials"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Authorization behavior unchanged; mounted-route fixtures passed. No deployed endpoint was tested."
+    },
+    {
+      "id": "COS-DB05-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-DB05-AC04",
+      "title": "Run mounted owner API tests for authorized cost and policy status",
+      "status": "done",
+      "covers": [
+        "COS-DB05-AC04-c1",
+        "COS-DB05-AC04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Authorized owner cost and policy fixtures passed after formatting.",
+      "planStep": {
+        "id": "P4",
+        "title": "Let owners see safe status and policy denials"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Authorized owner cost and policy fixtures passed after formatting."
+    },
+    {
+      "id": "COS-DB05-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-DB05-AC04",
+      "title": "Run cross-owner and revoked-member negative mounted-route tests",
+      "status": "done",
+      "covers": [
+        "COS-DB05-AC04-c1",
+        "COS-DB05-AC04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Cross-owner and revoked-member denial fixtures passed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Let owners see safe status and policy denials"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Cross-owner and revoked-member denial fixtures passed."
+    },
+    {
+      "id": "COS-DB05-LIVE-c1",
+      "kind": "code",
+      "criterion": "COS-DB05-LIVE",
+      "title": "Deploy the reviewed module to an authorized target under the operator's approved policy",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: platform operator owns authorized deployment in #7217. No deployment performed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Qualify the deployed host with two owners"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: platform operator owns authorized deployment in #7217. No deployment performed."
+    },
+    {
+      "id": "COS-DB05-LIVE-t1",
+      "kind": "test",
+      "criterion": "COS-DB05-LIVE",
+      "title": "Run live two-owner workflow, SSM, cost and cleanup qualification in #7217",
+      "status": "blocked",
+      "covers": [
+        "COS-DB05-LIVE-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: #7217 acceptance owner records live evidence after deployment. No live qualification performed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Qualify the deployed host with two owners"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #7217 acceptance owner records live evidence after deployment. No live qualification performed."
+    },
+    {
+      "id": "REPAIR-7372-migration",
+      "kind": "test",
+      "criterion": "Required Dev Box migration regression checks",
+      "title": "Check historical migration columns separately from the current model schema",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_088_dev_box_contract.py"
+      ],
+      "note": "Earlier repair is present in controller-published head 21783e1. Historical and current-schema PostgreSQL tests passed again after formatting.",
+      "planStep": {
+        "id": "R1",
+        "title": "Preserve story and base behavior through the prepared merge"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Earlier repair is present in controller-published head 21783e1. Historical and current-schema PostgreSQL tests passed again after formatting."
+    },
+    {
+      "id": "REPAIR-7372-lint",
+      "kind": "test",
+      "criterion": "Required gateway Lint check",
+      "title": "Clear the required formatting failure without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/capacity.py",
+        "modules/gateway/src/cloud_desktop/routes.py",
+        "modules/gateway/src/cloud_desktop/status.py",
+        "modules/gateway/tests/cloud_desktop/test_routes.py",
+        "modules/gateway/tests/migrations/test_088_dev_box_contract.py",
+        "modules/gateway/tests/migrations/test_093_dev_box_cost_policy.py"
+      ],
+      "note": "Mechanical repair: reproduced Ruff formatting failures, formatted exactly six files and confirmed unchanged syntax trees. All gateway Lint commands and 64 affected tests passed locally. Changes remain unstaged; remote CI is pending controller publication.",
+      "planStep": {
+        "id": "R2",
+        "title": "Restore required CI without changing application behavior"
+      },
+      "started_at": "2026-10-12T14:38:12.100Z",
+      "finished_at": "2026-10-12T14:38:12.100Z",
+      "run_id": "a32b04bc-ad20-5df2-9bb8-fe359ecc302f",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: reproduced Ruff formatting failures, formatted exactly six files and confirmed unchanged syntax trees. All gateway Lint commands and 64 affected tests passed locally. Changes remain unstaged; remote CI is pending controller publication."
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
@@ -12,6 +13,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.middleware import get_current_user_context
+from src.cloud_desktop.capacity import check_capacity
+from src.cloud_desktop.status import infrastructure_status
 from src.shared.database import get_db
 from src.shared.identity.workspaces import workspace_user
 from src.shared.models.base import new_uuid
@@ -32,6 +35,13 @@ class ReleaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workspace_retention: Literal["retain", "delete"]
+
+
+class ActivityRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["host", "assistant"]
+    busy: bool = False
 
 
 class OperationResponse(BaseModel):
@@ -78,6 +88,8 @@ def digest(action: str, data: dict) -> str:
 
 
 async def policy_for_update(db: AsyncSession, org_id: str, deployment: str) -> DevBoxPolicy:
+    if db.bind.dialect.name == "postgresql":
+        await db.execute(select(func.pg_advisory_xact_lock(func.hashtext("dev-box:" + deployment))))
     policy = await db.scalar(select(DevBoxPolicy).where(DevBoxPolicy.org_id == org_id, DevBoxPolicy.deployment_id == deployment).with_for_update())
     if (
         not policy
@@ -85,7 +97,24 @@ async def policy_for_update(db: AsyncSession, org_id: str, deployment: str) -> D
         or policy.max_live_boxes <= 0
         or policy.max_running_boxes <= 0
         or policy.max_disk_gb <= 0
+        or not policy.max_storage_gb
+        or policy.max_storage_gb <= 0
+        or not policy.max_running_hours
+        or policy.max_running_hours <= 0
+        or not policy.budget_usd
+        or policy.budget_usd <= 0
+        or any(
+            rate is None or rate <= 0
+            for rate in (
+                policy.instance_hour_rate_usd,
+                policy.disk_gb_hour_rate_usd,
+                policy.snapshot_gb_hour_rate_usd,
+            )
+        )
         or not policy.allowed_sizes
+        or not policy.max_lease_minutes
+        or policy.max_lease_minutes <= 0
+        or (policy.idle_stop_minutes is not None and policy.idle_stop_minutes <= 0)
     ):
         raise HTTPException(403, "Dev Box policy is disabled or incomplete")
     return policy
@@ -167,22 +196,7 @@ async def setup(
     )
     if existing:
         raise HTTPException(409, "A desktop is already reserved for this owner")
-    count = await db.scalar(
-        select(func.count(DevBox.id)).where(DevBox.org_id == context.org_id, DevBox.deployment_id == deployment, DevBox.status != "released")
-    )
-    retained = await db.scalar(
-        select(func.count(func.distinct(DevBoxResource.box_id)))
-        .join(DevBox, DevBox.id == DevBoxResource.box_id)
-        .where(
-            DevBox.org_id == context.org_id,
-            DevBox.deployment_id == deployment,
-            DevBox.status == "released",
-            DevBoxResource.retention_state == "retained",
-            DevBoxResource.deletion_state != "verified_deleted",
-        )
-    )
-    if count + retained >= min(policy.max_live_boxes, policy.max_running_boxes):
-        raise HTTPException(403, "Dev Box quota reached")
+    await check_capacity(db, policy, deployment, new_box=True, requested_disk_gb=template.disk_gb)
     box = DevBox(
         id=new_uuid(),
         user_id=user_id,
@@ -195,12 +209,14 @@ async def setup(
         desired_state="running",
         observed_state="unknown",
         machine_generation=1,
+        last_activity_at=datetime.now(UTC),
+        lease_expires_at=datetime.now(UTC) + timedelta(minutes=policy.max_lease_minutes),
     )
     db.add(box)
     return receipt(await save_operation(db, box, "setup", idempotency_key, request_digest))
 
 
-def box_response(box: DevBox) -> dict:
+async def box_response(db: AsyncSession, box: DevBox) -> dict:
     return {
         "contract_version": 1,
         "desktop_id": box.id,
@@ -210,6 +226,8 @@ def box_response(box: DevBox) -> dict:
         "machine_generation": box.machine_generation,
         "template_revision": box.template_revision,
         "profile": box.profile,
+        "lease_expires_at": box.lease_expires_at,
+        "infrastructure_cost": await infrastructure_status(db, box),
     }
 
 
@@ -218,14 +236,52 @@ async def list_desktops(context: TokenContext = Depends(get_current_user_context
     deployment = deployment_id()
     user_id = await owner(db, context)
     boxes = await db.scalars(select(DevBox).where(DevBox.user_id == user_id, DevBox.org_id == context.org_id, DevBox.deployment_id == deployment))
-    return {"contract_version": 1, "items": [box_response(box) for box in boxes]}
+    return {"contract_version": 1, "items": [await box_response(db, box) for box in boxes]}
+
+
+@router.get("/policy")
+async def get_policy_status(context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)):
+    deployment = deployment_id()
+    user_id = await owner(db, context)
+    try:
+        policy = await policy_for_update(db, context.org_id, deployment)
+        existing = await db.scalar(
+            select(DevBox.id).where(
+                DevBox.user_id == user_id,
+                DevBox.org_id == context.org_id,
+                DevBox.deployment_id == deployment,
+                DevBox.status != "released",
+            )
+        )
+        if existing:
+            raise HTTPException(409, "A desktop is already reserved for this owner")
+        candidates = list(
+            (
+                await db.scalars(
+                    select(DevBoxTemplate)
+                    .where(
+                        DevBoxTemplate.approved.is_(True),
+                        DevBoxTemplate.disk_gb > 0,
+                        DevBoxTemplate.disk_gb <= policy.max_disk_gb,
+                    )
+                    .order_by(DevBoxTemplate.disk_gb, DevBoxTemplate.id)
+                )
+            ).all()
+        )
+        template = next((item for item in candidates if item.instance_size in policy.allowed_sizes), None)
+        if template is None:
+            raise HTTPException(403, "No approved Dev Box template is available")
+        await check_capacity(db, policy, deployment, new_box=True, requested_disk_gb=template.disk_gb)
+    except HTTPException as error:
+        return {"contract_version": 1, "admission_allowed": False, "reason": error.detail}
+    return {"contract_version": 1, "admission_allowed": True, "reason": None}
 
 
 @router.get("/{desktop_id}")
 async def get_desktop(desktop_id: str, context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)):
     deployment = deployment_id()
     user_id = await owner(db, context)
-    return box_response(await owned_box(db, desktop_id, user_id, context.org_id, deployment))
+    return await box_response(db, await owned_box(db, desktop_id, user_id, context.org_id, deployment))
 
 
 @router.get("/{desktop_id}/operations/{operation_id}")
@@ -249,6 +305,42 @@ async def get_operation(
     return receipt(operation)
 
 
+@router.post("/{desktop_id}/activity", status_code=status.HTTP_202_ACCEPTED)
+async def report_activity(
+    desktop_id: str, request: ActivityRequest, context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)
+):
+    deployment = deployment_id()
+    user_id = await owner(db, context)
+    box = await owned_box(db, desktop_id, user_id, context.org_id, deployment, lock=True)
+    now = datetime.now(UTC)
+    if box.lease_expires_at and box.lease_expires_at.replace(tzinfo=UTC) <= now:
+        raise HTTPException(409, "Desktop lease expired")
+    pending = await db.scalar(
+        select(DevBoxOperation)
+        .where(
+            DevBoxOperation.box_id == box.id,
+            DevBoxOperation.action == "stop",
+            DevBoxOperation.status.in_(("pending", "unknown")),
+        )
+        .with_for_update()
+    )
+    if box.status == "released" or (box.desired_state != "running" and not pending):
+        raise HTTPException(409, "Desktop is not available for activity")
+    if pending:
+        if not pending.idempotency_key.startswith("auto-stop:") or pending.progress != "admitted":
+            raise HTTPException(409, "Stop already in progress")
+        pending.status = "failed"
+        pending.error_class = "superseded_by_activity"
+        box.desired_state = "running"
+    if request.kind == "host":
+        box.last_activity_at = now
+    else:
+        box.assistant_activity_at = now
+        box.assistant_busy_until_at = now + timedelta(minutes=15) if request.busy else None
+    await db.commit()
+    return {"contract_version": 1, "accepted": True}
+
+
 @router.post("/{desktop_id}/{action}", response_model=OperationResponse, status_code=status.HTTP_202_ACCEPTED)
 async def change_state(
     desktop_id: str,
@@ -260,8 +352,7 @@ async def change_state(
 ):
     deployment = deployment_id()
     user_id = await owner(db, context)
-    if action in ("start", "replace"):
-        await policy_for_update(db, context.org_id, deployment)
+    policy = await policy_for_update(db, context.org_id, deployment) if action in ("start", "replace") else None
     box = await owned_box(db, desktop_id, user_id, context.org_id, deployment, lock=True)
     if action == "release" and request is None:
         raise HTTPException(422, "An explicit workspace retention choice is required")
@@ -276,6 +367,10 @@ async def change_state(
     active = await db.scalar(select(DevBoxOperation.id).where(DevBoxOperation.box_id == box.id, DevBoxOperation.status.in_(["pending", "unknown"])))
     if active:
         raise HTTPException(409, "A desktop operation is already active")
+    if policy is not None:
+        await check_capacity(db, policy, deployment, new_box=False)
+        box.lease_expires_at = datetime.now(UTC) + timedelta(minutes=policy.max_lease_minutes)
+        box.last_activity_at = datetime.now(UTC)
     if action == "replace":
         disk = await db.scalar(
             select(DevBoxResource).where(

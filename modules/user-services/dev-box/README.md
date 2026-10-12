@@ -77,6 +77,53 @@ operator approval. Actual two-owner cloud qualification remains #7217's work.
 
 ## Controller operation path
 
+An enabled policy must set a positive maximum lease in minutes before new
+admissions; idle stop is optional, but if set must be positive. A successful
+setup or explicit start records a new lease. Owners may report host activity or
+assistant activity through `POST /cloud-desktops/{desktop_id}/activity` with
+`{"kind":"host"}` or `{"kind":"assistant","busy":true}`. Assistant activity
+never overwrites the host's activity. A busy report defers idle shutdown for
+up to 15 minutes unless the maximum lease expires first. Reporting
+`{"kind":"assistant","busy":false}` records consolidation completion. The
+periodic controller queues a durable stop on inactivity or lease expiry;
+pending lifecycle work delays the decision, and an accepted fresh heartbeat
+cancels a not-yet-started idle stop. After provider intent begins, a new
+heartbeat is rejected rather than promising the host will remain running.
+Expired busy work is recorded as a timeout event, or as interrupted when a
+maximum lease takes precedence; neither is silently marked complete.
+
+Admission requires positive `BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES` and
+`BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES` alongside the deployment ID and an
+enabled organization policy. These are deployment-wide bounds across tenants;
+an unset bound denies new setup/start/replacement. The gateway serializes
+admissions using a transaction-scoped deployment lock on PostgreSQL, and
+counts pending operations and unverified stops against running capacity.
+Keep the same deployment bounds in the controller environment so delayed
+provider actions are checked against current capacity. A verified stopped
+machine frees running capacity, but an unverified stop does not.
+
+Cost admission also requires positive deployment-wide
+`BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB`,
+`BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS` and
+`BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD`, plus organization policy values for
+`max_storage_gb`, `max_running_hours`, `budget_usd`, and the approved EC2
+instance-hour, disk GB-hour and snapshot GB-hour rates. Pending compute reserves
+a full maximum lease; all reserved or retained storage reserves **24 hours** at
+the larger approved storage rate. Admission refuses work if observed costs plus
+these conservative allowances exceed either limit. These are estimates, not a
+real-time AWS billing hard cap. Provider inventory gaps and unpriced resources
+remain unknown, never zero-cost evidence; changing approved rates begins a new
+observation interval instead of repricing unobserved history.
+
+Authenticated owner status at `GET /cloud-desktops/{desktop_id}` includes
+`infrastructure_cost`, with known estimates separate from reconciled billing,
+an unknown total when provider coverage has a gap, retained disk/snapshot
+obligations, pending cleanup and a sanitized policy reason. It never returns
+provider IDs or model spend in that field. `GET /cloud-desktops/policy` reports
+whether the smallest approved template can currently be admitted and, if not,
+the denial reason even before an owner has a box; a different template can
+still be denied separately at setup. Both reads require live owner membership.
+
 The gateway's owner API records admitted operations; it never calls EC2 from the
 request. The module release archive includes `controller/`, whose polling entrypoint
 reads those same gateway database records and reconciles them against the exact

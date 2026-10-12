@@ -15,6 +15,8 @@ from src.shared.models.dev_box import (
     DevBoxInstance,
     DevBoxOperation,
     DevBoxPolicy,
+    DevBoxResource,
+    DevBoxUsage,
     DevBoxTemplate,
 )
 from src.shared.models.onboarding import TenantMembership
@@ -54,7 +56,12 @@ class FakeEC2:
 
 
 @pytest_asyncio.fixture
-async def controller_database():
+async def controller_database(monkeypatch):
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_LIVE_BOXES", "1")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_BOXES", "1")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB", "100")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS", "100")
+    monkeypatch.setenv("BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD", "100")
     engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
 
     @event.listens_for(engine.sync_engine, "connect")
@@ -62,7 +69,7 @@ async def controller_database():
         connection.execute("PRAGMA foreign_keys=ON")
 
     tables = [Organization.__table__, User.__table__, UserIdentity.__table__, TenantMembership.__table__, DevBoxPolicy.__table__, DevBoxTemplate.__table__,
-              DevBox.__table__, DevBoxInstance.__table__, DevBoxOperation.__table__]
+              DevBox.__table__, DevBoxInstance.__table__, DevBoxResource.__table__, DevBoxUsage.__table__, DevBoxOperation.__table__]
     async with engine.begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -74,7 +81,10 @@ async def controller_database():
         await session.flush()
         session.add(TenantMembership(user_id="example-owner", tenant_id="example-org", revoked_at=None))
         session.add(DevBoxPolicy(id="policy", org_id="example-org", deployment_id="example-deployment", enabled=True,
-                                 max_live_boxes=1, max_running_boxes=1, allowed_sizes=["t3.small"], max_disk_gb=50))
+                                 max_live_boxes=1, max_running_boxes=1, allowed_sizes=["t3.small"], max_disk_gb=50,
+                                 max_lease_minutes=60, max_storage_gb=100, max_running_hours=100,
+                                 instance_hour_rate_usd=0.10, disk_gb_hour_rate_usd=0.0001,
+                                 snapshot_gb_hour_rate_usd=0.0001, budget_usd=50))
         await session.flush()
         session.add(DevBoxTemplate(id="template", name="assistant", revision="r1", profile="crew", instance_size="t3.small",
                                    disk_gb=40, image_ref="ami-example", approved=True))
@@ -152,4 +162,19 @@ async def test_owner_revocation_blocks_delayed_setup_before_ec2(controller_datab
     async with controller_database() as session:
         operation = await session.get(DevBoxOperation, "operation")
         assert operation.error_class == "owner_membership_revoked"
+        assert operation.status == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_restart_refuses_overcommitted_running_capacity_before_provider_call(controller_database):
+    ec2 = FakeEC2()
+    async with controller_database() as session:
+        policy = await session.get(DevBoxPolicy, "policy")
+        policy.max_running_boxes = 0
+        await session.commit()
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "restarted-worker", MODULE.LaunchTemplate("lt-example", "4", "us-east-1"))
+    assert ec2.calls == []
+    async with controller_database() as session:
+        operation = await session.get(DevBoxOperation, "operation")
+        assert operation.error_class == "quota_changed"
         assert operation.status == "unknown"
