@@ -988,3 +988,75 @@ async def test_startup_retry_refuses_other_cancellations(cycle, change):
     cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
     assert (await tick(cycle)).effects_succeeded == 0
     assert len(cycle.calls) == 1
+
+
+# --- CI-failed owned delivery hands off to repair (#7457) -----------------------
+
+
+def _ci_observation(state, checks):
+    return json.dumps(
+        {
+            "source": "required-checks",
+            "summary": "Canonical CI observation for this exact head",
+            "evidence": {"contract_version": 1, "state": state, "reasons": ["required_check_failed"], "checks": checks},
+        }
+    )
+
+
+def _delivery_blocked(state, checks):
+    return {
+        "finding_id": "delivery-blocked",
+        "stage": "functional",
+        "severity": "blocking",
+        "disposition": "open",
+        "summary": _ci_observation(state, checks),
+    }
+
+
+async def test_owned_delivery_blocked_only_by_failed_checks_dispatches_a_repair(cycle):
+    """The reviewer approved the code and stopped because required checks failed.
+    That is developer work within the accepted allowance, not a human decision."""
+    assert (await tick(cycle)).effects_succeeded == 1
+    assert cycle.calls[-1]["review_cycle_input"]["reviewer_owned_delivery"] is True
+    checks = [{"name": "Lint", "state": "failure"}, {"name": "Unit Tests", "state": "pending"}, {"name": "Smoke", "state": "success"}]
+    await review(cycle, findings=[_delivery_blocked("failed", checks)])
+    result = await tick(cycle)
+    execution, _, _, actions = await state(cycle)
+    assert result.effects_succeeded == 1, execution.block_detail
+    assert len(cycle.calls) == 2
+    repair = cycle.calls[-1]["review_cycle_input"]
+    assert repair["action"] == "repair"
+    assert repair["findings"][0]["finding_id"] == "required-checks-failed"
+    assert "Lint: failure" in repair["findings"][0]["summary"] and "Unit Tests" not in repair["findings"][0]["summary"]
+    assert actions[-1].detail["action"] == "repair"
+
+
+async def test_owned_delivery_waiting_on_pending_checks_is_not_a_repair(cycle):
+    assert (await tick(cycle)).effects_succeeded == 1
+    await review(cycle, findings=[_delivery_blocked("pending", [{"name": "Lint", "state": "pending"}])])
+    result = await tick(cycle)
+    execution, _, _, _ = await state(cycle)
+    assert result.effects_attempted == 0 and len(cycle.calls) == 1
+    assert execution.block_detail == "reviewer_delivery_blocked"
+
+
+async def test_owned_delivery_with_a_defect_beside_failed_checks_still_stops(cycle):
+    assert (await tick(cycle)).effects_succeeded == 1
+    defect = {"finding_id": "F1", "stage": "functional", "severity": "blocking", "disposition": "open", "summary": "Null dereference"}
+    await review(cycle, findings=[defect, _delivery_blocked("failed", [{"name": "Lint", "state": "failure"}])])
+    result = await tick(cycle)
+    execution, _, _, _ = await state(cycle)
+    assert result.effects_attempted == 0 and len(cycle.calls) == 1
+    assert execution.block_detail == "reviewer_delivery_blocked"
+
+
+def test_failing_required_checks_parser_is_strict():
+    from src.orchestration.review_cycle import failing_required_checks
+
+    assert failing_required_checks(None) is None
+    assert failing_required_checks([]) is None
+    assert failing_required_checks([{"finding_id": "delivery-blocked", "summary": "not json"}]) is None
+    assert failing_required_checks([_delivery_blocked("failed", [{"name": "Lint", "state": "failure"}])]) == ["Lint: failure"]
+    assert failing_required_checks([_delivery_blocked("failed", [{"name": "Lint", "state": "pending"}])]) is None
+    resolved = {**_delivery_blocked("failed", [{"name": "Lint", "state": "failure"}]), "disposition": "resolved"}
+    assert failing_required_checks([resolved]) is None

@@ -81,6 +81,48 @@ class CycleObservation(HandlerObservation):
     snapshot: dict[str, Any] | None = None
 
 
+FAILED_CHECK_STATES = frozenset({"failure", "failed", "error", "timed_out", "cancelled", "action_required", "startup_failure", "stale"})
+
+
+def failing_required_checks(findings) -> list[str] | None:
+    """Failing required checks when they are the ONLY thing blocking an owned delivery.
+
+    The reviewer harness records the merge controller's canonical CI observation
+    for the inspected head as one blocking finding (`finding_id` `delivery-blocked`,
+    `source` `required-checks`, `evidence.state`). Returns the failing check names
+    when every open blocking finding is such an observation with at least one
+    failed check; None for anything else — open defects, pending-only checks, a
+    merge-controller conflict, or an unreadable finding — so those keep their
+    existing handling.
+    """
+    if not isinstance(findings, list) or not findings:
+        return None
+    failing: list[str] = []
+    for finding in findings:
+        if not isinstance(finding, dict) or finding.get("disposition") not in {None, "open"}:
+            continue
+        if finding.get("severity") not in {None, "blocking"}:
+            continue
+        if finding.get("finding_id") != "delivery-blocked":
+            return None
+        try:
+            observation = json.loads(finding.get("summary") or "")
+        except (TypeError, ValueError):
+            return None
+        evidence = observation.get("evidence") if isinstance(observation, dict) else None
+        if observation.get("source") != "required-checks" or not isinstance(evidence, dict) or evidence.get("state") != "failed":
+            return None
+        checks = evidence.get("checks")
+        if not isinstance(checks, list):
+            return None
+        failing.extend(
+            f"{check.get('name')}: {check.get('state')}"
+            for check in checks
+            if isinstance(check, dict) and isinstance(check.get("name"), str) and str(check.get("state")) in FAILED_CHECK_STATES
+        )
+    return failing or None
+
+
 class ReviewCycleHandler:
     def __init__(self, factory, services=None):
         self.factory, self.services = factory, services
@@ -276,17 +318,42 @@ class ReviewCycleHandler:
 
                     if await reviewer_owns_delivery(session, org_id=node.org_id, node_id=node.id, run_id=facts["active_run_id"]):
                         # This reviewer already owned repair. An explicit blocker
-                        # is not permission to dispatch the same work again.
-                        raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
-                    findings = data.get("findings")
-                    if not isinstance(findings, list) or not findings or data.get("blocked"):
-                        raise CycleBlockedError("review_inconclusive")
-                    snapshot.update(
-                        next_action=Action.REPAIR.value,
-                        findings=findings,
-                        review_artifact=review.artifact_ref,
-                        author_run_id=latest.detail["author_run_id"],
-                    )
+                        # is not permission to dispatch the same work again —
+                        # with one exception: a reviewer that approved the code
+                        # and stopped only because required checks FAILED on the
+                        # inspected head has left developer work, not a human
+                        # decision. Hand that to a repair while the accepted
+                        # allowance lasts, exactly as the merge phase does for a
+                        # failed required check (#7457). Pending checks, external
+                        # blockers and open defects still stop here.
+                        failing = failing_required_checks(data.get("findings"))
+                        if failing is None or facts.get("remaining_repair_attempts", 0) <= 0:
+                            raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
+                        snapshot.update(
+                            next_action=Action.REPAIR.value,
+                            findings=[
+                                {
+                                    "finding_id": "required-checks-failed",
+                                    "stage": "functional",
+                                    "severity": "blocking",
+                                    "disposition": "open",
+                                    "summary": ("Repair the failing CI checks for this story and rerun validation: " + "; ".join(failing))[:2000],
+                                    "evidence_refs": [],
+                                }
+                            ],
+                            review_artifact=review.artifact_ref,
+                            author_run_id=latest.detail["author_run_id"],
+                        )
+                    else:
+                        findings = data.get("findings")
+                        if not isinstance(findings, list) or not findings or data.get("blocked"):
+                            raise CycleBlockedError("review_inconclusive")
+                        snapshot.update(
+                            next_action=Action.REPAIR.value,
+                            findings=findings,
+                            review_artifact=review.artifact_ref,
+                            author_run_id=latest.detail["author_run_id"],
+                        )
             if snapshot["next_action"] == Action.REPAIR.value:
                 snapshot["remaining_attempts"] = facts.get("remaining_repair_attempts", facts["remaining_attempts"])
             await services.recheck(session, context, node, binding, facts)
