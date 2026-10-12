@@ -31,6 +31,10 @@ ADAPTERS = {
     "gateway-health-verification": frozenset({"gateway-backend", "gateway-frontend"}),
     "insights-health-verification": frozenset({"insights"}),
     "alembic-single-head-verification": frozenset({"gateway-migrations"}),
+    "agentcore-gateway-verification": frozenset({"tools-platform"}),
+    "lambda-version-verification": frozenset({"tools-interceptor"}),
+    "door-identity-verification": frozenset({"knowledge-door"}),
+    "tools-facade-health-verification": frozenset({"tools-facade"}),
 }
 # No rollback adapter is registered. A manifest name alone cannot authorize a
 # mutation; failed verification retains its lease and requires accepted repair.

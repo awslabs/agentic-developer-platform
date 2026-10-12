@@ -140,6 +140,8 @@ jobs:
           else
             bash modules/tools/deploy.sh --interceptor
           fi
+      - name: Bind Lambda release to reviewed workflow
+        run: python3 modules/tools/interceptor/release_evidence.py
       - name: Publish release receipt
         uses: actions/upload-artifact@v4
         with:

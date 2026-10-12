@@ -60,7 +60,7 @@ def readback(*, deployment_image=IMAGE, pod_digest=DIGEST, pods_present=True):
             assert f"imageTag={SOURCE}" in args
             return {"imageDetails": [{"imageDigest": DIGEST, "imageTags": [SOURCE]}]}
         if args[:3] == ["kubectl", "get", "deployment"]:
-            return {"spec": {"template": {"spec": {"containers": [{"name": "context-mcp", "image": deployment_image}]}}}}
+            return {"spec": {"template": {"metadata": {"annotations": {"adp.dev/door-verification-keys": "a" * 64}}, "spec": {"containers": [{"name": "context-mcp", "image": deployment_image}]}}}}
         if args[:3] == ["kubectl", "get", "pods"]:
             pod = {"status": {"containerStatuses": [{"name": "context-mcp", "ready": True, "imageID": f"{IMAGE.split('@')[0]}@{pod_digest}"}]}}
             return {"items": [pod] if pods_present else []}
@@ -77,6 +77,7 @@ def test_release_identity_matches_approved_image_and_running_pods(release_module
     assert context["correlation"] == environment["ADP_CORRELATION"]
     assert release["component"] == "knowledge-door"
     assert release["image_digest"] == DIGEST
+    assert release["door_identity_sha256"] == "a" * 64
     assert release["run_attempt"] == 3
     assert "customer_aws_label" not in release
 
@@ -218,3 +219,9 @@ def test_unbounded_context_does_not_publish_evidence(release_module, environment
     with pytest.raises(ValueError, match="bounded"):
         release_module.main()
     assert not (tmp_path / "adp-release-knowledge-door/release.json").exists()
+
+
+def test_deployment_keeps_door_identity_keys_annotation():
+    manifest = list(yaml.safe_load_all((ROOT / "modules/agent-context/manifests/context-mcp.yaml").read_text()))
+    deployment = next(item for item in manifest if item["kind"] == "Deployment" and item["metadata"]["name"] == "context-mcp")
+    assert deployment["spec"]["template"]["metadata"]["annotations"]["adp.dev/door-verification-keys"] == "${DOOR_VERIFICATION_KEYS_SHA256}"

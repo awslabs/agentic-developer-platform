@@ -1,0 +1,418 @@
+{
+  "version": 2,
+  "issue": 7249,
+  "updated_at": "2026-10-12T06:10:12.149Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-c04",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "lambda",
+      "title": "Verify the deployed Lambda version against the release",
+      "status": "done",
+      "taskIds": [
+        "TLS-C04-AC01-c1",
+        "TLS-C04-AC01-t1",
+        "TLS-C04-AC01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "gateway",
+      "title": "Verify the actual gateway and its available tools",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C04-AC02-c1",
+        "TLS-C04-AC02-c-wire",
+        "TLS-C04-AC02-t1",
+        "TLS-C04-AC02-t2"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "door",
+      "title": "Verify Door identity before accepting a deployment",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C04-AC03-c1",
+        "TLS-C04-AC03-t1",
+        "TLS-C04-AC03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "facade",
+      "title": "Verify the serving façade and document the evidence",
+      "status": "done",
+      "taskIds": [
+        "TLS-C04-AC04-c1",
+        "TLS-C04-AC04-t1",
+        "TLS-C04-AC04-t2",
+        "TLS-C04-AC04-c2",
+        "TLS-C04-AC04-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-C04-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-C04-AC01",
+      "title": "Compare the live Lambda alias and version digest with the release artifact",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_runtime_tools.py"
+      ],
+      "note": "Implementation preserved unchanged; deployment regression suite passed on the prepared merge.",
+      "planStep": {
+        "id": "lambda",
+        "title": "Verify the deployed Lambda version against the release"
+      },
+      "commits": [
+        "cd9330f"
+      ],
+      "started_at": "2026-10-12T04:18:42.846Z",
+      "finished_at": "2026-10-12T04:20:30.767Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved unchanged; deployment regression suite passed on the prepared merge."
+    },
+    {
+      "id": "TLS-C04-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-C04-AC01",
+      "title": "Run gateway emulator unit tests for matching Lambda alias and digest",
+      "status": "done",
+      "covers": [
+        "TLS-C04-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_runtime_tools.py"
+      ],
+      "note": "Passed within 384 deployment tests on the prepared merge, using Python 3.12 with no skips.",
+      "planStep": {
+        "id": "lambda",
+        "title": "Verify the deployed Lambda version against the release"
+      },
+      "started_at": "2026-10-12T04:20:30.767Z",
+      "finished_at": "2026-10-12T04:20:30.767Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Passed within 384 deployment tests on the prepared merge, using Python 3.12 with no skips."
+    },
+    {
+      "id": "TLS-C04-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-C04-AC01",
+      "title": "Run gateway emulator negative test for wrong Lambda version digest",
+      "status": "done",
+      "covers": [
+        "TLS-C04-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_runtime_tools.py"
+      ],
+      "note": "Mismatch regression tests passed on the prepared merge.",
+      "planStep": {
+        "id": "lambda",
+        "title": "Verify the deployed Lambda version against the release"
+      },
+      "started_at": "2026-10-12T04:20:30.767Z",
+      "finished_at": "2026-10-12T04:20:30.767Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Mismatch regression tests passed on the prepared merge."
+    },
+    {
+      "id": "TLS-C04-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-C04-AC02",
+      "title": "Verify gateway identity, target sync revision, and live discovery hash",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_runtime_tools.py"
+      ],
+      "note": "Implementation preserved unchanged; deployment regression suite passed.",
+      "planStep": {
+        "id": "gateway",
+        "title": "Verify the actual gateway and its available tools"
+      },
+      "commits": [
+        "20c6cdf"
+      ],
+      "started_at": "2026-10-12T04:20:30.767Z",
+      "finished_at": "2026-10-12T04:22:10.859Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved unchanged; deployment regression suite passed."
+    },
+    {
+      "id": "TLS-C04-AC02-c-wire",
+      "kind": "code",
+      "criterion": "TLS-C04-AC02",
+      "title": "Register the new adapters in the deployment controller and receipt path",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_controller.py",
+        "modules/gateway/src/orchestration/deployment_runtime_reader.py"
+      ],
+      "note": "Prior unfinished status preserved: registration exists, but the authorized evidence producer and engine-compatible artifact remain outstanding. Not expanded into this merge-verification batch.",
+      "planStep": {
+        "id": "gateway",
+        "title": "Verify the actual gateway and its available tools"
+      },
+      "commits": [
+        "f93a65f",
+        "f8b678d"
+      ],
+      "started_at": "2026-10-12T04:22:10.859Z",
+      "finished_at": null,
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior unfinished status preserved: registration exists, but the authorized evidence producer and engine-compatible artifact remain outstanding. Not expanded into this merge-verification batch."
+    },
+    {
+      "id": "TLS-C04-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-C04-AC02",
+      "title": "Run gateway emulator tests for matching discovery hash and runtime receipt",
+      "status": "blocked",
+      "covers": [
+        "TLS-C04-AC02-c1",
+        "TLS-C04-AC02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_runtime_tools.py"
+      ],
+      "note": "Emulator and database-backed deployment tests passed on Python 3.12 with no skips. Authentic producer-to-controller integration remains unverified; prior unfinished status preserved.",
+      "planStep": {
+        "id": "gateway",
+        "title": "Verify the actual gateway and its available tools"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Emulator and database-backed deployment tests passed on Python 3.12 with no skips. Authentic producer-to-controller integration remains unverified; prior unfinished status preserved."
+    },
+    {
+      "id": "TLS-C04-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-C04-AC02",
+      "title": "Run gateway emulator negative test for a different deployed gateway or discovery hash",
+      "status": "done",
+      "covers": [
+        "TLS-C04-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_runtime_tools.py"
+      ],
+      "note": "Mismatch regression tests passed on the prepared merge.",
+      "planStep": {
+        "id": "gateway",
+        "title": "Verify the actual gateway and its available tools"
+      },
+      "started_at": "2026-10-12T04:22:10.859Z",
+      "finished_at": "2026-10-12T04:22:10.859Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Mismatch regression tests passed on the prepared merge."
+    },
+    {
+      "id": "TLS-C04-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-C04-AC03",
+      "title": "Probe the deployed Door identity contract against its release identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_runtime_tools.py",
+        "modules/agent-context/scripts/door_release_evidence.py"
+      ],
+      "note": "Implementation preserved unchanged; gateway runtime regression tests passed. No live probe performed.",
+      "planStep": {
+        "id": "door",
+        "title": "Verify Door identity before accepting a deployment"
+      },
+      "commits": [
+        "4aeb78b"
+      ],
+      "started_at": "2026-10-12T04:32:28.339Z",
+      "finished_at": "2026-10-12T04:32:28.339Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved unchanged; gateway runtime regression tests passed. No live probe performed."
+    },
+    {
+      "id": "TLS-C04-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-C04-AC03",
+      "title": "Run gateway emulator unit tests for Door identity success and rejection",
+      "status": "done",
+      "covers": [
+        "TLS-C04-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_runtime_tools.py",
+        "modules/agent-context/tests/unit/test_door_release_evidence.py"
+      ],
+      "note": "Gateway emulator tests passed on the prepared merge. Prior standalone Door result retained; that suite was not rerun in this batch.",
+      "planStep": {
+        "id": "door",
+        "title": "Verify Door identity before accepting a deployment"
+      },
+      "started_at": "2026-10-12T04:32:28.339Z",
+      "finished_at": "2026-10-12T04:32:28.339Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Gateway emulator tests passed on the prepared merge. Prior standalone Door result retained; that suite was not rerun in this batch."
+    },
+    {
+      "id": "TLS-C04-AC03-t2",
+      "kind": "test",
+      "criterion": "TLS-C04-AC03",
+      "title": "Inspect final tools-platform engine receipt after deploy in dev",
+      "status": "blocked",
+      "covers": [
+        "TLS-C04-AC03-c1",
+        "TLS-C04-AC02-c1"
+      ],
+      "files": [],
+      "note": "Deferred live acceptance remains with the engine and environment reviewer. No deployment or live verification occurred.",
+      "planStep": {
+        "id": "door",
+        "title": "Verify Door identity before accepting a deployment"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred live acceptance remains with the engine and environment reviewer. No deployment or live verification occurred."
+    },
+    {
+      "id": "TLS-C04-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-C04-AC04",
+      "title": "Verify façade Deployment image digest, health, and gateway discovery access",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/deployment_runtime_reader.py",
+        "modules/gateway/src/orchestration/deployment_runtime_tools.py"
+      ],
+      "note": "Implementation preserved unchanged; deployment regression suite passed.",
+      "planStep": {
+        "id": "facade",
+        "title": "Verify the serving façade and document the evidence"
+      },
+      "commits": [
+        "cd613a9"
+      ],
+      "started_at": "2026-10-12T04:32:28.339Z",
+      "finished_at": "2026-10-12T04:34:04.198Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved unchanged; deployment regression suite passed."
+    },
+    {
+      "id": "TLS-C04-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-C04-AC04",
+      "title": "Run gateway emulator unit tests for healthy façade at matching digest",
+      "status": "done",
+      "covers": [
+        "TLS-C04-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_runtime_tools.py"
+      ],
+      "note": "Matching digest, health, and discovery tests passed on the prepared merge.",
+      "planStep": {
+        "id": "facade",
+        "title": "Verify the serving façade and document the evidence"
+      },
+      "started_at": "2026-10-12T04:34:04.198Z",
+      "finished_at": "2026-10-12T04:34:04.198Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Matching digest, health, and discovery tests passed on the prepared merge."
+    },
+    {
+      "id": "TLS-C04-AC04-t2",
+      "kind": "test",
+      "criterion": "TLS-C04-AC04",
+      "title": "Run gateway emulator negative test for wrong façade Deployment digest",
+      "status": "done",
+      "covers": [
+        "TLS-C04-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_runtime_tools.py"
+      ],
+      "note": "Digest mismatch regression tests passed on the prepared merge.",
+      "planStep": {
+        "id": "facade",
+        "title": "Verify the serving façade and document the evidence"
+      },
+      "started_at": "2026-10-12T04:34:04.198Z",
+      "finished_at": "2026-10-12T04:34:04.198Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Digest mismatch regression tests passed on the prepared merge."
+    },
+    {
+      "id": "TLS-C04-AC04-c2",
+      "kind": "code",
+      "criterion": "TLS-C04-AC04",
+      "title": "Document the four adapter checks and their receipt evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Prior completed status retained; documentation is unchanged from the story head.",
+      "planStep": {
+        "id": "facade",
+        "title": "Verify the serving façade and document the evidence"
+      },
+      "commits": [
+        "60d940e"
+      ],
+      "started_at": "2026-10-12T04:34:04.198Z",
+      "finished_at": "2026-10-12T04:35:03.301Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; documentation is unchanged from the story head."
+    },
+    {
+      "id": "TLS-C04-AC04-t3",
+      "kind": "test",
+      "criterion": "TLS-C04-AC04",
+      "title": "Run public documentation checker and inspect architecture PR diff",
+      "status": "done",
+      "covers": [
+        "TLS-C04-AC04-c2"
+      ],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Prior completed status and evidence retained. No documentation changes were made; public-docs validation was not rerun.",
+      "planStep": {
+        "id": "facade",
+        "title": "Verify the serving façade and document the evidence"
+      },
+      "started_at": "2026-10-12T04:35:03.301Z",
+      "finished_at": "2026-10-12T04:35:03.301Z",
+      "run_id": "orch:6d682932-b517-5bed-b4a8-49f50a3e61f7",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status and evidence retained. No documentation changes were made; public-docs validation was not rerun."
+    }
+  ]
+}

@@ -222,3 +222,29 @@ async def test_s3_release_is_bound_to_context_and_retains_actual_version(release
     ctx.document["source_revision"] = "c" * 40
     with pytest.raises(CycleBlockedError, match="identity_mismatch"):
         await ctx.provider.release(ctx.binding, ctx.run, "gateway-backend")
+
+
+def test_interceptor_alias_release_matches_controller_schema():
+    import importlib.util
+
+    script = ROOT / "modules/tools/interceptor/release_evidence.py"
+    spec = importlib.util.spec_from_file_location("interceptor_release", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    arn = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    context = dict(
+        schema_version=1,
+        repository_id=123,
+        run_id=42,
+        run_attempt=1,
+        source_revision=SHA,
+        workflow_revision=SHA,
+        workflow_path=".github/workflows/tools-interceptor-deploy.yml",
+        account_id="123456789012",
+        region="us-east-1",
+        resource_kind="lambda-function",
+        resource_id=arn,
+    )
+    release = module.build_release(context, {"version": "42", "code_sha256": "a" * 43 + "="}, 42, 1)
+    parsed = ReleaseArtifact.model_validate(release)
+    assert parsed.lambda_version == "42" and parsed.resource_id == arn

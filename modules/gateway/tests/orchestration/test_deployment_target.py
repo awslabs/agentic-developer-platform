@@ -99,3 +99,72 @@ async def test_full_policy_denial_precedes_role_assumption_and_runtime_reads(tar
     target.assume.assert_not_called()
     target.sts.get_caller_identity.assert_not_called()
     inspect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kind,resource,service,response",
+    [
+        (
+            "agentcore-gateway",
+            "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example",
+            "bedrock-agentcore-control",
+            {"gatewayId": "example", "gatewayArn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/example"},
+        ),
+        (
+            "lambda-function",
+            "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor",
+            "lambda",
+            {"Configuration": {"FunctionArn": "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"}},
+        ),
+    ],
+)
+async def test_scoped_role_resolves_exact_tool_resource(target, kind, resource, service, response):
+    target.entry.resource_kind, target.entry.resource_id = kind, resource
+    provider = SimpleNamespace(**{"get_gateway" if service == "bedrock-agentcore-control" else "get_function": Mock(return_value=response)})
+    target.session_factory.return_value.client = Mock(
+        side_effect=lambda name, **kwargs: {
+            "sts": target.sts,
+            service: provider,
+        }[name]
+    )
+    inspect = Mock(return_value=["observed"])
+    result = await target.resolver.resolve(
+        object(),
+        entry=target.entry,
+        policy=target.policy,
+        principal_user_id="human",
+        execution_id="execution",
+        inspect_target=inspect,
+    )
+    assert (result.physical.resource_kind, result.physical.resource_id, result.observation) == (kind, resource, ["observed"])
+    inspect.assert_called_once_with(target.session_factory.return_value, response, None)
+    if kind == "agentcore-gateway":
+        provider.get_gateway.assert_called_once_with(gatewayIdentifier="example")
+    else:
+        provider.get_function.assert_called_once_with(FunctionName=resource)
+
+
+async def test_scoped_role_rejects_tool_resource_in_wrong_account(target):
+    target.entry.resource_kind = "lambda-function"
+    target.entry.resource_id = "arn:aws:lambda:us-east-1:999999999999:function:example-interceptor"
+    with pytest.raises(CycleBlockedError, match="deployment_target_identity_mismatch"):
+        await resolve(target)
+    target.eks.describe_cluster.assert_not_called()
+
+
+async def test_scoped_role_resolves_facade_deployment_with_cluster_and_namespace(target):
+    target.entry.resource_kind = "eks-deployment"
+    target.entry.resource_id = "cluster/namespace/tools-facade"
+    inspect = Mock(return_value=["verified"])
+    result = await target.resolver.resolve(
+        object(),
+        entry=target.entry,
+        policy=target.policy,
+        principal_user_id="human",
+        execution_id="execution",
+        inspect_target=inspect,
+    )
+    assert result.physical.resource_kind == "eks-deployment"
+    assert result.physical.resource_id == target.entry.resource_id
+    assert result.observation == ["verified"]
+    inspect.assert_called_once_with(target.session_factory.return_value, target.eks.describe_cluster.return_value["cluster"], "namespace")

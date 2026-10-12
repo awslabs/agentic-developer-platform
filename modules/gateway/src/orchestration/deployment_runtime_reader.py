@@ -106,6 +106,42 @@ class KubernetesRuntime:
             )
         )
 
+    def facade_probe(self):
+        namespace = quote(self.namespace, safe="")
+        service = self.get(f"/api/v1/namespaces/{namespace}/services/tools-facade")
+        ports = [item["port"] for item in service.get("spec", {}).get("ports", []) if item.get("name") == "http"]
+        require(len(ports) == 1 and isinstance(ports[0], int) and 0 < ports[0] < 65536, "deployment_facade_service_invalid")
+        path = f"/api/v1/namespaces/{namespace}/services/http:tools-facade:{ports[0]}/proxy"
+        headers = {"Authorization": "Bearer " + eks_token(self.scoped, self.description["name"])}
+        with self.client.stream("GET", self.endpoint + path + "/healthz", headers=headers) as response:
+            require(response.status_code == 200, "deployment_facade_health_failed")
+        request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, separators=(",", ":")).encode()
+        with self.client.stream(
+            "POST", self.endpoint + path + "/mcp", headers={**headers, "Content-Type": "application/json"}, content=request
+        ) as response:
+            response.raise_for_status()
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                require(len(body) + len(chunk) <= MAX_RESPONSE, "deployment_runtime_response_limit")
+                body.extend(chunk)
+        listing = json.loads(body)
+        require(
+            not listing.get("error") and isinstance(listing.get("result", {}).get("tools"), list) and bool(listing["result"]["tools"]),
+            "deployment_facade_tools_list_failed",
+        )
+
+    def door_identity_status(self):
+        path = f"/api/v1/namespaces/{quote(self.namespace, safe='')}/services/http:context-mcp:5100/proxy/tools"
+        with self.client.stream(
+            "GET",
+            self.endpoint + path,
+            headers={
+                "Authorization": "Bearer " + eks_token(self.scoped, self.description["name"]),
+                "x-adp-door-identity": "invalid",
+            },
+        ) as response:
+            return response.status_code
+
     def resources(self, path):
         values, cursor = [], ""
         for _ in range(10):
@@ -380,12 +416,40 @@ class PilotRuntimeReader:
 
     def inspect(self, scoped, description, namespace, *, artifact, artifact_hash, evidence_ref, environment):
         require(environment in {"dev", "staging", "prod"}, "deployment_environment_unsupported")
+        if artifact.component in {"tools-platform", "tools-interceptor"}:
+            from .deployment_runtime_tools import verify_agentcore_gateway, verify_lambda_version
+
+            require(scoped.region_name == artifact.region, "deployment_runtime_target_changed")
+            if artifact.component == "tools-platform":
+                require(
+                    description.get("gatewayArn") == artifact.resource_id and description.get("gatewayId") == artifact.gateway_id,
+                    "deployment_runtime_target_changed",
+                )
+                return verify_agentcore_gateway(scoped, artifact, artifact_hash, evidence_ref)
+            require(description.get("Configuration", {}).get("FunctionArn") == artifact.resource_id, "deployment_runtime_target_changed")
+            return verify_lambda_version(scoped, artifact, artifact_hash, evidence_ref)
         require(
-            description["name"] + "/" + namespace == artifact.resource_id
+            description["name"] + "/" + namespace + ("/tools-facade" if artifact.component == "tools-facade" else "") == artifact.resource_id
             and scoped.region_name == artifact.region
             and description.get("arn") == f"arn:aws:eks:{artifact.region}:{artifact.account_id}:cluster/{description['name']}",
             "deployment_runtime_target_changed",
         )
+        if artifact.component == "tools-facade":
+            from .deployment_runtime_tools import verify_tools_facade
+
+            kube = self.kubernetes(scoped, description, namespace)
+            try:
+                return verify_tools_facade(kube, artifact, artifact_hash, evidence_ref)
+            finally:
+                kube.close()
+        if artifact.component == "knowledge-door":
+            from .deployment_runtime_tools import verify_door_identity
+
+            kube = self.kubernetes(scoped, description, namespace)
+            try:
+                return verify_door_identity(kube, artifact, artifact_hash, evidence_ref, environment)
+            finally:
+                kube.close()
         if artifact.component == "insights":
             require(namespace == "adp-insights" and artifact.image_digest is not None, "deployment_insights_release_image_missing")
             bucket = f"adp-{environment}-insights-evidence"

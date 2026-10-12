@@ -44,6 +44,9 @@ def evidence(env, read):
     containers = deployment["spec"]["template"]["spec"]["containers"]
     if len(containers) != 1 or containers[0]["name"] != "context-mcp" or containers[0]["image"] != expected_image:
         raise ValueError("Deployed Door image differs from approved source")
+    key_digest = deployment["spec"]["template"]["metadata"]["annotations"].get("adp.dev/door-verification-keys")
+    if not isinstance(key_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", key_digest):
+        raise ValueError("Door identity keys are not recorded in the Deployment")
     pods = read(["kubectl", "get", "pods", "-n", namespace, "-l", "app.kubernetes.io/name=context-mcp", "-o", "json"])["items"]
     if not pods or any(
         len(pod["status"].get("containerStatuses", [])) != 1
@@ -83,6 +86,7 @@ def evidence(env, read):
         **identity,
         "component": "knowledge-door",
         "image_digest": digest,
+        "door_identity_sha256": key_digest,
         "assets": {},
         "produced_at": datetime.now(UTC).isoformat(),
     }

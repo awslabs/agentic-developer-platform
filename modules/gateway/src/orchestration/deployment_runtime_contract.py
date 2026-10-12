@@ -11,7 +11,9 @@ Sha = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 Digest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
 Hash = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Name = Annotated[str, Field(min_length=1, max_length=512)]
-Component = Literal["gateway-backend", "gateway-frontend", "gateway-migrations", "tools-facade", "insights"]
+Component = Literal[
+    "gateway-backend", "gateway-frontend", "gateway-migrations", "tools-facade", "insights", "tools-interceptor", "tools-platform", "knowledge-door"
+]
 
 
 class StrictEvidence(BaseModel):
@@ -33,6 +35,14 @@ class ReleaseArtifact(StrictEvidence):
     resource_id: Name
     component: Component
     image_digest: Digest | None = None
+    lambda_version: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
+    code_sha256: str | None = Field(default=None, pattern=r"^[A-Za-z0-9+/]{43}=$")
+    gateway_id: Name | None = None
+    gateway_url: Name | None = None
+    target_ids: list[Name] = Field(default_factory=list, max_length=32)
+    target_sync_revision: Hash | None = None
+    tools_list_sha256: Hash | None = None
+    door_identity_sha256: Hash | None = None
     assets: dict[Name, Hash] = Field(default_factory=dict, max_length=256)
     produced_at: datetime
 
@@ -46,6 +56,23 @@ class ReleaseArtifact(StrictEvidence):
             for path in self.assets:
                 if path.startswith("/") or ".." in path.split("/") or "\\" in path or any(ord(c) < 32 for c in path):
                     raise ValueError("unsafe build artifact path")
+        elif self.component == "tools-interceptor":
+            if self.image_digest is not None or self.assets or not self.lambda_version or not self.code_sha256:
+                raise ValueError("interceptor release requires a numbered Lambda version and code hash")
+        elif self.component == "tools-platform":
+            if (
+                self.image_digest is not None
+                or self.assets
+                or not self.gateway_id
+                or not self.gateway_url
+                or not self.target_ids
+                or not self.target_sync_revision
+                or not self.tools_list_sha256
+            ):
+                raise ValueError("gateway release requires target sync and discovery evidence")
+        elif self.component == "knowledge-door":
+            if self.image_digest is None or self.assets or not self.door_identity_sha256:
+                raise ValueError("Door release requires its image and identity-key digest")
         elif self.component == "insights":
             if (
                 not self.assets
@@ -63,6 +90,14 @@ class RuntimeComponent(StrictEvidence):
     actual_revision: Sha
     artifact_hash: Hash
     image_digest: Digest | None = None
+    lambda_version: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
+    code_sha256: str | None = Field(default=None, pattern=r"^[A-Za-z0-9+/]{43}=$")
+    gateway_id: Name | None = None
+    gateway_url: Name | None = None
+    target_ids: list[Name] = Field(default_factory=list, max_length=32)
+    target_sync_revision: Hash | None = None
+    tools_list_sha256: Hash | None = None
+    door_identity_sha256: Hash | None = None
     healthy: Literal[True]
     evidence_ref: Name
     observed_at: datetime
@@ -79,6 +114,23 @@ class RuntimeComponent(StrictEvidence):
         if self.component == "gateway-frontend":
             if self.asset_count == 0 or self.image_digest is not None:
                 raise ValueError("frontend runtime must verify published build bytes")
+        elif self.component == "tools-interceptor":
+            if self.image_digest is not None or not self.lambda_version or not self.code_sha256 or self.pod_uids:
+                raise ValueError("interceptor runtime requires the serving Lambda alias and version hash")
+        elif self.component == "tools-platform":
+            if (
+                self.image_digest is not None
+                or not self.gateway_id
+                or not self.gateway_url
+                or not self.target_ids
+                or not self.target_sync_revision
+                or not self.tools_list_sha256
+                or self.pod_uids
+            ):
+                raise ValueError("gateway runtime requires target sync and discovery evidence")
+        elif self.component == "knowledge-door":
+            if self.image_digest is None or not self.pod_uids or not self.door_identity_sha256:
+                raise ValueError("Door runtime requires serving pods and identity-contract evidence")
         elif self.component == "insights":
             if self.image_digest is None or not self.pod_uids or self.migration_head is not None or self.asset_count == 0:
                 raise ValueError("insights runtime requires serving pods and infrastructure evidence")

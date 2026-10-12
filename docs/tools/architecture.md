@@ -543,7 +543,7 @@ the D3 adapters.
 
 | Component | Paths → component (`components_for_paths`) | Deploy workflow | D3 adapter | Story |
 |---|---|---|---|---|
-| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS and targets; Identity providers later) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (`tools/list` smoke later) | `agentcore-gateway-verification` (pending TLS-C04) | TLS-C01, C02, C05, C04 |
+| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS and targets; Identity providers later) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (`tools/list` smoke later) | `agentcore-gateway-verification` (registered; release evidence pending) | TLS-C01, C02, C05, C04 |
 | `tools-facade` (service: image → ECR, Deployment `tools-facade`, own IRSA) | `modules/tools/facade/**` | `tools-facade-deploy.yml` → `deploy.sh --facade` (build, test, push, roll; D3 health) | `tools-facade-health-verification` | TLS-C07, C04, S10 |
 | `tools-interceptor` (Lambda) | `modules/tools/interceptor/**` | `tools-interceptor-deploy.yml` → `deploy.sh --interceptor` (publish version, promote `live` alias; rollback = alias flip) | `lambda-version-verification` | TLS-C03, C04 |
 | tool Lambdas | `modules/tools/agentcore/**` | `shared-agentcore-tools-deploy.yml` (extended from plan-only) | `lambda-version-verification` | TLS-S05 |
@@ -552,11 +552,50 @@ the D3 adapters.
 | frontend | `modules/gateway/frontend/**` | `gateway-frontend-deploy.yml` | `gateway-health-verification` | existing |
 | live evidence | — | `tools-live-evaluation.yml` (dispatch-only; headless MCP client as test users) | — | TLS-C06 |
 
+**D3 tool verification (TLS-C04; code present, live evidence pending).** The controller registers
+`agentcore-gateway-verification`, `lambda-version-verification`, `door-identity-verification`
+and `tools-facade-health-verification`. Each reads the actual target using the approved,
+registered vault role, requires an authenticated release artifact from the pinned workflow,
+and records component-specific facts in a bounded `DeploymentReceipt`; a successful workflow or
+generic health check does not set `runtime_verified` by itself. No rollback adapter is registered.
+
+- **Gateway:** confirm the live AgentCore ID, ARN, URL and `READY` state, enumerate the
+  reviewed target IDs, compare their `lastSynchronizedAt` fingerprint with
+  `target_sync_revision`, then sign a `tools/list` request to that gateway and compare
+  its canonical tool-list SHA-256 with `tools_list_sha256`. A different live gateway,
+  sync or listing blocks with `deployment_runtime_mismatch`.
+- **Lambda:** read alias `live` and its numbered version, reject weighted routing,
+  then require the qualified function ARN, published `CodeSha256` and ready state to
+  match the release's `lambda_version` and `code_sha256`. A different digest blocks
+  with `deployment_runtime_mismatch`.
+- **Door:** require the release image digest on its Deployment and serving pods,
+  the release's `door_identity_sha256` in the Deployment annotation, and an identity
+  probe rejecting an invalid assertion. The release producer records that key hash;
+  the manifest now preserves the annotation instead of overwriting it.
+- **Façade:** require its reviewed Deployment and serving pods at the release image
+  digest, an HTTP 200 from `/healthz`, a nonempty `tools/list` response through the
+  façade service, and an unchanged Deployment after probing. The future service
+  must expose a named `http` port and `/mcp` for this probe; TLS-S10 has not yet
+  delivered that service.
+
+**Producer and permission boundary:** the current platform workflow publishes
+neither the engine release envelope nor `target_sync_revision` or
+`tools_list_sha256`. Its deploy role cannot invoke the gateway: the resource policy
+permits only the gateway caller role. The runtime reader intentionally fails closed
+without those fields or permission. The platform owner must provide an approved
+way to capture actual discovery under an authorized role before D3 can verify a
+platform deployment; this change neither relaxes the gateway policy nor claims
+that the dev/L1 receipt was produced. The interceptor workflow binds its alias
+readback to the trusted run and target context before uploading the full engine
+release envelope. Its D3 path still needs an enabled manifest entry and an
+approved dev connection; neither was verified here. The engine and
+protected-environment reviewer own deployment and live acceptance.
+
 **Façade handoff and rollback (TLS-C07; not yet deployed).** The engine maps façade source, its release
 helper and the deploy workflow to `tools-facade`; the CI workflow alone does not cause a deployment. The
 packaged façade manifest entry names `tools-facade-health-verification` but stays `unresolved`: the
 environment owner must verify its dev connection/target and pin the reviewed definition/release before
-enabling it. TLS-C08 must supply the `deploy.sh --facade` stage and TLS-C04 must register the D3 adapter;
+enabling it. TLS-C08 must supply the `deploy.sh --facade` stage; TLS-C04 registers the D3 adapter, but
 a valid workflow receipt is not live proof of `/healthz`, gateway `tools/list`, or running pod digest.
 
 Manual `workflow_dispatch` may set `rollback_to_digest` to a previous `sha256:` image digest in the
