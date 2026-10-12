@@ -222,7 +222,8 @@ async def authorize(session, node, plan, spec, binding, provider, *, exclude_cur
         policy=policy,
         plan_version=plan.version,
         node=node,
-        principal_user_id=policy.principal_id,
+        # The canonical users.id resolved by evaluation_inputs, never the raw sub.
+        principal_user_id=marker.get("principal_user_id") or policy.principal_id,
         credential_scope=CredentialScope.SCOPED,
         spend=SpendObservation(total_usd=meter.total_usd if meter else None),
     )
