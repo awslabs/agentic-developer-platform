@@ -49,3 +49,35 @@ the producer role's single added protected POST route through app-owned Terrafor
 The API exposes the resulting proposal through the ordinary lifecycle flow;
 infrastructure apply still needs its own exact-plan approval. A completed proposal
 does not establish a running cluster or workspace readiness.
+
+
+## Historical Oregon pricing refusal
+
+A bounded variant covers the pinned historical Oregon guard's exact refusal
+that pricing was available only for `us-east-1`. The original directory must
+contain exactly the binary plan, its JSON rendering and inventory, plus the
+original refusal diagnostics. Estimate and authorization reports are recorded
+as derived outputs in `pricing_revalidation`; they are never described as
+retained files.
+
+The inert owner probe reproduces the historical refusal, then reruns the guard
+with only `scripts/check_workspace_plan.py` and `regional-pricing.json` replaced.
+Terraform sources, provider locks, ownership checks and all other recipe files
+must be unchanged. The corrected guard validates the binary plan and must
+reproduce the original inventory exactly. The observation binds both module
+hashes, replacement hashes, original artifacts and derived report hashes.
+
+Completion verifies this transition against its packaged maintained source and
+reproduces the entire observation before archiving anything. It preserves the
+original directory, copies the original plan and inventory, overlays only the
+two approved pricing files, and writes only the missing reports. Normal final
+provider checks and ordinary apply approval remain required. This variant is
+limited to the recorded Oregon refusal, not arbitrary failures or regions.
+
+For a workspace outside the management region, the owner uses enrollment's
+`management_region` for EKS audit and the protected authority table, and the
+provider region for workspace observations. Pass the completed regional runtime
+maintenance receipt as `maintenance_receipt` to bind the installed immutable
+policy, original worker image, installation and release. The policy must predate
+and match the original pod's exact mount. All original provenance, backend
+absence, expiry and fresh approval requirements still apply.

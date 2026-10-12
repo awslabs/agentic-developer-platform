@@ -142,7 +142,10 @@ def probe_job(template, *, namespace, claim_name, identity, run_id, completion=F
                         },
                         {
                             "name": "temporary",
-                            "emptyDir": {"medium": "Memory", "sizeLimit": "1Mi"},
+                            "emptyDir": {
+                                "medium": "Memory",
+                                "sizeLimit": "16Mi" if completion else "1Mi",
+                            },
                         },
                     ],
                 },

@@ -69,3 +69,36 @@ def test_protected_evidence_read_refuses_changed_or_expired_records(monkeypatch,
         else:
             with pytest.raises(ValueError):
                 owner.read_evidence(identity)
+
+
+@pytest.mark.parametrize("change", [None, "region", "extra-source", "retained-derived", "plan", "digest", "same-source"])
+def test_pricing_evidence_distinguishes_retained_files_from_derived_reports(change):
+    from src.shared.domain_planning_recovery import _retained_saved_files
+
+    original = {"workspace.tfplan", "workspace-plan.json", "workspace-inventory.json"}
+    derived = {"workspace-estimate.json", "workspace-authorization.proposed.json"}
+    files = {name: "a" * 64 for name in original | derived}
+    pricing = dict(
+        version=1,
+        original_files={name: files[name] for name in original},
+        replacements={"scripts/check_workspace_plan.py": "b" * 64, "regional-pricing.json": "c" * 64},
+        original_module_sha256="d" * 64,
+        corrected_module_sha256="e" * 64,
+        refusal_sha256="f" * 64,
+    )
+    observation = {"files": files, "pricing_revalidation": pricing}
+    boundary = {"entries": {"review/" + name: {"kind": "file", "sha256": files[name]} for name in original}}
+    value = {"region": "us-west-2"}
+    if change == "region":
+        value["region"] = "us-east-1"
+    elif change == "extra-source":
+        pricing["replacements"]["main.tf"] = "a" * 64
+    elif change == "retained-derived":
+        boundary["entries"]["review/workspace-estimate.json"] = {"kind": "file", "sha256": "a" * 64}
+    elif change == "plan":
+        pricing["original_files"]["workspace.tfplan"] = "b" * 64
+    elif change == "digest":
+        pricing["refusal_sha256"] = "invalid"
+    elif change == "same-source":
+        pricing["corrected_module_sha256"] = pricing["original_module_sha256"]
+    assert _retained_saved_files(boundary, observation, value) is (change is None)

@@ -22,6 +22,7 @@ from .terraform import (
     require_owned_networking,
     sha,
     source_digest,
+    workspace_source,
 )
 
 
@@ -59,23 +60,60 @@ def stage_saved_plan(root, identity, receipt):
         raise LifecycleRefused("saved plan private root ownership differs")
     source = private / hashlib.sha256(canonical(list(identity)).encode()).hexdigest()
     entries = saved_plan_snapshot(source)
+    observation = boundary["observation"]
+    pricing = observation.get("pricing_revalidation")
+    retained = SAVED_PLAN_FILES
+    derived = {}
+    if pricing:
+        from .pricing_plan_validation import (
+            ORIGINAL_FILES,
+            reproduce_pricing,
+            verify_transition,
+        )
+
+        retained = ORIGINAL_FILES
+        try:
+            replacements = verify_transition(source / "module", workspace_source())
+            if (
+                replacements != pricing["replacements"]
+                or source_digest(source / "module") != pricing["original_module_sha256"]
+                or maintained_digest() != pricing["corrected_module_sha256"]
+            ):
+                raise ValueError("pricing source differs from protected inspection")
+        except (ValueError, KeyError) as exc:
+            raise LifecycleRefused("saved pricing source transition refused") from exc
     if (
         entries != boundary["entries"]
         or hashlib.sha256(canonical(entries).encode()).hexdigest() != boundary["sha256"]
-        or source_digest(source / "module") != maintained_digest()
+        or (not pricing and source_digest(source / "module") != maintained_digest())
         or any(
             sha(source / "review" / name) != boundary["observation"]["files"][name]
-            for name in SAVED_PLAN_FILES
+            for name in retained
         )
     ):
         raise LifecycleRefused("saved proposal differs from protected owner inspection")
+    if pricing:
+        try:
+            reproduced, derived = reproduce_pricing(source)
+            if reproduced != observation:
+                raise ValueError("pricing observation changed")
+        except ValueError as exc:
+            raise LifecycleRefused(
+                "saved pricing reports differ from owner evidence"
+            ) from exc
     suffix = hashlib.sha256(receipt["reauthorization_id"].encode()).hexdigest()
     archive = source.with_name(source.name + ".completed-from-" + suffix)
     if archive.exists() or archive.is_symlink():
         raise LifecycleRefused("saved proposal was already staged for completion")
-    copy_bytes = sum(
-        path.stat().st_size for path in (source / "module").rglob("*") if path.is_file()
-    ) + sum((source / "review" / name).stat().st_size for name in SAVED_PLAN_FILES)
+    copy_bytes = (
+        sum(
+            path.stat().st_size
+            for path in (source / "module").rglob("*")
+            if path.is_file()
+        )
+        + sum((source / "review" / name).stat().st_size for name in retained)
+        + sum(map(len, derived.values()))
+    )
     copy_bytes += (source / "workspace.tfvars.json").stat().st_size
     if shutil.disk_usage(source).free < copy_bytes + (64 << 20):
         raise LifecycleRefused(
@@ -92,8 +130,17 @@ def stage_saved_plan(root, identity, receipt):
     )
     (directory / "workspace.tfvars.json").chmod(0o400)
     (directory / "review").mkdir(mode=0o700)
-    for name in SAVED_PLAN_FILES:
+    for name in retained:
         shutil.copyfile(archive / "review" / name, directory / "review" / name)
+    if pricing:
+        from .pricing_plan_validation import replacement_bytes
+
+        for name, content in replacement_bytes().items():
+            (directory / "module" / name).write_bytes(content)
+        for name, content in derived.items():
+            (directory / "review" / name).write_bytes(content)
+        if source_digest(directory / "module") != maintained_digest():
+            raise LifecycleRefused("staged pricing source differs")
     # Never copy .aws, environment files, or any original execution credential.
     if saved_plan_snapshot(archive) != entries:
         raise LifecycleRefused("original saved proposal changed while being preserved")
@@ -188,7 +235,14 @@ def finish(
             "reauthorization_id": receipt["reauthorization_id"],
             "original_key": receipt["original_key"],
             "source_fence": receipt["source_fence"],
-            "original_files": observation["files"],
+            "original_files": observation.get("pricing_revalidation", {}).get(
+                "original_files", observation["files"]
+            ),
+            **(
+                {"pricing_revalidation": observation["pricing_revalidation"]}
+                if "pricing_revalidation" in observation
+                else {}
+            ),
         },
     }
 

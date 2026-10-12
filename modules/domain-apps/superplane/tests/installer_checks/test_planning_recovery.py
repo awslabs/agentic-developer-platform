@@ -505,9 +505,10 @@ def test_backend_observation_does_not_convert_uncertainty_to_absence(
         owner.empty_initial_backend(session, backend, target)
 
 
+@pytest.mark.parametrize("maintenance", [False, True])
 @pytest.mark.parametrize("lock_refusal", [False, True, "socket", "saved"])
 def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
-    collection, tmp_path, monkeypatch, lock_refusal
+    collection, tmp_path, monkeypatch, lock_refusal, maintenance
 ):
     from workspace_provisioning.terraform import copy_source
     from workspace_provisioning.planning_boundary import snapshot, inspection_documents
@@ -689,6 +690,28 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
         monkeypatch.setattr(
             owner.subprocess, "check_output", lambda *args, **kw: "same-revision"
         )
+    if maintenance:
+        import copy
+
+        c.original["release_id"] = "original-release"
+        for key in ("account_id", "region", "cluster", "org_id", "adp_org_id"):
+            c.original["environment"][key] = "original-" + key
+        c.pod["metadata"] = {"creationTimestamp": "2026-01-02T00:00:00Z"}
+        c.objects["configmap"]["metadata"]["creationTimestamp"] = "2026-01-01T00:00:00Z"
+        release = {
+            "images": {"superplane-paid-worker": container["image"].rsplit("@", 1)[-1]}
+        }
+        kwargs["maintenance_receipt"] = {
+            "status": "maintenance-complete",
+            "installation_id": c.original["installation_id"],
+            "release_id": owner.contract().digest(release),
+            "release_lock": release,
+            "environment": copy.deepcopy(c.original["environment"]),
+            "maintenance": {
+                "worker": container["image"],
+                "regional_policy": "original-policy",
+            },
+        }
     checked = []
 
     def observe(session, backend, selected):
@@ -712,7 +735,56 @@ def test_owner_attests_partial_init_only_with_bound_policy_and_backend(
     assert proof["planning_started"] is (lock_refusal == "saved")
     if lock_refusal == "saved":
         assert proof["apply_started"] is False
-    c.objects["configmap"]["metadata"]["uid"] = "replacement"
+    if maintenance:
+        c.objects["configmap"]["metadata"]["creationTimestamp"] = "2026-01-03T00:00:00Z"
+    else:
+        c.objects["configmap"]["metadata"]["uid"] = "replacement"
     with pytest.raises(ValueError):
         c.run(**kwargs)
     assert checked == [True]
+
+
+def test_completion_probe_program_fits_linux_single_argument_limit():
+    from installation.planning_probe import probe_program
+
+    program = probe_program("org", "workspace", "operation", completion=True)
+    assert len(program.encode()) < 128 * 1024 - 1
+    captured = []
+    exec(program, {"exec": captured.append})
+    assert len(captured) == 1
+    decoded = captured[0].decode()
+    assert "reproduce_pricing" in decoded
+    assert "regional-pricing.json" in decoded
+    compile(decoded, "inert_probe", "exec")
+
+
+def test_original_pod_audit_uses_management_region(provenance):
+    session, _, args = provenance
+    original_client = session.client
+    calls = []
+
+    def client(service, **kwargs):
+        calls.append((service, kwargs))
+        return original_client(service)
+
+    session.client = client
+    pod, _ = source_pod(session, **args, management_region="us-west-2")
+    assert pod["metadata"]["uid"] == "original-uid"
+    assert calls == [("logs", {"region_name": "us-west-2"})]
+
+
+def test_collection_uses_separate_management_region(collection):
+    c = collection
+    c.setup.doc["management_region"] = "us-west-2"
+    original_client = c.setup.session.client
+    calls = []
+
+    def client(service, **kwargs):
+        calls.append((service, kwargs))
+        return original_client(service, **kwargs)
+
+    c.setup.session.client = client
+    c.run()
+    assert ("eks", {"region_name": "us-west-2"}) in calls
+    assert ("dynamodb", {"region_name": "us-west-2"}) in calls
+    assert ("sts", {"region_name": "us-east-1"}) in calls

@@ -16,6 +16,42 @@ def record_id(identity):
     return "sppr1:" + digest({key: identity[key] for key in IDENTITY})
 
 
+def _retained_saved_files(boundary, observation, value):
+    """Derived pricing reports are distinct from the three retained artifacts."""
+    import re
+
+    files = observation.get("files", {})
+    pricing = observation.get("pricing_revalidation")
+    if pricing is None:
+        return all(boundary.get("entries", {}).get("review/" + name) == {"kind": "file", "sha256": digest} for name, digest in files.items())
+    original = {"workspace.tfplan", "workspace-plan.json", "workspace-inventory.json"}
+    derived = {"workspace-estimate.json", "workspace-authorization.proposed.json"}
+    if (
+        not isinstance(pricing, dict)
+        or set(pricing) != {"version", "original_files", "replacements", "original_module_sha256", "corrected_module_sha256", "refusal_sha256"}
+        or pricing.get("version") != 1
+        or value.get("region") != "us-west-2"
+        or not isinstance(pricing.get("original_files"), dict)
+        or set(pricing["original_files"]) != original
+        or not isinstance(pricing.get("replacements"), dict)
+        or set(pricing["replacements"]) != {"scripts/check_workspace_plan.py", "regional-pricing.json"}
+        or any(
+            not isinstance(v, str) or not re.fullmatch(r"[a-f0-9]{64}", v)
+            for v in [
+                pricing["original_module_sha256"],
+                pricing["corrected_module_sha256"],
+                pricing["refusal_sha256"],
+                *pricing["replacements"].values(),
+            ]
+        )
+        or pricing["original_module_sha256"] == pricing["corrected_module_sha256"]
+        or any(pricing["original_files"][name] != files.get(name) for name in original)
+        or any("review/" + name in boundary.get("entries", {}) for name in derived)
+    ):
+        return False
+    return all(boundary.get("entries", {}).get("review/" + name) == {"kind": "file", "sha256": files[name]} for name in original)
+
+
 def validate(value, *, completion=False):
     if not isinstance(value, dict):
         raise ValueError("planning owner evidence unavailable")
@@ -63,7 +99,7 @@ def validate(value, *, completion=False):
                 "workspace-authorization.proposed.json",
             }
             or any(not isinstance(v, str) or not re.fullmatch(r"[a-f0-9]{64}", v) for v in files.values())
-            or any(boundary.get("entries", {}).get("review/" + name) != {"kind": "file", "sha256": digest} for name, digest in files.items())
+            or not _retained_saved_files(boundary, observation, value)
             or any(observation.get("target", {}).get(k) != value[k] for k in ("account_id", "org_id", "workspace_id"))
             or observation.get("target", {}).get("aws_region") != value["region"]
         ):

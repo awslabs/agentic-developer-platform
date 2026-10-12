@@ -192,3 +192,76 @@ def test_final_receipts_exist_only_after_all_current_preflights(
             assert sha(review / "workspace.tfplan") == plan_hash
     finally:
         sys.path[:] = old_path
+
+
+@pytest.mark.parametrize(
+    "change", [None, "terraform", "derived", "replacement", "module-digest"]
+)
+def test_pricing_completion_preserves_three_originals_and_checks_owner_evidence(
+    saved_preparation, monkeypatch, change
+):
+    from workspace_provisioning import pricing_plan_validation as pricing
+    from workspace_provisioning.terraform import maintained_digest, source_digest
+
+    directory, *_ = saved_preparation
+    corrected_digest = maintained_digest()
+    (directory / "module/regional-pricing.json").unlink()
+    guard = directory / "module/scripts/check_workspace_plan.py"
+    guard.write_text("historical guard")
+    monkeypatch.setattr(pricing, "OLD_GUARD_SHA256", sha(guard))
+    reviewed = receipt(directory)
+    derived = {
+        name: (directory / "review" / name).read_bytes()
+        for name in pricing.DERIVED_FILES
+    }
+    for name in pricing.DERIVED_FILES:
+        (directory / "review" / name).unlink()
+    proof = json.loads(reviewed["proof"])
+    boundary = proof["preparation_boundary"]
+    boundary["entries"] = saved_plan_snapshot(directory)
+    boundary["sha256"] = digest(boundary["entries"])
+    observation = boundary["observation"]
+    observation["pricing_revalidation"] = {
+        "replacements": {
+            name: sha(pricing.workspace_source() / name)
+            for name in pricing.REPLACEMENTS
+        },
+        "original_module_sha256": source_digest(directory / "module"),
+        "corrected_module_sha256": corrected_digest,
+    }
+    import copy
+
+    reproduced = copy.deepcopy(observation)
+    monkeypatch.setattr(pricing, "reproduce_pricing", lambda *_: (reproduced, derived))
+    if change == "terraform":
+        (directory / "module/main.tf").write_text("changed")
+    elif change == "derived":
+        reproduced["files"]["workspace-estimate.json"] = "e" * 64
+    elif change == "replacement":
+        observation["pricing_revalidation"]["replacements"]["regional-pricing.json"] = (
+            "e" * 64
+        )
+    elif change == "module-digest":
+        observation["pricing_revalidation"]["corrected_module_sha256"] = "e" * 64
+    reviewed["proof"] = json.dumps(proof)
+    if change:
+        with pytest.raises(LifecycleRefused):
+            stage_saved_plan(
+                directory.parent.parent, ("org", "workspace", "operation"), reviewed
+            )
+        assert directory.is_dir()
+        assert not list(directory.parent.glob("*.completed-from-*"))
+        return
+    staged = stage_saved_plan(
+        directory.parent.parent, ("org", "workspace", "operation"), reviewed
+    )
+    (archive,) = directory.parent.glob(directory.name + ".completed-from-*")
+    assert saved_plan_snapshot(archive) == boundary["entries"]
+    assert {p.name for p in (archive / "review").iterdir()} == pricing.ORIGINAL_FILES
+    assert {p.name for p in (staged / "review").iterdir()} == SAVED_PLAN_FILES
+    assert source_digest(staged / "module") == corrected_digest
+    assert not (staged / ".aws").exists()
+    for name in pricing.ORIGINAL_FILES:
+        assert (staged / "review" / name).read_bytes() == (
+            archive / "review" / name
+        ).read_bytes()

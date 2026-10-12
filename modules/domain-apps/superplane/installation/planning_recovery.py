@@ -53,10 +53,16 @@ print(json.dumps({str(p.relative_to(r)):hashlib.sha256(p.read_bytes()).hexdigest
     )
 
 
-def source_pod(session, *, cluster, namespace, name, uid, acquired_at, now):
+def source_pod(
+    session, *, cluster, namespace, name, uid, acquired_at, now, management_region=None
+):
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,252}", name))
     require(now - timedelta(hours=24) < acquired_at < now - timedelta(minutes=15))
-    client = session.client("logs")
+    client = (
+        session.client("logs", region_name=management_region)
+        if management_region
+        else session.client("logs")
+    )
     group = f"/aws/eks/{cluster}/cluster"
     events = []
     for page in client.get_paginator("filter_log_events").paginate(
@@ -129,10 +135,12 @@ def collect(
     image_sources=source_hashes,
     source_root=None,
     completion=False,
+    maintenance_receipt=None,
 ):
     schema = contract()
     value = schema.validate(enrollment["authority"])
     region, account = value["region"], value["account_id"]
+    management_region = enrollment.get("management_region", region)
     caller = session.client("sts", region_name=region).get_caller_identity()
     owner = enrollment["operator_role_arn"]
     require(
@@ -150,14 +158,14 @@ def collect(
         original["installation_id"] == value["installation_id"]
         and original["status"] == "installed-and-verified"
     )
-    cluster = session.client("eks", region_name=region).describe_cluster(
+    cluster = session.client("eks", region_name=management_region).describe_cluster(
         name=enrollment["management_cluster"]
     )["cluster"]
     configured = installed_config(enrollment["gateway_namespace"], cluster)
     table = f"adp-{enrollment['environment']}-superplane-provider-authorities"
     require(configured["ADP_DOMAIN_PROVIDER_AUTHORITY_TABLE"] == table)
     stored = (
-        session.client("dynamodb", region_name=region)
+        session.client("dynamodb", region_name=management_region)
         .get_item(
             TableName=table,
             Key={"record_id": {"S": value["credential_id"]}},
@@ -261,15 +269,22 @@ def collect(
     boundary = None
     if completion:
         from workspace_provisioning.saved_plan_validation import SAVED_PLAN_RUNTIME
+        from workspace_provisioning.pricing_plan_validation import PRICING_RUNTIME
+
+        runtime_pins = (
+            PRICING_RUNTIME
+            if report.get("saved_plan", {}).get("pricing_revalidation")
+            else SAVED_PLAN_RUNTIME
+        )
 
         require(report["operation_directory_exists"] and report.get("saved_plan"))
         require(not descriptor.get("attempt_extension"))
         require(
             {
                 name: hashlib.sha256((root / name).read_bytes()).hexdigest()
-                for name in SAVED_PLAN_RUNTIME
+                for name in runtime_pins
             }
-            == SAVED_PLAN_RUNTIME
+            == runtime_pins
         )
         boundary = {
             "kind": "saved-plan-finalization-v1",
@@ -340,6 +355,11 @@ def collect(
         uid=descriptor["workload_binding"],
         acquired_at=acquired,
         now=now,
+        **(
+            {"management_region": management_region}
+            if management_region != region
+            else {}
+        ),
     )
     container = pod["spec"]["containers"][0]
     mount = next(m for m in container["volumeMounts"] if m["mountPath"] == "/run/state")
@@ -397,14 +417,52 @@ def collect(
         )
 
         settings = original["environment"]["paid_worker"]
+        if maintenance_receipt is not None:
+            require(
+                maintenance_receipt.get("status") == "maintenance-complete"
+                and not maintenance_receipt.get("remote_lock")
+                and not maintenance_receipt.get("lock_attempt")
+                and maintenance_receipt.get("installation_id")
+                == original["installation_id"]
+                and maintenance_receipt.get("release_id")
+                == schema.digest(maintenance_receipt.get("release_lock"))
+                and maintenance_receipt.get("release_lock", {})
+                .get("images", {})
+                .get("superplane-paid-worker")
+                == container["image"].rsplit("@", 1)[-1]
+                and all(
+                    maintenance_receipt.get("environment", {}).get(k)
+                    == original["environment"][k]
+                    for k in (
+                        "account_id",
+                        "region",
+                        "cluster",
+                        "namespace",
+                        "org_id",
+                        "adp_org_id",
+                    )
+                )
+                and maintenance_receipt.get("maintenance", {}).get("worker")
+                == container["image"]
+            )
+            settings = maintenance_receipt["environment"]["paid_worker"]
+            require(
+                maintenance_receipt["maintenance"].get("regional_policy")
+                == settings["lifecycle_policy_configmap"]
+            )
         policy = obj("configmap", settings["lifecycle_policy_configmap"])
         raw = policy["data"]["lifecycle.json"]
         require(
             policy.get("immutable") is True
             and hashlib.sha256(raw.encode()).hexdigest()
             == settings["lifecycle_policy_sha256"]
-            and policy["metadata"]["uid"]
-            == original["lifecycle_foundations"]["ConfigMap"]["uid"]
+            and (
+                policy["metadata"]["uid"]
+                == original["lifecycle_foundations"]["ConfigMap"]["uid"]
+                if maintenance_receipt is None
+                else policy["metadata"]["creationTimestamp"]
+                <= pod["metadata"]["creationTimestamp"]
+            )
         )
         policy_mount = next(
             m for m in container["volumeMounts"] if m["mountPath"] == "/run/policy"
@@ -425,7 +483,14 @@ def collect(
             ]
             == ["/run/policy/lifecycle.json"]
         )
-        config = json.loads(raw)["tenants"][value["org_id"]]["runtime"]
+        from workspace_provisioning.lifecycle_policy import select_policy
+
+        document = json.loads(raw)
+        config = (
+            select_policy(document, value["org_id"], value["workspace_id"]).runtime
+            if "workspace_policies" in document
+            else document["tenants"][value["org_id"]]["runtime"]
+        )
         target = {
             "account_id": account,
             "aws_region": region,
@@ -440,8 +505,16 @@ def collect(
                 verify_saved_entries,
             )
 
-            verifier = verify_saved_entries
             observation = boundary["observation"]
+            pricing = observation.get("pricing_revalidation")
+            if pricing:
+                from workspace_provisioning.pricing_plan_validation import (
+                    verify_pricing_entries,
+                )
+
+                verifier = verify_pricing_entries
+            else:
+                verifier = verify_saved_entries
             require(
                 observation.get("offline_guard_passed") is True
                 and observation.get("initial_create_only") is True
@@ -451,7 +524,9 @@ def collect(
                 all(
                     boundary["entries"].get("review/" + name)
                     == {"kind": "file", "sha256": digest}
-                    for name, digest in observation["files"].items()
+                    for name, digest in (
+                        pricing["original_files"] if pricing else observation["files"]
+                    ).items()
                 )
             )
         elif boundary["kind"] == "provider-lock-refusal-v1":
@@ -594,7 +669,12 @@ def empty_initial_backend(session, backend, target):
 def _publish(enrollment, evidence, session):
     """Call only with collect()'s fresh result while holding the installer lock."""
     schema = contract()
-    client = session.client("dynamodb", region_name=enrollment["authority"]["region"])
+    client = session.client(
+        "dynamodb",
+        region_name=enrollment.get(
+            "management_region", enrollment["authority"]["region"]
+        ),
+    )
     table = f"adp-{enrollment['environment']}-superplane-provider-authorities"
     item = {
         "record_id": {"S": evidence["record_id"]},
@@ -630,6 +710,7 @@ def record(
     check_only=True,
     source_root=None,
     completion=False,
+    maintenance_receipt=None,
 ):
     require(
         installer.receipt.get("remote_lock")
@@ -643,6 +724,7 @@ def record(
         session,
         source_root=source_root,
         completion=completion,
+        maintenance_receipt=maintenance_receipt,
     )
     if check_only:
         return {
