@@ -112,7 +112,15 @@ async def recover_one(session, *, node, dispatch, envelope, config, store):
         or source.get("issue") != issue_number_for_dispatch(node.issue_ref)
         or source.get("installation_id") != dispatch.get("installation_id")
         or source.get("provider_repository_id") != dispatch.get("provider_repository_id")
-        or await _latest_approval_decision_id(session, org_id=node.org_id, flow_id=node.flow_id) != root
+    ):
+        raise ValueError("protected_dispatch_assignment_changed")
+    # The approval recorded at dispatch stays valid while the node's lineage keeps
+    # it (#7535); a newer approval from an unrelated amendment is not a change of
+    # assignment.
+    from .plan_lineage import approval_authorizes_node
+
+    if await _latest_approval_decision_id(session, org_id=node.org_id, flow_id=node.flow_id) != root and not await approval_authorizes_node(
+        session, org_id=node.org_id, flow_id=node.flow_id, node_id=node.id, decision_id=root
     ):
         raise ValueError("protected_dispatch_assignment_changed")
     persona = await accepted_executor_persona(session, node, default=config.persona)

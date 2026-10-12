@@ -749,7 +749,10 @@ async def cycle_services(factory, context):
                 OrchestrationAcceptedPlan.superseded_at.is_(None),
             )
         )
-        if plan is None or plan.version != context.identity.accepted_plan_version:
+        from .plan_lineage import ancestor_plan
+
+        # Amendments that preserved this node keep its cycle alive (#7535).
+        if plan is None or await ancestor_plan(session, plan, context.identity.accepted_plan_version, node_id=context.identity.node_id) is None:
             raise CycleBlockedError("continuation_plan_changed", BlockCode.AUTHORITY_UNVERIFIABLE)
         marker = (plan.plan_document or {}).get("execution_continuation")
         if marker is not None:

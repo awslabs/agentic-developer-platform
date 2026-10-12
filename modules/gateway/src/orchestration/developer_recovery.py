@@ -109,10 +109,22 @@ async def recover_developer(session, node, *, now):
         or execution.node_id != node.id
         or execution.flow_id != node.flow_id
         or execution.cycle != node.attempts
-        or execution.accepted_plan_version != inputs.plan_version
         or execution.status != "concluded"
         or execution.phase != "concluded"
         or execution.pending_action_key
+    ):
+        return "execution_not_settled"
+    from .plan_lineage import execution_plan_matches
+
+    # The failed attempt was admitted under an earlier version; an amendment that
+    # preserved this node does not make its settlement stale (#7535).
+    if not await execution_plan_matches(
+        session,
+        org_id=node.org_id,
+        flow_id=node.flow_id,
+        node_id=node.id,
+        version=execution.accepted_plan_version,
+        current_version=inputs.plan_version,
     ):
         return "execution_not_settled"
     claim = await session.scalar(

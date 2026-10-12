@@ -82,3 +82,24 @@ async def test_changed_definition_of_an_unstarted_node_breaks_its_own_lineage_on
     evaluation = await _node(session, compiled.flow_id, "eval")
     assert await ancestor_plan(session, current, 1, node_id=evaluation.id) is None
     assert (await ancestor_plan(session, current, 1, node_id=story.id)).version == 1
+
+
+async def test_the_approval_recorded_at_dispatch_keeps_authorizing_a_preserved_node(session):
+    from src.orchestration.plan_lineage import approval_authorizes_node
+
+    base = fixtures.base_proposal()
+    compiled = await compile_proposal(session, base, fixtures.approval())
+    story = await _node(session, compiled.flow_id, "story-a")
+    story.state, story.attempts = "running", 1
+    await session.commit()
+    original = await _current(session, compiled.flow_id)
+    root = original.accepted_by_decision_id
+    assert root
+    assert await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=story.id, decision_id=root)
+    await amend_plan(session, flow_id=compiled.flow_id, proposal=fixtures.amended_proposal(extra_gate=False), actor=fixtures.amender())
+    await session.commit()
+    # The newer approval supersedes the plan, not the running story's assignment.
+    assert await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=story.id, decision_id=root)
+    evaluation = await _node(session, compiled.flow_id, "eval")
+    assert not await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=evaluation.id, decision_id=root)
+    assert not await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=story.id, decision_id="unknown")

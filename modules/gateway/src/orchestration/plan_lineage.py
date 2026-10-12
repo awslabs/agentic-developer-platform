@@ -158,6 +158,39 @@ async def _node_preserving_hop(session, plan, *, node_id):
     return base
 
 
+async def approval_authorizes_node(session, *, org_id, flow_id, node_id, decision_id):
+    """Whether the approval `decision_id` still authorizes `node_id`'s dispatch.
+
+    A dispatch records the human approval in force when it was published. Every
+    later amendment adds a newer approval, so "is this the latest approval" is
+    the wrong question for work already in flight: the right one is whether the
+    plan that approval accepted is still in this node's preserved lineage (#7535).
+    """
+    if not decision_id:
+        return False
+    current = await session.scalar(
+        select(OrchestrationAcceptedPlan).where(
+            OrchestrationAcceptedPlan.org_id == org_id,
+            OrchestrationAcceptedPlan.flow_id == flow_id,
+            OrchestrationAcceptedPlan.superseded_at.is_(None),
+        )
+    )
+    if current is None:
+        return False
+    if current.accepted_by_decision_id == decision_id:
+        return True
+    approved = await session.scalar(
+        select(OrchestrationAcceptedPlan).where(
+            OrchestrationAcceptedPlan.org_id == org_id,
+            OrchestrationAcceptedPlan.flow_id == flow_id,
+            OrchestrationAcceptedPlan.accepted_by_decision_id == decision_id,
+        )
+    )
+    if approved is None:
+        return False
+    return await ancestor_plan(session, current, approved.version, node_id=node_id) is not None
+
+
 async def execution_plan_matches(session, *, org_id, flow_id, node_id, version, current_version=None):
     # Common path stays cheap. The caller obtained current_version from the
     # current accepted plan, never from worker-supplied metadata.
