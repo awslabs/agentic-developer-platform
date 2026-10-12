@@ -231,11 +231,19 @@ class MergeServices:
         raw = await authority.protected(node.org_id, run_id)
         if not raw or raw.get("status", {}).get("S") in {"revoked", "cancelled"}:
             raise CycleBlockedError("reviewer_authority_revoked", BlockCode.AUTHORITY_UNVERIFIABLE)
-        if raw.get("status") != {"S": "completed"} or raw.get("terminal_outcome") != {"S": "complete"}:
+        if raw.get("status") != {"S": "completed"}:
+            # The reviewer is still running; it owns the verdict and, when it owns
+            # delivery, the merge. A merged PR with an owning reviewer is the one
+            # case the engine may read ahead: the reviewer finished the mutation.
             from .review_assignment import reviewer_owns_delivery
 
             if not (provider_state.merged and await reviewer_owns_delivery(session, org_id=node.org_id, node_id=node.id, run_id=run_id)):
                 raise CycleBlockedError("reviewer_still_active")
+        # A completed run — `complete` or `failed` — has nothing more to say. A
+        # reviewer that approved the exact head and then exited failed because its
+        # merge was refused used to park the story on `reviewer_still_active` for
+        # good (#7486); the recorded exact-head review below decides instead, and
+        # the observer's finished-without-merge handling (#7472) takes it from there.
         return await load_merge_review(
             session,
             context=context,

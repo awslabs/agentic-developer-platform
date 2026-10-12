@@ -12,7 +12,7 @@ from src.orchestration.models import OrchestrationWorkClaim
 from src.orchestration.reviewer_checks import observe_reviewer_checks
 from src.orchestration.run_reports import OrchestrationRunReport, RunReportError
 from tests.orchestration.test_merge_controller import prepared_merge
-from tests.orchestration.test_review_cycle import tick
+from tests.orchestration.test_review_cycle import ORG, tick
 from tests.orchestration.test_shared_cycle import cycle, pg_server, pg_url, shared, store  # noqa: F401
 
 
@@ -256,3 +256,19 @@ async def test_reviewer_owned_delivery_that_ends_with_failed_checks_hands_off_to
         execution, _, _, _ = await state(ctx)
         assert execution.phase == "repairing", (execution.block_detail, result)
         assert ctx.mutations == []
+
+
+async def test_reviewer_that_approved_then_exited_failed_does_not_park_the_merge(cycle, monkeypatch):  # noqa: F811
+    """An exited reviewer has nothing more to say; the recorded exact-head approval decides (#7486)."""
+    from tests.orchestration.test_merge_controller import tick as merge_tick
+    from tests.orchestration.test_review_cycle import state
+
+    async with prepared_merge(cycle, monkeypatch, reviewer_owned=True) as ctx:
+        run_id = ctx.calls[-1]["message_id"]
+        raw = ctx.store._read(f"TENANT#{ORG}", f"EXEC#{run_id}")
+        raw.update(status={"S": "completed"}, terminal_outcome={"S": "failed"})
+        ctx.store.client.put_item(TableName=ctx.store.table, Item=raw)
+        result = await merge_tick(ctx)
+        execution, _, _, _ = await state(ctx)
+        assert execution.block_detail != "reviewer_still_active", result
+        assert execution.phase == "awaiting_review" and ctx.mutations == []
