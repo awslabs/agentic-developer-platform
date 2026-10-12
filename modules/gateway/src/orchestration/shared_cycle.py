@@ -82,11 +82,27 @@ async def validate_current_report_assignment(session, row):
     claim = await session.get(OrchestrationWorkClaim, identity.claim_id)
     if claim.active_run_id != row.run_id:
         raise RunReportError("execution_assignment_superseded")
-    plan, _ = await shared_marker(session, org_id=row.org_id, flow_id=row.flow_id)
-    from .plan_lineage import ancestor_plan
+    from .shared_policy import is_protected_assignment
 
-    if await ancestor_plan(session, plan, identity.accepted_plan_version, node_id=identity.node_id) is None:
-        raise RunReportError("execution_assignment_superseded")
+    if not await is_protected_assignment(session, row):
+        plan, _ = await shared_marker(session, org_id=row.org_id, flow_id=row.flow_id)
+        from .plan_lineage import ancestor_plan
+
+        if await ancestor_plan(session, plan, identity.accepted_plan_version, node_id=identity.node_id) is None:
+            raise RunReportError("execution_assignment_superseded")
+    else:
+        # A protected dispatch has no continuation marker (#7419). Its fence is the
+        # in-force plan the execution record was admitted under; an amendment that
+        # supersedes that version supersedes the assignment with it.
+        plan = await session.scalar(
+            select(OrchestrationAcceptedPlan).where(
+                OrchestrationAcceptedPlan.org_id == row.org_id,
+                OrchestrationAcceptedPlan.flow_id == row.flow_id,
+                OrchestrationAcceptedPlan.superseded_at.is_(None),
+            )
+        )
+        if plan is None or plan.version != identity.accepted_plan_version:
+            raise RunReportError("execution_assignment_superseded")
     operation = (metadata.get("review_cycle_input") or {}).get("operation_key")
     if operation:
         receipt = await session.get(OrchestrationDecision, receipt_id(operation))

@@ -91,6 +91,59 @@ async def shared_inputs(session, *, org_id, flow_id, lock=False, allow_elapsed_w
     return inputs, marker
 
 
+async def is_protected_assignment(session, assignment) -> bool:
+    """Whether a report-bearing dispatch runs under protected authority rather than a continuation.
+
+    Decided by the flow's accepted authority mode, never by the row's metadata:
+    shared review-cycle dispatches also carry `handoff_expect` fences, so the
+    marker's absence on the row proves nothing. A plan that accepted a shared
+    worker continuation keeps the shared contract even where protected authority
+    is enabled globally.
+    """
+    if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true":
+        return False
+    return not await is_shared_continuation(session, org_id=assignment.org_id, flow_id=assignment.flow_id)
+
+
+async def protected_inputs(session, *, org_id, flow_id, assignment):
+    """Authorize a protected report-bearing run from the in-force policy and its fences (#7419).
+
+    The shared path derives its baseline, role and window from an accepted
+    continuation marker. A protected runtime has none by construction (Terraform
+    forbids continuation together with protected authority), so an `operate` story
+    on it could never start: `/started` and every report route refused with
+    `shared_worker_continuation_disabled`. The same fences still apply here — the
+    flow is active, the policy is in force, the wall clock has not run out — read
+    from protected state instead of the marker. Spend starts from the flow meter the
+    engine prepared at admission, and the resource carries no user role.
+    """
+    if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true":
+        _refuse("protected_authority_disabled")
+    fences = (assignment.dispatch_metadata or {}).get("handoff_expect")
+    if (
+        not isinstance(fences, dict)
+        or fences.get("org_id") != org_id
+        or fences.get("flow_id") != flow_id
+        or fences.get("node_id") != assignment.node_id
+        or fences.get("cycle") != assignment.attempt
+    ):
+        _refuse("protected_assignment_unverifiable")
+    flow = await session.scalar(select(OrchestrationFlow).where(OrchestrationFlow.id == flow_id, OrchestrationFlow.org_id == org_id))
+    if flow is None or flow.state not in {"pending", "running"}:
+        _refuse("protected_flow_not_active")
+    inputs = await load_in_force_policy(session, org_id=org_id, flow_id=flow_id)
+    if inputs.refusal or inputs.policy is None:
+        _refuse("protected_policy_unverifiable")
+    if inputs.policy.expires_at <= datetime.now(UTC):
+        _refuse("policy_expired")
+    from .runtime_policy import flow_started_at
+
+    started = await flow_started_at(session, org_id=org_id, flow_id=flow_id)
+    if started is not None and (datetime.now(UTC) - started).total_seconds() >= inputs.policy.limits.max_wall_clock_seconds:
+        _refuse("wall_clock_limit_exceeded", BlockCode.ATTEMPTS_EXHAUSTED)
+    return inputs, {"mode": "protected_authority", "prior_spend_usd": "0", "worker_role_arn": None, "initial_runs": None}
+
+
 async def initialize_shared_meter(*, org_id, flow_id, policy, marker) -> bool:
     """Seed before the acceptance transaction commits; never call at admission.
 
@@ -438,7 +491,11 @@ async def authorize_shared_model(session, assignment):
     if assignment.terminal_receipt is not None:
         _refuse("run_already_finished")
     node = await session.get(OrchestrationNode, assignment.node_id)
-    inputs, marker = await shared_inputs(session, org_id=assignment.org_id, flow_id=assignment.flow_id)
+    protected = await is_protected_assignment(session, assignment)
+    if protected:
+        inputs, marker = await protected_inputs(session, org_id=assignment.org_id, flow_id=assignment.flow_id, assignment=assignment)
+    else:
+        inputs, marker = await shared_inputs(session, org_id=assignment.org_id, flow_id=assignment.flow_id)
     if node is None or node.org_id != assignment.org_id or node.flow_id != assignment.flow_id or node.attempts != assignment.attempt:
         _refuse("report_scope_changed")
     flow = await session.get(OrchestrationFlow, node.flow_id)
@@ -459,6 +516,11 @@ async def authorize_shared_model(session, assignment):
         **({persona: Action.OPERATE for persona in OPERATIONS_PERSONAS} if operations_executor_enabled() else {}),
     }.get(assignment.persona)
     declared = assignment.dispatch_metadata.get("action")
+    if declared is None and protected:
+        # A protected envelope declares its executor in the accepted graph scope;
+        # the shared `action` field is written only for continuation dispatches.
+        role = (assignment.dispatch_metadata.get("orchestration") or {}).get("executor_role")
+        declared = Action.OPERATE.value if role == "operate" else None
     if action is Action.OPERATE and declared != Action.OPERATE.value:
         _refuse("model_action_unverifiable")
     if declared in {Action.DEVELOP.value, Action.REPAIR.value, Action.REVIEW.value}:
@@ -472,13 +534,21 @@ async def authorize_shared_model(session, assignment):
     meter = await read_flow_meter(org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
     if inputs.policy._budget_enforcement_enabled and (meter is None or meter.total_usd < Decimal(marker["prior_spend_usd"])):
         _refuse("budget_unavailable", BlockCode.BUDGET_EXHAUSTED)
+    if protected:
+        # The same scope dispatch admission established for this run: a credential
+        # bounded to the policy's repositories, or none the provider can express.
+        from .runtime_policy import policy_github_permissions
+
+        scope = CredentialScope.SCOPED if policy_github_permissions(inputs.policy, action) is not None else CredentialScope.UNSCOPABLE
+    else:
+        scope = CredentialScope.USER_GRANTED
     auth = await resolve_authorization_context(
         session,
         policy=inputs.policy,
         plan_version=inputs.plan_version,
         node=node,
         principal_user_id=inputs.policy.principal_id,
-        credential_scope=CredentialScope.USER_GRANTED,
+        credential_scope=scope,
         spend=SpendObservation(total_usd=meter.total_usd if meter else None),
         provider_repository_id=assignment.provider_repository_id,
         expected_invocation_id=assignment.run_id,
@@ -525,7 +595,7 @@ async def authorize_shared_model(session, assignment):
             repository_id=assignment.repo,
             node_address=graph_address(node, flow_slug=flow.slug),
             org_id=node.org_id,
-            aws_role_arn=marker["worker_role_arn"],
+            aws_role_arn=marker.get("worker_role_arn"),
         ),
         inputs.plan_version,
     )
