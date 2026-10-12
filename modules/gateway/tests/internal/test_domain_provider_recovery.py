@@ -8,7 +8,6 @@ import pytest
 
 from src.internal import domain_provider_recovery as owner
 from src.shared.models.audit import AuditLog
-
 from tests.internal.test_domain_dispatch_reauthorization import recovery as recovery
 from tests.internal.test_paid_domain_operation_postgres import (
     ORG,
@@ -427,6 +426,7 @@ async def test_saved_plan_completion_refuses_uncertain_evidence(saved_completion
 async def test_expired_execution_proof_retains_original_producer_after_observer_claim(interrupted):
     from harness_jobs.identity import ResolvedPrincipal
     from harness_jobs.leases import fence_expired_lease
+
     from src.internal.domain_operation_dispatch import paid_operation
 
     paid = interrupted[0]
