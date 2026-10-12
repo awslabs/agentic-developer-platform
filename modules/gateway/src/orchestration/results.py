@@ -406,8 +406,26 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                     # unassigned protected dispatches above. A started worker keeps the
                     # receipt requirement; an unfenced pending claim keeps waiting.
                     fenced = await protected_failure_for_assignment(node=node, dispatch=dispatch)
+                    if fenced is None and row.get("block_code") and row.get("retryable") is False:
+                        # #7419 AC-04: the worker reached the gateway and was refused
+                        # at /started for a reason it recorded as non-retryable, then
+                        # exited. Its protected execution stays bound, so the startup
+                        # fence never fires; without this the story ran forever on a
+                        # worker that positively said it cannot start. A refusal the
+                        # worker marked retryable (a meter outage, a provider blip)
+                        # keeps waiting for the redelivered pod.
+                        fenced = {
+                            "tenant_id": node.org_id,
+                            "engine_node_id": node.id,
+                            "engine_attempt": node.attempts,
+                            "status": "failed",
+                            "status_source": "refused_start",
+                            "terminal_outcome": "failed",
+                            "failure_reason": row["block_code"],
+                        }
                     if fenced is not None:
-                        await settle_unstarted_assignment(session, run_id=dispatch["run_id"], code=fenced["failure_reason"])
+                        if fenced.get("status_source") != "refused_start":
+                            await settle_unstarted_assignment(session, run_id=dispatch["run_id"], code=fenced["failure_reason"])
                         row = fenced
                 if row is None:
                     store = run_store if run_store is not None else EngineRunStore.from_env()
@@ -496,12 +514,18 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                     )
                 if status in {"failed", "budget_stopped", "aborted", "cancelled"}:
                     target = NodeState.FAILED
-                    detail = (
-                        "Worker did not start before the startup deadline; dispatch cancelled. "
-                        "Resume after resolving startup to retry within the accepted limits."
-                        if row.get("failure_reason") == "worker_startup_deadline_exceeded"
-                        else f"Worker reported {status}; inspect the run before retrying."
-                    )
+                    if row.get("failure_reason") == "worker_startup_deadline_exceeded":
+                        detail = (
+                            "Worker did not start before the startup deadline; dispatch cancelled. "
+                            "Resume after resolving startup to retry within the accepted limits."
+                        )
+                    elif row.get("status_source") == "refused_start":
+                        detail = (
+                            f"Worker could not start under the current authority ({row.get('failure_reason')}); "
+                            "resume after the cause is fixed to retry within the accepted limits."
+                        )
+                    else:
+                        detail = f"Worker reported {status}; inspect the run before retrying."
                 elif status == "complete":
                     if node.kind == NodeKind.EVAL.value:
                         # A green worker exit is not a test verdict. Require a real

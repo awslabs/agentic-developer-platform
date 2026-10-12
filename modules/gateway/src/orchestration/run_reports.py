@@ -389,6 +389,11 @@ async def run_result_for_assignment(session: AsyncSession, *, node: Orchestratio
         "status": status,
         "status_source": "authenticated_run_report",
         "worker_started": row.worker_receipt is not None,
+        # The worker's own last word before it exited without starting (#7419):
+        # a non-retryable refusal recorded through /block is positive evidence
+        # that this assignment cannot start under the current authority.
+        "block_code": row.block_code,
+        "retryable": row.retryable,
     }
 
 
