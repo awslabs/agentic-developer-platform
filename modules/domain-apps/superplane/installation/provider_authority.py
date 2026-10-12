@@ -173,6 +173,44 @@ def repaired_beneficiary_tag_policy(snapshot, previous, schema):
     return repaired
 
 
+def repaired_network_reads_policy(snapshot, previous, schema, version):
+    """Add exactly the two regional reads required by the pinned Terraform provider.
+
+    The enrolled digest authenticates every old grant. Only the existing
+    state-validation shard version and its first regional read list may change.
+    """
+    require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
+    require(schema.digest(snapshot) == previous["policy_sha256"])
+    require(set(snapshot["managed"]) == set(previous["managed_policy_arns"]))
+    arn = previous["role_arn"].replace(":role/", ":policy/") + "-state-validation"
+    shard = snapshot["managed"][arn]
+    require(isinstance(version, str) and re.fullmatch(r"v[1-9][0-9]*", version))
+    require(re.fullmatch(r"v[1-9][0-9]*", shard["version"]))
+    require(int(version[1:]) > int(shard["version"][1:]))
+    statement = shard["document"]["Statement"][0]
+    actions = statement.get("Action")
+    require(isinstance(actions, list) and all(isinstance(x, str) for x in actions))
+    require(len(actions) == len(set(actions)))
+    require(
+        statement
+        == {
+            "Effect": "Allow",
+            "Action": actions,
+            "Resource": "*",
+            "Condition": {"StringEquals": {"aws:RequestedRegion": previous["region"]}},
+        }
+    )
+    additions = ["ec2:DescribeAddressesAttribute", "ec2:DescribePrefixLists"]
+    require(not set(additions).intersection(actions))
+    require(actions.count("ec2:DescribeVpcAttribute") == 1)
+    repaired = copy.deepcopy(snapshot)
+    shard = repaired["managed"][arn]
+    shard["version"] = version
+    index = actions.index("ec2:DescribeVpcAttribute")
+    shard["document"]["Statement"][0]["Action"][index:index] = additions
+    return repaired
+
+
 def enroll(
     document,
     session,
@@ -184,6 +222,7 @@ def enroll(
     previous_tag_policy=None,
     renew=False,
     repair_beneficiary_tag=False,
+    repair_network_reads_version=None,
 ):
     require(
         isinstance(document, dict)
@@ -222,6 +261,16 @@ def enroll(
             and not revoke
         )
     )
+    require(
+        repair_network_reads_version is None
+        or (
+            previous_document is not None
+            and previous_tag_policy is not None
+            and not renew
+            and not revoke
+            and not repair_beneficiary_tag
+        )
+    )
     previous = None
     if previous_document is not None:
         require(isinstance(previous_document, dict))
@@ -256,7 +305,13 @@ def enroll(
                 if repair_beneficiary_tag
                 else repaired_session_tag_policy
             )
-            repaired = repair(previous_tag_policy, previous, schema)
+            repaired = (
+                repaired_network_reads_policy(
+                    previous_tag_policy, previous, schema, repair_network_reads_version
+                )
+                if repair_network_reads_version is not None
+                else repair(previous_tag_policy, previous, schema)
+            )
             require(schema.digest(repaired) == value["policy_sha256"])
         require(
             {k: v for k, v in value.items() if k not in {changed_field, "generation"}}
@@ -517,6 +572,15 @@ def main():
         help="Correct only the enrolled login-subject trust tag to that same human's internal user ID",
     )
     mode.add_argument(
+        "--repair-network-reads-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Add only the pinned Terraform provider's regional EIP and prefix-list reads",
+    )
+    parser.add_argument(
+        "--repaired-policy-version",
+        help="Exact new state-validation managed-policy version from the reviewed apply",
+    )
+    mode.add_argument(
         "--renew-from",
         metavar="PREVIOUS_DOCUMENT",
         help="Renew the exact active owner authority for at most 24 hours, preserving identity and permissions",
@@ -529,13 +593,21 @@ def main():
     args = parser.parse_args()
     try:
         require(
-            bool(args.repair_session_tag_trust_from or args.repair_beneficiary_tag_from)
+            bool(
+                args.repair_session_tag_trust_from
+                or args.repair_beneficiary_tag_from
+                or args.repair_network_reads_from
+            )
             == bool(args.previous_policy_document)
+        )
+        require(
+            bool(args.repair_network_reads_from) == bool(args.repaired_policy_version)
         )
         prior_path = (
             args.rotate_binding_from
             or args.repair_session_tag_trust_from
             or args.repair_beneficiary_tag_from
+            or args.repair_network_reads_from
             or args.renew_from
         )
         result = enroll(
@@ -545,6 +617,7 @@ def main():
             revoke=args.revoke,
             renew=bool(args.renew_from),
             repair_beneficiary_tag=bool(args.repair_beneficiary_tag_from),
+            repair_network_reads_version=args.repaired_policy_version,
             previous_document=private_document(prior_path) if prior_path else None,
             previous_tag_policy=private_document(args.previous_policy_document)
             if args.previous_policy_document

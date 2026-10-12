@@ -201,6 +201,14 @@ principal and required tags using AWS-supported condition keys. A conditional
 policy-generation advancement preserves scope and expiry; it is not general
 policy rotation or human approval.
 
+The provider owner also supports a bounded native network read repair: only
+`ec2:DescribeAddressesAttribute` and `ec2:DescribePrefixLists` may be added to
+the existing region-scoped provisioner read statement. The complete enrolled
+policy snapshot and current AWS version bind the repair; trust, other policies,
+child boundary, target, beneficiary and expiry remain unchanged. This advances
+only the policy generation and does not authorize partial-apply replay. See the
+[provider authority procedure](installation/PROVIDER-AUTHORITY.md).
+
 ## 2. Logical design
 
 ### 2.1 Terminology and ownership invariants

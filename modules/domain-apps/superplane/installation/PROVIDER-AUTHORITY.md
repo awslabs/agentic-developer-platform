@@ -269,3 +269,25 @@ Run the command read-only first, review the result, then repeat with `--write`.
 The same conditional predecessor and idempotent retry checks apply. This is not
 a general policy update or a change of beneficiary. Refresh normal authenticated
 provider validation after advancement; the repair grants no workspace approval.
+
+## Restricted native network read repair
+
+The pinned Terraform AWS provider reads EIP address attributes and EC2 prefix
+lists while reading newly created EIPs and interface endpoints. Existing enrolled
+providers missing those reads can use `--repair-network-reads-from
+PREVIOUS_DOCUMENT`, with `--previous-policy-document PRIVATE_SNAPSHOT`,
+`--repaired-policy-version VERSION` and `--document SUCCESSOR_DOCUMENT`.
+
+Capture the complete enrolled policy snapshot privately before applying a reviewed
+saved Terraform plan to the existing provider state under installation maintenance.
+That plan must add only `ec2:DescribeAddressesAttribute` and
+`ec2:DescribePrefixLists` to the existing region-scoped read statement in the
+`state-validation` shard. Record its actual new managed-policy version. Keep the
+role trust, other shards and child boundary unchanged.
+
+The owner entrypoint authenticates the old snapshot, derives this exact change,
+and verifies the complete live policy digest. The successor increments the
+generation and changes only `policy_sha256`. All ordinary operator, installation,
+identity, secret, expiry, binding and conditional-write checks remain required.
+Review the read-only result before repeating with `--write`. This does not resume
+any operation or approve a replacement workspace plan.
