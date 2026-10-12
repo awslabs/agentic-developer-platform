@@ -43,7 +43,9 @@ resource "aws_iam_role" "facade" {
       Principal = { Federated = var.eks_oidc_provider_arn }
       Condition = { StringEquals = {
         "${local.facade_issuer}:aud" = "sts.amazonaws.com"
-        "${local.facade_issuer}:sub" = "system:serviceaccount:adp-gateway:tools-facade"
+        # The façade and its execution reconciler are one component with one
+        # table; the reconciler service account shares the runtime role.
+        "${local.facade_issuer}:sub" = ["system:serviceaccount:adp-gateway:tools-facade", "system:serviceaccount:adp-gateway:tools-facade-reconciler"]
       } }
     }]
   })

@@ -85,6 +85,7 @@ for manifest in serviceaccount reconciler-serviceaccount service deployment reco
   sed -e "s|REPLACE_WITH_TOOLS_FACADE_IMAGE|${image}|g" \
       -e "s|__AWS_REGION__|${region}|g" \
       -e "s|__TOOLS_FACADE_IRSA_ROLE_ARN__|${facade_role}|g" \
+      -e "s|__TOOLS_RECONCILER_IRSA_ROLE_ARN__|${facade_role}|g" \
       -e "s|__TOOLS_INTERNAL_AUTH_URL__|${auth_url}|g" \
       -e "s|__TOOLS_AGENTCORE_URL__|${gateway_url}|g" \
       -e "s|__TOOLS_ASSERTION_KEY_ARN__|${assertion_key}|g" \

@@ -232,10 +232,10 @@ run "facade_identity_and_build" {
   assert {
     condition = (
       aws_iam_role.facade[0].name == "adp-dev-role-tools-facade" &&
-      jsondecode(aws_iam_role.facade[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630:sub"] == "system:serviceaccount:adp-gateway:tools-facade" &&
+      tolist(jsondecode(aws_iam_role.facade[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630:sub"]) == tolist(["system:serviceaccount:adp-gateway:tools-facade", "system:serviceaccount:adp-gateway:tools-facade-reconciler"]) &&
       jsondecode(aws_iam_role.facade[0].assume_role_policy).Statement[0].Principal.Federated == "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/A298CB7090905D7235ACFF04EC05F630"
     )
-    error_message = "Only the façade service account in the gateway namespace may assume the façade role."
+    error_message = "Only the façade and its reconciler service accounts in the gateway namespace may assume the façade role."
   }
   assert {
     condition = (
