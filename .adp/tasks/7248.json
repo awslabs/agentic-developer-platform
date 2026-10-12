@@ -1,0 +1,374 @@
+{
+  "version": 2,
+  "issue": 7248,
+  "updated_at": "2026-10-12T00:33:56.173Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-c03",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Reject incompatible interceptor changes before release",
+      "status": "done",
+      "taskIds": [
+        "TLS-C03-AC01-c1",
+        "TLS-C03-AC01-t1",
+        "TLS-C03-AC01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Publish verified versions through the engine-compatible release path",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C03-AC02-c1",
+        "TLS-C03-AC02-c-wire",
+        "TLS-C03-AC02-t1",
+        "TLS-C03-AC02-t2",
+        "TLS-C03-AC02-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Restore the previous Lambda version without changing gateways",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C03-AC03-c1",
+        "TLS-C03-AC03-t1",
+        "TLS-C03-AC03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Explain release and recovery to maintainers",
+      "status": "done",
+      "taskIds": [
+        "TLS-C03-AC04-c1",
+        "TLS-C03-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-C03-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-C03-AC01",
+      "title": "Package interceptor Lambda and add PR CI with ruff, unit and recorded-payload contract tests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/interceptor/pyproject.toml",
+        ".github/workflows/tools-interceptor-ci.yml",
+        "modules/tools/interceptor/tools_interceptor/handler.py",
+        "modules/tools/interceptor/tests/test_deploy.py"
+      ],
+      "note": "R1 repaired through explicit packaging-helper loading. Handler remains fail-closed; fixtures remain documented examples rather than live recordings.",
+      "planStep": {
+        "id": "P1",
+        "title": "Reject incompatible interceptor changes before release"
+      },
+      "commits": [
+        "ec12246"
+      ],
+      "started_at": "2026-10-12T00:03:37.527Z",
+      "finished_at": "2026-10-12T00:05:26.393Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "R1 repaired through explicit packaging-helper loading. Handler remains fail-closed; fixtures remain documented examples rather than live recordings."
+    },
+    {
+      "id": "TLS-C03-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-C03-AC01",
+      "title": "Run local unit and recorded Gateway payload contract suite and verify CI fails on contract failure",
+      "status": "done",
+      "covers": [
+        "TLS-C03-AC01-c1"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py",
+        "modules/tools/interceptor/tests/test_ci.py",
+        "modules/tools/interceptor/tests/test_deploy.py"
+      ],
+      "note": "Reproduced the original collection failure. Both workflows’ exact validation commands now pass 41 tests after clean editable installation without PYTHONPATH. Live-recorded fixtures remain with TLS-S03.",
+      "planStep": {
+        "id": "P1",
+        "title": "Reject incompatible interceptor changes before release"
+      },
+      "started_at": "2026-10-12T00:05:26.393Z",
+      "finished_at": "2026-10-12T00:05:26.393Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the original collection failure. Both workflows’ exact validation commands now pass 41 tests after clean editable installation without PYTHONPATH. Live-recorded fixtures remain with TLS-S03."
+    },
+    {
+      "id": "TLS-C03-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-C03-AC01",
+      "title": "Verify a failing contract check prevents CI success and publication",
+      "status": "done",
+      "covers": [
+        "TLS-C03-AC01-c1"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Prior completed contract fault-injection evidence retained; that injection was not repeated. Current CI structure tests pass. Required GitHub CI for the repaired head remains controller-owned.",
+      "planStep": {
+        "id": "P1",
+        "title": "Reject incompatible interceptor changes before release"
+      },
+      "started_at": "2026-10-12T00:05:26.393Z",
+      "finished_at": "2026-10-12T00:05:26.393Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed contract fault-injection evidence retained; that injection was not repeated. Current CI structure tests pass. Required GitHub CI for the repaired head remains controller-owned."
+    },
+    {
+      "id": "TLS-C03-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-C03-AC02",
+      "title": "Build a digest-identified versioned Lambda release and release.json receipt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/interceptor/package.py",
+        "modules/tools/deploy.sh",
+        ".github/workflows/tools-interceptor-deploy.yml"
+      ],
+      "note": "R3 repaired: routing and revision use one snapshot, and final readback verifies routing as well as version. Packaging and digest checks remain intact.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish verified versions through the engine-compatible release path"
+      },
+      "commits": [
+        "856d89e",
+        "b7581f1"
+      ],
+      "started_at": "2026-10-12T00:05:26.393Z",
+      "finished_at": "2026-10-12T00:07:33.080Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "R3 repaired: routing and revision use one snapshot, and final readback verifies routing as well as version. Packaging and digest checks remain intact."
+    },
+    {
+      "id": "TLS-C03-AC02-c-wire",
+      "kind": "code",
+      "criterion": "TLS-C03-AC02",
+      "title": "Connect main-push and engine dispatch to the shared deploy script and protected environments",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-interceptor-deploy.yml",
+        "modules/tools/deploy.sh",
+        "modules/tools/interceptor/deployment_context.py"
+      ],
+      "note": "R2 repaired: workflow produces and uploads the correctly named context artifact after target verification and before deployment. Context identifies the target by lambda-function and its unqualified ARN.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish verified versions through the engine-compatible release path"
+      },
+      "started_at": "2026-10-12T00:07:33.080Z",
+      "finished_at": "2026-10-12T00:07:33.080Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "R2 repaired: workflow produces and uploads the correctly named context artifact after target verification and before deployment. Context identifies the target by lambda-function and its unqualified ARN."
+    },
+    {
+      "id": "TLS-C03-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-C03-AC02",
+      "title": "Run local workflow and packaging tests for push, dispatch, revision pinning and receipt",
+      "status": "done",
+      "covers": [
+        "TLS-C03-AC02-c1",
+        "TLS-C03-AC02-c-wire"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_deploy.py",
+        "modules/tools/interceptor/tests/test_context.py",
+        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py"
+      ],
+      "note": "41 interceptor tests and 50 engine workflow tests pass. New integration regressions exercise actual consumer adoption of producer-generated context for push and correlated dispatch. External services are simulated.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish verified versions through the engine-compatible release path"
+      },
+      "started_at": "2026-10-12T00:07:33.080Z",
+      "finished_at": "2026-10-12T00:07:33.080Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "41 interceptor tests and 50 engine workflow tests pass. New integration regressions exercise actual consumer adoption of producer-generated context for push and correlated dispatch. External services are simulated."
+    },
+    {
+      "id": "TLS-C03-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-C03-AC02",
+      "title": "Observe engine dispatch, live alias and release artifact on deployed target",
+      "status": "blocked",
+      "covers": [
+        "TLS-C03-AC02-c1",
+        "TLS-C03-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: engine-owned live verification after merge and environment approval. Not attempted; not a repair or merge blocker.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish verified versions through the engine-compatible release path"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engine-owned live verification after merge and environment approval. Not attempted; not a repair or merge blocker."
+    },
+    {
+      "id": "TLS-C03-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-C03-AC02",
+      "title": "Verify a failed or skipped engine dispatch cannot produce a successful release receipt",
+      "status": "done",
+      "covers": [
+        "TLS-C03-AC02-c1",
+        "TLS-C03-AC02-c-wire"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_deploy.py",
+        "modules/tools/interceptor/tests/test_context.py"
+      ],
+      "note": "Failure-path tests pass, including concurrent routing changes that must prevent a release receipt. The separate context artifact identifies a run but does not assert deployment success.",
+      "planStep": {
+        "id": "P2",
+        "title": "Publish verified versions through the engine-compatible release path"
+      },
+      "started_at": "2026-10-12T00:07:33.080Z",
+      "finished_at": "2026-10-12T00:07:33.080Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "Failure-path tests pass, including concurrent routing changes that must prevent a release receipt. The separate context artifact identifies a run but does not assert deployment success."
+    },
+    {
+      "id": "TLS-C03-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-C03-AC03",
+      "title": "Add dispatch-only version rollback without republishing code",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-interceptor-deploy.yml",
+        "modules/tools/deploy.sh"
+      ],
+      "note": "Rollback remains alias-only. R3’s snapshot validation and final routing check also protect rollback.",
+      "planStep": {
+        "id": "P3",
+        "title": "Restore the previous Lambda version without changing gateways"
+      },
+      "commits": [
+        "e10ea79"
+      ],
+      "started_at": "2026-10-12T00:07:33.080Z",
+      "finished_at": "2026-10-12T00:08:55.942Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "Rollback remains alias-only. R3’s snapshot validation and final routing check also protect rollback."
+    },
+    {
+      "id": "TLS-C03-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-C03-AC03",
+      "title": "Test rollback dispatch validation and alias-only behavior locally",
+      "status": "done",
+      "covers": [
+        "TLS-C03-AC03-c1"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_deploy.py"
+      ],
+      "note": "Rollback success and failure tests pass, including routing changes before and after alias update. Tests verify no code publication during rollback.",
+      "planStep": {
+        "id": "P3",
+        "title": "Restore the previous Lambda version without changing gateways"
+      },
+      "started_at": "2026-10-12T00:08:55.942Z",
+      "finished_at": "2026-10-12T00:08:55.942Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "Rollback success and failure tests pass, including routing changes before and after alias update. Tests verify no code publication during rollback."
+    },
+    {
+      "id": "TLS-C03-AC03-t2",
+      "kind": "test",
+      "criterion": "TLS-C03-AC03",
+      "title": "Observe rollback alias target and timing on deployed target",
+      "status": "blocked",
+      "covers": [
+        "TLS-C03-AC03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: reviewer-owned verification after deployment. Live timing, alias state, and gateway behavior remain unobserved; not a repair or merge blocker.",
+      "planStep": {
+        "id": "P3",
+        "title": "Restore the previous Lambda version without changing gateways"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: reviewer-owned verification after deployment. Live timing, alias state, and gateway behavior remain unobserved; not a repair or merge blocker."
+    },
+    {
+      "id": "TLS-C03-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-C03-AC04",
+      "title": "Document the pipeline, promotion boundary, receipt and rollback accurately",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Updated documentation for the context artifact, verified target identity, snapshot-based alias guard, and final routing readback. Live qualification remains explicitly separate.",
+      "planStep": {
+        "id": "P4",
+        "title": "Explain release and recovery to maintainers"
+      },
+      "commits": [
+        "69d004c"
+      ],
+      "started_at": "2026-10-12T00:08:55.942Z",
+      "finished_at": "2026-10-12T00:11:26.258Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "Updated documentation for the context artifact, verified target identity, snapshot-based alias guard, and final routing readback. Live qualification remains explicitly separate."
+    },
+    {
+      "id": "TLS-C03-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-C03-AC04",
+      "title": "Review documentation diff and run public-doc publishing check",
+      "status": "done",
+      "covers": [
+        "TLS-C03-AC04-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Final documentation and diff checks pass. Public-doc checker reports 1,508 files with zero findings.",
+      "planStep": {
+        "id": "P4",
+        "title": "Explain release and recovery to maintainers"
+      },
+      "started_at": "2026-10-12T00:11:26.258Z",
+      "finished_at": "2026-10-12T00:11:26.258Z",
+      "run_id": "orch:09b90004-0eac-5352-a232-e2a10d3fffec",
+      "attempt": 1,
+      "checkpoint_note": "Final documentation and diff checks pass. Public-doc checker reports 1,508 files with zero findings."
+    }
+  ]
+}

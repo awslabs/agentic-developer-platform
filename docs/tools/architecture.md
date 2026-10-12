@@ -361,8 +361,8 @@ The engine deployment contract calls for inputs `adp_correlation`, `adp_source_r
 `adp_definition_revision`, a bounded context and an `adp-release-<component>-<attempt>` artifact. The
 named workflow runs on `arc-runner-org` under its protected GitHub environment; its reviewer releases
 that job and a registered D3 adapter must verify the deployed target before the engine counts it as
-runtime-verified. This story adapts the existing Door workflow; the two tools workflows and D3
-adapters are owned by TLS-C02/C03/C04.
+runtime-verified. The Door workflow and interceptor pipeline are separate releases; the tools-platform workflow and
+D3 adapters are owned by TLS-C02/C04, while TLS-C03 owns the interceptor pipeline.
 
 | Component | Paths → component (`components_for_paths`) | Deploy workflow | D3 adapter | Story |
 |---|---|---|---|---|
@@ -382,7 +382,8 @@ belong to TLS-C07. Other tools paths still fail with `deployment_component_unmap
 silently ignored. The packaged D1 manifest adds one dev entry each for tools-platform, tools-interceptor
 and knowledge-door, with the workflow and D3 adapter names in the table. All three entries are
 `unresolved`: no dev connection ID, physical target, immutable workflow pin or approved release has
-been invented. Tools-platform and tools-interceptor workflows do not exist yet (TLS-C02/C03). The
+been invented. The tools-platform workflow is still owned by TLS-C02; the interceptor workflow is
+defined by TLS-C03, but that does not resolve the dev target or supply a verified live release. The
 engine identifies these entries but refuses dispatch until the environment owner verifies the dev
 connection and target and the platform owner reviews and pins each workflow and release.
 
@@ -394,6 +395,56 @@ of producing a release. Manual and image-build deployments retain their previous
 not publish this engine receipt. This local contract does not prove a live deployment: the engine and
 protected-environment reviewer own the L1 workflow run and artifact, and the D3 adapter (TLS-C04)
 checks the deployed target against that release.
+
+### Interceptor release pipeline (TLS-C03)
+
+A PR touching `modules/tools/interceptor/**` or either interceptor workflow runs dedicated CI on
+`arc-runner-org`: ruff and pytest check the Lambda package against Gateway request and response
+examples before any release. The examples come from the AgentCore developer guide, **not** from a
+recorded deployed Gateway; TLS-S03 owns recording the real payload fixtures and implementing the
+principal-assertion policy. Until that policy lands, this Lambda denies every request rather than
+forwarding it. Deploying the fail-closed handler does not itself make the tools usable.
+
+A merge to `main` changing the interceptor package, the shared deploy stage or the deployment workflow
+starts a **dev-only** deploy. The engine can also dispatch the workflow with its correlation and exact
+source/definition revisions; an operator can dispatch it manually without those inputs. Staging and
+production are dispatch-only. The job runs on `arc-runner-org` inside
+`adp-tools-deploy-<environment>`: the environment must supply a scoped `ADP_DEPLOY_ROLE_ARN` and
+`ADP_TOOLS_INTERCEPTOR_FUNCTION_NAME`, and production requires a configured environment reviewer.
+The reviewed Lambda function must already exist with Python 3.12 handler
+`tools_interceptor.handler.handler`. The job checks that the source is a main ancestor and that its
+workflow file matches the expected definition, then tests it before exchanging environment-approved
+OIDC identity. `modules/tools/deploy.sh --interceptor` checks the actual AWS account against the
+resolved deployment account; TLS-C08 owns extending that script to the other tools stages.
+
+Before publishing code, the workflow verifies the Lambda function's account, region and identity,
+then uploads `adp-deployment-context-tools-interceptor-deploy.yml-<attempt>` containing bounded
+`deployment-context.json`. This records the repository/run/attempt, source and workflow revisions,
+effective environment and rollback inputs, and engine correlation. The physical target is
+`resource_kind: lambda-function` with the unqualified function ARN as `resource_id`; a configured
+engine target must use the same identity. This context lets the engine adopt the run, including a
+subsequent deployment failure; it is not a successful-release receipt or live health evidence.
+
+The shared stage creates a deterministic ZIP of the package, publishes a numbered Lambda version,
+checks the version's AWS `CodeSha256` against the ZIP's base64 SHA-256 digest, refuses
+weighted alias routing using the same alias snapshot as its revision guard, moves alias `live`, and
+reads back both the alias version and routing before writing `release.json` with `version` and
+`code_sha256`. A successful job
+uploads `adp-release-tools-interceptor-<attempt>` containing that receipt; an error before alias
+readback emits no receipt. The alias points gateways at the selected version without rebuilding
+or changing their target configuration. This ZIP hash establishes code identity, not gateway health:
+the D3 `lambda-version-verification` adapter (TLS-C04) and L1 evaluation own checking the deployed
+gateway against the release artifact. A passed local test or workflow alone is not live acceptance.
+
+To roll back, manually dispatch `tools-interceptor-deploy.yml` with `rollback_to_version` set to an
+existing **numbered version** and the intended environment; do not supply engine-correlation inputs.
+The same protected job verifies the version, refuses an alias with weighted traffic routing, and
+updates only alias `live` with the revision ID from the checked snapshot. It reads the alias version
+and routing back and records the selected version's hash in the release artifact; it does not build,
+publish or upload new code. The
+rollback stage has a 60-second command limit after environment approval. The reviewer must confirm
+the alias and gateway behavior on the deployed target; neither the command limit nor local fake-AWS
+tests establish the live 60-second acceptance result.
 
 ### Lifecycle rollout and rollback
 

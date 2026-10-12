@@ -5,14 +5,17 @@ import gzip
 import hashlib
 import io
 import json
+import runpy
 import zipfile
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+import yaml
 
 from src.orchestration.deployment_manifest import WorkflowRef
 from src.orchestration.deployment_workflow_provider import WorkflowProvider
@@ -101,7 +104,9 @@ async def provider(monkeypatch):
                     else [
                         dict(
                             id=77,
-                            name="adp-deployment-context-" + ctx.document["workflow_path"].rsplit("/", 1)[1] + "-1",
+                            name=getattr(
+                                ctx, "context_artifact_name", "adp-deployment-context-" + ctx.document["workflow_path"].rsplit("/", 1)[1] + "-1"
+                            ),
                             expired=False,
                             size_in_bytes=len(package()),
                             digest="sha256:" + hashlib.sha256(package()).hexdigest(),
@@ -140,6 +145,63 @@ async def test_matching_push_workflow_is_observed_without_dispatch(provider):
     assert result.run_id == 42 and result.conclusion == "success" and not incomplete
     assert all(method == "GET" for method, _ in provider.calls)
     assert result.context.source_revision == SOURCE and result.artifact_id == 77
+
+
+@pytest.mark.parametrize("event,environment", [("push", "dev"), ("workflow_dispatch", "prod")])
+async def test_interceptor_context_producer_is_adopted_by_workflow_consumer(provider, event, environment):
+    root = Path(__file__).resolve().parents[4]
+    path = ".github/workflows/tools-interceptor-deploy.yml"
+    document = yaml.load((root / path).read_text(), Loader=yaml.BaseLoader)
+    steps = document["jobs"]["deploy"]["steps"]
+    upload = next(step for step in steps if step.get("name") == "Publish deployment workflow context")
+    assert upload["uses"] == "actions/upload-artifact@v4"
+    provider.context_artifact_name = upload["with"]["name"].replace("${{ github.run_attempt }}", "1")
+    correlation = "c" * 64 if event == "workflow_dispatch" else ""
+    revision = APPROVED if event == "workflow_dispatch" else SOURCE
+    env = {
+        "CONTEXT_SOURCE": SOURCE,
+        "CONTEXT_REVISION": revision,
+        "CONTEXT_CORRELATION": correlation,
+        "CONTEXT_REPOSITORY_ID": "17",
+        "GITHUB_RUN_ID": "42",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "INPUT_ENVIRONMENT": environment,
+        "INPUT_ROLLBACK_TO_VERSION": "",
+        "ACCOUNT_ID": "123456789012",
+        "AWS_REGION": "us-east-1",
+        "TOOLS_INTERCEPTOR_FUNCTION_NAME": "example-interceptor",
+    }
+    arn = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+
+    def read(args):
+        if args == ["sts", "get-caller-identity"]:
+            return {"Account": "123456789012"}
+        assert args == ["lambda", "get-function", "--function-name", "example-interceptor", "--region", "us-east-1"]
+        return {"Configuration": {"FunctionName": "example-interceptor", "FunctionArn": arn}}
+
+    producer = runpy.run_path(str(root / "modules/tools/interceptor/deployment_context.py"))
+    provider.document = producer["context"](env, read)
+    provider.workflow = WorkflowRef(path, APPROVED, {"environment": frozenset({"dev", "prod"})}, correlation_input="adp_correlation")
+    provider.definition = replace(
+        provider.definition,
+        dispatch_revision=revision,
+        defaults={name: value["default"] for name, value in document["on"]["workflow_dispatch"]["inputs"].items()},
+    )
+    provider.target = SimpleNamespace(account_id="123456789012", region="us-east-1", resource_kind="lambda-function", resource_id=arn)
+    provider.run.update(path=path, event=event, head_sha=revision, display_title="ADP deployment " + correlation)
+    result, incomplete = await provider.provider.observe(
+        provider.binding,
+        workflow=provider.workflow,
+        definition=provider.definition,
+        target=provider.target,
+        source_revision=SOURCE,
+        inputs={"environment": environment},
+        correlation=correlation or None,
+    )
+    assert not incomplete
+    assert result is not None and result.run_id == 42 and result.conclusion == "success"
+    assert result.context.source_revision == SOURCE and result.context.workflow_revision == revision
+    assert result.context.resource_id == arn and result.artifact_id == 77
 
 
 @pytest.mark.parametrize("field,value", [("account_id", "999999999999"), ("source_revision", "c" * 40), ("run_id", 99), ("repository_id", 99)])
