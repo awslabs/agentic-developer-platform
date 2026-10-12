@@ -1,0 +1,167 @@
+name: Deploy tools platform
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'modules/tools/platform/infra/**'
+      - 'modules/tools/platform/scripts/**'
+      - 'modules/tools/deploy.sh'
+      - '.github/workflows/tools-platform-deploy.yml'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Release the gateway or compare deployed state to main
+        required: true
+        type: choice
+        default: release
+        options: [release, drift]
+      adp_correlation:
+        description: Engine delivery correlation (64 hex characters)
+        required: false
+        type: string
+        default: ''
+      adp_source_revision:
+        description: Reviewed source commit from main history
+        required: false
+        type: string
+        default: ''
+      adp_definition_revision:
+        description: Expected workflow definition commit
+        required: false
+        type: string
+        default: ''
+      manual_source_revision:
+        description: Reviewed main source commit for a manual dispatch without engine inputs
+        required: false
+        type: string
+        default: ''
+      environment:
+        description: Deployment environment
+        required: true
+        type: choice
+        default: dev
+        options: [dev, prod]
+permissions:
+  contents: read
+concurrency:
+  group: tools-platform-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: false
+jobs:
+  guard:
+    runs-on: arc-runner-org
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reject mismatched workflow definition before source checkout or plan
+        env:
+          ADP_TOOLS_MODE: ${{ github.event_name == 'schedule' && 'drift' || inputs.mode || 'release' }}
+          ADP_TOOLS_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+          ADP_SOURCE: ${{ inputs.adp_source_revision }}
+          ADP_DEFINITION: ${{ inputs.adp_definition_revision }}
+          ADP_MANUAL_SOURCE: ${{ inputs.manual_source_revision }}
+          ACTUAL_DEFINITION: ${{ github.workflow_sha }}
+        run: bash modules/tools/platform/scripts/guard_dispatch.sh definition
+      - name: Check source is an ancestor of reviewed main
+        env:
+          ADP_SOURCE: ${{ inputs.adp_source_revision }}
+          ADP_MANUAL_SOURCE: ${{ inputs.manual_source_revision }}
+        run: bash modules/tools/platform/scripts/guard_dispatch.sh source
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify checkout matches approved source
+        env:
+          ADP_SOURCE: ${{ inputs.adp_source_revision }}
+          ADP_MANUAL_SOURCE: ${{ inputs.manual_source_revision }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${ADP_MANUAL_SOURCE:-${ADP_SOURCE:-$GITHUB_SHA}}"
+  release:
+    needs: guard
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'drift'))
+    runs-on: arc-runner-org
+    timeout-minutes: 45
+    environment: ${{ inputs.environment == 'prod' && 'adp-tools-deploy-prod' || 'adp-tools-deploy-dev' }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Assume environment-scoped deployment role
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
+      - name: Apply reviewed source, verify gateway and record release
+        env:
+          ADP_TOOLS_MODE: apply
+          ADP_TOOLS_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          ADP_TOOLS_AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+          ADP_TOOLS_ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ADP_TOOLS_STATE_BUCKET: ${{ vars.ADP_TOOLS_STATE_BUCKET }}
+          ADP_TOOLS_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          ADP_TOOLS_TFVARS_JSON: ${{ secrets.ADP_TOOLS_DEPLOY_TFVARS_JSON }}
+          ADP_TOOLS_RELEASE_DIR: ${{ runner.temp }}/adp-release-tools-platform
+          ADP_CORRELATION: ${{ inputs.adp_correlation }}
+          ADP_SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
+        run: bash modules/tools/deploy.sh --infra --targets
+      - name: Publish verified tools platform release
+        uses: actions/upload-artifact@v4
+        with:
+          name: adp-release-tools-platform
+          path: ${{ runner.temp }}/adp-release-tools-platform/release.json
+          if-no-files-found: error
+          retention-days: 30
+  drift:
+    needs: guard
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'drift'))
+    runs-on: arc-runner-org
+    timeout-minutes: 30
+    environment: adp-tools-deploy-dev
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Assume environment-scoped role for live-state reads
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
+      - name: Fail when deployed dev resources differ from main
+        env:
+          ADP_TOOLS_MODE: drift
+          ADP_TOOLS_ENVIRONMENT: dev
+          ADP_TOOLS_AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+          ADP_TOOLS_ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ADP_TOOLS_STATE_BUCKET: ${{ vars.ADP_TOOLS_STATE_BUCKET }}
+          ADP_TOOLS_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          ADP_TOOLS_TFVARS_JSON: ${{ secrets.ADP_TOOLS_DEPLOY_TFVARS_JSON }}
+          ADP_SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
+        run: bash modules/tools/deploy.sh --infra --targets

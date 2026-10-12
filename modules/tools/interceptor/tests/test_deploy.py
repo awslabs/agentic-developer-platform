@@ -109,6 +109,23 @@ def calls(env):
     return [json.loads(line) for line in Path(env["AWS_TEST_CALLS"]).read_text().splitlines()]
 
 
+@pytest.mark.parametrize("arguments", [
+    [], ["--infra"], ["--targets"], ["--unknown"],
+    ["--interceptor", "--infra", "--targets"],
+    ["--infra", "--targets", "--interceptor"],
+])
+def test_shared_entrypoint_refuses_incomplete_or_mixed_stages(tmp_path, arguments):
+    env, _, state = aws_stub(tmp_path)
+    result = subprocess.run(
+        ["bash", "modules/tools/deploy.sh", *arguments],
+        cwd=ROOT, env=env, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 2
+    assert not Path(env["AWS_TEST_CALLS"]).exists()
+    assert state.read_text() == "1"
+    assert not (tmp_path / "release/release.json").exists()
+
+
 def test_deterministic_package_contains_only_lambda_sources(tmp_path):
     first, second = tmp_path / "first.zip", tmp_path / "second.zip"
     build(first)

@@ -340,12 +340,60 @@ route [TLS-S10], consent toggles [TLS-S08] and tenant entitlements [TLS-S17]; th
 because they are gateway changes. The one shared artefact is the `adp mcp` shim, which ships in the adp CLI
 bundle under `modules/gateway/cli` and therefore runs the CLI tests in gateway CI when it changes.
 
-**Planned continuous deployment to dev.** TLS-C02/C03 own the tools deploy workflows and their triggers;
-this foundation story does not add them. Future path-filtered `push` runs on `main` and manual
-`workflow_dispatch` runs remain distinct from engine delivery. An engine dispatch requires an enabled,
-reviewed D1 manifest entry, the exact approved release revision, and a verified environment connection
-and physical target; the entries added here are unresolved, so they cannot dispatch yet. Protected GitHub
+**Foundation deployment to dev.** TLS-C02 adds the gateway infrastructure workflow and its main-branch
+push/dispatch triggers; TLS-C03 adds the interceptor release stage. Other tools components and their
+deploy stages belong to later stories.
+The broader end-to-end `deploy.sh` described above remains the TLS-C08 target, not a claim about this
+gateway-only release. An engine dispatch also requires an enabled, reviewed D1 manifest entry, the exact
+approved release revision, and a verified environment connection and physical target. Those external
+prerequisites have not been verified for this pipeline. Protected GitHub
 environments control deployment authority and required reviewers; agents do not acquire an AWS role.
+
+### Gateway foundation pipeline (TLS-C02)
+
+`modules/tools/platform/infra` defines one `adp-tools` AgentCore gateway with AWS_IAM authorization,
+a rotating customer-managed KMS key, a gateway execution role and only the explicitly configured Lambda
+targets. A provider-managed resource policy allows the one ADP gateway caller role and explicitly denies
+everyone else, including other callers whose same-account IAM policy might otherwise allow invocation.
+The AWS provider is locked to version 6.68.0 so policy changes remain visible to Terraform drift checks.
+The ADP gateway and tools façade still decide user-level authorization; this module does not create a
+Cognito pool, a JWT authorizer, an interceptor, a façade or a target handler. The optional existing-pool
+and discovery inputs are validated as a pair for later integration, not used to open another login path.
+
+The `tools-platform-ci.yml` job is triggered by a PR changing this module, its shared script or either
+platform workflow. It checks Terraform formatting, validation and lint, then plans against the existing
+dev state with a separate read-only GitHub OIDC role. The uploaded `tools-platform-plan-<run-id>` artifact
+lists resource addresses and actions, not the sensitive binary plan or private variables. PRs never
+apply. A failed plan is a failed check, not an empty successful artifact. CI requires the privately
+configured `ADP_TOOLS_PLAN_ROLE_ARN`, `ADP_TOOLS_STATE_BUCKET`, optional `ADP_TOOLS_REGION`, and
+`ADP_TOOLS_PLAN_TFVARS_JSON`; their existence and an actual PR artifact still need confirmation.
+
+`tools-platform-deploy.yml` deploys on path-filtered `push` to `main` into `adp-tools-deploy-dev`, or on
+`workflow_dispatch` with `adp_correlation`, `adp_source_revision` and `adp_definition_revision`.
+The workflow rejects a mismatched definition and requires the source to be an ancestor of `main` before
+any plan. Manual dispatch instead supplies `manual_source_revision` with no engine inputs. Production
+is dispatch-only under `adp-tools-deploy-prod`, which must require a human environment reviewer; the dev
+environment must not require a manual reviewer for continuous deployment. Both jobs run on
+`arc-runner-org` and call `modules/tools/deploy.sh --infra --targets` with the same reviewed source.
+The script refuses apply outside main-branch CI, checks the assumed deployment role and account, saves
+and applies one plan, and verifies the live gateway is `READY` with its expected URL and KMS key.
+It then writes `/adp/<env>/tools/{gateway-id,gateway-arn,gateway-url,kms-key-arn,targets,release}` to
+SSM and uploads `release.json` in the `adp-release-tools-platform` artifact with the source and workflow revisions,
+gateway identifiers and target IDs. No SSM publication follows a failed readiness check.
+
+The protected environments must privately supply `ADP_DEPLOY_ROLE_ARN`, `ADP_TOOLS_ACCOUNT_ID`,
+`ADP_TOOLS_STATE_BUCKET`, optional `ADP_TOOLS_REGION`, and `ADP_TOOLS_DEPLOY_TFVARS_JSON`.
+The Terraform variables include the confirmed `aws_account_id`, the single `adp_gateway_role_arn`,
+optional `kms_key_alias`, and an initially empty `targets` list. Keep real account, login and target
+identifiers out of this repository. Operators and agents do not apply Terraform by hand; roll back by
+dispatching an approved earlier main ancestor through the same protected pipeline.
+
+A daily scheduled dev drift job, or a `workflow_dispatch` with `mode=drift` and a reviewed
+`manual_source_revision`, compares the latest main configuration with live state using Terraform's
+detailed plan result. No-change succeeds; changes fail with the resource addresses; a provider or state
+read failure fails separately. Drift never applies. The PR fixture tests exercise these branches without
+AWS, but a console change and a deployed-gateway check belong to the engine/reviewer L1 evaluation;
+CI fixture success alone does not establish a live release or D3 verification.
 
 **Who runs the pipelines: an agent, through GitHub Actions only.** Each live wave opens with a deployment-execution
 story (`TLS-X01`–`X05`) in which an engine agent dispatches that wave's workflows to dev with the engine inputs,
@@ -366,7 +414,7 @@ D3 adapters are owned by TLS-C02/C04, while TLS-C03 owns the interceptor pipelin
 
 | Component | Paths → component (`components_for_paths`) | Deploy workflow | D3 adapter | Story |
 |---|---|---|---|---|
-| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS, targets, Identity providers) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (+ `tools/list` smoke) | `agentcore-gateway-verification` | TLS-C01, C02, C05, C04 |
+| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS and targets; Identity providers later) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (`tools/list` smoke later) | `agentcore-gateway-verification` (pending TLS-C04) | TLS-C01, C02, C05, C04 |
 | `tools-facade` (service: image → ECR, Deployment `tools-facade`, own IRSA) | `modules/tools/facade/**` | `tools-facade-deploy.yml` → `deploy.sh --facade` (build, test, push, roll; D3 health) | `tools-facade-health-verification` | TLS-C07, C04, S10 |
 | `tools-interceptor` (Lambda) | `modules/tools/interceptor/**` | `tools-interceptor-deploy.yml` → `deploy.sh --interceptor` (publish version, promote `live` alias; rollback = alias flip) | `lambda-version-verification` | TLS-C03, C04 |
 | tool Lambdas | `modules/tools/agentcore/**` | `shared-agentcore-tools-deploy.yml` (extended from plan-only) | `lambda-version-verification` | TLS-S05 |
@@ -382,8 +430,8 @@ belong to TLS-C07. Other tools paths still fail with `deployment_component_unmap
 silently ignored. The packaged D1 manifest adds one dev entry each for tools-platform, tools-interceptor
 and knowledge-door, with the workflow and D3 adapter names in the table. All three entries are
 `unresolved`: no dev connection ID, physical target, immutable workflow pin or approved release has
-been invented. The tools-platform workflow is still owned by TLS-C02; the interceptor workflow is
-defined by TLS-C03, but that does not resolve the dev target or supply a verified live release. The
+been invented. TLS-C02 defines the tools-platform workflow and TLS-C03 defines the interceptor
+workflow, but neither resolves the dev target or supplies a verified live release. The
 engine identifies these entries but refuses dispatch until the environment owner verifies the dev
 connection and target and the platform owner reviews and pins each workflow and release.
 
@@ -415,7 +463,9 @@ The reviewed Lambda function must already exist with Python 3.12 handler
 `tools_interceptor.handler.handler`. The job checks that the source is a main ancestor and that its
 workflow file matches the expected definition, then tests it before exchanging environment-approved
 OIDC identity. `modules/tools/deploy.sh --interceptor` checks the actual AWS account against the
-resolved deployment account; TLS-C08 owns extending that script to the other tools stages.
+resolved deployment account. The shared entrypoint routes this flag to
+`modules/tools/interceptor/deploy.sh`; `--infra --targets` retains the gateway foundation path.
+TLS-C08 owns extending the entrypoint to the remaining tools stages.
 
 Before publishing code, the workflow verifies the Lambda function's account, region and identity,
 then uploads `adp-deployment-context-tools-interceptor-deploy.yml-<attempt>` containing bounded

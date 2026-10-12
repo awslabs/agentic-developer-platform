@@ -1,0 +1,19 @@
+output "gateway_id" {
+  value = aws_bedrockagentcore_gateway.tools.gateway_id
+}
+
+output "gateway_arn" {
+  value = aws_bedrockagentcore_gateway.tools.gateway_arn
+}
+
+output "gateway_url" {
+  value = aws_bedrockagentcore_gateway.tools.gateway_url
+}
+
+output "kms_key_arn" {
+  value = aws_kms_key.gateway.arn
+}
+
+output "target_ids" {
+  value = { for name, target in aws_bedrockagentcore_gateway_target.tools : name => target.target_id }
+}

@@ -1,0 +1,141 @@
+resource "aws_kms_key" "gateway" {
+  description             = "AgentCore tools gateway (${var.environment})"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AllowAccountIAM"
+      Effect    = "Allow"
+      Principal = { AWS = "arn:aws:iam::${var.aws_account_id}:root" }
+      Action    = "kms:*"
+      Resource  = "*"
+    }]
+  })
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_kms_alias" "gateway" {
+  name          = "alias/${var.kms_key_alias != "" ? var.kms_key_alias : "adp-tools-${var.environment}"}"
+  target_key_id = aws_kms_key.gateway.key_id
+}
+
+resource "aws_iam_role" "gateway" {
+  name = "adp-tools-${var.environment}-gateway"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "bedrock-agentcore.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "gateway_kms" {
+  name = "adp-tools-gateway-kms"
+  role = aws_iam_role.gateway.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["kms:Decrypt", "kms:GenerateDataKey", "kms:DescribeKey"]
+      Resource = aws_kms_key.gateway.arn
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "gateway_targets" {
+  count = length(var.targets) > 0 ? 1 : 0
+  name  = "adp-tools-gateway-targets"
+  role  = aws_iam_role.gateway.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "lambda:InvokeFunction"
+      Resource = [for target in var.targets : target.lambda_arn]
+    }]
+  })
+}
+
+resource "aws_bedrockagentcore_gateway" "tools" {
+  name            = "adp-tools"
+  description     = "ADP tools gateway (${var.environment})"
+  role_arn        = aws_iam_role.gateway.arn
+  authorizer_type = "AWS_IAM"
+  protocol_type   = "MCP"
+  kms_key_arn     = aws_kms_key.gateway.arn
+  depends_on      = [aws_iam_role_policy.gateway_kms]
+  lifecycle {
+    precondition {
+      condition     = (var.cognito_user_pool_id == "") == (var.discovery_url == "")
+      error_message = "Supply both existing login inputs together, or leave both empty."
+    }
+  }
+}
+
+locals {
+  invocation_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AllowADPGateway"
+        Effect    = "Allow"
+        Principal = { AWS = var.adp_gateway_role_arn }
+        Action    = "bedrock-agentcore:InvokeGateway"
+        Resource  = aws_bedrockagentcore_gateway.tools.gateway_arn
+      },
+      {
+        Sid       = "DenyOtherCallers"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "bedrock-agentcore:InvokeGateway"
+        Resource  = aws_bedrockagentcore_gateway.tools.gateway_arn
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.adp_gateway_role_arn } }
+      }
+    ]
+  })
+}
+
+resource "aws_bedrockagentcore_resource_policy" "gateway" {
+  resource_arn = aws_bedrockagentcore_gateway.tools.gateway_arn
+  policy       = local.invocation_policy
+}
+
+resource "aws_bedrockagentcore_gateway_target" "tools" {
+  for_each           = { for target in var.targets : target.name => target }
+  name               = each.value.name
+  gateway_identifier = aws_bedrockagentcore_gateway.tools.gateway_id
+  credential_provider_configuration {
+    gateway_iam_role {}
+  }
+  target_configuration {
+    mcp {
+      lambda {
+        lambda_arn = each.value.lambda_arn
+        tool_schema {
+          inline_payload {
+            name        = each.value.tool_name
+            description = each.value.tool_description
+            input_schema {
+              type = "object"
+              dynamic "property" {
+                for_each = each.value.input_properties
+                content {
+                  name        = property.value.name
+                  type        = property.value.type
+                  description = property.value.description
+                  required    = property.value.required
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  depends_on = [aws_bedrockagentcore_resource_policy.gateway, aws_iam_role_policy.gateway_targets]
+}

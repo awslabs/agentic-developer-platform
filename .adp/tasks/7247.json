@@ -1,0 +1,551 @@
+{
+  "version": 2,
+  "issue": 7247,
+  "updated_at": "2026-10-12T00:58:41.013Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-c02",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "pr-plan",
+      "title": "Show the proposed infrastructure change safely on every pull request",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C02-AC01-c1",
+        "TLS-C02-AC01-t1",
+        "TLS-C02-AC01-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "dispatch",
+      "title": "Accept only releases tied to a reviewed source and the expected workflow",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C02-AC02-c1",
+        "TLS-C02-AC02-t1",
+        "TLS-C02-AC02-t2",
+        "TLS-C02-AC02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "release",
+      "title": "Release the single-caller tools gateway and publish verifiable outputs",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C02-AC03-c1",
+        "TLS-C02-AC03-c2",
+        "TLS-C02-AC03-c-wire",
+        "TLS-C02-AC03-t1",
+        "TLS-C02-AC03-t2",
+        "TLS-C02-AC03-t3",
+        "TLS-C02-AC03-t4"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "drift",
+      "title": "Expose unreviewed changes to deployed gateway infrastructure",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C02-AC04-c1",
+        "TLS-C02-AC04-t1",
+        "TLS-C02-AC04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "docs",
+      "title": "Explain how the tools gateway is deployed and checked",
+      "status": "done",
+      "taskIds": [
+        "TLS-C02-AC05-c1",
+        "TLS-C02-AC05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-C02-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-C02-AC01",
+      "title": "Plan platform Terraform on pull requests and upload the plan without applying",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-platform-ci.yml"
+      ],
+      "note": "Workflow preserved unchanged. Planning-boundary fixtures pass in the 22-test platform suite.",
+      "planStep": {
+        "id": "pr-plan",
+        "title": "Show the proposed infrastructure change safely on every pull request"
+      },
+      "commits": [
+        "a317606"
+      ],
+      "started_at": "2026-10-12T00:03:36.597Z",
+      "finished_at": "2026-10-12T00:06:25.224Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Workflow preserved unchanged. Planning-boundary fixtures pass in the 22-test platform suite."
+    },
+    {
+      "id": "TLS-C02-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-C02-AC01",
+      "title": "Run workflow fixture checks for PR plan artifact creation and absent apply",
+      "status": "done",
+      "covers": [
+        "TLS-C02-AC01-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_plan_workflow.py"
+      ],
+      "note": "Revalidated successfully in the 22-test platform suite on the resolved merge.",
+      "planStep": {
+        "id": "pr-plan",
+        "title": "Show the proposed infrastructure change safely on every pull request"
+      },
+      "commits": [
+        "dcc736e"
+      ],
+      "started_at": "2026-10-12T00:06:25.224Z",
+      "finished_at": "2026-10-12T00:06:25.224Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated successfully in the 22-test platform suite on the resolved merge."
+    },
+    {
+      "id": "TLS-C02-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-C02-AC01",
+      "title": "Check a PR touching the module yields an uploaded plan artifact and no apply job",
+      "status": "blocked",
+      "covers": [
+        "TLS-C02-AC01-c1"
+      ],
+      "files": [
+        ".github/workflows/tools-platform-ci.yml"
+      ],
+      "note": "Unfinished status preserved. Hosted artifact publication was not checked; controller owns current-head CI. This evidence gap is not a code defect.",
+      "planStep": {
+        "id": "pr-plan",
+        "title": "Show the proposed infrastructure change safely on every pull request"
+      },
+      "started_at": "2026-10-12T00:06:25.224Z",
+      "finished_at": null,
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Unfinished status preserved. Hosted artifact publication was not checked; controller owns current-head CI. This evidence gap is not a code defect."
+    },
+    {
+      "id": "TLS-C02-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-C02-AC02",
+      "title": "Reject mismatched engine definition revisions and unreviewed source revisions before planning",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-platform-deploy.yml",
+        "modules/tools/platform/scripts/guard_dispatch.sh"
+      ],
+      "note": "Preserved unchanged; dispatch-guard fixtures pass.",
+      "planStep": {
+        "id": "dispatch",
+        "title": "Accept only releases tied to a reviewed source and the expected workflow"
+      },
+      "commits": [
+        "79194e3"
+      ],
+      "started_at": "2026-10-12T00:08:16.935Z",
+      "finished_at": "2026-10-12T00:08:16.935Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unchanged; dispatch-guard fixtures pass."
+    },
+    {
+      "id": "TLS-C02-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-C02-AC02",
+      "title": "Run local dispatch-guard fixtures for valid engine inputs",
+      "status": "done",
+      "covers": [
+        "TLS-C02-AC02-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_dispatch_guard.py"
+      ],
+      "note": "Valid engine and manual-definition fixtures pass on the resolved merge.",
+      "planStep": {
+        "id": "dispatch",
+        "title": "Accept only releases tied to a reviewed source and the expected workflow"
+      },
+      "started_at": "2026-10-12T00:08:16.935Z",
+      "finished_at": "2026-10-12T00:08:16.935Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Valid engine and manual-definition fixtures pass on the resolved merge."
+    },
+    {
+      "id": "TLS-C02-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-C02-AC02",
+      "title": "Run a mismatched-definition dispatch fixture proving refusal before plan",
+      "status": "done",
+      "covers": [
+        "TLS-C02-AC02-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_dispatch_guard.py"
+      ],
+      "note": "Mismatch, missing-field, non-main and unreviewed-source rejection fixtures pass.",
+      "planStep": {
+        "id": "dispatch",
+        "title": "Accept only releases tied to a reviewed source and the expected workflow"
+      },
+      "commits": [
+        "1588624"
+      ],
+      "started_at": "2026-10-12T00:08:16.935Z",
+      "finished_at": "2026-10-12T00:08:16.935Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Mismatch, missing-field, non-main and unreviewed-source rejection fixtures pass."
+    },
+    {
+      "id": "TLS-C02-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-C02-AC02",
+      "title": "Verify the deployed dispatch guard against an engine-triggered workflow run",
+      "status": "blocked",
+      "covers": [
+        "TLS-C02-AC02-c1"
+      ],
+      "files": [],
+      "note": "Not run. Deferred L1 verification remains with the engine and reviewer after merge.",
+      "planStep": {
+        "id": "dispatch",
+        "title": "Accept only releases tied to a reviewed source and the expected workflow"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Deferred L1 verification remains with the engine and reviewer after merge."
+    },
+    {
+      "id": "TLS-C02-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-C02-AC03",
+      "title": "Define the gateway, customer-managed key, restricted caller policy and configurable targets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/main.tf",
+        "modules/tools/platform/infra/variables.tf",
+        "modules/tools/platform/infra/versions.tf",
+        "modules/tools/platform/infra/outputs.tf",
+        "modules/tools/platform/infra/.terraform.lock.hcl"
+      ],
+      "note": "Infrastructure preserved unchanged. Prior Terraform 1.14.6 validation and mock-provider results retained; not rerun for this script/documentation repair.",
+      "planStep": {
+        "id": "release",
+        "title": "Release the single-caller tools gateway and publish verifiable outputs"
+      },
+      "commits": [
+        "504a409",
+        "20c9c0b"
+      ],
+      "started_at": "2026-10-12T00:08:16.935Z",
+      "finished_at": "2026-10-12T00:13:19.400Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Infrastructure preserved unchanged. Prior Terraform 1.14.6 validation and mock-provider results retained; not rerun for this script/documentation repair."
+    },
+    {
+      "id": "TLS-C02-AC03-c2",
+      "kind": "code",
+      "criterion": "TLS-C02-AC03",
+      "title": "Deploy through the shared script and publish SSM values and a release artifact",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/deploy.sh",
+        "modules/tools/interceptor/deploy.sh"
+      ],
+      "note": "Resolved the add/add conflict by preserving platform logic and routing --interceptor to an exact copy of the base implementation. Both release paths pass fake-CLI tests; no live apply occurred.",
+      "planStep": {
+        "id": "release",
+        "title": "Release the single-caller tools gateway and publish verifiable outputs"
+      },
+      "commits": [
+        "705452a"
+      ],
+      "started_at": "2026-10-12T00:13:19.400Z",
+      "finished_at": "2026-10-12T00:15:33.972Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the add/add conflict by preserving platform logic and routing --interceptor to an exact copy of the base implementation. Both release paths pass fake-CLI tests; no live apply occurred."
+    },
+    {
+      "id": "TLS-C02-AC03-c-wire",
+      "kind": "code",
+      "criterion": "TLS-C02-AC03",
+      "title": "Connect dev main pushes and protected production dispatch to the same deployment path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-platform-deploy.yml"
+      ],
+      "note": "Workflow preserved unchanged. Guard and environment-wiring fixtures pass against the repaired shared entrypoint. Private environment settings remain unverified.",
+      "planStep": {
+        "id": "release",
+        "title": "Release the single-caller tools gateway and publish verifiable outputs"
+      },
+      "commits": [
+        "b1ee404"
+      ],
+      "started_at": "2026-10-12T00:15:33.972Z",
+      "finished_at": "2026-10-12T00:15:33.972Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Workflow preserved unchanged. Guard and environment-wiring fixtures pass against the repaired shared entrypoint. Private environment settings remain unverified."
+    },
+    {
+      "id": "TLS-C02-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-C02-AC03",
+      "title": "Run Terraform validation and local deployment-script fixtures for gateway outputs and release publication",
+      "status": "done",
+      "covers": [
+        "TLS-C02-AC03-c1",
+        "TLS-C02-AC03-c2",
+        "TLS-C02-AC03-c-wire"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_release_script.py",
+        "modules/tools/platform/infra",
+        "modules/tools/interceptor/tests/test_deploy.py"
+      ],
+      "note": "Platform and interceptor release tests failed before conflict repair and pass afterward. All 22 platform and 47 interceptor tests pass, including six new stage-selection regressions. Prior unchanged Terraform validation retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Release the single-caller tools gateway and publish verifiable outputs"
+      },
+      "commits": [
+        "f20d149"
+      ],
+      "started_at": "2026-10-12T00:15:33.972Z",
+      "finished_at": "2026-10-12T00:15:33.972Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Platform and interceptor release tests failed before conflict repair and pass afterward. All 22 platform and 47 interceptor tests pass, including six new stage-selection regressions. Prior unchanged Terraform validation retained."
+    },
+    {
+      "id": "TLS-C02-AC03-t2",
+      "kind": "test",
+      "criterion": "TLS-C02-AC03",
+      "title": "Check live dev gateway readiness, KMS attachment, SSM outputs and release artifact",
+      "status": "blocked",
+      "covers": [
+        "TLS-C02-AC03-c1",
+        "TLS-C02-AC03-c2",
+        "TLS-C02-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Not run. Post-merge deployment and live verification remain with the engine and environment reviewer.",
+      "planStep": {
+        "id": "release",
+        "title": "Release the single-caller tools gateway and publish verifiable outputs"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Post-merge deployment and live verification remain with the engine and environment reviewer."
+    },
+    {
+      "id": "TLS-C02-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-C02-AC04",
+      "title": "Fail the scheduled or dispatched drift job when live infrastructure differs from main",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-platform-deploy.yml",
+        "modules/tools/deploy.sh",
+        "modules/tools/platform/scripts/guard_dispatch.sh"
+      ],
+      "note": "Platform drift logic preserved beneath the new interceptor routing branch. Latest-main and no-apply/no-publication fixtures pass.",
+      "planStep": {
+        "id": "drift",
+        "title": "Expose unreviewed changes to deployed gateway infrastructure"
+      },
+      "commits": [
+        "6648d41"
+      ],
+      "started_at": "2026-10-12T00:15:33.972Z",
+      "finished_at": "2026-10-12T00:17:16.379Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Platform drift logic preserved beneath the new interceptor routing branch. Latest-main and no-apply/no-publication fixtures pass."
+    },
+    {
+      "id": "TLS-C02-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-C02-AC04",
+      "title": "Run local drift-exit fixtures for unchanged and changed plan results",
+      "status": "done",
+      "covers": [
+        "TLS-C02-AC04-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_release_script.py",
+        "modules/tools/platform/tests/test_dispatch_guard.py"
+      ],
+      "note": "Clean-state, named-drift, provider-failure and stale-source fixtures pass on the resolved merge.",
+      "planStep": {
+        "id": "drift",
+        "title": "Expose unreviewed changes to deployed gateway infrastructure"
+      },
+      "commits": [
+        "8abc847"
+      ],
+      "started_at": "2026-10-12T00:17:16.379Z",
+      "finished_at": "2026-10-12T00:17:16.379Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Clean-state, named-drift, provider-failure and stale-source fixtures pass on the resolved merge."
+    },
+    {
+      "id": "TLS-C02-AC04-t2",
+      "kind": "test",
+      "criterion": "TLS-C02-AC04",
+      "title": "Check a console description change causes a named drift failure",
+      "status": "blocked",
+      "covers": [
+        "TLS-C02-AC04-c1"
+      ],
+      "files": [],
+      "note": "Not run. Deferred L1 verification requires an authorized live change and workflow run.",
+      "planStep": {
+        "id": "drift",
+        "title": "Expose unreviewed changes to deployed gateway infrastructure"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Deferred L1 verification requires an authorized live change and workflow run."
+    },
+    {
+      "id": "TLS-C02-AC05-c1",
+      "kind": "code",
+      "criterion": "TLS-C02-AC05",
+      "title": "Explain pipeline ownership, release outputs and drift handling in tools documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Architecture conflict resolved to preserve both pipeline descriptions and explain shared-entrypoint routing. Deferred live verification remains explicit; README unchanged.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain how the tools gateway is deployed and checked"
+      },
+      "commits": [
+        "8387cd6",
+        "d9544ac"
+      ],
+      "started_at": "2026-10-12T00:17:16.379Z",
+      "finished_at": "2026-10-12T00:19:20.642Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Architecture conflict resolved to preserve both pipeline descriptions and explain shared-entrypoint routing. Deferred live verification remains explicit; README unchanged."
+    },
+    {
+      "id": "TLS-C02-AC05-t1",
+      "kind": "test",
+      "criterion": "TLS-C02-AC05",
+      "title": "Check documentation delta and run the public-documentation scanner",
+      "status": "done",
+      "covers": [
+        "TLS-C02-AC05-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Resolved documentation diff inspected. Public-docs scanner checked 1,510 files with zero findings; both scanner unit tests pass.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain how the tools gateway is deployed and checked"
+      },
+      "started_at": "2026-10-12T00:19:20.642Z",
+      "finished_at": "2026-10-12T00:19:20.642Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Resolved documentation diff inspected. Public-docs scanner checked 1,510 files with zero findings; both scanner unit tests pass."
+    },
+    {
+      "id": "TLS-C02-AC03-t3",
+      "kind": "test",
+      "criterion": "TLS-C02-AC03",
+      "title": "Run mock-provider gateway, KMS, policy and target tests",
+      "status": "done",
+      "covers": [
+        "TLS-C02-AC03-c1"
+      ],
+      "files": [
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Prior five passing scenarios on Terraform 1.14.6 with AWS provider 6.68.0 retained. Infrastructure and tests are unchanged; not rerun this turn.",
+      "planStep": {
+        "id": "release",
+        "title": "Release the single-caller tools gateway and publish verifiable outputs"
+      },
+      "commits": [
+        "f2e8346",
+        "0cf87da"
+      ],
+      "started_at": "2026-10-12T00:13:19.400Z",
+      "finished_at": "2026-10-12T00:13:19.400Z",
+      "run_id": "orch:b216c243-fe63-5b7b-aadc-e2c7b7230c9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior five passing scenarios on Terraform 1.14.6 with AWS provider 6.68.0 retained. Infrastructure and tests are unchanged; not rerun this turn."
+    },
+    {
+      "id": "TLS-C02-AC03-t4",
+      "kind": "test",
+      "criterion": "TLS-C02-AC03",
+      "title": "Keep mock-provider tests compatible with pinned CI and release Terraform",
+      "status": "done",
+      "covers": [
+        "TLS-C02-AC03-c1",
+        "TLS-C02-AC03-c-wire"
+      ],
+      "files": [
+        ".github/workflows/tools-platform-ci.yml",
+        ".github/workflows/tools-platform-deploy.yml",
+        "modules/tools/platform/tests/test_plan_workflow.py"
+      ],
+      "note": "Prior repair preserved. Version-alignment and pre-credential execution regressions pass; prior mock-provider evidence retained.",
+      "planStep": {
+        "id": "release",
+        "title": "Release the single-caller tools gateway and publish verifiable outputs"
+      },
+      "started_at": "2026-10-12T00:35:44.667Z",
+      "finished_at": "2026-10-12T00:35:44.667Z",
+      "run_id": "ec2024f6-14a3-55b2-9f29-60b55874a527",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. Version-alignment and pre-credential execution regressions pass; prior mock-provider evidence retained."
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+name: Tools platform Terraform CI
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'modules/tools/platform/infra/**'
+      - 'modules/tools/platform/scripts/**'
+      - 'modules/tools/platform/tests/**'
+      - '.github/workflows/tools-platform-ci.yml'
+      - '.github/workflows/tools-platform-deploy.yml'
+      - 'modules/tools/deploy.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tools-platform-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  plan:
+    runs-on: arc-runner-org
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+      STATE_BUCKET: ${{ vars.ADP_TOOLS_STATE_BUCKET }}
+      PLAN_ROLE_ARN: ${{ vars.ADP_TOOLS_PLAN_ROLE_ARN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test PR planning boundaries
+        run: |
+          python -m pip install PyYAML==6.0.3
+          python -m unittest discover -s modules/tools/platform/tests -p 'test_*.py'
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
+      - uses: terraform-linters/setup-tflint@v4
+      - name: Check Terraform formatting and lint
+        working-directory: modules/tools/platform/infra
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
+          tflint --init
+          tflint
+      - name: Validate and test with mock providers
+        working-directory: modules/tools/platform/infra
+        run: |
+          set -euo pipefail
+          terraform init -backend=false -lockfile=readonly -input=false
+          terraform validate -no-color
+          terraform test -no-color
+      - name: Check read-only plan configuration
+        env:
+          PLAN_TFVARS_JSON: ${{ secrets.ADP_TOOLS_PLAN_TFVARS_JSON }}
+        run: |
+          set -euo pipefail
+          test -n "$PLAN_TFVARS_JSON"
+          [[ "$STATE_BUCKET" =~ ^[a-z0-9.-]+$ ]]
+          [[ "$PLAN_ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]]
+          [[ "$AWS_REGION" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ ]]
+          umask 077
+          printf '%s' "$PLAN_TFVARS_JSON" > "$RUNNER_TEMP/tools-platform.tfvars.json"
+          jq -e 'type == "object"' "$RUNNER_TEMP/tools-platform.tfvars.json" > /dev/null
+      - name: Preserve runner identity for private CI evidence
+        run: |
+          set -euo pipefail
+          test -n "$AWS_ROLE_ARN"
+          test -f "$AWS_WEB_IDENTITY_TOKEN_FILE"
+          printf 'CI_EVIDENCE_RUNNER_ROLE_ARN=%s\n' "$AWS_ROLE_ARN" >> "$GITHUB_ENV"
+          printf 'CI_EVIDENCE_RUNNER_TOKEN_FILE=%s\n' "$AWS_WEB_IDENTITY_TOKEN_FILE" >> "$GITHUB_ENV"
+      - name: Assume read-only planning role
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ env.PLAN_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          unset-current-credentials: true
+          mask-aws-account-id: true
+      - name: Validate and plan against the existing dev state
+        working-directory: modules/tools/platform/infra
+        run: |
+          set -euo pipefail
+          terraform init -input=false -backend-config="bucket=$STATE_BUCKET" -backend-config='key=tools/platform/dev.tfstate' -backend-config="region=$AWS_REGION" -backend-config='encrypt=true'
+          terraform plan -input=false -lock=false -no-color -var-file="$RUNNER_TEMP/tools-platform.tfvars.json" -out="$RUNNER_TEMP/tools-platform.tfplan"
+          terraform show -json "$RUNNER_TEMP/tools-platform.tfplan" | jq '{format_version, terraform_version, changes: [.resource_changes[]? | {address, actions: .change.actions}]}' > "$RUNNER_TEMP/tools-platform-plan.json"
+      - name: Upload redacted plan artifact
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: tools-platform-plan-${{ github.run_id }}
+          path: ${{ runner.temp }}/tools-platform-plan.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Remove private plan files
+        if: always()
+        run: rm -f "$RUNNER_TEMP/tools-platform.tfvars.json" "$RUNNER_TEMP/tools-platform.tfplan"

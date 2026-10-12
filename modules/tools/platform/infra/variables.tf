@@ -1,0 +1,84 @@
+variable "aws_account_id" {
+  type = string
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
+    error_message = "aws_account_id must be the confirmed 12-digit target account."
+  }
+}
+
+variable "aws_region" {
+  type    = string
+  default = "us-east-1"
+}
+
+variable "environment" {
+  type    = string
+  default = "dev"
+  validation {
+    condition     = contains(["dev", "prod"], var.environment)
+    error_message = "environment must be dev or prod."
+  }
+}
+
+variable "adp_gateway_role_arn" {
+  description = "The one ADP gateway role permitted to invoke this gateway."
+  type        = string
+  validation {
+    condition     = can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", var.adp_gateway_role_arn)) && startswith(var.adp_gateway_role_arn, "arn:aws:iam::${var.aws_account_id}:role/")
+    error_message = "Supply one explicit ADP gateway IAM role ARN in the target account."
+  }
+}
+
+variable "cognito_user_pool_id" {
+  description = "Existing ADP login pool; retained for the later interceptor, not an AWS_IAM authorizer."
+  type        = string
+  default     = ""
+}
+
+variable "discovery_url" {
+  description = "Existing ADP login discovery endpoint; the AWS_IAM gateway does not create Cognito resources."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.discovery_url == "" || can(regex("^https://[^/]+/[^?#]+$", var.discovery_url))
+    error_message = "discovery_url must be an HTTPS discovery endpoint."
+  }
+}
+
+variable "kms_key_alias" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.kms_key_alias == "" || can(regex("^[a-zA-Z0-9/_-]{1,120}$", var.kms_key_alias))
+    error_message = "Supply a KMS alias suffix without the alias/ prefix."
+  }
+}
+
+variable "targets" {
+  description = "Explicit Lambda targets; an empty list creates only the gateway."
+  type = list(object({
+    name             = string
+    lambda_arn       = string
+    tool_name        = string
+    tool_description = string
+    input_properties = optional(list(object({
+      name        = string
+      type        = string
+      description = string
+      required    = bool
+    })), [])
+  }))
+  default = []
+  validation {
+    condition     = length(distinct([for target in var.targets : target.name])) == length(var.targets)
+    error_message = "Target names must be unique."
+  }
+  validation {
+    condition = alltrue([for target in var.targets :
+      can(regex("^[A-Za-z][A-Za-z0-9_-]{1,63}$", target.name)) &&
+      can(regex("^arn:aws:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)?$", target.lambda_arn)) &&
+      startswith(target.lambda_arn, "arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:")
+    ])
+    error_message = "Every target needs a valid name and a specific Lambda function ARN."
+  }
+}

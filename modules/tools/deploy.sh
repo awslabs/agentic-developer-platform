@@ -1,71 +1,109 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ "$#" != 1 || "$1" != --interceptor ]]; then
-  echo 'Only --interceptor is available; remaining tools stages belong to TLS-C08.' >&2
-  exit 2
+if [[ $# -eq 1 && "$1" == --interceptor ]]; then
+  exec bash "$(dirname "$0")/interceptor/deploy.sh" "$@"
 fi
 
-: "${TOOLS_INTERCEPTOR_FUNCTION_NAME:?Set the reviewed Lambda function name}"
-: "${ACCOUNT_ID:?Set the confirmed target account}"
-: "${ADP_TOOLS_RELEASE_DIR:?Set the release receipt directory}"
-[[ "$ACCOUNT_ID" =~ ^[0-9]{12}$ ]]
-[[ "$TOOLS_INTERCEPTOR_FUNCTION_NAME" =~ ^[a-zA-Z0-9_-]{1,64}$ ]]
-identity_account=$(aws sts get-caller-identity --query Account --output text)
-[[ "$identity_account" == "$ACCOUNT_ID" ]] || { echo 'Deployment identity does not match confirmed account' >&2; exit 1; }
+[[ $# -eq 2 && "$1" == --infra && "$2" == --targets ]] || exit 2
+mode=${ADP_TOOLS_MODE:-plan}
+[[ "$mode" == plan || "$mode" == apply || "$mode" == drift ]] || exit 2
+environment=${ADP_TOOLS_ENVIRONMENT:?Set dev or prod}
+[[ "$environment" == dev || "$environment" == prod ]] || exit 2
+region=${ADP_TOOLS_AWS_REGION:?Set the approved region}
+[[ "$region" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ ]] || exit 2
+expected_account=${ADP_TOOLS_ACCOUNT_ID:?Set the confirmed target account}
+[[ "$expected_account" =~ ^[0-9]{12}$ ]] || exit 2
+[[ "${ADP_TOOLS_STATE_BUCKET:-}" =~ ^[a-z0-9.-]+$ ]] || exit 2
 
-checked_alias_fields() {
-  python3 -c '
-import json
-import sys
-
-snapshot = json.load(sys.stdin)
-if (snapshot.get("RoutingConfig") or {}).get("AdditionalVersionWeights"):
-    raise SystemExit("Weighted alias cannot represent one published version")
-print(snapshot["FunctionVersion"], snapshot["RevisionId"])
-'
-}
-
-if [[ -n "${ROLLBACK_TO_VERSION:-}" ]]; then
-  [[ "$ROLLBACK_TO_VERSION" =~ ^[1-9][0-9]*$ ]] || { echo 'Rollback requires a numbered published version' >&2; exit 2; }
-  alias_snapshot=$(aws lambda get-alias --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --name live --output json)
-  alias_fields=$(checked_alias_fields <<< "$alias_snapshot")
-  read -r current_version revision <<< "$alias_fields"
-  [[ "$current_version" != "$ROLLBACK_TO_VERSION" ]] || { echo 'Alias already points to requested version' >&2; exit 2; }
-  version=$(aws lambda get-function --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --qualifier "$ROLLBACK_TO_VERSION" --query Configuration.Version --output text)
-  [[ "$version" == "$ROLLBACK_TO_VERSION" ]] || { echo 'Rollback version not found' >&2; exit 1; }
-  code_sha256=$(aws lambda get-function --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --qualifier "$version" --query Configuration.CodeSha256 --output text)
-  [[ "$code_sha256" =~ ^[a-zA-Z0-9+/]{43}=$ ]] || { echo 'Rollback version hash missing' >&2; exit 1; }
-  aws lambda update-alias --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --name live --revision-id "$revision" --function-version "$version" >/dev/null
-else
-  temp_dir=$(mktemp -d)
-  archive="$temp_dir/interceptor.zip"
-  trap 'rm -f "$archive"; rmdir "$temp_dir"' EXIT
-  python3 modules/tools/interceptor/package.py "$archive"
-  code_sha256=$(openssl dgst -sha256 -binary "$archive" | openssl base64 -A)
-  version=$(aws lambda update-function-code --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --zip-file "fileb://$archive" --publish --query Version --output text)
-  [[ "$version" =~ ^[1-9][0-9]*$ ]] || { echo 'Lambda did not publish a numbered version' >&2; exit 1; }
-  aws lambda wait function-updated-v2 --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME"
-  published_sha256=$(aws lambda get-function --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --qualifier "$version" --query Configuration.CodeSha256 --output text)
-  [[ "$published_sha256" == "$code_sha256" ]] || { echo 'Published Lambda does not match the packaged code' >&2; exit 1; }
-
-  if alias_snapshot=$(aws lambda get-alias --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --name live --output json 2>/dev/null); then
-    alias_fields=$(checked_alias_fields <<< "$alias_snapshot")
-    read -r current_version revision <<< "$alias_fields"
-    aws lambda update-alias --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --name live --revision-id "$revision" --function-version "$version" >/dev/null
+if [[ "$mode" != plan ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_WORKFLOW:-}" == 'Deploy tools platform' ]] || exit 2
+  if [[ "$mode" == apply ]]; then
+    [[ "${GITHUB_EVENT_NAME:-}" == push || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] || exit 2
   else
-    aws lambda create-alias --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --name live --function-version "$version" >/dev/null
+    [[ "${GITHUB_EVENT_NAME:-}" == schedule || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] || exit 2
+  fi
+  [[ "${ADP_SOURCE_REVISION:-}" =~ ^[0-9a-f]{40}$ && "${ADP_DEFINITION_REVISION:-}" =~ ^[0-9a-f]{40}$ ]] || exit 2
+  [[ "$(git rev-parse HEAD)" == "$ADP_SOURCE_REVISION" ]] || exit 2
+  git merge-base --is-ancestor "$ADP_SOURCE_REVISION" refs/remotes/origin/main
+  if [[ "$mode" == drift ]]; then
+    [[ "$(git rev-parse refs/remotes/origin/main)" == "$ADP_SOURCE_REVISION" ]] || { echo 'Drift check must use latest main revision' >&2; exit 2; }
   fi
 fi
-alias_snapshot=$(aws lambda get-alias --function-name "$TOOLS_INTERCEPTOR_FUNCTION_NAME" --name live --output json)
-alias_fields=$(checked_alias_fields <<< "$alias_snapshot")
-read -r actual_version revision <<< "$alias_fields"
-[[ "$actual_version" == "$version" ]] || { echo 'Live alias does not point to the published version' >&2; exit 1; }
-mkdir -p "$ADP_TOOLS_RELEASE_DIR"
-python3 - "$ADP_TOOLS_RELEASE_DIR/release.json" "$version" "$code_sha256" <<'PY'
-import json
-import sys
-from pathlib import Path
 
-Path(sys.argv[1]).write_text(json.dumps({"version": sys.argv[2], "code_sha256": sys.argv[3]}, sort_keys=True) + "\n")
-PY
+identity=$(aws sts get-caller-identity --region "$region" --output json)
+[[ "$(jq -r '.Account' <<<"$identity")" == "$expected_account" ]] || { echo 'Deployment account mismatch' >&2; exit 2; }
+if [[ "$mode" != plan ]]; then
+  expected_role=${ADP_TOOLS_DEPLOY_ROLE_ARN:?Set the environment deployment role}
+  [[ "$expected_role" =~ ^arn:aws:iam::${expected_account}:role/adp-[a-z0-9-]+-trusted-deployment$ ]] || exit 2
+  role_name=${expected_role##*/}
+  [[ "$(jq -r '.Arn' <<<"$identity")" == "arn:aws:sts::${expected_account}:assumed-role/${role_name}/"* ]] || { echo 'Deployment role mismatch' >&2; exit 2; }
+fi
+
+umask 077
+workdir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/adp-tools.XXXXXX")
+trap 'rm -rf "$workdir"' EXIT
+printf '%s' "${ADP_TOOLS_TFVARS_JSON:?Set private Terraform variables}" > "$workdir/variables.tfvars.json"
+jq -e --arg account "$expected_account" 'type == "object" and .aws_account_id == $account and (.adp_gateway_role_arn | type == "string")' "$workdir/variables.tfvars.json" >/dev/null
+infra_dir=$(cd "$(dirname "$0")/platform/infra" && pwd)
+terraform -chdir="$infra_dir" init -input=false \
+  -backend-config="bucket=$ADP_TOOLS_STATE_BUCKET" \
+  -backend-config="key=tools/platform/${environment}.tfstate" \
+  -backend-config="region=$region" -backend-config='encrypt=true'
+terraform -chdir="$infra_dir" validate -no-color
+plan_options=()
+if [[ "$mode" == drift ]]; then
+  plan_options=(-detailed-exitcode -lock=false)
+fi
+plan_status=0
+terraform -chdir="$infra_dir" plan -input=false -no-color "${plan_options[@]}" \
+  -var-file="$workdir/variables.tfvars.json" -var="environment=$environment" \
+  -var="aws_region=$region" -out="$workdir/platform.tfplan" || plan_status=$?
+if [[ "$mode" == drift ]]; then
+  if [[ "$plan_status" -eq 2 ]]; then
+    changes=$(terraform -chdir="$infra_dir" show -json "$workdir/platform.tfplan" | jq -r '[.resource_changes[]? | select(.change.actions != ["no-op"]) | .address] | if length > 0 then join(", ") else "state differs from main" end')
+    echo "::error::Tools platform drift: $changes" >&2
+    exit 1
+  fi
+  exit "$plan_status"
+fi
+[[ "$plan_status" -eq 0 ]] || exit "$plan_status"
+[[ "$mode" == apply ]] || exit 0
+
+terraform -chdir="$infra_dir" apply -input=false -no-color "$workdir/platform.tfplan"
+terraform -chdir="$infra_dir" output -json > "$workdir/outputs.json"
+gateway_id=$(jq -er '.gateway_id.value | select(type == "string" and length > 0)' "$workdir/outputs.json")
+jq -e '.gateway_arn.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
+jq -e '.gateway_url.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
+jq -e '.kms_key_arn.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
+
+ready=false
+for attempt in {1..30}; do
+  aws bedrock-agentcore-control get-gateway --gateway-identifier "$gateway_id" --region "$region" --output json > "$workdir/gateway.json"
+  if jq -e --slurpfile outputs "$workdir/outputs.json" \
+    '.status == "READY" and .gatewayId == $outputs[0].gateway_id.value and .gatewayArn == $outputs[0].gateway_arn.value and .gatewayUrl == $outputs[0].gateway_url.value and .kmsKeyArn == $outputs[0].kms_key_arn.value' "$workdir/gateway.json" >/dev/null; then
+    ready=true
+    break
+  fi
+  sleep 10
+done
+[[ "$ready" == true ]] || { echo 'Gateway did not become READY with the planned KMS key and URL' >&2; exit 1; }
+
+release_dir=${ADP_TOOLS_RELEASE_DIR:?Set the release artifact directory}
+mkdir -p "$release_dir"
+jq -n --slurpfile outputs "$workdir/outputs.json" \
+  --arg environment "$environment" --arg source_revision "$ADP_SOURCE_REVISION" \
+  --arg definition_revision "$ADP_DEFINITION_REVISION" --arg correlation "${ADP_CORRELATION:-}" \
+  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,targets:$outputs[0].target_ids.value}' > "$release_dir/release.json"
+
+for field in gateway_id gateway_arn gateway_url kms_key_arn targets; do
+  if [[ "$field" == targets ]]; then
+    value=$(jq -c '.targets' "$release_dir/release.json")
+  else
+    value=$(jq -r --arg field "$field" '.[$field]' "$release_dir/release.json")
+  fi
+  aws ssm put-parameter --name "/adp/${environment}/tools/${field//_/-}" \
+    --value "$value" --type String --overwrite --region "$region" >/dev/null
+done
+aws ssm put-parameter --name "/adp/${environment}/tools/release" \
+  --value "$(jq -c . "$release_dir/release.json")" --type String --overwrite --region "$region" >/dev/null

@@ -14,6 +14,12 @@ in Chief-of-Staff pods and in engine workers — through one authenticated layer
 **Today** the tools are reachable only by engine workers (IAM roles with a live Task). There is no laptop or
 Chief-of-Staff path yet.
 
+The [gateway foundation pipeline](architecture.md#gateway-foundation-pipeline-tls-c02) is a separate
+deployment step: PRs plan the AgentCore gateway without applying; reviewed main pushes deploy to dev,
+and production requires a protected dispatch. A release records gateway/KMS outputs and a drift job
+flags unreviewed infrastructure changes. Its code or an open PR does not mean the gateway is deployed,
+or that laptop tools work; those journeys require the façade, interceptor and live L1 verification.
+
 **After `TLS-E1` wave 1–2 (planned; commands will be verified at the L2 live gate and this section replaced by
 `TLS-D02`):**
 
