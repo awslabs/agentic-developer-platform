@@ -222,7 +222,21 @@ class ReviewCycleServices:
         except BootstrapRefusedError:
             raise CycleBlockedError("grant_revoked_or_unverifiable", BlockCode.AUTHORITY_UNVERIFIABLE) from None
         inputs = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
-        if inputs.refusal or inputs.policy is None or inputs.plan_version != context.identity.accepted_plan_version:
+        from .plan_lineage import execution_plan_matches
+
+        # Amendments that preserved this node keep its policy authority (#7535).
+        if (
+            inputs.refusal
+            or inputs.policy is None
+            or not await execution_plan_matches(
+                session,
+                org_id=node.org_id,
+                flow_id=node.flow_id,
+                node_id=node.id,
+                version=context.identity.accepted_plan_version,
+                current_version=inputs.plan_version,
+            )
+        ):
             raise CycleBlockedError("policy_changed", BlockCode.AUTHORITY_UNVERIFIABLE)
         from .flow_meter import read_flow_meter
         from .runtime_policy import flow_started_at, policy_github_permissions

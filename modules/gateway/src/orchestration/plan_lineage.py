@@ -187,7 +187,31 @@ async def approval_authorizes_node(session, *, org_id, flow_id, node_id, decisio
         )
     )
     if approved is None:
-        return False
+        # A gate approval roots dispatches too (#5128); it accepts no plan of its
+        # own, so the plan it authorized is the one in force when it was recorded.
+        from .genesis import APPROVAL_DECISION_KINDS
+
+        decision = await session.get(OrchestrationDecision, decision_id)
+        if (
+            decision is None
+            or decision.org_id != org_id
+            or decision.flow_id != flow_id
+            or decision.kind not in APPROVAL_DECISION_KINDS
+            or decision.created_at is None
+        ):
+            return False
+        approved = await session.scalar(
+            select(OrchestrationAcceptedPlan)
+            .where(
+                OrchestrationAcceptedPlan.org_id == org_id,
+                OrchestrationAcceptedPlan.flow_id == flow_id,
+                OrchestrationAcceptedPlan.created_at <= decision.created_at,
+            )
+            .order_by(OrchestrationAcceptedPlan.version.desc())
+            .limit(1)
+        )
+        if approved is None:
+            return False
     return await ancestor_plan(session, current, approved.version, node_id=node_id) is not None
 
 

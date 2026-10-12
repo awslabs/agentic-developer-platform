@@ -103,3 +103,32 @@ async def test_the_approval_recorded_at_dispatch_keeps_authorizing_a_preserved_n
     evaluation = await _node(session, compiled.flow_id, "eval")
     assert not await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=evaluation.id, decision_id=root)
     assert not await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=story.id, decision_id="unknown")
+
+
+async def test_a_gate_approval_recorded_at_dispatch_keeps_authorizing_a_preserved_node(session):
+    from src.orchestration.models import OrchestrationDecision
+    from src.orchestration.plan_lineage import approval_authorizes_node
+
+    base = fixtures.base_proposal()
+    compiled = await compile_proposal(session, base, fixtures.approval())
+    story = await _node(session, compiled.flow_id, "story-a")
+    story.state, story.attempts = "running", 1
+    gate = OrchestrationDecision(
+        org_id=base.org_id,
+        flow_id=compiled.flow_id,
+        node_id=(await _node(session, compiled.flow_id, "deploy-gate")).id,
+        kind="gate_approved",
+        actor_id="human",
+        actor_role="owner",
+        actor_kind="human",
+        reason="approved",
+    )
+    session.add(gate)
+    await session.commit()
+    # A gate approval roots dispatches but accepts no plan of its own.
+    assert await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=story.id, decision_id=gate.id)
+    await amend_plan(session, flow_id=compiled.flow_id, proposal=fixtures.amended_proposal(extra_gate=False), actor=fixtures.amender())
+    await session.commit()
+    assert await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=story.id, decision_id=gate.id)
+    evaluation = await _node(session, compiled.flow_id, "eval")
+    assert not await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=evaluation.id, decision_id=gate.id)
