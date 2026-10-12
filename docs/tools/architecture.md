@@ -546,7 +546,7 @@ Cognito client IDs. No SSM publication follows a failed readiness check.
 **Tools module commands (TLS-C08; deploy stages not yet all releasable).** `bash modules/tools/deploy.sh --help`
 lists the stage flags. With no stage flags, the script selects `--infra`, `--tool-lambdas`,
 `--interceptor`, `--facade`, `--targets`, then `--verify`. `--plan` checks the selected stage prerequisites
-and prints their order without applying or writing the private `.adp-deploy-state.json`; it is not a
+and prints their order without applying or writing the private `.adp-tools-deploy-state.json`; it is not a
 Terraform change-count report. A missing kube context, gateway internal-plane SSM parameter, or façade
 ECR repository stops a full plan before any apply. For an infrastructure-only Terraform plan, the
 protected tools-platform job passes `ADP_TOOLS_MODE=plan` to `--infra --targets`. Normal runs recheck

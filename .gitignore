@@ -96,3 +96,7 @@ modules/gateway/contracts/
 
 .adp-deploy-state.json
 .adp-deploy-state.json.lock
+
+# Private tools stage ledger written by modules/tools/orchestrate.sh
+.adp-tools-deploy-state.json
+.adp-tools-deploy-state.json.lock

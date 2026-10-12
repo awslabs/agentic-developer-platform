@@ -69,7 +69,10 @@ if [[ "$plan" == true ]]; then
 fi
 
 umask 077
-state=${ADP_TOOLS_DEPLOY_STATE_FILE:-"$root/.adp-deploy-state.json"}
+# The tools stage ledger is private to this module. It must not share a path with
+# the platform deployment agent's `.adp-deploy-state.json`, which is tracked at the
+# repository root with a different schema and would be read as a foreign target.
+state=${ADP_TOOLS_DEPLOY_STATE_FILE:-"$root/.adp-tools-deploy-state.json"}
 exec {state_lock}>"${state}.lock"
 flock -n "$state_lock" || { echo "Another tools deployment holds this state lock" >&2; exit 2; }
 source_sha=$ADP_SOURCE_REVISION
