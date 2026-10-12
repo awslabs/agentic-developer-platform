@@ -6,6 +6,15 @@ pods and in engine workers, under one identity and policy model. This is the end
 on `main` today, sections marked **target** describe what the epic delivers, with the owning story in
 brackets. Each story's docs-delta acceptance criterion updates this file when it merges.
 
+**W1 repository status (2026-10-12):** The component mapping [TLS-C01], gateway foundation
+Terraform and release workflow [TLS-S02, TLS-C02], interceptor packaging and release workflow
+[TLS-C03], and façade CI/release *workflow definitions* [TLS-C07] are merged. This is source
+and fixture-test evidence, not evidence that these components have been deployed or passed L1.
+The façade service, laptop shim, gateway per-user authorizer and working interceptor policy
+are not yet merged; the checked-in interceptor handler currently denies all requests. The
+target diagram below is therefore not a diagram of the running W1 platform. See §10 for
+the distinct release paths and §11 for what live verification still needs to establish.
+
 The target lifecycle in §5 incorporates the 2026-10-10 amendment to
 [#7261 (TLS-S10)](https://github.com/aws-e/adp/issues/7261), with provider adapters in
 [#7254 (TLS-S05)](https://github.com/aws-e/adp/issues/7254) and client recovery in
@@ -13,7 +22,8 @@ The target lifecycle in §5 incorporates the 2026-10-10 amendment to
 contracts, not claims of implemented or live-verified behavior.
 
 Related: [`docs/tools/README.md`](README.md) (how to use), [`shared-agentcore-tools.md`](shared-agentcore-tools.md)
-(the REST tools as built), [`agentcore-integration.md`](agentcore-integration.md), the Chief-of-Staff runtime
+(the REST tools as built), [`agentcore-integration.md`](agentcore-integration.md) (historical Task
+integration details; this document supersedes its overlapping future-platform architecture), the Chief-of-Staff runtime
 ([#7197](https://github.com/aws-e/adp/issues/7197)), and the engine's deployment contract
 ([`docs/architecture/deployment-workflow-controller.md`](../architecture/deployment-workflow-controller.md)).
 
@@ -35,6 +45,12 @@ Gateway; governed by ADP's identity, consent, entitlements, budgets and receipts
 module through CI/CD pipelines the engine can trigger.
 
 ## 2. The shape (target)
+
+This diagram describes the completed design, not the merged foundation or an observed deployment.
+In particular, the current gateway Terraform restricts invocation to the configured **ADP gateway
+role**, not the unbuilt façade role. Switching that resource policy to the façade's own role
+belongs to TLS-S10 before routing client calls through it; neither role gives laptops or workers
+direct AgentCore access [TLS-S02, TLS-S10].
 
 ```mermaid
 flowchart TD
@@ -73,6 +89,10 @@ it can be added later as its own story without touching this design [TLS-S02, TL
 
 ## 3. Identity — three callers, one principal
 
+**Target flows.** The table describes the routes after their owning stories merge; it does not
+claim the new façade or shim currently serves any of these callers. Today only the engine
+worker's Task-scoped REST path exists, with its existing Task authorization (§1).
+
 | Caller | Credential presented | How the façade + ADP gateway resolve it | Story |
 |---|---|---|---|
 | Developer laptop (Claude Code, Codex, `adp` CLI) | **The same Cognito access token `adp login` already issues for the model proxy**, sent as a bearer to the tools façade (behind the ADP domain) by the `adp mcp` stdio shim. The shim ships inside the adp CLI bundle (no separate install); `adp claude setup` / `adp codex setup` register it as the `adp-tools` MCP server. No second login, URL, audience or scope set exists | the façade passes the token to the gateway's internal authorize route, which resolves `sub` → `users.id`; tenant from the CLI's selected tenant claim and membership; never from the token alone | TLS-S04, TLS-S10 |
@@ -109,6 +129,11 @@ pods authenticate to the model path with IRSA + run binding (`proxy/bedrock_prin
 extends the second mechanism rather than inventing a third.
 
 ## 4. Authorization — one decision per call
+
+**Target policy [TLS-S03, TLS-S08–S10, TLS-S17].** The existing Task-scoped
+authorization remains in place for the current REST tools. There is no façade-backed
+per-user decision or receipt path yet: the checked-in interceptor handler is deny-all
+pending TLS-S03, not an implemented second policy fence.
 
 ```
 allow_mutation(call) = identity_resolved
@@ -302,6 +327,10 @@ vault — Identity is the OAuth engine, not a second store.
 
 ## 9. Budgets, limits, receipts, lineage
 
+**Target [TLS-S09, TLS-S10, TLS-S18].** These per-user tool limits and linked
+receipts are not yet produced by the new façade path; current Task receipts
+are described in [the existing REST tools contract](shared-agentcore-tools.md).
+
 Tool calls are metered like model calls: per-user/tenant rate limits and daily spend caps enforced by the
 gateway's authorize route before the façade forwards (429 with reason), estimated cost per tool, receipts in the activity view,
 and an export in lineage form (`call_id`, `task_id`, `story_id` where known) per
@@ -330,22 +359,23 @@ stage flags and a `--plan` dry-run. `deploy-all.sh --tools-only` and the tools s
 so an operator on a laptop, a self-managed customer and the engine-triggered workflow run the same code [TLS-C08].
 
 **Build and test isolation.** The tools platform is a separate component, not a route group inside the gateway:
-`modules/tools/facade` (the façade service), `modules/tools/interceptor`, `modules/tools/platform` (Terraform) and
+`modules/tools/facade` (the planned façade service [TLS-S10]), `modules/tools/interceptor`, `modules/tools/platform` (Terraform) and
 `modules/tools/agentcore` (tool Lambdas). `tools-ci.yml` selects `modules/tools/**` changes for Ruff,
 façade/interceptor unit and contract tests, and a façade image build without a push. The image smoke
 build runs on the existing Docker-capable CodeBuild project with its nonpublishing PR role; ARC itself
-has no Docker daemon and no validation service is provisioned. The façade deployment
+has no Docker daemon and no validation service is provisioned. Those façade test/build steps require
+the TLS-S10 service package; the merged workflow alone cannot run a façade release. The façade deployment
 workflow selects `modules/tools/facade/**` (plus its own receipt helper and workflow) on `main` for dev;
 prod is dispatch-only. `gateway-ci.yml` filters are unchanged, so a façade-only PR does not select gateway
-CI. This implementation also changes the engine's gateway manifest and component mapping, which correctly
-select gateway CI on this mixed PR. The façade imports no gateway code — it calls the gateway's
+CI. The TLS-C07 integration also changed the engine's gateway manifest and component mapping, which correctly
+selected gateway CI on that mixed PR. When implemented, the façade imports no gateway code — it calls the gateway's
 internal plane (`/internal/v1/tools/authorize`, vault broker routes) over HTTP, the same way the Lambda
 interceptor would have. Gateway-side changes for tools are deliberately small and few: the internal authorize
 route [TLS-S10], consent toggles [TLS-S08] and tenant entitlements [TLS-S17]; those three run gateway CI
 because they are gateway changes. The one shared artefact is the `adp mcp` shim, which ships in the adp CLI
 bundle under `modules/gateway/cli` and therefore runs the CLI tests in gateway CI when it changes.
 
-**Façade pipeline and protected rollout (TLS-C07).** `tools-facade-deploy.yml` responds to a path-filtered
+**Façade pipeline definition (TLS-C07; service pending TLS-S10).** `tools-facade-deploy.yml` responds to a path-filtered
 `push` on `main` for dev or to `workflow_dispatch` for dev/prod. Dispatch accepts the engine triplet
 `adp_correlation`, `adp_source_revision`, `adp_definition_revision` and an environment; when any engine
 input is present, all three must be valid and agree with the checked-out main-ancestor source and the
@@ -359,8 +389,8 @@ source tag. It then publishes `adp-deployment-context-tools-facade-deploy.yml-<a
 its source/workflow revisions and `image_digest`. TLS-C02/C03 own the other tools workflows, and TLS-C04
 owns D3 verification. No agent receives an AWS role.
 
-**Foundation deployment to dev.** TLS-C02 adds the gateway infrastructure workflow and its main-branch
-push/dispatch triggers; TLS-C03 adds the interceptor release stage. Other tools components and their
+**Foundation deployment to dev (not verified here).** Merged TLS-C02 adds the gateway infrastructure workflow and its main-branch
+push/dispatch triggers; merged TLS-C03 adds the interceptor release stage. Other tools components and their
 deploy stages belong to later stories.
 The broader end-to-end `deploy.sh` described above remains the TLS-C08 target, not a claim about this
 gateway-only release. An engine dispatch also requires an enabled, reviewed D1 manifest entry, the exact
@@ -612,6 +642,30 @@ in W2: its early checkpoint/dependency must be explicit in the next plan revisio
 scenarios when the registered delivery plan is next revised/accepted; do not silently reuse an earlier
 approval/hash for changed requirements. Old #6685–#6688 acceptance is superseded only after its replacement
 lifecycle evidence passes.
+
+### Keeping the architecture current
+
+Every later tools-platform story with a docs-delta acceptance criterion must update the
+relevant section **in its implementation PR**, not defer the edit until deployment or a
+follow-up documentation story. Before review, compare that PR against its base branch:
+`docs/tools/architecture.md` must appear in the changed-file list, and its actual diff
+must describe the behavior the story changes. A changed-file check alone does not prove
+that the text is accurate. Replace **planned/target** claims with **current repository**
+claims only after the owning implementation merges; keep deployed/live claims pending
+until the named release and evaluation provide evidence. If a story changes an existing
+contract without completing the target flow, update the contract and keep the flow planned.
+This PR verifies its own delta; later stories must supply their own review evidence.
+
+| Section to update | Owning stories for remaining planned behavior |
+|---|---|
+| §2 diagram and routes | TLS-S10, TLS-S05–S07, TLS-S13–S15 |
+| §3 laptop, crew and worker identity | TLS-S04, TLS-S10–S12 |
+| §4 authorization and §5 execution/recovery | TLS-S03, TLS-S08–S10, TLS-S17; TLS-S04–S05 for recovery |
+| §6 provider tools and Door | TLS-S05–S06 |
+| §7 vault credential broker | TLS-S07–S08 |
+| §8 third-party connections | TLS-S13–S16 |
+| §9 budgets, receipts and lineage | TLS-S09–S10, TLS-S18 |
+| §10 release and §11 verification | TLS-C04–C06, TLS-C08, TLS-S19; update each live gate only with its own evidence |
 
 ## 12. Decisions and open items
 

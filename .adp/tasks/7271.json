@@ -1,0 +1,175 @@
+{
+  "version": 2,
+  "issue": 7271,
+  "updated_at": "2026-10-12T01:56:49.315Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w1-foundation/tls-d01",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "architecture",
+      "title": "Make the architecture accurately distinguish what exists from what is planned",
+      "status": "done",
+      "taskIds": [
+        "TLS-D01-AC01-c1",
+        "TLS-D01-AC01-t1",
+        "TLS-D01-AC01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "maintenance",
+      "title": "Keep later changes to the tools platform reflected in the same document",
+      "status": "done",
+      "taskIds": [
+        "TLS-D01-AC02-c1",
+        "TLS-D01-AC02-t1",
+        "TLS-D01-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-D01-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-D01-AC01",
+      "title": "Align the end-to-end architecture and diagram with merged W1 implementation, leaving unmerged or unverified behavior labeled planned",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Revalidated the affected claims against gateway policy, interceptor implementation and workflow definitions. The prepared merge preserves the story document.",
+      "planStep": {
+        "id": "architecture",
+        "title": "Make the architecture accurately distinguish what exists from what is planned"
+      },
+      "commits": [
+        "ad5bb28"
+      ],
+      "started_at": "2026-10-12T01:40:41.826Z",
+      "finished_at": "2026-10-12T01:42:46.760Z",
+      "run_id": "orch:881a0558-f373-57db-a851-bb875cd3f96d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated the affected claims against gateway policy, interceptor implementation and workflow definitions. The prepared merge preserves the story document."
+    },
+    {
+      "id": "TLS-D01-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-D01-AC01",
+      "title": "Check the eight required architecture topics, diagram, and local links against the documentation",
+      "status": "done",
+      "covers": [
+        "TLS-D01-AC01-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Passed checks for eight topics, three caller types, Mermaid diagram source, verification section and seven local links. External links and rendered diagram were not tested.",
+      "planStep": {
+        "id": "architecture",
+        "title": "Make the architecture accurately distinguish what exists from what is planned"
+      },
+      "started_at": "2026-10-12T01:42:46.760Z",
+      "finished_at": "2026-10-12T01:42:46.760Z",
+      "run_id": "orch:881a0558-f373-57db-a851-bb875cd3f96d",
+      "attempt": 1,
+      "checkpoint_note": "Passed checks for eight topics, three caller types, Mermaid diagram source, verification section and seven local links. External links and rendered diagram were not tested."
+    },
+    {
+      "id": "TLS-D01-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-D01-AC01",
+      "title": "Verify a broken local documentation link fails the link check and run the public-docs safety check",
+      "status": "done",
+      "covers": [
+        "TLS-D01-AC01-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "In-memory missing-file and missing-anchor fixtures were rejected. Public-docs scan passed: 1,510 files, zero findings.",
+      "planStep": {
+        "id": "architecture",
+        "title": "Make the architecture accurately distinguish what exists from what is planned"
+      },
+      "started_at": "2026-10-12T01:42:46.760Z",
+      "finished_at": "2026-10-12T01:42:46.760Z",
+      "run_id": "orch:881a0558-f373-57db-a851-bb875cd3f96d",
+      "attempt": 1,
+      "checkpoint_note": "In-memory missing-file and missing-anchor fixtures were rejected. Public-docs scan passed: 1,510 files, zero findings."
+    },
+    {
+      "id": "TLS-D01-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-D01-AC02",
+      "title": "State the per-story documentation-update contract and identify the owning stories for planned capabilities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Confirmed the in-PR documentation requirement, planned-capability ownership table and distinction between repository status and live verification.",
+      "planStep": {
+        "id": "maintenance",
+        "title": "Keep later changes to the tools platform reflected in the same document"
+      },
+      "commits": [
+        "b3e3505"
+      ],
+      "started_at": "2026-10-12T01:42:46.760Z",
+      "finished_at": "2026-10-12T01:44:29.642Z",
+      "run_id": "orch:881a0558-f373-57db-a851-bb875cd3f96d",
+      "attempt": 1,
+      "checkpoint_note": "Confirmed the in-PR documentation requirement, planned-capability ownership table and distinction between repository status and live verification."
+    },
+    {
+      "id": "TLS-D01-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-D01-AC02",
+      "title": "Review this story's architecture-document delta against its source revision and maintenance wording",
+      "status": "done",
+      "covers": [
+        "TLS-D01-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Confirmed the architecture delta against the supplied base and reviewed its maintenance wording. Working-tree, staged and base-relative whitespace checks passed.",
+      "planStep": {
+        "id": "maintenance",
+        "title": "Keep later changes to the tools platform reflected in the same document"
+      },
+      "started_at": "2026-10-12T01:44:29.642Z",
+      "finished_at": "2026-10-12T01:44:29.642Z",
+      "run_id": "orch:881a0558-f373-57db-a851-bb875cd3f96d",
+      "attempt": 1,
+      "checkpoint_note": "Confirmed the architecture delta against the supplied base and reviewed its maintenance wording. Working-tree, staged and base-relative whitespace checks passed."
+    },
+    {
+      "id": "TLS-D01-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-D01-AC02",
+      "title": "Verify a PR lacking an architecture-document change does not satisfy the docs-delta check",
+      "status": "done",
+      "covers": [
+        "TLS-D01-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Changed-file assertion accepted the current architecture delta and rejected a no-delta control.",
+      "planStep": {
+        "id": "maintenance",
+        "title": "Keep later changes to the tools platform reflected in the same document"
+      },
+      "started_at": "2026-10-12T01:44:29.642Z",
+      "finished_at": "2026-10-12T01:44:29.642Z",
+      "run_id": "orch:881a0558-f373-57db-a851-bb875cd3f96d",
+      "attempt": 1,
+      "checkpoint_note": "Changed-file assertion accepted the current architecture delta and rejected a no-delta control."
+    }
+  ]
+}
