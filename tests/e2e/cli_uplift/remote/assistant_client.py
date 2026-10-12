@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import ssl
 import struct
 import time
@@ -57,14 +58,13 @@ def ordinary_env(home, environ=None):
     }
 
 
-def http_json(
-    url, session, *, opener=None, method="GET", body=None, expected_status=200
-):
-    if not url.startswith("https://") or urllib.parse.urlsplit(url).username:
+def validate_http(url, method, body):
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username:
         raise ClientError(
             "Assistant HTTP requests require an HTTPS target without embedded credentials"
         )
-    path = urllib.parse.urlsplit(url).path
+    path = parsed.path
     if any(segment in {"admin", "internal", "fault"} for segment in path.split("/")):
         raise ClientError("Ordinary assistant clients cannot request privileged routes")
     if (
@@ -77,7 +77,21 @@ def http_json(
         not isinstance(body, dict) or len(json.dumps(body)) > 8192
     ):
         raise ClientError("Assistant HTTP body exceeds limit or is invalid")
+    if method == "PUT" and (
+        parsed.query
+        or parsed.fragment
+        or re.fullmatch(r"/chat/sessions/[A-Za-z0-9_-]{1,160}/mode", path) is None
+        or set(body) != {"mode"}
+        or not isinstance(body["mode"], str)
+        or body["mode"] not in {"ephemeral", "persistent"}
+    ):
+        raise ClientError("Assistant HTTP writes are limited to owned session modes")
 
+
+def http_json(
+    url, session, *, opener=None, method="GET", body=None, expected_status=200
+):
+    validate_http(url, method, body)
     if opener is None:
         try:
             from . import assistant_process

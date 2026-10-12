@@ -1,0 +1,477 @@
+{
+  "version": 2,
+  "issue": 7175,
+  "updated_at": "2026-10-12T00:23:34.460Z",
+  "node_address": "cos-runtime-7197/epic-7197/runtime/latency-driver",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "measure",
+      "title": "Measure assistant responses under repeatable conditions",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "judge",
+      "title": "Report trustworthy latency and cost verdicts",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "restore",
+      "title": "Leave the measured environment in its original state",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "handoff",
+      "title": "Prepare auditable evidence for the authorized live run",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve assistant drivers when integrating the current base",
+      "status": "in_progress",
+      "taskIds": [
+        "merge-compatibility"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Collect labeled latency and cost samples for each selected mode",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_latency.py"
+      ],
+      "note": "Preserved and revalidated by the passing offline suite.",
+      "planStep": {
+        "id": "measure",
+        "title": "Measure assistant responses under repeatable conditions"
+      },
+      "commits": [
+        "a145d89"
+      ],
+      "started_at": "2026-10-11T23:38:23.884Z",
+      "finished_at": "2026-10-11T23:41:47.496Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved and revalidated by the passing offline suite."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect E49 to the real assistant dispatcher and remove its forced-unimplemented gate",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/stages.py"
+      ],
+      "note": "E49 remains enabled alongside the base’s session and fault drivers.",
+      "planStep": {
+        "id": "measure",
+        "title": "Measure assistant responses under repeatable conditions"
+      },
+      "started_at": "2026-10-11T23:41:47.496Z",
+      "finished_at": "2026-10-11T23:41:47.496Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "E49 remains enabled alongside the base’s session and fault drivers."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run deterministic dispatcher and bundle unit tests with known passing and failing timing distributions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed within the 1,490-test offline suite.",
+      "planStep": {
+        "id": "measure",
+        "title": "Measure assistant responses under repeatable conditions"
+      },
+      "started_at": "2026-10-11T23:41:47.496Z",
+      "finished_at": "2026-10-11T23:41:47.496Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the 1,490-test offline suite."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Count failed and timed-out samples and recognize only useful assistant output",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_latency.py"
+      ],
+      "note": "Preserved; related failure-denominator and useful-output tests pass.",
+      "planStep": {
+        "id": "judge",
+        "title": "Report trustworthy latency and cost verdicts"
+      },
+      "commits": [
+        "af7f004"
+      ],
+      "started_at": "2026-10-11T23:41:47.496Z",
+      "finished_at": "2026-10-11T23:43:04.513Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved; related failure-denominator and useful-output tests pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run synthetic unit tests for sample counts and useful-output timing",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed within the 1,490-test offline suite.",
+      "planStep": {
+        "id": "judge",
+        "title": "Report trustworthy latency and cost verdicts"
+      },
+      "started_at": "2026-10-11T23:43:04.513Z",
+      "finished_at": "2026-10-11T23:43:04.513Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the 1,490-test offline suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run synthetic timeout and failure denominator unit tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed; failures and timeouts remain in the denominator.",
+      "planStep": {
+        "id": "judge",
+        "title": "Report trustworthy latency and cost verdicts"
+      },
+      "started_at": "2026-10-11T23:43:04.513Z",
+      "finished_at": "2026-10-11T23:43:04.513Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Passed; failures and timeouts remain in the denominator."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run ACK-only and thinking-event rejection unit tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed; ACK and thinking events do not establish useful output.",
+      "planStep": {
+        "id": "judge",
+        "title": "Report trustworthy latency and cost verdicts"
+      },
+      "started_at": "2026-10-11T23:43:04.513Z",
+      "finished_at": "2026-10-11T23:43:04.513Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Passed; ACK and thinking events do not establish useful output."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Block verdicts when the baseline is missing or measurement conditions differ",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_latency.py"
+      ],
+      "note": "Preserved and revalidated by baseline-comparison tests.",
+      "planStep": {
+        "id": "judge",
+        "title": "Report trustworthy latency and cost verdicts"
+      },
+      "commits": [
+        "7750748"
+      ],
+      "started_at": "2026-10-11T23:43:04.513Z",
+      "finished_at": "2026-10-11T23:44:44.666Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Preserved and revalidated by baseline-comparison tests."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run matched and missing-baseline unit tests for the verdict",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed; missing baseline remains BLOCKED.",
+      "planStep": {
+        "id": "judge",
+        "title": "Report trustworthy latency and cost verdicts"
+      },
+      "started_at": "2026-10-11T23:44:44.666Z",
+      "finished_at": "2026-10-11T23:44:44.666Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Passed; missing baseline remains BLOCKED."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run mismatched model, region, and prompt-set unit tests naming each mismatch",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed; named condition mismatches block comparison.",
+      "planStep": {
+        "id": "judge",
+        "title": "Report trustworthy latency and cost verdicts"
+      },
+      "started_at": "2026-10-11T23:44:44.666Z",
+      "finished_at": "2026-10-11T23:44:44.666Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Passed; named condition mismatches block comparison."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Restore prior mode settings and record non-clean cleanup when restoration fails",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_latency.py"
+      ],
+      "note": "Migrated selection and restoration to the shared body API; restoration tests pass.",
+      "planStep": {
+        "id": "restore",
+        "title": "Leave the measured environment in its original state"
+      },
+      "commits": [
+        "1854390"
+      ],
+      "started_at": "2026-10-11T23:44:44.666Z",
+      "finished_at": "2026-10-11T23:47:20.341Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Migrated selection and restoration to the shared body API; restoration tests pass."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run simulated mode-switch and successful-restore unit tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed, including restoration after measurement raises.",
+      "planStep": {
+        "id": "restore",
+        "title": "Leave the measured environment in its original state"
+      },
+      "started_at": "2026-10-11T23:47:20.341Z",
+      "finished_at": "2026-10-11T23:47:20.341Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including restoration after measurement raises."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run simulated restore-failure unit test naming the unrestored setting",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py"
+      ],
+      "note": "Passed; failed restoration remains non-clean and names the setting.",
+      "planStep": {
+        "id": "restore",
+        "title": "Leave the measured environment in its original state"
+      },
+      "started_at": "2026-10-11T23:47:20.341Z",
+      "finished_at": "2026-10-11T23:47:20.341Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Passed; failed restoration remains non-clean and names the setting."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Expose opt-in live-run inputs and revisioned raw-sample, cost, and verdict reports",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/cli_uplift/remote/assistant_latency.py",
+        "tests/e2e/cli_uplift/report.py",
+        ".github/workflows/eval-cli-uplift.yml",
+        "tests/e2e/cli_uplift/assistant-latency.md"
+      ],
+      "note": "Offline coverage passes; live acceptance remains AC-05-t1.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prepare auditable evidence for the authorized live run"
+      },
+      "commits": [
+        "db1254b"
+      ],
+      "started_at": "2026-10-11T23:47:20.341Z",
+      "finished_at": "2026-10-12T00:06:27.979Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Offline coverage passes; live acceptance remains AC-05-t1."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run authorized live assistant measurement against the approved deployed target",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: #6937 operator after merge; requires target authorization, approved budget, resolved baseline definition, and verified telemetry. Outside this repair assignment.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prepare auditable evidence for the authorized live run"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: #6937 operator after merge; requires target authorization, approved budget, resolved baseline definition, and verified telemetry. Outside this repair assignment."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run offline unit tests for cost caps, missing usage, private journaling, sanitized JSONL, and workflow retention",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "tests/unit/test_cli_assistant_harness.py",
+        "tests/unit/test_cli_uplift.py"
+      ],
+      "note": "Passed within the 1,490-test offline suite; workflow lint, formatting, and public-documentation checks also pass.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Prepare auditable evidence for the authorized live run"
+      },
+      "started_at": "2026-10-12T00:06:27.979Z",
+      "finished_at": "2026-10-12T00:06:27.979Z",
+      "run_id": "orch:f45bee8e-fb4c-5186-abee-1d5d65b9bef3",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the 1,490-test offline suite; workflow lint, formatting, and public-documentation checks also pass."
+    },
+    {
+      "id": "merge-compatibility",
+      "kind": "code",
+      "criterion": "Preserve story and current base behavior",
+      "title": "Resolve merge conflicts and verify assistant driver compatibility",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-04-c1"
+      ],
+      "files": [
+        "tests/e2e/cli_uplift/live.py",
+        "tests/e2e/cli_uplift/remote/assistant_client.py",
+        "tests/e2e/cli_uplift/remote/assistant_latency.py",
+        "tests/e2e/cli_uplift/remote/assistant_process.py",
+        "tests/e2e/cli_uplift/stages.py",
+        "tests/unit/test_cli_assistant_harness.py",
+        "tests/unit/test_cli_uplift.py"
+      ],
+      "note": "All six conflicted paths resolved and staged. Six additional parametrized regression cases pass; the full offline suite passes 1,490 tests. No commit or publication performed.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve assistant drivers when integrating the current base"
+      },
+      "started_at": "2026-10-12T00:23:34.460Z",
+      "finished_at": "2026-10-12T00:23:34.460Z",
+      "run_id": "f15052a0-0928-50a2-84db-14f5b9634ce9",
+      "attempt": 1,
+      "checkpoint_note": "All six conflicted paths resolved and staged. Six additional parametrized regression cases pass; the full offline suite passes 1,490 tests. No commit or publication performed."
+    }
+  ]
+}

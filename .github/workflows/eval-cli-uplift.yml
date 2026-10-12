@@ -623,13 +623,14 @@ jobs:
 
       - name: Retain sanitized evidence in S3
         # Use the workflow's publisher even when testing an older application source.
-        # Only these two files are eligible; private state and credentials stay out.
+        # Only these sanitized files are eligible; private state and credentials stay out.
         if: always()
         env:
           CI_EVIDENCE_NAME: cli-uplift-eval-${{ github.run_id }}-${{ github.run_attempt }}
           CI_EVIDENCE_PATH: |
             ${{ runner.temp }}/cli-uplift-evidence/report.json
             ${{ runner.temp }}/cli-uplift-evidence/results.xml
+            ${{ runner.temp }}/cli-uplift-evidence/assistant-latency-samples.jsonl
           CI_EVIDENCE_RETENTION_DAYS: '90'
           CI_EVIDENCE_IF_NO_FILES_FOUND: error
         run: |

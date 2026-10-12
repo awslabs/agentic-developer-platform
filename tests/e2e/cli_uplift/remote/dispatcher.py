@@ -29,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 # purpose -> (module, extra payload the orchestrator does not have to supply)
 PURPOSES = {
+    "assistant_latency": ("assistant_latency", {}),
     "assistant_baseline": ("assistant_baseline", {}),
     "assistant_sessions": ("assistant_sessions", {}),
     "assistant_faults": ("assistant_faults", {}),

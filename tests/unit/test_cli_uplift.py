@@ -4175,7 +4175,7 @@ def test_assistant_only_reports_gaps_without_allocating_ec2(
     assert document["stages"]["ec2"] != "complete"
     for case_id in (f"E{number}" for number in range(43, 51)):
         entry = document["matrix"][case_id]
-        if configured and case_id not in {"E44", "E48"}:
+        if configured and case_id not in {"E44", "E48", "E49"}:
             assert entry["status"] == cases.FAILED
             assert entry["detail"]["unimplemented"] is True
         else:
@@ -4183,6 +4183,8 @@ def test_assistant_only_reports_gaps_without_allocating_ec2(
             expected = (
                 ["assistant_provider_activity"]
                 if configured and case_id == "E44"
+                else ["assistant_latency explicit opt-in and approved budget"]
+                if configured and case_id == "E49"
                 else [cases.ASSISTANT_LEDGER]
                 if configured
                 else [cases.ASSISTANT_USERS]
@@ -5120,7 +5122,7 @@ def test_every_purpose_a_stage_can_ask_for_is_shipped_or_named_as_missing():
             raised.value
         )
     # Today's honest state, asserted so shipping a script has to update it.
-    # E13's `api_parity` and E43/E44 have left this list: they are registered.
+    # E13's `api_parity` and E43/E44/E49 have left this list: they are registered.
     # The five pre-existing purposes need fixtures that are still BLOCKED (a second
     # destination account, an isolated GitHub App/repo, a hosted queue), and each
     # must be reported as an implementation gap rather than a skip.
@@ -5128,7 +5130,6 @@ def test_every_purpose_a_stage_can_ask_for_is_shipped_or_named_as_missing():
         "agent_task",
         "assistant_installations",
         "assistant_isolation",
-        "assistant_latency",
         "bedrock_rungs",
         "github_app",
         "github_login",
@@ -8387,6 +8388,7 @@ def test_workflow_uploads_only_sanitized_artifacts():
     assert upload["env"]["CI_EVIDENCE_PATH"].splitlines() == [
         "${{ runner.temp }}/cli-uplift-evidence/report.json",
         "${{ runner.temp }}/cli-uplift-evidence/results.xml",
+        "${{ runner.temp }}/cli-uplift-evidence/assistant-latency-samples.jsonl",
     ]
     assert upload["env"]["CI_EVIDENCE_IF_NO_FILES_FOUND"] == "error"
     assert 'git show "$GITHUB_WORKFLOW_SHA:' in upload["run"]

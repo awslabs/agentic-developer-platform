@@ -370,20 +370,7 @@ def worker():
                 )
                 method = request.get("method", "GET")
                 body = request.get("document")
-                if (
-                    method not in {"GET", "POST", "PUT"}
-                    or (method == "GET" and body is not None)
-                    or (method == "PUT" and body is None)
-                ):
-                    raise assistant_client.ClientError(
-                        "Assistant HTTP method or body is invalid"
-                    )
-                if body is not None and (
-                    not isinstance(body, dict) or len(json.dumps(body)) > 8192
-                ):
-                    raise assistant_client.ClientError(
-                        "Assistant HTTP body exceeds limit or is invalid"
-                    )
+                assistant_client.validate_http(parsed.geturl(), method, body)
                 client.request(
                     method,
                     path,

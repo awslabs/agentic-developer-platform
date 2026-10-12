@@ -456,4 +456,30 @@ def write(directory, document, matrix, evaluation_id):
     junit_path = root / "results.xml"
     junit_path.write_text(junit(matrix, evaluation_id))
     junit_path.chmod(0o600)
+    samples = next(
+        (
+            row["detail"].get("samples") or []
+            for row in document["cases"]
+            if row["id"] == "E49"
+        ),
+        [],
+    )
+    raw_path = root / "assistant-latency-samples.jsonl"
+    with raw_path.open("w") as stream:
+        for sample in samples:
+            stream.write(
+                json.dumps(
+                    {
+                        **redact(sample),
+                        "evaluation_id": evaluation_id,
+                        "harness_commit": document.get("harness_commit"),
+                        "deployed_revision": (document.get("preflight") or {}).get(
+                            "deployed_revision"
+                        ),
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+    raw_path.chmod(0o600)
     return {"report": str(report_path), "junit": str(junit_path)}

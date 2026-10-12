@@ -354,6 +354,21 @@ def preflight_stage(cfg, ports):
                 {"missing_fixtures": ["assistant_provider_activity"]},
             )
             blocked["E44"] = ["assistant_provider_activity"]
+        latency_plan = cfg.get("assistant_latency")
+        if selected(ctx, "E49") and not (
+            isinstance(latency_plan, dict) and latency_plan.get("enabled") is True
+        ):
+            record_selected(
+                ctx,
+                "E49",
+                cases.BLOCKED,
+                {
+                    "missing_fixtures": [
+                        "assistant_latency explicit opt-in and approved budget"
+                    ]
+                },
+            )
+            blocked["E49"] = ["assistant_latency explicit opt-in and approved budget"]
         record["blocked_cases"] = {k: v for k, v in sorted(blocked.items())}
         if set(ctx["document"].get("suites") or []) == {"assistant"}:
             for case_id in ctx["matrix"]:
@@ -1096,7 +1111,7 @@ def journeys_stage(cfg, ports):
                     **detail,
                     "oracle_error": "E47 fault reconciliation evidence is incomplete",
                 }
-            if case_id in {"E45", "E48", "E49"}:
+            if case_id in {"E45", "E48"}:
                 evidence = {**evidence, "success": False}
                 detail = {**detail, "unimplemented": True}
             status = cases.PASSED if evidence.get("success") else cases.FAILED
@@ -1110,6 +1125,14 @@ def journeys_stage(cfg, ports):
                     case_id
                 ]
                 and detail.get("capability_supported") is False
+            ):
+                status = cases.BLOCKED
+            if (
+                case_id == "E49"
+                and evidence.get("stage") == "blocked"
+                and evidence.get("success") is False
+                and not evidence.get("error")
+                and detail.get("status") == "BLOCKED"
             ):
                 status = cases.BLOCKED
             record_selected(ctx, case_id, status, detail)

@@ -1,5 +1,6 @@
 """Offline assistant harness contracts; Unix socketpairs only, no network or cloud."""
 
+import hashlib
 import io
 import json
 import os
@@ -82,6 +83,836 @@ def test_assistant_selection_and_missing_fixture_never_accept(users):
     assert cases.ASSISTANT_USERS in preflight.evaluate_fixtures(
         {"assistant_users": users, "websocket_url": "wss://example.invalid/ws"}
     )
+
+
+def latency_samples(
+    first, follow_up, ack=1, *, mode="image-warm", fixture_state="synthetic-fixture"
+):
+    return [
+        {
+            "turn_kind": kind,
+            "status": "completed",
+            "mode": mode,
+            "model": "synthetic-model",
+            "model_version": "synthetic-version",
+            "region": "synthetic-region",
+            "client_path": "/ws",
+            "concurrency": 1,
+            "output_size_class": "short",
+            "fixture_state": fixture_state,
+            "transport": "deterministic",
+            "prompt_id": str(index),
+            "prompt_sha256": hashlib.sha256(b"synthetic prompt").hexdigest(),
+            "timings": {
+                "durable_ack": ack,
+                "first_useful_output": delay,
+                "completion": delay + 1,
+            },
+        }
+        for kind, delay in (("first", first), ("follow_up", follow_up))
+        for index in range(30)
+    ]
+
+
+def test_e49_known_percentiles_and_passing_failing_verdicts():
+    import tarfile
+
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    assert "assistant_latency" in bundle.purposes()
+    with tarfile.open(fileobj=io.BytesIO(bundle.archive()), mode="r:gz") as archive:
+        assert "remote/assistant_latency.py" in archive.getnames()
+    assert module.percentile([1, 2, 3, 4, 5], 0.95) == pytest.approx(4.8)
+    baseline = latency_samples(10, 10, mode="baseline")
+    result = module.verdict(latency_samples(7, 8), baseline)
+    assert result["status"] == "PASS"
+    assert result["stats"]["first"]["first_useful_output"] == {
+        "observed": 30,
+        "missing": 0,
+        "p50": 7,
+        "p95": 7,
+        "stddev": 0,
+    }
+    assert result["stats"]["follow_up"]["attempts"] == 30
+    failed = module.verdict(latency_samples(9, 9, ack=4), baseline)
+    assert failed["status"] == "FAIL"
+    assert failed["criteria"]["durable_ack"] is False
+    assert failed["criteria"]["first_useful_output"] is False
+
+
+def test_e49_real_dispatcher_measures_headless_synthetic_turns(
+    monkeypatch, users, tmp_path, capsys
+):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    monkeypatch.setattr(module.assistant_baseline, "session_for", lambda *_: object())
+    monkeypatch.setattr(
+        module.assistant_client, "websocket_url", lambda *_: "wss://example.invalid/ws"
+    )
+    monkeypatch.setattr(
+        module.assistant_client,
+        "http_json",
+        lambda *_: {
+            "account_type": "human",
+            "is_admin": False,
+            "user_id": users["a1"]["canonical_user_id"],
+            "org_id": users["a1"]["tenant_id"],
+        },
+    )
+    state = {"time": 0.0, "include_usage": True, "model_turns": 0}
+
+    class Client:
+        def __enter__(self):
+            self.queue = []
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def send(self, message):
+            if message["action"] == "create-session":
+                self.queue = [
+                    {
+                        "request_id": message["request_id"],
+                        "session_id": "synthetic-session",
+                    }
+                ]
+            else:
+                state["model_turns"] += 1
+                self.queue = [
+                    {
+                        "type": "acknowledged",
+                        "durable": True,
+                        "request_id": message["request_id"],
+                        "session_id": message["session_id"],
+                    },
+                    {"type": "progress", "text": "thinking"},
+                    {
+                        "type": "response",
+                        "status": "completed",
+                        "content": "useful",
+                        "usage": {
+                            "input_tokens": 10,
+                            "output_tokens": 20,
+                            "estimated_usd": "0.01",
+                        }
+                        if state["include_usage"]
+                        else None,
+                    },
+                ]
+
+        def receive(self):
+            event = self.queue.pop(0)
+            state["time"] += {
+                "acknowledged": 1,
+                "progress": 1,
+                "response": 5,
+            }.get(event.get("type"), 0)
+            return event
+
+    monkeypatch.setattr(module.assistant_client, "connect", lambda *_: Client())
+    original = module.measure_turn
+    monkeypatch.setattr(
+        module,
+        "measure_turn",
+        lambda client, session_id, prompt, request_id, labels: original(
+            client, session_id, prompt, request_id, labels, clock=lambda: state["time"]
+        ),
+    )
+    cfg = {
+        "assistant_users": users,
+        "websocket_url": "wss://example.invalid/ws",
+        "gateway_url": "https://example.invalid",
+        "evaluation_id": "synthetic-e49",
+        "work_dir": str(tmp_path),
+        "region": "synthetic-region",
+        "assistant_latency": {
+            "enabled": True,
+            "mode": "image-warm",
+            "approved_budget_usd": "2",
+            "max_turn_usd": "0.02",
+            "node_hourly_usd": "0.10",
+            "max_idle_nodes": 1,
+            "max_measurement_seconds": 3600,
+            "capacity_observation": {
+                "mode": "image-warm",
+                "revision": "synthetic-revision",
+                "window_seconds": 3600,
+                "idle_node_seconds": 3600,
+            },
+            "model": "synthetic-model",
+            "model_version": "synthetic-version",
+            "fixture_revision": "synthetic-fixture-revision",
+            "concurrency": 1,
+            "output_size_class": "short",
+            "transport": "deterministic",
+            "prompts": [
+                {"id": str(index), "text": "synthetic prompt"} for index in range(30)
+            ],
+            "baseline_samples": latency_samples(
+                10,
+                10,
+                mode="baseline",
+                fixture_state=hashlib.sha256(
+                    json.dumps(
+                        [users["a1"], "synthetic-fixture-revision"], sort_keys=True
+                    ).encode()
+                ).hexdigest(),
+            ),
+        },
+    }
+    evidence = {}
+    module.execute(cfg, evidence)
+    assert evidence["success"] is True
+    assert evidence["detail"]["cost"]["model_spend_usd"] == "0.60"
+    assert evidence["detail"]["cost"]["status"] == "PASS"
+    assert module.common.redact(evidence)["detail"]["samples"][0]["usage"] == {
+        "input_count": 10,
+        "output_count": 20,
+    }
+    assert evidence["detail"]["stats"]["first"]["completed"] == 30
+    assert evidence["detail"]["stats"]["follow_up"]["completed"] == 30
+    assert evidence["detail"]["stats"]["first"]["first_useful_output"]["p95"] == 7
+    assert evidence["detail"]["samples"][0]["prompt_id"] == "0"
+    assert "synthetic prompt" not in json.dumps(evidence)
+    matrix = cases.new_matrix(("assistant",))
+    monkeypatch.setattr(stages, "JOURNEY_DRIVERS", {"E49": "assistant_latency"})
+    stages.journeys_stage({}, {"journey": lambda *_: lambda *_: evidence})(
+        stage_context(matrix)
+    )
+    assert matrix["E49"]["status"] == cases.PASSED
+    assert "unimplemented" not in matrix["E49"]["detail"]
+    assert state["model_turns"] == 60
+
+    state["model_turns"] = 0
+    repeated = {}
+    module.execute(cfg, repeated)
+    assert repeated["stage"] == "blocked"
+    assert "no automatic resubmission" in repeated["detail"]["reason"]
+    assert state["model_turns"] == 0
+    assert list(tmp_path.glob("assistant-latency-*.json"))
+    assert all(
+        path.stat().st_mode & 0o777 == 0o600
+        for path in tmp_path.glob("assistant-latency-*.json")
+    )
+    journal_path = next(tmp_path.glob("assistant-latency-*.json"))
+    journal = json.loads(journal_path.read_text())
+    journal.update(
+        phase="message_attempted",
+        mode_change={
+            "setting": "session_mode:synthetic",
+            "restored": False,
+        },
+    )
+    module.assistant_baseline.persist(journal_path, journal)
+    interrupted = {}
+    module.execute(cfg, interrupted)
+    assert interrupted["stage"] == "blocked"
+    assert interrupted["detail"]["clean"] is False
+    assert interrupted["detail"]["unrestored_settings"] == ["session_mode:synthetic"]
+    assert state["model_turns"] == 0
+
+    state.update(include_usage=False, model_turns=0)
+    cfg["evaluation_id"] = "synthetic-e49-unknown"
+    missing_usage = {}
+    module.execute(cfg, missing_usage)
+    assert missing_usage["success"] is False
+    assert missing_usage["detail"]["cost"]["status"] == "BLOCKED"
+    assert "usage unavailable" in missing_usage["detail"]["cost"]["reason"]
+    assert missing_usage["detail"]["cost"]["model_spend_usd"] is None
+    assert missing_usage["detail"]["cost"]["unknown_cost_attempts"] == 1
+    assert state["model_turns"] == 1
+
+    state.update(include_usage=True, model_turns=0)
+    cfg["evaluation_id"] = "synthetic-e49-capped"
+    cfg["assistant_latency"].update(approved_budget_usd="0.05", node_hourly_usd="0")
+    capped = {}
+    module.execute(cfg, capped)
+    assert capped["success"] is False
+    assert capped["detail"]["cost"]["status"] == "BLOCKED"
+    assert "cap reached" in capped["detail"]["cost"]["reason"]
+    assert capped["detail"]["cost"]["model_spend_usd"] == "0.04"
+    assert state["model_turns"] == 4
+
+    cfg["evaluation_id"] = "synthetic-e49-dispatcher"
+    cfg["assistant_latency"].update(approved_budget_usd="2", node_hourly_usd="0.10")
+    payload_path = tmp_path / "e49-dispatcher.json"
+    payload_path.write_text(json.dumps(cfg))
+    monkeypatch.setattr(module.common, "assert_owned_instance", lambda *_: None)
+    assert dispatcher.main(["assistant_latency", str(payload_path)]) == 0
+    emitted = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert emitted["success"] is True
+    assert emitted["detail"]["stats"]["first"]["completed"] == 30
+    assert emitted["detail"]["samples"][0]["usage"] == {
+        "input_count": 10,
+        "output_count": 20,
+    }
+    assert "synthetic prompt" not in json.dumps(emitted)
+
+
+@pytest.mark.parametrize(
+    "change,reason",
+    [
+        ({"enabled": False}, "explicit opt-in"),
+        ({"approved_budget_usd": "NaN"}, "approved_budget_usd"),
+        ({"approved_budget_usd": "-1"}, "approved_budget_usd"),
+        ({"max_turn_usd": "2"}, "cannot cover"),
+        ({"max_measurement_seconds": 3601}, "max_measurement_seconds"),
+        ({"max_idle_nodes": 4}, "max_idle_nodes"),
+    ],
+)
+def test_e49_requires_explicit_bounded_approved_spend(change, reason):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    plan = {
+        "enabled": True,
+        "approved_budget_usd": "1",
+        "max_turn_usd": "0.01",
+        "node_hourly_usd": "0.10",
+        "max_idle_nodes": 1,
+        "max_measurement_seconds": 3600,
+    }
+    plan.update(change)
+    with pytest.raises(module.common.RemoteError, match=reason):
+        module.approved_budget(plan)
+
+
+def test_e49_capacity_cost_is_labelled_operator_observation():
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    plan = {
+        "mode": "node-warm",
+        "max_idle_nodes": 1,
+        "max_measurement_seconds": 3600,
+        "capacity_observation": {
+            "mode": "node-warm",
+            "revision": "synthetic-revision",
+            "window_seconds": 3600,
+            "idle_node_seconds": 1800,
+        },
+    }
+    observation = module.capacity_cost(plan, module.money("0.10", "node_hourly_usd"))
+    assert observation["node_idle_usd"] == "0.05"
+    assert observation["node_idle_usd_per_measured_hour"] == "0.05"
+    assert observation["source"] == "operator_supplied_capacity_observation"
+    plan["capacity_observation"]["mode"] = "cold"
+    with pytest.raises(module.common.RemoteError, match="matching mode"):
+        module.capacity_cost(plan, module.money("0.10", "node_hourly_usd"))
+
+
+def test_e49_report_writes_sanitized_revisioned_jsonl(tmp_path):
+    from tests.e2e.cli_uplift import report
+
+    matrix = cases.new_matrix(("assistant",))
+    for case_id in matrix:
+        detail = {"missing_fixtures": ["synthetic"]}
+        if case_id == "E49":
+            detail = {
+                "design_revision": "80691ee7431fdec3f186f8f808cf21781163effd",
+                "samples": [
+                    {
+                        "mode": "baseline",
+                        "prompt_id": "synthetic",
+                        "access_token": "private-marker",
+                        "status": "timeout",
+                    },
+                    {
+                        "mode": "baseline",
+                        "prompt_id": "synthetic-2",
+                        "status": "completed",
+                    },
+                ],
+            }
+        cases.record(matrix, case_id, cases.BLOCKED, detail)
+    evaluation_id = "adp-e2e-20260915-143022-a1b2c3"
+    document = report.build(
+        matrix=matrix,
+        suites=("assistant",),
+        config={"expected_revision": "a" * 40, "harness_commit": "b" * 40},
+        evaluation_id=evaluation_id,
+        attempt_id=evaluation_id + "-a1",
+        cleanup_ok=True,
+        timing={
+            "started_at": "2026-09-15T14:30:22Z",
+            "ended_at": "2026-09-15T15:10:00Z",
+            "duration_seconds": 2378,
+        },
+        correlation={},
+        preflight={"deployed_revision": "c" * 40},
+    )
+    assert report.validate(document) == []
+    report.write(tmp_path, document, matrix, evaluation_id)
+    raw_path = tmp_path / "assistant-latency-samples.jsonl"
+    rows = [json.loads(line) for line in raw_path.read_text().splitlines()]
+    assert len(rows) == 2
+    assert rows[0]["status"] == "timeout"
+    assert rows[1]["prompt_id"] == "synthetic-2"
+    assert rows[0]["evaluation_id"] == evaluation_id
+    assert rows[0]["harness_commit"] == "b" * 40
+    assert rows[0]["deployed_revision"] == "c" * 40
+    assert "private-marker" not in raw_path.read_text()
+    assert raw_path.stat().st_mode & 0o777 == 0o600
+    workflow = (
+        Path(__file__).resolve().parents[2] / ".github/workflows/eval-cli-uplift.yml"
+    ).read_text()
+    assert (
+        "${{ runner.temp }}/cli-uplift-evidence/assistant-latency-samples.jsonl"
+        in workflow
+    )
+
+
+@pytest.mark.parametrize(
+    "mutation,reason",
+    [
+        ("missing", "baseline missing"),
+        ("unapproved", "baseline decision not recorded"),
+        ("region", "region differs"),
+        ("failed", "fewer than 30 completed"),
+    ],
+)
+def test_e49_refuses_unmatched_baseline_before_model_dispatch(
+    monkeypatch, users, mutation, reason
+):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    monkeypatch.setattr(
+        module.assistant_baseline,
+        "session_for",
+        lambda *_: pytest.fail("Invalid baseline must not open a user session"),
+    )
+    baseline = latency_samples(
+        10,
+        10,
+        mode="baseline",
+        fixture_state=module.fixture_fingerprint(
+            users["a1"], "synthetic-fixture-revision"
+        ),
+    )
+    if mutation == "unapproved":
+        for sample in baseline:
+            sample["transport"] = "real_model"
+    if mutation == "region":
+        for sample in baseline:
+            sample["region"] = "other-region"
+    elif mutation == "failed":
+        baseline[0]["status"] = "failed"
+    plan = {
+        "enabled": True,
+        "mode": "image-warm",
+        "approved_budget_usd": "1",
+        "max_turn_usd": "0.01",
+        "node_hourly_usd": "0",
+        "max_idle_nodes": 0,
+        "max_measurement_seconds": 3600,
+        "model": "synthetic-model",
+        "model_version": "synthetic-version",
+        "fixture_revision": "synthetic-fixture-revision",
+        "concurrency": 1,
+        "output_size_class": "short",
+        "transport": "real_model" if mutation == "unapproved" else "deterministic",
+        "prompts": [
+            {"id": str(index), "text": "synthetic prompt"} for index in range(30)
+        ],
+        "baseline_samples": None if mutation == "missing" else baseline,
+    }
+    evidence = {}
+    module.execute(
+        {
+            "assistant_latency": plan,
+            "assistant_users": users,
+            "websocket_url": "wss://example.invalid/ws",
+            "region": "synthetic-region",
+        },
+        evidence,
+    )
+    assert evidence["success"] is False
+    assert evidence["stage"] == "blocked"
+    assert evidence["detail"]["status"] == "BLOCKED"
+    assert reason in evidence["detail"]["reason"]
+    assert evidence["detail"]["samples"] == []
+
+
+def test_e49_missing_baseline_is_blocked_in_verdict_and_case(monkeypatch):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    candidate = latency_samples(7, 8)
+    result = module.verdict(candidate, None)
+    assert result["status"] == "BLOCKED"
+    assert "baseline missing" in result["reason"]
+    matrix = cases.new_matrix(("assistant",))
+    monkeypatch.setattr(stages, "JOURNEY_DRIVERS", {"E49": "assistant_latency"})
+    stages.journeys_stage(
+        {},
+        {
+            "journey": lambda *_: lambda *_: {
+                "success": False,
+                "stage": "blocked",
+                "detail": result,
+            }
+        },
+    )(stage_context(matrix))
+    assert matrix["E49"]["status"] == cases.BLOCKED
+    assert "baseline missing" in matrix["E49"]["detail"]["reason"]
+
+
+@pytest.mark.parametrize(
+    "field,other,reason",
+    [
+        ("model", "other-model", "model differs"),
+        ("model_version", "other-version", "model_version differs"),
+        ("region", "other-region", "region differs"),
+        ("client_path", "/other", "client_path differs"),
+        ("concurrency", 2, "concurrency differs"),
+        ("output_size_class", "long", "output_size_class differs"),
+        ("fixture_state", "other-fixture", "fixture_state differs"),
+        ("transport", "real-model", "transport differs"),
+        ("prompt_sha256", "0" * 64, "prompt set differs"),
+    ],
+)
+def test_e49_mismatched_baseline_names_condition(field, other, reason):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    candidate = latency_samples(7, 8)
+    baseline = latency_samples(10, 10, mode="baseline")
+    for sample in baseline:
+        sample[field] = other
+    result = module.verdict(candidate, baseline)
+    assert result["status"] == "BLOCKED"
+    assert reason in result["reason"]
+    assert result["status"] != "PASS"
+
+
+def test_e49_baseline_missing_metadata_never_compares_as_equal():
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    candidate = latency_samples(7, 8)
+    baseline = latency_samples(10, 10, mode="baseline")
+    for sample in baseline + candidate:
+        sample.pop("model")
+    result = module.verdict(candidate, baseline)
+    assert result["status"] == "BLOCKED"
+    assert "model missing" in result["reason"]
+    baseline = latency_samples(10, 10, mode="baseline")
+    baseline[0]["prompt_id"] = baseline[1]["prompt_id"]
+    result = module.verdict(candidate, baseline)
+    assert result["status"] == "BLOCKED"
+    assert "prompt set" in result["reason"]
+
+
+def test_e49_persistent_session_mode_restores_prior_value(monkeypatch):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    config = {"gateway_url": "https://example.invalid"}
+    evidence = {"detail": {"clean": True, "mode_changes": []}}
+    state = {"mode": "ephemeral", "writes": []}
+
+    def http(url, session, *, method="GET", body=None):
+        assert url == "https://example.invalid/chat/sessions/synthetic-session/mode"
+        if method == "PUT":
+            state["mode"] = body["mode"]
+            state["writes"].append(body["mode"])
+        return {"mode": state["mode"]}
+
+    monkeypatch.setattr(module.assistant_client, "http_json", http)
+    with module.selected_session_mode(
+        config, evidence, object(), "synthetic-session", "persistent"
+    ):
+        assert state["mode"] == "persistent"
+        assert evidence["detail"]["mode_changes"][0]["prior"] == "ephemeral"
+    assert state["mode"] == "ephemeral"
+    assert state["writes"] == ["persistent", "ephemeral"]
+    assert evidence["detail"]["mode_changes"][0]["restored"] is True
+    assert evidence["detail"]["clean"] is True
+    with pytest.raises(ValueError, match="measurement failed"):
+        with module.selected_session_mode(
+            config, evidence, object(), "synthetic-session", "persistent"
+        ):
+            raise ValueError("measurement failed")
+    assert state["mode"] == "ephemeral"
+    with module.selected_session_mode(
+        config, evidence, object(), "synthetic-session", "node-warm"
+    ):
+        pass
+    assert state["writes"] == ["persistent", "ephemeral", "persistent", "ephemeral"]
+
+
+def test_e49_restore_failure_is_non_clean_and_names_setting(monkeypatch):
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    config = {"gateway_url": "https://example.invalid"}
+    evidence = {"detail": {"clean": True, "mode_changes": []}}
+    state = {"mode": "ephemeral"}
+
+    def http(url, session, *, method="GET", body=None):
+        if method == "PUT":
+            if body["mode"] == "ephemeral":
+                raise module.assistant_client.ClientError("simulated restore failure")
+            state["mode"] = body["mode"]
+        return {"mode": state["mode"]}
+
+    monkeypatch.setattr(module.assistant_client, "http_json", http)
+    with pytest.raises(
+        module.common.RemoteError, match="session_mode restoration failed"
+    ):
+        with module.selected_session_mode(
+            config, evidence, object(), "synthetic-session", "persistent"
+        ):
+            assert state["mode"] == "persistent"
+    assert evidence["detail"]["clean"] is False
+    assert len(evidence["detail"]["unrestored_settings"]) == 1
+    assert evidence["detail"]["unrestored_settings"][0].startswith("session_mode:")
+    assert evidence["detail"]["mode_changes"][0]["restored"] is False
+
+
+def test_e49_mode_write_is_confined_to_owned_session_path():
+    session = assistant_client.UserSession(
+        {"access_token": "ordinary", "expires_at": 4000000000}
+    )
+    calls = []
+
+    def opener(request, timeout):
+        calls.append((request.get_method(), request.full_url, json.loads(request.data)))
+        assert request.get_header("Authorization") == "Bearer ordinary"
+        assert request.get_header("Content-type") == "application/json"
+        return Response(b'{"mode":"persistent"}')
+
+    address = "https://example.invalid/chat/sessions/synthetic-session/mode"
+    assert assistant_client.http_json(
+        address, session, opener=opener, method="PUT", body={"mode": "persistent"}
+    ) == {"mode": "persistent"}
+    assert calls == [("PUT", address, {"mode": "persistent"})]
+    for unsafe in (
+        "https://example.invalid/admin/chat/sessions/synthetic-session/mode",
+        "https://example.invalid/chat/sessions/../mode",
+        "https://example.invalid/chat/sessions/synthetic-session/mode?token=x",
+    ):
+        with pytest.raises(assistant_client.ClientError):
+            assistant_client.http_json(
+                unsafe,
+                session,
+                opener=opener,
+                method="PUT",
+                body={"mode": "persistent"},
+            )
+    with pytest.raises(assistant_client.ClientError):
+        assistant_client.http_json(
+            address, session, opener=opener, method="PUT", body={"mode": "untrusted"}
+        )
+    assert len(calls) == 1
+
+
+def test_e49_failures_and_timeouts_remain_in_latency_denominator():
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    baseline = latency_samples(10, 10, mode="baseline")
+    candidate = latency_samples(7, 8)
+    candidate[0]["status"] = "failed"
+    candidate[0]["timings"].pop("first_useful_output")
+    candidate[1]["status"] = "timeout"
+    candidate[1]["timings"].clear()
+    result = module.verdict(candidate, baseline)
+    assert result["status"] == "FAIL"
+    assert result["criteria"]["completed_turns"] is False
+    assert result["criteria"]["first_useful_output"] is False
+    assert result["stats"]["first"]["attempts"] == 30
+    assert result["stats"]["first"]["completed"] == 28
+    assert result["stats"]["first"]["failed"] == 1
+    assert result["stats"]["first"]["timeouts"] == 1
+    assert result["stats"]["first"]["first_useful_output"]["observed"] == 28
+    assert result["stats"]["first"]["first_useful_output"]["missing"] == 2
+    assert result["stats"]["first"]["first_useful_output"]["p95"] is None
+    assert result["stats"]["first"]["durable_ack"]["missing"] == 1
+    assert module.verdict(candidate, None)["status"] == "BLOCKED"
+
+
+def test_e49_ack_and_thinking_are_not_useful_output():
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+
+    class Client:
+        def __init__(self, events):
+            self.events = iter(events)
+            self.sent = []
+
+        def send(self, message):
+            self.sent.append(message)
+
+        def receive(self):
+            event = next(self.events)
+            if isinstance(event, BaseException):
+                raise event
+            return event
+
+    ack = {
+        "type": "acknowledged",
+        "durable": True,
+        "request_id": "turn",
+        "session_id": "session",
+    }
+    client = Client([ack, {"type": "progress", "content": "thinking"}, TimeoutError()])
+    times = iter((0, 1, 2))
+    sample = module.measure_turn(
+        client,
+        "session",
+        "private prompt",
+        "turn",
+        {"turn_kind": "first"},
+        clock=lambda: next(times),
+    )
+    assert sample["status"] == "timeout"
+    assert sample["timings"]["durable_ack"] == 1
+    assert all(
+        value is None
+        for key, value in sample["timings"].items()
+        if key != "durable_ack"
+    )
+    assert sample["error"] == "TimeoutError"
+    assert "private prompt" not in json.dumps(sample)
+    missing_ack = Client([{"type": "progress", "content": "thinking"}])
+    sample = module.measure_turn(
+        missing_ack,
+        "session",
+        "private prompt",
+        "turn",
+        {"turn_kind": "first"},
+        clock=lambda: 0,
+    )
+    assert sample["status"] == "failed"
+    assert sample["timings"]["first_useful_output"] is None
+    isolated_timeout = Client(
+        [
+            ack,
+            module.assistant_client.ClientError(
+                "Assistant isolated response timed out"
+            ),
+        ]
+    )
+    timed = module.measure_turn(
+        isolated_timeout,
+        "session",
+        "private prompt",
+        "turn",
+        {"turn_kind": "first"},
+        clock=lambda: 0,
+    )
+    assert timed["status"] == "timeout"
+    assert timed["timings"]["first_useful_output"] is None
+
+
+def test_e49_component_times_and_cross_session_events_are_not_confused():
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+    ack = {
+        "type": "acknowledged",
+        "durable": True,
+        "request_id": "turn",
+        "session_id": "session",
+    }
+
+    class Client:
+        def __init__(self, events):
+            self.events = iter(events)
+
+        def send(self, message):
+            assert message["request_id"] == "turn"
+
+        def receive(self):
+            return next(self.events)
+
+    events = [
+        ack,
+        {"type": "queued", "request_id": "turn"},
+        {"type": "image", "session_id": "session"},
+        {"type": "starting"},
+        {"type": "model_token"},
+        {"type": "answer", "text": "useful"},
+        {"type": "response", "status": "completed", "content": "final"},
+    ]
+    ticks = iter(range(8))
+    sample = module.measure_turn(
+        Client(events),
+        "session",
+        "private prompt",
+        "turn",
+        {"turn_kind": "first"},
+        clock=lambda: next(ticks),
+    )
+    assert sample["status"] == "completed"
+    assert sample["timings"]["accepted_to_scheduled"] == 1
+    assert sample["timings"]["image_start"] == 3
+    assert sample["timings"]["bootstrap"] == 4
+    assert sample["timings"]["model_first_token"] == 5
+    assert sample["timings"]["first_useful_output"] == 6
+    assert sample["timings"]["completion"] == 7
+    assert sample["timings"]["reconnect_recovery"] is None
+    assert "private prompt" not in json.dumps(sample)
+    crossed = module.measure_turn(
+        Client(
+            [
+                ack,
+                {
+                    "type": "response",
+                    "status": "completed",
+                    "content": "another user's answer",
+                    "session_id": "other",
+                },
+            ]
+        ),
+        "session",
+        "private prompt",
+        "turn",
+        {"turn_kind": "first"},
+        clock=lambda: 0,
+    )
+    assert crossed["status"] == "failed"
+    assert crossed["timings"]["first_useful_output"] is None
+
+
+def test_e49_completion_requires_nonempty_useful_answer():
+    from tests.e2e.cli_uplift.remote import dispatcher
+
+    module, _ = dispatcher.load("assistant_latency")
+
+    class Client:
+        def send(self, message):
+            pass
+
+        def receive(self):
+            return self.events.pop(0)
+
+    client = Client()
+    client.events = [
+        {
+            "type": "acknowledged",
+            "durable": True,
+            "request_id": "turn",
+            "session_id": "session",
+        },
+        {"type": "response", "status": "completed", "content": "   "},
+    ]
+    sample = module.measure_turn(
+        client,
+        "session",
+        "private prompt",
+        "turn",
+        {"turn_kind": "follow_up"},
+        clock=lambda: 0,
+    )
+    assert sample["status"] == "failed"
+    assert sample["timings"]["first_useful_output"] is None
 
 
 def test_e46_fixture_accepts_only_a2_run_owned_membership(users):
@@ -1400,6 +2231,7 @@ def test_assistant_bindings_reach_shipped_dispatcher(
             tmp_path, assistant_users=users, websocket_url="wss://example.invalid/ws"
         )
     )
+    cfg["assistant_latency"] = {"enabled": True}
     payload = live._journey_payload(
         cfg,
         {
@@ -1409,6 +2241,8 @@ def test_assistant_bindings_reach_shipped_dispatcher(
             },
             "evaluation_id": "synthetic-run",
             "preflight": {},
+            "fault": "assistant_worker_loss",
+            "assistant_fault_target": {"session_id": "synthetic-session"},
         },
     )
     path = tmp_path / "payload.json"
@@ -1427,6 +2261,9 @@ def test_assistant_bindings_reach_shipped_dispatcher(
     monkeypatch.setattr(dispatcher, "load", lambda purpose: (Driver, {}))
     assert dispatcher.main(["assistant_stream", str(path)]) == 0
     assert received[0]["assistant_users"] == users
+    assert received[0]["assistant_latency"] == {"enabled": True}
+    assert received[0]["fault"] == "assistant_worker_loss"
+    assert received[0]["fault_target"] == {"session_id": "synthetic-session"}
     assert received[0]["websocket_url"] == "wss://example.invalid/ws"
     assert "controller-secret" not in path.read_text()
     assert "remote/assistant_process.py" in dict(bundle.sources())
@@ -1564,8 +2401,9 @@ def test_default_adapters_use_isolated_transport(monkeypatch):
         def __exit__(self, *_args):
             pass
 
-        def call(self, action):
+        def call(self, action, **kwargs):
             calls.append(action)
+            assert kwargs == {}
             return {"authorized": True}
 
     def start(url, session, mode):
@@ -1610,6 +2448,55 @@ def test_parent_cannot_delegate_metadata_or_local_socket(monkeypatch, address):
         assistant_client.http_json("https://example.invalid/history", session)
 
 
+@pytest.mark.parametrize(
+    "method,body,expected_status,path",
+    [
+        ("PUT", {"mode": "persistent"}, 200, "/chat/sessions/synthetic-session/mode"),
+        ("PUT", {"mode": "ephemeral"}, 200, "/chat/sessions/synthetic-session/mode"),
+        ("POST", None, 202, "/chat/sessions/synthetic-session/end"),
+    ],
+)
+def test_http_session_writes_reach_isolated_transport(
+    monkeypatch, method, body, expected_status, path
+):
+    calls = []
+    session = assistant_client.UserSession(
+        {"access_token": "ordinary", "expires_at": 4000000000}
+    )
+
+    class Isolated:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def call(self, action, **kwargs):
+            calls.append((action, kwargs))
+            return {"accepted": True}
+
+    def start(url, user, mode):
+        assert url == "https://example.invalid" + path
+        assert user is session
+        assert mode == "http"
+        return Isolated()
+
+    monkeypatch.setattr(assistant_process, "start", start)
+    assert assistant_client.http_json(
+        "https://example.invalid" + path,
+        session,
+        method=method,
+        body=body,
+        expected_status=expected_status,
+    ) == {"accepted": True}
+    assert calls == [
+        (
+            "http",
+            {"method": method, "document": body, "expected_status": expected_status},
+        )
+    ]
+
+
 def test_canary_redaction_preserves_json_types():
     assert assistant_oracles.redact_canary({"text": ["n", None, True, 10]}, "n") == {
         "text": ["<redacted>", None, True, 10]
@@ -1617,17 +2504,20 @@ def test_canary_redaction_preserves_json_types():
 
 
 @pytest.mark.parametrize(
-    "mode,denied,invalid_upgrade",
+    "mode,denied,invalid_upgrade,method,body,expected_status",
     [
-        ("http", False, False),
-        ("http", True, False),
-        ("websocket", False, False),
-        ("websocket", True, False),
-        ("websocket", False, True),
+        ("http", False, False, "GET", None, 200),
+        ("http", False, False, "PUT", {"mode": "persistent"}, 200),
+        ("http", False, False, "PUT", {"mode": "ephemeral"}, 200),
+        ("http", False, False, "POST", None, 202),
+        ("http", True, False, "GET", None, 200),
+        ("websocket", False, False, "GET", None, 200),
+        ("websocket", True, False, "GET", None, 200),
+        ("websocket", False, True, "GET", None, 200),
     ],
 )
 def test_isolated_production_worker_authenticates_over_tls_socketpair(
-    tmp_path, monkeypatch, mode, denied, invalid_upgrade
+    tmp_path, monkeypatch, mode, denied, invalid_upgrade, method, body, expected_status
 ):
     import base64
     import hashlib
@@ -1663,6 +2553,11 @@ def test_isolated_production_worker_authenticates_over_tls_socketpair(
     child.settimeout(5)
     requests = []
     errors = []
+    target_path = {
+        "GET": "/history",
+        "PUT": "/chat/sessions/synthetic-session/mode",
+        "POST": "/chat/sessions/synthetic-session/end",
+    }[method]
 
     def serve():
         try:
@@ -1673,6 +2568,18 @@ def test_isolated_production_worker_authenticates_over_tls_socketpair(
                     if not chunk:
                         raise AssertionError("client disconnected")
                     request.extend(chunk)
+                if body is not None:
+                    content_length = next(
+                        int(line.split(":", 1)[1])
+                        for line in request.decode().split("\r\n")
+                        if line.startswith("Content-Length:")
+                    )
+                    while content_length:
+                        chunk = connection.recv(content_length)
+                        if not chunk:
+                            raise AssertionError("client disconnected during body")
+                        request.extend(chunk)
+                        content_length -= len(chunk)
                 requests.append(bytes(request))
                 if denied:
                     connection.sendall(
@@ -1680,7 +2587,8 @@ def test_isolated_production_worker_authenticates_over_tls_socketpair(
                     )
                 elif mode == "http":
                     connection.sendall(
-                        b'HTTP/1.1 200 OK\r\nContent-Length: 19\r\n\r\n{"authorized":true}'
+                        f"HTTP/1.1 {expected_status} OK\r\n".encode()
+                        + b'Content-Length: 19\r\n\r\n{"authorized":true}'
                     )
                 else:
                     header = next(
@@ -1728,7 +2636,8 @@ def test_isolated_production_worker_authenticates_over_tls_socketpair(
         with assistant_process.ProcessClient(child) as client:
             initialize = {
                 "url": ("https" if mode == "http" else "wss")
-                + "://example.invalid/history",
+                + "://example.invalid"
+                + target_path,
                 "mode": mode,
                 "tokens": {
                     "access_token": "ordinary-access",
@@ -1747,9 +2656,18 @@ def test_isolated_production_worker_authenticates_over_tls_socketpair(
                     with pytest.raises(assistant_client.ClientError, match="403"):
                         client.call("http")
                 else:
-                    assert client.call("http" if mode == "http" else "receive") == {
-                        "authorized": True
-                    }
+                    arguments = (
+                        {
+                            "method": method,
+                            "document": body,
+                            "expected_status": expected_status,
+                        }
+                        if mode == "http"
+                        else {}
+                    )
+                    assert client.call(
+                        "http" if mode == "http" else "receive", **arguments
+                    ) == {"authorized": True}
     finally:
         child.close()
         server.join(6)
@@ -1757,6 +2675,10 @@ def test_isolated_production_worker_authenticates_over_tls_socketpair(
     assert not server.is_alive() and not errors, errors
     assert len(requests) == 1
     assert b"X-User" not in requests[0]
+    if mode == "http":
+        assert requests[0].startswith(f"{method} {target_path} HTTP/1.1\r\n".encode())
+        document = requests[0].split(b"\r\n\r\n", 1)[1]
+        assert (json.loads(document) if document else None) == body
     assert (
         b"Authorization: Bearer ordinary-access"
         if mode == "http"
