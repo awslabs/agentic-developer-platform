@@ -243,6 +243,31 @@ class AmendResult:
     already_amended: bool = False
 
 
+SETTLED_EVALUATION_STATES = frozenset({NodeState.PASSED.value, NodeState.WAIVED.value, NodeState.SUPERSEDED.value})
+
+
+async def settled_evaluation_addresses(session: AsyncSession, *, flow) -> frozenset[str]:
+    """Addresses of this flow's evaluation nodes that have already concluded.
+
+    Their evidence contract was checked by the verifier installed when they ran.
+    Re-pinning the digest of a concluded evaluation is impossible (its definition
+    is retained history) and pointless (it will never run again), so the
+    validator is told not to re-check it. Read-only; the amendment's locked read
+    of the same rows happens later, inside its savepoint.
+    """
+    rows = (
+        await session.execute(
+            select(OrchestrationNode).where(
+                OrchestrationNode.org_id == flow.org_id,
+                OrchestrationNode.flow_id == flow.id,
+                OrchestrationNode.kind == "eval",
+                OrchestrationNode.state.in_(SETTLED_EVALUATION_STATES),
+            )
+        )
+    ).scalars()
+    return frozenset(address_of(flow.slug, node) for node in rows)
+
+
 async def amend_plan(
     session: AsyncSession,
     flow_id: str,
@@ -287,7 +312,7 @@ async def amend_plan(
     # compile_proposal alone would not be enough: its rejection happens inside its
     # own savepoint, and we need the flow-level checks below to run against a
     # document already known to be well-formed.
-    violations = validate_proposal(proposal)
+    violations = validate_proposal(proposal, settled_evaluations=await settled_evaluation_addresses(session, flow=flow))
     if violations:
         detail = "; ".join(str(violation) for violation in violations)
         raise ProposalRejectedError(

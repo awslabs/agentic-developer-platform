@@ -833,7 +833,15 @@ def _blocking(
     the validator. `amend_plan` stops at the first problem and the author fixes one
     thing per round trip; the whole reason to preview is to be handed the list.
     """
-    blocking = [Violation(rule=violation.rule, message=violation.message, where=violation.where) for violation in validate_proposal(proposal)]
+    # Concluded evaluations keep the verifier digest they ran under; the acceptance
+    # path skips that pin for them, and the preview must promise the same answer.
+    from .amend import SETTLED_EVALUATION_STATES
+
+    settled = frozenset(address for address, node in existing.items() if node.kind == "eval" and node.state in SETTLED_EVALUATION_STATES)
+    blocking = [
+        Violation(rule=violation.rule, message=violation.message, where=violation.where)
+        for violation in validate_proposal(proposal, settled_evaluations=settled)
+    ]
     # Unbound new work is no longer a blocker by itself: acceptance publishes it. What
     # blocks is work that cannot be published (no identity/repository), a repository
     # outside the policy, or more new issues than one request may create.

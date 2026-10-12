@@ -964,7 +964,15 @@ def _check_declarations(proposal: LoopProposal) -> list[Violation]:
     return violations
 
 
-def _check_evaluation_specs(proposal: LoopProposal) -> list[Violation]:
+def _check_evaluation_specs(proposal: LoopProposal, *, settled_evaluations: frozenset[str] = frozenset()) -> list[Violation]:
+    """Check every evaluation specification.
+
+    `settled_evaluations` names evaluation addresses whose node has already
+    concluded (passed, waived or superseded). Their contract was verified by the
+    harness installed when they ran; a later gateway deploy that changes the
+    installed verifier must not make the plan un-amendable, so the digest pin is
+    not re-checked for them. Every other rule still applies.
+    """
     from .evaluation_contract import specification
     from .execution_policy import AcceptanceMode, Action
 
@@ -1003,7 +1011,7 @@ def _check_evaluation_specs(proposal: LoopProposal) -> list[Violation]:
         if spec.evidence_schema in {"repository-evaluation/v1", "workflow-evaluation/v1"}:
             from .repository_evaluation_contract import harness_digest
 
-            if spec.runner.harness_sha256 != harness_digest():
+            if node.address not in settled_evaluations and spec.runner.harness_sha256 != harness_digest():
                 violations.append(
                     Violation("evaluation_harness_mismatch", "Repository harness digest does not match the installed verifier", node.address)
                 )
@@ -1218,7 +1226,7 @@ def _check_node_metadata(proposal: LoopProposal) -> list[Violation]:
     return violations
 
 
-def validate_proposal(proposal: LoopProposal) -> list[Violation]:
+def validate_proposal(proposal: LoopProposal, *, settled_evaluations: frozenset[str] = frozenset()) -> list[Violation]:
     """Check a proposal against every rule and return **all** violations.
 
     Returns rather than raises, and runs every rule rather than stopping at the
@@ -1239,7 +1247,7 @@ def validate_proposal(proposal: LoopProposal) -> list[Violation]:
     return [
         *_check_declarations(proposal),
         *_check_node_metadata(proposal),
-        *_check_evaluation_specs(proposal),
+        *_check_evaluation_specs(proposal, settled_evaluations=settled_evaluations),
         *_check_addresses(proposal),
         *_check_display_metadata(proposal),
         *_check_kinds(proposal),

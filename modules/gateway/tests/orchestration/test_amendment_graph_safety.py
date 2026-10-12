@@ -178,3 +178,61 @@ async def test_presentation_edits_do_not_reinterpret_completed_execution(session
     assert not preview.blocking
     accepted = await amend_plan(session, flow_id=compiled.flow_id, proposal=proposal, actor=fixtures.amender())
     assert accepted.plan_version == 2 and current.state == "passed" and current.attempts == 1
+
+
+def repository_evidence_plan(harness: str):
+    proposal = evaluation_plan()
+    evaluation = proposal.nodes[1]
+    proposal.execution_policy = ExecutionPolicy(
+        org_id=proposal.org_id,
+        repository_ids=["example/project"],
+        allowed_actions=["evaluate"],
+        evaluation_acceptance={evaluation.address: "machine"},
+        expires_at=datetime(2099, 1, 1, tzinfo=UTC),
+        limits=PolicyLimits(max_wall_clock_seconds=3600, max_spend_usd=10, max_attempts_per_node=3, max_concurrent_actions=1),
+    )
+    evaluation.criteria = [fixtures.address("story-a")]
+    evaluation.evaluation = dict(
+        evidence_schema="repository-evaluation/v1",
+        runner=dict(adapter="engine-repository-evidence-v1", repository="example/project", repository_id=123, harness_sha256=harness),
+        predecessors=[dict(address=fixtures.address("story-a"), required_checks=[dict(name="Tests", app_id=1)])],
+    )
+    return proposal
+
+
+async def test_concluded_evaluation_keeps_its_verifier_digest_when_the_plan_is_amended(session, monkeypatch):
+    """A gateway deploy that changes the installed verifier must not make a plan with passed evaluations un-amendable."""
+    base = repository_evidence_plan(harness_digest())
+    compiled = await compile_proposal(session, base, fixtures.approval())
+    current = await session.scalar(
+        select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "eval")
+    )
+    current.state, current.attempts = "passed", 1
+    await session.commit()
+    # The deploy ships a different verifier; the accepted document still pins the old one.
+    monkeypatch.setattr("src.orchestration.repository_evaluation_contract.harness_digest", lambda: "f" * 64)
+    proposal = base.model_copy(deep=True)
+    proposal.nodes[2].title = "Deploy wave 2?"
+    assert any(violation.rule == "evaluation_harness_mismatch" for violation in validate_proposal(proposal))
+    preview = await assess_amendment(session, org_id=base.org_id, flow_id=compiled.flow_id, proposal=proposal)
+    assert not [violation for violation in preview.blocking if violation.rule == "evaluation_harness_mismatch"]
+    accepted = await amend_plan(session, flow_id=compiled.flow_id, proposal=proposal, actor=fixtures.amender())
+    assert accepted.plan_version == 2 and current.state == "passed"
+
+
+@pytest.mark.parametrize("state", ["pending", "ready"])
+async def test_unconcluded_evaluation_still_requires_the_installed_verifier_digest(session, state, monkeypatch):
+    base = repository_evidence_plan(harness_digest())
+    compiled = await compile_proposal(session, base, fixtures.approval())
+    current = await session.scalar(
+        select(OrchestrationNode).where(OrchestrationNode.flow_id == compiled.flow_id, OrchestrationNode.node_ref == "eval")
+    )
+    current.state = state
+    await session.commit()
+    monkeypatch.setattr("src.orchestration.repository_evaluation_contract.harness_digest", lambda: "f" * 64)
+    proposal = base.model_copy(deep=True)
+    proposal.nodes[2].title = "Deploy wave 2?"
+    preview = await assess_amendment(session, org_id=base.org_id, flow_id=compiled.flow_id, proposal=proposal)
+    assert [violation for violation in preview.blocking if violation.rule == "evaluation_harness_mismatch"]
+    with pytest.raises(ProposalRejectedError):
+        await amend_plan(session, flow_id=compiled.flow_id, proposal=proposal, actor=fixtures.amender())
