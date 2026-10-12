@@ -104,6 +104,7 @@ jobs:
       ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
       ADP_TOOLS_EKS_CLUSTER_NAME: ${{ vars.ADP_TOOLS_EKS_CLUSTER_NAME }}
       ADP_TOOLS_NAMESPACE: ${{ vars.ADP_TOOLS_NAMESPACE }}
+      ADP_TOOLS_STATE_BUCKET: ${{ vars.ADP_TOOLS_STATE_BUCKET }}
       ADP_TOOLS_FACADE_ROLLBACK_DIGEST: ${{ inputs.rollback_to_digest || '' }}
     steps:
       - uses: actions/checkout@v4

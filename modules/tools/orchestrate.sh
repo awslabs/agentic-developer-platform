@@ -54,6 +54,7 @@ for stage in "${selected[@]}"; do
       aws ssm get-parameter --name "/adp/${ADP_TOOLS_ENVIRONMENT}/gateway/apigw-invoke-url" --region "$ADP_TOOLS_AWS_REGION" --query Parameter.Value --output text >/dev/null || { echo 'Missing gateway invoke URL SSM parameter' >&2; exit 2; } ;;
   esac
   if [[ "$stage" == facade ]]; then
+    [[ -n "${ADP_TOOLS_STATE_BUCKET:-}" ]] || { echo 'Missing tools source staging bucket for the façade build' >&2; exit 2; }
     aws ecr describe-repositories --repository-names adp-tools-facade --region "$ADP_TOOLS_AWS_REGION" >/dev/null || { echo 'Missing tools façade ECR repository' >&2; exit 2; }
     [[ -f "$root/modules/tools/facade/Dockerfile" ]] || { echo 'Missing tools façade Dockerfile (TLS-S10)' >&2; exit 2; }
   fi
