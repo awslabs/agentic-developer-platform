@@ -121,7 +121,15 @@ resource "aws_iam_role_policy" "tools_deployment" {
     Condition = { "ForAnyValue:StringNotEquals" = { "iam:PassedToService" = ["bedrock-agentcore.amazonaws.com", "lambda.amazonaws.com"] } } },
     { Sid = "DenyGatewayDeletion", Effect = "Deny", Action = "bedrock-agentcore:DeleteGateway", Resource = "*" },
     { Sid = "DenyOtherFunctions", Effect = "Deny", Action = "lambda:*", NotResource = [local.tools_function, "${local.tools_function}:*"] },
-    { Sid = "DenyOtherLogGroups", Effect = "Deny", Action = "logs:*", NotResource = concat(local.tools_log_groups, [for group in local.tools_log_groups : "${group}:*"]) },
+    # logs:DescribeLogGroups is a list call with no resource ARN, so a blanket
+    # "logs:*" deny on other groups also denies the read Terraform needs before
+    # it can create the tools groups. Pin the deny to the resource-bound actions.
+    { Sid = "DenyOtherLogGroups", Effect = "Deny", Action = [
+      "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy",
+      "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource", "logs:CreateLogStream", "logs:DeleteLogStream",
+      "logs:PutLogEvents", "logs:GetLogEvents", "logs:FilterLogEvents", "logs:PutSubscriptionFilter", "logs:DeleteSubscriptionFilter",
+      "logs:PutMetricFilter", "logs:DeleteMetricFilter", "logs:AssociateKmsKey", "logs:DisassociateKmsKey", "logs:PutDataProtectionPolicy",
+    ], NotResource = concat(local.tools_log_groups, [for group in local.tools_log_groups : "${group}:*"]) },
     { Sid = "DenyOtherBuildProjects", Effect = "Deny", Action = "codebuild:*", NotResource = [local.tools_build_project, "${local.tools_build_project}:*"] },
   ] })
 }
