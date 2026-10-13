@@ -144,6 +144,26 @@ def runtime_action(execution: dict, node: OrchestrationNode) -> Action | None:
     return None
 
 
+async def _assignment_preserved(session, *, grant: DelegatedGrant, node, accepted_version, current_version) -> bool:
+    """Whether the plan a worker's approval accepted still authorizes its node.
+
+    The policy in force is always the current plan's (#7535). The approval that
+    rooted a worker is older once the plan is amended, so comparing plan versions
+    stranded every in-flight protected worker at its next credential mint: the
+    reviewer's installation token, the developer's refresh. The right question is
+    whether this node's execution definition and prerequisites survived every hop
+    between the approval's plan and the one in force — the same lineage the engine
+    authority and the review cycle already accept.
+    """
+    if node is None or type(accepted_version) is not int:
+        return False
+    from .plan_lineage import execution_plan_matches
+
+    return await execution_plan_matches(
+        session, org_id=grant.tenant_id, flow_id=grant.flow_id, node_id=node.id, version=accepted_version, current_version=current_version
+    )
+
+
 async def authorize_worker_credential(
     session,
     *,
@@ -227,7 +247,11 @@ async def authorize_worker_credential(
             .limit(1)
         )
     if accepted_version != inputs.plan_version:
-        return Decision.block(DenyReason.STALE_POLICY_VERSION, "worker authority does not bind the policy version in force")
+        if not await _assignment_preserved(session, grant=grant, node=node, accepted_version=accepted_version, current_version=inputs.plan_version):
+            return Decision.block(DenyReason.STALE_POLICY_VERSION, "worker authority does not bind the policy version in force")
+        # The amendment preserved this assignment, so the worker acts under the
+        # policy in force from here on — limits, permissions and expiry included.
+        accepted_version = inputs.plan_version
     started = await flow_started_at(session, org_id=grant.tenant_id, flow_id=grant.flow_id)
     now = utcnow()
     if started is None or (now - started).total_seconds() >= policy.limits.max_wall_clock_seconds:

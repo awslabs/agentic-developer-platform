@@ -768,3 +768,51 @@ def test_codex_developer_uses_development_and_repair_authority(attempt, expected
     assert runtime_action(execution, SimpleNamespace(kind="eval", attempts=attempt)) is None
     execution.update(orchestration_continuation_receipt={"S": "receipt"}, orchestration_continuation_action={"S": "review"})
     assert runtime_action(execution, SimpleNamespace(kind="story", attempts=attempt)) is None
+
+
+async def _amend_preserving(session, assignment, *, change_definition=False):
+    """A human `plan_amended` hop from v1 to v2 that leaves (or edits) the node's definition."""
+    address = f"{assignment.flow.slug}/{assignment.node.epic_ref}/{assignment.node.wave_ref}/{assignment.node.node_ref}"
+    story = {"address": address, "kind": "story", "issue_ref": assignment.node.issue_ref, "criteria": ["done"]}
+    first = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == assignment.flow.id))
+    first.plan_document = {**first.plan_document, "nodes": [story], "edges": []}
+    first.superseded_at = datetime.now(UTC)
+    amended = OrchestrationDecision(
+        org_id=ORG_A,
+        flow_id=assignment.flow.id,
+        kind=DecisionKind.PLAN_AMENDED.value,
+        actor_id=APPROVER,
+        actor_role="org_admin",
+        actor_kind="human",
+        reason="re-pinned the wave evaluation",
+    )
+    session.add(amended)
+    await session.flush()
+    second = await _accept_policy(session, assignment.flow, _policy(limits=_limits(max_wall_clock_seconds=7200)), version=2)
+    after = {**story, "criteria": ["done", "and documented"]} if change_definition else dict(story)
+    second.plan_document = {**second.plan_document, "nodes": [after], "edges": []}
+    second.accepted_by_decision_id = amended.id
+    await session.flush()
+    return second
+
+
+async def test_preserving_amendment_keeps_authorizing_the_running_worker(session, assignment):
+    """An ordinary amendment that left this node untouched must not strand its worker (#7535).
+
+    The reviewer's installation-token mint ran through this check and was refused
+    with `stale_policy_version` after every re-pin of the wave evaluation, so each
+    review attempt died at bootstrap until the node exhausted its allowance.
+    """
+    await _amend_preserving(session, assignment)
+    result = await check(session, assignment)
+    assert result.permitted, result.reason
+    assert isinstance(result, WorkerCredentialDecision)
+    assert result.action is Action.DEVELOP
+    # The mediated path reports the version it bound: the policy now in force.
+    mediated = await check(session, assignment, "/internal/v1/agent/self/github-operation")
+    assert mediated.permitted and mediated.plan_version == 2
+
+
+async def test_amendment_that_changes_the_node_still_blocks_its_worker(session, assignment):
+    await _amend_preserving(session, assignment, change_definition=True)
+    assert (await check(session, assignment)).reason is DenyReason.STALE_POLICY_VERSION
