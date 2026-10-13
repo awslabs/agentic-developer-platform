@@ -139,7 +139,10 @@ preserves that record, the original artifact and producer audit, and obtains a
 fresh resource census under the actual recovery claim before settlement. The
 API's dedicated observation role permits only finite AWS reads in explicitly
 installed regions. Workers receive bounded facts, never recovery AWS credentials.
-The same inventory implementation serves ordinary apply and recovery. Unknown
+The same inventory implementation serves ordinary apply and recovery. Workspace registration and immutable artifacts are read through the
+domain connection; claims, admissions and provider-call records use the shared
+operation connection. Separate database schemas must work throughout observation
+and inventory sealing. Unknown
 resources, changed identity or expired claims defer settlement and retain budget;
 bootstrap remains a separately approved continuation. Installation selects
 `lifecycle_observation.regions` together with native lifecycle and recovery transport.

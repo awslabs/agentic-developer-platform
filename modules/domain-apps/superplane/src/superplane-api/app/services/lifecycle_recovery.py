@@ -47,8 +47,9 @@ async def lifecycle_context(request, body):
     from workspace_provisioning.recovery_proposals import original_result
 
     operation = await claim_operation(request, body.claim)
-    connect = composition(request).operation_connect
-    async with connect() as connection:
+    owner = composition(request)
+    connect, domain_connect = owner.operation_connect, owner.domain_connect
+    async with domain_connect() as connection:
         registered = await connection.fetchval(
             "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id::text=$1 AND org_id::text=$2 "
             "AND provisioning_operation_id=$3)",
@@ -67,7 +68,7 @@ async def lifecycle_context(request, body):
         )
     context = SimpleNamespace(
         connect=connect,
-        domain_connect=connect,
+        domain_connect=domain_connect,
         policy_file=Path(settings.superplane_lifecycle_config_file),
     )
     artifact, step, source = await original_result(
