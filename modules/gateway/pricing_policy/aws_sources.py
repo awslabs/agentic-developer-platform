@@ -120,8 +120,10 @@ def parse_model_card(content: bytes, model_id: str, templates: tuple[RateRow, ..
         cells = [cell.strip().replace("**", "") for cell in line.strip("|").split("|")]
         if cells[0] == "Inference option":
             finish_table()
-            write_heading = "Input — cache write" if model_id in {"openai.gpt-6-sol", "openai.gpt-6-luna"} else "Input — 30m cache write"
-            if cells != ["Inference option", "Input", write_heading, "Input — cache read", "Output"]:
+            # AWS spells the 30-minute heading both "30m" and "30-minute"; the
+            # retention window is the same, so either is accepted.
+            write_headings = {"Input — cache write"} if model_id in {"openai.gpt-6-sol", "openai.gpt-6-luna"} else {"Input — 30m cache write", "Input — 30-minute cache write"}
+            if len(cells) != 5 or cells[2] not in write_headings or [cells[i] for i in (0, 1, 3, 4)] != ["Inference option", "Input", "Input — cache read", "Output"]:
                 raise SourceValidationError("unrecognized pricing table columns")
             header, separator, table_rows = True, False, 0
             tables += 1
