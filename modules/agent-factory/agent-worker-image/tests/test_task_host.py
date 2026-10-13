@@ -40,6 +40,29 @@ def assignment_and_bootstrap():
     return assignment, envelope, bootstrap
 
 
+def test_codex_generic_tool_reaches_configured_host_client(assignment_and_bootstrap):
+    assignment, _, bootstrap = assignment_and_bootstrap
+    client = FakeClient(bootstrap, [])
+    calls = []
+    artifact = {'artifact_id': 'art_' + '0' * 36, 'content_type': 'application/json',
+                'content_sha256': '0' * 64, 'byte_length': 10}
+    def tool(name, body):
+        calls.append((name, body))
+        return {'schema_version': '1.0', 'task_id': assignment.task_id, 'operation_id': body['operation_id'],
+                'operation_status': 'confirmed', 'result': {'status': 'completed'}, 'artifact': artifact}
+    client.tool = tool
+    host = TaskHost(client=client)
+    request_id = '00000000-0000-4000-8000-000000000099'
+    attempt = host._binding(assignment, '00000000-0000-4000-8000-000000000098')
+    frame = {'type': 'tool.request', 'request_id': request_id, 'tool': 'websearch.search',
+             'payload': {'query': 'example'}}
+    response = host._cyber(assignment, attempt, frame)
+    assert calls == [('websearch.search', {'schema_version': '1.0', 'attempt': attempt,
+        'operation_id': request_id, 'operation': 'search', 'payload': {'query': 'example'}})]
+    assert response['operation_status'] == 'confirmed'
+    assert response['result'] == {'status': 'completed'}
+
+
 class FakeHeartbeat:
     def __init__(self, events):
         self.events = events

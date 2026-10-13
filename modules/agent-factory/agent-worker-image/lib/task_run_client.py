@@ -24,6 +24,7 @@ from lib.run_identity import CONTROL_ENDPOINT_ENV, WORKLOAD_HEADER, read_workloa
 from lib.task_errors import TaskRunClientError
 
 CYBER_TOOLS_ENDPOINT_ENV = "ADP_CYBER_TOOLS_ENDPOINT"
+TOOLS_VIA_ENV = "ADP_TOOLS_VIA"
 RUN_CREDENTIAL_HEADER = "X-Adp-Run-Credential"
 _TRACEPARENT = ContextVar("adp_task_traceparent", default=None)
 _TRACE_PATTERN = r"00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]"
@@ -110,6 +111,9 @@ class TaskRunClient:
         ):
             raise TaskRunClientError("task service endpoint unavailable")
         self._cyber_endpoint = os.environ.get(CYBER_TOOLS_ENDPOINT_ENV, "")
+        self._tools_via = os.environ.get(TOOLS_VIA_ENV, "task")
+        if self._tools_via not in {"task", "gateway"}:
+            raise TaskRunClientError("Invalid tools authority mode")
         self._local_tools = {}
         self._workspace_tools = None
         self._validation_tool = None
@@ -181,6 +185,7 @@ class TaskRunClient:
         run_bound: bool,
         workload_token: str | None = None,
         tool_endpoint: str | None = None,
+        gateway_tool: bool = False,
     ) -> dict:
         if action not in _ACTIONS:
             raise TaskRunClientError("unsupported task operation")
@@ -231,7 +236,7 @@ class TaskRunClient:
                     if response.status_code >= 500:
                         raise TaskRunClientUnavailable(f"task {action} outcome unavailable (HTTP {response.status_code})")
                     expected_status = 201 if action == "artifact" and body.get("operation") != "read" else 200
-                    if response.status_code != expected_status:
+                    if response.status_code != expected_status and not (gateway_tool and response.status_code == 202):
                         raise TaskRunClientError("task service refused operation")
                     raw = response.raw.read(_MAX_RESPONSE_BYTES + 1, decode_content=True)
                     if len(raw) > _MAX_RESPONSE_BYTES:
@@ -460,6 +465,8 @@ class TaskRunClient:
             valid = False
         if not valid:
             raise TaskRunClientError("Tool endpoint unavailable")
+        if self._tools_via == "gateway":
+            return self._gateway_tool(name, body, endpoint)
         if parsed.path.endswith("/tools/browser"):
             cleanup = body.get("operation") == "cancel_jobs"
             deadline = self._clock() + 210
@@ -473,6 +480,43 @@ class TaskRunClient:
                     return result
                 time.sleep(min(2, max(0, deadline - self._clock())))
         return self._post("cyber", body, run_bound=True, tool_endpoint=endpoint)
+
+    def _gateway_tool(self, name: str, body: dict, endpoint: str) -> dict:
+        from lib.task_tool_artifacts import publish_tool_result
+
+        allowed = {"websearch": {"search"}, "code_interpreter": {"start", "execute", "result", "file", "close"},
+                   "browser": {"start", "step", "inspect", "close"}}
+        provider, _, operation = name.partition(".")
+        if (operation not in allowed.get(provider, set())
+                or not isinstance(body, dict)
+                or set(body) != {"schema_version", "attempt", "operation_id", "operation", "payload"}
+                or body["schema_version"] != "1.0" or not isinstance(body["payload"], dict)
+                or not isinstance(body["operation_id"], str)
+                or name.rsplit(".", 1)[1] != body.get("operation")
+                or not isinstance(body.get("attempt"), dict)
+                or not isinstance(body["attempt"].get("run"), dict)
+                or not isinstance(body["attempt"]["run"].get("task_id"), str)):
+            raise TaskRunClientError("Gateway tool call unavailable")
+        tool = name.replace(".", "___", 1)
+        gateway_endpoint = endpoint.rsplit("/tools/", 1)[0] + "/tools/" + tool
+        if not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*/tools/[A-Za-z0-9_-]+", urlparse(endpoint).path):
+            raise TaskRunClientError("Gateway tool endpoint unavailable")
+        receipt = self._post("cyber", {"tool": tool, "arguments": body["payload"],
+            "request_id": body["operation_id"]}, run_bound=True, tool_endpoint=gateway_endpoint, gateway_tool=True)
+        if (receipt.get("request_id") != body["operation_id"]
+                or receipt.get("status") not in {"confirmed", "unknown"}
+                or not isinstance(receipt.get("root_human_id"), str) or not receipt["root_human_id"]):
+            raise TaskRunClientError("Gateway tool receipt unavailable")
+        result = {"schema_version": body["schema_version"], "task_id": body["attempt"]["run"]["task_id"],
+                  "operation_id": body["operation_id"],
+                  "operation_status": "confirmed" if receipt["status"] == "confirmed" else "unknown"}
+        if receipt["status"] == "confirmed":
+            if (not isinstance(receipt.get("result"), dict) or receipt["result"].get("jsonrpc") != "2.0"
+                    or not isinstance(receipt["result"].get("result"), dict) or "error" in receipt["result"]):
+                raise TaskRunClientError("Gateway tool result unavailable")
+            result["result"] = receipt["result"]["result"]
+            result["artifact"] = publish_tool_result(self, attempt=body["attempt"], result=result["result"])
+        return result
 
     def validation_service(self, body: dict) -> dict:
         endpoint = os.environ.get("ADP_CODEX_VALIDATION_SERVICE_ENDPOINT", "")

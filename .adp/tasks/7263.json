@@ -1,0 +1,191 @@
+{
+  "version": 2,
+  "issue": 7263,
+  "updated_at": "2026-10-13T19:44:55.319Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w3-workloads/tls-s12",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Route worker tool calls using the selected authority without changing results",
+      "status": "done",
+      "taskIds": [
+        "TLS-S12-AC01-c1",
+        "TLS-S12-AC01-c-wire"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P2",
+      "title": "Prove gateway and fallback behavior before review",
+      "status": "done",
+      "taskIds": [
+        "TLS-S12-AC01-t1",
+        "TLS-S12-AC01-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Document the release boundary and publish a reviewable change",
+      "status": "done",
+      "taskIds": [
+        "TLS-S12-AC02-c1",
+        "TLS-S12-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S12-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S12-AC01",
+      "title": "Select gateway proof or legacy Task authority with a default-task flag",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent-worker-image/lib/task_run_client.py"
+      ],
+      "note": "Existing implementation preserved; prepared-tree worker/client and flagged gateway tests pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Route worker tool calls using the selected authority without changing results"
+      },
+      "commits": [
+        "0e16f3a"
+      ],
+      "started_at": "2026-10-13T19:05:52.161Z",
+      "finished_at": "2026-10-13T19:32:19.353Z",
+      "run_id": "orch:09c79d5b-6fca-590e-86ab-5258ae857ebf",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; prepared-tree worker/client and flagged gateway tests pass."
+    },
+    {
+      "id": "TLS-S12-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S12-AC01",
+      "title": "Connect flagged Codex tool dispatch to the trusted REST client",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent-worker-image/lib/task_run_client.py",
+        "modules/agent-factory/agent-worker-image/tests/test_task_host.py"
+      ],
+      "note": "Host-wiring fixture passes on the prepared tree; no implementation changes needed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Route worker tool calls using the selected authority without changing results"
+      },
+      "started_at": "2026-10-13T19:16:17.529Z",
+      "finished_at": "2026-10-13T19:32:19.353Z",
+      "run_id": "orch:09c79d5b-6fca-590e-86ab-5258ae857ebf",
+      "attempt": 1,
+      "checkpoint_note": "Host-wiring fixture passes on the prepared tree; no implementation changes needed."
+    },
+    {
+      "id": "TLS-S12-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S12-AC01",
+      "title": "Run worker and harness fixture tests against a fake gateway façade",
+      "status": "done",
+      "covers": [
+        "TLS-S12-AC01-c1",
+        "TLS-S12-AC01-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent-worker-image/tests/test_task_run_client.py",
+        "modules/agent-factory/agent-worker-image/tests/test_task_host.py",
+        ".github/workflows/codex-harness-tests.yml"
+      ],
+      "note": "Revalidated locally: 111 worker/client tests pass; flagged gateway, host-wiring, and isolation selection passes all four tests. Current-head CI remains controller-owned.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove gateway and fallback behavior before review"
+      },
+      "started_at": "2026-10-13T19:16:17.529Z",
+      "finished_at": "2026-10-13T19:32:19.353Z",
+      "run_id": "orch:09c79d5b-6fca-590e-86ab-5258ae857ebf",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated locally: 111 worker/client tests pass; flagged gateway, host-wiring, and isolation selection passes all four tests. Current-head CI remains controller-owned."
+    },
+    {
+      "id": "TLS-S12-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S12-AC01",
+      "title": "Reject absent proof and fail the flagged fake-façade test if skipped",
+      "status": "done",
+      "covers": [
+        "TLS-S12-AC01-c1",
+        "TLS-S12-AC01-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent-worker-image/tests/test_task_run_client.py",
+        ".github/workflows/codex-harness-tests.yml"
+      ],
+      "note": "Existing completion retained. Missing-proof, refusal, and unknown-result assertions pass locally; none of the four selected tests were skipped.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prove gateway and fallback behavior before review"
+      },
+      "started_at": "2026-10-13T19:16:17.529Z",
+      "finished_at": "2026-10-13T19:32:19.353Z",
+      "run_id": "orch:09c79d5b-6fca-590e-86ab-5258ae857ebf",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion retained. Missing-proof, refusal, and unknown-result assertions pass locally; none of the four selected tests were skipped."
+    },
+    {
+      "id": "TLS-S12-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S12-AC02",
+      "title": "Explain the worker flag, run proof, and fallback in tools documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Documentation remains intact and distinguishes source/fixture verification from deployed availability.",
+      "planStep": {
+        "id": "P3",
+        "title": "Document the release boundary and publish a reviewable change"
+      },
+      "commits": [
+        "a27b847",
+        "faa183d"
+      ],
+      "started_at": "2026-10-13T19:16:17.529Z",
+      "finished_at": "2026-10-13T19:16:17.529Z",
+      "run_id": "orch:09c79d5b-6fca-590e-86ab-5258ae857ebf",
+      "attempt": 1,
+      "checkpoint_note": "Documentation remains intact and distinguishes source/fixture verification from deployed availability."
+    },
+    {
+      "id": "TLS-S12-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S12-AC02",
+      "title": "Check the documentation diff and run the public-docs checker",
+      "status": "done",
+      "covers": [
+        "TLS-S12-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Documentation diff inspected; python3 scripts/check-public-docs.py passes with 1,524 files checked and zero findings.",
+      "planStep": {
+        "id": "P3",
+        "title": "Document the release boundary and publish a reviewable change"
+      },
+      "started_at": "2026-10-13T19:16:17.529Z",
+      "finished_at": "2026-10-13T19:16:17.529Z",
+      "run_id": "orch:09c79d5b-6fca-590e-86ab-5258ae857ebf",
+      "attempt": 1,
+      "checkpoint_note": "Documentation diff inspected; python3 scripts/check-public-docs.py passes with 1,524 files checked and zero findings."
+    }
+  ]
+}

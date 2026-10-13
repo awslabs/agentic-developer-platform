@@ -443,6 +443,19 @@ bound arguments to the existing Web Search connector and returns the original re
 user and tenant. Existing IAM-protected `/tools/websearch`, `/tools/code-interpreter` and
 `/tools/browser` REST paths still use their Task envelopes and remain available during migration.
 
+**Codex engine-worker migration (TLS-S12, source only).** The run-local MCP tool server
+still delegates execution to the trusted Task host; it never receives run credentials.
+The host keeps its configured REST tool routes. With `ADP_TOOLS_VIA=gateway`,
+remote provider tools send a signed `POST /tools/{tool}` façade call with
+`x-adp-run-credential` and `x-adp-workload-token`. The façade verifies that
+binding against the human-rooted run and returns an attributed receipt. The host
+unwraps the provider result into the existing Task tool result and publishes the
+Task artifact for its Codex journal. `ADP_TOOLS_VIA=task` (also the unset default)
+retains the original Task-envelope route; no failed gateway call silently falls
+back or repeats a paid action. Local workspace and validation tools retain their
+separate Task authority. CI checks the flagged route against a fake façade, not
+a deployed release; the L3 live evaluation owns deployed user-attribution checks.
+
 This is a source checkpoint, **not** a live service claim: local fixtures exercise search through
 the façade, interceptor and Lambda with a synthetic connector result. The signed search
 request is claimed in Lambda storage before the paid query; a lost reply can recover its original

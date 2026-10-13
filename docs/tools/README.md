@@ -171,6 +171,12 @@ reconnecting; do not restart paid actions with new IDs to test recovery.
 
 ### Engine workers
 
+Codex engine workers default to Task-scoped REST tools. The worker host can opt
+in to the gateway façade with `ADP_TOOLS_VIA=gateway`; it sends host-held run
+proof on provider calls while keeping the tool result available to Codex.
+This flag is a worker deployment setting, not a login or MCP registration
+setting. Source-level fake-façade tests do not establish that a release is live.
+
 Existing Task workers reach [Task-scoped REST tools](shared-agentcore-tools.md)
 through their trusted Task host. The host chooses signed routes and checks the
 active Task's frozen tool grants; users do not configure a worker role or call
@@ -180,6 +186,15 @@ authority. A developer's MCP registration alone does not change a worker's
 Task grants or install tools in its image. The wave 3 live check must confirm
 both permitted calls and denial after lease loss on the **deployed** worker.
 See [identity and routes](architecture.md#3-identity-one-person-three-clients).
+
+### Gateway Lambda tools (source checkpoint, not live availability)
+
+The façade's provider dispatch reuses the existing tool targets; the interceptor
+verifies the gateway assertion before each call and must fail closed on a mismatched
+identity. The default Task REST routes remain available during migration. Source
+tests use a synthetic provider response; they do not prove a released gateway
+`tools/list` or provider call. The [live evaluation](architecture.md#11-increments-and-live-gates)
+checks the deployed routes and user-attributed receipts separately.
 
 ## Third-party connections
 

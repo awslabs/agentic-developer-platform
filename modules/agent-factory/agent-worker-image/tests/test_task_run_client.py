@@ -225,11 +225,13 @@ def test_cyber_service_configuration_is_not_in_sdk_environment(monkeypatch, tmp_
 
     monkeypatch.setenv(client.CYBER_TOOLS_ENDPOINT_ENV, 'https://cyber.example/tools/cyber')
     monkeypatch.setenv('X_ADP_RUN_CREDENTIAL', 'opaque-run-credential')
+    monkeypatch.setenv(client.TOOLS_VIA_ENV, 'gateway')
     monkeypatch.setenv('AWS_SECRET_ACCESS_KEY', 'host-secret')
     environment = _child_environment(tmp_path, sdk=True)
     assert client.CYBER_TOOLS_ENDPOINT_ENV not in environment
     assert 'X_ADP_RUN_CREDENTIAL' not in environment
     assert 'AWS_SECRET_ACCESS_KEY' not in environment
+    assert client.TOOLS_VIA_ENV not in environment
     assert environment['ADP_TASK_NETWORK'] == 'host-mediated-sdk'
 
 
@@ -298,6 +300,91 @@ def test_generic_tool_registry_is_exact_and_host_owned(monkeypatch):
         instance.tool('archive.other', body)
     with pytest.raises(client.TaskRunClientError):
         instance.tool('https://untrusted.example', body)
+
+
+def test_gateway_facade_dispatch_preserves_result_and_human_receipt(transport, monkeypatch):
+    from lib import task_tool_artifacts
+
+    calls, proof = transport
+    endpoint = 'https://gateway.execute-api.us-east-1.amazonaws.com/dev/tools/websearch'
+    monkeypatch.setenv(client.TOOLS_VIA_ENV, 'gateway')
+    monkeypatch.setenv('ADP_TASK_TOOL_ROUTES', json.dumps({'websearch.search': endpoint}))
+    run = client.TaskRunClient()
+    run._run_credential = 'host-only-credential'
+    operation_id = '00000000-0000-4000-8000-000000000099'
+    body = {'schema_version': '1.0', 'attempt': {'run': {'task_id': 'task-test'}},
+            'operation_id': operation_id, 'operation': 'search', 'payload': {'query': 'example'}}
+    facade_result = {'jsonrpc': '2.0', 'result': {'results': [{'title': 'found'}]}}
+    published = []
+    monkeypatch.setattr(task_tool_artifacts, 'publish_tool_result',
+                        lambda owner, *, attempt, result: published.append((owner, attempt, result)) or {'artifact_id': 'art_fixture'})
+    original_post = client.requests.Session.post
+
+    def fake_facade(self, url, **kwargs):
+        signed = {key.lower(): value for key, value in kwargs['headers'].items()}
+        assert signed['x-adp-run-credential'] == 'host-only-credential'
+        assert signed['x-adp-workload-token'] == proof
+        assert 'x-adp-run-credential;x-adp-workload-token' in signed['authorization']
+        assert url == endpoint.rsplit('/', 1)[0] + '/websearch___search'
+        assert json.loads(kwargs['data']) == {'tool': 'websearch___search', 'arguments': {'query': 'example'},
+                                               'request_id': operation_id}
+        response = original_post(self, url, **kwargs)
+        response.raw.read.return_value = json.dumps({'request_id': operation_id, 'status': 'confirmed',
+            'root_human_id': 'person-one', 'receipt_id': 'audited-receipt', 'result': facade_result}).encode()
+        return response
+
+    monkeypatch.setattr(client.requests.Session, 'post', fake_facade)
+    assert run.tool('websearch.search', body) == {'schema_version': '1.0', 'task_id': 'task-test',
+        'operation_id': operation_id, 'operation_status': 'confirmed',
+        'result': facade_result['result'], 'artifact': {'artifact_id': 'art_fixture'}}
+    assert published == [(run, body['attempt'], facade_result['result'])]
+    assert len(calls) == 1
+
+
+def test_gateway_facade_missing_proof_unknown_and_default_task(transport, monkeypatch):
+    calls, _ = transport
+    monkeypatch.setenv('ADP_TASK_TOOL_ROUTES', '{"websearch.search":"https://gateway.example/tools/websearch"}')
+    monkeypatch.delenv(client.TOOLS_VIA_ENV, raising=False)
+    legacy = client.TaskRunClient()
+    legacy._run_credential = 'host-only-credential'
+    legacy_posts = []
+    monkeypatch.setattr(legacy, '_post', lambda *args, **kwargs: legacy_posts.append((args, kwargs)) or {'operation_status': 'confirmed'})
+    assert legacy.tool('websearch.search', {'operation': 'search', 'payload': {}}) == {'operation_status': 'confirmed'}
+    assert legacy_posts[0][1]['tool_endpoint'] == 'https://gateway.example/tools/websearch'
+    assert not calls
+    monkeypatch.setenv(client.TOOLS_VIA_ENV, 'gateway')
+    run = client.TaskRunClient()
+    body = {'schema_version': '1.0', 'attempt': {'run': {'task_id': 'task-test'}},
+            'operation_id': '00000000-0000-4000-8000-000000000099', 'operation': 'search', 'payload': {}}
+    with pytest.raises(client.TaskRunClientError, match='run credential unavailable'):
+        run.tool('websearch.search', body)
+    assert not calls
+    run._run_credential = 'host-only-credential'
+    original_post = client.requests.Session.post
+
+    def fake_facade(self, url, **kwargs):
+        response = original_post(self, url, **kwargs)
+        response.status_code = 202
+        response.raw.read.return_value = json.dumps({'status': 'unknown', 'request_id': body['operation_id'],
+            'root_human_id': 'person-one', 'receipt_id': 'uncertain'}).encode()
+        return response
+
+    monkeypatch.setattr(client.requests.Session, 'post', fake_facade)
+    assert run.tool('websearch.search', body)['operation_status'] == 'unknown'
+    assert len(calls) == 1
+    with pytest.raises(client.TaskRunClientError, match='Tool is not configured'):
+        run.tool('archive.scan', body)
+    def refused(self, url, **kwargs):
+        response = original_post(self, url, **kwargs)
+        response.status_code = 403
+        return response
+    monkeypatch.setattr(client.requests.Session, 'post', refused)
+    with pytest.raises(client.TaskRunClientError, match='service refused'):
+        run.tool('websearch.search', body)
+    assert len(calls) == 2
+    monkeypatch.setenv(client.TOOLS_VIA_ENV, 'other')
+    with pytest.raises(client.TaskRunClientError, match='Invalid tools authority mode'):
+        client.TaskRunClient()
 
 
 def test_code_interpreter_host_uses_exact_signed_route(transport, monkeypatch):
