@@ -291,3 +291,26 @@ generation and changes only `policy_sha256`. All ordinary operator, installation
 identity, secret, expiry, binding and conditional-write checks remain required.
 Review the read-only result before repeating with `--write`. This does not resume
 any operation or approve a replacement workspace plan.
+
+## Restricted EKS nodegroup service-role read repair
+
+`CreateNodegroup` checks whether the account's existing
+`AWSServiceRoleForAmazonEKSNodegroup` is present. The native provider must be able
+to `iam:GetRole` on its exact `eks-nodegroup.amazonaws.com` service-role ARN.
+This grants no service-role creation, modification or deletion.
+
+For an enrolled provider missing that read, capture its complete pinned policy
+snapshot before applying the reviewed Terraform plan. The plan must append only
+that exact allow statement to the `identity` shard, preserving the role trust,
+other shards and child boundary. Use `--repair-nodegroup-role-read-from
+PREVIOUS_DOCUMENT`, `--previous-policy-document PRIVATE_SNAPSHOT`,
+`--repaired-policy-version VERSION` and `--document SUCCESSOR_DOCUMENT`.
+The owner validates the previous digest and derives the exact successor policy;
+only its digest and generation may advance. Review before repeating with `--write`.
+
+Refresh normal authenticated provider validation after advancement. Existing
+validation evidence is generation-bound. An uncertain apply still requires the
+maintained partial-apply inspection, new repair plan and exact-plan approval;
+this policy repair grants no permission to replay a failed saved plan.
+
+`--repair-inventory-read-from PREVIOUS_DOCUMENT` with the authenticated `--previous-policy-document` and exact `--repaired-policy-version` permits only regional `tag:GetResources` on the existing read statement. Preserve all other fields and revalidate the new provider generation before execution resumes.

@@ -228,6 +228,7 @@ def validate(
         "api_producer_role",
         "deployment_image_recovery",
         "recovery_transport",
+        "lifecycle_observation",
     }
     require(
         set(env) <= allowed,
@@ -239,6 +240,9 @@ def validate(
     from .recovery_transport import validate as validate_recovery_transport
 
     validate_recovery_transport(env)
+    from .lifecycle_observation import validate as validate_lifecycle_observation
+
+    validate_lifecycle_observation(env)
     deployment_identity(env)
     cluster_dns_address(env)
     from .api_adapters import validate as validate_api_adapters

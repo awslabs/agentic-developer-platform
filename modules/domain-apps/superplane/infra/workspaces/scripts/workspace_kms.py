@@ -10,6 +10,12 @@ import subprocess
 
 from workspace_ownership import WorkspaceOwnershipError
 
+# The governed credential process may spend 75 seconds checking live authority.
+# Leave separate bounded time for the AWS connection/response and CLI startup.
+AWS_PREFLIGHT_TIMEOUT_SECONDS = 120
+AWS_CONNECT_TIMEOUT_SECONDS = 10
+AWS_READ_TIMEOUT_SECONDS = 30
+
 
 def _aws(service, operation, *flags, region):
     result = subprocess.run(
@@ -23,10 +29,14 @@ def _aws(service, operation, *flags, region):
             "--output",
             "json",
             "--no-cli-pager",
+            "--cli-connect-timeout",
+            str(AWS_CONNECT_TIMEOUT_SECONDS),
+            "--cli-read-timeout",
+            str(AWS_READ_TIMEOUT_SECONDS),
         ],
         capture_output=True,
         text=True,
-        timeout=45,
+        timeout=AWS_PREFLIGHT_TIMEOUT_SECONDS,
         check=False,
     )
     if result.returncode:
@@ -273,10 +283,14 @@ def verify_supplied_key(plan, *, approved=None):
             "--region",
             region,
             "--no-cli-pager",
+            "--cli-connect-timeout",
+            str(AWS_CONNECT_TIMEOUT_SECONDS),
+            "--cli-read-timeout",
+            str(AWS_READ_TIMEOUT_SECONDS),
         ],
         capture_output=True,
         text=True,
-        timeout=45,
+        timeout=AWS_PREFLIGHT_TIMEOUT_SECONDS,
         check=False,
     )
     if not dry_run.returncode or "DryRunOperationException" not in dry_run.stderr:

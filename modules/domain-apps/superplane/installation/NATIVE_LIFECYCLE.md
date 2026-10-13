@@ -249,3 +249,20 @@ packages without changing the reviewed module's lock file. The native
 provider downloads with a 64 MiB `/tmp` and a separate writable `/work`. It uses
 fixture credentials, disables the backend, verifies the unchanged lock, and
 checks scratch removal; public provider-download access is required.
+
+### Completed apply recovery
+
+Select `lifecycle_observation: {regions: [us-west-2]}` (using the workspace's
+actual permitted regions) to install the same-account API observation role.
+The normal installer includes it in the reviewed control-plane Terraform plan
+and renders `SUPERPLANE_RECOVERY_OBSERVATION_ROLE_ARN` on the API. Keep this
+selection on upgrades. The role trusts only this installation's API producer;
+its policy contains exact read actions, scoped regional reads and app-owned IAM
+identity reads. It cannot provision or delete resources.
+
+Recovery validates the original immutable apply result and original producer,
+then uses the shared inventory census under its live recovery fence. It preserves
+a previously observed successful call with a null provider reference. An intended
+call is freshly reconciled first; inventory is recorded before settlement.
+Failed reads or revoked authority retain the allocation and defer. No Terraform
+replay, approval renewal or attempt reset is performed by this path.

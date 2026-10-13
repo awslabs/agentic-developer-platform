@@ -32,6 +32,8 @@ run "active_policy" {
       actor_role_arns               = ["arn:aws:iam::111122223333:role/registrar", "arn:aws:iam::111122223333:role/installer", "arn:aws:iam::111122223333:role/supervisor"]
       state_bucket                  = "fixture-state"
       lock_table                    = "fixture-locks"
+      node_image_ids                = ["ami-0123456789abcdef1"]
+      node_instance_types           = ["t3.small"]
       validation_image_id           = "ami-0123456789abcdef0"
       validation_instance_type      = "t3.small"
       validation_subnet_id          = "subnet-0123456789abcdef0"
@@ -56,11 +58,35 @@ run "active_policy" {
     )
     error_message = "The provisioner needs the regional EIP and endpoint prefix-list reads used by Terraform; node and CNI roles do not."
   }
+  assert {
+    condition = (
+      length(local.node_launch_statements) == 4 &&
+      jsonencode(local.node_launch_statements[0].Resource) == jsonencode(["arn:aws:ec2:us-east-1::image/ami-0123456789abcdef1", "${local.ec2_prefix}:security-group/*"]) &&
+      jsonencode(local.node_launch_statements[1].Condition.StringEquals["ec2:InstanceType"]) == jsonencode(["t3.small"]) &&
+      local.node_launch_statements[1].Condition.StringEquals["ec2:MetadataHttpTokens"] == "required" &&
+      alltrue([for statement in slice(local.node_launch_statements, 0, 3) :
+        statement.Condition.ArnLike["ec2:LaunchTemplate"] == "${local.ec2_prefix}:launch-template/*" &&
+        statement.Condition.StringEquals["aws:PrincipalTag/adp:agent_id"] == "superplane-operation"
+      ]) &&
+      local.node_launch_statements[3].Condition.StringEquals["aws:ResourceTag/WorkspaceId"] == var.workspace_id &&
+      local.node_launch_statements[3].Condition.StringEquals["aws:ResourceTag/OrgId"] == var.org_id &&
+      contains(local.execution_policy.Statement[3].Condition.StringEquals["ec2:CreateAction"], "RunInstances")
+    )
+    error_message = "Tagged EKS nodes need owned template/subnet, pinned image/type, IMDSv2 and atomic ownership tags; validator permissions alone are insufficient."
+  }
+
+  assert {
+    condition = jsonencode(jsondecode(aws_iam_policy.execution["identity"].policy).Statement[10]) == jsonencode({
+      Effect   = "Allow", Action = ["iam:GetRole"]
+      Resource = "arn:aws:iam::111122223333:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup"
+    })
+    error_message = "EKS must read only its exact existing nodegroup service role, without account-wide IAM mutation."
+  }
 }
 run "closed_partition_covers_every_statement_once" {
   command = plan
   assert {
-    condition     = sort([for index in flatten(values(local.policy_shard_indexes)) : tostring(index)]) == sort([for index in range(48) : tostring(index)])
+    condition     = sort([for index in flatten(values(local.policy_shard_indexes)) : tostring(index)]) == sort([for index in range(53) : tostring(index)])
     error_message = "The exact four shards must partition every intended statement with no omission or duplicate."
   }
 }
@@ -103,6 +129,8 @@ run "workspace_and_management_regions_are_independent" {
       actor_role_arns               = ["arn:aws:iam::111122223333:role/registrar", "arn:aws:iam::111122223333:role/installer", "arn:aws:iam::111122223333:role/supervisor"]
       state_bucket                  = "fixture-state"
       lock_table                    = "fixture-locks"
+      node_image_ids                = ["ami-0123456789abcdef1"]
+      node_instance_types           = ["t3.small"]
       validation_image_id           = "ami-0123456789abcdef0"
       validation_instance_type      = "t3.small"
       validation_subnet_id          = "subnet-0123456789abcdef0"
@@ -110,11 +138,15 @@ run "workspace_and_management_regions_are_independent" {
     }
   }
   assert {
+    condition     = contains(jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Action, "tag:GetResources") && jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && !contains(jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Action, "tag:TagResources")
+    error_message = "Applied inventory may discover tagged resources only in the workspace region, without tag mutation."
+  }
+  assert {
     condition     = alltrue([for statement in jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement : !contains(statement.Action, "dynamodb:DescribeTable") && !contains(statement.Action, "dynamodb:PutItem") || statement.Resource == "arn:aws:dynamodb:us-east-1:111122223333:table/fixture-locks"])
     error_message = "State locks must stay in their configured region."
   }
   assert {
-    condition     = jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && length(local.execution_policy.Statement) == 49 && jsonencode(local.execution_policy.Statement[48].Action) == jsonencode(["ec2:DescribeNatGateways"]) && local.execution_policy.Statement[48].Condition.StringEquals["aws:RequestedRegion"] == "us-east-1"
+    condition     = jsondecode(aws_iam_policy.execution["state-validation"].policy).Statement[0].Condition.StringEquals["aws:RequestedRegion"] == "us-west-2" && length(local.execution_policy.Statement) == 54 && jsonencode(local.execution_policy.Statement[53].Action) == jsonencode(["ec2:DescribeNatGateways"]) && local.execution_policy.Statement[53].Condition.StringEquals["aws:RequestedRegion"] == "us-east-1"
     error_message = "Only NAT observation may read the management region."
   }
   assert {

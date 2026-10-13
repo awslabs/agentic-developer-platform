@@ -3,9 +3,9 @@ locals {
   # preserves each complete statement without splitting multi-resource grants.
   policy_shard_indexes = {
     network          = concat(range(2, 6), range(37, 45), [47])
-    identity         = range(13, 23)
+    identity         = concat(range(13, 23), [52])
     lifecycle        = concat(range(6, 13), [23, 24, 25, 45, 46])
-    state-validation = concat([0, 1], range(26, 37), local.cross_region_management ? [48] : [])
+    state-validation = concat([0, 1], range(26, 37), range(48, 52), local.cross_region_management ? [53] : [])
   }
 
   cross_region_management = var.management_region != null && var.management_region != var.aws_region
@@ -19,6 +19,7 @@ locals {
     "ec2:DescribeSecurityGroupRules", "ec2:DescribeLaunchTemplates", "ec2:DescribeLaunchTemplateVersions",
     "ec2:DescribeImages", "ec2:DescribeInstanceTypeOfferings", "ec2:DescribeCapacityReservations",
     "eks:DescribeAddonVersions", "eks:DescribeAddonConfiguration", "eks:ListAccessPolicies",
+    "tag:GetResources",
   ]))
   state_key = "${var.environment}/modules/superplane-workspaces/v2/${var.org_id}/${var.workspace_id}/terraform.tfstate"
   execution_policy = {
@@ -29,7 +30,7 @@ locals {
       # New resources require owner tags atomically. Dependencies of multi-resource
       # creates separately require pre-existing owner tags in the following grant.
       { Effect = "Allow", Action = [for action in concat(local.ec2_creates, local.ec2_mutators) : "ec2:${action}"], Resource = local.ec2_resources, Condition = { StringEquals = merge(local.owned_resource, local.operation) } },
-      { Effect = "Allow", Action = ["ec2:CreateTags"], Resource = local.ec2_resources, Condition = { StringEquals = merge(local.owned_request, local.operation, { "ec2:CreateAction" = local.ec2_creates }) } },
+      { Effect = "Allow", Action = ["ec2:CreateTags"], Resource = local.ec2_resources, Condition = { StringEquals = merge(local.owned_request, local.operation, { "ec2:CreateAction" = concat(local.ec2_creates, ["RunInstances"]) }) } },
       { Effect = "Allow", Action = ["ec2:CreateTags"], Resource = local.ec2_resources, Condition = { StringEquals = merge(local.owned_resource, local.operation), StringEqualsIfExists = local.owned_request } },
       { Effect = "Allow", Action = ["ec2:DeleteTags"], Resource = local.ec2_resources, Condition = { StringEquals = merge(local.owned_resource, local.operation) } },
       # AWS does not support resource/name/VPC/subnet conditions on CreateCluster.
@@ -109,7 +110,12 @@ locals {
       # later. No managed-policy writer is granted to the provider.
       { Effect = "Deny", Action = ["iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary", "iam:CreatePolicyVersion", "iam:SetDefaultPolicyVersion", "iam:DeletePolicyVersion"], Resource = "*" },
       { Effect = "Deny", Action = ["ec2:DeleteTags", "iam:UntagOpenIDConnectProvider", "eks:UntagResource"], Resource = "*", Condition = { "ForAnyValue:StringEquals" = { "aws:TagKeys" = ["OrgId", "WorkspaceId"] } } },
-      ], local.validation_statements, local.ec2_create_statements, local.cross_region_management ? [
+      ], local.validation_statements, local.ec2_create_statements, local.node_launch_statements, [{
+        # EKS verifies this existing account prerequisite on CreateNodegroup.
+        # Provisioning may inspect it, but must never create or manage it.
+        Effect   = "Allow", Action = ["iam:GetRole"]
+        Resource = "arn:aws:iam::${var.account_id}:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup"
+      }], local.cross_region_management ? [
       { Effect = "Allow", Action = ["ec2:DescribeNatGateways"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.management_region } } }
     ] : [])))
   }
@@ -135,7 +141,7 @@ locals {
   }]
   # RunInstances is permission-checked even with DryRun. Only the Gateway's
   # non-delivered validator session receives it, for one reviewed profile, with
-  # no IAM instance profile. Paid-operation sessions do not receive this grant.
+  # no IAM instance profile. Paid-operation sessions use the separate workspace-template grants below.
   validation_statements = jsondecode(var.execution == null ? "[]" : jsonencode([
     {
       Effect    = "Allow", Action = ["ec2:RunInstances"]
@@ -156,6 +162,42 @@ locals {
       Effect    = "Allow", Action = ["ec2:RunInstances"]
       Resource  = ["${local.ec2_prefix}:network-interface/*", "${local.ec2_prefix}:volume/*"]
       Condition = { StringEquals = { "aws:PrincipalTag/adp:agent_id" = "superplane-provider-validation" } }
+    },
+  ]))
+}
+
+locals {
+  # EKS checks the caller's RunInstances permission when a managed node group's
+  # launch template contains tags. Its check omits RequestTag, so ownership is
+  # enforced on the existing template and subnet, not the hypothetical instance.
+  # A caller still needs every resource grant, including the owned template.
+  # https://docs.aws.amazon.com/eks/latest/userguide/launch-templates.html
+  node_launch_context = {
+    StringEquals = local.operation
+    ArnLike      = { "ec2:LaunchTemplate" = "${local.ec2_prefix}:launch-template/*" }
+  }
+  node_launch_statements = jsondecode(var.execution == null ? "[]" : jsonencode([
+    {
+      Effect    = "Allow", Action = ["ec2:RunInstances"]
+      Resource  = concat([for id in var.execution.node_image_ids : "arn:aws:ec2:${var.aws_region}::image/${id}"], ["${local.ec2_prefix}:security-group/*"])
+      Condition = local.node_launch_context
+    },
+    {
+      Effect   = "Allow", Action = ["ec2:RunInstances"]
+      Resource = "${local.ec2_prefix}:instance/*"
+      Condition = merge(local.node_launch_context, { StringEquals = merge(local.operation, {
+        "ec2:InstanceType" = sort(tolist(var.execution.node_instance_types)), "ec2:MetadataHttpTokens" = "required"
+      }) })
+    },
+    {
+      Effect    = "Allow", Action = ["ec2:RunInstances"]
+      Resource  = ["${local.ec2_prefix}:volume/*", "${local.ec2_prefix}:network-interface/*"]
+      Condition = local.node_launch_context
+    },
+    {
+      Effect    = "Allow", Action = ["ec2:RunInstances"]
+      Resource  = ["${local.ec2_prefix}:launch-template/*", "${local.ec2_prefix}:subnet/*"]
+      Condition = { StringEquals = merge(local.owned_resource, local.operation) }
     },
   ]))
 }

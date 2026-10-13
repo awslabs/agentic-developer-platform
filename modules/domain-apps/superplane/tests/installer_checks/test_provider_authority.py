@@ -1013,3 +1013,257 @@ def test_network_read_repair_refuses_any_unreviewed_change(setup, problem):
     with pytest.raises((ValueError, RuntimeError)):
         setup.run(**args)
     assert setup.state.writes == 1
+
+
+def nodegroup_read_rotation(setup):
+    previous, snapshot, _ = network_read_rotation(setup)
+    authority = setup.doc["authority"]
+    arn = authority["role_arn"].replace(":role/", ":policy/") + "-identity"
+    live = copy.deepcopy(snapshot)
+    live["managed"][arn]["version"] = "v2"
+    live["managed"][arn]["document"]["Statement"].append(
+        {
+            "Effect": "Allow",
+            "Action": ["iam:GetRole"],
+            "Resource": f"arn:aws:iam::{authority['account_id']}:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup",
+        }
+    )
+    setup.state.network_policy = live
+    authority["policy_sha256"] = owner.contract().digest(live)
+    return previous, snapshot, arn
+
+
+def test_nodegroup_role_read_repair_is_conditional_and_lost_reply_safe(setup):
+    previous, snapshot, arn = nodegroup_read_rotation(setup)
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_nodegroup_role_read_version="v2",
+    )
+    assert setup.run(**args)["state"] == "rotation-reviewed"
+    assert setup.state.writes == 1
+    setup.state.lose_reply = True
+    with pytest.raises(RuntimeError):
+        setup.run(**args, check_only=False)
+    assert setup.state.writes == 2
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.state.writes == 2
+    assert snapshot["managed"][arn]["version"] == "v1"
+    setup.run(check_only=False, revoke=True)
+    with pytest.raises(ValueError):
+        setup.run(**args, check_only=False)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "extra-action",
+        "wildcard-resource",
+        "other-account",
+        "other-role",
+        "trust",
+        "other-shard",
+        "snapshot",
+        "wrong-version",
+        "old-version",
+        "no-version",
+        "no-previous",
+        "no-snapshot",
+        "binding",
+        "beneficiary",
+        "expiry",
+        "generation",
+        "absent",
+        "revoked",
+        "concurrent",
+        "renew",
+        "other-repair",
+    ],
+)
+def test_nodegroup_role_read_repair_rejects_unreviewed_changes(setup, problem):
+    previous, snapshot, arn = nodegroup_read_rotation(setup)
+    authority = setup.doc["authority"]
+    live = setup.state.network_policy
+    statement = live["managed"][arn]["document"]["Statement"][-1]
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_nodegroup_role_read_version="v2",
+        check_only=False,
+    )
+    if problem == "extra-action":
+        statement["Action"].append("iam:CreateServiceLinkedRole")
+    elif problem == "wildcard-resource":
+        statement["Resource"] = "*"
+    elif problem == "other-account":
+        statement["Resource"] = statement["Resource"].replace(
+            authority["account_id"], "999988887777"
+        )
+    elif problem == "other-role":
+        statement["Resource"] = authority["role_arn"]
+    elif problem == "trust":
+        live["trust"]["Statement"].append(
+            {"Effect": "Allow", "Principal": "*", "Action": "sts:AssumeRole"}
+        )
+    elif problem == "other-shard":
+        live["managed"][next(p for p in live["managed"] if p != arn)]["version"] = "v2"
+    elif problem == "snapshot":
+        snapshot["managed"][arn]["version"] = "v9"
+    elif problem in {"wrong-version", "old-version", "no-version"}:
+        args["repair_nodegroup_role_read_version"] = {
+            "wrong-version": "v3",
+            "old-version": "v1",
+            "no-version": None,
+        }[problem]
+    elif problem == "no-previous":
+        args["previous_document"] = None
+    elif problem == "no-snapshot":
+        args["previous_tag_policy"] = None
+    elif problem == "binding":
+        authority["binding_sha256"] = "f" * 64
+    elif problem == "beneficiary":
+        authority["user_id"] = "different"
+    elif problem == "expiry":
+        authority["expires_at"] = (
+            datetime.now(timezone.utc) + timedelta(hours=3)
+        ).isoformat()
+    elif problem == "generation":
+        authority["generation"] += 1
+    elif problem == "absent":
+        del setup.state.items[authority["credential_id"]]
+    elif problem == "revoked":
+        setup.state.items[authority["credential_id"]]["document"]["S"] = "{}"
+    elif problem == "concurrent":
+        setup.state.items[authority["credential_id"]]["revision"]["S"] = "f" * 64
+    elif problem == "renew":
+        args["renew"] = True
+    elif problem == "other-repair":
+        args["repair_network_reads_version"] = "v2"
+    authority["policy_sha256"] = owner.contract().digest(live)
+    with pytest.raises((ValueError, RuntimeError)):
+        setup.run(**args)
+    assert setup.state.writes == 1
+
+
+def inventory_read_rotation(setup):
+    previous, snapshot, _ = network_read_rotation(setup)
+    authority = setup.doc["authority"]
+    arn = authority["role_arn"].replace(":role/", ":policy/") + "-state-validation"
+    live = copy.deepcopy(snapshot)
+    live["managed"][arn]["version"] = "v2"
+    live["managed"][arn]["document"]["Statement"][0]["Action"].append(
+        "tag:GetResources"
+    )
+    setup.state.network_policy = live
+    authority["policy_sha256"] = owner.contract().digest(live)
+    return previous, snapshot, arn
+
+
+def test_inventory_read_repair_is_conditional_and_lost_reply_safe(setup):
+    previous, snapshot, arn = inventory_read_rotation(setup)
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_inventory_read_version="v2",
+    )
+    assert setup.run(**args)["state"] == "rotation-reviewed"
+    assert setup.state.writes == 1
+    setup.state.lose_reply = True
+    with pytest.raises(RuntimeError):
+        setup.run(**args, check_only=False)
+    assert setup.state.writes == 2
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.state.writes == 2
+    assert snapshot["managed"][arn]["version"] == "v1"
+    setup.run(check_only=False, revoke=True)
+    with pytest.raises(ValueError):
+        setup.run(**args, check_only=False)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "extra-action",
+        "resource",
+        "region",
+        "missing-region",
+        "trust",
+        "other-shard",
+        "snapshot",
+        "wrong-version",
+        "old-version",
+        "no-version",
+        "no-previous",
+        "no-snapshot",
+        "binding",
+        "beneficiary",
+        "expiry",
+        "generation",
+        "absent",
+        "revoked",
+        "concurrent",
+        "renew",
+        "other-repair",
+    ],
+)
+def test_inventory_read_repair_rejects_unreviewed_changes(setup, problem):
+    previous, snapshot, arn = inventory_read_rotation(setup)
+    authority = setup.doc["authority"]
+    live = setup.state.network_policy
+    statement = live["managed"][arn]["document"]["Statement"][0]
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_inventory_read_version="v2",
+        check_only=False,
+    )
+    if problem == "extra-action":
+        statement["Action"].append("tag:TagResources")
+    elif problem == "resource":
+        statement["Resource"] = authority["role_arn"]
+    elif problem == "region":
+        statement["Condition"]["StringEquals"]["aws:RequestedRegion"] = "us-east-2"
+    elif problem == "missing-region":
+        del statement["Condition"]
+    elif problem == "trust":
+        live["trust"]["Statement"].append(
+            {"Effect": "Allow", "Principal": "*", "Action": "sts:AssumeRole"}
+        )
+    elif problem == "other-shard":
+        live["managed"][next(p for p in live["managed"] if p != arn)]["version"] = "v2"
+    elif problem == "snapshot":
+        snapshot["managed"][arn]["version"] = "v9"
+    elif problem in {"wrong-version", "old-version", "no-version"}:
+        args["repair_inventory_read_version"] = {
+            "wrong-version": "v3",
+            "old-version": "v1",
+            "no-version": None,
+        }[problem]
+    elif problem == "no-previous":
+        args["previous_document"] = None
+    elif problem == "no-snapshot":
+        args["previous_tag_policy"] = None
+    elif problem == "binding":
+        authority["binding_sha256"] = "f" * 64
+    elif problem == "beneficiary":
+        authority["user_id"] = "different"
+    elif problem == "expiry":
+        authority["expires_at"] = (
+            datetime.now(timezone.utc) + timedelta(hours=3)
+        ).isoformat()
+    elif problem == "generation":
+        authority["generation"] += 1
+    elif problem == "absent":
+        del setup.state.items[authority["credential_id"]]
+    elif problem == "revoked":
+        setup.state.items[authority["credential_id"]]["document"]["S"] = "{}"
+    elif problem == "concurrent":
+        setup.state.items[authority["credential_id"]]["revision"]["S"] = "f" * 64
+    elif problem == "renew":
+        args["renew"] = True
+    elif problem == "other-repair":
+        args["repair_network_reads_version"] = "v2"
+    authority["policy_sha256"] = owner.contract().digest(live)
+    with pytest.raises((ValueError, RuntimeError)):
+        setup.run(**args)
+    assert setup.state.writes == 1

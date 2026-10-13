@@ -620,3 +620,52 @@ def test_socket_refusal_is_not_general_failed_plan_recovery(socket_refusal, chan
             runtime_source=runtime,
             operation_directory_name=directory.name,
         )
+
+
+def test_pre_init_failure_is_preserved_but_does_not_mask_started_work(preparation):
+    root, identity, directory = preparation
+    failure = directory / "command-failure-abcdefgh"
+    failure.mkdir()
+    (failure / "stdout").write_text("DENIED: read-only caller check timed out\n")
+    (failure / "stderr").write_text("")
+    entries = snapshot(directory)
+    digest = verify_pre_init(entries, workspace_source())
+    receipt = {
+        "reauthorization_id": "preflight-timeout-decision",
+        "proof": json.dumps(
+            {
+                "preparation_boundary": {
+                    "kind": "before-terraform-init-v1",
+                    "entries": entries,
+                    "sha256": digest,
+                }
+            }
+        ),
+    }
+    plan = directory / "review/workspace.tfplan"
+    plan.write_text("started")
+    with pytest.raises(ValueError):
+        verify_pre_init(snapshot(directory), workspace_source())
+    plan.unlink()
+    archive_preparation(root, identity, receipt)
+    (archive,) = directory.parent.glob(directory.name + ".recovered-*")
+    assert snapshot(archive) == entries
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "command-failure-abcdefgh/extra",
+        "command-failure-otherone",
+        "command-failure-invalid",
+    ],
+)
+def test_pre_init_diagnostic_layout_is_closed(preparation, extra):
+    _, _, directory = preparation
+    failure = directory / "command-failure-abcdefgh"
+    failure.mkdir()
+    (failure / "stdout").write_text("timeout")
+    (failure / "stderr").write_text("")
+    (directory / extra).write_text("unexpected")
+    with pytest.raises(ValueError):
+        verify_pre_init(snapshot(directory), workspace_source())
