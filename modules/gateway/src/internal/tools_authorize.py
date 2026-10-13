@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
+from src.activity.service import ActivityService
 from src.agentauth.adapter import CREDENTIAL_HEADER
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
@@ -28,10 +29,12 @@ from src.auth.middleware import validate_cognito_jwt
 from src.auth.tenant_context import membership
 from src.budget.enforcement_service import BudgetEnforcementService
 from src.internal.tools_policy import ToolsPolicyStore
+from src.ratelimit.routes import get_rate_limit_service
 from src.shared.config import get_settings
 from src.shared.database import get_db
 from src.shared.models.organization import User
 from src.shared.schemas.auth import TokenContext
+from src.shared.schemas.budget import DenyReason
 
 router = APIRouter(dependencies=[Depends(require_agent_transport)])
 
@@ -173,13 +176,29 @@ async def tools_authorize(
             raise HTTPException(403, "tool cost ceiling unavailable") from None
         if not ceiling.is_finite() or ceiling <= 0:
             raise HTTPException(403, "tool cost ceiling unavailable")
+        if body.action == "call":
+            try:
+                rate = await get_rate_limit_service(request).consume_tool_rate_limit(budget_context, tool)
+            except (TimeoutError, OSError, RuntimeError):
+                raise HTTPException(503, "tool rate limit unavailable") from None
+            if not rate.allowed:
+                raise HTTPException(
+                    429,
+                    detail="tool_rate_limit_exceeded",
+                    headers={"Retry-After": str(max(1, rate.retry_after_seconds or 1))},
+                )
         budget = await BudgetEnforcementService().check_budget_hierarchy(
             budget_context,
             ceiling,
             request_id=receipt_id,
             reserve=body.action == "call",
+            tool_estimate=body.action == "call",
         )
-        return budget.allowed
+        if body.action == "call" and not budget.allowed:
+            if budget.deny_reason == DenyReason.BUDGET_EXCEEDED:
+                raise HTTPException(429, "tool_budget_exceeded", headers={"Retry-After": "60"})
+            raise HTTPException(503, "tool budget unavailable", headers={"Retry-After": "5"})
+        return ceiling if budget.allowed else None
 
     if body.action == "list":
         catalog = policy.get("catalog", [])
@@ -191,7 +210,8 @@ async def tools_authorize(
             raise HTTPException(503, "tool catalog unavailable") from None
         listing = [tool.model_dump(by_alias=True) for tool in tools if await permitted(tool.name)]
     else:
-        if not await permitted(body.tool):
+        estimated_cost = await permitted(body.tool)
+        if not estimated_cost:
             raise HTTPException(403, "tool authority refused")
     if bearer:
         refreshed, owner, refreshed_team = await authenticate_human(request, db)
@@ -215,4 +235,20 @@ async def tools_authorize(
     }
     if body.action == "list":
         decision["tools"] = listing
+    else:
+        table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
+        if not table_name:
+            raise HTTPException(503, "tool activity unavailable")
+        try:
+            await run_in_threadpool(
+                ActivityService(table_name=table_name).record_tool_call,
+                receipt_id=receipt_id,
+                user_id=human_id,
+                tenant_id=tenant_id,
+                tool=body.tool,
+                estimated_cost_usd=estimated_cost,
+                run_id=None if bearer else caller.invocation_id,
+            )
+        except (ClientError, BotoCoreError):
+            raise HTTPException(503, "tool activity unavailable") from None
     return decision

@@ -640,6 +640,31 @@ class TestLifetimeAccumulator:
         assert later.app_invoked is False
 
     @pytest.mark.asyncio
+    async def test_tool_estimate_survives_short_model_reservation(self, redis_client, clock):
+        from dataclasses import replace
+
+        from src.budget.reservations import ReservationTarget
+
+        store = ReservationStore(redis_url=None, ttl_seconds=RESERVATION_TTL, clock=lambda: clock[0], client=redis_client)
+        tool = ReservationTarget(
+            org_id=TENANT,
+            entity_type="user",
+            entity_id=CALLER,
+            period_type="daily",
+            period_start="2026-08-27",
+            headroom_usd=Decimal("10.00"),
+            ttl_seconds=7200,
+        )
+        model = replace(tool, ttl_seconds=None)
+        assert (await store.reserve("tool-call", Decimal("5"), [tool])).admitted
+        assert (await store.reserve("model-call", Decimal("1"), [model])).admitted
+        assert await redis_client.ttl(tool.key()) > 7000
+        clock[0] += RESERVATION_TTL + 1
+        denied = await store.reserve("later-call", Decimal("6"), [model])
+        assert denied is not None and not denied.admitted
+        assert denied.exhausted.entity_id == CALLER
+
+    @pytest.mark.asyncio
     async def test_hierarchy_reservations_keep_the_short_ttl(self, redis_client, clock):
         """Regression: #4287's backstop must be unchanged for hierarchy budgets.
 

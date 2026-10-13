@@ -3,8 +3,9 @@
 How tools, knowledge, credentials and third-party connections reach agents on laptops, in Chief-of-Staff
 pods and in engine workers, under one identity and policy model. This is the end-to-end design for epic
 **`TLS-E1`** ([#7245](https://github.com/aws-e/adp/issues/7245)); sections marked **current** describe what is
-on `main` today, sections marked **target** describe what the epic delivers, with the owning story in
-brackets. Each story's docs-delta acceptance criterion updates this file when it merges.
+implemented repository behavior (pending merge for open PRs), not verified deployment; sections marked
+**target** describe remaining epic work, with the owning story in brackets. Each story's docs-delta
+acceptance criterion updates this file in its implementation PR.
 
 **W1 repository status (TLS-S10):** The component mapping [TLS-C01], gateway foundation
 Terraform and release workflow [TLS-S02, TLS-C02], interceptor packaging and release workflow
@@ -164,8 +165,9 @@ the canonical human and tenant server-side, checks current membership or run aut
 intersects configured entitlement, consent, tool cost ceiling and budget. Missing policy denies;
 malformed catalogs deny discovery, and no production policy writer is available yet. Ended runs return `unknown_run`
 before a decision (including at the final recheck). Positive responses carry the human-rooted
-principal and a generated receipt ID; durable receipt persistence and provider recovery remain
-the target lifecycle below. Existing Task-based authority is unchanged.
+principal and a generated receipt ID; approved calls persist an authorization activity row.
+Fully linked denial and provider outcome accounting remains the target lifecycle below. Existing Task-based
+authority is unchanged.
 
 ```
 allow_mutation(call) = identity_resolved
@@ -180,10 +182,10 @@ allow_mutation(call) = identity_resolved
 ```
 
 The decision runs in the ADP gateway's internal authorize route, called by the façade before anything is
-forwarded. **Target lifecycle:** the gateway writes an authorization audit receipt (principal, tool,
-cost estimate, decision) and the façade persists execution and operation state in §5 before dispatch;
-denials have durable receipts too. The current route returns a generated receipt ID for approved calls
-but does not persist that audit record. An approval does not prove provider work started or finished.
+forwarded. **Current:** approved calls persist a tenant-scoped authorization row with the verified
+principal, tool, receipt ID and estimated cost; the façade refuses denied calls before provider dispatch.
+**Target lifecycle:** link the authorization and denial decisions to provider execution/operation
+outcomes and reconciled charges in §5. An approval does not prove provider work started or finished.
 The AgentCore interceptor Lambda stays
 thin: AgentCore's IAM gateway resource policy enforces the sole caller role **before** Lambda runs;
 the Lambda verifies the principal assertion's signature and re-checks tenant, method, tool and arguments.
@@ -425,20 +427,34 @@ vault — Identity is the OAuth engine, not a second store.
 
 ## 9. Budgets, limits, receipts, lineage
 
-**Target [TLS-S09, TLS-S10, TLS-S18].** These per-user tool limits and linked
-receipts are not yet produced by the new façade path; current Task receipts
-are described in [the existing REST tools contract](shared-agentcore-tools.md).
+**Current repository contract [TLS-S09].** For each policy-permitted call attempt (not discovery or recovery),
+the gateway debits separate RPM buckets for the verified user and tenant, scoped to the named tool.
+Admins configure tool RPM through the existing `/ratelimits` API using the `rpm` field and keys
+`user/tool___<tool>___<user_id>` and `org/tool___<tool>` within the tenant; unconfigured tool
+buckets use the existing service RPM default. These keys do not change model rate-limit buckets.
+The gateway uses the tool's configured maximum cost as a conservative **estimate**, checking the
+existing user and tenant budget caps and retaining an estimated hold through each applicable budget
+period, including daily caps. It is not a measured provider charge; model budget behavior remains
+separate. A rate or budget cap returns 429 (`tool_rate_limit_exceeded` or `tool_budget_exceeded`)
+with `Retry-After`; unavailable accounting refuses admission rather than forwarding to a provider.
+The façade preserves the cap reason and retry header before it can invoke the provider.
 
-Tool calls are metered like model calls: per-user/tenant rate limits and daily spend caps enforced by the
-gateway's authorize route before the façade forwards (429 with reason), estimated cost per tool, receipts in the activity view,
-and an export in lineage form (`call_id`, `task_id`, `story_id` where known) per
-[`docs/engineering-insights/lineage-schema.md`](../engineering-insights/lineage-schema.md) §3.4–3.5
-[TLS-S09, TLS-S18]. AgentCore Gateway pricing is negligible against provider and model spend
+Approved calls write a tenant- and user-scoped activity row containing tool name, authorization
+receipt ID and `estimated_cost_usd`. Flat and grouped activity lists, mobile cards and tool details
+label this as an **estimate** and the status as authorized, not completed. No tool arguments or
+settled provider charge are stored in that row. Denials do not write these approved-call rows;
+neither admission nor its receipt proves provider completion. These are source-level behaviors;
+deployment and visible L2 activity require the protected release and tools live evaluation.
+
+**Target [TLS-S10, TLS-S18].** Link authorization, durable denial and provider operation receipts
+and export lineage (`call_id`, `task_id`, `story_id` where known) per
+[`docs/engineering-insights/lineage-schema.md`](../engineering-insights/lineage-schema.md) §3.4–3.5.
+AgentCore Gateway pricing is negligible against provider and model spend
 ($0.005 / 1,000 invocations, $0.025 / 1,000 searches).
 
 Authorization audit receipts and execution/operation receipts have different purposes. The former records
 the gateway's decision; the latter records durable dispatch, outcome, artifact and cleanup state (§5).
-Activity and lineage projections link them by execution/operation and audit receipt IDs, with Task/story
+Target lineage projections link them by execution/operation and audit receipt IDs, with Task/story
 IDs only where real bindings exist. A laptop tool call does not need a fabricated Task for attribution.
 An allow decision, HTTP response or model report cannot establish provider completion.
 

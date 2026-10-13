@@ -1,0 +1,521 @@
+{
+  "version": 2,
+  "issue": 7258,
+  "updated_at": "2026-10-13T00:08:17.938Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w2-core-tools/tls-s09",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Stop over-limit tool calls before they reach providers",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S09-AC01-c1",
+        "TLS-S09-AC01-t1",
+        "TLS-S09-AC01-t2",
+        "TLS-S09-AC01-c2",
+        "TLS-S09-AC01-t3",
+        "TLS-S09-AC01-c-wire",
+        "TLS-S09-AC01-t4",
+        "TLS-S09-AC01-t5"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "P2",
+      "title": "Show attributable tool calls and costs in activity",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S09-AC02-c1",
+        "TLS-S09-AC02-c-wire",
+        "TLS-S09-AC02-t1",
+        "TLS-S09-AC02-t2",
+        "TLS-S09-AC02-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Document and verify the review-ready behavior",
+      "status": "done",
+      "taskIds": [
+        "TLS-S09-AC03-c1",
+        "TLS-S09-AC03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Restore required CI checks without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "TLS-S09-CI-c1",
+        "TLS-S09-CI-t1",
+        "TLS-S09-CI-t2",
+        "TLS-S09-CI-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S09-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S09-AC01",
+      "title": "Enforce tenant-and-user tool-specific request rates through the existing rate-limit service",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/ratelimit/service.py",
+        "modules/gateway/src/internal/tools_authorize.py"
+      ],
+      "note": "Prior completion and verification preserved; tool-rate implementation unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Stop over-limit tool calls before they reach providers"
+      },
+      "commits": [
+        "a3a9f9c"
+      ],
+      "started_at": "2026-10-12T22:45:24.178Z",
+      "finished_at": "2026-10-12T22:53:23.765Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and verification preserved; tool-rate implementation unchanged by this repair."
+    },
+    {
+      "id": "TLS-S09-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S09-AC01",
+      "title": "Run gateway unit tests with separate users, tenants and tools",
+      "status": "done",
+      "covers": [
+        "TLS-S09-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/ratelimit/test_service.py"
+      ],
+      "note": "Prior passing rate-limit suite evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Stop over-limit tool calls before they reach providers"
+      },
+      "started_at": "2026-10-12T22:53:23.765Z",
+      "finished_at": "2026-10-12T22:53:23.765Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing rate-limit suite evidence retained."
+    },
+    {
+      "id": "TLS-S09-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S09-AC01",
+      "title": "Run gateway denial tests for exceeded tool RPM, reason and retry-after",
+      "status": "done",
+      "covers": [
+        "TLS-S09-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Prior passing authorizer-test evidence retained; no admission behavior changed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Stop over-limit tool calls before they reach providers"
+      },
+      "started_at": "2026-10-12T22:53:23.765Z",
+      "finished_at": "2026-10-12T22:53:23.765Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing authorizer-test evidence retained; no admission behavior changed."
+    },
+    {
+      "id": "TLS-S09-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S09-AC01",
+      "title": "Enforce estimated per-tool daily spend against user and tenant budget caps",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/budget/enforcement_service.py",
+        "modules/gateway/src/budget/reservations.py",
+        "modules/gateway/src/internal/tools_authorize.py"
+      ],
+      "note": "Prior completion and verification preserved; budget implementation unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Stop over-limit tool calls before they reach providers"
+      },
+      "commits": [
+        "d880d04",
+        "7ce862f"
+      ],
+      "started_at": "2026-10-12T22:53:23.765Z",
+      "finished_at": "2026-10-12T22:58:34.726Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and verification preserved; budget implementation unchanged."
+    },
+    {
+      "id": "TLS-S09-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S09-AC01",
+      "title": "Run gateway unit tests for cost estimates, spend-cap denial and unchanged model budgets",
+      "status": "done",
+      "covers": [
+        "TLS-S09-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/budget/test_run_spend_cap.py"
+      ],
+      "note": "Prior passing budget-suite evidence retained; this repair does not alter budgets.",
+      "planStep": {
+        "id": "P1",
+        "title": "Stop over-limit tool calls before they reach providers"
+      },
+      "started_at": "2026-10-12T22:58:34.726Z",
+      "finished_at": "2026-10-12T22:58:34.726Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing budget-suite evidence retained; this repair does not alter budgets."
+    },
+    {
+      "id": "TLS-S09-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S09-AC01",
+      "title": "Ensure the façade dispatch path consumes the gateway’s admission decision",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/server.py"
+      ],
+      "note": "Prior completion preserved; façade code unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Stop over-limit tool calls before they reach providers"
+      },
+      "commits": [
+        "b0b473e"
+      ],
+      "started_at": "2026-10-12T22:58:34.726Z",
+      "finished_at": "2026-10-12T23:00:43.439Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; façade code unchanged."
+    },
+    {
+      "id": "TLS-S09-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S09-AC01",
+      "title": "Run façade/gateway contract tests proving a 429 never calls the provider",
+      "status": "done",
+      "covers": [
+        "TLS-S09-AC01-c-wire"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_laptop.py"
+      ],
+      "note": "Prior complete façade-suite result of 90 passed retained; not rerun for this test-fixture repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Stop over-limit tool calls before they reach providers"
+      },
+      "started_at": "2026-10-12T23:00:43.439Z",
+      "finished_at": "2026-10-12T23:00:43.439Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior complete façade-suite result of 90 passed retained; not rerun for this test-fixture repair."
+    },
+    {
+      "id": "TLS-S09-AC01-t5",
+      "kind": "test",
+      "criterion": "TLS-S09-AC01",
+      "title": "Verify tool-rate denial and absent provider invocation on the deployed L2 target",
+      "status": "blocked",
+      "covers": [
+        "TLS-S09-AC01-c1",
+        "TLS-S09-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred: requires protected release and the named L2 evaluation owner. Not run and not a repair blocker.",
+      "planStep": {
+        "id": "P1",
+        "title": "Stop over-limit tool calls before they reach providers"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred: requires protected release and the named L2 evaluation owner. Not run and not a repair blocker."
+    },
+    {
+      "id": "TLS-S09-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S09-AC02",
+      "title": "Record tool identity, estimated cost and receipt for authorized calls",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/activity/service.py",
+        "modules/gateway/src/internal/tools_authorize.py"
+      ],
+      "note": "Prior completion and verification preserved; activity recording unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show attributable tool calls and costs in activity"
+      },
+      "commits": [
+        "3e417d7"
+      ],
+      "started_at": "2026-10-12T23:00:43.439Z",
+      "finished_at": "2026-10-12T23:02:59.505Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and verification preserved; activity recording unchanged."
+    },
+    {
+      "id": "TLS-S09-AC02-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S09-AC02",
+      "title": "Expose tool-call rows through the existing activity projection and view",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/activity/routes.py",
+        "modules/gateway/src/activity/schemas.py",
+        "modules/gateway/frontend/src/pages/AgentActivity.tsx",
+        "modules/gateway/frontend/src/components/InvocationDetail.tsx"
+      ],
+      "note": "Prior completion preserved; projection and frontend behavior unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show attributable tool calls and costs in activity"
+      },
+      "commits": [
+        "42cdc0a"
+      ],
+      "started_at": "2026-10-12T23:02:59.505Z",
+      "finished_at": "2026-10-12T23:09:26.143Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; projection and frontend behavior unchanged."
+    },
+    {
+      "id": "TLS-S09-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S09-AC02",
+      "title": "Run activity unit and route tests asserting tool, cost and receipt rows",
+      "status": "done",
+      "covers": [
+        "TLS-S09-AC02-c1",
+        "TLS-S09-AC02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/activity/test_routes.py",
+        "modules/gateway/tests/activity/test_service.py",
+        "modules/gateway/frontend/src/__tests__/pages/AgentActivity.test.tsx"
+      ],
+      "note": "Prior gateway activity, focused frontend, and build evidence retained. Supplied CI also reports Frontend Unit Tests successful at d181176.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show attributable tool calls and costs in activity"
+      },
+      "started_at": "2026-10-12T23:09:26.143Z",
+      "finished_at": "2026-10-12T23:09:26.143Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway activity, focused frontend, and build evidence retained. Supplied CI also reports Frontend Unit Tests successful at d181176."
+    },
+    {
+      "id": "TLS-S09-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S09-AC02",
+      "title": "Verify visible cost rows on the deployed L2 activity view",
+      "status": "blocked",
+      "covers": [
+        "TLS-S09-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred: requires protected release and live visibility verification by the named evaluation owner. Not run and not a repair blocker.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show attributable tool calls and costs in activity"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred: requires protected release and live visibility verification by the named evaluation owner. Not run and not a repair blocker."
+    },
+    {
+      "id": "TLS-S09-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S09-AC03",
+      "title": "Explain enforced tool limits, cost semantics and receipt visibility in tools documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior completion retained; documentation unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Document and verify the review-ready behavior"
+      },
+      "commits": [
+        "74c7122"
+      ],
+      "started_at": "2026-10-12T23:09:26.143Z",
+      "finished_at": "2026-10-12T23:16:46.977Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; documentation unchanged."
+    },
+    {
+      "id": "TLS-S09-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S09-AC03",
+      "title": "Run public-docs check and inspect architecture documentation diff",
+      "status": "done",
+      "covers": [
+        "TLS-S09-AC03-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior documentation inspection and public-docs result of 1,510 files with zero findings retained; not rerun because documentation is unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Document and verify the review-ready behavior"
+      },
+      "started_at": "2026-10-12T23:16:46.977Z",
+      "finished_at": "2026-10-12T23:16:46.977Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentation inspection and public-docs result of 1,510 files with zero findings retained; not rerun because documentation is unchanged."
+    },
+    {
+      "id": "TLS-S09-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-S09-AC02",
+      "title": "Run gateway and emulator tests for stored tool receipts and tenant isolation",
+      "status": "done",
+      "covers": [
+        "TLS-S09-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/gateway/tests/activity/test_service.py"
+      ],
+      "note": "Prior passing offline activity and authorizer evidence retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Show attributable tool calls and costs in activity"
+      },
+      "started_at": "2026-10-12T23:02:59.505Z",
+      "finished_at": "2026-10-12T23:02:59.505Z",
+      "run_id": "orch:773f5a05-341b-5de6-9481-49e2a7bfa380",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline activity and authorizer evidence retained."
+    },
+    {
+      "id": "TLS-S09-CI-c1",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Repair the required formatting failure without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/activity/service.py",
+        "modules/gateway/src/ratelimit/service.py",
+        "modules/gateway/tests/activity/test_routes.py",
+        "modules/gateway/tests/activity/test_service.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Formatting repair is now present in controller-published commit d181176313504528351bcbb22ac5313662165f2d. Supplied CI reports Lint successful.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI checks without changing behavior"
+      },
+      "started_at": "2026-10-12T23:38:00.373Z",
+      "finished_at": "2026-10-12T23:38:00.373Z",
+      "run_id": "dbb36cd7-e2af-5d1f-ae95-1833a45cae0b",
+      "attempt": 1,
+      "checkpoint_note": "Formatting repair is now present in controller-published commit d181176313504528351bcbb22ac5313662165f2d. Supplied CI reports Lint successful."
+    },
+    {
+      "id": "TLS-S09-CI-t1",
+      "kind": "test",
+      "criterion": "Required CI: Lint and affected regression checks",
+      "title": "Verify the complete local lint job and affected Python behavior",
+      "status": "done",
+      "covers": [
+        "TLS-S09-CI-c1"
+      ],
+      "files": [
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Prior complete local lint-job and 1,256-passing regression evidence retained. Current-tree Ruff lint and formatting checks pass across 1,870 files; supplied CI confirms the previous formatting failure cleared.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI checks without changing behavior"
+      },
+      "started_at": "2026-10-12T23:38:00.373Z",
+      "finished_at": "2026-10-12T23:38:00.373Z",
+      "run_id": "dbb36cd7-e2af-5d1f-ae95-1833a45cae0b",
+      "attempt": 1,
+      "checkpoint_note": "Prior complete local lint-job and 1,256-passing regression evidence retained. Current-tree Ruff lint and formatting checks pass across 1,870 files; supplied CI confirms the previous formatting failure cleared."
+    },
+    {
+      "id": "TLS-S09-CI-t2",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 6",
+      "title": "Isolate concurrent controller test transactions without weakening assertions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Reproduced the shard failure and demonstrated shared-connection rollback interference. Switched the race test to the existing concurrent_database fixture and added DevBoxInstance to its schema. Production code and all test assertions are unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI checks without changing behavior"
+      },
+      "started_at": "2026-10-13T00:08:17.938Z",
+      "finished_at": "2026-10-13T00:08:17.938Z",
+      "run_id": "dbb36cd7-e2af-5d1f-ae95-1833a45cae0b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the shard failure and demonstrated shared-connection rollback interference. Switched the race test to the existing concurrent_database fixture and added DevBoxInstance to its schema. Production code and all test assertions are unchanged."
+    },
+    {
+      "id": "TLS-S09-CI-t3",
+      "kind": "test",
+      "criterion": "Required CI: Test shard 6",
+      "title": "Verify the repaired concurrency test and complete failing shard",
+      "status": "done",
+      "covers": [
+        "TLS-S09-CI-t2"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py",
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Post-repair: 47 route tests passed, ten isolated concurrency-test repetitions passed, and shard 6 passed with 5,731 passed and 8 skipped using CI's shard and four-worker settings. Remote CI must still verify the published revision.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required CI checks without changing behavior"
+      },
+      "started_at": "2026-10-13T00:08:17.938Z",
+      "finished_at": "2026-10-13T00:08:17.938Z",
+      "run_id": "dbb36cd7-e2af-5d1f-ae95-1833a45cae0b",
+      "attempt": 1,
+      "checkpoint_note": "Post-repair: 47 route tests passed, ten isolated concurrency-test repetitions passed, and shard 6 passed with 5,731 passed and 8 skipped using CI's shard and four-worker settings. Remote CI must still verify the published revision."
+    }
+  ]
+}

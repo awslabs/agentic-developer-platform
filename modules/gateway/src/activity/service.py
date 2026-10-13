@@ -27,6 +27,7 @@ import logging
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
@@ -113,6 +114,23 @@ class ActivityService:
         self._table_name = table_name or _get_table_name()
         self._dynamodb = dynamodb_resource or boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "us-east-1"))
         self._table = self._dynamodb.Table(self._table_name)
+
+    def record_tool_call(self, *, receipt_id: str, user_id: str, tenant_id: str, tool: str, estimated_cost_usd: Decimal, run_id: str | None) -> None:
+        item = {
+            "event_id": f"tool#{receipt_id}",
+            "arrived_at": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "user_id": user_id,
+            "tenant_id": tenant_id,
+            "channel": "tool",
+            "status": "tool_authorized",
+            "topic": tool.replace("___", ".", 1),
+            "tool_name": tool,
+            "receipt_id": receipt_id,
+            "estimated_cost_usd": estimated_cost_usd,
+        }
+        if run_id:
+            item["run_id"] = run_id
+        self._table.put_item(Item=item, ConditionExpression="attribute_not_exists(event_id)")
 
     def query_by_user(
         self,
@@ -474,11 +492,16 @@ class ActivityService:
             invoked_at=arrived_at,
             channel=item.get("channel"),
             status=status,
+            tool_name=item.get("tool_name") if item.get("channel") == "tool" else None,
+            receipt_id=item.get("receipt_id") if item.get("channel") == "tool" else None,
+            estimated_cost_usd=item.get("estimated_cost_usd") if item.get("channel") == "tool" else None,
             # Issue #4176: derived, not stored. "unverifiable" means we could not
             # learn whether this run is alive — it is NOT a claim that it exited.
             # Issue #4235: dated from `status_updated_at` (last signal) so a
             # healthy multi-day run is not called unverifiable for its age alone.
-            liveness=compute_liveness(
+            liveness=None
+            if item.get("channel") == "tool"
+            else compute_liveness(
                 status,
                 arrived_at,
                 datetime.now(UTC),

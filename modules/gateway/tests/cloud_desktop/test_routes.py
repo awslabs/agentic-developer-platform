@@ -254,6 +254,7 @@ async def concurrent_database(tmp_path, monkeypatch):
         DevBoxPolicy.__table__,
         DevBoxTemplate.__table__,
         DevBox.__table__,
+        DevBoxInstance.__table__,
         DevBoxResource.__table__,
         DevBoxOperation.__table__,
         DevBoxEvent.__table__,
@@ -878,22 +879,22 @@ async def test_pending_work_defers_stop_and_guest_without_fence_stays_unknown(da
 
 
 @pytest.mark.asyncio
-async def test_controller_races_stop_and_start_without_flapping(database, monkeypatch):
+async def test_controller_races_stop_and_start_without_flapping(concurrent_database, monkeypatch):
     import asyncio
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
     from controller.launch import LaunchTemplate
     from controller.worker import scan_once
 
-    http = client(database, context("alice-sub"))
-    setup, ec2 = await admitted_running_instance(database, http)
+    http = client(concurrent_database, context("alice-sub"))
+    setup, ec2 = await admitted_running_instance(concurrent_database, http)
     identifier = setup["desktop_id"]
     stopped = http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "stop-once"})
     assert stopped.status_code == 202
     assert http.post(f"/cloud-desktops/{identifier}/start", headers={"Idempotency-Key": "start-racing"}).status_code == 409
     await asyncio.gather(
         *(
-            scan_once(database, ec2, FakeSSM(), "test-deployment", LaunchTemplate("lt-example", "1", "us-east-1"), worker)
+            scan_once(concurrent_database, ec2, FakeSSM(), "test-deployment", LaunchTemplate("lt-example", "1", "us-east-1"), worker)
             for worker in ("worker-one", "worker-two")
         )
     )

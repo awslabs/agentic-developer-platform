@@ -22,6 +22,7 @@ export type InvocationStatus =
   // Issue #4187: a per-run or per-chain spend cap ended the run. Deliberately
   // not 'failed' — the run was stopped on purpose by a limit that was working.
   | 'budget_stopped'
+  | 'tool_authorized'
   // Issue #3964: an operator stopped the run on purpose and the worker confirmed
   // the abort finalized. Terminal, and deliberately not 'failed' for the same
   // reason `budget_stopped` is not: nothing went wrong.
@@ -54,7 +55,7 @@ export type InvocationStatus =
 export type LivenessVerdict = 'live' | 'unverifiable' | 'exited';
 
 /** Channel through which the invocation was triggered. */
-export type InvocationChannel = 'github' | 'slack' | 'api' | 'manual';
+export type InvocationChannel = 'github' | 'slack' | 'api' | 'manual' | 'tool';
 
 /** How the invocation was triggered (Phase 6 lineage). */
 export type TriggerKind = 'human' | 'agent' | 'bot';
@@ -93,6 +94,9 @@ export interface InvocationItem {
   total_cost_usd: number | null;
   total_tokens: number | null;
   call_count: number | null;
+  tool_name?: string | null;
+  receipt_id?: string | null;
+  estimated_cost_usd?: number | null;
   // Error detail surfaced in the row-detail view for failed invocations
   error_message: string | null;
   /**

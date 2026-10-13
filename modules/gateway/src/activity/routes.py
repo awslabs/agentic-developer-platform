@@ -212,7 +212,9 @@ async def _enrich_with_cost(db: AsyncSession, response: InvocationListResponse) 
         return response
 
     # Collect invocation IDs for batch query
-    run_ids = [item.invocation_id for item in response.items]
+    run_ids = [item.invocation_id for item in response.items if item.channel != "tool"]
+    if not run_ids:
+        return response
 
     try:
         cost_map = await get_cost_by_run_ids(db, run_ids)
@@ -247,7 +249,8 @@ async def _enrich_chains_with_cost(db: AsyncSession, response: ChainListResponse
     # Collect ALL run_ids across all chains (root + descendants)
     all_run_ids: list[str] = []
     for chain in response.chains:
-        all_run_ids.append(chain.root.invocation_id)
+        if chain.root.channel != "tool":
+            all_run_ids.append(chain.root.invocation_id)
         for desc in chain.descendants:
             all_run_ids.append(desc.invocation_id)
 
@@ -266,7 +269,7 @@ async def _enrich_chains_with_cost(db: AsyncSession, response: ChainListResponse
     # Apply cost to each chain
     for chain in response.chains:
         # Enrich root
-        root_cost = cost_map.get(chain.root.invocation_id)
+        root_cost = cost_map.get(chain.root.invocation_id) if chain.root.channel != "tool" else None
         if root_cost:
             chain.root.total_cost_usd = root_cost["total_cost_usd"]
             chain.root.total_tokens = root_cost["total_tokens"]

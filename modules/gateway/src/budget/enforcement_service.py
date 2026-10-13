@@ -10,6 +10,9 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from datetime import time as datetime_time
 from decimal import Decimal
 from typing import Any
 
@@ -773,6 +776,7 @@ class BudgetEnforcementService:
         run_id: str | None = None,
         *,
         reserve: bool = True,
+        tool_estimate: bool = False,
     ) -> EnforcementResult:
         """
         Check budget constraints across the entire hierarchy.
@@ -811,6 +815,8 @@ class BudgetEnforcementService:
         Returns:
             EnforcementResult indicating if request is allowed
         """
+        if tool_estimate and (not reserve or not context._budget_enforcement_enabled or not budget_config.budget_check_enabled):
+            return self._policy_budget_unavailable()
         if context._budget_accounting_incomplete and context._budget_enforcement_enabled:
             return self._policy_budget_unavailable()
         if not context._budget_enforcement_enabled:
@@ -1090,7 +1096,7 @@ class BudgetEnforcementService:
                     await self._note_check_succeeded()
 
         except Exception as e:
-            if policy_target is not None or not reserve:
+            if policy_target is not None or not reserve or tool_estimate:
                 return self._policy_budget_unavailable()
             return await self._handle_check_failure(e, "Budget check")
 
@@ -1131,9 +1137,22 @@ class BudgetEnforcementService:
         # into _handle_check_failure would let a Redis blip burn the DB grace
         # window and then deny all traffic. It degrades instead — see
         # _reserve_or_degrade.
+        if tool_estimate:
+            now = datetime.now(UTC)
+            retained_targets = []
+            for target in reservation_targets:
+                if target.period_type in CALENDAR_PERIOD_TYPES:
+                    _, period_end = get_period_start_end(PeriodType(target.period_type), reference_date=now.date())
+                    expiry = datetime.combine(period_end + timedelta(days=1), datetime_time.min, tzinfo=UTC)
+                    target = replace(target, ttl_seconds=max(1, int((expiry - now).total_seconds()) + 1))
+                retained_targets.append(target)
+            reservation_targets = retained_targets
         context._budget_admission_targets = list(reservation_targets)
         reservation_denial = await self._reserve_or_degrade(
-            request_id, estimated_cost, reservation_targets, **({"strict": True} if policy_target is not None else {})
+            request_id,
+            estimated_cost,
+            reservation_targets,
+            **({"strict": True} if policy_target is not None or (tool_estimate and reservation_targets) else {}),
         )
         if reservation_denial is not None:
             return reservation_denial

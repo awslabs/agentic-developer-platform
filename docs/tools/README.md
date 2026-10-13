@@ -31,7 +31,7 @@ plane for each tool decision and receives a human-rooted principal and receipt I
 consent and budget allow it; there is no production policy writer yet. The façade signs the
 tenant-and-tool-bound assertion for AgentCore. AgentCore's IAM resource policy permits only the
 façade role, and the interceptor verifies the signature and binding. None of these source checks
-establishes a deployed two-user proof or durable authorization-audit storage.
+establishes a deployed two-user proof or durable provider-outcome and denial receipts.
 
 The implemented but not yet live routes behind the same ADP domain are `GET /agent/tools` for
 entitled discovery and `POST /agent/tools/call` for named tool calls. Laptops send the existing `adp login` bearer through
@@ -109,8 +109,12 @@ Legacy `adp logout` clears local tokens only; it does **not** revoke Cognito cre
 Already-issued access tokens follow the gateway's revocation/expiry behavior, and neither logout
 command proves an active provider session has stopped.
 
-Then ask your agent to search the web, run code, drive a browser, query the knowledge layer, or use a
-credential you consented to in Settings → Credentials. Every call appears in your ADP activity with its cost.
+After an authorized release, ask your agent to search the web, run code, drive a browser, query the
+knowledge layer, or use a credential you consented to in Settings → Credentials. The gateway limits
+each tool by user and tenant RPM and checks its configured cost ceiling against budget caps before
+dispatch. A cap returns 429 with a reason and `Retry-After` without invoking the provider. Approved
+calls appear in ADP activity with the tool name, authorization receipt and **estimated** cost, not
+a settled provider charge or proof of completed work. This source behavior is not yet live-verified.
 
 Chief-of-Staff pods and engine workers get the same tools automatically in wave 3, through the same ADP endpoint (`/agent/tools/*`, run-bound to you); nothing on the platform talks to AgentCore except the tools façade;
 third-party connections (GitHub, Jira, Slack) arrive with consent in wave 4.

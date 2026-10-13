@@ -18,6 +18,7 @@ from src.budget.reservations import ReservationOutcome
 from src.internal import tools_authorize as routes
 from src.shared.database import get_db
 from src.shared.models.budget import BudgetUsage
+from src.shared.schemas.budget import DenyReason
 
 HUMAN = "00000000-0000-4000-8000-000000000001"
 BODY = {"schema_version": "1.0", "tool": "websearch___search", "arguments": {"query": "example"}}
@@ -59,7 +60,13 @@ def decision_api(monkeypatch):
     monkeypatch.setattr(routes, "ToolsPolicyStore", lambda **kwargs: SimpleNamespace(get=read))
     budget = AsyncMock(return_value=SimpleNamespace(allowed=True))
     monkeypatch.setattr(routes, "BudgetEnforcementService", lambda: SimpleNamespace(check_budget_hierarchy=budget))
+    rate = AsyncMock(return_value=SimpleNamespace(allowed=True))
+    monkeypatch.setattr(routes, "get_rate_limit_service", lambda request: SimpleNamespace(consume_tool_rate_limit=rate))
+    monkeypatch.setenv("WEBHOOK_EVENTS_TABLE", "test-webhook-events")
+    recorder = Mock()
+    monkeypatch.setattr(routes, "ActivityService", lambda **kwargs: SimpleNamespace(record_tool_call=recorder))
     app = FastAPI()
+    app.state.tool_activity_recorder = recorder
     app.include_router(routes.router, prefix="/internal/v1")
 
     def verified_transport(request: Request):
@@ -89,6 +96,38 @@ def test_verified_run_receives_only_server_resolved_principal(decision_api):
     runtime.authenticate.assert_called_with("credential-one", "pod-one")
     policy_read.assert_called_once_with(tenant_id="tenant-one", owner_id=HUMAN)
     assert budget.await_count == 1 and db.scalar.await_count == 1
+    client.app.state.tool_activity_recorder.assert_called_once_with(
+        receipt_id=reply.json()["receipt_id"],
+        user_id=HUMAN,
+        tenant_id="tenant-one",
+        tool=BODY["tool"],
+        estimated_cost_usd=Decimal("0.05"),
+        run_id="run-one",
+    )
+
+
+def test_tool_rate_limit_rejects_before_budget_reservation(decision_api, monkeypatch):
+    client, _, _, _, budget, _ = decision_api
+    rate = AsyncMock(return_value=SimpleNamespace(allowed=False, retry_after_seconds=12))
+    monkeypatch.setattr(routes, "get_rate_limit_service", lambda request: SimpleNamespace(consume_tool_rate_limit=rate))
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 429
+    assert reply.json() == {"detail": "tool_rate_limit_exceeded"}
+    assert reply.headers["retry-after"] == "12"
+    rate.assert_awaited_once()
+    context, tool = rate.await_args.args
+    assert (context.org_id, context.user_id, tool) == ("tenant-one", HUMAN, BODY["tool"])
+    budget.assert_not_awaited()
+    client.app.state.tool_activity_recorder.assert_not_called()
+
+
+def test_tool_activity_store_must_be_configured(decision_api, monkeypatch):
+    client, _, _, _, budget, _ = decision_api
+    monkeypatch.delenv("WEBHOOK_EVENTS_TABLE")
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 503 and reply.json() == {"detail": "tool activity unavailable"}
+    assert budget.await_count == 1
+    client.app.state.tool_activity_recorder.assert_not_called()
 
 
 def test_recovery_rechecks_run_without_new_tool_grant_or_budget(decision_api):
@@ -271,12 +310,50 @@ def test_repeated_discovery_checks_ledger_without_reserving_paid_budget(decision
     reservations.reserve.assert_awaited_once()
     request_id, cost, targets = reservations.reserve.await_args.args
     assert request_id == paid.json()["receipt_id"] and cost == Decimal("0.05") and targets
+    assert {("user", HUMAN, "daily"), ("org", "tenant-one", "daily")} <= {
+        (target.entity_type, target.entity_id, target.period_type) for target in targets
+    }
+    assert all(target.ttl_seconds and target.ttl_seconds > 120 for target in targets)
     usage_row.total_cost_usd = Decimal("0.10")
     unavailable = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=headers)
     assert unavailable.status_code == 200 and unavailable.json()["tools"] == []
-    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=headers).status_code == 403
+    denied = client.post("/internal/v1/tools/authorize", json=BODY, headers=headers)
+    assert denied.status_code == 429 and denied.json() == {"detail": "tool_budget_exceeded"}
+    assert int(denied.headers["retry-after"]) > 0
     assert client.post("/internal/v1/tools/authorize", json={**BODY, "reserve": False}, headers=headers).status_code == 422
     assert reservations.reserve.await_count == 1
+    reservations.reserve.return_value = None
+    usage_row.total_cost_usd = Decimal("0")
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=headers).status_code == 503
+
+
+def test_tool_estimates_accumulate_against_daily_user_and_tenant_cap(decision_api, monkeypatch):
+    import fakeredis.aioredis
+
+    from src.budget.reservations import ReservationStore
+
+    client, runtime, _, _, _, _ = decision_api
+    budget_row = SimpleNamespace(budget_amount_usd=Decimal("0.10"), enforcement_mode="hard")
+    usage_row = SimpleNamespace(total_cost_usd=Decimal("0"))
+
+    async def ledger_read(statement):
+        row = usage_row if statement.column_descriptions[0]["entity"] is BudgetUsage else budget_row
+        return Mock(scalar_one_or_none=Mock(return_value=row))
+
+    ledger = SimpleNamespace(execute=AsyncMock(side_effect=ledger_read))
+    redis_client = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    reservations = ReservationStore(redis_url=None, ttl_seconds=120, client=redis_client)
+    service = enforcement_service.BudgetEnforcementService(db_session=ledger, reservations=reservations)
+    monkeypatch.setattr(enforcement_service, "budget_config", BudgetConfig(budget_check_enabled=True, budget_reservation_enabled=True))
+    monkeypatch.setattr(service, "_check_person_budget_contained", AsyncMock(return_value=None))
+    monkeypatch.setattr(service, "_note_check_succeeded", AsyncMock())
+    monkeypatch.setattr(routes, "BudgetEnforcementService", lambda: service)
+
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 200
+    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 200
+    runtime.authenticate.return_value[3].authority.human_id = "00000000-0000-4000-8000-000000000002"
+    refused = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert refused.status_code == 429 and refused.json() == {"detail": "tool_budget_exceeded"}
 
 
 def test_malformed_grants_never_expose_catalog(decision_api, monkeypatch):
@@ -374,8 +451,13 @@ def test_missing_or_invalid_provider_ceiling_refused(decision_api):
 
 def test_budget_denial_and_wrong_tenant_fail_closed(decision_api):
     client, runtime, _, _, budget, _ = decision_api
-    budget.return_value = SimpleNamespace(allowed=False)
-    assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 403
+    budget.return_value = SimpleNamespace(allowed=False, deny_reason=DenyReason.BUDGET_EXCEEDED)
+    denied = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert denied.status_code == 429 and denied.json() == {"detail": "tool_budget_exceeded"}
+    assert denied.headers["retry-after"] == "60"
+    budget.return_value = SimpleNamespace(allowed=False, deny_reason=DenyReason.CHECK_UNAVAILABLE)
+    unavailable = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert unavailable.status_code == 503 and unavailable.headers["retry-after"] == "5"
     budget.reset_mock()
     runtime.authenticate.return_value[1].tenant_id = "other-tenant"
     assert client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS).status_code == 404

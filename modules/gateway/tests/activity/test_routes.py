@@ -136,6 +136,37 @@ def admin_client(app, mock_service, mock_access, mock_db, admin_user):
 class TestGetMyInvocations:
     """/me/agent-invocations endpoint tests."""
 
+    def test_tool_receipt_fields_survive_the_owned_activity_route(self, client, mock_service, monkeypatch):
+        from src.activity import routes as activity_routes
+
+        model_costs = AsyncMock()
+        monkeypatch.setattr(activity_routes, "get_cost_by_run_ids", model_costs)
+        item = ActivityService._map_item(
+            {
+                "event_id": "tool#receipt-one",
+                "arrived_at": "2026-06-14T10:00:00Z",
+                "channel": "tool",
+                "status": "tool_authorized",
+                "tenant_id": "org-tenant-001",
+                "user_id": CANONICAL_USER_ID,
+                "tool_name": "websearch___search",
+                "receipt_id": "receipt-one",
+                "estimated_cost_usd": 0.05,
+            }
+        )
+        mock_service.query_by_user.return_value = InvocationListResponse(items=[item], count=1, last_key=None)
+        response = client.get("/me/agent-invocations?user_id=someone-else")
+        assert response.status_code == 200
+        row = response.json()["items"][0]
+        assert (row["tool_name"], row["receipt_id"], row["estimated_cost_usd"]) == (
+            "websearch___search",
+            "receipt-one",
+            0.05,
+        )
+        assert row["total_cost_usd"] is None and row["liveness"] is None
+        assert mock_service.query_by_user.call_args.kwargs["user_id"] == CANONICAL_USER_ID
+        model_costs.assert_not_awaited()
+
     def test_uses_token_user_id_not_param(self, client, mock_service, regular_user):
         """The endpoint resolves the token's Cognito sub to the canonical user_id,
         ignoring any user_id query param (privacy)."""

@@ -171,7 +171,7 @@ def test_listing_is_unavailable_until_gateway_implements_catalog_authorization()
     assert response.status_code == 503
 
 
-def internal_plane(monkeypatch, *, status=200, decision=None):
+def internal_plane(monkeypatch, *, status=200, decision=None, response_headers=None):
     calls = []
     monkeypatch.setenv("ADP_TOOLS_INTERNAL_AUTH_URL", "https://api.example.invalid/internal/v1/tools/authorize")
     monkeypatch.setenv("AWS_REGION", "us-east-1")
@@ -194,7 +194,9 @@ def internal_plane(monkeypatch, *, status=200, decision=None):
 
         async def post(self, url, content, headers):
             calls.append((json.loads(content), headers))
-            return httpx.Response(status, json=decision or {}, request=httpx.Request("POST", url))
+            return httpx.Response(
+                status, json=decision or {}, headers=response_headers, request=httpx.Request("POST", url),
+            )
 
     monkeypatch.setattr(server, "signed_headers", sign)
     monkeypatch.setattr(server.httpx, "AsyncClient", Client)
@@ -247,6 +249,27 @@ def test_real_facade_authorizer_calls_versioned_plane_before_provider(monkeypatc
     assert calls[0][0] == {"schema_version": "1.0", "tool": TOOL["name"], "arguments": CALL["arguments"]}
     assert calls[0][1]["x-adp-user-authorization"] == "Bearer laptop-access-token"
     assert len(provider.calls) == 1
+
+
+@pytest.mark.parametrize("reason", ["tool_rate_limit_exceeded", "tool_budget_exceeded"])
+def test_gateway_tool_limit_is_returned_before_provider_dispatch(monkeypatch, reason):
+    calls = internal_plane(monkeypatch, status=429, decision={"detail": reason}, response_headers={"Retry-After": "12"})
+    provider = FakeAgentCore()
+    response = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert response.status_code == 429 and response.json() == {"detail": reason}
+    assert response.headers["retry-after"] == "12"
+    assert len(calls) == 1 and provider.calls == []
+
+
+def test_gateway_limit_cannot_inject_retry_header_or_detail(monkeypatch):
+    internal_plane(
+        monkeypatch, status=429, decision={"detail": "unexpected upstream text"},
+        response_headers={"Retry-After": "invalid"},
+    )
+    provider = FakeAgentCore()
+    response = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
+    assert response.status_code == 429 and response.json() == {"detail": "tool_limit_exceeded"}
+    assert response.headers["retry-after"] == "1" and provider.calls == []
 
 
 def test_real_facade_authorizer_refuses_gateway_cross_tenant_decision(monkeypatch):

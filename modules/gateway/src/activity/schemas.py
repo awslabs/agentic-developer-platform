@@ -57,6 +57,9 @@ class InvocationItem(BaseModel):
     invoked_at: str
     channel: str | None = None
     status: str | None = None
+    tool_name: str | None = None
+    receipt_id: str | None = None
+    estimated_cost_usd: float | None = None
     status_updated_at: str | None = None
     topic: str | None = None
     persona: str | None = None

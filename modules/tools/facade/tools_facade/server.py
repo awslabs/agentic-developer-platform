@@ -99,6 +99,18 @@ class GatewayAuthorizer:
             response = await client.post(url, content=body, headers=signed)
         if response.status_code in (401, 403, 404):
             raise HTTPException(403, "tool authority refused")
+        if response.status_code == 429:
+            try:
+                reason = response.json().get("detail")
+            except (ValueError, AttributeError):
+                reason = None
+            if reason not in ("tool_rate_limit_exceeded", "tool_budget_exceeded"):
+                reason = "tool_limit_exceeded"
+            retry_after = response.headers.get("retry-after", "")
+            valid_retry = retry_after.isascii() and retry_after.isdecimal() and len(retry_after) <= 5
+            if not valid_retry or not (0 < int(retry_after) <= 86400):
+                retry_after = "1"
+            raise HTTPException(429, reason, headers={"Retry-After": retry_after})
         response.raise_for_status()
         return response.json()
 

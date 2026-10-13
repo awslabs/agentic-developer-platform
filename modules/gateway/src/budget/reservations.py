@@ -197,7 +197,7 @@ for i = 1, #KEYS do
     if strict then
         redis.call('HSET', KEYS[i], 'pending:' .. request_id, '0:' .. (now + 3660))  -- PENDING_MARKER_SECONDS
     end
-    redis.call('EXPIRE', KEYS[i], ttl)
+    if redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
 end
 
 return {1, 0}
@@ -244,7 +244,7 @@ for i = 1, #KEYS do
             redis.call('HDEL', KEYS[i], 'pending:' .. request_id)
             redis.call('HDEL', KEYS[i], 'bounded:' .. request_id)
             redis.call('HDEL', KEYS[i], 'unbounded:' .. request_id)
-            redis.call('EXPIRE', KEYS[i], ttl)
+            if redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
             adjusted = adjusted + 1
         else
             redis.call('HDEL', KEYS[i], request_id)
@@ -463,7 +463,7 @@ class ReservationStore:
             local ttl = tonumber(ARGV[2 + i])
             redis.call('HSET', KEYS[i], ARGV[1], '0:' .. (now + ttl))
             redis.call('HSET', KEYS[i], 'unbounded:' .. ARGV[1], '0:' .. now)
-            redis.call('EXPIRE', KEYS[i], ttl)
+            if redis.call('TTL', KEYS[i]) < ttl then redis.call('EXPIRE', KEYS[i], ttl) end
         end
         return 1
         """

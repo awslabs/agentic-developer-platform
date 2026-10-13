@@ -213,9 +213,13 @@ function ChainRow({ chain, isExpanded, onToggle, onDetailClick, onNodeClick, onT
         {/* Status */}
         <StatusBadge status={root.status} skipReason={root.skip_reason} />
 
+        {root.channel === 'tool' && root.receipt_id && (
+          <span className="text-xs font-mono text-gray-500 dark:text-gray-400">Receipt {root.receipt_id}</span>
+        )}
+
         {/* Chain total cost */}
         <div className="flex-shrink-0 text-right min-w-[60px]">
-          <ChainCostBadge cost={chain.chain_total_cost_usd} />
+          {root.channel === 'tool' ? <CostBadge item={root} /> : <ChainCostBadge cost={chain.chain_total_cost_usd} />}
         </div>
 
         <LiveStreamLink enabled={liveStreamEnabled} status={root.status} onOpen={() => onDetailClick(root)} />
@@ -354,6 +358,7 @@ const STATUS_OPTIONS = [
   { value: 'skipped', label: 'Skipped' },
   // Issue #4187: filterable so "what did the spend caps stop?" is one click.
   { value: 'budget_stopped', label: 'Budget stopped' },
+  { value: 'tool_authorized', label: 'Tool authorized' },
   // Issue #3964: filterable so "which runs did we stop on purpose?" is one click —
   // the question an operator asks when reconciling a spike in ended runs against
   // deliberate intervention rather than breakage (AC-A11).
@@ -366,6 +371,7 @@ const CHANNEL_OPTIONS = [
   { value: 'slack', label: 'Slack' },
   { value: 'api', label: 'API' },
   { value: 'manual', label: 'Manual' },
+  { value: 'tool', label: 'Tool' },
 ];
 
 const PERSONA_OPTIONS = [
@@ -1247,7 +1253,9 @@ export default function AgentActivity() {
                               cell used to be a bare em-dash. The skip reason is the most
                               useful thing we can put there — it makes the board scannable
                               without opening every row. */}
-                          {item.summary ||
+                          {item.channel === 'tool' && item.receipt_id
+                            ? `Receipt ${item.receipt_id}`
+                            : item.summary ||
                             describeSkipReason(isNonRunStatus(item.status) ? item.skip_reason : null) || (
                               <span className="text-gray-400 italic">—</span>
                             )}

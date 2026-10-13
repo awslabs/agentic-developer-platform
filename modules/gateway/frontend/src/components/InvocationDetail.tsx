@@ -191,7 +191,7 @@ export function InvocationDetail({
           confirm", never "stopped": loss of contact is not evidence of exit, and
           a run described as ended is a run someone will retry.
         */}
-        {!isTerminal &&
+        {!isTerminal && item.channel !== 'tool' &&
           (livenessConfig && item.liveness === 'unverifiable' ? (
             <p className="text-xs text-amber-700 dark:text-amber-400">
               {livenessConfig.description}
@@ -281,7 +281,7 @@ export function InvocationDetail({
           </span>
         </DetailRow>
       )}
-      {!item.completed_at && !isTerminal && item.invoked_at && (
+      {!item.completed_at && !isTerminal && item.channel !== 'tool' && item.invoked_at && (
         <DetailRow label="Duration">
           <span className="text-gray-400 dark:text-gray-500 italic">
             {item.liveness === 'unverifiable' ? 'Invoked' : 'Running since'} {formatRelativeTime(item.invoked_at)}
@@ -308,6 +308,16 @@ export function InvocationDetail({
         )}
       </div>
     </DetailRow>
+  ) : null;
+
+  const toolRow = item.channel === 'tool' ? (
+    <>
+      <DetailRow label="Tool">{item.tool_name || item.topic || 'Unknown tool'}</DetailRow>
+      <DetailRow label="Cost estimate">
+        {formatCost(item.estimated_cost_usd)} — conservative authorization estimate, not a settled provider charge
+      </DetailRow>
+      <DetailRow label="Receipt"><span className="font-mono">{item.receipt_id || 'Unavailable'}</span></DetailRow>
+    </>
   ) : null;
 
   const topicRow = item.topic ? (
@@ -433,6 +443,16 @@ export function InvocationDetail({
   // Layout: error-first for failed runs (Issue #3765), default order otherwise
   // ---------------------------------------------------------------------------
 
+  if (item.channel === 'tool') return (
+    <Modal isOpen={isOpen} onClose={onClose} title="Tool authorization" size="lg">
+      <dl className="divide-y divide-gray-200 dark:divide-gray-700">
+        {statusRow}
+        {toolRow}
+        {timingRows}
+      </dl>
+    </Modal>
+  );
+
   if (item.source_type !== 'task') return (
     <Modal isOpen={isOpen} onClose={onClose} title="Run workspace" size="workspace">
       {assistantHref && <Link to={assistantHref}>Ask about this activity</Link>}
@@ -525,6 +545,7 @@ export function InvocationDetail({
                 {/* Issue #4187: same placement, same reasoning — for a run a cap
                     stopped, why it stopped is the headline fact. */}
                 {stopReasonRow}
+                {toolRow}
                 {identifierRows}
                 {timingRows}
                 {channelRow}
