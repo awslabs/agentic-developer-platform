@@ -402,7 +402,7 @@ and evidence references for accounting reconciliation; an absent response does n
 | `websearch___search` | Lambda | existing `agentcore_tools/websearch.py` (AgentCore Web Search) | receipts move from Task envelope to principal [TLS-S05] |
 | `code_interpreter___*` | Lambda | existing handler (AgentCore Code Interpreter) | session-per-principal limits [TLS-S05, TLS-S09] |
 | `browser___*` | Lambda → SQS → EKS consumer | existing #6636 path | unchanged backend [TLS-S05] |
-| `knowledge___*` | MCP server | Door (`modules/agent-context/door`) | the interceptor derives `x-adp-door-identity` from the principal assertion; Door ACLs unchanged [TLS-S06] |
+| `knowledge___*` | MCP server | Door (`modules/agent-context/door`) | optional private target; identity propagation is not yet implemented, so this tool family is not ready for use [TLS-S06] |
 | `credentials___*` | OpenAPI | vault broker routes | §7 [TLS-S07] |
 | `github___*`, `jira___*`, `slack___*` | connector / OpenAPI | vendor APIs | outbound OAuth per target via AgentCore Identity [TLS-S15] |
 | `x_amz_bedrock_agentcore_search` | built-in | gateway | semantic tool discovery; keeps prompts small as the catalogue grows |
@@ -412,8 +412,36 @@ original execution, generation and operation identity into provider requests and
 Adapting a Task handler to a principal assertion must preserve ownership, no-replay, evidence and cleanup
 semantics; changing the transport does not discard them [TLS-S05].
 
-**Current:** the first three exist as REST for Tasks; Door is reachable by engine workers only. The
-credential OpenAPI target is implemented but optional, not a verified live tools release.
+**Current:** the first three exist as REST for Tasks; the working Door route remains the engine-worker
+bridge. The optional `knowledge` target and private ingress are source configurations, not a deployed,
+authorized knowledge path. The credential OpenAPI target is implemented but optional, not a verified live
+tools release.
+
+**Knowledge route and identity boundary (TLS-S06).** Door currently runs behind a ClusterIP service;
+its existing engine-worker route is unchanged. The Door deploy workflow can optionally apply a separate
+internal HTTPS ALB ingress on `/mcp` using protected environment variables `ADP_DOOR_MCP_HOST`,
+`ADP_DOOR_MCP_CERTIFICATE_ARN` and `ADP_DOOR_MCP_ALB_SOURCE_CIDR`. It rejects incomplete inputs,
+limits ingress to `/mcp`, and adds a NetworkPolicy for the specified private ALB source range. The
+`tools-platform` workflow accepts the corresponding `knowledge_door_endpoint` (the same HTTPS hostname
+and `/mcp/` path), `knowledge_door_routing_domain` (the internal ALB DNS name), VPC ID, private subnet
+IDs and security-group IDs through its protected Terraform inputs. The target is disabled when the
+endpoint is empty and rejects missing private-route settings or a missing interceptor. The private
+hostname, certificate, ALB address, network identifiers and signing keys belong in protected
+configuration, not public documentation. A configured route does not establish reachability; that
+requires a deployed-gateway check against the released artifact.
+
+Do **not** enable knowledge tools on this configuration yet. Door only trusts a short-lived
+`x-adp-door-identity` signature bound to the exact upstream HTTP method, path and body and carrying
+tenant and a linked GitHub login or owner subject. The current façade assertion includes user, tenant
+and team IDs, but no linked GitHub identity. The documented AgentCore MCP request-interceptor output
+can change a request body but has no header output; it cannot add a Door identity header, nor can it
+prove the bytes that the gateway will send to Door. The knowledge target intentionally forwards no
+client-controlled identity header. A reviewed target-facing signing design and key/role wiring are
+still needed before the user-visible `knowledge___*` tools can be enabled and signed-header tests
+can pass. The interceptor preserves an upstream 403 as an MCP error, but Door's current search ACL
+filters an unauthorized repository to an empty result rather than emitting HTTP 403. The live
+nonmember-403 criterion therefore needs reconciliation with Door's existing ACL behavior; neither
+this target nor the interceptor changes that authorization policy.
 
 ## 7. Credentials — the vault stays the system of record
 

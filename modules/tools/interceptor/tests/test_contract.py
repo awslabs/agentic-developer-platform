@@ -235,6 +235,45 @@ def test_authorized_provider_error_keeps_error_and_receipt(kms, monkeypatch, pro
         assert response["body"]["error"]["data"]["provider_data"] == provider_data
 
 
+@pytest.mark.parametrize("body", [{"error": "forbidden"}, "forbidden", {"result": {"tools": []}}])
+def test_knowledge_denial_from_target_is_mcp_error_not_success(kms, monkeypatch, body):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json", body_update={"params": {
+        "name": "knowledge___search", "arguments": {"query": "private-repo"},
+    }})
+    event["mcp"]["gatewayResponse"] = {"statusCode": 403, "body": body}
+    response = handler(event, None)["mcp"]["transformedGatewayResponse"]
+    assert response["statusCode"] == 403
+    assert response["body"] == {"jsonrpc": "2.0", "id": 2, "error": {
+        "code": -32003, "message": "knowledge_access_denied",
+        "data": {"adp_receipt_id": "receipt-1"},
+    }}
+
+
+def test_knowledge_mcp_error_preserves_provider_code_and_status(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json", body_update={"params": {
+        "name": "knowledge___search", "arguments": {"query": "private-repo"},
+    }})
+    event["mcp"]["gatewayResponse"] = {"statusCode": 403, "body": {
+        "jsonrpc": "2.0", "id": 2, "error": {"code": -32003, "message": "forbidden"},
+    }}
+    response = handler(event, None)["mcp"]["transformedGatewayResponse"]
+    assert response["statusCode"] == 403
+    assert response["body"]["error"] == {
+        "code": -32003, "message": "forbidden", "data": {"adp_receipt_id": "receipt-1"},
+    }
+    event["mcp"]["gatewayRequest"]["headers"]["x-adp-tenant"] = "other-tenant"
+    assert_denied(event, "tenant_mismatch")
+
+
+def test_nonknowledge_nonmcp_403_still_fails_closed(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json")
+    event["mcp"]["gatewayResponse"] = {"statusCode": 403, "body": {"error": "forbidden"}}
+    assert_denied(event, "untrusted_assertion")
+
+
 def test_authorized_streaming_frame_keeps_payload_and_receipt(kms, monkeypatch):
     monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
     event = signed_event("response.json")

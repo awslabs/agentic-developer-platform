@@ -233,6 +233,48 @@ resource "aws_bedrockagentcore_gateway_target" "credentials" {
   depends_on = [aws_bedrockagentcore_resource_policy.gateway, aws_iam_role_policy.credential_target, aws_iam_role_policy.credential_broker_verify]
 }
 
+resource "aws_bedrockagentcore_gateway_target" "knowledge" {
+  count              = var.knowledge_door_endpoint == "" ? 0 : 1
+  name               = "knowledge"
+  gateway_identifier = aws_bedrockagentcore_gateway.tools.gateway_id
+  credential_provider_configuration {
+    gateway_iam_role {}
+  }
+  target_configuration {
+    mcp {
+      mcp_server {
+        endpoint     = var.knowledge_door_endpoint
+        listing_mode = "DYNAMIC"
+      }
+    }
+  }
+  private_endpoint {
+    managed_vpc_resource {
+      vpc_identifier           = var.knowledge_door_vpc_id
+      subnet_ids               = var.knowledge_door_subnet_ids
+      security_group_ids       = var.knowledge_door_security_group_ids
+      endpoint_ip_address_type = "IPV4"
+      routing_domain           = var.knowledge_door_routing_domain != "" ? var.knowledge_door_routing_domain : null
+    }
+  }
+  lifecycle {
+    precondition {
+      condition = (
+        var.interceptor_lambda_arn != "" &&
+        can(regex("^[A-Za-z0-9.-]+$", var.knowledge_door_routing_domain)) &&
+        var.knowledge_door_routing_domain != "" &&
+        can(regex("^vpc-[a-f0-9]{8,17}$", var.knowledge_door_vpc_id)) &&
+        length(var.knowledge_door_subnet_ids) >= 2 &&
+        alltrue([for id in var.knowledge_door_subnet_ids : can(regex("^subnet-[a-f0-9]{8,17}$", id))]) &&
+        length(var.knowledge_door_security_group_ids) > 0 &&
+        alltrue([for id in var.knowledge_door_security_group_ids : can(regex("^sg-[a-f0-9]{8,17}$", id))])
+      )
+      error_message = "Knowledge requires an interceptor and a configured private VPC route to Door."
+    }
+  }
+  depends_on = [aws_bedrockagentcore_resource_policy.gateway]
+}
+
 resource "aws_bedrockagentcore_gateway" "tools" {
   name            = "adp-tools"
   description     = "ADP tools gateway (${var.environment})"

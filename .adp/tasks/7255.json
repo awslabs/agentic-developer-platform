@@ -1,0 +1,402 @@
+{
+  "version": 2,
+  "issue": 7255,
+  "updated_at": "2026-10-13T02:57:15.885Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w2-core-tools/tls-s06",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make Door’s knowledge tools available through the shared gateway",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S06-AC01-c1",
+        "TLS-S06-AC01-c-wire",
+        "TLS-S06-AC01-t1",
+        "TLS-S06-AC01-t2",
+        "TLS-S06-AC01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Keep Door’s access decisions intact for every caller",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S06-AC02-c1",
+        "TLS-S06-AC02-t1",
+        "TLS-S06-AC02-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Pass verified user identity to Door without trusting caller headers",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S06-AC03-c1",
+        "TLS-S06-AC03-c-wire",
+        "TLS-S06-AC03-t1"
+      ],
+      "completed": 0,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Document and verify the new knowledge-tool path",
+      "status": "done",
+      "taskIds": [
+        "TLS-S06-AC04-c1",
+        "TLS-S06-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Restore deployment regression coverage without changing production behavior",
+      "status": "done",
+      "taskIds": [
+        "TLS-S06-CI-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S06-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S06-AC01",
+      "title": "Register a knowledge MCP target named knowledge on the gateway",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/main.tf",
+        "modules/tools/platform/infra/variables.tf",
+        "modules/tools/platform/infra/outputs.tf"
+      ],
+      "note": "Prior completion retained; target implementation is unchanged by this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make Door’s knowledge tools available through the shared gateway"
+      },
+      "commits": [
+        "027fa84"
+      ],
+      "started_at": "2026-10-13T02:22:39.552Z",
+      "finished_at": "2026-10-13T02:25:24.150Z",
+      "run_id": "orch:a0f1b273-2b07-5423-89ac-a012164e0f99",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; target implementation is unchanged by this repair."
+    },
+    {
+      "id": "TLS-S06-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S06-AC01",
+      "title": "Wire the gateway target to Door and its release configuration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-context/manifests/context-mcp-gateway-ingress.yaml",
+        "modules/agent-context/scripts/deploy-door-gateway-ingress.sh",
+        ".github/workflows/agent-context-deploy.yml",
+        "modules/agent-context/deploy.sh",
+        "modules/tools/platform/infra/main.tf"
+      ],
+      "note": "Prior completion retained. Deployment code is unchanged; its isolated test fixture now includes the new ingress helper. Live reachability remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make Door’s knowledge tools available through the shared gateway"
+      },
+      "commits": [
+        "9938e43"
+      ],
+      "started_at": "2026-10-13T02:25:24.150Z",
+      "finished_at": "2026-10-13T02:29:20.285Z",
+      "run_id": "orch:a0f1b273-2b07-5423-89ac-a012164e0f99",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Deployment code is unchanged; its isolated test fixture now includes the new ingress helper. Live reachability remains unverified."
+    },
+    {
+      "id": "TLS-S06-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S06-AC01",
+      "title": "Run Terraform target tests with an allowed-user configuration fixture",
+      "status": "done",
+      "covers": [
+        "TLS-S06-AC01-c1"
+      ],
+      "files": [
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Earlier 17 passing mock-provider tests retained; not rerun for this fixture-only repair. No live user/query evidence.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make Door’s knowledge tools available through the shared gateway"
+      },
+      "started_at": "2026-10-13T02:25:24.150Z",
+      "finished_at": "2026-10-13T02:25:24.150Z",
+      "run_id": "orch:a0f1b273-2b07-5423-89ac-a012164e0f99",
+      "attempt": 1,
+      "checkpoint_note": "Earlier 17 passing mock-provider tests retained; not rerun for this fixture-only repair. No live user/query evidence."
+    },
+    {
+      "id": "TLS-S06-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S06-AC01",
+      "title": "Evaluate allowed-user search and Door identity in deployed L2 workflow",
+      "status": "blocked",
+      "covers": [
+        "TLS-S06-AC01-c1",
+        "TLS-S06-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: deployed evaluation belongs to the L2 owner after signed identity is implemented and released. Not run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make Door’s knowledge tools available through the shared gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: deployed evaluation belongs to the L2 owner after signed identity is implemented and released. Not run."
+    },
+    {
+      "id": "TLS-S06-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S06-AC02",
+      "title": "Preserve Door’s denial response for callers without membership",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/interceptor/tools_interceptor/handler.py"
+      ],
+      "note": "Prior completion retained for upstream HTTP 403 propagation. Existing Door search behavior and the live expectation remain unreconciled.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Door’s access decisions intact for every caller"
+      },
+      "commits": [
+        "abb4932"
+      ],
+      "started_at": "2026-10-13T02:29:20.285Z",
+      "finished_at": "2026-10-13T02:30:54.507Z",
+      "run_id": "orch:a0f1b273-2b07-5423-89ac-a012164e0f99",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained for upstream HTTP 403 propagation. Existing Door search behavior and the live expectation remain unreconciled."
+    },
+    {
+      "id": "TLS-S06-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S06-AC02",
+      "title": "Run interceptor unit tests for denied-user error propagation",
+      "status": "done",
+      "covers": [
+        "TLS-S06-AC02-c1"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Interceptor suite passed in the post-repair 153-test run. Synthetic denial propagation does not establish a real Door denial.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Door’s access decisions intact for every caller"
+      },
+      "started_at": "2026-10-13T02:30:54.507Z",
+      "finished_at": "2026-10-13T02:30:54.507Z",
+      "run_id": "orch:a0f1b273-2b07-5423-89ac-a012164e0f99",
+      "attempt": 1,
+      "checkpoint_note": "Interceptor suite passed in the post-repair 153-test run. Synthetic denial propagation does not establish a real Door denial."
+    },
+    {
+      "id": "TLS-S06-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S06-AC02",
+      "title": "Evaluate nonmember search and Door 403 in deployed L2 workflow",
+      "status": "blocked",
+      "covers": [
+        "TLS-S06-AC02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 owner must run the deployed scenario; issue owner must reconcile empty-result behavior with the expected 403. Not run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep Door’s access decisions intact for every caller"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 owner must run the deployed scenario; issue owner must reconcile empty-result behavior with the expected 403. Not run."
+    },
+    {
+      "id": "TLS-S06-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S06-AC03",
+      "title": "Sign a Door-bound identity from the gateway’s verified principal",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/tools/interceptor/tools_interceptor/handler.py",
+        "modules/tools/platform/infra/main.tf"
+      ],
+      "note": "Existing unfinished status retained. This CI repair does not implement or settle the target-facing identity contract.",
+      "planStep": {
+        "id": "P3",
+        "title": "Pass verified user identity to Door without trusting caller headers"
+      },
+      "commits": [
+        "e7062d4"
+      ],
+      "started_at": "2026-10-13T02:30:54.507Z",
+      "finished_at": null,
+      "run_id": "orch:a0f1b273-2b07-5423-89ac-a012164e0f99",
+      "attempt": 1,
+      "checkpoint_note": "Existing unfinished status retained. This CI repair does not implement or settle the target-facing identity contract."
+    },
+    {
+      "id": "TLS-S06-AC03-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S06-AC03",
+      "title": "Connect signing key and caller authorization to the interceptor and Door",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/main.tf"
+      ],
+      "note": "Unchanged: target-facing signing and trusted identity wiring remain unfinished.",
+      "planStep": {
+        "id": "P3",
+        "title": "Pass verified user identity to Door without trusting caller headers"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: target-facing signing and trusted identity wiring remain unfinished."
+    },
+    {
+      "id": "TLS-S06-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S06-AC03",
+      "title": "Run interceptor unit test verifying the header with Door’s public key",
+      "status": "blocked",
+      "covers": [
+        "TLS-S06-AC03-c1",
+        "TLS-S06-AC03-c-wire"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_contract.py"
+      ],
+      "note": "Unchanged: genuine Door-bound signature verification remains unfinished and is not established by the passing interceptor suite.",
+      "planStep": {
+        "id": "P3",
+        "title": "Pass verified user identity to Door without trusting caller headers"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: genuine Door-bound signature verification remains unfinished and is not established by the passing interceptor suite."
+    },
+    {
+      "id": "TLS-S06-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-S06-AC04",
+      "title": "Explain knowledge tools, identity propagation and unchanged ACLs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior completion retained. Prepared merge preserves knowledge-route limitations alongside incoming credential-consent documentation.",
+      "planStep": {
+        "id": "P4",
+        "title": "Document and verify the new knowledge-tool path"
+      },
+      "commits": [
+        "cc79bad"
+      ],
+      "started_at": "2026-10-13T02:32:45.666Z",
+      "finished_at": "2026-10-13T02:34:21.570Z",
+      "run_id": "orch:a0f1b273-2b07-5423-89ac-a012164e0f99",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Prepared merge preserves knowledge-route limitations alongside incoming credential-consent documentation."
+    },
+    {
+      "id": "TLS-S06-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-S06-AC04",
+      "title": "Run public-docs check and review documentation diff",
+      "status": "done",
+      "covers": [
+        "TLS-S06-AC04-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prepared documentation merge inspected; public-docs check passed across 1510 files with zero findings. Workflow documentation checks also passed. Merge confirmation remains controller-owned.",
+      "planStep": {
+        "id": "P4",
+        "title": "Document and verify the new knowledge-tool path"
+      },
+      "started_at": "2026-10-13T02:34:21.570Z",
+      "finished_at": "2026-10-13T02:34:21.570Z",
+      "run_id": "orch:a0f1b273-2b07-5423-89ac-a012164e0f99",
+      "attempt": 1,
+      "checkpoint_note": "Prepared documentation merge inspected; public-docs check passed across 1510 files with zero findings. Workflow documentation checks also passed. Merge confirmation remains controller-owned."
+    },
+    {
+      "id": "TLS-S06-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S06-AC01",
+      "title": "Verify release wiring against a private Door route",
+      "status": "done",
+      "covers": [
+        "TLS-S06-AC01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/unit/test_door_gateway_ingress.py"
+      ],
+      "note": "Ingress, network-policy and release/workflow checks passed in the post-repair 153-test run. No live reachability claim.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make Door’s knowledge tools available through the shared gateway"
+      },
+      "started_at": "2026-10-13T02:29:20.285Z",
+      "finished_at": "2026-10-13T02:29:20.285Z",
+      "run_id": "orch:a0f1b273-2b07-5423-89ac-a012164e0f99",
+      "attempt": 1,
+      "checkpoint_note": "Ingress, network-policy and release/workflow checks passed in the post-repair 153-test run. No live reachability claim."
+    },
+    {
+      "id": "TLS-S06-CI-t1",
+      "kind": "test",
+      "criterion": "Required Test check",
+      "title": "Restore isolated deployment tests after adding the Door ingress helper",
+      "status": "done",
+      "covers": [
+        "TLS-S06-AC01-c-wire"
+      ],
+      "files": [
+        "modules/agent-context/tests/terraform/test_backend_locking.py"
+      ],
+      "note": "Reproduced six missing-helper failures, repaired the fixture, and verified all 14 backend tests pass. Post-repair related suite: 153 passed and 11 subtests passed. Required remote CI remains pending; the local browser check cannot start without system libraries.",
+      "planStep": {
+        "id": "P5",
+        "title": "Restore deployment regression coverage without changing production behavior"
+      },
+      "started_at": "2026-10-13T02:57:15.885Z",
+      "finished_at": "2026-10-13T02:57:15.885Z",
+      "run_id": "f9cf60d3-1589-5871-9a81-418fe0610dd5",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced six missing-helper failures, repaired the fixture, and verified all 14 backend tests pass. Post-repair related suite: 153 passed and 11 subtests passed. Required remote CI remains pending; the local browser check cannot start without system libraries."
+    }
+  ]
+}

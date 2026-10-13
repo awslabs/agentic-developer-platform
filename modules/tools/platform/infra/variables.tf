@@ -106,6 +106,40 @@ variable "targets" {
   }
 }
 
+variable "knowledge_door_endpoint" {
+  description = "Private HTTPS endpoint for Door's streamable MCP server; empty disables knowledge tools."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.knowledge_door_endpoint == "" || can(regex("^https://[A-Za-z0-9.-]+/mcp/?$", var.knowledge_door_endpoint))
+    error_message = "Supply an HTTPS Door MCP endpoint without credentials, a query or fragment."
+  }
+}
+
+variable "knowledge_door_vpc_id" {
+  description = "VPC containing the private Door endpoint."
+  type        = string
+  default     = ""
+}
+
+variable "knowledge_door_subnet_ids" {
+  description = "Subnets for AgentCore's managed VPC Lattice connection to Door."
+  type        = list(string)
+  default     = []
+}
+
+variable "knowledge_door_security_group_ids" {
+  description = "Security groups allowing the private Lattice connection to reach Door."
+  type        = list(string)
+  default     = []
+}
+
+variable "knowledge_door_routing_domain" {
+  description = "Optional internal ALB DNS name routing the TLS Door endpoint privately."
+  type        = string
+  default     = ""
+}
+
 variable "credential_target_url" {
   description = "Private HTTPS base URL for the authenticated ADP broker API; empty disables the credential target."
   type        = string

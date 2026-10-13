@@ -32,7 +32,7 @@ output "kms_key_arn" {
 }
 
 output "target_ids" {
-  value = merge({ for name, target in aws_bedrockagentcore_gateway_target.tools : name => target.target_id }, length(aws_bedrockagentcore_gateway_target.credentials) > 0 ? { credentials = aws_bedrockagentcore_gateway_target.credentials[0].target_id } : {})
+  value = merge({ for name, target in aws_bedrockagentcore_gateway_target.tools : name => target.target_id }, length(aws_bedrockagentcore_gateway_target.credentials) > 0 ? { credentials = aws_bedrockagentcore_gateway_target.credentials[0].target_id } : {}, length(aws_bedrockagentcore_gateway_target.knowledge) > 0 ? { knowledge = aws_bedrockagentcore_gateway_target.knowledge[0].target_id } : {})
 }
 
 output "assertion_signing_key_arn" {

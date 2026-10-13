@@ -118,9 +118,13 @@ Legacy `adp logout` clears local tokens only; it does **not** revoke Cognito cre
 Already-issued access tokens follow the gateway's revocation/expiry behavior, and neither logout
 command proves an active provider session has stopped.
 
-After an authorized release, ask your agent to search the web, run code, drive a browser or query the
-knowledge layer. Credential tools are implemented as an **optional** target, not yet a verified live
-user feature. Once the owner-consent flow [TLS-S08] and the target have been released, an agent can
+After an authorized release, ask your agent to search the web, run code or drive a browser.
+`knowledge___*` (including `knowledge___search`) is **not yet available** through the shared gateway:
+the optional private Door target has no supported signed identity forwarding path. Engine workers
+keep their existing knowledge route. Do not configure a private Door ingress or enable its target
+as a working user feature until signing, connectivity and deployed allow/deny behavior have been
+verified. Credential tools are implemented as an **optional** target, not yet a verified live user
+feature. Once the owner-consent flow [TLS-S08] and the target have been released, an agent can
 list approved credential metadata (`credentials___list`), ask the broker to make an HTTP call with
 a stored key (`credentials___proxy_request`), request a tagged AWS session valid for no more than
 900 seconds (`credentials___assume_role`), or obtain a short-lived URL for an approved file
