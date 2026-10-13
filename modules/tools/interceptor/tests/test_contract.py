@@ -343,3 +343,13 @@ def test_signed_search_assertion_reaches_lambda_without_accepting_caller_overrid
         "name": "websearch___search", "arguments": {"query": "example", "adp_assertion": "forged"},
     }})
     assert_denied(forged, "tool_mismatch")
+
+
+def test_request_phase_with_null_gateway_response_is_forwarded(kms, monkeypatch):
+    # Live gateways deliver REQUEST events with "gatewayResponse": null; that is
+    # not a response to transform, and treating it as one denied every call.
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json")
+    event["mcp"]["gatewayResponse"] = None
+    result = handler(event, None)["mcp"]
+    assert result == {"transformedGatewayRequest": {"body": event["mcp"]["gatewayRequest"]["body"]}}

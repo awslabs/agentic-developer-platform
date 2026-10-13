@@ -115,7 +115,10 @@ def handler(event, context):
         return _deny({}, "untrusted_assertion")
     try:
         headers = _headers(request)
-        response = "gatewayResponse" in mcp
+        # The gateway sends the request-phase event with "gatewayResponse": null
+        # (the field exists but no response has been generated yet); only a
+        # populated object means the RESPONSE interception point.
+        response = isinstance(mcp.get("gatewayResponse"), dict)
         claims = _verify_assertion(headers, int(time.time()), response=response)
         reason = _check_binding(claims, request, headers)
         if reason:
