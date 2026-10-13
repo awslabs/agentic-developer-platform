@@ -112,6 +112,8 @@ export function ExecutionProgress({
               what sends an operator to logs that expire. */}
           <span className="font-medium">{view.blockOwner}</span>
           {view.blockRequiredInput ? <> · {view.blockRequiredInput}</> : null}
+          {execution.block?.code === 'review_bootstrap_failing' && execution.block.detail
+            ? <> · {execution.block.detail}</> : null}
         </p>
       )}
 

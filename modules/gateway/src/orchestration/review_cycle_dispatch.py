@@ -36,7 +36,7 @@ from .pr_bindings import active_binding_for_node, binding_scope_matches
 from .review_cycle import DISPATCH_KIND, CycleBlockedError, CycleObservation
 from .run_store import EngineRunStore
 from .stage_attempts import stage_attempts
-from .startup_recovery import is_retryable_bootstrap_failure
+from .startup_recovery import attested_review_startup, is_retryable_bootstrap_failure
 
 ACTOR = "system:review-cycle"
 
@@ -341,6 +341,46 @@ class ReviewCycleServices:
         raw, grant, inputs, _, meter = await self.authorize(session, context, node, binding, active, Action.REVIEW)
         status = raw.get("status", {}).get("S")
         bootstrap_failed = bool(dispatches) and is_retryable_bootstrap_failure(raw)
+        reset = await session.scalar(
+            select(OrchestrationDecision)
+            .where(
+                OrchestrationDecision.org_id == node.org_id,
+                OrchestrationDecision.node_id == node.id,
+                OrchestrationDecision.kind == "review_bootstrap_reset",
+            )
+            .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+            .limit(1)
+        )
+        history = dispatches
+        if reset is not None:
+            try:
+                reset_data = json.loads(reset.reason)
+            except (TypeError, ValueError):
+                reset_data = {}
+            if reset_data.get("execution_id") == context.execution.id:
+                for index, prior in enumerate(dispatches):
+                    if prior.operation_key == reset_data.get("last_action_key"):
+                        history = dispatches[index + 1 :]
+                        break
+        prior_failures = 0
+        for prior in reversed(history[:-1]):
+            if (prior.detail or {}).get("startup_classification", {}).get("exemption_status") != "bootstrap_exempt":
+                break
+            prior_failures += 1
+        if bootstrap_failed and (dispatches[-1].detail or {}).get("action") == Action.REVIEW.value:
+            from .run_reports import OrchestrationRunReport
+
+            latest = dispatches[-1]
+            classification = attested_review_startup(raw, invocation_id=active, receipt=receipt_id(latest.operation_key))
+            report = await session.get(OrchestrationRunReport, active)
+            if classification is None or report is not None and (report.worker_receipt or report.terminal_receipt):
+                raise CycleBlockedError("review_startup_evidence_unverifiable", BlockCode.AUTHORITY_UNVERIFIABLE)
+            if not (latest.detail or {}).get("startup_classification"):
+                classification["failure_ordinal"] = prior_failures + 1
+                latest.detail = {**latest.detail, "startup_classification": classification}
+                await session.commit()
+        current_classification = (dispatches[-1].detail or {}).get("startup_classification") if bootstrap_failed and history else None
+        bootstrap_failures = prior_failures + 1 if current_classification is not None else 0
         review_failed = bool(dispatches) and failed_review(raw)
         if (status in {"cancelled", "revoked"} and not bootstrap_failed) or (
             status == "completed" and raw.get("terminal_outcome") != {"S": "complete"} and not bootstrap_failed and not review_failed
@@ -350,6 +390,8 @@ class ReviewCycleServices:
             "active_run_id": active,
             "worker_complete": status == "completed" or bootstrap_failed,
             "bootstrap_retry_of": active if bootstrap_failed else None,
+            "bootstrap_classification": current_classification,
+            "bootstrap_failures": bootstrap_failures,
             "review_retry_of": active if review_failed else None,
             "head_sha": await self.head(binding),
             "remaining_spend_usd": str(inputs.policy.limits.max_spend_usd - meter.total_usd)

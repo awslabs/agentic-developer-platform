@@ -20,7 +20,9 @@ async def test_protected_completed_reviewer_resumes_same_assignment(cycle, monke
         assert result["resumed"]
         await db.commit()
     async with cycle.factory() as db:
-        assert not (await recover(db, cycle, request(run)))["resumed"]
+        duplicate = await recover(db, cycle, request(run))
+        assert not duplicate["resumed"]
+        assert duplicate["decision_id"] == result["decision_id"]
     after = await protocol.state(cycle)
     assert after[2].state == "running" and after[2].attempts == prior[2].attempts
     assert after[1].active_run_id == run and after[1].generation == prior[1].generation
@@ -79,6 +81,10 @@ async def test_protected_failed_reviewer_resumes_only_with_remaining_retry_allow
         result = await recover(db, ctx, request(run))
         assert result["resumed"] and result["attempt"] == 1
         await db.commit()
+    async with ctx.factory() as db:
+        duplicate = await recover(db, ctx, request(run))
+        assert not duplicate["resumed"]
+        assert duplicate["decision_id"] == result["decision_id"]
     resumed = await protocol.state(ctx)
     assert resumed[1].generation == before[1].generation
     assert resumed[1].active_run_id == run

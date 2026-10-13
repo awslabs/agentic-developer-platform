@@ -233,8 +233,7 @@ async def test_two_wave_flow_via_ui_controls(session, registrar, api):
     assert await tick_dispatch(session, store) == []
     preview = await api.get(f"/orchestration/gates/{nodes['eval-w1']['id']}/execution-preview")
     assert preview.status_code == 200, preview.text
-    assert preview.json()["ready"] is True
-    assert preview.json()["required"] is False
+    assert preview.json() == {"required": False, "ready": True, "runs": [], "problems": []}
     await approve(api, nodes["eval-w1"])
     assert await tick_dispatch(session, store) == []
     nodes = await graph(api, flow_id)

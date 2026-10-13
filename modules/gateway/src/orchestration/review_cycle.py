@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -143,8 +143,9 @@ def failing_required_checks(findings) -> list[str] | None:
 
 
 class ReviewCycleHandler:
-    def __init__(self, factory, services=None):
+    def __init__(self, factory, services=None, *, max_bootstrap_failures_per_cycle=3):
         self.factory, self.services = factory, services
+        self.max_bootstrap_failures_per_cycle = max_bootstrap_failures_per_cycle
 
     async def observe(self, context: RunnerContext) -> HandlerObservation:
         try:
@@ -477,6 +478,33 @@ class ReviewCycleHandler:
                 next_check_at=context.now + timedelta(seconds=60),
                 progress_note=observation.detail or "Waiting for protected review-cycle evidence.",
             )
+        classification = snapshot.pop("bootstrap_classification", None)
+        failures = snapshot.pop("bootstrap_failures", 0)
+        if classification and failures:
+            cause = f"{classification['step']}: {classification['detail']}"
+            if failures >= self.max_bootstrap_failures_per_cycle:
+                return HandlerDecision(
+                    DecisionKind.BLOCK,
+                    block=BlockRecord(
+                        code=BlockCode.REVIEW_BOOTSTRAP_FAILING,
+                        owner="platform-operator",
+                        required_input="Repair reviewer startup, then use resume-continuation to retry this review.",
+                        detail=cause,
+                    ),
+                )
+            try:
+                observed = datetime.fromisoformat(classification["observed_at"].replace("Z", "+00:00"))
+                if observed.tzinfo is None:
+                    raise ValueError("unverified timestamp")
+            except (KeyError, ValueError, TypeError):
+                return HandlerDecision(DecisionKind.BLOCK, block=block("review_startup_evidence_unverifiable", BlockCode.AUTHORITY_UNVERIFIABLE))
+            due = observed + timedelta(seconds=min(60 * 5 ** (failures - 1), 900))
+            if context.now < due:
+                return HandlerDecision(
+                    DecisionKind.WAIT,
+                    next_check_at=due,
+                    progress_note=f"Reviewer startup failed at {cause}; retry scheduled after backoff.",
+                )
         if snapshot["remaining_attempts"] <= 0:
             return HandlerDecision(DecisionKind.BLOCK, block=block("continuation_attempts_exhausted", BlockCode.ATTEMPTS_EXHAUSTED))
         action = Action(snapshot.pop("next_action"))

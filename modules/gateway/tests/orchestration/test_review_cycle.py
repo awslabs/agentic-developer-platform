@@ -239,18 +239,19 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
     await engine.dispose()
 
 
-async def tick(ctx, *, checkpoint=None, runner_ceiling=8):
-    async with ctx.factory() as db:
-        loaded = await load_execution(db, identity=ctx.identity)
-        loaded_record = loaded.record
-        await advance_execution(
-            db,
-            identity=ctx.identity,
-            advance=PhaseAdvance(
-                phase=loaded_record.phase, status=loaded_record.status, expected_revision=loaded_record.revision, next_check_at=datetime.now(UTC)
-            ),
-        )
-        await db.commit()
+async def tick(ctx, *, checkpoint=None, runner_ceiling=8, clock=None, force=True):
+    if force:
+        async with ctx.factory() as db:
+            loaded = await load_execution(db, identity=ctx.identity)
+            loaded_record = loaded.record
+            await advance_execution(
+                db,
+                identity=ctx.identity,
+                advance=PhaseAdvance(
+                    phase=loaded_record.phase, status=loaded_record.status, expected_revision=loaded_record.revision, next_check_at=datetime.now(UTC)
+                ),
+            )
+            await db.commit()
     handler = ReviewCycleHandler(ctx.factory, ctx.service)
     return await run_execution_runner(
         ctx.factory,
@@ -258,6 +259,7 @@ async def tick(ctx, *, checkpoint=None, runner_ceiling=8):
         config=RunnerConfig(enabled=True, max_attempts=runner_ceiling, io_timeout_seconds=10),
         notifier=AsyncMock(return_value="test-notice"),
         checkpoint=checkpoint,
+        clock=clock,
     )
 
 
@@ -758,13 +760,13 @@ async def test_missing_snapshot_startup_failure_retries_without_resetting_histor
     assert is_bootstrap_failure(failed)
     assert failed["terminal_outcome"] == {"S": "failed"}
     result = await tick(ctx)
-    if allowance == 1:
-        execution, claim, node, actions = await state(ctx)
-        assert result.effects_succeeded == 0 and len(ctx.calls) == 1
-        assert len(actions) == 1 and node.attempts == 1
-        assert claim.active_run_id == failed_run and claim.generation == 5
-        assert execution.block_code == "attempts_exhausted"
-        return
+    execution, _, _, actions = await state(ctx)
+    assert result.effects_succeeded == 0 and len(ctx.calls) == 1
+    assert actions[0].detail["startup_classification"]["failure_ordinal"] == 1
+    assert 0 < (execution.next_check_at.replace(tzinfo=UTC) - datetime.now(UTC)).total_seconds() <= 61
+    assert (await tick(ctx, force=False)).effects_succeeded == 0
+    clock = SimpleNamespace(now=lambda: datetime.now(UTC) + timedelta(seconds=65), monotonic=lambda: 0.0)
+    result = await tick(ctx, clock=clock, force=False)
     assert result.effects_succeeded == 1, (result, (await state(ctx))[0].block_detail)
     retry = ctx.calls[-1]
     assert retry["message_id"] != failed_run
@@ -775,10 +777,195 @@ async def test_missing_snapshot_startup_failure_retries_without_resetting_histor
     assert node.attempts == 1 and claim.generation == 5
     assert len(actions) == 2 and execution.attempts == 2
     assert actions[-1].detail["bootstrap_retry_of"] == failed_run
+    classification = actions[0].detail["startup_classification"]
+    assert classification["original_invocation"] == failed_run
+    assert classification["failure_category"] == "gateway_model_policy_refusal"
+    assert classification["exemption_status"] == "bootstrap_exempt"
+    assert classification["failure_ordinal"] == 1
+    async with ctx.factory() as db:
+        from src.orchestration.stage_attempts import stage_attempts, stage_counts
+
+        assert await stage_attempts(db, org_id=ORG, node_id=node.id, action=Action.REVIEW) == 1
+        assert (await stage_counts(db, org_id=ORG, node_ids=[node.id]))[node.id][Action.REVIEW.value] == 1
     assert claim.active_run_id == retry["message_id"]
     await review(ctx, approve=True)
     await tick(ctx)
     assert (await state(ctx))[0].phase == "merge_ready"
+
+
+async def test_bootstrap_failures_block_with_cause_and_without_fourth_dispatch(cycle):
+    ctx = cycle
+    moment = [datetime.now(UTC) + timedelta(seconds=5)]
+    clock = SimpleNamespace(now=lambda: moment[0], monotonic=lambda: 0.0)
+    assert (await tick(ctx)).effects_succeeded == 1
+    for ordinal, delay in enumerate((60, 300, None), start=1):
+        run = ctx.calls[-1]["message_id"]
+        raw = ctx.store._read(f"TENANT#{ORG}", f"EXEC#{run}")
+        if ordinal == 2:
+            from src.agentauth.bootstrap_failure import record_refusal
+
+            raw.pop("model_policy_snapshot", None)
+            raw.pop("model_policy_snapshot_digest", None)
+            raw.update(status={"S": "active"}, workload_binding={"S": "failed-bootstrap-pod"})
+            ctx.store.client.put_item(TableName=ctx.store.table, Item=raw)
+            record = ctx.store.authority.load_execution(invocation_id=run, tenant_id=ORG)
+            record_refusal(
+                ctx.store, record=record, request_id="gateway-refusal-second", events_table="cycle-events", observed_at=moment[0].isoformat()
+            )
+        else:
+            raw.update(
+                status={"S": "cancelled"},
+                work_claim_cancellation={"S": "startup_deadline_exceeded"},
+                work_claim_cancelled_at={"S": moment[0].isoformat()},
+            )
+            ctx.store.client.put_item(TableName=ctx.store.table, Item=raw)
+        result = await tick(ctx, clock=clock)
+        execution, claim, node, actions = await state(ctx)
+        assert len(ctx.calls) == ordinal and len(actions) == ordinal
+        assert actions[-1].detail["startup_classification"]["failure_ordinal"] == ordinal
+        if ordinal == 2:
+            assert actions[0].detail["startup_classification"]["fingerprint"] != actions[-1].detail["startup_classification"]["fingerprint"]
+        assert node.attempts == 1 and claim.active_run_id == run
+        async with ctx.factory() as db:
+            from src.orchestration.stage_attempts import stage_attempts
+
+            assert await stage_attempts(db, org_id=ORG, node_id=node.id, action=Action.REVIEW) == 0
+        if delay is None:
+            assert result.blocked == 1 and execution.block_code == "review_bootstrap_failing"
+            assert "work_claim" in execution.block_detail and "deadline exceeded" in execution.block_detail
+            assert (await tick(ctx, clock=clock, force=False)).examined == 0
+            assert len(ctx.calls) == 3
+        else:
+            assert result.effects_succeeded == 0 and execution.status == "awaiting_external"
+            assert execution.next_check_at.replace(tzinfo=UTC) == moment[0] + timedelta(seconds=delay)
+            assert (await tick(ctx, clock=clock, force=False)).examined == 0
+            moment[0] += timedelta(seconds=delay)
+            assert (await tick(ctx, clock=clock, force=False)).effects_succeeded == 1
+            assert len(ctx.calls) == ordinal + 1
+
+
+async def test_unknown_startup_classification_keeps_reserved_attempt(cycle):
+    from src.orchestration.stage_attempts import stage_attempts, stage_counts
+
+    assert (await tick(cycle)).effects_succeeded == 1
+    async with cycle.factory() as db:
+        action = await db.scalar(select(OrchestrationAction).where(OrchestrationAction.kind == "review_cycle_dispatch"))
+        action.detail = {
+            **action.detail,
+            "startup_classification": {
+                "version": "unrecognized",
+                "failure_category": "gateway_model_policy_refusal",
+                "exemption_status": "bootstrap_exempt",
+            },
+        }
+        await db.commit()
+    async with cycle.factory() as db:
+        assert await stage_attempts(db, org_id=ORG, node_id=cycle.node.id, action=Action.REVIEW) == 1
+        assert (await stage_counts(db, org_id=ORG, node_ids=[cycle.node.id]))[cycle.node.id][Action.REVIEW.value] == 1
+
+
+async def test_worker_receipt_contradicts_startup_exemption(cycle):
+    assert (await tick(cycle)).effects_succeeded == 1
+    run = cycle.calls[-1]["message_id"]
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run}")
+    raw.update(status={"S": "cancelled"}, work_claim_cancellation={"S": "startup_deadline_exceeded"})
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    async with cycle.factory() as db:
+        db.add(
+            OrchestrationRunReport(
+                run_id=run,
+                credential_hash="a" * 64,
+                org_id=ORG,
+                flow_id=cycle.flow.id,
+                node_id=cycle.node.id,
+                attempt=1,
+                persona="agent-codex-reviewer",
+                repo=REPO,
+                installation_id=42,
+                dispatch_metadata={},
+                worker_receipt={"recorded_at": datetime.now(UTC).isoformat()},
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+        await db.commit()
+    result = await tick(cycle)
+    execution, _, node, actions = await state(cycle)
+    assert result.blocked == 1 and execution.block_code == "authority_unverifiable"
+    assert len(actions) == len(cycle.calls) == 1
+    assert "startup_classification" not in actions[0].detail
+    async with cycle.factory() as db:
+        from src.orchestration.stage_attempts import stage_attempts
+
+        assert await stage_attempts(db, org_id=ORG, node_id=node.id, action=Action.REVIEW) == 1
+
+
+@pytest.mark.parametrize("outer_timeout", [False, True])
+async def test_resume_clears_bootstrap_counter_and_dispatches_once(cycle, monkeypatch, outer_timeout):
+    from src.orchestration import controls
+    from src.orchestration.lifecycle_recovery import ResumeContinuationRequest
+    from src.orchestration.stage_attempts import stage_attempts
+
+    ctx = cycle
+    monkeypatch.setattr("src.agentauth.engine.get_engine_authority_writer", lambda: ctx.service.writer)
+    moment = [datetime.now(UTC) + timedelta(seconds=5)]
+    clock = SimpleNamespace(now=lambda: moment[0], monotonic=lambda: 0.0)
+    if outer_timeout:
+        from tests.orchestration.test_shared_lifecycle_recovery import timeout
+
+        await timeout(ctx)
+    else:
+        assert (await tick(ctx)).effects_succeeded == 1
+    for ordinal, delay in enumerate((60, 300, None), start=1):
+        run = ctx.calls[-1]["message_id"]
+        raw = ctx.store._read(f"TENANT#{ORG}", f"EXEC#{run}")
+        raw.update(
+            status={"S": "cancelled"},
+            work_claim_cancellation={"S": "startup_deadline_exceeded"},
+            work_claim_cancelled_at={"S": moment[0].isoformat()},
+        )
+        ctx.store.client.put_item(TableName=ctx.store.table, Item=raw)
+        if outer_timeout and ordinal == 1:
+            from tests.orchestration.test_shared_lifecycle_recovery import recover, request
+
+            async with ctx.factory() as db:
+                assert (await recover(db, ctx, request(run)))["resumed"] is True
+                await db.commit()
+        await tick(ctx, clock=clock)
+        if delay is not None:
+            moment[0] += timedelta(seconds=delay)
+            assert (await tick(ctx, clock=clock, force=False)).effects_succeeded == 1
+    execution, _, node, actions = await state(ctx)
+    assert execution.block_code == "review_bootstrap_failing"
+    assert len(actions) == 3 and node.attempts == 1
+    monkeypatch.setattr(
+        "src.agentauth.human_control.authorize_human_session",
+        AsyncMock(return_value=SimpleNamespace(tenant_id=ORG, user_id="human")),
+    )
+    access = SimpleNamespace(check_permission=AsyncMock(), get_user_role=AsyncMock(return_value=(SimpleNamespace(value="owner"),)))
+    request = ResumeContinuationRequest(
+        expected_attempt=1, expected_plan_version=1, expected_run_id=run, reason="Platform startup issue has been repaired"
+    )
+    results = []
+    for _ in range(2):
+        async with ctx.factory() as db:
+            results.append(
+                await controls.resume_current_continuation(
+                    node_id=node.id, body=request, current_user=SimpleNamespace(org_id=ORG), access=access, db=db
+                )
+            )
+    assert results[0]["resumed"] is True and results[1]["resumed"] is False
+    assert results[0]["decision_id"] == results[1]["decision_id"]
+    async with ctx.factory() as db:
+        resets = list((await db.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == "review_bootstrap_reset"))).all())
+        assert len(resets) == 1 and resets[0].actor_id == "human"
+        assert await stage_attempts(db, org_id=ORG, node_id=node.id, action=Action.REVIEW) == 0
+    assert (await tick(ctx, clock=clock, force=False)).effects_succeeded == 1
+    assert len(ctx.calls) == 4
+    assert (await tick(ctx, clock=clock, force=False)).effects_succeeded == 0
+    execution, _, node, actions = await state(ctx)
+    assert node.attempts == 1 and len(actions) == 4
+    async with ctx.factory() as db:
+        assert await stage_attempts(db, org_id=ORG, node_id=node.id, action=Action.REVIEW) == 1
 
 
 async def test_issued_bootstrap_authority_cannot_be_reclassified_as_startup_failure(cycle):
@@ -957,18 +1144,18 @@ async def test_startup_cancelled_review_retries_with_same_claim_and_bounded_atte
     execution, claim, node, actions = await state(cycle)
     assert node.attempts == 1 and claim.generation == 5
     assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{failed_run}")["status"] == {"S": "cancelled"}
-    if allowance == 1:
-        assert result.effects_succeeded == 0 and len(actions) == 1
-        assert execution.block_code == "attempts_exhausted"
-    else:
-        assert result.effects_succeeded == 1, (result, execution.block_detail)
-        assert len(actions) == 2 and execution.attempts == 2
-        retry = cycle.calls[-1]
-        assert retry["message_id"] != failed_run
-        assert retry["review_expect"]["author_run_id"] == cycle.root
-        assert retry["correlation"]["parent_principal"] == f"{cycle.root}#1"
-        assert claim.active_run_id == retry["message_id"]
-        assert actions[-1].detail["bootstrap_retry_of"] == failed_run
+    assert result.effects_succeeded == 0 and execution.status == "awaiting_external"
+    assert len(actions) == 1 and actions[0].detail["startup_classification"]["exemption_status"] == "bootstrap_exempt"
+    clock = SimpleNamespace(now=lambda: datetime.now(UTC) + timedelta(seconds=65), monotonic=lambda: 0.0)
+    assert (await tick(cycle, clock=clock, force=False)).effects_succeeded == 1
+    execution, claim, node, actions = await state(cycle)
+    assert len(actions) == 2 and execution.attempts == 2
+    retry = cycle.calls[-1]
+    assert retry["message_id"] != failed_run
+    assert retry["review_expect"]["author_run_id"] == cycle.root
+    assert retry["correlation"]["parent_principal"] == f"{cycle.root}#1"
+    assert claim.active_run_id == retry["message_id"]
+    assert actions[-1].detail["bootstrap_retry_of"] == failed_run
 
 
 @pytest.mark.parametrize("change", ["binding", "issued", "revoked", "unrelated_cancellation"])
@@ -988,6 +1175,13 @@ async def test_startup_retry_refuses_other_cancellations(cycle, change):
     cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
     assert (await tick(cycle)).effects_succeeded == 0
     assert len(cycle.calls) == 1
+    _, _, node, actions = await state(cycle)
+    assert "startup_classification" not in actions[0].detail
+    async with cycle.factory() as db:
+        from src.orchestration.stage_attempts import stage_attempts, stage_counts
+
+        assert await stage_attempts(db, org_id=ORG, node_id=node.id, action=Action.REVIEW) == 1
+        assert (await stage_counts(db, org_id=ORG, node_ids=[node.id]))[node.id][Action.REVIEW.value] == 1
 
 
 # --- CI-failed owned delivery hands off to repair (#7457) -----------------------

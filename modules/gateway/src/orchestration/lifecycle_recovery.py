@@ -10,7 +10,15 @@ from sqlalchemy import select, update
 
 from src.shared.models.base import utcnow
 
-from .models import DecisionKind, OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
+from .models import (
+    DecisionKind,
+    OrchestrationAcceptedPlan,
+    OrchestrationAction,
+    OrchestrationDecision,
+    OrchestrationFlow,
+    OrchestrationNode,
+    OrchestrationWorkClaim,
+)
 from .pr_bindings import active_binding_for_node, binding_scope_matches
 from .run_reports import OrchestrationRunReport, RunReportError
 from .shared_cycle import validate_current_report_assignment
@@ -39,6 +47,7 @@ async def protected_assignment(session, *, node, request):
     from .handoff import identity_for_attempt
     from .policy_admission import load_in_force_policy
     from .review_cycle_dispatch import validate_continuation_assignment
+    from .startup_recovery import is_retryable_bootstrap_failure
 
     if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() != "true":
         raise RecoveryRefusedError("protected_authority_required")
@@ -74,8 +83,11 @@ async def protected_assignment(session, *, node, request):
         not raw
         or raw.get("persona") != {"S": "agent-codex-reviewer"}
         or raw.get("orchestration_continuation_action") != {"S": "review"}
-        or raw.get("status") != {"S": "completed"}
-        or raw.get("terminal_outcome", {}).get("S") not in {"complete", "failed"}
+        or not (
+            raw.get("status") == {"S": "completed"}
+            and raw.get("terminal_outcome", {}).get("S") in {"complete", "failed"}
+            or is_retryable_bootstrap_failure(raw)
+        )
     ):
         raise RecoveryRefusedError("reviewer_exit_unverified")
     try:
@@ -158,6 +170,89 @@ async def resume_continuation(session, *, org_id, node_id, actor_id, actor_role,
         .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
         .limit(1)
     )
+    if plan is not None and (plan.plan_document or {}).get("execution_continuation") is None and node.state == "running":
+        from .execution_state import BlockCode, ExecutionStatus, OutcomeKind, PhaseAdvance
+        from .execution_store import advance_execution, load_execution
+        from .review_cycle import DISPATCH_KIND
+        from .review_cycle_dispatch import continuation_run_id
+
+        latest = await session.scalar(
+            select(OrchestrationAction)
+            .where(
+                OrchestrationAction.org_id == org_id,
+                OrchestrationAction.execution_id == execution.id,
+                OrchestrationAction.kind == DISPATCH_KIND,
+            )
+            .order_by(OrchestrationAction.created_at.desc(), OrchestrationAction.id.desc())
+            .limit(1)
+        )
+        if latest is not None and continuation_run_id(latest.operation_key) == row.run_id:
+            previous = await session.scalar(
+                select(OrchestrationDecision)
+                .where(
+                    OrchestrationDecision.org_id == org_id,
+                    OrchestrationDecision.node_id == node_id,
+                    OrchestrationDecision.kind == "review_bootstrap_reset",
+                )
+                .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+                .limit(1)
+            )
+            if (
+                previous is not None
+                and (previous_data := json.loads(previous.reason)).get("execution_id") == execution.id
+                and previous_data.get("last_action_key") == latest.operation_key
+            ):
+                return {"node_id": node_id, "run_id": row.run_id, "attempt": node.attempts, "resumed": False, "decision_id": previous.id}
+        if (
+            last
+            and last.kind == DecisionKind.NODE_RESUMED.value
+            and (execution.block is None or execution.block.code is not BlockCode.REVIEW_BOOTSTRAP_FAILING)
+        ):
+            return {"node_id": node_id, "run_id": row.run_id, "attempt": node.attempts, "resumed": False, "decision_id": last.id}
+        loaded = await load_execution(session, identity=identity, for_update=True)
+        if (
+            loaded is None
+            or loaded.record is None
+            or loaded.record.block is None
+            or loaded.record.block.code is not BlockCode.REVIEW_BOOTSTRAP_FAILING
+            or latest is None
+            or continuation_run_id(latest.operation_key) != row.run_id
+            or (latest.detail or {}).get("startup_classification", {}).get("exemption_status") != "bootstrap_exempt"
+        ):
+            raise RecoveryRefusedError("review_bootstrap_block_changed")
+        result = await advance_execution(
+            session,
+            identity=identity,
+            advance=PhaseAdvance(
+                phase=loaded.record.phase,
+                status=ExecutionStatus.RUNNABLE,
+                expected_revision=loaded.record.revision,
+                next_check_at=utcnow(),
+            ),
+        )
+        if result.record is None or result.kind is not OutcomeKind.APPLIED:
+            raise RecoveryRefusedError("review_bootstrap_block_changed")
+        decision = OrchestrationDecision(
+            org_id=org_id,
+            flow_id=node.flow_id,
+            node_id=node.id,
+            kind="review_bootstrap_reset",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            actor_kind=ActorKind.HUMAN.value,
+            reason=json.dumps(
+                {
+                    "mode": "review_bootstrap_reset",
+                    "reason": request.reason,
+                    "run_id": row.run_id,
+                    "execution_id": execution.id,
+                    "last_action_key": latest.operation_key,
+                }
+            ),
+        )
+        session.add(decision)
+        await session.flush()
+        return {"node_id": node_id, "run_id": row.run_id, "attempt": node.attempts, "resumed": True, "decision_id": decision.id}
     if node.state == "running" and last and last.kind == DecisionKind.NODE_RESUMED.value:
         return {"node_id": node_id, "run_id": row.run_id, "attempt": node.attempts, "resumed": False, "decision_id": last.id}
     if node.state != "failed" or last is None or last.kind != DecisionKind.NODE_STALLED.value or last.to_state != "failed":

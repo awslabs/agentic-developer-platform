@@ -722,6 +722,7 @@ export type BlockCode =
   | 'human_gate_required'
   | 'human_input_required'
   | 'attempts_exhausted'
+  | 'review_bootstrap_failing'
   | 'dependency_unmet'
   | 'credential_unavailable'
   | 'authority_unverifiable'

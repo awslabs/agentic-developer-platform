@@ -1,0 +1,633 @@
+{
+  "version": 2,
+  "issue": 7559,
+  "updated_at": "2026-10-13T12:32:36.324Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep startup-only failures out of the review attempt allowance",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Back off and show why repeated reviewer startup fails",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Resume a repaired cycle exactly once without erasing history",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Preserve timeout recovery alongside bootstrap retry recovery",
+      "status": "done",
+      "taskIds": [
+        "R1-c1",
+        "R1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Preserve legacy gate behavior when integrating the current base",
+      "status": "done",
+      "taskIds": [
+        "R2-c1",
+        "R2-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Integrate the current base without losing recovery or authorization safeguards",
+      "status": "done",
+      "taskIds": [
+        "R3-c1",
+        "R3-t1",
+        "R4-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Certify reviewer startup exemptions from trusted gateway evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/startup_recovery.py",
+        "modules/gateway/src/orchestration/review_cycle_dispatch.py"
+      ],
+      "note": "Existing implementation preserved; review-cycle tests passed in the current 157-test run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep startup-only failures out of the review attempt allowance"
+      },
+      "commits": [
+        "a8be89a"
+      ],
+      "started_at": "2026-10-13T06:02:50.089Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; review-cycle tests passed in the current 157-test run."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Exclude certified startup actions from stage authorization and display counts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/stage_attempts.py"
+      ],
+      "note": "Existing completion preserved; accounting cases passed in the current review-cycle suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep startup-only failures out of the review attempt allowance"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Existing completion preserved; accounting cases passed in the current review-cycle suite."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Gateway orchestration tests for certified failure and due retry",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py"
+      ],
+      "note": "Passed in the current 157-test affected suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep startup-only failures out of the review attempt allowance"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 157-test affected suite."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Gateway negative tests for missing or contradictory authority evidence",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py"
+      ],
+      "note": "Passed in the current 157-test affected suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep startup-only failures out of the review attempt allowance"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 157-test affected suite."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist bounded startup streak and retry schedule",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/review_cycle.py",
+        "modules/gateway/src/orchestration/review_cycle_dispatch.py"
+      ],
+      "note": "Existing implementation preserved; backoff and third-failure blocking tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Back off and show why repeated reviewer startup fails"
+      },
+      "commits": [
+        "1dab05e"
+      ],
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; backoff and third-failure blocking tests passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose the startup block cause and retry due time through execution progress",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/execution_state.py",
+        "modules/gateway/frontend/src/components/orchestration/ExecutionProgress.tsx",
+        "modules/gateway/frontend/src/types/orchestration.ts"
+      ],
+      "note": "Prior completion preserved; frontend unchanged and not retested in this pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Back off and show why repeated reviewer startup fails"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; frontend unchanged and not retested in this pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Frozen-clock orchestration test for three failures and blocked fourth dispatch",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py",
+        "modules/gateway/frontend/src/__tests__/components/orchestration/ExecutionProgress.test.tsx"
+      ],
+      "note": "Backend cases passed in the current run; prior frontend completion preserved, not rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Back off and show why repeated reviewer startup fails"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Backend cases passed in the current run; prior frontend completion preserved, not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Orchestration negative tests for duplicate observers and rotating causes",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py"
+      ],
+      "note": "Passed in the current 157-test affected suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Back off and show why repeated reviewer startup fails"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 157-test affected suite."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Record an authorized startup-streak reset on resume",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/lifecycle_recovery.py"
+      ],
+      "note": "Existing startup-reset and timeout-recovery repairs preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume a repaired cycle exactly once without erasing history"
+      },
+      "commits": [
+        "a03867b"
+      ],
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Existing startup-reset and timeout-recovery repairs preserved."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Recovery-route integration test for repeated resume calls",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py"
+      ],
+      "note": "Passed with and without an earlier timeout recovery in the current run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume a repaired cycle exactly once without erasing history"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Passed with and without an earlier timeout recovery in the current run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire attested classification into live reviewer observation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/review_cycle_dispatch.py"
+      ],
+      "note": "Existing implementation preserved; no live observation claimed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep startup-only failures out of the review attempt allowance"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; no live observation claimed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Reviewer dispatch integration test for unchanged charged attempts",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py"
+      ],
+      "note": "Passed using the PostgreSQL fixture in the current run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep startup-only failures out of the review attempt allowance"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Passed using the PostgreSQL fixture in the current run."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Wire durable streak limit into tick dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/review_cycle.py"
+      ],
+      "note": "Existing implementation preserved; tick integration tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Back off and show why repeated reviewer startup fails"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; tick integration tests passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Reviewer tick integration test for blocked fourth dispatch",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py"
+      ],
+      "note": "Passed in the current 157-test affected suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Back off and show why repeated reviewer startup fails"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the current 157-test affected suite."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire resume reset to one new review action",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/lifecycle_recovery.py",
+        "modules/gateway/src/orchestration/review_cycle_dispatch.py"
+      ],
+      "note": "Existing implementation preserved; single-successor integration tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume a repaired cycle exactly once without erasing history"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; single-successor integration tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Resume endpoint integration test for single dispatch",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_review_cycle.py"
+      ],
+      "note": "Current tests confirm duplicate requests retain one reset decision and one successor dispatch.",
+      "planStep": {
+        "id": "P3",
+        "title": "Resume a repaired cycle exactly once without erasing history"
+      },
+      "started_at": "2026-10-13T06:16:08.191Z",
+      "finished_at": "2026-10-13T06:16:08.191Z",
+      "run_id": "18e61872-ec76-5484-b223-1c98dd0d009c",
+      "attempt": 1,
+      "checkpoint_note": "Current tests confirm duplicate requests retain one reset decision and one successor dispatch."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "AC-03 and existing timeout-recovery compatibility",
+      "title": "Restore idempotent protected timeout recovery without bypassing bootstrap resets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/lifecycle_recovery.py"
+      ],
+      "note": "Prior repair preserved unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve timeout recovery alongside bootstrap retry recovery"
+      },
+      "started_at": "2026-10-13T11:10:32.011Z",
+      "finished_at": "2026-10-13T11:10:32.011Z",
+      "run_id": "32fd744e-a1b3-5666-860a-51854eace1be",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved unchanged."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "Reported CI regression and prepared-base compatibility",
+      "title": "Verify duplicate recovery, bootstrap resets, and integrated base behavior",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_protected_lifecycle_recovery.py",
+        "modules/gateway/tests/orchestration/test_review_cycle.py",
+        "modules/gateway/tests/orchestration/test_execution_read.py",
+        "modules/gateway/tests/orchestration/test_review_recovery_routes.py",
+        "modules/gateway/tests/orchestration/test_protected_review_recovery.py",
+        "modules/gateway/tests/orchestration/test_shared_lifecycle_recovery.py",
+        "modules/gateway/tests/orchestration/test_shared_review_recovery.py",
+        "modules/gateway/tests/agentauth/test_bootstrap_routes.py"
+      ],
+      "note": "Prior broader verification preserved. Review-cycle and protected lifecycle-recovery suites passed again in the current 157-test run; remaining suites were not rerun.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve timeout recovery alongside bootstrap retry recovery"
+      },
+      "started_at": "2026-10-13T11:10:32.011Z",
+      "finished_at": "2026-10-13T11:10:32.011Z",
+      "run_id": "32fd744e-a1b3-5666-860a-51854eace1be",
+      "attempt": 1,
+      "checkpoint_note": "Prior broader verification preserved. Review-cycle and protected lifecycle-recovery suites passed again in the current 157-test run; remaining suites were not rerun."
+    },
+    {
+      "id": "R2-c1",
+      "kind": "code",
+      "criterion": "Required-check failure and current-base compatibility",
+      "title": "Preserve legacy evaluation gates without weakening policy-bound evidence checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/adapters/github_comments.py",
+        "modules/gateway/src/orchestration/gate_execution.py"
+      ],
+      "note": "Prior repair preserved; legacy compatibility remains supplied by the shared validator, including policy-history and retained-evidence safeguards.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve legacy gate behavior when integrating the current base"
+      },
+      "started_at": "2026-10-13T12:01:17.703Z",
+      "finished_at": "2026-10-13T12:01:17.703Z",
+      "run_id": "32fd744e-a1b3-5666-860a-51854eace1be",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; legacy compatibility remains supplied by the shared validator, including policy-history and retained-evidence safeguards."
+    },
+    {
+      "id": "R2-t1",
+      "kind": "test",
+      "criterion": "Required-check failure and current-base compatibility",
+      "title": "Verify legacy previews and approvals alongside fail-closed policy checks",
+      "status": "done",
+      "covers": [
+        "R2-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_engine_execution.py",
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Engine-execution tests passed in this run. Prior evaluation-controller verification preserved; its suite and the earlier packaging-interpreter limitation were not retested.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve legacy gate behavior when integrating the current base"
+      },
+      "started_at": "2026-10-13T12:01:17.703Z",
+      "finished_at": "2026-10-13T12:01:17.703Z",
+      "run_id": "32fd744e-a1b3-5666-860a-51854eace1be",
+      "attempt": 1,
+      "checkpoint_note": "Engine-execution tests passed in this run. Prior evaluation-controller verification preserved; its suite and the earlier packaging-interpreter limitation were not retested."
+    },
+    {
+      "id": "R3-c1",
+      "kind": "code",
+      "criterion": "Current-base conflict resolution and authorization compatibility",
+      "title": "Reconcile gate recovery with the base's policy-history safeguards",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/gate_execution.py",
+        "modules/gateway/src/orchestration/adapters/github_comments.py",
+        "modules/gateway/tests/orchestration/test_engine_execution.py",
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Prior repair at feec216 preserved; this pass required no additional production-code changes.",
+      "planStep": {
+        "id": "P6",
+        "title": "Integrate the current base without losing recovery or authorization safeguards"
+      },
+      "started_at": "2026-10-13T12:26:54.641Z",
+      "finished_at": "2026-10-13T12:26:54.641Z",
+      "run_id": "32fd744e-a1b3-5666-860a-51854eace1be",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair at feec216 preserved; this pass required no additional production-code changes."
+    },
+    {
+      "id": "R3-t1",
+      "kind": "test",
+      "criterion": "Current-base conflict resolution and authorization compatibility",
+      "title": "Verify policy-removal refusal and retained recovery and archive safeguards",
+      "status": "done",
+      "covers": [
+        "R3-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py",
+        "modules/gateway/tests/orchestration/test_engine_execution.py",
+        "modules/gateway/tests/orchestration/test_gate_execution.py",
+        "modules/gateway/tests/orchestration/test_review_cycle.py",
+        "modules/gateway/tests/orchestration/test_protected_lifecycle_recovery.py",
+        "modules/gateway/tests/orchestration/test_flow_archive_admission.py",
+        "modules/gateway/tests/orchestration/test_flow_archive_authorization.py",
+        "modules/gateway/tests/orchestration/test_flow_archive_race_postgres.py"
+      ],
+      "note": "Prior policy-removal regression and 397-test verification preserved, not repeated in full. Engine-execution, review-cycle, and protected lifecycle-recovery suites passed in this run.",
+      "planStep": {
+        "id": "P6",
+        "title": "Integrate the current base without losing recovery or authorization safeguards"
+      },
+      "started_at": "2026-10-13T12:26:54.641Z",
+      "finished_at": "2026-10-13T12:26:54.641Z",
+      "run_id": "32fd744e-a1b3-5666-860a-51854eace1be",
+      "attempt": 1,
+      "checkpoint_note": "Prior policy-removal regression and 397-test verification preserved, not repeated in full. Engine-execution, review-cycle, and protected lifecycle-recovery suites passed in this run."
+    },
+    {
+      "id": "R4-t1",
+      "kind": "test",
+      "criterion": "Prepared-base conflict resolution and reviewer-check compatibility",
+      "title": "Resolve equivalent preview assertions and verify incoming reviewer diagnostics",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_engine_execution.py",
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py",
+        "modules/gateway/tests/orchestration/test_review_cycle.py",
+        "modules/gateway/tests/orchestration/test_protected_lifecycle_recovery.py"
+      ],
+      "note": "Retained the full-response preview assertion, which subsumes both incoming assertions. All four suites passed: 157 tests using uv, Python 3.12, and the dev dependencies. Ruff lint/format and diff checks passed; no unmerged entries or unstaged changes remain.",
+      "planStep": {
+        "id": "P6",
+        "title": "Integrate the current base without losing recovery or authorization safeguards"
+      },
+      "started_at": "2026-10-13T12:32:36.324Z",
+      "finished_at": "2026-10-13T12:32:36.324Z",
+      "run_id": "32fd744e-a1b3-5666-860a-51854eace1be",
+      "attempt": 1,
+      "checkpoint_note": "Retained the full-response preview assertion, which subsumes both incoming assertions. All four suites passed: 157 tests using uv, Python 3.12, and the dev dependencies. Ruff lint/format and diff checks passed; no unmerged entries or unstaged changes remain."
+    }
+  ]
+}
