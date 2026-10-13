@@ -71,7 +71,10 @@ def _approved_archive_url(value: str) -> bool:
         and not parsed.password
         and not parsed.fragment
         and port in (None, 443)
-        and (host.endswith(".blob.core.windows.net") or host == "pipelines.actions.githubusercontent.com")
+        # GitHub serves run-log archives from rotating hosts under
+        # actions.githubusercontent.com (pipelines.*, results-receiver.*) or Azure
+        # blob storage; pinning one hostname refused every log read in October 2026.
+        and (host.endswith(".blob.core.windows.net") or host == "actions.githubusercontent.com" or host.endswith(".actions.githubusercontent.com"))
     )
 
 

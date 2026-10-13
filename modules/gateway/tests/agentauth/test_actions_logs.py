@@ -158,7 +158,14 @@ async def fetch_provider_logs(state):
 
 
 @pytest.mark.parametrize("follow_redirects", [False, True])
-@pytest.mark.parametrize("location", ["https://pipelines.actions.githubusercontent.com/logs", "https://example.blob.core.windows.net/logs"])
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://pipelines.actions.githubusercontent.com/logs",
+        "https://results-receiver.actions.githubusercontent.com/logs",
+        "https://example.blob.core.windows.net/logs",
+    ],
+)
 async def test_real_provider_redirected_logs_are_reauthorized_and_masked(log_provider, location, follow_redirects):
     log_provider.location = location
     log_provider.provider.client.follow_redirects = follow_redirects
