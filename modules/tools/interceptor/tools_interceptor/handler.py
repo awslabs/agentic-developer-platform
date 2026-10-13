@@ -125,6 +125,14 @@ def handler(event, context):
             return _deny(request, reason)
         if response:
             gateway_response = mcp["gatewayResponse"]
+            if gateway_response.get("isStreamingResponse") is True and gateway_response.get("body") is None:
+                # Streaming: the first response event carries only the HTTP
+                # envelope (statusCode, headers); every JSON-RPC frame follows in
+                # later invocations, each bound and stamped below. Pass the
+                # envelope through unchanged — there is no payload to inspect.
+                LOGGER.info("Tool interceptor response envelope allowed: receipt=%s method=%s", claims["receipt_id"], claims.get("method"))
+                transformed = {field: gateway_response[field] for field in ("statusCode", "headers") if field in gateway_response}
+                return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": transformed}}
             body = gateway_response["body"]
             if (gateway_response.get("statusCode") == 403
                     and claims["tool"].startswith("knowledge___")
