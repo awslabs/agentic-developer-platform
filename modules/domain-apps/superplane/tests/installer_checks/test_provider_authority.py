@@ -1390,3 +1390,100 @@ def test_access_inventory_rotation_refuses_additional_changes(setup, fault):
     with pytest.raises((ValueError, RuntimeError)):
         setup.run(**args)
     assert setup.state.writes == 1
+
+
+def access_entry_tag_rotation(setup):
+    previous, snapshot, arn = access_inventory_rotation(setup)
+    setup.run(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_access_inventory_version="v2",
+        check_only=False,
+    )
+    previous = copy.deepcopy(setup.doc)
+    snapshot = copy.deepcopy(setup.state.network_policy)
+    live = copy.deepcopy(snapshot)
+    live["managed"][arn]["version"] = "v3"
+    live["managed"][arn]["document"]["Statement"][0]["Action"].append("eks:TagResource")
+    setup.state.network_policy = live
+    setup.doc["authority"].update(
+        generation=3, policy_sha256=owner.contract().digest(live)
+    )
+    return previous, snapshot, arn
+
+
+def test_access_entry_tags_rotation_preserves_scope_and_recovers_lost_reply(setup):
+    previous, snapshot, arn = access_entry_tag_rotation(setup)
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_access_entry_tags_version="v3",
+    )
+    assert setup.run(**args)["state"] == "rotation-reviewed"
+    setup.state.lose_reply = True
+    with pytest.raises(RuntimeError):
+        setup.run(**args, check_only=False)
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.state.writes == 3
+    assert snapshot["managed"][arn]["version"] == "v2"
+    assert setup.doc["authority"]["expires_at"] == previous["authority"]["expires_at"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "write",
+        "other-cluster",
+        "node-entry",
+        "agent-tag",
+        "trust",
+        "other-shard",
+        "old-version",
+        "renew",
+        "other-repair",
+        "concurrent",
+        "snapshot",
+    ],
+)
+def test_access_entry_tags_rotation_refuses_additional_changes(setup, fault):
+    previous, snapshot, arn = access_entry_tag_rotation(setup)
+    live = setup.state.network_policy
+    statement = live["managed"][arn]["document"]["Statement"][0]
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_access_entry_tags_version="v3",
+        check_only=False,
+    )
+    if fault == "write":
+        statement["Action"].append("eks:UpdateAccessEntry")
+    elif fault == "other-cluster":
+        statement["Resource"] = "*"
+    elif fault == "node-entry":
+        statement["Resource"] = [
+            statement["Resource"][0].rsplit("/", 2)[0] + "/node-role/*"
+        ]
+    elif fault == "agent-tag":
+        del statement["Condition"]
+    elif fault == "trust":
+        live["trust"]["Statement"].append(
+            {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": "*"}
+        )
+    elif fault == "other-shard":
+        live["managed"][next(k for k in live["managed"] if k != arn)]["version"] = "v9"
+    elif fault == "old-version":
+        args["repair_access_entry_tags_version"] = "v2"
+    elif fault == "renew":
+        args["renew"] = True
+    elif fault == "other-repair":
+        args["repair_access_inventory_version"] = "v3"
+    elif fault == "concurrent":
+        setup.state.items[setup.doc["authority"]["credential_id"]]["revision"]["S"] = (
+            "f" * 64
+        )
+    elif fault == "snapshot":
+        snapshot["managed"][arn]["version"] = "v9"
+    setup.doc["authority"]["policy_sha256"] = owner.contract().digest(live)
+    with pytest.raises((ValueError, RuntimeError)):
+        setup.run(**args)
+    assert setup.state.writes == 2

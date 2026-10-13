@@ -62,7 +62,9 @@ locals {
         Condition = { StringEquals = merge(local.owned_request, local.operation, { "eks:principalArn" = sort(tolist(var.execution.actor_role_arns)), "eks:accessEntryType" = "STANDARD" }) }
       },
       {
-        Effect    = "Allow", Action = ["eks:ListAssociatedAccessPolicies", "eks:DeleteAccessEntry", "eks:DisassociateAccessPolicy"]
+        # Tagged CreateAccessEntry also checks TagResource on this entry ARN.
+        # The create action above independently requires the exact ownership tags.
+        Effect    = "Allow", Action = ["eks:ListAssociatedAccessPolicies", "eks:DeleteAccessEntry", "eks:DisassociateAccessPolicy", "eks:TagResource"]
         Resource  = [for arn in var.execution.actor_role_arns : "${local.eks_prefix}:access-entry/${local.workspace_name}/role/${var.account_id}/${basename(arn)}/*"]
         Condition = { StringEquals = local.operation }
       },

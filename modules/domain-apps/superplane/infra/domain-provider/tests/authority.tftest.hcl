@@ -82,8 +82,11 @@ run "active_policy" {
         Resource  = "${local.eks_prefix}:access-entry/${local.workspace_name}/*"
         Condition = { StringEquals = local.operation }
       }) &&
-      jsonencode(local.execution_policy.Statement[11].Action) == jsonencode(["eks:ListAssociatedAccessPolicies", "eks:DeleteAccessEntry", "eks:DisassociateAccessPolicy"]) &&
-      toset(local.execution_policy.Statement[11].Resource) == toset([for arn in var.execution.actor_role_arns : "${local.eks_prefix}:access-entry/${local.workspace_name}/role/${var.account_id}/${basename(arn)}/*"])
+      jsonencode(local.execution_policy.Statement[11].Action) == jsonencode(["eks:ListAssociatedAccessPolicies", "eks:DeleteAccessEntry", "eks:DisassociateAccessPolicy", "eks:TagResource"]) &&
+      toset(local.execution_policy.Statement[11].Resource) == toset([for arn in var.execution.actor_role_arns : "${local.eks_prefix}:access-entry/${local.workspace_name}/role/${var.account_id}/${basename(arn)}/*"]) &&
+      local.execution_policy.Statement[10].Condition.StringEquals["aws:RequestTag/OrgId"] == var.org_id &&
+      local.execution_policy.Statement[10].Condition.StringEquals["aws:RequestTag/WorkspaceId"] == var.workspace_id &&
+      toset(local.execution_policy.Statement[10].Condition.StringEquals["eks:principalArn"]) == var.execution.actor_role_arns
     )
     error_message = "Node and other principal entries need exact-cluster description; mutations must remain restricted to the bootstrap actors."
   }

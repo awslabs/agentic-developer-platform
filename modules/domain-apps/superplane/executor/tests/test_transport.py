@@ -205,9 +205,10 @@ async def test_unbound_transport_is_limited_to_actual_bootstrap_paths(tmp_path):
     "route,read_timeout",
     [
         ("provider-session", 25),
-        ("authority", 10),
+        ("authority", 25),
         ("provider-preflight", 25),
         ("recovery/lifecycle", 25),
+        ("task/acquire", 15),
     ],
 )
 @pytest.mark.parametrize("failure", [None, "refused", "timeout"])
