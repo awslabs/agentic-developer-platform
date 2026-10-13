@@ -155,4 +155,62 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
         assert lease.max_attempts == bootstrap.grant.lease.max_attempts
         assert lease.attempts == bootstrap.grant.lease.attempts + 1
 
+        # A second interrupted call needs a new proof/decision. The existing
+        # worker follows the latest receipt while retaining both earlier paths.
+        async def fresh_proof(*args):
+            proof = await prove(*args)
+            proof["owner_evidence_id"] = "second-owner-proof"
+            proof["owner_evidence"]["record_id"] = "second-owner-proof"
+            return proof
+
+        async with harness.connect() as connection:
+            await connection.execute(
+                "UPDATE harness_operation_leases SET expires_at=now()-interval '1 hour',"
+                "runtime_deadline=now()-interval '1 hour' WHERE operation_id=$1",
+                oid,
+            )
+            version = await connection.fetchval(
+                "SELECT version FROM harness_operations WHERE operation_id=$1", oid
+            )
+            second = await recover_uncredentialed(
+                connection,
+                principal=_principal(),
+                operation_id=oid,
+                expected_version=version,
+                reauthorization_id="second-bootstrap-decision",
+                authorize=authorize,
+                prove_not_started=fresh_proof,
+                recovery_scope="unstarted-bootstrap",
+            )
+        third = await harness.lease(oid, holder="third", attempt="third")
+        current.grant = ExecutionGrant(_principal(third.holder), third)
+        with pytest.raises(Exception):
+            await runtime.run_lifecycle(current, scenario.context)
+        assert len(scenario.bootstrap_calls) == 3
+        paths = [call[6].directory for call in scenario.bootstrap_calls]
+        assert len(set(paths)) == 3 and all(path.is_dir() for path in paths)
+        assert third.attempts == bootstrap.grant.lease.attempts + 2
+        assert third.max_attempts == bootstrap.grant.lease.max_attempts
+        async with harness.connect() as connection:
+            calls = await connection.fetch(
+                "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1 "
+                "ORDER BY fence_token",
+                oid,
+            )
+            assert [call["stage"] for call in calls] == [
+                "reconciled",
+                "reconciled",
+                "intended",
+            ]
+            assert calls[-1]["idempotency_key"] == second["replacement_key"]
+            assert (
+                dict(
+                    await connection.fetchrow(
+                        "SELECT * FROM harness_approval_consumption WHERE operation_id=$1",
+                        oid,
+                    )
+                )
+                == original
+            )
+
     harness.run(run())

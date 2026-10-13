@@ -4,8 +4,8 @@ locals {
   policy_shard_indexes = {
     network          = concat(range(2, 6), range(37, 45), [47])
     identity         = concat(range(13, 23), [52])
-    lifecycle        = concat(range(6, 13), [23, 24, 25, 45, 46])
-    state-validation = concat([0, 1], range(26, 37), range(48, 52), local.cross_region_management ? [53] : [])
+    lifecycle        = concat(range(6, 13), [23, 24, 25, 45, 46, 53])
+    state-validation = concat([0, 1], range(26, 37), range(48, 52), local.cross_region_management ? [54] : [])
   }
 
   cross_region_management = var.management_region != null && var.management_region != var.aws_region
@@ -62,7 +62,7 @@ locals {
         Condition = { StringEquals = merge(local.owned_request, local.operation, { "eks:principalArn" = sort(tolist(var.execution.actor_role_arns)), "eks:accessEntryType" = "STANDARD" }) }
       },
       {
-        Effect    = "Allow", Action = ["eks:DescribeAccessEntry", "eks:ListAssociatedAccessPolicies", "eks:DeleteAccessEntry", "eks:DisassociateAccessPolicy"]
+        Effect    = "Allow", Action = ["eks:ListAssociatedAccessPolicies", "eks:DeleteAccessEntry", "eks:DisassociateAccessPolicy"]
         Resource  = [for arn in var.execution.actor_role_arns : "${local.eks_prefix}:access-entry/${local.workspace_name}/role/${var.account_id}/${basename(arn)}/*"]
         Condition = { StringEquals = local.operation }
       },
@@ -115,6 +115,12 @@ locals {
         # Provisioning may inspect it, but must never create or manage it.
         Effect   = "Allow", Action = ["iam:GetRole"]
         Resource = "arn:aws:iam::${var.account_id}:role/aws-service-role/eks-nodegroup.amazonaws.com/AWSServiceRoleForAmazonEKSNodegroup"
+        }, {
+        # Cleanup safety inventories every principal, including EKS-managed node
+        # entries. Reading an entry must not grant mutation of that principal.
+        Effect    = "Allow", Action = ["eks:DescribeAccessEntry"]
+        Resource  = "${local.eks_prefix}:access-entry/${local.workspace_name}/*"
+        Condition = { StringEquals = local.operation }
       }], local.cross_region_management ? [
       { Effect = "Allow", Action = ["ec2:DescribeNatGateways"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.management_region } } }
     ] : [])))

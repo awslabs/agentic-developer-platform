@@ -392,10 +392,7 @@ async def recover_uncredentialed(
                 raise OperationRefused(
                     "original operation already used its credential recovery"
                 )
-            if receipts and recovery_scope in {
-                "partial-apply-repair",
-                "unstarted-bootstrap",
-            }:
+            if receipts and recovery_scope == "partial-apply-repair":
                 raise OperationRefused(
                     "partial apply repair already has its single immutable receipt"
                 )
@@ -588,6 +585,24 @@ async def recover_uncredentialed(
                                 "repeated completion requires fresh proof "
                                 "of the identical saved plan"
                             )
+            if recovery_scope == "unstarted-bootstrap":
+                # Every stopped attempt needs its own protected source proof and
+                # human decision. Preserve the complete receipt chain and the
+                # unchanged apply artifact; never extend the attempt ceiling.
+                for item in receipts:
+                    prior = json.loads(item["proof"])
+                    if (
+                        item["recovery_scope"] != recovery_scope
+                        or prior["owner_evidence_id"] == proof["owner_evidence_id"]
+                        or any(
+                            prior[key] != proof[key]
+                            for key in ("source_artifact_id", "source_artifact_sha256")
+                        )
+                    ):
+                        raise OperationRefused(
+                            "bootstrap retry requires fresh proof "
+                            "of the unchanged apply"
+                        )
             ceiling = lease["max_attempts"]
             extension = proof.get("attempt_extension")
             if extension is not None:

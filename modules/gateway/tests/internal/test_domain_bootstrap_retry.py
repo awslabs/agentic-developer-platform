@@ -145,14 +145,15 @@ async def bootstrap_interrupted(recovery, db_session, monkeypatch):
     return paid, body, credential, lease, db_session
 
 
-@pytest.fixture
-async def unstarted_bootstrap(bootstrap_interrupted, monkeypatch):
+@pytest.fixture(params=[0, 1])
+async def unstarted_bootstrap(bootstrap_interrupted, monkeypatch, request):
     from src.internal import domain_bootstrap_recovery as planning
     from src.internal.domain_operation_dispatch import paid_operation
     from src.internal.domain_operation_store import binding_for
-    from src.shared.domain_bootstrap_boundary import SOURCE_HASHES, SOURCE_IMAGE_DIGEST, SOURCE_REVISION
+    from src.shared.domain_bootstrap_boundary import QUALIFIED_SOURCES
     from src.shared.domain_bootstrap_recovery import record_id, validate
 
+    image, source = list(QUALIFIED_SOURCES.items())[request.param]
     paid, body, _, lease, db = bootstrap_interrupted
     async with paid.connect() as connection:
         await connection.execute("UPDATE operation_reauthorizations SET scope='unstarted-bootstrap'")
@@ -167,8 +168,8 @@ async def unstarted_bootstrap(bootstrap_interrupted, monkeypatch):
     evidence.update(
         version=1,
         evidence_kind="bootstrap-journal-barrier-v1",
-        source_revision=SOURCE_REVISION,
-        source_hashes=dict(SOURCE_HASHES),
+        source_revision=source["revision"],
+        source_hashes=dict(source["hashes"]),
         source_pod_uid=record.workload_binding,
         source_audit={"creation_event_id": "create", "terminal_event_ids": ["done"]},
         policy_sha256="e" * 64,
@@ -181,7 +182,7 @@ async def unstarted_bootstrap(bootstrap_interrupted, monkeypatch):
         storage_uid="original-claim",
         volume_uid="original-volume",
         inspection_sha256="a" * 64,
-        source_image="qualified@" + SOURCE_IMAGE_DIGEST,
+        source_image="qualified@" + image,
         checked_at=now.isoformat(),
         expires_at=(now + timedelta(minutes=30)).isoformat(),
         credential_id="spda1:10000000-0000-0000-0000-000000000001",

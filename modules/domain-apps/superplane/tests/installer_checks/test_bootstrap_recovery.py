@@ -12,6 +12,7 @@ from workspace_provisioning.tests.test_lifecycle_policy import policy
 from .test_provider_authority import setup as setup
 
 
+@pytest.mark.parametrize("source_number", [0, 1])
 @pytest.mark.parametrize(
     "fault",
     [
@@ -26,11 +27,12 @@ from .test_provider_authority import setup as setup
     ],
 )
 def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
-    setup, monkeypatch, fault
+    setup, monkeypatch, fault, source_number
 ):
     setup.run(check_only=False)
     before = setup.state.writes
     boundary = owner.source_contract()
+    image, qualified = list(boundary.QUALIFIED_SOURCES.items())[source_number]
     doc = setup.doc
     authority = doc["authority"]
     original = {
@@ -66,7 +68,7 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
         cluster_endpoint_public_access_cidrs=["52.22.137.37/32"],
     )
     worker = {
-        "image": "registry/worker@" + boundary.SOURCE_IMAGE_DIGEST,
+        "image": "registry/worker@" + image,
         "env": [
             {
                 "name": "SUPERPLANE_LIFECYCLE_POLICY_FILE",
@@ -118,7 +120,7 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
             },
         },
     }
-    hashes = copy.deepcopy(boundary.SOURCE_HASHES)
+    hashes = copy.deepcopy(qualified["hashes"])
     if fault == "worker-active":
         objects["pods"]["items"] = [{"status": {"phase": "Running"}}]
     elif fault == "dispatch-active":
