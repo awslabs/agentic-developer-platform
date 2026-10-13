@@ -1,0 +1,599 @@
+{
+  "version": 2,
+  "issue": 7385,
+  "updated_at": "2026-10-13T12:24:23.152Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "evidence",
+      "title": "Give reviewers the actual cause of failed checks across repository types",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "safety",
+      "title": "Keep failure evidence safe, small and properly authorized",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c3",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "handoff",
+      "title": "Deliver verified code and leave live acceptance to the deployment owner",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t2",
+        "SCN-03-t2",
+        "CI-base-c1",
+        "CI-base-t1"
+      ],
+      "completed": 6,
+      "total": 8
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Correlate annotations and failed job evidence with the exact check head and attempt",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/ci_failure_evidence.py"
+      ],
+      "note": "Implementation preserved; correlation and reserved failed-step regressions pass.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Give reviewers the actual cause of failed checks across repository types"
+      },
+      "commits": [
+        "5cd8697"
+      ],
+      "started_at": "2026-10-13T06:02:48.190Z",
+      "finished_at": "2026-10-13T06:06:38.526Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; correlation and reserved failed-step regressions pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Wire correlated failure evidence into the existing reviewer checks response",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/reviewer_checks.py"
+      ],
+      "note": "Endpoint regressions pass on the resolved prepared merge.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Give reviewers the actual cause of failed checks across repository types"
+      },
+      "started_at": "2026-10-13T06:06:38.526Z",
+      "finished_at": "2026-10-13T06:06:38.526Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Endpoint regressions pass on the resolved prepared merge."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Gateway reviewer-check tests using a non-Python failed-job fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "Short, long-annotation, and full-budget Rust fixtures pass.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Give reviewers the actual cause of failed checks across repository types"
+      },
+      "started_at": "2026-10-13T06:06:38.526Z",
+      "finished_at": "2026-10-13T06:06:38.526Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Short, long-annotation, and full-budget Rust fixtures pass."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Test empty output when the job cannot be correlated or downloaded",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "Correlation mismatch and unavailable-log tests pass.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Give reviewers the actual cause of failed checks across repository types"
+      },
+      "commits": [
+        "8ef5ce0"
+      ],
+      "started_at": "2026-10-13T06:06:38.526Z",
+      "finished_at": "2026-10-13T06:07:33.127Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Correlation mismatch and unavailable-log tests pass."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Download bounded job logs without forwarding credentials across redirects",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/ci_failure_evidence.py"
+      ],
+      "note": "Downloader unchanged; redirect isolation and size-limit tests pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep failure evidence safe, small and properly authorized"
+      },
+      "commits": [
+        "5b40601"
+      ],
+      "started_at": "2026-10-13T06:06:38.526Z",
+      "finished_at": "2026-10-13T06:09:53.068Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Downloader unchanged; redirect isolation and size-limit tests pass."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Redact sensitive log and annotation content before returning bounded details",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/ci_failure_evidence.py",
+        "modules/gateway/src/orchestration/reviewer_checks.py"
+      ],
+      "note": "Quoted-header repair preserved; redaction regressions pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep failure evidence safe, small and properly authorized"
+      },
+      "commits": [
+        "51992f5"
+      ],
+      "started_at": "2026-10-13T06:09:53.068Z",
+      "finished_at": "2026-10-13T06:13:03.972Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Quoted-header repair preserved; redaction regressions pass."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Request scoped Actions-read permission and surface a missing grant",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/merge_provider.py",
+        "modules/gateway/src/orchestration/reviewer_checks.py"
+      ],
+      "note": "Scoped-permission and fallback tests pass; installation grant remains unverified and unchanged.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep failure evidence safe, small and properly authorized"
+      },
+      "started_at": "2026-10-13T06:13:03.972Z",
+      "finished_at": "2026-10-13T06:13:03.972Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Scoped-permission and fallback tests pass; installation grant remains unverified and unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run Gateway tests with credential sentinels and a large synthetic log",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "Quoted Basic credential regressions pass across provider output, annotations, and logs.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep failure evidence safe, small and properly authorized"
+      },
+      "started_at": "2026-10-13T06:13:03.972Z",
+      "finished_at": "2026-10-13T06:13:03.972Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Quoted Basic credential regressions pass across provider output, annotations, and logs."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test redirect isolation against a disallowed HTTPS host",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "Redirect fixtures pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep failure evidence safe, small and properly authorized"
+      },
+      "started_at": "2026-10-13T06:09:53.068Z",
+      "finished_at": "2026-10-13T06:09:53.068Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Redirect fixtures pass."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test missing Actions permission and oversized downloads",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "Denied-permission and oversized-transfer fixtures pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep failure evidence safe, small and properly authorized"
+      },
+      "commits": [
+        "8bac2cc"
+      ],
+      "started_at": "2026-10-13T06:13:03.972Z",
+      "finished_at": "2026-10-13T06:13:53.341Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Denied-permission and oversized-transfer fixtures pass."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test stale head or job attempt and partial GitHub outages",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "Stale-identity and outage fixtures pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep failure evidence safe, small and properly authorized"
+      },
+      "commits": [
+        "6c11e87"
+      ],
+      "started_at": "2026-10-13T06:13:53.341Z",
+      "finished_at": "2026-10-13T06:21:08.367Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Stale-identity and outage fixtures pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep the deployed reviewer path capable of showing correlated CI failures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/reviewer_checks.py"
+      ],
+      "note": "Local endpoint coverage passes; not deployed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Deliver verified code and leave live acceptance to the deployment owner"
+      },
+      "commits": [
+        "bbff7ea",
+        "a3e0665"
+      ],
+      "started_at": "2026-10-13T06:21:08.367Z",
+      "finished_at": "2026-10-13T06:32:29.369Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Local endpoint coverage passes; not deployed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Observe a failing-shard review in a deployed dev flow",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Not run. Flow owner after authorized deployment; outside the code-merge decision.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Deliver verified code and leave live acceptance to the deployment owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Flow owner after authorized deployment; outside the code-merge decision."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Support the non-Python empty-output failure scenario in reviewer details",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/ci_failure_evidence.py"
+      ],
+      "note": "Implementation preserved; non-Python evidence survives long annotations.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Give reviewers the actual cause of failed checks across repository types"
+      },
+      "started_at": "2026-10-13T06:06:38.526Z",
+      "finished_at": "2026-10-13T06:06:38.526Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Implementation preserved; non-Python evidence survives long annotations."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run the non-Python annotation and failed-step scenario fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "All three non-Python fixture variants pass.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Give reviewers the actual cause of failed checks across repository types"
+      },
+      "started_at": "2026-10-13T06:06:38.526Z",
+      "finished_at": "2026-10-13T06:06:38.526Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "All three non-Python fixture variants pass."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Enforce safe bounded output in the large-log scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/ci_failure_evidence.py"
+      ],
+      "note": "The 4,000-character bound remains enforced.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep failure evidence safe, small and properly authorized"
+      },
+      "started_at": "2026-10-13T06:13:03.972Z",
+      "finished_at": "2026-10-13T06:13:03.972Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "The 4,000-character bound remains enforced."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run the redaction and large-log scenario fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "Six large-log variants covering both header names and three quoting forms pass.",
+      "planStep": {
+        "id": "safety",
+        "title": "Keep failure evidence safe, small and properly authorized"
+      },
+      "started_at": "2026-10-13T06:13:03.972Z",
+      "finished_at": "2026-10-13T06:13:03.972Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Six large-log variants covering both header names and three quoting forms pass."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide the live reviewer scenario with the implemented evidence path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/reviewer_checks.py"
+      ],
+      "note": "Local scenario coverage passes; not deployed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Deliver verified code and leave live acceptance to the deployment owner"
+      },
+      "started_at": "2026-10-13T06:32:29.369Z",
+      "finished_at": "2026-10-13T06:32:29.369Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Local scenario coverage passes; not deployed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Verify a deployed review names its actual failing test",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Not run. Flow owner must report live review evidence after authorized deployment.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Deliver verified code and leave live acceptance to the deployment owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Flow owner must report live review evidence after authorized deployment."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run pre-review reviewer-path integration and adjacent Gateway suites",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "197 affected tests pass on the resolved prepared merge. Full current-head CI remains controller-owned.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Deliver verified code and leave live acceptance to the deployment owner"
+      },
+      "started_at": "2026-10-13T06:32:29.369Z",
+      "finished_at": "2026-10-13T06:32:29.369Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "197 affected tests pass on the resolved prepared merge. Full current-head CI remains controller-owned."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run pre-review non-Python reviewer-path scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_reviewer_checks.py"
+      ],
+      "note": "Rust endpoint fixtures pass on the resolved prepared merge.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Deliver verified code and leave live acceptance to the deployment owner"
+      },
+      "started_at": "2026-10-13T06:32:29.369Z",
+      "finished_at": "2026-10-13T06:32:29.369Z",
+      "run_id": "fe3a95a1-a381-5932-8311-29d70ec2454e",
+      "attempt": 1,
+      "checkpoint_note": "Rust endpoint fixtures pass on the resolved prepared merge."
+    },
+    {
+      "id": "CI-base-c1",
+      "kind": "code",
+      "criterion": "Current-base compatibility",
+      "title": "Preserve legacy evaluation gates when integrating the current base",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/adapters/github_comments.py",
+        "modules/gateway/src/orchestration/gate_execution.py"
+      ],
+      "note": "Resolved to the base’s stricter legacy-worker guard and canonical evidence validator; removed the superseded approval shortcut that bypassed policy-removal rejection.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Deliver verified code and leave live acceptance to the deployment owner"
+      },
+      "started_at": "2026-10-13T11:59:32.540Z",
+      "finished_at": "2026-10-13T11:59:32.540Z",
+      "run_id": "39ae292c-0ce9-5080-a70d-244608560f40",
+      "attempt": 1,
+      "checkpoint_note": "Resolved to the base’s stricter legacy-worker guard and canonical evidence validator; removed the superseded approval shortcut that bypassed policy-removal rejection."
+    },
+    {
+      "id": "CI-base-t1",
+      "kind": "test",
+      "criterion": "Current-base compatibility",
+      "title": "Verify legacy flow completion and managed-gate rejection behavior",
+      "status": "done",
+      "covers": [
+        "CI-base-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_engine_execution.py",
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py",
+        "modules/gateway/tests/orchestration/test_gate_execution.py",
+        "modules/gateway/tests/orchestration/test_gate_accepted_continuation.py"
+      ],
+      "note": "Policy-removal regression reproduced incorrect approval before repair and now passes. All 197 selected integration, gate, archive, and CI-evidence tests pass.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Deliver verified code and leave live acceptance to the deployment owner"
+      },
+      "started_at": "2026-10-13T11:59:32.540Z",
+      "finished_at": "2026-10-13T11:59:32.540Z",
+      "run_id": "39ae292c-0ce9-5080-a70d-244608560f40",
+      "attempt": 1,
+      "checkpoint_note": "Policy-removal regression reproduced incorrect approval before repair and now passes. All 197 selected integration, gate, archive, and CI-evidence tests pass."
+    }
+  ]
+}

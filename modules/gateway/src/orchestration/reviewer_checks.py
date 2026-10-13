@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.shared.database import get_session_factory
 
+from .ci_failure_evidence import failure_details, redact_details
 from .execution_policy import Action, CredentialScope, ResourceRef, authorize_action
 from .merge_evidence import EligibilityReason, EvidenceUnavailableError, GitHubMergeObserver, evaluate_observation, evaluate_required_checks
 from .merge_provider import MergeProvider
@@ -114,7 +115,14 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
     row, binding = await assigned()
     assignment = (row.run_id, binding.id, binding.revision, copy.deepcopy(row.dispatch_metadata))
     provider = provider or MergeProvider()
-    token = await provider.token(binding, evidence=True)
+    actions_available = True
+    try:
+        token = await provider.token(binding, evidence=True, actions=True)
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code not in {403, 422} or "permission" not in error.response.text.lower():
+            raise
+        token = await provider.token(binding, evidence=True)
+        actions_available = False
     async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as client:
         observer = GitHubMergeObserver(client, token, lambda: datetime.now(UTC))
         observation = await observer.observe(binding)
@@ -133,7 +141,11 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
                 if raw.get("head_sha") != head_sha or raw.get("id") != check.provider_id:
                     raise RunReportError("review_checks_head_changed", retryable=False)
                 output = raw.get("output") or {}
-                item["details"] = "\n".join(str(output.get(key) or "") for key in ("title", "summary", "text"))[:4000]
+                detail = "\n".join(str(output.get(key) or "") for key in ("title", "summary", "text")).strip()
+                if detail:
+                    item["details"] = redact_details(detail, token=token)
+                else:
+                    item.update(await failure_details(observer, binding.repo, raw, head_sha, actions_available=actions_available))
             failures.append(item)
         session.expire_all()
         current, current_binding = await assigned()
