@@ -29,7 +29,8 @@ async def test_hook_preserves_exception_and_its_private_chained_cause(capsys):
     record = json.loads(output.err)
     assert record["event"] == "lifecycle_provider_failed"
     assert [e["exception_type"] for e in record["exceptions"]] == [
-        "RuntimeError", "ValueError"
+        "RuntimeError",
+        "ValueError",
     ]
     assert record["exceptions"][1]["frames"][-1]["function"] == "provider"
     for error in record["exceptions"]:
