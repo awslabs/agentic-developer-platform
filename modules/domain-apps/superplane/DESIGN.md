@@ -144,6 +144,16 @@ resources, changed identity or expired claims defer settlement and retain budget
 bootstrap remains a separately approved continuation. Installation selects
 `lifecycle_observation.regions` together with native lifecycle and recovery transport.
 
+When an apply artifact ages out while completion recovery is pending, a fresh
+successful recovery settlement permits a new bootstrap review for one hour.
+The unchanged artifact must match the completed source operation, original job,
+attempt, request and digest; the settlement audit must match the closed recovery
+lease's actor, attempt and fence and the successful transition timestamp. API
+review and worker validation enforce the same rule. This does not refresh plans,
+rewrite artifact timestamps or reuse an expired approval: bootstrap still needs
+a new exact decision and current execution authority. Missing or stale recovery
+evidence keeps the expired handoff refused.
+
 The UI observes authenticated control-plane health, workspace cluster health and
 heartbeat, and workspace-bound provider validation independently. Workspace
 details use the domain organization from the authenticated listing; the ADP

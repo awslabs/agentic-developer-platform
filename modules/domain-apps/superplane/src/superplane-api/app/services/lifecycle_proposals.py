@@ -36,10 +36,11 @@ async def workspace_scope(db, org_id, workspace_id):
 
 
 async def verified_proposal(composition, org_id, workspace_id, artifact_id):
-    from workspace_provisioning.artifacts import read_artifact
+    from workspace_provisioning.bootstrap_review import read_continuation_artifact
 
-    artifact = await read_artifact(
+    artifact = await read_continuation_artifact(
         composition.domain_connect,
+        composition.operation_connect,
         artifact_id=artifact_id,
         org_id=str(org_id),
         workspace_id=str(workspace_id),

@@ -90,9 +90,12 @@ async def validate_phase(operation, context, *, require_fresh=True):
         (step,) = parse_execution_steps(parameters["execution_steps"])
         return config, request, authorization, None, step
     if parameters.get("lifecycle_artifact_id"):
+        from .bootstrap_review import read_continuation_artifact
+
         try:
-            row = await read_artifact(
+            row = await read_continuation_artifact(
                 context.domain_connect,
+                context.connect,
                 artifact_id=parameters["lifecycle_artifact_id"],
                 org_id=lease.org_id,
                 workspace_id=lease.workspace_id,
