@@ -773,7 +773,14 @@ def registrar_row(previous):
         "artifact",
     ],
 )
-async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernetes_intent(denied_bootstrap, monkeypatch, fault):
+@pytest.mark.parametrize(
+    "source_image",
+    [
+        "sha256:973f97e714f49acd37a9ad00aa761845fd12a17a9d26fd01282c7a60797c0008",
+        "sha256:9b77966b012974cd2610d1dc45ed1faaf2ebb33b2e68a7ba09d7c1c8883b4827",
+    ],
+)
+async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernetes_intent(denied_bootstrap, monkeypatch, fault, source_image):
     from src.internal import domain_bootstrap_recovery as bootstrap
     from src.internal.domain_operation_dispatch import paid_operation
     from src.internal.domain_operation_store import binding_for, harness
@@ -800,7 +807,8 @@ async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernet
     key, fence = prior["replacement_key"], prior["source_fence"] + 2
     snapshot = await bootstrap.registrar_snapshot(binding, operation, key, fence)
     assert len(snapshot["revoked_bootstrap"]["journals"]) == 2
-    source_image, source = next((i, s) for i, s in QUALIFIED_SOURCES.items() if s.get("registrar_prefix"))
+    source = QUALIFIED_SOURCES[source_image]
+    assert source["registrar_prefix"] is True
     current = {
         **evidence,
         "evidence_kind": KIND,

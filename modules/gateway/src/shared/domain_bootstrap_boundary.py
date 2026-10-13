@@ -113,6 +113,21 @@ QUALIFIED_SOURCES["sha256:973f97e714f49acd37a9ad00aa761845fd12a17a9d26fd01282c7a
 }
 
 
+# This stopped successor reached anonymous Kubernetes discovery after its EKS
+# registrar grants. Native revocation retained all journal history. Offline reads
+# of the exact image match c775; only EKS empty cluster-scope normalization differs
+# among the preceding registrar-prefix barrier files. Recovery still requires
+# expired authority, positive revocation and absence of every namespace intent.
+QUALIFIED_SOURCES["sha256:9b77966b012974cd2610d1dc45ed1faaf2ebb33b2e68a7ba09d7c1c8883b4827"] = {
+    "revision": "c775c32b98d64c8d9593e7d296fa20bb9e87b528",
+    "registrar_prefix": True,
+    "hashes": {
+        **QUALIFIED_SOURCES["sha256:973f97e714f49acd37a9ad00aa761845fd12a17a9d26fd01282c7a60797c0008"]["hashes"],
+        "workspace_bootstrap/superplane_bootstrap/eks_grants.py": "5eb39df58972494892c1d2fe03e5b9790b1c7fb2671efc70b9d46f57792de0d7",
+    },
+}
+
+
 def qualified_source(image):
     return QUALIFIED_SOURCES.get(image.rsplit("@", 1)[-1])
 

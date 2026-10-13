@@ -162,8 +162,8 @@ jobs:
 
       - name: Install acceptance bootstrap dependency
         if: ${{ matrix.component == 'domain' }}
-        # Acceptance imports the maintained retirement/grant contracts directly.
-        run: python3 -m pip install -e modules/domain-apps/superplane/workspace_bootstrap
+        # Exercise discovery/authentication with the paid worker's real SDK range.
+        run: python3 -m pip install -e modules/domain-apps/superplane/workspace_bootstrap 'kubernetes>=31,<32'
 
       - name: Report selected coverage
         env:

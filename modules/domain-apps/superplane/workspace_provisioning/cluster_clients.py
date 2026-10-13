@@ -115,6 +115,10 @@ def kubernetes_client(process, outputs, *, name):
         def resources(self):
             process.verify()
             if self._dynamic is None:
+                # auth_settings() only calls the refresh hook after an API key
+                # exists. Seed the first real token before discovery sends its
+                # /version request; otherwise that request is anonymous.
+                refresh(self.client.configuration)
                 self._dynamic = DynamicClient(self.client)
             return self._dynamic.resources
 
