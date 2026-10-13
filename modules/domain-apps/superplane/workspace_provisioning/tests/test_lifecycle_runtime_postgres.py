@@ -70,6 +70,7 @@ def harness(tmp_path_factory, request):
                 "051_saved_plan_completion",
                 "052_partial_apply_repair",
                 "053_partial_preparation_refresh",
+                "054_unstarted_bootstrap",
             ):
                 path = (
                     Path(__file__).resolve().parents[2]
@@ -567,12 +568,26 @@ def test_managed_preparation_and_apply_preserve_review_and_original_allocation(
     harness.run(run())
 
 
+@pytest.mark.parametrize("returned_refusal", [False, True])
 def test_adoption_handoff_uses_real_network_journal_before_bootstrap(
-    harness, tmp_path, monkeypatch
+    harness, tmp_path, monkeypatch, capsys, returned_refusal
 ):
     scenario = Scenario(
         harness, tmp_path, monkeypatch, OwnershipMode.BRING_EXISTING_CLUSTER
     )
+    if returned_refusal:
+        from superplane_bootstrap.errors import BootstrapRefused
+
+        def bootstrap(*args):
+            scenario.bootstrap_calls.append(args)
+            try:
+                raise ValueError("private-provider-body")
+            except ValueError as error:
+                refusal = BootstrapRefused("private-bootstrap-message")
+                refusal.__cause__ = error
+                return SimpleNamespace(ready=False, refusal=refusal)
+
+        monkeypatch.setattr(bootstrap_runtime, "bootstrap", bootstrap)
 
     async def run():
         prepared = await scenario.prepared()
@@ -603,6 +618,19 @@ def test_adoption_handoff_uses_real_network_journal_before_bootstrap(
             )
 
     harness.run(run())
+    logs = capsys.readouterr().err
+    assert "private-provider-body" not in logs
+    assert "private-bootstrap-message" not in logs
+    diagnostic = next(
+        json.loads(line)
+        for line in logs.splitlines()
+        if json.loads(line).get("event") == "lifecycle_provider_failed"
+    )
+    assert [error["exception_type"] for error in diagnostic["exceptions"]] == (
+        ["LifecycleRefused", "BootstrapRefused", "ValueError"]
+        if returned_refusal
+        else ["LifecycleRefused"]
+    )
 
 
 @pytest.mark.parametrize("fault", ["changed-plan", "lost-apply-reply"])

@@ -114,6 +114,7 @@ class OperationDispatcher:
         policy_for=None,
         interval=5,
         enabled=True,
+        settlement_delivery=None,
     ):
         self.connect, self.transport, self.policy_for = connect, transport, policy_for
         self.domain_connect = domain_connect
@@ -122,6 +123,7 @@ class OperationDispatcher:
             raise ValueError("operation dispatch enabled must be a boolean")
         self.enabled = enabled
         self.interval = interval
+        self.settlement_delivery = settlement_delivery
         self._task = None
         self._recovery_cursor = ""
         self._dispatch_cursor = ""
@@ -549,9 +551,18 @@ class OperationDispatcher:
                 self._run(), name="superplane-operation-outbox"
             )
 
+    async def settle_once(self):
+        if (
+            not self.enabled
+            or not dispatch_enabled()
+            or self.settlement_delivery is None
+        ):
+            return ()
+        return await self.settlement_delivery.drain_once()
+
     async def _run(self):
         while True:
-            for deliver in (self.drain_once, self.recover_once):
+            for deliver in (self.drain_once, self.recover_once, self.settle_once):
                 try:
                     await deliver()
                 except asyncio.CancelledError:

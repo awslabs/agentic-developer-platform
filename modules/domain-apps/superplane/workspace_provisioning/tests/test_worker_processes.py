@@ -97,7 +97,14 @@ sys.exit(int(sys.argv[1]))
     result = process.run(["python", "-c", script, str(exit_code)])
     assert result.returncode == exit_code, result.stderr
     assert not Path(json.loads(result.stdout)).exists()
-    assert list(root.iterdir()) == []
+    if exit_code:
+        retained = list(root.glob("command-failure-*"))
+        assert len(retained) == 1
+        assert retained[0].joinpath("stdout").read_text() == result.stdout
+        assert retained[0].joinpath("stderr").read_text() == result.stderr
+        assert list(root.iterdir()) == retained
+    else:
+        assert list(root.iterdir()) == []
 
 
 def test_authority_loss_kills_children_even_after_parent_has_exited(

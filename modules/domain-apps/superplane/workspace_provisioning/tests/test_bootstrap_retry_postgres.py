@@ -1,0 +1,158 @@
+"""A real original bootstrap retry consumes its receipt and retains expired evidence."""
+
+# ruff: noqa: F811
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+
+import pytest
+from harness_jobs.execution_rpc import ExecutionGrant
+from harness_jobs.provider_retry import recover_uncredentialed
+from workspace_provisioning import runtime
+from workspace_provisioning.artifacts import continuation_parameters, digest
+from workspace_provisioning.runtime_config import LifecycleRefused
+
+from .test_applied_recovery_postgres import interrupted_apply
+from .test_lifecycle_runtime_postgres import harness as harness  # noqa: F401
+from .test_retirement_execution_postgres import _principal
+from .postgres_bridge import requires_harness_postgres
+
+pytestmark = requires_harness_postgres
+
+
+def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
+    harness, tmp_path, monkeypatch
+):
+    async def run():
+        scenario, _, _, artifact, recovery, _ = await interrupted_apply(
+            harness, tmp_path, monkeypatch, observed=True
+        )
+        (result,) = await recovery.run(limit=1)
+        assert result.action == "succeeded"
+
+        async def observed_public_network(*args, **kwargs):
+            # Scope only covers public management access, which has no network mutation.
+            return SimpleNamespace(mode="public")
+
+        monkeypatch.setattr(
+            "workspace_provisioning.network.establish_network", observed_public_network
+        )
+        bootstrap = await scenario.admit(continuation_parameters(artifact))
+        oid = bootstrap.grant.lease.operation_id
+        with pytest.raises(Exception):
+            await runtime.run_lifecycle(bootstrap, scenario.context)
+        assert len(scenario.bootstrap_calls) == 1
+        async with harness.connect() as connection:
+            await connection.execute(
+                "UPDATE harness_operations SET state='running' WHERE operation_id=$1",
+                oid,
+            )
+        old_directory = scenario.bootstrap_calls[0][6].directory
+        async with harness.connect() as connection:
+            await connection.execute(
+                "UPDATE workspace_lifecycle_artifacts SET created_at=now()-interval '3 hours' WHERE artifact_id=$1",
+                artifact["artifact_id"],
+            )
+            await connection.execute(
+                "UPDATE harness_execution_audit SET recorded_at=now()-interval '3 hours' WHERE event='recovery.settled'"
+            )
+            await connection.execute(
+                "UPDATE harness_operation_leases SET expires_at=now()-interval '1 hour',runtime_deadline=now()-interval '1 hour' WHERE operation_id=$1",
+                oid,
+            )
+            original = dict(
+                await connection.fetchrow(
+                    "SELECT * FROM harness_approval_consumption WHERE operation_id=$1",
+                    oid,
+                )
+            )
+            version = await connection.fetchval(
+                "SELECT version FROM harness_operations WHERE operation_id=$1", oid
+            )
+        with pytest.raises(LifecycleRefused, match="expired"):
+            await runtime.validate_phase(bootstrap, scenario.context)
+
+        async def authorize(*_):
+            return datetime.now(UTC) + timedelta(hours=1)
+
+        async def prove(operation, lease, call):
+            owner = {
+                k: operation[k]
+                for k in ("operation_id", "org_id", "workspace_id", "plan_digest")
+            }
+            owner.update(
+                record_id="test-owner-proof",
+                evidence_kind="bootstrap-journal-barrier-v1",
+                source_fence=call["fence_token"],
+                source_key=call["idempotency_key"],
+                source_image="test-qualified-image",
+                source_hashes={"runtime": "test-qualified"},
+            )
+            return dict(
+                evidence_kind=owner["evidence_kind"],
+                owner_evidence_id=owner["record_id"],
+                owner_evidence=owner,
+                original_authority_expired=True,
+                issued_sessions_expired=True,
+                bootstrap_mutations_started=False,
+                source_artifact_id=artifact["artifact_id"],
+                source_artifact_sha256=digest(
+                    {
+                        k: artifact[k]
+                        for k in (
+                            "artifact_id",
+                            "source_operation_id",
+                            "artifact_metadata_json",
+                            "source_payload_digest",
+                        )
+                    }
+                ),
+            )
+
+        async with harness.connect() as connection:
+            receipt = await recover_uncredentialed(
+                connection,
+                principal=_principal(),
+                operation_id=oid,
+                expected_version=version,
+                reauthorization_id="test-fresh-bootstrap-decision",
+                authorize=authorize,
+                prove_not_started=prove,
+                recovery_scope="unstarted-bootstrap",
+            )
+        lease = await harness.lease(oid, holder="replacement", attempt="replacement")
+        current = SimpleNamespace(**vars(bootstrap))
+        current.grant = ExecutionGrant(_principal(lease.holder), lease)
+        scenario.operations[oid] = current
+        assert (await runtime.validate_phase(current, scenario.context))[3][
+            "artifact_id"
+        ] == artifact["artifact_id"]
+        with pytest.raises(Exception):
+            await runtime.run_lifecycle(current, scenario.context)
+        # The real executor reached the adapter again with a distinct private directory.
+        # This test's adapter refuses deliberately; it makes no readiness claim.
+        assert len(scenario.bootstrap_calls) == 2
+        assert scenario.bootstrap_calls[1][6].directory != old_directory
+        assert old_directory.is_dir()
+        async with harness.connect() as connection:
+            assert (
+                dict(
+                    await connection.fetchrow(
+                        "SELECT * FROM harness_approval_consumption WHERE operation_id=$1",
+                        oid,
+                    )
+                )
+                == original
+            )
+            calls = await connection.fetch(
+                "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1 ORDER BY fence_token",
+                oid,
+            )
+            assert (
+                len(calls) == 2
+                and calls[1]["idempotency_key"] == receipt["replacement_key"]
+            )
+            assert calls[0]["stage"] == "reconciled" and calls[1]["stage"] == "intended"
+        assert lease.max_attempts == bootstrap.grant.lease.max_attempts
+        assert lease.attempts == bootstrap.grant.lease.attempts + 1
+
+    harness.run(run())

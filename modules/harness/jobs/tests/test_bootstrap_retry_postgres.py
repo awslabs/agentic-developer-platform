@@ -1,0 +1,169 @@
+"""Original bootstrap retry preserves paid history and requires its own proof."""
+
+import json
+
+import pytest
+
+from harness_jobs.execution import CallOutcome, OperationExecutor
+from harness_jobs.execution_rpc import ExecutionGrant, ExecutionRPCServer
+from harness_jobs.identity import OperationRefused
+from harness_jobs.leases import acquire
+from harness_jobs.schema import downgrade
+
+from .conftest import cancellation_principal, requires_postgres
+from .test_provider_retry_postgres import recover, source
+
+pytestmark = requires_postgres
+
+
+async def boundary(operation, lease, call):
+    owner = {
+        **{
+            k: operation[k]
+            for k in ("operation_id", "org_id", "workspace_id", "plan_digest")
+        },
+        "record_id": "protected-bootstrap-source",
+        "evidence_kind": "bootstrap-journal-barrier-v1",
+        "source_fence": call["fence_token"],
+        "source_key": call["idempotency_key"],
+        "source_image": "qualified-original-image",
+        "source_hashes": {"runtime": "qualified"},
+    }
+    return {
+        "evidence_kind": "bootstrap-journal-barrier-v1",
+        "original_authority_expired": True,
+        "issued_sessions_expired": True,
+        "bootstrap_mutations_started": False,
+        "owner_evidence_id": owner["record_id"],
+        "owner_evidence": owner,
+        "source_artifact_id": call["target"],
+        "source_artifact_sha256": "b" * 64,
+    }
+
+
+async def test_bootstrap_retry_uses_new_call_with_original_admission_and_counts(pool):
+    record, original, step = await source(pool, bootstrap=True)
+    async with pool.acquire() as c:
+        paid = dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+        receipt = await recover(
+            c, record, recovery_scope="unstarted-bootstrap", prove_not_started=boundary
+        )
+        assert (
+            await recover(
+                c,
+                record,
+                recovery_scope="unstarted-bootstrap",
+                prove_not_started=boundary,
+            )
+            == receipt
+        )
+        lease = await acquire(
+            c, operation_id=record.operation_id, holder="next", attempt_id="next"
+        )
+        assert lease.attempts == original.attempts + 1
+        assert lease.max_attempts == original.max_attempts
+        assert (
+            dict(await c.fetchrow("SELECT * FROM harness_approval_consumption")) == paid
+        )
+        with pytest.raises(Exception, match="cannot discard bootstrap"):
+            async with c.transaction():
+                await downgrade(c, target=15)
+    calls = []
+
+    async def provider(call):
+        calls.append(call)
+        return CallOutcome.SUCCEEDED, "fixture bootstrap completed", "fixture-result"
+
+    executor = OperationExecutor(lease, connect=pool.acquire, provider_call=provider)
+    rpc = ExecutionRPCServer(
+        connect=pool.acquire, provider_call=provider, authenticate=lambda _: None
+    )
+    await rpc.execute_step(
+        ExecutionGrant(cancellation_principal("next"), lease), executor, step.step_id
+    )
+    assert [c.idempotency_key for c in calls] == [receipt["replacement_key"]]
+    async with pool.acquire() as c:
+        assert await c.fetchval("SELECT state FROM harness_operations") == "succeeded"
+        history = await c.fetch(
+            "SELECT * FROM harness_provider_call_intent ORDER BY fence_token"
+        )
+        assert len(history) == 2 and history[0]["fence_token"] == original.fence_token
+        assert history[0]["attempt_id"] == original.attempt_id
+        assert history[0]["stage"] == "reconciled"
+        assert json.loads(receipt["proof"])["bootstrap_mutations_started"] is False
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "phase",
+        "started",
+        "sessions",
+        "foreign",
+        "artifact",
+        "extension",
+        "missing-owner",
+    ],
+)
+async def test_bootstrap_retry_refuses_unproven_or_foreign_boundary_without_mutation(
+    pool, fault
+):
+    record, _, _ = await source(pool, bootstrap=fault != "phase")
+
+    async def prove(*args):
+        proof = await boundary(*args)
+        if fault == "started":
+            proof["bootstrap_mutations_started"] = True
+        elif fault == "sessions":
+            proof["issued_sessions_expired"] = False
+        elif fault == "foreign":
+            proof["owner_evidence"]["operation_id"] = "another-operation"
+        elif fault == "artifact":
+            proof["source_artifact_id"] = "c" * 64
+        elif fault == "extension":
+            proof["attempt_extension"] = {"additional_attempts": 1}
+        elif fault == "missing-owner":
+            del proof["owner_evidence"]
+        return proof
+
+    async with pool.acquire() as c:
+        before = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+        with pytest.raises(OperationRefused):
+            await recover(
+                c, record, recovery_scope="unstarted-bootstrap", prove_not_started=prove
+            )
+        assert (
+            dict(await c.fetchrow("SELECT * FROM harness_operation_leases")) == before
+        )
+        assert await c.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+        assert (
+            await c.fetchval("SELECT stage FROM harness_provider_call_intent")
+            == "intended"
+        )
+
+
+async def test_schema_15_upgrade_preserves_original_admission(pool):
+    from harness_jobs.schema import apply, current_version
+
+    record, _, _ = await source(pool, bootstrap=True)
+    async with pool.acquire() as connection:
+        before = dict(
+            await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+        )
+        async with connection.transaction():
+            assert await downgrade(connection, target=15) == 15
+        assert await current_version(connection) == 15
+        assert await apply(connection) == 16
+        assert (
+            dict(
+                await connection.fetchrow("SELECT * FROM harness_approval_consumption")
+            )
+            == before
+        )
+        receipt = await recover(
+            connection,
+            record,
+            recovery_scope="unstarted-bootstrap",
+            prove_not_started=boundary,
+        )
+        assert receipt["recovery_scope"] == "unstarted-bootstrap"

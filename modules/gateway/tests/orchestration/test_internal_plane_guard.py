@@ -106,6 +106,8 @@ EXPECTED_INTERNAL_ROUTES = {
     # Same original-domain recovery boundary with owner start-barrier evidence;
     # no release-promotion state is read or mutated.
     ("/internal/v1/controller-execution/recover-unstarted-planning", "POST"),
+    # Bootstrap retry reads domain journals and cannot mutate orchestration state.
+    ("/internal/v1/controller-execution/recover-unstarted-bootstrap", "POST"),
     # Owner-verified saved-plan completion is confined to the original domain
     # approval, Harness lease/receipt and protected provider evidence. Its shared
     # recovery handler cannot read or mutate orchestration promotion state.

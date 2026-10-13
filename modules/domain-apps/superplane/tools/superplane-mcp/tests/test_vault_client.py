@@ -104,6 +104,7 @@ def vault_credential_body() -> dict:
         "expires_at": None,
         "last_used_at": None,
         "strict": False,
+        "agent_consent": False,
         "created_at": "2026-09-17T12:00:00Z",
         "updated_at": None,
     }

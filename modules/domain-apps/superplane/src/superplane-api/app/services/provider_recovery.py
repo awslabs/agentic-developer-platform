@@ -37,6 +37,7 @@ class ProviderRecoveryService(DispatchRecoveryService):
                 "unstarted-planning",
                 "planning-budget",
                 "saved-plan-completion",
+                "unstarted-bootstrap",
             }:
                 calls = await active_call_rows(
                     connection, operation["operation_id"], calls
@@ -119,4 +120,18 @@ class SavedPlanCompletionService(UnstartedPlanningRecoveryService):
         "No Terraform plan or apply is replayed. Original files, approvals, history, "
         "budget and attempt counts are retained; no attempt extension is accepted. "
         "Infrastructure apply requires a separate exact-plan approval."
+    )
+
+
+class UnstartedBootstrapRecoveryService(ProviderRecoveryService):
+    lifecycle_phase = "bootstrap-workspace"
+    recovery_scope = "unstarted-bootstrap"
+    recovery_endpoint = "/recover-unstarted-bootstrap"
+    recovery_description = (
+        "Retry the original bootstrap only after the protected installation owner "
+        "qualifies its stopped source and pod, all original grants and AWS sessions "
+        "expire, and Gateway verifies no bootstrap mutation journals or reservation "
+        "exist. Preserve the existing cluster, apply, operation, approval, budget, "
+        "attempt count and original files. This decision permits no Terraform replay "
+        "or attempt extension."
     )

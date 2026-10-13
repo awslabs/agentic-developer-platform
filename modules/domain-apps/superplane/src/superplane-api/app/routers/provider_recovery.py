@@ -9,6 +9,7 @@ from app.routers.dispatch_recovery import Decision, Resume, Review, call
 from app.routers.onboarding import _composition
 from app.services.provider_recovery import (
     ProviderRecoveryService,
+    UnstartedBootstrapRecoveryService,
     SavedPlanCompletionService,
     UnstartedPlanningRecoveryService,
 )
@@ -130,5 +131,45 @@ async def completion_resume(workspace_id: uuid.UUID, body: Resume, request: Requ
         completion_service(request).resume(
             str(workspace_id),
             str(body.reauthorization_id),
+        )
+    )
+
+
+bootstrap_router = APIRouter(
+    prefix="/workspaces/{workspace_id}/bootstrap-recovery", tags=["workspace-recovery"]
+)
+
+
+def bootstrap_service(request):
+    return UnstartedBootstrapRecoveryService(
+        async_session_factory, _composition(request)
+    )
+
+
+@bootstrap_router.post("/review")
+async def bootstrap_review(workspace_id: uuid.UUID, body: Review, request: Request):
+    return await call(
+        bootstrap_service(request).request(
+            str(workspace_id),
+            expected_version=body.expected_version,
+            idempotency_key=str(body.idempotency_key),
+        )
+    )
+
+
+@bootstrap_router.post("/decision")
+async def bootstrap_decide(workspace_id: uuid.UUID, body: Decision, request: Request):
+    return await call(
+        bootstrap_service(request).decide(
+            str(workspace_id), str(body.reauthorization_id), body.result
+        )
+    )
+
+
+@bootstrap_router.post("/resume")
+async def bootstrap_resume(workspace_id: uuid.UUID, body: Resume, request: Request):
+    return await call(
+        bootstrap_service(request).resume(
+            str(workspace_id), str(body.reauthorization_id)
         )
     )

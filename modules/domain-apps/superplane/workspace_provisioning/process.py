@@ -200,12 +200,15 @@ class WorkerProcesses:
                 self.verify()
                 stdout.seek(0)
                 stderr.seek(0)
-                return subprocess.CompletedProcess(
+                result = subprocess.CompletedProcess(
                     tuple(argv),
                     process.returncode,
                     stdout.read(16 << 20).decode(),
                     stderr.read(16 << 20).decode(),
                 )
+                if result.returncode:
+                    self._retain_failure(result)
+                return result
             except BaseException:
                 try:
                     os.killpg(process.pid, signal.SIGTERM)
@@ -225,20 +228,22 @@ class WorkerProcesses:
                     pass
                 raise
 
+    def _retain_failure(self, result):
+        # Bootstrap adapters use run(), while Terraform uses checked(). Preserve
+        # nonzero command output at their common boundary, once, for the owner.
+        # Provider output can contain private values: never log it publicly.
+        diagnostic = Path(
+            tempfile.mkdtemp(prefix="command-failure-", dir=self.directory)
+        )
+        for name, output in (("stdout", result.stdout), ("stderr", result.stderr)):
+            descriptor = os.open(
+                diagnostic / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
+            )
+            with os.fdopen(descriptor, "w") as stream:
+                stream.write(output)
+
     def checked(self, argv, *, cwd=None, timeout=120):
         result = self.run(argv, cwd=cwd, timeout=timeout)
         if result.returncode:
-            # Preserve the already bounded output for the installation owner.
-            # Terraform errors can contain sensitive values: never include them
-            # in public exceptions or worker logs, and never overwrite evidence.
-            diagnostic = Path(
-                tempfile.mkdtemp(prefix="command-failure-", dir=self.directory)
-            )
-            for name, output in (("stdout", result.stdout), ("stderr", result.stderr)):
-                descriptor = os.open(
-                    diagnostic / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600
-                )
-                with os.fdopen(descriptor, "w") as stream:
-                    stream.write(output)
             raise LifecycleRefused("reviewed lifecycle command refused or failed")
         return result.stdout

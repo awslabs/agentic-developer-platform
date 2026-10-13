@@ -102,22 +102,28 @@ async def validate_phase(operation, context, *, require_fresh=True):
                 require_fresh=require_fresh,
             )
         except LifecycleRefused as exc:
-            if (
-                str(exc) != "plan proposal expired; prepare a fresh plan"
-                or parameters.get("lifecycle_phase") != "apply-infrastructure"
-            ):
+            if str(exc) != "plan proposal expired; prepare a fresh plan":
                 raise
-            from .partial_apply_execution import selected_repair
+            if parameters.get("lifecycle_phase") == "bootstrap-workspace":
+                from .bootstrap_retry import retry_artifact
 
-            if await selected_repair(operation, context, fresh=True) is None:
+                row = await retry_artifact(operation, context)
+                if row is None:
+                    raise
+            elif parameters.get("lifecycle_phase") == "apply-infrastructure":
+                from .partial_apply_execution import selected_repair
+
+                if await selected_repair(operation, context, fresh=True) is None:
+                    raise
+                row = await read_artifact(
+                    context.domain_connect,
+                    artifact_id=parameters["lifecycle_artifact_id"],
+                    org_id=lease.org_id,
+                    workspace_id=lease.workspace_id,
+                    require_fresh=False,
+                )
+            else:
                 raise
-            row = await read_artifact(
-                context.domain_connect,
-                artifact_id=parameters["lifecycle_artifact_id"],
-                org_id=lease.org_id,
-                workspace_id=lease.workspace_id,
-                require_fresh=False,
-            )
         from .planning_budget import verify_budget_artifact
 
         await verify_budget_artifact(row, context.connect, context.domain_connect)
@@ -288,6 +294,10 @@ async def _run_validated_lifecycle(operation, context, phase_state):
         completion_receipt = None
         directory = None
         repair = None
+        if phase == "bootstrap-workspace":
+            from .bootstrap_retry import retry_directory
+
+            directory = await retry_directory(current, context, call)
         if phase == "apply-infrastructure":
             from .partial_apply_execution import selected_repair, repair_directory
 
@@ -544,7 +554,7 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             if not outcome.ready:
                 raise LifecycleRefused(
                     "workspace bootstrap has not positively registered readiness"
-                )
+                ) from outcome.refusal
             anchor = await bootstrap_result_anchor(current, context, outcome)
             result.update(
                 await record_artifact(
@@ -594,6 +604,11 @@ async def _run_validated_lifecycle(operation, context, phase_state):
 
             await seal_applied_inventory(operation, context, step_result)
 
+    # Harness deliberately treats an exception as an uncertain provider call.
+    # Preserve its original code locations before that boundary consumes it.
+    from .diagnostics import diagnostic_hook
+
+    hook = diagnostic_hook(hook)
     server = ExecutionRPCServer(
         connect=context.connect,
         provider_call=hook,

@@ -133,6 +133,20 @@ before sealing inventory and proceeding to ordinary bootstrap. This requires
 coordinated Harness schema 15, domain migration 053, Gateway, API and worker
 consumers. See [partial apply recovery](docs/partial-apply-recovery.md).
 
+A stopped dedicated bootstrap has one `unstarted-bootstrap` retry only when
+qualified historical source guarantees every mutation follows a protected journal.
+The installation owner binds original image/source, pod audit and immutable policy;
+Gateway independently proves all grants and possible sessions expired and that
+bootstrap authority, reservations, network effects, membership and output artifacts
+never existed. Filesystem or cloud absence alone is not proof. The original selected
+human approves the unchanged bootstrap again. Harness retains its admission,
+original call, attempt count and ceiling, appends one retry receipt, and advances
+fencing. Execution uses separate private scratch and the exact completed apply
+artifact bound in that receipt even after its review age expires. It rechecks
+current authority and prerequisites; this neither refreshes a Terraform plan nor
+replays apply. Harness 16, domain migration 054 and compatible Gateway, API and
+workers must be installed together. See [bootstrap start recovery](docs/bootstrap-start-recovery.md).
+
 Completed apply recovery also covers failure of the after-step inventory hook.
 The original successful call has no single physical provider reference; recovery
 preserves that record, the original artifact and producer audit, and obtains a
@@ -153,7 +167,15 @@ are redelivered without repeating the budget effect. The worker waits up to 25
 seconds for lifecycle observation, covering the API's 20-second census deadline
 within API Gateway's 29-second limit. A lost response is reconciled through a
 fresh recovery claim; the transport does not retry inventory publication. Installation selects
-`lifecycle_observation.regions` together with native lifecycle and recovery transport.
+`lifecycle_observation.regions` together with native lifecycle and recovery transport. The API's ordinary dispatcher
+also drains pending immutable recovery receipts independently of lease recovery.
+Only receipts belonging to a registered domain workspace and original budget
+reservation reach the same closed-claim validator. It commits the deduplicated
+budget receipt, writes the accounting projection, then acknowledges the shared
+receipt. A crash between these steps retries delivery without reopening execution,
+issuing provider credentials or consuming another paid attempt. Bounded cursor
+pages advance past refused/foreign receipts, and dispatch maintenance pauses this
+sender alongside normal task delivery.
 
 When an apply artifact ages out while completion recovery is pending, a fresh
 successful recovery settlement permits a new bootstrap review for one hour.

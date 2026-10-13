@@ -458,5 +458,17 @@
   [
     "POST",
     "/workspaces/{workspace_id}/partial-apply/repair/resume"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/bootstrap-recovery/review"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/bootstrap-recovery/decision"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/bootstrap-recovery/resume"
   ]
 ]
