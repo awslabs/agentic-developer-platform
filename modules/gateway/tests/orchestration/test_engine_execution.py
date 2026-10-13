@@ -119,7 +119,7 @@ async def api(session, access, monkeypatch):
     app = FastAPI()
     app.include_router(routes.router)
     app.include_router(controls.router)
-    context = token_context(ORG_A, user_id=HUMAN_USER_ID)
+    context = token_context(ORG_A, user_id=HUMAN_USER_ID).model_copy(update={"account_type": "human", "auth_source": "jwt"})
     app.dependency_overrides[get_current_user] = lambda: context
     app.dependency_overrides[get_db] = lambda: session
     app.dependency_overrides[routes.get_access_control] = lambda: access
@@ -151,6 +151,10 @@ async def graph(api, flow_id, *, by_id=False):
 
 
 async def approve(api, node):
+    if node["kind"] == "eval":
+        preview = await api.get(f"/orchestration/gates/{node['id']}/execution-preview")
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["ready"] is True
     response = await api.post(f"/orchestration/gates/{node['id']}/approve", json={"reason": "Reviewed fixture evidence"})
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "applied"

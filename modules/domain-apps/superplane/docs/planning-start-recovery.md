@@ -180,3 +180,27 @@ Failed checked commands retain their bounded output in separate mode-0700
 directories with mode-0600 files on the private operation volume. Public errors
 and worker logs remain generic. These diagnostics are for owner investigation;
 their presence does not authorize another attempt or fit an older boundary.
+
+### Created registrar grants before namespace intent
+
+Use `bootstrap-pre-namespace-revoked-v1` only for a qualified stopped worker with
+exactly the registrar entry/policy prefix and no Kubernetes intent. Preserve all
+previous journals and consumed retry receipts. The owner collector in
+`installation/bootstrap_revoked.py` verifies stopped source, expired authority,
+protected journal continuity and positive AWS absence after cleanup. No empty
+listing or old owner publication substitutes for this fresh evidence.
+
+`workspace_bootstrap/superplane_bootstrap/registrar_recovery.py` composes native
+revocation and claim release under the original registration lock. Supply
+`EksGrants` with deletion credentials narrowed to the exact immutable entry ARN.
+The optional `infra/bootstrap-registrar-cleanup` root creates a time-limited
+policy on the existing installer role; apply a reviewed saved plan and remove it
+with a reviewed destroy plan after cleanup. Never directly repair journal rows,
+reset attempts, replay Terraform, or relabel created grants as unstarted.
+
+Publish fresh owner evidence only after native cleanup and positive absence,
+record a current authenticated requester decision, and resume the original
+bootstrap through the existing recovery endpoint. The Gateway and Harness
+independently validate retained history, attempt accounting and the unchanged
+apply artifact. Verify actual workspace readiness through the ordinary client and
+browser after the next attempt.

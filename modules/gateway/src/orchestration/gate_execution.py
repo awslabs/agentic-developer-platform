@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from .compile import PolicyNotAcceptableError
 from .evaluation_acceptance import EvaluationAcceptanceRequest, accept_evaluation, preview_evaluation
-from .evaluation_plan import accepted_evaluation, latest_human_gate_evidence
+from .evaluation_plan import accepted_evaluation, latest_human_gate_evidence, legacy_worker_gate
 from .execution_policy import Action
 from .models import OrchestrationEdge, OrchestrationFlow, OrchestrationNode
 from .policy_admission import load_in_force_policy
@@ -27,7 +27,7 @@ async def renew(session, flow_id, actor, request):
 
 
 async def prepare_gate_execution(session, *, gate, actor, window_request=None):
-    if gate.kind == "eval":
+    if gate.kind == "eval" and not await legacy_worker_gate(session, gate):
         row, evidence = await latest_human_gate_evidence(session, gate)
         return {
             "required": False,

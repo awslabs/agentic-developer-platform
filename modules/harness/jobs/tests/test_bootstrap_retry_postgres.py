@@ -476,7 +476,8 @@ async def test_retained_revocation_is_linked_to_actual_predecessor(pool, fault):
 
     async with pool.acquire() as c:
         await c.execute(
-            "UPDATE harness_operation_leases SET expires_at=now()-interval '1 hour',"
+            "UPDATE harness_operation_leases SET "
+            "expires_at=now()-interval '1 hour',"
             "runtime_deadline=now()-interval '1 hour'"
         )
         kwargs = dict(
@@ -513,4 +514,369 @@ async def test_retained_revocation_is_linked_to_actual_predecessor(pool, fault):
                 )
             )
             == first
+        )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "actor",
+        "count",
+        "limit",
+        "cap",
+        "bool",
+        "blank",
+        "extra",
+        "owner",
+        "digest",
+        "ancestor",
+    ],
+)
+async def test_exhausted_retained_chain_extends_only_once_with_current_authorization(
+    pool, fault, monkeypatch
+):
+    import copy
+    import hashlib
+
+    from harness_jobs.provider_retry import effective_step_key
+    from harness_jobs.store import _record
+
+    from .test_admission_postgres import principal
+
+    record, _, step = await source(pool, bootstrap=True)
+    previous = None
+    originals = []
+
+    def sha(value):
+        return hashlib.sha256(
+            json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+
+    async def proof(operation, lease, call):
+        value = await boundary(operation, lease, call)
+        owner = value["owner_evidence"]
+        owner["record_id"] = value["owner_evidence_id"] = f"owner-{lease['attempts']}"
+        if previous is None:
+            denial = {
+                **{k: owner[k] for k in ("operation_id", "org_id", "workspace_id")},
+                **{
+                    k: "d" * 64
+                    for k in (
+                        "generation",
+                        "claim",
+                        "plan_sha256",
+                        "cloudtrail_sha256",
+                        "inventory_sha256",
+                    )
+                },
+                "event_ids": ["denied"],
+                "denied_request_verified": True,
+                "absence_verified": True,
+            }
+            owner.update(
+                evidence_kind="bootstrap-denied-first-grant-v1", denied_grant=denial
+            )
+            value.update(
+                evidence_kind=owner["evidence_kind"],
+                denied_grant=denial,
+                bootstrap_mutations_started=True,
+                bootstrap_grants_created=False,
+                bootstrap_journal_revoked=True,
+            )
+        else:
+            prior = json.loads(previous["proof"])
+            journal = prior.get("retained_revocation", {}).get("journal") or {
+                k: prior["denied_grant"][k]
+                for k in (
+                    "operation_id",
+                    "org_id",
+                    "workspace_id",
+                    "generation",
+                    "claim",
+                    "plan_sha256",
+                )
+            }
+            reference = {
+                "reauthorization_id": previous["reauthorization_id"],
+                "source_fence": previous["source_fence"],
+                "proof_sha256": sha(prior),
+                "journal": journal,
+            }
+            for target in (owner, value):
+                target.update(
+                    evidence_kind="bootstrap-retained-revocation-barrier-v1",
+                    retained_revocation=reference,
+                )
+        if lease["attempts"] == 5:
+            extension = {
+                "authorized_by": principal().subject,
+                "authorization": "Authorize five additional bootstrap attempts",
+                "previous_limit": 5,
+                "recorded_attempts": 5,
+                "additional_attempts": 5,
+            }
+            if fault == "actor":
+                extension["authorized_by"] = "other-human"
+            if fault == "count":
+                extension["recorded_attempts"] = 4
+            if fault == "limit":
+                extension["previous_limit"] = 4
+            if fault == "cap":
+                extension["additional_attempts"] = 6
+            if fault == "bool":
+                extension["additional_attempts"] = True
+            if fault == "blank":
+                extension["authorization"] = " "
+            if fault == "extra":
+                extension["unreviewed"] = True
+            value["attempt_extension"] = extension
+            owner["attempt_extension"] = copy.deepcopy(extension)
+            if fault == "owner":
+                owner["attempt_extension"]["authorization"] = "different"
+            if fault == "digest":
+                value["retained_revocation"]["proof_sha256"] = "0" * 64
+        return value
+
+    async with pool.acquire() as c:
+        admission = dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+    for attempt in range(1, 7):
+        async with pool.acquire() as c:
+            current = _record(await c.fetchrow("SELECT * FROM harness_operations"))
+            before = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+            assert before["attempts"] == attempt
+            if attempt == 5 and fault == "ancestor":
+                # Simulate a corrupted read of immutable history; the database
+                # itself rejects updates to these retained receipts.
+                from harness_jobs import provider_retry
+
+                read_receipts = provider_retry.receipts_for
+
+                async def broken_read(*args):
+                    rows = [dict(row) for row in await read_receipts(*args)]
+                    rows[0]["replacement_key"] = "broken-ancestor"
+                    return rows
+
+                monkeypatch.setattr(provider_retry, "receipts_for", broken_read)
+            kwargs = dict(
+                reauthorization_id=f"decision-{attempt}",
+                recovery_scope="unstarted-bootstrap",
+                prove_not_started=proof,
+            )
+            if attempt == 5 and fault:
+                with pytest.raises(OperationRefused):
+                    await recover(c, current, **kwargs)
+                assert (
+                    dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+                    == before
+                )
+                assert (
+                    await c.fetchval("SELECT count(*) FROM harness_provider_retries")
+                    == 4
+                )
+                return
+            receipt = await recover(c, current, **kwargs)
+            assert await recover(c, current, **kwargs) == receipt
+            assert (
+                await c.fetchval("SELECT attempts FROM harness_operation_leases")
+                == attempt
+            )
+            assert await c.fetchval(
+                "SELECT max_attempts FROM harness_operation_leases"
+            ) == (10 if attempt >= 5 else 5)
+            assert (
+                await effective_step_key(c, current, step) == receipt["replacement_key"]
+            )
+            for original in originals:
+                assert (
+                    dict(
+                        await c.fetchrow(
+                            "SELECT * FROM harness_provider_retries "
+                            "WHERE reauthorization_id=$1",
+                            original["reauthorization_id"],
+                        )
+                    )
+                    == original
+                )
+            assert (
+                dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+                == admission
+            )
+            lease = await acquire(
+                c,
+                operation_id=record.operation_id,
+                holder=f"worker-{attempt + 1}",
+                attempt_id=f"attempt-{attempt + 1}",
+            )
+        originals.append(receipt)
+        previous = receipt
+        await OperationExecutor(lease, connect=pool.acquire).record_intent(
+            idempotency_key=receipt["replacement_key"],
+            provider=step.provider,
+            operation_kind=step.operation_kind,
+            target=step.target,
+        )
+        async with pool.acquire() as c:
+            await c.execute(
+                "UPDATE harness_operation_leases SET "
+                "expires_at=now()-interval '1 hour',"
+                "runtime_deadline=now()-interval '1 hour'"
+            )
+    assert lease.attempts == 7 and lease.max_attempts == 10
+    async with pool.acquire() as c:
+        assert (
+            await c.fetchval(
+                "SELECT count(*) FROM harness_execution_audit "
+                "WHERE event='execution-attempt-limit-extended'"
+            )
+            == 1
+        )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "lost-old",
+        "changed-old",
+        "extra",
+        "receipt",
+        "claimed-no-grants",
+        "namespace",
+        "absent-label",
+        "foreign",
+        "malformed",
+    ],
+)
+async def test_revoked_prefix_receipt_chain_preserves_original_admission(pool, fault):
+    import copy
+    import hashlib
+
+    from harness_jobs.provider_retry import active_call_rows, effective_step_key
+    from harness_jobs.store import _record
+
+    record, original, step = await source(pool, bootstrap=True)
+    first = None
+
+    async def revoked(*args):
+        proof = await boundary(*args)
+        owner = proof["owner_evidence"]
+        journal = {
+            **{k: owner[k] for k in ("operation_id", "org_id", "workspace_id")},
+            **{
+                k: ("c" if first else "d") * 64
+                for k in (
+                    "generation",
+                    "claim",
+                    "plan_sha256",
+                    "revoked_progress_sha256",
+                )
+            },
+            "cluster_arn": "arn:aws:eks:us-east-1:123456789012:cluster/fixture",
+        }
+        prior = json.loads(first["proof"]) if first else None
+        journals = (
+            copy.deepcopy(prior["revoked_bootstrap"]["journals"]) if prior else []
+        )
+        journals.append(journal)
+        reference = {
+            "journals": sorted(journals, key=lambda j: j["generation"]),
+            "current_generation": journal["generation"],
+            "predecessor": None
+            if first is None
+            else {
+                "reauthorization_id": first["reauthorization_id"],
+                "source_fence": first["source_fence"],
+                "proof_sha256": hashlib.sha256(
+                    json.dumps(prior, sort_keys=True, separators=(",", ":")).encode()
+                ).hexdigest(),
+            },
+        }
+        if first and fault == "lost-old":
+            reference["journals"] = [journal]
+        elif first and fault == "changed-old":
+            reference["journals"][1]["plan_sha256"] = "e" * 64
+        elif first and fault == "extra":
+            reference["journals"].append({**journal, "generation": "f" * 64})
+        elif first and fault == "receipt":
+            reference["predecessor"]["proof_sha256"] = "0" * 64
+        elif first and fault == "foreign":
+            journal["workspace_id"] = "foreign"
+        elif first and fault == "malformed":
+            reference = None
+        owner.update(
+            evidence_kind="bootstrap-pre-namespace-revoked-v1",
+            revoked_bootstrap=copy.deepcopy(reference),
+        )
+        if first:
+            owner["record_id"] = "fresh-registrar-owner-proof"
+            proof["owner_evidence_id"] = owner["record_id"]
+        proof.update(
+            evidence_kind=owner["evidence_kind"],
+            revoked_bootstrap=reference,
+            bootstrap_mutations_started=True,
+            bootstrap_grants_created=True,
+            bootstrap_journal_revoked=True,
+            bootstrap_components_started=False,
+        )
+        if first and fault == "claimed-no-grants":
+            proof["bootstrap_grants_created"] = False
+        elif first and fault == "namespace":
+            proof["bootstrap_components_started"] = True
+        elif first and fault == "absent-label":
+            proof["evidence_kind"] = owner["evidence_kind"] = (
+                "bootstrap-journal-barrier-v1"
+            )
+            proof["bootstrap_mutations_started"] = False
+        return proof
+
+    async with pool.acquire() as c:
+        admission = dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+        first = await recover(
+            c, record, recovery_scope="unstarted-bootstrap", prove_not_started=revoked
+        )
+        outcome = await c.fetchval("SELECT outcome FROM harness_provider_call_intent")
+        assert "native revocation" in outcome and "created-grant" in outcome
+        assert "absent protected mutation journals" not in outcome
+        lease = await acquire(
+            c, operation_id=record.operation_id, holder="next", attempt_id="next"
+        )
+        current = _record(await c.fetchrow("SELECT * FROM harness_operations"))
+    await OperationExecutor(lease, connect=pool.acquire).record_intent(
+        idempotency_key=first["replacement_key"],
+        provider=step.provider,
+        operation_kind=step.operation_kind,
+        target=step.target,
+    )
+    async with pool.acquire() as c:
+        await c.execute(
+            "UPDATE harness_operation_leases SET expires_at=now()-interval '1 hour',"
+            "runtime_deadline=now()-interval '1 hour'"
+        )
+        kwargs = dict(
+            reauthorization_id="registrar-second-decision",
+            recovery_scope="unstarted-bootstrap",
+            prove_not_started=revoked,
+        )
+        if fault:
+            with pytest.raises(OperationRefused):
+                await recover(c, current, **kwargs)
+            assert (
+                await c.fetchval("SELECT count(*) FROM harness_provider_retries") == 1
+            )
+        else:
+            second = await recover(c, current, **kwargs)
+            assert second["original_key"] == first["replacement_key"]
+            assert (
+                await effective_step_key(c, current, step) == second["replacement_key"]
+            )
+            await active_call_rows(c, record.operation_id, [])
+            next_lease = await acquire(
+                c, operation_id=record.operation_id, holder="third", attempt_id="third"
+            )
+            assert next_lease.attempts == original.attempts + 2
+            assert next_lease.max_attempts == original.max_attempts
+        assert (
+            dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+            == admission
         )

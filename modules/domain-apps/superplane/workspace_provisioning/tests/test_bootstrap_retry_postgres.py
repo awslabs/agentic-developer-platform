@@ -126,6 +126,8 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
                             "inventory_sha256",
                         )
                     },
+                    "cluster_arn": "arn:aws:eks:us-east-1:123456789012:cluster/fixture",
+                    "first_grant": {"key": "registrar-entry"},
                     "event_ids": ["verified-denial"],
                     "denied_request_verified": True,
                     "absence_verified": True,
@@ -193,15 +195,16 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
         # worker follows the latest receipt while retaining both earlier paths.
         async def fresh_proof(*args):
             proof = await prove(*args)
-            proof["owner_evidence_id"] = "second-owner-proof"
-            proof["owner_evidence"]["record_id"] = "second-owner-proof"
+            proof["owner_evidence_id"] = f"fresh-owner-{args[1]['attempts']}"
+            proof["owner_evidence"]["record_id"] = proof["owner_evidence_id"]
             if denied_first_grant:
                 prior = json.loads(receipt["proof"])
                 reference = {
                     "reauthorization_id": receipt["reauthorization_id"],
                     "source_fence": receipt["source_fence"],
                     "proof_sha256": digest(prior),
-                    "journal": {
+                    "journal": prior.get("retained_revocation", {}).get("journal")
+                    or {
                         k: prior["denied_grant"][k]
                         for k in (
                             "operation_id",
@@ -210,9 +213,52 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
                             "generation",
                             "claim",
                             "plan_sha256",
+                            "cluster_arn",
+                            "first_grant",
                         )
                     },
                 }
+                if args[1]["attempts"] == 6:
+                    journal = {
+                        **reference["journal"],
+                        **{
+                            k: "e" * 64
+                            for k in (
+                                "generation",
+                                "claim",
+                                "plan_sha256",
+                                "revoked_progress_sha256",
+                            )
+                        },
+                    }
+                    revoked = {
+                        "journals": sorted(
+                            [reference["journal"], journal],
+                            key=lambda j: j["generation"],
+                        ),
+                        "current_generation": journal["generation"],
+                        "predecessor": {
+                            k: reference[k]
+                            for k in (
+                                "reauthorization_id",
+                                "source_fence",
+                                "proof_sha256",
+                            )
+                        },
+                    }
+                    for value in (proof, proof["owner_evidence"]):
+                        value.pop("denied_grant")
+                        value.update(
+                            evidence_kind="bootstrap-pre-namespace-revoked-v1",
+                            revoked_bootstrap=revoked,
+                        )
+                    proof.update(
+                        bootstrap_mutations_started=True,
+                        bootstrap_grants_created=True,
+                        bootstrap_journal_revoked=True,
+                        bootstrap_components_started=False,
+                    )
+                    return proof
                 for value in (proof, proof["owner_evidence"]):
                     value.pop("denied_grant")
                     value.update(
@@ -222,6 +268,16 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
                 proof.pop("bootstrap_grants_created")
                 proof.pop("bootstrap_journal_revoked")
                 proof["bootstrap_mutations_started"] = False
+                if args[1]["attempts"] == 5:
+                    extension = dict(
+                        authorized_by=_principal().subject,
+                        authorization="Authorize five further bootstrap attempts",
+                        previous_limit=5,
+                        recorded_attempts=5,
+                        additional_attempts=5,
+                    )
+                    proof["attempt_extension"] = extension
+                    proof["owner_evidence"]["attempt_extension"] = dict(extension)
             return proof
 
         async with harness.connect() as connection:
@@ -273,5 +329,73 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
                 )
                 == original
             )
+
+        if denied_first_grant:
+            receipt = second
+            for stopped_attempt in range(3, 7):
+                async with harness.connect() as connection:
+                    await connection.execute(
+                        "UPDATE harness_operation_leases SET expires_at=now()-interval '1 hour',"
+                        "runtime_deadline=now()-interval '1 hour' WHERE operation_id=$1",
+                        oid,
+                    )
+                    version = await connection.fetchval(
+                        "SELECT version FROM harness_operations WHERE operation_id=$1",
+                        oid,
+                    )
+                    kwargs = dict(
+                        principal=_principal(),
+                        operation_id=oid,
+                        expected_version=version,
+                        reauthorization_id=f"decision-{stopped_attempt}",
+                        authorize=authorize,
+                        prove_not_started=fresh_proof,
+                        recovery_scope="unstarted-bootstrap",
+                    )
+                    next_receipt = await recover_uncredentialed(connection, **kwargs)
+                    assert (
+                        await recover_uncredentialed(connection, **kwargs)
+                        == next_receipt
+                    )
+                    assert (
+                        await connection.fetchval(
+                            "SELECT attempts FROM harness_operation_leases WHERE operation_id=$1",
+                            oid,
+                        )
+                        == stopped_attempt
+                    )
+                receipt = next_receipt
+                next_lease = await harness.lease(
+                    oid,
+                    holder=f"worker-{stopped_attempt + 1}",
+                    attempt=f"attempt-{stopped_attempt + 1}",
+                )
+                current.grant = ExecutionGrant(
+                    _principal(next_lease.holder), next_lease
+                )
+                with pytest.raises(Exception):
+                    await runtime.run_lifecycle(current, scenario.context)
+                assert next_lease.attempts == stopped_attempt + 1
+                assert next_lease.max_attempts == (10 if stopped_attempt >= 5 else 5)
+                assert len(scenario.bootstrap_calls) == stopped_attempt + 1
+            paths = [call[6].directory for call in scenario.bootstrap_calls]
+            assert len(set(paths)) == 7 and all(path.is_dir() for path in paths)
+            async with harness.connect() as connection:
+                assert (
+                    dict(
+                        await connection.fetchrow(
+                            "SELECT * FROM harness_approval_consumption WHERE operation_id=$1",
+                            oid,
+                        )
+                    )
+                    == original
+                )
+                assert (
+                    await connection.fetchval(
+                        "SELECT count(*) FROM harness_execution_audit WHERE operation_id=$1 AND event='execution-attempt-limit-extended'",
+                        oid,
+                    )
+                    == 1
+                )
 
     harness.run(run())

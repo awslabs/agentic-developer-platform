@@ -11,10 +11,14 @@ from src.internal.domain_provider_authority import read as read_authority
 from src.internal.domain_provider_authority import tables
 from src.internal.domain_provider_recovery import expired_execution_proof, require
 from src.internal.domain_provider_session import sealed_target
+from src.shared.domain_bootstrap_boundary import validate_attempt_extension
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import journal_identity, match_revoked
 from src.shared.domain_bootstrap_recovery import IDENTITY, record_id, validate
 from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
+from src.shared.domain_bootstrap_revoked import KIND as REVOKED_KIND
+from src.shared.domain_bootstrap_revoked import journal_identity as registrar_identity
+from src.shared.domain_bootstrap_revoked import retained_identity
 from src.shared.domain_provider_contract import digest, reserved
 from src.shared.models.audit import AuditLog
 
@@ -68,6 +72,8 @@ async def cleanup_authority(db, store, binding, operation, lease, call):
         "earliest_owner_evidence_at": guard.isoformat(),
         "original_authority_expired": True,
         "issued_sessions_expired": True,
+        "attempts": lease["attempts"],
+        "max_attempts": lease["max_attempts"],
         "mappings": mappings,
         "issuance_audit_ids": sorted(str(row.id) for row in rows),
     }
@@ -136,21 +142,105 @@ def read_evidence(identity):
     return value
 
 
+async def registrar_snapshot(binding, operation, source_key, source_fence, *, complete=True):
+    """Account for every retained journal and at most one new registrar prefix."""
+    request = harness("identity").decode_payload(operation["request_payload"])
+    async with operation_connect(binding) as connection:
+        retry = harness("provider_retry")
+        await retry.active_call_rows(connection, operation["operation_id"], [])
+        history = await retry.receipts_for(connection, operation["operation_id"])
+    previous = dict(history[-1]) if history else None
+    baseline, predecessor = [], None
+    if previous is not None:
+        proof = json.loads(previous["proof"])
+        require(previous["replacement_key"] == source_key and previous["source_fence"] < source_fence)
+        require(previous["restored_version"] == operation["version"] and previous["recovery_scope"] == "unstarted-bootstrap")
+        require(all(previous[k] == operation[k] for k in ("org_id", "workspace_id", "plan_digest")))
+        baseline = retry.bootstrap_journals(proof)
+        predecessor = {"reauthorization_id": previous["reauthorization_id"], "source_fence": previous["source_fence"], "proof_sha256": digest(proof)}
+    async with domain_connect(binding) as connection:
+        async with connection.transaction(readonly=True):
+            require(
+                await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id::text=$1 AND org_id::text=$2 "
+                    "AND provisioning_operation_id=$3 AND status='Provisioning' AND cluster_id IS NULL)",
+                    operation["workspace_id"],
+                    binding.org_id,
+                    operation["operation_id"],
+                )
+            )
+            rows = [
+                {
+                    k: r[k]
+                    for k in ("workspace_id", "operation_id", "org_id", "cluster_arn", "generation", "claim", "plan_json", "progress_json", "revoked")
+                }
+                for r in await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
+            ]
+            require(1 <= len(rows) <= 10 and len({r["generation"] for r in rows}) == len(rows))
+            artifact = await connection.fetchrow(
+                "SELECT * FROM workspace_lifecycle_artifacts WHERE artifact_id=$1 AND org_id=$2 AND workspace_id=$3",
+                request.parameters["lifecycle_artifact_id"],
+                operation["org_id"],
+                operation["workspace_id"],
+            )
+            require(artifact is not None)
+            metadata = json.loads(artifact["artifact_metadata_json"])
+            outputs = {k: v["value"] for k, v in metadata["outputs"].items()}
+            require(metadata.get("next_phase") == "bootstrap-workspace" and outputs.get("cluster_endpoint_public_access") is True)
+            require(all(outputs.get("cluster_arn") == row["cluster_arn"] for row in rows))
+            old = {j["generation"]: j for j in baseline}
+            require(len(old) == len(baseline))
+            new = [r for r in rows if r["generation"] not in old]
+            require(len(new) <= 1 and (complete or len(new) == 1))
+            actual = []
+            for row in rows:
+                require(all(row[k] == operation[k] for k in ("operation_id", "org_id", "workspace_id")))
+                if row["generation"] in old:
+                    identity = retained_identity(row)
+                    require(identity == old[row["generation"]])
+                else:
+                    identity = registrar_identity(row, complete=complete)
+                actual.append(identity)
+            require({r["generation"] for r in rows}.issuperset(old))
+            require(
+                await connection.fetchval(
+                    "SELECT count(*) FROM workspace_bootstrap_reservations WHERE workspace_id::text=$1", operation["workspace_id"]
+                )
+                == (0 if complete else 1)
+            )
+            for table in ("workspace_lifecycle_effects", "cluster_memberships"):
+                require(
+                    not await connection.fetchval("SELECT EXISTS(SELECT 1 FROM " + table + " WHERE workspace_id::text=$1)", operation["workspace_id"])
+                )
+            require(
+                not await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM workspace_lifecycle_artifacts WHERE source_operation_id=$1)", operation["operation_id"]
+                )
+            )
+    value = {
+        "journals": sorted(actual, key=lambda j: j["generation"]),
+        "current_generation": new[0]["generation"] if new else None,
+        "predecessor": predecessor,
+    }
+    require(value["current_generation"] is not None or predecessor is not None)
+    return {"revoked_bootstrap": value, "journal": new[0] if new else None, "journals": sorted(rows, key=lambda r: r["generation"])}
+
+
 async def retained_revocation(binding, operation, source_key, source_fence, journal):
     """Bind the retained journal to the immutable retry that launched this call.
 
     The earlier owner evidence may be expired. Its consumed receipt remains
-    history, never new authority. Only an exact denied-first-grant predecessor
-    and its unchanged positively revoked journal qualify this boundary.
+    history, never new authority. Every retained predecessor must link back to
+    an exact denied-first-grant receipt and its unchanged revoked journal.
     """
     async with operation_connect(binding) as connection:
-        rows = await connection.fetch(
-            "SELECT * FROM harness_provider_retries WHERE operation_id=$1 AND replacement_key=$2",
-            operation["operation_id"],
-            source_key,
-        )
+        retry = harness("provider_retry")
+        await retry.active_call_rows(connection, operation["operation_id"], [])
+        history = await retry.receipts_for(connection, operation["operation_id"])
+        rows = [row for row in history if row["replacement_key"] == source_key]
     require(len(rows) == 1)
     prior = dict(rows[0])
+    require(prior == dict(history[-1]))
     proof = json.loads(prior["proof"])
     owner = harness("provider_retry").bootstrap_boundary_identity(proof)
     require(
@@ -158,10 +248,19 @@ async def retained_revocation(binding, operation, source_key, source_fence, jour
         and prior["source_fence"] < source_fence
         and prior["restored_version"] == operation["version"]
         and all(prior[k] == operation[k] for k in ("org_id", "workspace_id", "plan_digest"))
-        and proof["evidence_kind"] == DENIED_KIND
+        and proof["evidence_kind"] in {DENIED_KIND, RETAINED_KIND}
         and all(owner[k] == operation[k] for k in ("operation_id", "org_id", "workspace_id", "plan_digest"))
     )
-    match_revoked(journal, owner)
+    # active_call_rows independently checks every source call and linked proof.
+    # Walk the retained suffix to its actual denied-grant anchor, not an arbitrary
+    # earlier receipt with a convenient journal identity.
+    anchor = proof
+    for item in reversed(history[:-1]):
+        if anchor["evidence_kind"] != RETAINED_KIND:
+            break
+        anchor = json.loads(item["proof"])
+    require(anchor["evidence_kind"] == DENIED_KIND)
+    match_revoked(journal, anchor["owner_evidence"])
     return {
         "reauthorization_id": prior["reauthorization_id"],
         "source_fence": prior["source_fence"],
@@ -187,7 +286,11 @@ async def untouched(binding, operation, request, evidence=None):
         # positively revoked journal independently qualified by the owner.
         denied = evidence is not None and evidence["evidence_kind"] == DENIED_KIND
         retained = evidence is not None and evidence["evidence_kind"] == RETAINED_KIND
-        if denied or retained:
+        registrar = evidence is not None and evidence["evidence_kind"] == REVOKED_KIND
+        if registrar:
+            snapshot = await registrar_snapshot(binding, operation, evidence["source_key"], evidence["source_fence"])
+            require(snapshot["revoked_bootstrap"] == evidence["revoked_bootstrap"])
+        elif denied or retained:
             rows = await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
             require(len(rows) == 1)
             if retained:
@@ -231,6 +334,8 @@ async def untouched(binding, operation, request, evidence=None):
             require(outputs.get("cluster_arn") == evidence["denied_grant"]["cluster_arn"])
         if retained:
             require(outputs.get("cluster_arn") == evidence["retained_revocation"]["journal"]["cluster_arn"])
+        if registrar:
+            require(all(outputs.get("cluster_arn") == j["cluster_arn"] for j in evidence["revoked_bootstrap"]["journals"]))
     return digest({k: artifact[k] for k in ("artifact_id", "source_operation_id", "artifact_metadata_json", "source_payload_digest")})
 
 
@@ -256,6 +361,10 @@ async def prove(db, store, binding, operation, lease, call):
     identity.update(source_key=call["idempotency_key"], source_fence=call["fence_token"])
     evidence = await run_in_threadpool(read_evidence, identity)
     authority = await run_in_threadpool(read_authority, credential[0])
+    if "attempt_extension" in evidence:
+        validate_attempt_extension(
+            evidence["attempt_extension"], subject=operation["requester"], attempts=lease["attempts"], ceiling=lease["max_attempts"]
+        )
     mappings = await expired_execution_proof(store, binding, operation, lease, source_principal=call["attempt_id"])
     checked = datetime.fromisoformat(evidence["checked_at"])
     require(
@@ -310,11 +419,24 @@ async def prove(db, store, binding, operation, lease, call):
     require(await run_in_threadpool(read_authority, credential[0]) == authority)
     require(await untouched(binding, operation, request, evidence) == artifact_digest)
     denied = evidence["evidence_kind"] == DENIED_KIND
+    registrar = evidence["evidence_kind"] == REVOKED_KIND
+    created = registrar and evidence["revoked_bootstrap"]["current_generation"] is not None
     return {
         "evidence_kind": evidence["evidence_kind"],
-        "bootstrap_mutations_started": denied,
+        **({"attempt_extension": evidence["attempt_extension"]} if "attempt_extension" in evidence else {}),
+        "bootstrap_mutations_started": denied or created,
         **({"bootstrap_grants_created": False, "bootstrap_journal_revoked": True, "denied_grant": evidence["denied_grant"]} if denied else {}),
         **({"retained_revocation": evidence["retained_revocation"]} if evidence["evidence_kind"] == RETAINED_KIND else {}),
+        **(
+            {
+                "revoked_bootstrap": evidence["revoked_bootstrap"],
+                "bootstrap_grants_created": created,
+                "bootstrap_journal_revoked": True,
+                "bootstrap_components_started": False,
+            }
+            if registrar
+            else {}
+        ),
         "original_authority_expired": True,
         "issued_sessions_expired": True,
         "owner_evidence_id": evidence["record_id"],

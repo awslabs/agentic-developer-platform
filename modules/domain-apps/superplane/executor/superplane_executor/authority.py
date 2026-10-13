@@ -157,7 +157,20 @@ class GatewayAuthority:
                         response = await self.client.post(
                             url, content=data, headers=headers, **options
                         )
-                        break
+                        if (
+                            not read_only
+                            or attempt
+                            or response.status_code not in {502, 503, 504}
+                            or len(response.content) > 262144
+                        ):
+                            break
+                        # A proxy failure does not revoke read-only authority.
+                        # Re-read once within the same deadline, with fresh
+                        # identity and a small delay for a rolling backend.
+                        await asyncio.sleep(0.25)
+                        headers = await asyncio.to_thread(
+                            self._headers, url, data, bootstrap=bootstrap
+                        )
                     except httpx.TransportError:
                         if not read_only or attempt:
                             raise
@@ -169,6 +182,7 @@ class GatewayAuthority:
                     json.dumps(
                         {
                             "event": "paid_authority_response_refused",
+                            "path": path,
                             "status_code": response.status_code,
                             "oversized": len(response.content) > 262144,
                         }

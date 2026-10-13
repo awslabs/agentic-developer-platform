@@ -95,6 +95,15 @@ async def latest_human_gate_evidence(session, node):
     return row, json.loads(row.reason) if row is not None else None
 
 
+async def legacy_worker_gate(session, node):
+    """Only flows with no accepted policy history retain worker-evaluation gates."""
+    from .policy_admission import load_in_force_policy
+
+    inputs = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
+    recorded, _ = await latest_human_gate_evidence(session, node)
+    return inputs.policy is None and inputs.refusal is None and recorded is None
+
+
 async def human_gate_evidence(session, node, plan, spec, *, now, lock=False):
     query = (
         select(OrchestrationNode)
@@ -237,6 +246,11 @@ async def record_human_gate_evidence(session, node, evidence, *, actor_id):
 
 
 async def validate_human_gate_evidence(session, node, evidence_id):
+    # Legacy evaluations reach this gate through a completed worker result. They
+    # have no native human-evaluation contract or evidence row to review. Removed
+    # or unreadable policy, and any retained native evidence, cannot downgrade.
+    if await legacy_worker_gate(session, node):
+        return None
     recorded, bound = await latest_human_gate_evidence(session, node)
     require(recorded is not None and recorded.id == evidence_id, "evaluation_gate_evidence_not_reviewed")
     accepted = await human_evaluation(session, node)

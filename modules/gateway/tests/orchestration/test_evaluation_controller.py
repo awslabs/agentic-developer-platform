@@ -621,7 +621,7 @@ async def answer_human_gate(ctx, db, preview, *, authorized=True):
     return result, access
 
 
-@pytest.mark.parametrize("fault", ["missing_preview", "predecessor_changed", "plan_changed", "unauthorized"])
+@pytest.mark.parametrize("fault", ["missing_preview", "predecessor_changed", "plan_changed", "policy_removed", "unauthorized"])
 async def test_human_approval_refuses_stale_or_unauthorized_gate(reviewable_human_gate, fault):
     from src.orchestration.gate_execution import prepare_gate_execution
 
@@ -649,6 +649,10 @@ async def test_human_approval_refuses_stale_or_unauthorized_gate(reviewable_huma
             await db.flush()
         elif fault == "plan_changed":
             (await db.get(OrchestrationAcceptedPlan, ctx.plan.id)).plan_hash = "f" * 64
+            await db.flush()
+        elif fault == "policy_removed":
+            plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+            plan.plan_document = {k: v for k, v in plan.plan_document.items() if k != "execution_policy"}
             await db.flush()
         result, access = await answer_human_gate(ctx, db, preview, authorized=fault != "unauthorized")
         expected = GateAnswerStatus.REFUSED_NO_PERMISSION if fault == "unauthorized" else GateAnswerStatus.REFUSED_STALE_PLAN

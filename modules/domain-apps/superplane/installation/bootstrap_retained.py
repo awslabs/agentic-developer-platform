@@ -2,7 +2,7 @@
 
 from datetime import datetime, timezone
 
-from .bootstrap_recovery import collect
+from .bootstrap_recovery import collect, source_contract
 from .provider_authority import require
 
 
@@ -32,6 +32,15 @@ def collect_retained(
     )
     evidence = collect(enrollment, original, descriptor, session, **source_options)
     require(before == read_retained())
+    extension = descriptor.get("attempt_extension")
+    if "attempt_extension" in descriptor:
+        source_contract().validate_attempt_extension(
+            extension,
+            subject=enrollment["authority"]["subject"],
+            attempts=expiry["attempts"],
+            ceiling=expiry["max_attempts"],
+        )
+        require(expiry == read_expiry())
     require(
         before["source_fence"] < descriptor["source_fence"]
         and all(
@@ -43,4 +52,5 @@ def collect_retained(
         **evidence,
         "evidence_kind": "bootstrap-retained-revocation-barrier-v1",
         "retained_revocation": before,
+        **({"attempt_extension": extension} if extension is not None else {}),
     }

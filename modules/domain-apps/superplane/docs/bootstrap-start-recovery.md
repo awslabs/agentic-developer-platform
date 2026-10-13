@@ -49,7 +49,8 @@ A later pre-mutation failure can receive a separate recovery only after fresh
 source/pod qualification, expired grants and sessions, current journal checks, and
 a new decision for its exact call and fence. Each receipt links to its predecessor
 and must bind the same completed apply artifact. Old proof cannot be reused, and
-the original attempt ceiling cannot be extended. A reservation released by the
+the original attempt ceiling applies unless the explicit bounded extension below
+is independently verified. A reservation released by the
 source worker before authority was begun does not require manual cleanup.
 
 The receipt binds the exact completed apply artifact. Its age does not invalidate
@@ -131,7 +132,10 @@ and an unchanged apply artifact, and authenticates the new source pod and image.
 Harness checks the predecessor again when recording and consuming the new receipt.
 Fresh expiry checks and a new decision still apply; expired predecessor evidence
 is historical provenance only. No native cleanup is repeated, no journal is
-removed, and no attempt limit or old authorization is extended.
+removed, and no old authorization is extended. A retained predecessor may itself
+be a retained-revocation receipt: every link must bind the exact prior proof, call,
+fence and unchanged journal back to the denied-first-grant receipt. Gateway and
+Harness validate the entire chain, including the reconciled source calls.
 
 Provider preflight validates the operation before and after provider reads. It
 checks the provider enrollment before and after its evidence read, while issuing
@@ -139,3 +143,31 @@ no credentials. Independent installation, membership, policy and secret-version
 reads run concurrently and must all finish successfully; the final consistent
 enrollment read still rejects revocation during I/O. Credential issuance retains
 its separate checks around STS, audit publication and response delivery.
+
+
+## Explicit extension of an exhausted retained bootstrap
+
+For a freshly qualified retained-revocation boundary only, the installation owner
+may include `attempt_extension` with exactly `authorized_by`, `authorization`,
+`previous_limit`, `recorded_attempts`, and `additional_attempts`. Record the actual
+human authorization; do not infer an extension from a request to inspect or retry.
+The actor must match the enrolled subject, original requester, and current human
+recovery principal. Counts must be strict integers matching the protected live
+lease, with attempts equal to the exhausted ceiling. The addition must be one to
+five attempts and the resulting ceiling at most ten.
+
+The owner collector reads the protected expiry and attempt state before and after
+collection. Gateway independently binds the evidence to the actual lease and
+requester; Harness repeats the checks under its transaction and operation lock.
+The native recovery transaction appends one `execution-attempt-limit-extended`
+audit, advances the fence, retains every consumed attempt, and records the linked
+receipt. Replaying the same decision returns that receipt without extending again.
+A later fresh recovery inherits the recorded ceiling and requires no repeated
+extension. No SQL repair, attempt reset, Terraform replay or new paid admission is
+part of this path. Deploy compatible Gateway, API, Harness and worker readers
+before publishing fresh evidence and resuming.
+
+Read-only `/authority` and `/provider-preflight` calls retry a transient HTTP
+502, 503 or 504 once, refreshing and signing the workload identity again after a
+bounded delay within the existing total deadline. Authorization refusals,
+credential issuance and mutation requests remain non-retrying.

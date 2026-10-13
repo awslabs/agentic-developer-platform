@@ -78,5 +78,64 @@ QUALIFIED_SOURCES["sha256:d78d5632848e47507db4a90b504c49b7108b168e41c92da721fe5c
 }
 
 
+# Packaged hashes were independently read from this stopped image with networking
+# disabled and compared to its built revision. All fourteen barrier files match
+# the preceding qualified image; the changed preflight code is read-only.
+QUALIFIED_SOURCES["sha256:3af3f5ff386cf2ccc4b2bca3ff9738c3a50164eb1bf1f9951a9bd08e6e389e24"] = {
+    "revision": "5ede34d21f364f34402443258d1930597061762e",
+    "hashes": dict(QUALIFIED_SOURCES["sha256:d78d5632848e47507db4a90b504c49b7108b168e41c92da721fe5ceec025ce64"]["hashes"]),
+}
+
+
+# Exact stopped worker, independently read with networking disabled. The pinned
+# grant plan and authority loop persist each intent before any Kubernetes write.
+QUALIFIED_SOURCES["sha256:973f97e714f49acd37a9ad00aa761845fd12a17a9d26fd01282c7a60797c0008"] = {
+    "revision": "79ecbb4b27661f46ba151275337d3b35865c157e",
+    "registrar_prefix": True,
+    "hashes": {
+        "workspace_provisioning/runtime.py": "04ae9dceaecbf10fbfc7508969823ce7db88a31d18844b981b6b991a44fbfd05",
+        "workspace_provisioning/bootstrap_runtime.py": "784527077429b0041d50e802bdcee12fe008bfc087a930bd4988dc870c308c96",
+        "workspace_provisioning/network.py": "84d124c105b5c3564f3b9c647bc646889a7b69b3ecd3212bc8ffc09387d70433",
+        "workspace_provisioning/credentials.py": "14d0c70d973645873299f7ab3fb2ddacb1bdc82efef80ee4d7f26e9a7761cfd6",
+        "workspace_provisioning/cluster_clients.py": "f7eed9c543f390a9dd79e466b5962ae478087ff25cbd2b3b7fd94ad271cb3fc6",
+        "workspace_provisioning/process.py": "c95be08f81b1faf384adb55f3bf30bcbd935c7046fd56e2d492e048c12e795d2",
+        "workspace_bootstrap/superplane_bootstrap/workspace.py": "2f6ca486ad84c7c8a1e7c61130e25fa6281f4435f17307957a9399eeabbf7348",
+        "workspace_bootstrap/superplane_bootstrap/authority_runtime.py": "9538408f2d93dfdececd7773ea86920f6d01a81eb7bf9b641b12af04bd7e4fac",
+        "workspace_bootstrap/superplane_bootstrap/temporary_authority.py": "e8d0d9778e92c595a821cee0c311ddd5908d35b2b122b7a8b0c53a32379634e6",
+        "workspace_bootstrap/superplane_bootstrap/authority_journal.py": "b9e822b50da2787ad85b24c9fba9f30fbd4fde6c457a7ea6c4d3e9b5d6b590a1",
+        "workspace_bootstrap/superplane_bootstrap/authority_backend.py": "8e2dc3cc77e6eaa57aeac9df80b0908ac4e0d6cab2353d38c41d87009ab87c94",
+        "workspace_bootstrap/superplane_bootstrap/adapters.py": "a815944003c545b49781b9f89a8e2efb5d937ac092a725c0b0c5cd125d34f06c",
+        "workspace_bootstrap/superplane_bootstrap/registry.py": "d0accd4bf212c41bcaf4d8a95adbe767c9b49ab17babc29833acc14285a110b5",
+        "workspace_provisioning/bootstrap_retry.py": "5d99f743c892ca63c73efca6af436ec3930def811bb057216e8bb8ef6d00ac31",
+        "workspace_bootstrap/superplane_bootstrap/grant_plan.py": "74cf8985a01f66622e29bbb48cc8d1f4b397f111775653743d9f974e781e8e4d",
+        "workspace_bootstrap/superplane_bootstrap/eks_grants.py": "7002828b7ffba523441a72316e84cf3a538da5ac61ed0c8c8eb3abe8c20462f8",
+    },
+}
+
+
 def qualified_source(image):
     return QUALIFIED_SOURCES.get(image.rsplit("@", 1)[-1])
+
+
+def validate_attempt_extension(extension, subject=None, attempts=None, ceiling=None):
+    """An explicit bounded authorization for an exhausted retained bootstrap."""
+    if (
+        not isinstance(extension, dict)
+        or set(extension) != {"authorized_by", "authorization", "previous_limit", "recorded_attempts", "additional_attempts"}
+        or not isinstance(extension["authorized_by"], str)
+        or not extension["authorized_by"].strip()
+        or not isinstance(extension["authorization"], str)
+        or not 1 <= len(extension["authorization"].strip()) <= 2048
+        or any(type(extension[k]) is not int for k in ("previous_limit", "recorded_attempts", "additional_attempts"))
+        or not 1 <= extension["additional_attempts"] <= 5
+        or not 1 <= extension["recorded_attempts"] == extension["previous_limit"]
+        or extension["previous_limit"] + extension["additional_attempts"] > 10
+        or subject is not None
+        and extension["authorized_by"] != subject
+        or attempts is not None
+        and extension["recorded_attempts"] != attempts
+        or ceiling is not None
+        and extension["previous_limit"] != ceiling
+    ):
+        raise ValueError("bootstrap attempt extension differs from explicit authorization")
+    return extension

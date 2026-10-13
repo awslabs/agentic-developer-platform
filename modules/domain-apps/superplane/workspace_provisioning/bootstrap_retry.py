@@ -73,9 +73,12 @@ async def retry_directory(operation, context, call):
     lease = operation.grant.lease
     async with context.connect() as connection:
         receipt = await receipt_for(connection, lease.operation_id)
+        if receipt is not None:
+            await active_call_rows(connection, lease.operation_id, [])
     if receipt is None:
         return None
     proof = json.loads(receipt["proof"])
+    bootstrap_boundary_identity(proof)
     if (
         receipt["recovery_scope"] != "unstarted-bootstrap"
         or receipt["replacement_key"] != call.idempotency_key
@@ -88,7 +91,6 @@ async def retry_directory(operation, context, call):
         or not bootstrap_no_effects(proof)
         or proof.get("source_artifact_id")
         != operation.request.parameters["lifecycle_artifact_id"]
-        or "attempt_extension" in proof
     ):
         raise LifecycleRefused(
             "bootstrap retry differs from its original approved receipt"

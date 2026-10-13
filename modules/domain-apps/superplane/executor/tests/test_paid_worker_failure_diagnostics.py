@@ -34,7 +34,7 @@ def test_entrypoint_reports_locations_without_exception_text_or_locals(
 @pytest.mark.parametrize(
     "status,body", [(403, "secret-refusal-body"), (200, "x" * 262145)]
 )
-async def test_authority_logs_only_status_and_size_flag(
+async def test_authority_logs_only_path_status_and_size_flag(
     monkeypatch, capsys, tmp_path, status, body
 ):
     async with httpx.AsyncClient(
@@ -56,6 +56,7 @@ async def test_authority_logs_only_status_and_size_flag(
     report = json.loads(capsys.readouterr().err)
     assert report == {
         "event": "paid_authority_response_refused",
+        "path": "/internal/v1/controller-execution/authority",
         "status_code": status,
         "oversized": len(body) > 262144,
     }

@@ -145,7 +145,10 @@ original call, attempt count and ceiling, appends one retry receipt, and advance
 fencing. A later stopped attempt requires fresh owner evidence for its exact
 qualified source, pod, call and fence, plus a new human decision. The immutable
 receipt chain must retain the identical completed apply artifact. The original
-attempt ceiling still applies; no attempt extension is accepted. Execution uses separate private scratch and the exact completed apply
+attempt ceiling applies unless an exhausted retained-revocation boundary carries
+an explicit owner-bound authorization from the current original human requester.
+The supported extension adds at most five attempts, caps the total at ten, and
+records the exact previous ceiling and attempts without resetting history. Execution uses separate private scratch and the exact completed apply
 artifact bound in that receipt even after its review age expires. It rechecks
 current authority and prerequisites; this neither refreshes a Terraform plan nor
 replays apply. Harness 16, domain migration 054 and compatible Gateway, API and
@@ -1302,3 +1305,29 @@ handle at preview: the current protected Gateway enrollment, beneficiary, role,
 policy, version and session checks remain mandatory before execution.
 
 The provider owner supports a bounded inventory-read repair adding only `tag:GetResources` to the existing region-scoped read statement. It preserves trust, other shards, boundary, identity, target, expiry and prior operation evidence; only policy digest and generation advance. This supports completed-apply inventory without replaying Terraform.
+
+### Revoked registrar prefix recovery
+
+`bootstrap-pre-namespace-revoked-v1` covers a stopped, source-qualified bootstrap
+whose only durable mutation intents are the temporary registrar EKS entry and
+policy. Native cleanup verifies the exact generation, immutable entry identity and
+original reservation, revokes via `TemporaryAuthority`/`EksGrants`, positively
+checks absence of every planned bootstrap actor, and compare-releases the claim.
+Any namespace, component, membership or lifecycle effect makes this boundary
+ineligible. EKS cluster access scope may include an empty `namespaces` array;
+verification recognizes that SDK representation while preserving raw immutable
+identities for deletion comparisons.
+
+Fresh owner evidence follows expiration of original execution and issued sessions.
+Gateway independently checks all protected journals and the consumed receipt
+chain. A recovery retains every previous journal and permits at most one new
+fully revoked registrar prefix. Harness records created grants truthfully and
+binds the full journal set to the preceding receipt; original apply, admissions,
+attempt count and configured attempt ceiling survive. Worker scratch selection
+consumes that same immutable chain. This boundary grants no attempt extension.
+
+A temporary app-owned cleanup policy may supply only delete/disassociate on the
+exact immutable access-entry ARN to the existing installer role, with at most a
+two-hour time condition. An additionally scoped STS session performs native
+revocation. Review saved plans and remove the policy after verified cleanup;
+provider trust and standing runtime authority remain unchanged.

@@ -166,3 +166,98 @@ def test_bootstrap_source_collector_requires_exact_provenance_without_writes(
         assert evidence["evidence_kind"] == "bootstrap-journal-barrier-v1"
         assert "bootstrap_mutations_started" not in evidence
     assert setup.state.writes == before
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "live", "guard", "source", "changed", "absence", "unrevoked"]
+)
+def test_revoked_owner_collection_requires_fresh_expiry_and_positive_absence(
+    monkeypatch, fault
+):
+    from installation import bootstrap_revoked as revoked
+    from types import SimpleNamespace
+
+    now = datetime.now(timezone.utc)
+    descriptor = {
+        "operation_id": "operation",
+        "org_id": "org",
+        "workspace_id": "workspace",
+        "source_principal": "worker#1",
+        "source_key": "key",
+        "source_fence": 12,
+    }
+    expiry = {
+        **descriptor,
+        "original_authority_expired": True,
+        "issued_sessions_expired": True,
+        "earliest_owner_evidence_at": (now - timedelta(minutes=1)).isoformat(),
+    }
+    journals = [
+        {
+            "generation": "a" * 64,
+            "revoked": True,
+            "plan_json": '{"grants":[]}',
+            "cluster_arn": "arn:aws:eks:us-west-2:123456789012:cluster/workspace",
+        }
+    ]
+    snapshot = {
+        "journals": journals,
+        "revoked_bootstrap": {"journals": [{"generation": "a" * 64}]},
+    }
+    evidence = {**descriptor, "source_image": "qualified-image"}
+    monkeypatch.setattr(revoked, "collect", lambda *a, **k: copy.deepcopy(evidence))
+    monkeypatch.setattr(
+        revoked,
+        "source_contract",
+        lambda: SimpleNamespace(
+            qualified_source=lambda _: {"registrar_prefix": fault != "source"}
+        ),
+    )
+    monkeypatch.setattr(
+        revoked,
+        "revoked_contract",
+        lambda: SimpleNamespace(
+            KIND="bootstrap-pre-namespace-revoked-v1", validate_revoked=lambda _: None
+        ),
+    )
+    calls = []
+
+    def absent(*a, **k):
+        calls.append(k)
+        if fault == "absence":
+            raise ValueError("EKS AccessDenied is not absence")
+
+    monkeypatch.setattr(revoked, "verify_absence", absent)
+    if fault == "live":
+        expiry["issued_sessions_expired"] = False
+    elif fault == "guard":
+        expiry["earliest_owner_evidence_at"] = (now + timedelta(minutes=1)).isoformat()
+    elif fault == "unrevoked":
+        journals[0]["revoked"] = False
+    reads = 0
+
+    def read_snapshot():
+        nonlocal reads
+        reads += 1
+        value = copy.deepcopy(snapshot)
+        if reads > 1 and fault == "changed":
+            value["journals"][0]["generation"] = "b" * 64
+        return value
+
+    def run():
+        return revoked.collect_revoked(
+            {"authority": {"region": "us-west-2"}},
+            {},
+            descriptor,
+            SimpleNamespace(client=lambda *a, **k: object()),
+            read_snapshot=read_snapshot,
+            read_expiry=lambda: expiry,
+        )
+
+    if fault:
+        with pytest.raises(ValueError):
+            run()
+    else:
+        result = run()
+        assert result["revoked_bootstrap"] == snapshot["revoked_bootstrap"]
+        assert len(calls) == 1

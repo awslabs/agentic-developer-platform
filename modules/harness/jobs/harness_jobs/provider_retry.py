@@ -132,6 +132,7 @@ async def active_call_rows(connection, operation_id, rows):
         if receipt["recovery_scope"] == "unstarted-bootstrap":
             bootstrap_boundary_identity(json.loads(receipt["proof"]))
             bootstrap_retained_predecessor(json.loads(receipt["proof"]), previous)
+            bootstrap_revoked_predecessor(json.loads(receipt["proof"]), previous)
         original = await connection.fetchrow(
             "SELECT * FROM harness_provider_call_intent WHERE idempotency_key=$1",
             receipt["original_key"],
@@ -178,11 +179,60 @@ async def active_call_rows(connection, operation_id, rows):
 
 def bootstrap_no_effects(proof):
     """The denied boundary records a mutation attempt honestly, never as unstarted."""
+    if proof.get("evidence_kind") == "bootstrap-pre-namespace-revoked-v1":
+        owner = proof.get("owner_evidence", {})
+        revoked = proof.get("revoked_bootstrap", {})
+        if not isinstance(owner, dict) or not isinstance(revoked, dict):
+            return False
+        journals = revoked.get("journals", [])
+        generation = revoked.get("current_generation")
+        return (
+            isinstance(revoked, dict)
+            and set(revoked) == {"journals", "current_generation", "predecessor"}
+            and revoked == owner.get("revoked_bootstrap")
+            and isinstance(journals, list)
+            and 1 <= len(journals) <= 10
+            and proof.get("bootstrap_mutations_started") is (generation is not None)
+            and proof.get("bootstrap_grants_created") is (generation is not None)
+            and proof.get("bootstrap_journal_revoked") is True
+            and proof.get("bootstrap_components_started") is False
+            and not {
+                "denied_grant",
+                "retained_revocation",
+                "attempt_extension",
+            }.intersection(proof)
+            and all(
+                isinstance(j, dict)
+                and all(
+                    j.get(k) == owner.get(k)
+                    for k in ("operation_id", "org_id", "workspace_id")
+                )
+                and all(
+                    isinstance(j.get(k), str) and re.fullmatch(r"[a-f0-9]{64}", j[k])
+                    for k in ("generation", "claim", "plan_sha256")
+                )
+                and j.get("cluster_arn")
+                for j in journals
+            )
+            and [j["generation"] for j in journals]
+            == sorted({j["generation"] for j in journals})
+            and (
+                generation is None
+                or any(
+                    j["generation"] == generation
+                    and isinstance(j.get("revoked_progress_sha256"), str)
+                    and re.fullmatch(r"[a-f0-9]{64}", j["revoked_progress_sha256"])
+                    for j in journals
+                )
+            )
+            and type(owner.get("source_fence")) is int
+        )
     if proof.get("evidence_kind") == "bootstrap-journal-barrier-v1":
         return (
             proof.get("bootstrap_mutations_started") is False
             and "denied_grant" not in proof
             and "retained_revocation" not in proof
+            and "revoked_bootstrap" not in proof
         )
     if proof.get("evidence_kind") == "bootstrap-retained-revocation-barrier-v1":
         owner = proof.get("owner_evidence", {})
@@ -191,6 +241,7 @@ def bootstrap_no_effects(proof):
         return (
             proof.get("bootstrap_mutations_started") is False
             and "denied_grant" not in proof
+            and "revoked_bootstrap" not in proof
             and retained == owner.get("retained_revocation")
             and bool(retained.get("reauthorization_id"))
             and type(retained.get("source_fence")) is int
@@ -214,6 +265,7 @@ def bootstrap_no_effects(proof):
     owner = proof.get("owner_evidence", {})
     return (
         proof.get("bootstrap_mutations_started") is True
+        and "revoked_bootstrap" not in proof
         and proof.get("bootstrap_grants_created") is False
         and proof.get("bootstrap_journal_revoked") is True
         and denial == owner.get("denied_grant")
@@ -239,6 +291,67 @@ def bootstrap_no_effects(proof):
     )
 
 
+def bootstrap_journals(proof):
+    """The exact immutable journal identities retained by a consumed receipt."""
+    kind = proof.get("evidence_kind")
+    if kind == "bootstrap-journal-barrier-v1":
+        return []
+    if kind == "bootstrap-denied-first-grant-v1":
+        return [
+            {
+                k: proof["denied_grant"][k]
+                for k in (
+                    "operation_id",
+                    "org_id",
+                    "workspace_id",
+                    "cluster_arn",
+                    "generation",
+                    "claim",
+                    "plan_sha256",
+                    "first_grant",
+                )
+            }
+        ]
+    if kind == "bootstrap-retained-revocation-barrier-v1":
+        return [proof["retained_revocation"]["journal"]]
+    if kind == "bootstrap-pre-namespace-revoked-v1":
+        return proof["revoked_bootstrap"]["journals"]
+    raise OperationRefused("bootstrap journal history is unavailable")
+
+
+def bootstrap_revoked_predecessor(proof, prior):
+    if proof.get("evidence_kind") != "bootstrap-pre-namespace-revoked-v1":
+        return
+    if not bootstrap_no_effects(proof):
+        raise OperationRefused("bootstrap registrar revocation is unproven")
+    revoked = proof["revoked_bootstrap"]
+    previous = json.loads(prior["proof"]) if prior is not None else None
+    expected = (
+        None
+        if prior is None
+        else {
+            "reauthorization_id": prior["reauthorization_id"],
+            "source_fence": prior["source_fence"],
+            "proof_sha256": hashlib.sha256(
+                json.dumps(previous, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest(),
+        }
+    )
+    retained = [] if previous is None else bootstrap_journals(previous)
+    current = revoked["current_generation"]
+    if (
+        revoked["predecessor"] != expected
+        or prior is not None
+        and proof["owner_evidence"].get("source_key") != prior["replacement_key"]
+        or expected is not None
+        and not 0 < expected["source_fence"] < proof["owner_evidence"]["source_fence"]
+        or current in {j["generation"] for j in retained}
+        or [j for j in revoked["journals"] if j["generation"] != current] != retained
+        or len(revoked["journals"]) != len(retained) + int(current is not None)
+    ):
+        raise OperationRefused("bootstrap revoked journal history changed")
+
+
 def bootstrap_retained_predecessor(proof, prior):
     if proof.get("evidence_kind") != "bootstrap-retained-revocation-barrier-v1":
         return
@@ -246,7 +359,11 @@ def bootstrap_retained_predecessor(proof, prior):
     previous = json.loads(prior["proof"]) if prior is not None else {}
     if (
         prior is None
-        or previous.get("evidence_kind") != "bootstrap-denied-first-grant-v1"
+        or previous.get("evidence_kind")
+        not in {
+            "bootstrap-denied-first-grant-v1",
+            "bootstrap-retained-revocation-barrier-v1",
+        }
         or not bootstrap_no_effects(previous)
         or retained["reauthorization_id"] != prior["reauthorization_id"]
         or retained["source_fence"] != prior["source_fence"]
@@ -256,7 +373,13 @@ def bootstrap_retained_predecessor(proof, prior):
             json.dumps(previous, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
         or any(
-            previous["denied_grant"].get(k) != v for k, v in retained["journal"].items()
+            (
+                previous["denied_grant"]
+                if previous["evidence_kind"] == "bootstrap-denied-first-grant-v1"
+                else previous["retained_revocation"]["journal"]
+            ).get(k)
+            != v
+            for k, v in retained["journal"].items()
         )
     ):
         raise OperationRefused(
@@ -266,6 +389,33 @@ def bootstrap_retained_predecessor(proof, prior):
 
 def bootstrap_boundary_identity(proof):
     owner = proof.get("owner_evidence", {})
+    if "attempt_extension" in proof or "attempt_extension" in owner:
+        extension = proof.get("attempt_extension")
+        if (
+            proof.get("evidence_kind") != "bootstrap-retained-revocation-barrier-v1"
+            or not isinstance(extension, dict)
+            or extension != owner.get("attempt_extension")
+            or set(extension)
+            != {
+                "authorized_by",
+                "authorization",
+                "previous_limit",
+                "recorded_attempts",
+                "additional_attempts",
+            }
+            or not isinstance(extension["authorized_by"], str)
+            or not extension["authorized_by"].strip()
+            or not isinstance(extension["authorization"], str)
+            or not 1 <= len(extension["authorization"].strip()) <= 2048
+            or any(
+                type(extension[k]) is not int
+                for k in ("previous_limit", "recorded_attempts", "additional_attempts")
+            )
+            or not 1 <= extension["additional_attempts"] <= 5
+            or not 1 <= extension["recorded_attempts"] == extension["previous_limit"]
+            or extension["previous_limit"] + extension["additional_attempts"] > 10
+        ):
+            raise OperationRefused("bootstrap attempt extension is not owner-bound")
     if (
         not bootstrap_no_effects(proof)
         or proof.get("original_authority_expired") is not True
@@ -275,8 +425,6 @@ def bootstrap_boundary_identity(proof):
         or owner.get("evidence_kind") != proof["evidence_kind"]
         or not owner.get("source_image")
         or not owner.get("source_hashes")
-        or "attempt_extension" in proof
-        or "attempt_extension" in owner
         or any(
             not isinstance(proof.get(key), str)
             or not re.fullmatch(r"[a-f0-9]{64}", proof[key])
@@ -575,6 +723,7 @@ async def recover_uncredentialed(
             proof = await prove_not_started(dict(operation), dict(lease), dict(call))
             deadline = min(deadline, await authorize(dict(operation), dict(paid)))
             if recovery_scope == "unstarted-bootstrap":
+                bootstrap_revoked_predecessor(proof, receipts[-1] if receipts else None)
                 owner = bootstrap_boundary_identity(proof)
                 bootstrap_retained_predecessor(
                     proof, receipts[-1] if receipts else None
@@ -644,7 +793,6 @@ async def recover_uncredentialed(
                     and proof.get("issued_sessions_expired") is True
                     and proof.get("owner_evidence_id")
                     and proof.get("source_artifact_id") == step.target
-                    and "attempt_extension" not in proof
                     or recovery_scope == "partial-apply-repair"
                     and proof.get("evidence_kind") == "partial-apply-state-v1"
                     and proof.get("apply_started") is True
@@ -678,7 +826,8 @@ async def recover_uncredentialed(
             if recovery_scope == "unstarted-bootstrap":
                 # Every stopped attempt needs its own protected source proof and
                 # human decision. Preserve the complete receipt chain and the
-                # unchanged apply artifact; never extend the attempt ceiling.
+                # unchanged apply artifact. An explicit owner-bound extension
+                # is checked against the current lease and human below.
                 for item in receipts:
                     prior = json.loads(item["proof"])
                     if (
@@ -697,7 +846,7 @@ async def recover_uncredentialed(
             extension = proof.get("attempt_extension")
             if extension is not None:
                 if (
-                    recovery_scope != "unstarted-planning"
+                    recovery_scope not in {"unstarted-planning", "unstarted-bootstrap"}
                     or not proof.get("owner_evidence_id")
                     or not isinstance(extension, dict)
                     or type(extension.get("additional_attempts")) is not int
@@ -728,7 +877,14 @@ async def recover_uncredentialed(
                 idempotency_key=call["idempotency_key"],
                 outcome=CallOutcome.FAILED,
                 detail=(
-                    "Protected owner verified the first bootstrap grant was denied; "
+                    "Protected owner verified native revocation before any "
+                    "namespace intent; all bootstrap journals and created-grant "
+                    "history are retained"
+                    if recovery_scope == "unstarted-bootstrap"
+                    and proof.get("evidence_kind")
+                    == "bootstrap-pre-namespace-revoked-v1"
+                    else "Protected owner verified the first bootstrap grant "
+                    "was denied; "
                     "native revocation completed with no grants; journal retained"
                     if recovery_scope == "unstarted-bootstrap"
                     and proof.get("evidence_kind") == "bootstrap-denied-first-grant-v1"

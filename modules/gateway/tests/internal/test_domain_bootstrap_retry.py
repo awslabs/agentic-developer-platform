@@ -601,3 +601,264 @@ async def test_later_unstarted_attempt_requires_exact_consumed_revocation(denied
     async with paid.connect() as c:
         assert await c.fetchval("SELECT proof FROM harness_provider_retries") == original_proof
         assert await c.fetchval("SELECT attempts FROM harness_operation_leases") == 1
+
+
+@pytest.mark.parametrize("fault", [None, "actor", "count", "ceiling", "cap", "missing-authorization"])
+async def test_gateway_binds_extension_to_actual_exhausted_lease(denied_bootstrap, monkeypatch, db_session, fault):
+    from harness_jobs.execution import OperationExecutor
+    from harness_jobs.leases import acquire
+
+    from src.internal import domain_bootstrap_recovery as bootstrap
+    from src.internal.domain_operation_dispatch import paid_operation
+    from src.internal.domain_operation_store import binding_for
+    from src.shared.domain_bootstrap_recovery import record_id
+    from src.shared.domain_bootstrap_retained import KIND
+
+    paid, body, evidence, journal = denied_bootstrap
+    async with paid.connect() as c:
+        original = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+    response = await paid.post("/recover-unstarted-bootstrap", body, role="producer")
+    assert response.status_code == 200, response.text
+    binding = binding_for("superplane", ORG)
+    monkeypatch.setattr(bootstrap, "operation_connect", paid.connect)
+    async with paid.connect() as c:
+        prior = dict(await c.fetchrow("SELECT * FROM harness_provider_retries"))
+        lease = await acquire(c, operation_id=body["operation_id"], holder=original["holder"], attempt_id=original["attempt_id"])
+    await OperationExecutor(lease, connect=paid.connect).record_intent(
+        idempotency_key=prior["replacement_key"], provider="superplane-lifecycle", operation_kind="bootstrap-workspace", target="f" * 64
+    )
+    async with paid.connect() as c:
+        # Exhaustion is fixture state only. Production recovery reads these counts.
+        await c.execute(
+            "UPDATE harness_operation_leases SET attempts=5,max_attempts=5,expires_at=now()-interval '1 hour',"
+            "runtime_deadline=now()-interval '1 hour'"
+        )
+        stopped = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+        call = dict(await c.fetchrow("SELECT * FROM harness_provider_call_intent WHERE idempotency_key=$1", prior["replacement_key"]))
+    operation = await paid_operation(binding, body["operation_id"])
+    retained = await bootstrap.retained_revocation(binding, operation, call["idempotency_key"], call["fence_token"], journal)
+    evidence.pop("denied_grant")
+    evidence.pop("denial_source_hashes")
+    evidence.update(
+        evidence_kind=KIND,
+        source_key=call["idempotency_key"],
+        source_fence=call["fence_token"],
+        source_acquired_at=stopped["acquired_at"].isoformat(),
+        retained_revocation=retained,
+    )
+    evidence["record_id"] = record_id(evidence)
+    extension = dict(
+        authorized_by=operation["requester"],
+        authorization="Authorize five additional attempts",
+        previous_limit=5,
+        recorded_attempts=5,
+        additional_attempts=5,
+    )
+    evidence["attempt_extension"] = extension
+    if fault == "actor":
+        extension["authorized_by"] = "other"
+    if fault == "count":
+        stopped["attempts"] = 4
+    if fault == "ceiling":
+        stopped["max_attempts"] = 6
+    if fault == "cap":
+        extension["additional_attempts"] = 6
+    if fault == "missing-authorization":
+        extension.pop("authorization")
+    if fault:
+        with pytest.raises(ValueError):
+            await bootstrap.prove(db_session, paid.store, binding, operation, stopped, call)
+    else:
+        proof = await bootstrap.prove(db_session, paid.store, binding, operation, stopped, call)
+        assert proof["attempt_extension"] == proof["owner_evidence"]["attempt_extension"] == extension
+    async with paid.connect() as c:
+        assert await c.fetchval("SELECT attempts FROM harness_operation_leases") == 5
+        assert await c.fetchval("SELECT max_attempts FROM harness_operation_leases") == 5
+        assert dict(await c.fetchrow("SELECT * FROM workspace_bootstrap_authority")) == journal
+
+    if not fault:
+        from harness_jobs.identity import ResolvedPrincipal
+        from harness_jobs.provider_retry import recover_uncredentialed
+
+        async def authorize(*args):
+            return datetime.now(UTC) + timedelta(hours=1)
+
+        async def prove(current, lease, call):
+            # The Gateway composition joins requester from the paid admission.
+            return await bootstrap.prove(db_session, paid.store, binding, {**operation, **current}, lease, call)
+
+        async with paid.connect() as c:
+            second = await recover_uncredentialed(
+                c,
+                principal=ResolvedPrincipal(ORG, operation["workspace_id"], operation["requester"], frozenset({"workspace:provision"})),
+                operation_id=operation["operation_id"],
+                expected_version=operation["version"],
+                reauthorization_id="second-retained-decision",
+                authorize=authorize,
+                prove_not_started=prove,
+                recovery_scope="unstarted-bootstrap",
+            )
+        operation = await paid_operation(binding, body["operation_id"])
+        next_reference = await bootstrap.retained_revocation(binding, operation, second["replacement_key"], call["fence_token"] + 2, journal)
+        assert next_reference["reauthorization_id"] == second["reauthorization_id"]
+        assert next_reference["journal"] == retained["journal"]
+
+
+def registrar_row(previous):
+    import hashlib
+
+    claim = "d" * 64
+    generation = hashlib.sha256((previous["operation_id"] + ":" + claim).encode()).hexdigest()
+    entry = json.loads(previous["plan_json"])["grants"][0]
+    stem = "sp-bootstrap-" + generation[:24]
+    entry.update(
+        generation=generation,
+        groups=[stem + ":registrar"],
+        username=stem + ":registrar:{{SessionName}}",
+        client_token=hashlib.sha256((generation + ":registrar").encode()).hexdigest(),
+    )
+    policy = {
+        **entry,
+        "key": "registrar-policy",
+        "kind": "eks-policy",
+        "policy_arn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy",
+        "scope": {"type": "cluster"},
+    }
+    namespace = {
+        "key": "workspace-namespace",
+        "kind": "kubernetes",
+        "generation": generation,
+        "cluster_arn": entry["cluster_arn"],
+        "body": {"kind": "Namespace"},
+    }
+    identity = {k: entry[k] for k in ("generation", "groups", "username")}
+    identity["arn"] = entry["cluster_arn"].replace(":cluster/", ":access-entry/") + "/role/123456789012/registrar/immutable"
+    progress = {
+        "phase": "revoked",
+        "complete": True,
+        "registrar-entry": {"phase": "revoked", "identity": identity},
+        "registrar-policy": {
+            "phase": "revoked",
+            "identity": {
+                **identity,
+                "policy_arn": policy["policy_arn"],
+                "scope": {"type": "cluster", "namespaces": []},
+                "associated_at": "2026-10-13T10:15:58Z",
+            },
+        },
+    }
+    return {
+        **previous,
+        "claim": claim,
+        "generation": generation,
+        "plan_json": json.dumps({"version": 1, "grants": [entry, policy, namespace]}),
+        "progress_json": json.dumps(progress),
+    }
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "missing-old",
+        "extra",
+        "namespace",
+        "unrevoked",
+        "reservation",
+        "membership",
+        "receipt",
+        "source",
+        "absent-label",
+        "changed-old",
+        "artifact",
+    ],
+)
+async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernetes_intent(denied_bootstrap, monkeypatch, fault):
+    from src.internal import domain_bootstrap_recovery as bootstrap
+    from src.internal.domain_operation_dispatch import paid_operation
+    from src.internal.domain_operation_store import binding_for, harness
+    from src.shared.domain_bootstrap_boundary import QUALIFIED_SOURCES
+    from src.shared.domain_bootstrap_recovery import record_id, validate
+    from src.shared.domain_bootstrap_revoked import KIND
+
+    paid, body, evidence, old = denied_bootstrap
+    response = await paid.post("/recover-unstarted-bootstrap", body, role="producer")
+    assert response.status_code == 200, response.text
+    binding = binding_for("superplane", ORG)
+    monkeypatch.setattr(bootstrap, "operation_connect", paid.connect)
+    operation = await paid_operation(binding, body["operation_id"])
+    row = registrar_row(old)
+    async with paid.connect() as c:
+        prior = dict(await c.fetchrow("SELECT * FROM harness_provider_retries"))
+        await c.execute(
+            "INSERT INTO workspace_bootstrap_authority VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+            *[
+                row[k]
+                for k in ("workspace_id", "operation_id", "org_id", "cluster_arn", "generation", "claim", "revoked", "plan_json", "progress_json")
+            ],
+        )
+    key, fence = prior["replacement_key"], prior["source_fence"] + 2
+    snapshot = await bootstrap.registrar_snapshot(binding, operation, key, fence)
+    assert len(snapshot["revoked_bootstrap"]["journals"]) == 2
+    source_image, source = next((i, s) for i, s in QUALIFIED_SOURCES.items() if s.get("registrar_prefix"))
+    current = {
+        **evidence,
+        "evidence_kind": KIND,
+        "source_key": key,
+        "source_fence": fence,
+        "source_image": "qualified@" + source_image,
+        "source_revision": source["revision"],
+        "source_hashes": source["hashes"],
+        "revoked_bootstrap": snapshot["revoked_bootstrap"],
+    }
+    current.pop("denied_grant")
+    current.pop("denial_source_hashes")
+    current["record_id"] = record_id(current)
+    request = harness("identity").decode_payload(operation["request_payload"])
+    async with paid.connect() as c:
+        if fault == "missing-old":
+            await c.execute("DELETE FROM workspace_bootstrap_authority WHERE generation=$1", old["generation"])
+        elif fault == "extra":
+            await c.execute(
+                "INSERT INTO workspace_bootstrap_authority SELECT * FROM workspace_bootstrap_authority WHERE generation=$1", row["generation"]
+            )
+        elif fault == "namespace":
+            progress = json.loads(row["progress_json"])
+            progress["workspace-namespace"] = {"phase": "revoked"}
+            await c.execute("UPDATE workspace_bootstrap_authority SET progress_json=$1 WHERE generation=$2", json.dumps(progress), row["generation"])
+        elif fault == "unrevoked":
+            await c.execute("UPDATE workspace_bootstrap_authority SET revoked=false WHERE generation=$1", row["generation"])
+        elif fault == "changed-old":
+            await c.execute("UPDATE workspace_bootstrap_authority SET plan_json='{}' WHERE generation=$1", old["generation"])
+        elif fault in {"reservation", "membership"}:
+            table = "workspace_bootstrap_reservations" if fault == "reservation" else "cluster_memberships"
+            await c.execute("INSERT INTO " + table + " VALUES($1)", body["workspace_id"])
+        elif fault == "artifact":
+            await c.execute("INSERT INTO workspace_lifecycle_artifacts(source_operation_id) VALUES($1)", body["operation_id"])
+    if fault == "receipt":
+        current["revoked_bootstrap"]["predecessor"]["proof_sha256"] = "0" * 64
+    elif fault == "source":
+        image, source = next(iter(QUALIFIED_SOURCES.items()))
+        current.update(source_image="qualified@" + image, source_revision=source["revision"], source_hashes=source["hashes"])
+    elif fault == "absent-label":
+        current["evidence_kind"] = "bootstrap-journal-barrier-v1"
+    if fault:
+        with pytest.raises(Exception):
+            validate(current)
+            await bootstrap.untouched(binding, operation, request, current)
+    else:
+        validate(current)
+        assert await bootstrap.untouched(binding, operation, request, current)
+        proof = {
+            "evidence_kind": KIND,
+            "owner_evidence": current,
+            "revoked_bootstrap": current["revoked_bootstrap"],
+            "bootstrap_mutations_started": True,
+            "bootstrap_grants_created": True,
+            "bootstrap_journal_revoked": True,
+            "bootstrap_components_started": False,
+        }
+        harness("provider_retry").bootstrap_revoked_predecessor(proof, prior)
+    async with paid.connect() as c:
+        assert await c.fetchval("SELECT proof FROM harness_provider_retries") == prior["proof"]
+        assert await c.fetchval("SELECT attempts FROM harness_operation_leases") == 1
