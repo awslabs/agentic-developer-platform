@@ -58,6 +58,14 @@ read of that reference. The Gateway creates a TLS context for that binding,
 verifies the hostname and chain, and retains normal TLS verification for
 existing raw-credential bindings. Global trust settings are unchanged.
 
+Private bindings load only their selected CA into a client TLS context and
+require certificate and hostname verification. This preserves compatibility with
+previous installer certificates, which lack key-identifier extensions, across
+Python 3.13's stricter default-context behavior. New certificate generation adds
+subject/authority key identifiers and server key usage and is tested with strict
+X.509 verification. Existing certificates and operation-bound CA values are not
+silently rotated.
+
 The Service is ClusterIP-only. Network policy admits port 8443 only from the
 Gateway pods in the selected namespace and the installation-owned native worker. The sidecar has only TLS mounts and is
 excluded from IRSA injection. It forwards six fixed recovery actions and the operation-scoped bootstrap

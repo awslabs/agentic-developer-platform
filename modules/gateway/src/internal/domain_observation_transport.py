@@ -16,7 +16,13 @@ def transport(value: str):
             credential, ca = bundle["authorization"], bundle["ca_pem"]
             if not isinstance(ca, str) or not ca.strip():
                 raise ValueError()
-            context = ssl.create_default_context(cadata=ca)
+            # This binding supplies its own trust anchor. Keep normal certificate
+            # and hostname verification without Python 3.13's newly enabled
+            # strict extension requirements: existing installer certificates
+            # predate Authority/Subject Key Identifier extensions. Loading only
+            # this CA also keeps public system roots outside this private trust.
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.load_verify_locations(cadata=ca)
         else:
             credential, context = value, ssl.create_default_context()
         if not isinstance(credential, str) or not credential or any(ord(c) < 32 or ord(c) > 126 for c in credential):
