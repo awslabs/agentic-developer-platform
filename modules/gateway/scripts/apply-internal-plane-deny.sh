@@ -63,13 +63,15 @@ PATCH_FILE="${REPO_ROOT}/modules/gateway/k8s/patches/edge-internal-deny.yaml"
 # annotation from the patch file, then add the deny path with a JSON patch so
 # the other paths the manifest declares survive.
 apply_deny_patch() {
+  # kubectl renders the YAML patch file to JSON client-side (no cluster write), so
+  # the runner needs only the Python standard library — PyYAML is not installed
+  # on the deploy runners and importing it broke every gateway deploy.
+  local patch_json
+  patch_json=$(kubectl create --dry-run=client -o json -f "$PATCH_FILE")
   kubectl patch ingress "$INGRESS_NAME" -n "$NAMESPACE" --type=merge \
-    --patch "$(python3 - "$PATCH_FILE" <<'PY'
-import json, sys, yaml
-doc = yaml.safe_load(open(sys.argv[1]))
-print(json.dumps({"metadata": {"annotations": doc["metadata"]["annotations"]}}))
-PY
-)"
+    --patch "$(printf '%s' "$patch_json" | python3 -c 'import json, sys
+doc = json.load(sys.stdin)
+print(json.dumps({"metadata": {"annotations": doc["metadata"]["annotations"]}}))')"
   local existing
   existing=$(kubectl get ingress "$INGRESS_NAME" -n "$NAMESPACE" -o json \
     | python3 -c 'import json,sys; d=json.load(sys.stdin); print(sum(1 for r in d["spec"]["rules"] for p in r["http"]["paths"] if p["path"]=="/internal" and p["backend"]["service"]["name"]=="deny-internal"))')
@@ -78,13 +80,10 @@ PY
     return 0
   fi
   kubectl patch ingress "$INGRESS_NAME" -n "$NAMESPACE" --type=json \
-    --patch "$(python3 - "$PATCH_FILE" <<'PY'
-import json, sys, yaml
-doc = yaml.safe_load(open(sys.argv[1]))
+    --patch "$(printf '%s' "$patch_json" | python3 -c 'import json, sys
+doc = json.load(sys.stdin)
 deny = [p for r in doc["spec"]["rules"] for p in r["http"]["paths"] if p["path"] == "/internal"][0]
-print(json.dumps([{"op": "add", "path": "/spec/rules/0/http/paths/0", "value": deny}]))
-PY
-)"
+print(json.dumps([{"op": "add", "path": "/spec/rules/0/http/paths/0", "value": deny}]))')"
 }
 
 
