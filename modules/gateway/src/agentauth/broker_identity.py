@@ -85,6 +85,9 @@ async def verify_broker_worker(request: Request) -> None:
             raise BootstrapRefusedError("worker credential policy refused")
         if isinstance(decision, WorkerCredentialDecision):
             request.state.agent_authorized_action = decision.action
+            # Engine-written persona of this execution; the token route uses it to
+            # let a reviewer-owned repair continuation keep its reviewer identity.
+            request.state.agent_execution_persona = execution.get("persona", {}).get("S")
             request.state.agent_github_permissions = decision.permissions
             request.state.agent_github_not_after = decision.not_after
             request.state.agent_user_credential_authority = decision if decision.provider_permissions else None

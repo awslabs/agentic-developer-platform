@@ -954,7 +954,11 @@ async def github_installation_token(
     mint_installation_id = binding.installation_id
     authorized_action = getattr(request.state, "agent_authorized_action", None)
     authorized_action_value = getattr(authorized_action, "value", authorized_action)
-    action_is_review = authorized_action_value == REVIEW_ACTION_VALUE
+    # A reviewer that owns delivery is continued as a `repair` action after it
+    # leaves an open defect (#7482). It is still the review identity that must
+    # publish the verdict afterwards; the engine wrote the persona, not the body.
+    reviewer_owned_repair = authorized_action_value == "repair" and getattr(request.state, "agent_execution_persona", None) == "agent-codex-reviewer"
+    action_is_review = authorized_action_value == REVIEW_ACTION_VALUE or reviewer_owned_repair
     if body.identity == REVIEW_IDENTITY and not action_is_review:
         raise HTTPException(
             status_code=403,
