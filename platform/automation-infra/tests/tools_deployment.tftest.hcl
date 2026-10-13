@@ -90,7 +90,7 @@ run "release_profile_is_resource_scoped" {
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement) : statement
       if statement.Sid == "DenyOtherRepositories" && statement.NotResource == local.tools_repository]) == 1 &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement) : statement
-      if statement.Sid == "DenyOtherFunctions" && toset(statement.NotResource) == toset([local.tools_function, "${local.tools_function}:*"])]) == 1 &&
+      if statement.Sid == "DenyOtherFunctions" && toset(statement.NotResource) == toset([local.tools_function, "${local.tools_function}:*", local.tools_shared_function, "${local.tools_shared_function}:*"])]) == 1 &&
       length([for statement in concat(jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement, jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement) : statement
       if statement.Sid == "DenyOtherGatewayResources" && toset(statement.NotResource) == toset(local.tools_gateway_resources)]) == 1 &&
       !contains(local.tools_actions, "iam:PutRolePolicy") &&
@@ -129,7 +129,11 @@ run "first_interceptor_release_can_create_only_its_own_alias" {
       toset(one([for statement in jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement : statement if statement.Sid == "DenyOtherFunctions"]).NotResource) == toset([
         "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-test-interceptor",
         "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-test-interceptor:*",
-      ])
+        "arn:aws:lambda:us-east-1:123456789012:function:adp-test-shared-tools-shared",
+        "arn:aws:lambda:us-east-1:123456789012:function:adp-test-shared-tools-shared:*",
+      ]) &&
+      contains(one([for statement in jsondecode(aws_iam_role_policy.tools_deployment_ceiling[0].policy).Statement : statement if statement.Sid == "DenySharedToolsWrites"]).Action, "lambda:UpdateFunctionCode") &&
+      !contains(one([for statement in jsondecode(aws_iam_role_policy.tools_deployment[0].policy).Statement : statement if statement.Sid == "SharedToolsRead"]).Action, "lambda:UpdateFunctionCode")
     )
     error_message = "Alias creation and all other Lambda actions on other functions must remain explicitly denied."
   }

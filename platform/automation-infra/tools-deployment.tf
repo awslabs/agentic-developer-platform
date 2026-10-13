@@ -41,14 +41,21 @@ variable "tools_inputs_secret_arn" {
 }
 
 locals {
-  tools_account       = data.aws_caller_identity.current.account_id
-  tools_cluster       = "arn:aws:eks:${var.aws_region}:${local.tools_account}:cluster/${var.cluster_name}"
-  tools_repository    = "arn:aws:ecr:${var.aws_region}:${local.tools_account}:repository/adp-tools-facade"
-  tools_state_bucket  = "arn:aws:s3:::adp-terraform-state-${local.tools_account}"
-  tools_state_key     = "tools/platform/${var.environment}.tfstate"
-  tools_state_object  = "${local.tools_state_bucket}/${local.tools_state_key}"
-  tools_state_lock    = "${local.tools_state_object}.tflock"
-  tools_function      = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-tools-${var.environment}-interceptor"
+  tools_account      = data.aws_caller_identity.current.account_id
+  tools_cluster      = "arn:aws:eks:${var.aws_region}:${local.tools_account}:cluster/${var.cluster_name}"
+  tools_repository   = "arn:aws:ecr:${var.aws_region}:${local.tools_account}:repository/adp-tools-facade"
+  tools_state_bucket = "arn:aws:s3:::adp-terraform-state-${local.tools_account}"
+  tools_state_key    = "tools/platform/${var.environment}.tfstate"
+  tools_state_object = "${local.tools_state_bucket}/${local.tools_state_key}"
+  tools_state_lock   = "${local.tools_state_object}.tflock"
+  tools_function     = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-tools-${var.environment}-interceptor"
+  # Shared AgentCore tools Lambda (web search, code interpreter, browser): the release root only reads it to verify it trusts this gateway.
+  tools_shared_function = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-${var.environment}-shared-tools-shared"
+  tools_shared_function_writes = [
+    "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration",
+    "lambda:PublishVersion", "lambda:CreateAlias", "lambda:UpdateAlias", "lambda:DeleteAlias", "lambda:AddPermission",
+    "lambda:RemovePermission", "lambda:PutFunctionConcurrency", "lambda:TagResource", "lambda:UntagResource",
+  ]
   tools_build_project = "arn:aws:codebuild:${var.aws_region}:${local.tools_account}:project/adp-tools-${var.environment}-facade-build"
   tools_build         = "arn:aws:codebuild:${var.aws_region}:${local.tools_account}:build/adp-tools-${var.environment}-facade-build:*"
   tools_build_source  = "${local.tools_state_bucket}/codebuild/src/adp-tools-${var.environment}-facade-build/*"
@@ -82,6 +89,9 @@ locals {
       "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:PublishVersion",
       "lambda:GetAlias", "lambda:CreateAlias", "lambda:UpdateAlias", "lambda:ListVersionsByFunction",
     ], Resource = [local.tools_function, "${local.tools_function}:*"] },
+    { Sid = "SharedToolsRead", Effect = "Allow", Action = [
+      "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:ListVersionsByFunction", "lambda:GetAlias", "lambda:ListAliases", "lambda:GetPolicy", "lambda:ListTags",
+    ], Resource = [local.tools_shared_function, "${local.tools_shared_function}:*"] },
     { Sid = "GatewayConfiguration", Effect = "Allow", Action = [
       "bedrock-agentcore:GetGateway", "bedrock-agentcore:UpdateGateway", "bedrock-agentcore:GetResourcePolicy",
       "bedrock-agentcore:PutResourcePolicy", "bedrock-agentcore:ListTagsForResource",
@@ -141,7 +151,8 @@ resource "aws_iam_role_policy" "tools_deployment_ceiling" {
       "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
       "ecr:CompleteLayerUpload", "ecr:PutImage",
     ], NotResource = local.tools_repository },
-    { Sid = "DenyOtherFunctions", Effect = "Deny", Action = "lambda:*", NotResource = [local.tools_function, "${local.tools_function}:*"] },
+    { Sid = "DenyOtherFunctions", Effect = "Deny", Action = "lambda:*", NotResource = [local.tools_function, "${local.tools_function}:*", local.tools_shared_function, "${local.tools_shared_function}:*"] },
+    { Sid = "DenySharedToolsWrites", Effect = "Deny", Action = local.tools_shared_function_writes, Resource = [local.tools_shared_function, "${local.tools_shared_function}:*"] },
     { Sid = "DenyOtherGatewayResources", Effect = "Deny", Action = "bedrock-agentcore:*", NotResource = local.tools_gateway_resources },
     { Sid = "DenyGatewayAndTargetDeletion", Effect = "Deny", Action = ["bedrock-agentcore:DeleteGateway", "bedrock-agentcore:DeleteGatewayTarget", "bedrock-agentcore:DeleteResourcePolicy"], Resource = "*" },
     { Sid = "DenyOtherStateAndSources", Effect = "Deny", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], NotResource = [local.tools_state_object, local.tools_state_lock, local.tools_build_source] },
