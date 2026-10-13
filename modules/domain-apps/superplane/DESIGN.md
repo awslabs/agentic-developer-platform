@@ -153,7 +153,15 @@ are redelivered without repeating the budget effect. The worker waits up to 25
 seconds for lifecycle observation, covering the API's 20-second census deadline
 within API Gateway's 29-second limit. A lost response is reconciled through a
 fresh recovery claim; the transport does not retry inventory publication. Installation selects
-`lifecycle_observation.regions` together with native lifecycle and recovery transport.
+`lifecycle_observation.regions` together with native lifecycle and recovery transport. The API's ordinary dispatcher
+also drains pending immutable recovery receipts independently of lease recovery.
+Only receipts belonging to a registered domain workspace and original budget
+reservation reach the same closed-claim validator. It commits the deduplicated
+budget receipt, writes the accounting projection, then acknowledges the shared
+receipt. A crash between these steps retries delivery without reopening execution,
+issuing provider credentials or consuming another paid attempt. Bounded cursor
+pages advance past refused/foreign receipts, and dispatch maintenance pauses this
+sender alongside normal task delivery.
 
 When an apply artifact ages out while completion recovery is pending, a fresh
 successful recovery settlement permits a new bootstrap review for one hour.
