@@ -111,14 +111,28 @@ def test_refuses_mismatched_material(selected, material, change):
         validate_material(selected, tls, credential)
 
 
+@pytest.mark.parametrize("legacy", [False, True])
 def test_gateway_tls_verifies_real_certificate_and_hostname(
-    selected, material, tmp_path
+    selected, tmp_path, monkeypatch, legacy
 ):
+    from cryptography import x509
+
+    if legacy:
+        add = x509.CertificateBuilder.add_extension
+
+        def legacy_extensions(self, extension, critical):
+            if isinstance(
+                extension, (x509.AuthorityKeyIdentifier, x509.SubjectKeyIdentifier)
+            ):
+                return self
+            return add(self, extension, critical)
+
+        monkeypatch.setattr(x509.CertificateBuilder, "add_extension", legacy_extensions)
     gateway = module_at(
         "observation_transport",
         MODULE.parents[1] / "gateway/src/internal/domain_observation_transport.py",
     )
-    tls, credential = material
+    tls, credential = generate(selected)
     cert, key = tmp_path / "cert", tmp_path / "key"
     cert.write_text(tls["tls.crt"])
     key.write_text(tls["tls.key"])
@@ -131,7 +145,7 @@ def test_gateway_tls_verifies_real_certificate_and_hostname(
     listener.settimeout(5)
 
     def serve():
-        for _ in range(3):
+        for _ in range(3 if legacy else 4):
             connection, _ = listener.accept()
             try:
                 with server_context.wrap_socket(connection, server_side=True) as secure:
@@ -150,12 +164,29 @@ def test_gateway_tls_verifies_real_certificate_and_hostname(
     with socket.create_connection(address, timeout=5) as conn:
         with context.wrap_socket(conn, server_hostname=host) as secure:
             secure.send(b"x")
+    if not legacy:
+        strict = ssl.create_default_context(cadata=tls["ca.pem"])
+        strict.verify_flags |= ssl.VERIFY_X509_STRICT
+        with socket.create_connection(address, timeout=5) as conn:
+            with strict.wrap_socket(conn, server_hostname=host) as secure:
+                secure.send(b"x")
     for ctx, name in [(context, "wrong.example"), (ssl.create_default_context(), host)]:
         with socket.create_connection(address, timeout=5) as conn:
             with pytest.raises(ssl.SSLCertVerificationError):
                 ctx.wrap_socket(conn, server_hostname=name)
     thread.join(6)
     assert not thread.is_alive()
+
+
+def test_public_transport_keeps_system_tls_verification():
+    gateway = module_at(
+        "public_observation_transport",
+        MODULE.parents[1] / "gateway/src/internal/domain_observation_transport.py",
+    )
+    _, context = gateway.transport("Bearer example")
+    expected = ssl.create_default_context()
+    assert context.verify_flags == expected.verify_flags
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
 
 
 @pytest.mark.parametrize(
