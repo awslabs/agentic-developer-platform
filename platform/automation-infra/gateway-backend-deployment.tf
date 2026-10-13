@@ -60,6 +60,10 @@ locals {
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/agent-gateway/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/webhook-ingress/*",
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gitlab/oidc-client-id",
+    # The tools release publishes the façade/gateway roles and assertion key here;
+    # the gateway configmap renders them into ADP_TOOLS_* so the gateway can
+    # verify the façade identity on /internal/v1/tools/authorize.
+    "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/tools/*",
     # The clean-room evaluations run as this identity and bind themselves to the
     # dev account before touching anything.
     "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/platform/account-id",
