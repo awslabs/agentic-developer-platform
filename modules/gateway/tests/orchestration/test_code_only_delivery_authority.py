@@ -35,3 +35,27 @@ async def test_delivery_ends_at_merge_without_deploy_authority(monkeypatch, over
     context = SimpleNamespace(identity=SimpleNamespace(accepted_plan_version=3))
     node = SimpleNamespace(org_id=policy.org_id, flow_id="flow", id="node")
     assert await code_only_delivery(session, context, node) is expected
+
+
+@pytest.mark.parametrize("preserved", [True, False])
+async def test_an_amendment_that_preserved_the_node_keeps_its_merge_contract(monkeypatch, preserved):
+    """The plan in force moved on (v3 -> v5) after this execution was admitted (#7535).
+
+    Strict version equality blocked every merge-ready story of a flow after any
+    ordinary amendment with code_delivery_contract_changed; lineage decides instead.
+    """
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    policy = _policy(environment_connection_ids=[], human_gates=[], allowed_actions=CODE)
+    monkeypatch.setattr("src.orchestration.policy_admission.load_in_force_policy", AsyncMock(return_value=AdmissionInputs(policy, 5)))
+    matches = AsyncMock(return_value=preserved)
+    monkeypatch.setattr("src.orchestration.plan_lineage.execution_plan_matches", matches)
+    session = SimpleNamespace(scalar=AsyncMock(return_value=None))
+    context = SimpleNamespace(identity=SimpleNamespace(accepted_plan_version=3))
+    node = SimpleNamespace(org_id=policy.org_id, flow_id="flow", id="node")
+    if preserved:
+        assert await code_only_delivery(session, context, node) is True
+    else:
+        with pytest.raises(CycleBlockedError, match="code_delivery_contract_changed"):
+            await code_only_delivery(session, context, node)
+    matches.assert_awaited_once_with(session, org_id=policy.org_id, flow_id="flow", node_id="node", version=3, current_version=5)

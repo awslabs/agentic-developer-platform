@@ -72,11 +72,21 @@ async def code_only_delivery(session, context, node):
     )
     marker = (plan.plan_document or {}).get("execution_continuation") if plan else None
     if marker is None:
+        from .plan_lineage import execution_plan_matches
         from .policy_admission import load_in_force_policy
 
         admission = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
         policy = admission.policy
-        if admission.refusal is not None or admission.plan_version != context.identity.accepted_plan_version:
+        # An ordinary amendment that preserved this node keeps its merge contract
+        # (#7535); only a plan that changed the node or replaced the lineage does not.
+        if admission.refusal is not None or not await execution_plan_matches(
+            session,
+            org_id=node.org_id,
+            flow_id=node.flow_id,
+            node_id=node.id,
+            version=context.identity.accepted_plan_version,
+            current_version=admission.plan_version,
+        ):
             raise CycleBlockedError("code_delivery_contract_changed")
         # Deployment authority is what keeps the full delivery pipeline: a
         # `deploy` permission or gate, or a registered environment connection.
