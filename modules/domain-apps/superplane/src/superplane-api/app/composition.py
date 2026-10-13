@@ -401,7 +401,9 @@ def _compose_harness_ports(settings: Any, result: Composition) -> None:
     store = OperationStore()
     authority_source = GrantBackedAuthority(async_session_factory)
     ledger = OperationBudgetLedger(
-        domain_connect, limits_for=authority_source.budget_limits_for
+        domain_connect,
+        limits_for=authority_source.budget_limits_for,
+        operation_connect=connect,
     )
     execution = HarnessExecutionAuthority(
         connect, store=store, domain_connect=domain_connect

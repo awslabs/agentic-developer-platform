@@ -144,7 +144,12 @@ domain connection; claims, admissions and provider-call records use the shared
 operation connection. Separate database schemas must work throughout observation
 and inventory sealing. Unknown
 resources, changed identity or expired claims defer settlement and retain budget;
-bootstrap remains a separately approved continuation. The worker waits up to 25
+bootstrap remains a separately approved continuation. Recovery settlement reads
+and locks original operations, closed claims and immutable receipts through the
+shared connection. Budget reservations, allocation artifacts and accepted receipts
+use the independent domain connection. The domain budget effect and acceptance
+receipt commit together while shared locks remain held; lost acknowledgements
+are redelivered without repeating the budget effect. The worker waits up to 25
 seconds for lifecycle observation, covering the API's 20-second census deadline
 within API Gateway's 29-second limit. A lost response is reconciled through a
 fresh recovery claim; the transport does not retry inventory publication. Installation selects
