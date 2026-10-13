@@ -284,7 +284,9 @@ def test_authorized_streaming_frame_keeps_payload_and_receipt(kms, monkeypatch):
         }},
     }
     response = handler(event, None)["mcp"]["transformedGatewayResponse"]
-    assert response["isStreamingResponse"] is True
+    # Only the documented output fields may be returned; the gateway rejects an
+    # echoed isStreamingResponse as an invalid interceptor response.
+    assert set(response) == {"body"}
     assert response["body"]["method"] == "elicitation/create"
     assert response["body"]["params"]["message"] == "Confirm action"
     assert response["body"]["params"]["_meta"]["adp_receipt_id"] == "receipt-1"

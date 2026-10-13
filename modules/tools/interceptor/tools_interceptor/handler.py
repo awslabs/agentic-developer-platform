@@ -10,6 +10,9 @@ import time
 from botocore.exceptions import BotoCoreError, ClientError
 
 LOGGER = logging.getLogger(__name__)
+# Lambda's root logger defaults to WARNING; the allow/deny lines below are the only
+# operational trace of the interceptor and never include payloads or assertions.
+LOGGER.setLevel(logging.INFO)
 MAX_ASSERTION_SECONDS = 60
 
 
@@ -144,10 +147,21 @@ def handler(event, context):
                     **params.get("_meta", {}), "adp_receipt_id": claims["receipt_id"]
                 }}}
             else:
+                LOGGER.info(
+                    "Tool interceptor response shape unrecognized: status=%s streaming=%s keys=%s",
+                    gateway_response.get("statusCode"), gateway_response.get("isStreamingResponse"),
+                    sorted(body.keys()) if isinstance(body, dict) else type(body).__name__,
+                )
                 raise ValueError("Unrecognized MCP response")
-            return {"interceptorOutputVersion": "1.0", "mcp": {
-                "transformedGatewayResponse": {**gateway_response, "body": body}
-            }}
+            # The gateway accepts only the documented output fields; echoing the
+            # input's own fields (isStreamingResponse, ...) is rejected as an
+            # invalid interceptor response.
+            transformed = {"body": body}
+            for field in ("statusCode", "headers"):
+                if field in gateway_response:
+                    transformed[field] = gateway_response[field]
+            LOGGER.info("Tool interceptor response allowed: receipt=%s method=%s", claims["receipt_id"], claims.get("method"))
+            return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": transformed}}
         LOGGER.info("Tool interceptor allowed: receipt=%s", claims["receipt_id"])
         body = request["body"]
         if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser"}:
@@ -158,5 +172,6 @@ def handler(event, context):
         return {"interceptorOutputVersion": "1.0", "mcp": {
             "transformedGatewayRequest": {"body": body}
         }}
-    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RuntimeError, BotoCoreError, ClientError):
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RuntimeError, BotoCoreError, ClientError) as exc:
+        LOGGER.info("Tool interceptor refused %s phase: %s", "response" if "gatewayResponse" in mcp else "request", type(exc).__name__)
         return _deny(request, "untrusted_assertion")
