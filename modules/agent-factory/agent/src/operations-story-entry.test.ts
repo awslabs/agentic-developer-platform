@@ -7,7 +7,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { main, storyPrompt } from './operations-story-entry';
+import { main, storyPrompt, operationsMaxTurns } from './operations-story-entry';
 import { operationsStoryTools, invokeOperationsStoryTool } from './operations-story-tools';
 import { sanitizedSdkEnv } from './github-runtime-auth';
 
@@ -82,4 +82,46 @@ it('removes all customer AWS credentials and role selectors from the SDK subproc
     ADP_WORKER_IRSA_ROLE_ARN: 'transport-role', ADP_WORKER_IRSA_TOKEN_FILE: '/tmp/transport' });
   expect(Object.keys(sandbox).filter(key => key.startsWith('AWS_') || key === 'GH_APP_PRIVATE_KEY')).toEqual([]);
   expect(sandbox.ADP_WORKER_IRSA_ROLE_ARN).toBe('transport-role');
+});
+
+
+it('records a bounded report naming the result subtype when the story does not succeed', async () => {
+  const previousEnv = process.env;
+  const directory = mkdtempSync(join(tmpdir(), 'operations-story-'));
+  const reportPath = join(directory, 'report.json');
+  const mockQuery = query as jest.Mock;
+  mockQuery.mockImplementation(async function* () {
+    yield { type: 'assistant', message: { content: [{ type: 'text', text: 'Reading the deploy workflow before dispatching.' }] } };
+    yield { type: 'result', subtype: 'error_max_turns' };
+  });
+  process.env = {
+    ...previousEnv,
+    ADP_ENGINE_OPERATIONS_STORY: 'true',
+    AGENT_TYPE: 'operations',
+    ADP_RULES_DIR: join(__dirname, '..', '..', 'rules'),
+    ADP_OPERATIONS_STORY_CONTEXT: JSON.stringify({ title: 'Run the approved wave', workflows: ['deploy.yml'] }),
+    ISSUE_NUMBER: '12',
+    ADP_OPERATIONS_REPORT_FILE: reportPath,
+    ADP_OPERATIONS_MAX_TURNS: '45',
+    WORK_DIR: directory,
+  };
+  try {
+    await expect(main()).rejects.toThrow('Operations story did not complete');
+    expect(mockQuery.mock.calls[0][0].options.maxTurns).toBe(45);
+    const { report } = JSON.parse(readFileSync(reportPath, 'utf8'));
+    expect(report).toContain('error_max_turns');
+    expect(report).toContain('Reading the deploy workflow before dispatching.');
+    expect(Buffer.byteLength(report)).toBeLessThanOrEqual(12000);
+  } finally {
+    process.env = previousEnv;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('sizes the turn budget for the persona loop and rejects nonsense overrides', () => {
+  expect(operationsMaxTurns(undefined)).toBe(60);
+  expect(operationsMaxTurns('')).toBe(60);
+  expect(operationsMaxTurns('120')).toBe(120);
+  expect(() => operationsMaxTurns('0')).toThrow('Invalid ADP_OPERATIONS_MAX_TURNS');
+  expect(() => operationsMaxTurns('abc')).toThrow('Invalid ADP_OPERATIONS_MAX_TURNS');
 });

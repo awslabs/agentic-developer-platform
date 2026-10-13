@@ -21,7 +21,10 @@ export async function main(): Promise<void> {
   const context = JSON.parse(process.env.ADP_OPERATIONS_STORY_CONTEXT || '{}');
   const prompt = storyPrompt({ ...context, issue: Number(process.env.ISSUE_NUMBER) });
   const tools = operationsStoryTools();
+  if (!process.env.ADP_OPERATIONS_REPORT_FILE) throw new Error('Operations report destination missing');
   let report = '';
+  let outcome = '';
+  let lastAssistantText = '';
   for await (const message of query({ prompt, options: {
     model: process.env.ANTHROPIC_MODEL,
     cwd: process.env.WORK_DIR,
@@ -30,17 +33,55 @@ export async function main(): Promise<void> {
     mcpServers: tools.mcpServers,
     spawnClaudeCodeProcess: spawnSdkWithoutAppKey,
     permissionMode: 'bypassPermissions',
-    maxTurns: 20,
+    maxTurns: operationsMaxTurns(process.env.ADP_OPERATIONS_MAX_TURNS),
     settingSources: [],
   } })) {
+    if (message.type === 'assistant') {
+      const text = extractAssistantText(message);
+      if (text) lastAssistantText = text;
+    }
     if (message.type === 'result') {
-      if (message.subtype !== 'success') throw new Error('Operations story did not complete');
-      report = message.result;
+      outcome = message.subtype;
+      if (message.subtype === 'success') report = message.result;
     }
   }
-  if (!report || Buffer.byteLength(report) > 12000) throw new Error('Operations report missing or too large');
-  if (!process.env.ADP_OPERATIONS_REPORT_FILE) throw new Error('Operations report destination missing');
+  if (outcome !== 'success') {
+    // The engine's operations report receipt must never be empty: record the
+    // bounded reason (turn cap, budget, error) and the agent's last words so the
+    // retry and the operator can see what the story attempted.
+    const summary = `Operations story ended without a success result (${outcome || 'no result'}). Last assistant text: ${lastAssistantText}`;
+    writeFileSync(process.env.ADP_OPERATIONS_REPORT_FILE, JSON.stringify({ report: bounded(summary) }), { mode: 0o600 });
+    console.error(`Operations story result subtype: ${outcome || 'none'}`);
+    throw new Error('Operations story did not complete');
+  }
+  if (!report || Buffer.byteLength(report) > REPORT_LIMIT_BYTES) throw new Error('Operations report missing or too large');
   writeFileSync(process.env.ADP_OPERATIONS_REPORT_FILE, JSON.stringify({ report }), { mode: 0o600 });
+}
+
+const REPORT_LIMIT_BYTES = 12000;
+// The persona loop (diagnose → fix → PR → CI → merge → deploy → verify) needs
+// far more than the 20 turns the first cut allowed; every live operate story
+// exhausted them on workspace reads and failed without a report.
+const DEFAULT_MAX_TURNS = 60;
+
+export function operationsMaxTurns(value: string | undefined): number {
+  if (value === undefined || value === '') return DEFAULT_MAX_TURNS;
+  if (!/^[1-9][0-9]{0,2}$/.test(value)) throw new Error('Invalid ADP_OPERATIONS_MAX_TURNS');
+  return Number(value);
+}
+
+export function bounded(text: string): string {
+  return Buffer.byteLength(text) <= REPORT_LIMIT_BYTES ? text : Buffer.from(text).subarray(0, REPORT_LIMIT_BYTES - 3).toString() + '...';
+}
+
+function extractAssistantText(message: { message?: { content?: unknown } }): string {
+  const content = message.message?.content;
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((block): block is { type: string; text: string } => typeof block === 'object' && block !== null && (block as { type?: string }).type === 'text' && typeof (block as { text?: unknown }).text === 'string')
+    .map(block => block.text)
+    .join('\n');
 }
 
 if (require.main === module) main().catch(() => {
