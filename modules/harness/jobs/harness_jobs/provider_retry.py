@@ -471,7 +471,7 @@ async def recover_uncredentialed(
                     "credential recovery requires one original admitted call"
                 )
             call, step = calls[0], steps[0]
-            if recovery_scope == "partial-apply-repair":
+            if recovery_scope in {"partial-apply-repair", "unstarted-bootstrap"}:
                 await verify_partial_source_claim(connection, lease, call)
             if recovery_scope == "unstarted-bootstrap" and (
                 record.action != "provision"
@@ -501,7 +501,7 @@ async def recover_uncredentialed(
                 or call["provider_ref"] is not None
                 or (call["org_id"], call["workspace_id"], call["job_id"])
                 != (record.org_id, record.workspace_id, record.job_id)
-                or recovery_scope != "partial-apply-repair"
+                or recovery_scope not in {"partial-apply-repair", "unstarted-bootstrap"}
                 and (
                     call["fence_token"] != lease["fence_token"]
                     or call["attempt_id"] != lease["attempt_id"]

@@ -103,3 +103,13 @@ apply artifact before consuming the fresh human decision. Deploy compatible
 Gateway/Harness, API and worker readers before activation. This proof authorizes
 only the next existing attempt; it never extends the original ceiling. No new
 schema or workspace Terraform replay is required.
+
+## Intervening recovery observers
+
+An automatic recovery observer may advance the lease after the failed worker
+stops. Bootstrap retry accepts that transition only after the observer expires
+and the protected claim bindings and audit prove an uninterrupted observation
+chain from the original call. Any intervening execution, missing claim, changed
+workspace or mismatched holder refuses recovery. The original call and producer
+remain the evidence source; all execution grants and issued sessions must still
+pass their expiry checks. Observer claims do not consume or reset paid attempts.

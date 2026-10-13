@@ -211,6 +211,7 @@ async def test_partial_repair_refusal_rolls_back_every_write(pool, change):
             t: [dict(r) for r in await connection.fetch("SELECT * FROM " + t)]
             for t in tables
         }
+
         with pytest.raises(OperationRefused):
             await recover(
                 connection,
@@ -240,14 +241,15 @@ async def test_original_planning_cannot_use_partial_apply_authority(pool):
             )
 
 
+@pytest.mark.parametrize("bootstrap", [False, True])
 @pytest.mark.parametrize("claims", [1, 3])
 async def test_expired_observers_preserve_original_producer_and_advance_current_fence(
-    pool, claims
+    pool, claims, bootstrap
 ):
     from harness_jobs.identity import ResolvedPrincipal
     from harness_jobs.leases import fence_expired_lease
 
-    record, original, _ = await source(pool, partial=True)
+    record, original, _ = await source(pool, partial=not bootstrap, bootstrap=bootstrap)
     async with pool.acquire() as connection:
         observer = ResolvedPrincipal(
             record.org_id,
@@ -267,11 +269,15 @@ async def test_expired_observers_preserve_original_producer_and_advance_current_
                 "expires_at=clock_timestamp()-interval '1 second',"
                 "runtime_deadline=clock_timestamp()-interval '1 second'"
             )
+        from .test_bootstrap_retry_postgres import boundary
+
         receipt = await recover(
             connection,
             record,
-            recovery_scope="partial-apply-repair",
-            prove_not_started=evidence,
+            recovery_scope="unstarted-bootstrap"
+            if bootstrap
+            else "partial-apply-repair",
+            prove_not_started=boundary if bootstrap else evidence,
         )
         assert receipt["source_fence"] == original.fence_token
         assert receipt["source_attempt_id"] == original.attempt_id
@@ -300,11 +306,12 @@ async def test_expired_observers_preserve_original_producer_and_advance_current_
         "missing-audit",
     ],
 )
-async def test_observer_drift_cannot_authorize_repair(pool, change):
+@pytest.mark.parametrize("bootstrap", [False, True])
+async def test_observer_drift_cannot_authorize_repair(pool, change, bootstrap):
     from harness_jobs.identity import ResolvedPrincipal
     from harness_jobs.leases import fence_expired_lease
 
-    record, _, _ = await source(pool, partial=True)
+    record, _, _ = await source(pool, partial=not bootstrap, bootstrap=bootstrap)
     async with pool.acquire() as connection:
         observer = ResolvedPrincipal(
             record.org_id,
@@ -354,12 +361,16 @@ async def test_observer_drift_cannot_authorize_repair(pool, change):
         before = dict(
             await connection.fetchrow("SELECT * FROM harness_operation_leases")
         )
+        from .test_bootstrap_retry_postgres import boundary
+
         with pytest.raises(OperationRefused):
             await recover(
                 connection,
                 record,
-                recovery_scope="partial-apply-repair",
-                prove_not_started=evidence,
+                recovery_scope="unstarted-bootstrap"
+                if bootstrap
+                else "partial-apply-repair",
+                prove_not_started=boundary if bootstrap else evidence,
             )
         assert (
             dict(await connection.fetchrow("SELECT * FROM harness_operation_leases"))

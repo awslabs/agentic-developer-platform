@@ -212,7 +212,7 @@ async def prove(db, store, binding, operation, lease, call):
     identity.update(source_key=call["idempotency_key"], source_fence=call["fence_token"])
     evidence = await run_in_threadpool(read_evidence, identity)
     authority = await run_in_threadpool(read_authority, credential[0])
-    mappings = await expired_execution_proof(store, binding, operation, lease)
+    mappings = await expired_execution_proof(store, binding, operation, lease, source_principal=call["attempt_id"])
     checked = datetime.fromisoformat(evidence["checked_at"])
     require(
         evidence["credential_id"] == credential[0]
@@ -223,13 +223,19 @@ async def prove(db, store, binding, operation, lease, call):
         and authority["org_id"] == operation["org_id"]
         and authority["workspace_id"] == operation["workspace_id"]
         and authority["subject"] == operation["requester"]
-        and evidence["source_principal"] == lease["holder"] == call["attempt_id"]
+        and evidence["source_principal"] == call["attempt_id"]
+        # Harness verifies every intervening authenticated observation claim
+        # under the operation lock; observers never replace the source producer.
+        and (
+            call["fence_token"] < lease["fence_token"]
+            or evidence["source_principal"] == lease["holder"]
+            and datetime.fromisoformat(evidence["source_acquired_at"]) == lease["acquired_at"]
+        )
         and evidence["policy_sha256"] == p["lifecycle_policy_sha256"]
-        and datetime.fromisoformat(evidence["source_acquired_at"]) == lease["acquired_at"]
-        and checked >= lease["runtime_deadline"] + timedelta(seconds=900)
+        and (call["fence_token"] < lease["fence_token"] or checked >= lease["runtime_deadline"] + timedelta(seconds=900))
         and all(checked >= datetime.fromisoformat(m["expired_at"]) + timedelta(seconds=900) for m in mappings)
     )
-    invocation, attempt = lease["holder"].rsplit("#", 1)
+    invocation, attempt = evidence["source_principal"].rsplit("#", 1)
     record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
     raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "EXEC#" + invocation)
     require(record is not None and attempt == "1" and record.workload_binding == evidence["workload_binding"])

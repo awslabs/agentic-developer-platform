@@ -496,3 +496,48 @@ async def test_owner_cleanup_requires_expired_current_call_and_protected_snapsho
                     await bootstrap.cleanup_snapshot(binding, operation, complete=False)
             else:
                 assert await bootstrap.cleanup_snapshot(binding, operation, complete=True) == journal
+
+
+@pytest.mark.parametrize("fault", [None, "live-observer", "unbound", "wrong-source", "live-grant", "not-revoked"])
+async def test_denied_retry_after_observer_keeps_original_execution_proof(denied_bootstrap, fault):
+    from harness_jobs.identity import ResolvedPrincipal
+    from harness_jobs.leases import fence_expired_lease
+
+    paid, body, evidence, journal = denied_bootstrap
+    async with paid.connect() as c:
+        original = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+        observer = ResolvedPrincipal(body["org_id"], body["workspace_id"], "observer", frozenset({"workspace:recover"}))
+        claim = await fence_expired_lease(c, operation_id=body["operation_id"], recovery_principal=None if fault == "unbound" else observer)
+        assert claim is not None
+        if fault != "live-observer":
+            await c.execute(
+                "UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 second',"
+                "runtime_deadline=clock_timestamp()-interval '1 second'"
+            )
+        if fault == "not-revoked":
+            await c.execute("UPDATE workspace_bootstrap_authority SET revoked=false")
+        before = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+    if fault == "wrong-source":
+        evidence["source_principal"] = "different#1"
+    elif fault == "live-grant":
+        # An observer claim is not proof that every original execution grant expired.
+        for item in paid.store.client.scan(TableName=paid.store.table)["Items"]:
+            if item["sk"]["S"].startswith("GRANT#"):
+                item["expires_at"] = {"S": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+                paid.store.client.put_item(TableName=paid.store.table, Item=item)
+    response = await paid.post("/recover-unstarted-bootstrap", body, role="producer")
+    assert response.status_code == (409 if fault else 200), response.text
+    async with paid.connect() as c:
+        current = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+        if fault:
+            assert current == before
+            assert await c.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+        else:
+            receipt = await c.fetchrow("SELECT * FROM harness_provider_retries")
+            assert receipt["source_fence"] == original["fence_token"]
+            assert receipt["source_attempt_id"] == original["attempt_id"]
+            assert current["fence_token"] == claim.lease.fence_token + 1
+            assert current["attempts"] == original["attempts"]
+            assert current["max_attempts"] == original["max_attempts"]
+            assert dict(await c.fetchrow("SELECT * FROM workspace_bootstrap_authority")) == journal
+            assert json.loads(receipt["proof"])["owner_evidence"]["source_principal"] == original["holder"]
