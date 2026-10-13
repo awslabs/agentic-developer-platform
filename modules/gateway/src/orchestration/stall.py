@@ -108,11 +108,14 @@ org — a stall in one org never notifies another.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -157,6 +160,7 @@ DEFECT_CYCLE_BOUND_ENV = "ORCH_DEFECT_CYCLE_BOUND"
 # construction, which is what makes the R-O4a invariant hold for *any* deadline
 # rather than for one particular pair of numbers. 0.9 of 6 h is 5.4 h.
 DEFAULT_THRESHOLD_FRACTION = 0.9
+NEVER_ACKNOWLEDGED_ENV = "ORCH_NEVER_ACKNOWLEDGED_SECONDS"
 
 # The actor this module transitions as. SERVICE, never HUMAN — which is precisely
 # what makes the `halted -> ready` edge in `state.py` unreachable from here.
@@ -175,6 +179,186 @@ STALLABLE_STATES: frozenset[NodeState] = frozenset({NodeState.RUNNING})
 # that cycled its bound and is now parked at a gate has still exhausted its budget,
 # and `state.py` permits the edge for a service actor.
 HALTABLE_STATES: frozenset[NodeState] = frozenset({NodeState.RUNNING, NodeState.AWAITING_GATE})
+
+
+async def _read_unacknowledged_exec(store, candidate, run_id):
+    from .developer_personas import DEVELOPER_PERSONAS
+
+    pk, sk = f"TENANT#{candidate.org_id}", f"EXEC#{run_id}"
+    raw = await asyncio.to_thread(store._read, pk, sk)
+    expected = {
+        "tenant_id": {"S": candidate.org_id},
+        "invocation_id": {"S": run_id},
+        "flow_id": {"S": candidate.flow_id},
+        "orchestration_node_id": {"S": candidate.node_id},
+        "orchestration_node_attempt": {"N": str(candidate.attempts)},
+    }
+    if (
+        not raw
+        or any(raw.get(key) != value for key, value in expected.items())
+        or raw.get("persona", {}).get("S") not in DEVELOPER_PERSONAS
+        or raw.get("status") not in ({"S": "pending"}, {"S": "cancelled"})
+        or not raw.get("arrived_at")
+        or not raw.get("current_attempt", {}).get("N", "").isdecimal()
+        or not 1 <= int(raw["current_attempt"]["N"]) <= 8
+        or (raw.get("status") == {"S": "cancelled"} and raw.get("work_claim_cancellation") != {"S": "unacknowledged_stall"})
+        or any(key in raw for key in ("workload_binding", "bootstrap_authority_issued_at", "terminal_outcome", "bootstrap_failure_reason"))
+    ):
+        return None
+    return raw, expected
+
+
+async def _fence_unacknowledged_assignment(session, candidate, *, store=None):
+    """Fence the exact pending protected run before releasing its SQL owner."""
+    from .dispatch_pass import attempt_run_id
+    from .execution_state import ExecutionIdentity, ExecutionPhase, ExecutionStatus, OutcomeKind, PhaseAdvance
+    from .execution_store import advance_execution
+    from .models import OrchestrationExecution, OrchestrationPullRequestBinding, OrchestrationWorkClaim
+    from .run_reports import OrchestrationRunReport
+    from .work_claims import Disposition, ReleaseReason, release_work
+
+    run_id = attempt_run_id(candidate.node_id, candidate.attempts)
+    report = await session.get(OrchestrationRunReport, run_id)
+    if report is not None and (
+        report.org_id != candidate.org_id
+        or report.flow_id != candidate.flow_id
+        or report.node_id != candidate.node_id
+        or report.attempt != candidate.attempts
+        or report.worker_receipt
+        or report.terminal_receipt
+    ):
+        return None
+    execution = await session.scalar(
+        select(OrchestrationExecution)
+        .where(
+            OrchestrationExecution.org_id == candidate.org_id,
+            OrchestrationExecution.flow_id == candidate.flow_id,
+            OrchestrationExecution.node_id == candidate.node_id,
+            OrchestrationExecution.cycle == candidate.attempts,
+            OrchestrationExecution.status.not_in({"concluded", "superseded"}),
+        )
+        .with_for_update()
+    )
+    if execution is None or execution.pending_action_key or execution.handoff_receipt_ref:
+        return None
+    if await session.scalar(
+        select(OrchestrationPullRequestBinding.id)
+        .where(
+            OrchestrationPullRequestBinding.org_id == candidate.org_id,
+            OrchestrationPullRequestBinding.node_id == candidate.node_id,
+            OrchestrationPullRequestBinding.attempt == candidate.attempts,
+            OrchestrationPullRequestBinding.state == "active",
+        )
+        .limit(1)
+    ):
+        return None
+    claim = await session.scalar(
+        select(OrchestrationWorkClaim)
+        .where(OrchestrationWorkClaim.id == execution.claim_id, OrchestrationWorkClaim.org_id == candidate.org_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        claim is None
+        or claim.state != "held"
+        or claim.generation != execution.claim_generation
+        or claim.owner_kind != "engine_flow"
+        or claim.owner_ref != candidate.flow_id
+        or claim.claim_event_id != run_id
+        or claim.active_run_id != run_id
+    ):
+        return None
+    if store is None:
+        from src.agentauth.engine import get_engine_authority_writer
+
+        store = get_engine_authority_writer().store
+    proof = await _read_unacknowledged_exec(store, candidate, run_id)
+    if proof is None:
+        return None
+    raw, expected = proof
+    pk = f"TENANT#{candidate.org_id}"
+    values = {f":{key}": value for key, value in expected.items()}
+    values = {
+        **values,
+        ":current_attempt": raw["current_attempt"],
+        ":pending": {"S": "pending"},
+        ":cancelled": {"S": "cancelled"},
+        ":reason": {"S": "unacknowledged_stall"},
+        ":arrived": raw["arrived_at"],
+    }
+    try:
+        if raw["status"] == {"S": "cancelled"}:
+            for attempt in range(1, int(raw["current_attempt"]["N"]) + 1):
+                if await asyncio.to_thread(store._read, pk, f"REG#{run_id}#{attempt}"):
+                    return None
+        else:
+            await asyncio.to_thread(
+                store.client.transact_write_items,
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": store.table,
+                            "Key": {"pk": raw["pk"], "sk": raw["sk"]},
+                            "UpdateExpression": "SET #status = :cancelled, work_claim_cancellation = :reason",
+                            "ConditionExpression": (
+                                "#status = :pending AND arrived_at = :arrived AND "
+                                "tenant_id = :tenant_id AND invocation_id = :invocation_id AND flow_id = :flow_id AND "
+                                "orchestration_node_id = :orchestration_node_id AND "
+                                "orchestration_node_attempt = :orchestration_node_attempt AND current_attempt = :current_attempt AND "
+                                "attribute_not_exists(workload_binding) AND attribute_not_exists(bootstrap_authority_issued_at) "
+                                "AND attribute_not_exists(terminal_outcome) AND attribute_not_exists(bootstrap_failure_reason)"
+                            ),
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": values,
+                        }
+                    },
+                    *(
+                        {
+                            "ConditionCheck": {
+                                "TableName": store.table,
+                                "Key": {"pk": raw["pk"], "sk": {"S": f"REG#{run_id}#{attempt}"}},
+                                "ConditionExpression": "attribute_not_exists(pk)",
+                            }
+                        }
+                        for attempt in range(1, int(raw["current_attempt"]["N"]) + 1)
+                    ),
+                ],
+            )
+    except (ClientError, BotoCoreError):
+        return None
+    ended = await advance_execution(
+        session,
+        identity=ExecutionIdentity(
+            candidate.org_id, candidate.node_id, candidate.attempts, execution.accepted_plan_version, claim.id, claim.generation
+        ),
+        advance=PhaseAdvance(
+            phase=ExecutionPhase.CONCLUDED,
+            status=ExecutionStatus.CONCLUDED,
+            expected_revision=execution.revision,
+            progress_note="Protected assignment fenced before bootstrap.",
+        ),
+        released_failure_run_id=run_id,
+    )
+    if ended.kind is not OutcomeKind.APPLIED:
+        raise ValueError("unacknowledged execution changed after protected fence")
+    released = await release_work(
+        session,
+        org_id=candidate.org_id,
+        claim_id=claim.id,
+        generation=claim.generation,
+        reason=ReleaseReason.FAILED,
+        terminal_evidence=f"protected unacknowledged fence:{run_id}",
+    )
+    if released.disposition != Disposition.ADMITTED:
+        raise ValueError("unacknowledged claim changed after protected fence")
+    return {
+        "run_id": run_id,
+        "attempt": candidate.attempts,
+        "failed_execution_id": execution.id,
+        "claim_id": claim.id,
+        "claim_generation": claim.generation,
+        "fence": "unacknowledged_stall",
+    }
 
 
 class StallConfigError(ValueError):
@@ -212,8 +396,12 @@ class StallConfig:
     threshold_fraction: float = DEFAULT_THRESHOLD_FRACTION
     threshold_seconds: int | None = None
     defect_cycle_bound: int = DEFAULT_DEFECT_CYCLE_BOUND
+    never_acknowledged_seconds: int | None = None
 
     def __post_init__(self) -> None:
+        early = self.never_acknowledged_seconds
+        if early is not None and (type(early) is not int or not 0 < early < self.stall_threshold_seconds):
+            raise StallConfigError("never_acknowledged_seconds must be a positive integer below the normal stall threshold")
         if self.pod_deadline_seconds <= 0:
             raise StallConfigError(f"pod_deadline_seconds must be positive; got {self.pod_deadline_seconds}")
 
@@ -257,12 +445,14 @@ class StallConfig:
     def from_env(cls) -> StallConfig:
         """Build from the process environment, falling back to the defaults (#4403).
 
-        Only `defect_cycle_bound` is env-tunable. The threshold is deliberately not:
+        The unacknowledged deadline is independently configured and must remain
+        below the derived long-running stall threshold. The latter is deliberately not:
         it is *derived* from the pod deadline precisely so the two cannot be set
         independently of each other, and an env knob would reintroduce the drift the
         derivation removes.
 
-        **Never raises.** This runs on the tick path, where the alternative to a
+        An invalid unacknowledged deadline raises rather than silently disabling it.
+        The legacy cycle-bound override retains its safe fallback: this runs on the tick path, where the alternative to a
         usable config is no detection pass at all — so a bad value degrades to the
         default rather than taking the tick down. Two ways it can be bad, both
         handled the same way and both logged loudly:
@@ -277,11 +467,14 @@ class StallConfig:
         chain-depth guard trip first.
         """
         raw = (os.environ.get(DEFECT_CYCLE_BOUND_ENV) or "").strip()
+        early = os.environ.get(NEVER_ACKNOWLEDGED_ENV, "1200")
+        if not early.isascii() or not early.isdecimal():
+            raise StallConfigError("ORCH_NEVER_ACKNOWLEDGED_SECONDS must be a positive integer")
         if not raw:
-            return cls()
+            return cls(never_acknowledged_seconds=int(early))
 
         try:
-            return cls(defect_cycle_bound=int(raw))
+            return cls(defect_cycle_bound=int(raw), never_acknowledged_seconds=int(early))
         except (ValueError, StallConfigError) as exc:
             logger.warning(
                 "orchestration stall: %s=%r is not a usable defect cycle bound (%s); using default %d",
@@ -290,7 +483,7 @@ class StallConfig:
                 exc,
                 DEFAULT_DEFECT_CYCLE_BOUND,
             )
-            return cls()
+            return cls(never_acknowledged_seconds=int(early))
 
 
 @dataclass
@@ -440,6 +633,7 @@ def _record_decision(
     kind: DecisionKind,
     reason: str,
     to_state: NodeState,
+    fence: dict | None = None,
 ) -> None:
     """Append the decision row that makes a stall or a halt diagnosable.
 
@@ -456,7 +650,7 @@ def _record_decision(
             actor_id=_STALL_ACTOR_ID,
             actor_role=_STALL_ACTOR_ROLE,
             actor_kind=_STALL_ACTOR.value,
-            reason=reason,
+            reason=json.dumps({**fence, "reason": reason}) if fence else reason,
             from_state=candidate.observed_state,
             to_state=to_state.value,
         )
@@ -503,6 +697,7 @@ async def _propose(
     detail: dict[str, str | int | float | None],
     detected_counter: str,
     notify_config: NotifyConfig | None,
+    fence: dict | None = None,
 ) -> None:
     """Propose one transition, record it, and notify exactly once if it took.
 
@@ -535,7 +730,7 @@ async def _propose(
         logger.info("orchestration stall: node %s already moved by a concurrent pass; no-op", candidate.node_id)
         return
 
-    _record_decision(session, candidate, kind=kind, reason=reason, to_state=to_state)
+    _record_decision(session, candidate, kind=kind, reason=reason, to_state=to_state, fence=fence)
     await session.flush()
     report.record(candidate.org_id, detected_counter)
 
@@ -656,6 +851,8 @@ async def _examine(
         )
         return
 
+    managed = False
+    worker_since = None
     if state is NodeState.RUNNING:
         managed, worker_since = await _continuation_clock(session, candidate)
         if managed:
@@ -665,7 +862,91 @@ async def _examine(
                 return
             elapsed = int((now - max(since, worker_since)).total_seconds())
 
-    if state in STALLABLE_STATES and elapsed > config.stall_threshold_seconds:
+    early_due = False
+    if state is NodeState.RUNNING and config.never_acknowledged_seconds is not None and (not managed or worker_since is not None):
+        from .dispatch_pass import attempt_run_id
+
+        resumed = await session.scalar(
+            select(OrchestrationDecision.created_at)
+            .where(
+                OrchestrationDecision.org_id == candidate.org_id,
+                OrchestrationDecision.flow_id == candidate.flow_id,
+                OrchestrationDecision.kind == "flow_resumed",
+            )
+            .order_by(OrchestrationDecision.created_at.desc())
+            .limit(1)
+        )
+        dispatch = await session.scalar(
+            select(OrchestrationDecision)
+            .where(
+                OrchestrationDecision.org_id == candidate.org_id,
+                OrchestrationDecision.flow_id == candidate.flow_id,
+                OrchestrationDecision.node_id == candidate.node_id,
+                OrchestrationDecision.kind == "node_dispatched",
+                OrchestrationDecision.actor_id == "system:orchestration-dispatch",
+            )
+            .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+            .limit(1)
+        )
+        if dispatch is not None:
+            try:
+                assigned = json.loads(dispatch.reason or "{}")
+            except (TypeError, ValueError):
+                assigned = {}
+            if assigned.get("attempt") == candidate.attempts and assigned.get("run_id") == attempt_run_id(candidate.node_id, candidate.attempts):
+                paused = await flow_is_paused(session, org_id=candidate.org_id, flow_id=candidate.flow_id)
+                start = dispatch.created_at.replace(tzinfo=UTC) if dispatch.created_at.tzinfo is None else dispatch.created_at
+                resume_at = resumed.replace(tzinfo=UTC) if resumed is not None and resumed.tzinfo is None else resumed
+                early_due = not paused and (now - max(start, resume_at or start)).total_seconds() >= config.never_acknowledged_seconds
+                if (
+                    (paused or (resume_at is not None and resume_at > start))
+                    and assignment is None
+                    and elapsed > config.stall_threshold_seconds
+                    and os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() == "true"
+                ):
+                    from src.agentauth.engine import get_engine_authority_writer
+
+                    store = get_engine_authority_writer().store
+                    proof = await _read_unacknowledged_exec(store, candidate, assigned["run_id"])
+                    if proof is not None:
+                        raw, _ = proof
+                        if raw["status"] == {"S": "pending"}:
+                            for attempt in range(1, int(raw["current_attempt"]["N"]) + 1):
+                                if await asyncio.to_thread(store._read, f"TENANT#{candidate.org_id}", f"REG#{assigned['run_id']}#{attempt}"):
+                                    break
+                            else:
+                                if paused:
+                                    return
+                                elapsed = int((now - max(since, start, resume_at)).total_seconds())
+
+    if state in STALLABLE_STATES and (elapsed > config.stall_threshold_seconds or early_due):
+        fence = None
+        if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() == "true":
+            from .dispatch_pass import attempt_run_id
+
+            dispatch = await session.scalar(
+                select(OrchestrationDecision)
+                .where(
+                    OrchestrationDecision.org_id == candidate.org_id,
+                    OrchestrationDecision.flow_id == candidate.flow_id,
+                    OrchestrationDecision.node_id == candidate.node_id,
+                    OrchestrationDecision.kind == "node_dispatched",
+                    OrchestrationDecision.actor_id == "system:orchestration-dispatch",
+                )
+                .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+                .limit(1)
+            )
+            if dispatch is not None:
+                try:
+                    assignment = json.loads(dispatch.reason or "{}")
+                except (TypeError, ValueError):
+                    assignment = {}
+                if assignment.get("attempt") == candidate.attempts and assignment.get("run_id") == attempt_run_id(
+                    candidate.node_id, candidate.attempts
+                ):
+                    fence = await _fence_unacknowledged_assignment(session, candidate)
+        if early_due and fence is None and elapsed <= config.stall_threshold_seconds:
+            return
         await _propose(
             session,
             candidate,
@@ -674,7 +955,8 @@ async def _examine(
             kind=DecisionKind.NODE_STALLED,
             reason=(
                 f"stalled: {elapsed}s in '{candidate.observed_state}' exceeds the "
-                f"{config.stall_threshold_seconds}s threshold (agent pod deadline {config.pod_deadline_seconds}s)"
+                f"{config.never_acknowledged_seconds if early_due and fence else config.stall_threshold_seconds}s threshold "
+                f"(agent pod deadline {config.pod_deadline_seconds}s)"
             ),
             detail={
                 "elapsed_seconds": elapsed,
@@ -684,6 +966,7 @@ async def _examine(
             },
             detected_counter="stalls_detected",
             notify_config=notify_config,
+            fence=fence,
         )
 
 
@@ -800,7 +1083,7 @@ async def detect_stalls(
     bad node cannot stop every other flow from being diagnosed. The failure still
     surfaces via `success` and the error count (R-NF3).
     """
-    config = config or StallConfig()
+    config = config or StallConfig.from_env()
     now = now or datetime.now(UTC)
     report = StallReport()
     after_id: str | None = None

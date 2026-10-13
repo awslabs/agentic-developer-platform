@@ -5,6 +5,7 @@ claims, policy/budget, PR truth and model configuration before consuming an
 attempt. It never overrides a halt or restores a live continuation.
 """
 
+import asyncio
 import json
 import logging
 import time
@@ -70,13 +71,28 @@ async def recover_developer(session, node, *, now):
         .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
         .limit(1)
     )
-    if event is None or event.kind != "result_observed" or event.actor_id != "system:orchestration-results" or event.actor_kind != "service":
+    if (
+        event is None
+        or event.actor_kind != "service"
+        or not (
+            (event.kind == "result_observed" and event.actor_id == "system:orchestration-results")
+            or (event.kind == "node_stalled" and event.actor_id == "system:orchestration-stall-detector")
+        )
+    ):
         return "failure_requires_operator"
-    failure = json.loads(event.reason or "{}")
+    try:
+        failure = json.loads(event.reason or "{}")
+    except (TypeError, ValueError):
+        return "failure_requires_operator"
+    stall = event.kind == "node_stalled"
+    if stall and failure.get("fence") != "unacknowledged_stall":
+        return "failure_requires_operator"
     runtime_unverified = failure.get("operations_retry") is True and failure.get("hold_reason") == "evidence_missing"
     run_id = attempt_run_id(node.id, node.attempts)
     if failure.get("attempt") != node.attempts or failure.get("run_id") != run_id or not failure.get("failed_execution_id"):
         return "failure_not_settled"
+    if stall and (failure.get("claim_id") is None or type(failure.get("claim_generation")) is not int):
+        return "failure_requires_operator"
     # Backoff uses durable failure time, not process memory or another attempt.
     retry_at = aware(event.created_at) + timedelta(seconds=min(60 * 2 ** min(node.attempts - 1, 5), 1800))
     flow = await session.scalar(
@@ -97,11 +113,6 @@ async def recover_developer(session, node, *, now):
         return "policy_expired"
     if Action.REPAIR not in policy.allowed_actions or Action.REPAIR in policy.human_gates:
         return "repair_requires_approval"
-    if node.attempts >= policy.limits.max_attempts_per_node:
-        return "attempts_exhausted"
-    started = await flow_started_at(session, org_id=node.org_id, flow_id=node.flow_id)
-    if started is not None and (now - aware(started)).total_seconds() >= policy.limits.max_wall_clock_seconds:
-        return "flow_deadline_exhausted"
     execution = await session.get(OrchestrationExecution, failure["failed_execution_id"])
     if (
         execution is None
@@ -112,6 +123,14 @@ async def recover_developer(session, node, *, now):
         or execution.status != "concluded"
         or execution.phase != "concluded"
         or execution.pending_action_key
+        or (
+            stall
+            and (
+                execution.claim_id != failure["claim_id"]
+                or execution.claim_generation != failure["claim_generation"]
+                or execution.handoff_receipt_ref is not None
+            )
+        )
     ):
         return "execution_not_settled"
     from .plan_lineage import execution_plan_matches
@@ -157,10 +176,46 @@ async def recover_developer(session, node, *, now):
     )
     if successor:
         return "continuation_requires_reconciliation"
+    if stall:
+        prior = await session.scalars(
+            select(OrchestrationDecision).where(
+                OrchestrationDecision.org_id == node.org_id,
+                OrchestrationDecision.node_id == node.id,
+                OrchestrationDecision.kind == KIND,
+                OrchestrationDecision.actor_id == ACTOR,
+                OrchestrationDecision.actor_kind == "service",
+            )
+        )
+        if any(json.loads(row.reason or "{}").get("reason") == "stall_retry" for row in prior):
+            block_id = str(uuid5(NAMESPACE_URL, f"stall-block:{node.id}:{node.attempts}"))
+            if await session.get(OrchestrationDecision, block_id) is None:
+                session.add(
+                    OrchestrationDecision(
+                        id=block_id,
+                        org_id=node.org_id,
+                        flow_id=node.flow_id,
+                        node_id=node.id,
+                        kind="developer_retry_blocked",
+                        actor_id=ACTOR,
+                        actor_role="engine",
+                        actor_kind="service",
+                        from_state="failed",
+                        to_state="failed",
+                        reason="worker vanished twice",
+                    )
+                )
+            return "failure_requires_operator"
+    if node.attempts >= policy.limits.max_attempts_per_node:
+        return "attempts_exhausted"
+    started = await flow_started_at(session, org_id=node.org_id, flow_id=node.flow_id)
+    if started is not None and (now - aware(started)).total_seconds() >= policy.limits.max_wall_clock_seconds:
+        return "flow_deadline_exhausted"
     assignment = await session.get(OrchestrationRunReport, run_id)
     operations = assignment is not None and assignment.persona in OPERATIONS_PERSONAS
     if runtime_unverified and not operations:
         return "not_a_failed_developer"
+    if stall and (operations or (assignment is not None and (assignment.worker_receipt or assignment.terminal_receipt))):
+        return "worker_exit_unverified"
     details = {}
     if assignment is not None:
         if assignment.persona not in (OPERATIONS_PERSONAS if operations else DEVELOPER_PERSONAS):
@@ -173,13 +228,44 @@ async def recover_developer(session, node, *, now):
         ):
             return "failure_requires_operator"
         terminal = await run_result_for_assignment(session, node=node, dispatch={"run_id": run_id, "attempt": node.attempts})
-    else:
+    if stall:
+        from src.agentauth.engine import get_engine_authority_writer
+
+        try:
+            raw = await asyncio.to_thread(get_engine_authority_writer().store._read, f"TENANT#{node.org_id}", f"EXEC#{run_id}")
+        except Exception:
+            return "worker_exit_unverified"
+        expected = {
+            "tenant_id": {"S": node.org_id},
+            "invocation_id": {"S": run_id},
+            "flow_id": {"S": node.flow_id},
+            "orchestration_node_id": {"S": node.id},
+            "orchestration_node_attempt": {"N": str(node.attempts)},
+        }
+        if (
+            not raw
+            or any(raw.get(key) != value for key, value in expected.items())
+            or raw.get("status") != {"S": "cancelled"}
+            or raw.get("work_claim_cancellation") != {"S": "unacknowledged_stall"}
+            or any(key in raw for key in ("workload_binding", "bootstrap_authority_issued_at", "terminal_outcome"))
+        ):
+            return "worker_exit_unverified"
+        terminal = {"status": "failed", "terminal_outcome": "failed", "persona": raw.get("persona", {}).get("S", "developer")}
+    elif assignment is None:
         terminal = await protected_failure_for_assignment(node=node, dispatch={"run_id": run_id})
     expected_outcome = "complete" if runtime_unverified else "failed"
     if not terminal or terminal.get("status") != expected_outcome or terminal.get("terminal_outcome", expected_outcome) != expected_outcome:
         return "worker_exit_unverified"
     if assignment is None and (operations or terminal.get("persona") not in DEVELOPER_PERSONAS):
         return "not_a_failed_developer"
+    if stall:
+        from .flow_meter import reconcile_flow_meter
+
+        meter = await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=policy)
+        if meter is None:
+            return "budget_unavailable"
+        if meter.total_usd >= policy.limits.max_spend_usd:
+            return "budget_exhausted"
     if now < retry_at:
         return "retry_backoff"
     if operations:
@@ -260,8 +346,17 @@ async def recover_developer(session, node, *, now):
         "execution_id": execution.id,
         "plan_version": inputs.plan_version,
         "retry_at": retry_at.isoformat(),
-        "reason": "operations_runtime_unverified" if runtime_unverified else "operations_failed" if operations else "developer_failed",
+        "reason": (
+            "stall_retry"
+            if stall
+            else "operations_runtime_unverified"
+            if runtime_unverified
+            else "operations_failed"
+            if operations
+            else "developer_failed"
+        ),
         "failure_category": details.get("category", "unknown"),
+        **({"fence_receipt": {"claim_id": claim.id, "claim_generation": claim.generation, "run_id": run_id}} if stall else {}),
         "previous_exit_code": details.get("exit_code"),
         "preserve_existing_work": True,
     }
@@ -333,6 +428,12 @@ async def recover_failed_developers(session):
                 attempt = node.attempts
                 result = await recover_developer(session, node, now=utcnow())
                 recovered += int(result == "scheduled")
+                context = await retry_context(session, node, attempt) if result == "scheduled" else None
+                block = (
+                    await session.get(OrchestrationDecision, str(uuid5(NAMESPACE_URL, f"stall-block:{node.id}:{attempt}")))
+                    if result == "failure_requires_operator"
+                    else None
+                )
                 session.add(
                     OrchestrationDecision(
                         org_id=node.org_id,
@@ -342,7 +443,14 @@ async def recover_failed_developers(session):
                         actor_id=ACTOR,
                         actor_role="engine",
                         actor_kind="service",
-                        reason=json.dumps({"attempt": node.attempts, "result": result}),
+                        reason=json.dumps(
+                            {
+                                "attempt": node.attempts,
+                                "result": result,
+                                "reason": context.get("reason") if context else None,
+                                "detail": block.reason if block else None,
+                            }
+                        ),
                     )
                 )
         except Exception:

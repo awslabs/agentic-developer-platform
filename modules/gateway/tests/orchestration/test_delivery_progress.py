@@ -1,5 +1,6 @@
 """Delivery status describes current evidence and real controller scheduling."""
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -310,6 +311,59 @@ async def test_graph_reads_durable_admission_and_discards_it_after_dispatch(sess
     await session.flush()
     card = client.get(read.route(flow.id)).json()["nodes"][0]
     assert card["delivery_progress"]["blocker"] is None
+
+
+@pytest.mark.parametrize(
+    "state,attempt,retry,stage,actor,detail",
+    [
+        (
+            "ready",
+            1,
+            {"attempt": 1, "result": "scheduled", "reason": "stall_retry"},
+            "retry",
+            "engine",
+            "The worker never acknowledged startup. Its assignment was fenced; the engine will retry within the accepted allowance.",
+        ),
+        (
+            "failed",
+            2,
+            {"attempt": 2, "result": "failure_requires_operator", "detail": "worker vanished twice"},
+            "failed",
+            "operator",
+            "Worker vanished twice; an operator must inspect this story before another attempt.",
+        ),
+    ],
+)
+async def test_graph_projects_fenced_stall_retry_and_repeat_operator_text(session, app_with_router, state, attempt, retry, stage, actor, detail):
+    flow = await read.seed_flow(session)
+    story = await read.seed_node(session, flow, node_ref="vanished-worker", state=state, attempts=attempt)
+    session.add(
+        OrchestrationDecision(
+            org_id=story.org_id,
+            flow_id=flow.id,
+            node_id=story.id,
+            kind="developer_retry_checked",
+            actor_id="system:developer-recovery",
+            actor_kind="service",
+            actor_role="engine",
+            reason=json.dumps(retry),
+        )
+    )
+    await session.flush()
+
+    response = read.client_for(app_with_router).get(read.route(flow.id))
+    assert response.status_code == 200, response.text
+    card = response.json()["nodes"][0]
+    progress = card["delivery_progress"]
+    assert card["state"] == state and card["attempts"] == attempt
+    assert progress["stage"] == stage and progress["actor"] == actor
+    assert progress["detail"] == detail
+    if state == "ready":
+        assert progress["automation"] == "engine" and progress["blocker"] is None
+        assert progress["scheduled_action"] == "Dispatch the recovery attempt"
+    else:
+        assert progress["automation"] == "paused" and progress["blocker"] == "failure_requires_operator"
+        assert progress["scheduled_action"] is None
 
 
 @pytest.mark.parametrize("change", [None, "attempt", "plan", "state", "unknown"])

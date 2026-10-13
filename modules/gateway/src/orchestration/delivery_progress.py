@@ -324,7 +324,11 @@ def node_progress(
             return DeliveryProgress(
                 stage="retry",
                 actor="engine",
-                detail="The developer attempt failed. The engine will retry using the prior failure evidence and existing work.",
+                detail=(
+                    "The worker never acknowledged startup. Its assignment was fenced; the engine will retry within the accepted allowance."
+                    if developer_retry.get("reason") == "stall_retry"
+                    else "The developer attempt failed. The engine will retry using the prior failure evidence and existing work."
+                ),
                 next_action="Recheck recovery eligibility and dispatch the next permitted attempt.",
                 scheduled_action="Retry development after backoff" if outcome == "retry_backoff" else "Dispatch the recovery attempt",
                 automation="engine",
@@ -352,7 +356,11 @@ def node_progress(
             return DeliveryProgress(
                 stage="failed",
                 actor="operator",
-                detail=descriptions[outcome],
+                detail=(
+                    "Worker vanished twice; an operator must inspect this story before another attempt."
+                    if outcome == "failure_requires_operator" and developer_retry.get("detail") == "worker vanished twice"
+                    else descriptions[outcome]
+                ),
                 blocker=outcome,
                 blockers=[outcome],
                 next_action="Inspect the failure and resolve the recorded recovery blocker.",

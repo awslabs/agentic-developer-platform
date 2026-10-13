@@ -1,0 +1,521 @@
+{
+  "version": 2,
+  "issue": 7563,
+  "updated_at": "2026-10-13T11:40:58.890Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Prove the vanished assignment cannot regain authority before replacement",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 5,
+      "total": 8
+    },
+    {
+      "id": "P2",
+      "title": "Stop repeated or unsafe stalls with a clear operator decision",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Detect a never-acknowledged protected worker promptly without shortening normal runs",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Integrate the current base without losing regression coverage",
+      "status": "done",
+      "taskIds": [
+        "F1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Fence the exact unstarted protected assignment and persist trustworthy stall evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/stall.py"
+      ],
+      "note": "Prior verification retained; unchanged by this conflict repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove the vanished assignment cannot regain authority before replacement"
+      },
+      "commits": [
+        "2b0b140"
+      ],
+      "started_at": "2026-10-13T06:02:43.622Z",
+      "finished_at": "2026-10-13T06:23:54.689Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; unchanged by this conflict repair."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect fenced stall decisions to developer recovery and actual retry dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/developer_recovery.py"
+      ],
+      "note": "Prior empty-report recovery repair and verification retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove the vanished assignment cannot regain authority before replacement"
+      },
+      "commits": [
+        "1d29ec7"
+      ],
+      "started_at": "2026-10-13T06:23:54.689Z",
+      "finished_at": "2026-10-13T06:31:49.025Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior empty-report recovery repair and verification retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Integration test fenced missing-receipt stall and one admitted retry",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_developer_recovery.py"
+      ],
+      "note": "Prior PostgreSQL verification retained; not rerun in this conflict-only batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove the vanished assignment cannot regain authority before replacement"
+      },
+      "started_at": "2026-10-13T06:31:49.025Z",
+      "finished_at": "2026-10-13T06:31:49.025Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL verification retained; not rerun in this conflict-only batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Negative integration test receipt, bound authority, missing EXEC and fence race",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_developer_recovery.py"
+      ],
+      "note": "Prior negative-evidence and late-bootstrap race verification retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove the vanished assignment cannot regain authority before replacement"
+      },
+      "started_at": "2026-10-13T06:23:54.689Z",
+      "finished_at": "2026-10-13T06:23:54.689Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior negative-evidence and late-bootstrap race verification retained."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Preserve exact assignment identity and retry lineage across the stall and recovery path",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/developer_recovery.py"
+      ],
+      "note": "Prior reporting status preserved: real-Redis evidence remains pending, not an unresolved code defect.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove the vanished assignment cannot regain authority before replacement"
+      },
+      "commits": [
+        "a8c866e"
+      ],
+      "started_at": "2026-10-13T06:31:49.025Z",
+      "finished_at": null,
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior reporting status preserved: real-Redis evidence remains pending, not an unresolved code defect."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Integration test persisted stall retry, unchanged reservation and dispatch attempt count",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_developer_recovery.py"
+      ],
+      "note": "Prior PostgreSQL/fakeredis results retained. Real-Redis evidence remains pending with the repository/test owner.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove the vanished assignment cannot regain authority before replacement"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior PostgreSQL/fakeredis results retained. Real-Redis evidence remains pending with the repository/test owner."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Limit automatic stall replacement to one per node despite plan amendments and ticks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/developer_recovery.py"
+      ],
+      "note": "Prior verification retained; unchanged by this conflict repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop repeated or unsafe stalls with a clear operator decision"
+      },
+      "commits": [
+        "edf12c2"
+      ],
+      "started_at": "2026-10-13T06:35:41.840Z",
+      "finished_at": "2026-10-13T06:39:17.322Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; unchanged by this conflict repair."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Integration test repeat stall blocks third dispatch with worker vanished twice text",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_developer_recovery.py"
+      ],
+      "note": "Prior PostgreSQL repeat-stall verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop repeated or unsafe stalls with a clear operator decision"
+      },
+      "started_at": "2026-10-13T06:39:17.322Z",
+      "finished_at": "2026-10-13T06:39:17.322Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL repeat-stall verification retained."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Negative integration test conflicting evidence, exhausted allowance and changed plan lineage",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_developer_recovery.py"
+      ],
+      "note": "Prior denial-case verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop repeated or unsafe stalls with a clear operator decision"
+      },
+      "commits": [
+        "415b237"
+      ],
+      "started_at": "2026-10-13T06:39:17.322Z",
+      "finished_at": "2026-10-13T06:41:06.017Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior denial-case verification retained."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Persist a repeat-stall operator block without resetting earlier retry history",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/developer_recovery.py"
+      ],
+      "note": "Prior durable-history verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop repeated or unsafe stalls with a clear operator decision"
+      },
+      "commits": [
+        "452acc7"
+      ],
+      "started_at": "2026-10-13T06:41:06.017Z",
+      "finished_at": "2026-10-13T06:47:50.477Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior durable-history verification retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Integration test repeated stall after restart or amended accepted plan",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_developer_recovery.py"
+      ],
+      "note": "Prior restart and amended-plan verification retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Stop repeated or unsafe stalls with a clear operator decision"
+      },
+      "started_at": "2026-10-13T06:47:50.477Z",
+      "finished_at": "2026-10-13T06:47:50.477Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior restart and amended-plan verification retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Apply a validated, pause-aware early deadline only to unacknowledged protected assignments",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/stall.py"
+      ],
+      "note": "Prior pause-handling repair and verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Detect a never-acknowledged protected worker promptly without shortening normal runs"
+      },
+      "commits": [
+        "52cace9"
+      ],
+      "started_at": "2026-10-13T06:47:50.477Z",
+      "finished_at": "2026-10-13T06:50:41.512Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior pause-handling repair and verification retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Unit test 1199/1200-second boundary with frozen clock and persisted failure",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_stall.py"
+      ],
+      "note": "Prior fixed-clock boundary verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Detect a never-acknowledged protected worker promptly without shortening normal runs"
+      },
+      "started_at": "2026-10-13T06:50:41.512Z",
+      "finished_at": "2026-10-13T06:50:41.512Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixed-clock boundary verification retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Negative test invalid threshold, paused flow and acknowledged or unverified worker",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_developer_recovery.py",
+        "modules/gateway/tests/orchestration/test_stall.py"
+      ],
+      "note": "Prior configuration and paused-worker regression verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Detect a never-acknowledged protected worker promptly without shortening normal runs"
+      },
+      "commits": [
+        "15b89ca"
+      ],
+      "started_at": "2026-10-13T06:50:41.512Z",
+      "finished_at": "2026-10-13T06:52:23.905Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior configuration and paused-worker regression verification retained."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire current dispatch time and protected EXEC proof into stall tick eligibility",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/stall.py"
+      ],
+      "note": "Prior dispatch/resume timing verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Detect a never-acknowledged protected worker promptly without shortening normal runs"
+      },
+      "commits": [
+        "ada8d5b"
+      ],
+      "started_at": "2026-10-13T06:52:23.905Z",
+      "finished_at": "2026-10-13T06:57:28.658Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior dispatch/resume timing verification retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Integration test protected stall tick before normal pod deadline",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_developer_recovery.py"
+      ],
+      "note": "Prior early-stall and resumed-boundary verification retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Detect a never-acknowledged protected worker promptly without shortening normal runs"
+      },
+      "started_at": "2026-10-13T06:57:28.658Z",
+      "finished_at": "2026-10-13T06:57:28.658Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior early-stall and resumed-boundary verification retained."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Test UI wording for automatic stall retry and repeated-vanish operator block",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_delivery_progress.py"
+      ],
+      "note": "Preserved both parameterized retry/operator cases during conflict resolution; passed with the base’s evaluation coverage in the 104-test combined run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove the vanished assignment cannot regain authority before replacement"
+      },
+      "commits": [
+        "ff63559"
+      ],
+      "started_at": "2026-10-13T06:57:28.658Z",
+      "finished_at": "2026-10-13T07:00:37.377Z",
+      "run_id": "f0bc1554-e468-54d3-bebe-00a2ca0a8612",
+      "attempt": 1,
+      "checkpoint_note": "Preserved both parameterized retry/operator cases during conflict resolution; passed with the base’s evaluation coverage in the 104-test combined run."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Observe one automatic retry after an authorized deployment",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred to the deployment/flow owner after separately authorized deployment; not performed here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Prove the vanished assignment cannot regain authority before replacement"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the deployment/flow owner after separately authorized deployment; not performed here."
+    },
+    {
+      "id": "F1",
+      "kind": "test",
+      "criterion": "F1",
+      "title": "Preserve both graph-progress test groups and verify evaluation integration",
+      "status": "done",
+      "covers": [
+        "AC-01-t3"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_delivery_progress.py"
+      ],
+      "note": "Resolved the sole prepared-merge conflict. AST comparison preserves all functions and decorators from both sides; combined delivery-progress/evaluation-controller suite: 104 passed. Ruff and whitespace checks pass; no unmerged index entries remain.",
+      "planStep": {
+        "id": "P4",
+        "title": "Integrate the current base without losing regression coverage"
+      },
+      "started_at": "2026-10-13T11:40:58.890Z",
+      "finished_at": "2026-10-13T11:40:58.890Z",
+      "run_id": "86e4332d-455e-52ac-889f-370fd19aad06",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the sole prepared-merge conflict. AST comparison preserves all functions and decorators from both sides; combined delivery-progress/evaluation-controller suite: 104 passed. Ruff and whitespace checks pass; no unmerged index entries remain."
+    }
+  ]
+}
