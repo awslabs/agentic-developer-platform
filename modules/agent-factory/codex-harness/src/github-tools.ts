@@ -144,12 +144,19 @@ export function githubTools(input: { persona: string; repository: string; revisi
           }
           throw new Error('Unknown repository tool');
           } catch (error) {
-            if (name.startsWith('actions_') || name.startsWith('repair_')) throw error;
-            // These fixed Git commands cannot mutate the repository. A confirmed
-            // read failure is useful repair evidence; transport/journal failures
-            // remain outside this catch and retain their replay fence.
+            const readOnlyActions = name.startsWith('actions_') && definitions.some(tool => tool.name === name && tool.readOnly);
+            if ((name.startsWith('actions_') && !readOnlyActions) || name.startsWith('repair_')) throw error;
+            // These fixed Git commands and read-only Actions observations cannot
+            // mutate anything. A confirmed read failure is useful repair evidence
+            // the model can act on (observe later, diagnose elsewhere); killing the
+            // whole operations run on a gateway 5xx wasted an attempt per outage.
+            // Mutating Actions calls and repair publication keep their replay fence.
             signal.throwIfAborted();
             isError = true;
+            if (readOnlyActions) {
+              const detail = String((error as Error)?.message ?? error).replace(/\s+/g, ' ').slice(0, 200);
+              return `Actions observation unavailable right now (${detail}). Retry later or continue with other evidence.`;
+            }
             return 'Repository read unavailable or exceeds limits. Check the path and narrow the requested range.';
           }
         }, signal);

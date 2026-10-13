@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import logging
 from types import SimpleNamespace
 from urllib.parse import quote
 
@@ -34,6 +35,8 @@ from src.orchestration.deployment_workflow_provider import WorkflowProvider
 from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.runtime_policy import ACTIONS_OPERATION_PATH, authorize_worker_credential
 from src.shared.database import get_session_factory
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix=ACTIONS_OPERATION_PATH, tags=["agent-authority"], dependencies=[Depends(require_agent_transport)])
 
@@ -392,11 +395,15 @@ async def _observe(request: Request, runtime: AgentRuntime, *, run_id: int | Non
 
         tail, truncated = await fetch_log_tail(provider, binding, run_id=run_id, token=token, reauthorize=reauthorize)
         return {"run_id": run_id, "log_tail": tail, "truncated": truncated}
-    except (BootstrapRefusedError, WorkloadRefusedError, CredentialError, ExecutionStateError, OperationRefusedError):
+    except (BootstrapRefusedError, WorkloadRefusedError, CredentialError, ExecutionStateError, OperationRefusedError) as exc:
+        logger.info("Actions read refused", extra={"reason": type(exc).__name__, "detail": str(exc)[:200]})
         raise HTTPException(404, "Actions read is not authorized or available") from None
     except AuthorityStoreError:
         raise HTTPException(503, "agent authority unavailable") from None
-    except (httpx.HTTPError, CycleBlockedError):
+    except (httpx.HTTPError, CycleBlockedError) as exc:
+        # The worker only sees a 503; without this line an operator cannot tell a
+        # GitHub outage from a cycle refusal when an operations run dies on it.
+        logger.warning("Actions read provider unavailable", extra={"reason": type(exc).__name__, "detail": str(exc)[:200]})
         raise HTTPException(503, "Actions provider unavailable") from None
 
 
