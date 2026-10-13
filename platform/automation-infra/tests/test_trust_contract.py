@@ -153,7 +153,7 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert_gateway_reviewed_source(workflow, job, matching[0])
             elif name == "tools-interceptor-deploy.yml":
                 assert any(s.get("name") == "Verify reviewed immutable source" and
-                           'git merge-base --is-ancestor "$ADP_SOURCE" "origin/$DEFAULT_BRANCH"' in s.get("run", "") and
+                           'git merge-base --is-ancestor "$ADP_SOURCE" "refs/remotes/origin/$DEFAULT_BRANCH"' in s.get("run", "") and
                            'git show "$ADP_DEFINITION:.github/workflows/tools-interceptor-deploy.yml" | cmp' in s.get("run", "")
                            for s in steps[:matching[0]]), name
             else:

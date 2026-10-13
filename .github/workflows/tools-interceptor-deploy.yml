@@ -91,8 +91,12 @@ jobs:
           [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$ADP_SOURCE"
-          git fetch --no-tags origin "$DEFAULT_BRANCH" "$ADP_DEFINITION"
-          git merge-base --is-ancestor "$ADP_SOURCE" "origin/$DEFAULT_BRANCH"
+          # The checkout is credential-less (persist-credentials: false) and
+          # fetch-depth 0 already brought every branch, so verify against the
+          # local remote-tracking ref instead of fetching again, which fails
+          # with "could not read Username" on every run.
+          git cat-file -e "${ADP_DEFINITION}^{commit}"
+          git merge-base --is-ancestor "$ADP_SOURCE" "refs/remotes/origin/$DEFAULT_BRANCH"
           git merge-base --is-ancestor "$ADP_DEFINITION" "$GITHUB_SHA"
           git show "$ADP_DEFINITION:.github/workflows/tools-interceptor-deploy.yml" | cmp - .github/workflows/tools-interceptor-deploy.yml
       - uses: actions/setup-python@v5
