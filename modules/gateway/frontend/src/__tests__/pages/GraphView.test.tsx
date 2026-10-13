@@ -114,6 +114,13 @@ beforeEach(() => {
   (getFlowExecution as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('no ledger in this suite'));
 });
 
+it('shows archive state and recovery guidance on the graph after archiving', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ archived_at: '2026-10-13T12:00:00Z' }));
+  renderGraph();
+  expect(await screen.findByRole('region', { name: 'Flow archive' })).toHaveTextContent('Archived');
+  expect(screen.queryByRole('button', { name: 'Unarchive flow' })).not.toBeInTheDocument();
+});
+
 // ---------------------------------------------------------------------------
 // Issue #5145 — a failed ledger read is stated, not hidden
 // ---------------------------------------------------------------------------

@@ -333,6 +333,7 @@ async def _live_authority_conflict(
     flow_id: str,
     lock: bool = True,
     released_failure_run_id: str | None = None,
+    require_unarchived: bool = False,
 ) -> str | None:
     """Verify the claim and accepted plan that are live in this transaction.
 
@@ -346,12 +347,16 @@ async def _live_authority_conflict(
     waits. A reader has nothing to protect between the check and a write it will
     never make, so the lock buys it no correctness.
     """
-    flow_stmt = select(OrchestrationFlow.id).where(OrchestrationFlow.org_id == identity.org_id, OrchestrationFlow.id == flow_id)
+    flow_stmt = select(OrchestrationFlow.id, OrchestrationFlow.archived_at).where(
+        OrchestrationFlow.org_id == identity.org_id, OrchestrationFlow.id == flow_id
+    )
     if lock:
         flow_stmt = flow_stmt.with_for_update()
-    flow = (await session.execute(flow_stmt)).scalar_one_or_none()
+    flow = (await session.execute(flow_stmt)).one_or_none()
     if flow is None:
         return "tenant_binding_mismatch"
+    if require_unarchived and flow.archived_at is not None:
+        return "flow_archived"
 
     claim_stmt = select(OrchestrationWorkClaim).where(
         OrchestrationWorkClaim.org_id == identity.org_id,
@@ -567,7 +572,7 @@ async def create_execution(
     resolved_flow_id = await _resolve_flow_id(session, identity, expected_flow_id=flow_id)
     if resolved_flow_id is None:
         return _unbound_conflict("tenant_binding_mismatch")
-    live_conflict = await _live_authority_conflict(session, identity, flow_id=resolved_flow_id)
+    live_conflict = await _live_authority_conflict(session, identity, flow_id=resolved_flow_id, require_unarchived=True)
     if live_conflict:
         return await _live_refusal(session, identity, live_conflict)
 
@@ -727,7 +732,7 @@ async def prepare_action(
             "unknown_execution",
             f"No execution exists for node {identity.node_id} cycle {identity.cycle}; create it before preparing actions.",
         )
-    live_conflict = await _live_authority_conflict(session, identity, flow_id=flow_id)
+    live_conflict = await _live_authority_conflict(session, identity, flow_id=flow_id, require_unarchived=True)
     if live_conflict:
         return await _live_refusal(session, identity, live_conflict)
 

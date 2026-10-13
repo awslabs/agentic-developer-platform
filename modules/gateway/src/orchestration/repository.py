@@ -18,7 +18,7 @@ atomically.
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -106,7 +106,7 @@ class FlowAggregate:
 
     flow: OrchestrationFlow
     display_counts: FlowDisplayCounts
-    # Compatibility field: always equals display_counts.stalled.
+    # Current attention count; archived flows retain historical node counts separately.
     stalled_count: int
     status: FlowStatus
     story_count: int = 0
@@ -131,6 +131,8 @@ class FlowAggregate:
         first-match-wins, so a flow that is both stalled and gated reports only
         `attention_needed` while satisfying this predicate on either ground.
         """
+        if self.flow.archived_at is not None:
+            return False
         return self.display_counts.gate > 0 or self.display_counts.stalled > 0 or self.stalled_count > 0
 
     @property
@@ -290,6 +292,7 @@ class OrchestrationRepository:
 
     async def list_flows(self, *, org_id: str) -> list[OrchestrationFlow]:
         """EVERY flow in the tenant, unbounded. Do not add a limit here.
+        Archived flows remain here so their slugs and cost lineage stay reserved.
 
         ⚠️ This method must keep taking `org_id` and nothing else — not even a
         defaulted `limit`. Both production callers depend on seeing the whole set:
@@ -377,15 +380,17 @@ class OrchestrationRepository:
         status: FlowStatus | None = None,
         needs_me: bool = False,
         sort: str = "created",
+        flow_id: str | None = None,
+        include_archived: bool = False,
     ) -> FlowPage:
         """One page of flows with their derived counts, statuses and waves.
 
-        Everything this endpoint filters and sorts on — `status`, `needs_me`,
-        `stalled_count` — is **derived** from `orchestration_nodes` and
-        `orchestration_decisions`. None of it is a column on
-        `orchestration_flows`, so `LIMIT/OFFSET` cannot be applied before those
-        values exist, and a filtered `total` is not computable at all if
-        pagination happens first. Hence: grouped subqueries LEFT JOINed, then
+        Node status, `needs_me`, and `stalled_count` are derived from nodes and
+        decisions; archive state is stored on the flow. `LIMIT/OFFSET` cannot
+        be applied before the joined status and archive predicates because those
+        would then filter only the fetched page, not the tenant's whole set.
+        A filtered `total` is not computable if pagination happens first. Hence:
+        grouped subqueries are LEFT JOINed, then
         filtered, sorted and paginated in ONE statement, with `COUNT(*) OVER ()`
         carrying the filtered total out of the same pass.
 
@@ -404,6 +409,11 @@ class OrchestrationRepository:
             raise ValueError(f"unknown sort {sort!r}; expected one of {FLOW_SORTS}")
 
         base, derived = await self._joined_flows(org_id=org_id)
+        if flow_id is None:
+            base = base.where(*self._archive_predicates(include_archived=include_archived, status=status, needs_me=needs_me))
+
+        if flow_id is not None:
+            base = base.where(OrchestrationFlow.id == flow_id)
 
         stmt = base.add_columns(
             *(derived[display.value].label(display.value) for display in DisplayState),
@@ -433,7 +443,7 @@ class OrchestrationRepository:
             # Not a `status` alias — see `FlowAggregate.needs_me`.
             stmt = stmt.where(or_(derived["gate"] > 0, derived["stalled"] > 0, derived["stalled_count"] > 0))
 
-        if status is not None:
+        if status is not None and status is not FlowStatus.ARCHIVED:
             stmt = stmt.where(self._status_predicate(status, derived))
 
         stmt = stmt.order_by(*self._order_by(sort, derived)).limit(limit).offset(offset)
@@ -474,6 +484,17 @@ class OrchestrationRepository:
         )
 
     @staticmethod
+    def _archive_predicates(*, include_archived: bool, status: FlowStatus | None = None, needs_me: bool = False):
+        predicates = []
+        if status is FlowStatus.ARCHIVED:
+            predicates.append(OrchestrationFlow.archived_at.is_not(None))
+        elif not include_archived or status is not None:
+            predicates.append(OrchestrationFlow.archived_at.is_(None))
+        if needs_me:
+            predicates.append(OrchestrationFlow.archived_at.is_(None))
+        return predicates
+
+    @staticmethod
     def _to_aggregate(row: Any) -> FlowAggregate:
         """Project one result row onto a `FlowAggregate`.
 
@@ -481,13 +502,15 @@ class OrchestrationRepository:
         use — so a chip can never claim a status no row reports.
         """
         counts = FlowDisplayCounts(**{display.value: int(getattr(row, display.value) or 0) for display in DisplayState})
-        stalled_count = int(row.stalled_count or 0)
+        stalled_count = 0 if row[0].archived_at is not None else int(row.stalled_count or 0)
         return FlowAggregate(
             flow=row[0],
             display_counts=counts,
             stalled_count=stalled_count,
             **{name: int(getattr(row, name) or 0) for name in FLOW_COUNT_FIELDS},
-            status=derive_flow_status(
+            status=FlowStatus.ARCHIVED
+            if row[0].archived_at
+            else derive_flow_status(
                 queued=counts.queued,
                 in_progress=counts.in_progress,
                 gate=counts.gate,
@@ -544,11 +567,15 @@ class OrchestrationRepository:
         if sort == "updated":
             return [func.coalesce(OrchestrationFlow.updated_at, OrchestrationFlow.created_at).desc(), tiebreak]
         if sort == "stalled":
-            return [derived["stalled_count"].desc(), OrchestrationFlow.created_at.desc(), tiebreak]
+            return [
+                case((OrchestrationFlow.archived_at.is_not(None), 0), else_=derived["stalled_count"]).desc(),
+                OrchestrationFlow.created_at.desc(),
+                tiebreak,
+            ]
         return [OrchestrationFlow.created_at.desc(), tiebreak]
 
-    async def count_flows_by_status(self, *, org_id: str) -> dict[FlowStatus, int]:
-        """How many flows are in each status, across the WHOLE tenant.
+    async def count_flows_by_status(self, *, org_id: str, include_archived: bool = False) -> dict[FlowStatus, int]:
+        """How many flows are in each status, across the selected archive population.
 
         Deliberately unfiltered, and therefore necessarily a separate statement:
         the chips describe the population an operator is choosing *among*, so with
@@ -561,10 +588,11 @@ class OrchestrationRepository:
         chip row's shape jump around as work moves.
 
         This aggregate touches all of the tenant's flows and is the real ceiling
-        on this endpoint. If it ever hurts: **cache it, do not filter it.**
-        Filtering it would change what it means.
+        on this endpoint. If it ever hurts: cache the archive-selected aggregate,
+        rather than filtering by search, needs-me or status.
         """
         base, derived = await self._joined_flows(org_id=org_id)
+        base = base.where(*self._archive_predicates(include_archived=include_archived))
         stmt = base.add_columns(
             *(derived[display.value].label(display.value) for display in DisplayState),
             derived["stalled_count"].label("stalled_count"),

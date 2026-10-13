@@ -15,7 +15,8 @@ def revisions():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["095_crew_restore_pins"]
+    assert len(scripts.get_heads()) == 1
+    assert "095_crew_restore_pins" in {revision.revision for revision in scripts.walk_revisions()}
     assert scripts.get_revision("094_crew_checkpoints").down_revision == "094_credential_agent_consent"
     return scripts.get_revision("088_crew_executor_inventory").module, scripts.get_revision("094_crew_checkpoints").module
 
@@ -62,13 +63,13 @@ def test_upgrade_preserves_owner_and_rejects_duplicate_sequences_and_retries():
 
 
 @pytest.mark.parametrize("base_revision", ["093_dev_box_cost_policy", "094_credential_agent_consent"])
-def test_real_postgres_upgrade_head_and_rollback_preserve_base_schema(pg_url, base_revision):
+def test_real_postgres_upgrade_restore_pins_and_rollback_preserve_base_schema(pg_url, base_revision):
     upgrade(pg_url, base_revision)
     engine = create_engine(pg_url)
     try:
         with engine.begin() as connection:
             connection.execute(text("INSERT INTO crew_executors (id, tenant_id, user_id, generation) VALUES ('existing', 'tenant', 'user', 1)"))
-        upgrade(pg_url)
+        upgrade(pg_url, "095_crew_restore_pins")
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "095_crew_restore_pins"
             consent = next(column for column in inspect(connection).get_columns("user_credentials") if column["name"] == "agent_consent")

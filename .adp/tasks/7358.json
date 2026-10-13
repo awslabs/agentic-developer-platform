@@ -1,0 +1,1010 @@
+{
+  "version": 2,
+  "issue": 7358,
+  "updated_at": "2026-10-13T12:05:36.583Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "state",
+      "title": "Let owners safely put an inactive flow away and restore it",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-07-c1",
+        "AC-07-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t2",
+        "AC-04-t2",
+        "AC-01-t3",
+        "REVIEW-migration-compatibility"
+      ],
+      "completed": 12,
+      "total": 12
+    },
+    {
+      "id": "visibility",
+      "title": "Show live work by default without losing archived history",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 11,
+      "total": 11
+    },
+    {
+      "id": "safety",
+      "title": "Prevent archiving from hiding work or starting new work",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-03-t3",
+        "AC-03-t4"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "controls",
+      "title": "Make archiving discoverable in the graph, list and CLI",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-c2",
+        "AC-06-t1",
+        "SCN-05-c1",
+        "SCN-05-t1",
+        "AC-06-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "delivery",
+      "title": "Publish verified code and leave live acceptance to the flow owner",
+      "status": "blocked",
+      "taskIds": [
+        "AC-06-t2",
+        "SCN-05-t2"
+      ],
+      "completed": 0,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Persist archive state and audited owner transition",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and transition-test evidence retained.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "86c17e8",
+        "6bc9784"
+      ],
+      "started_at": "2026-10-13T06:03:01.520Z",
+      "finished_at": "2026-10-13T06:14:14.348Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and transition-test evidence retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run PostgreSQL archive route and persisted decision integration test",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_archive_postgres.py"
+      ],
+      "note": "Prior PostgreSQL route evidence retained; this route suite was not rerun in the CI-focused batch.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "982320e"
+      ],
+      "started_at": "2026-10-13T11:13:59.494Z",
+      "finished_at": "2026-10-13T11:13:59.494Z",
+      "run_id": "7bb75b5e-6e34-56cc-bcf7-8420d8d02af3",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL route evidence retained; this route suite was not rerun in the CI-focused batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Filter archived flows consistently from pages, status counts and needs-me",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and regression evidence retained.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "bfd25c1"
+      ],
+      "started_at": "2026-10-13T06:14:14.348Z",
+      "finished_at": "2026-10-13T06:21:43.462Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and regression evidence retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Preserve complete internal slug lookup while filtering public lists",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and regression evidence retained.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "e4465b3",
+        "61f61d0"
+      ],
+      "started_at": "2026-10-13T06:21:43.462Z",
+      "finished_at": "2026-10-13T06:21:43.462Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and regression evidence retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run mixed-flow pagination, filter and counts API integration tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "b7d93a5",
+        "cce7536"
+      ],
+      "started_at": "2026-10-13T06:21:43.462Z",
+      "finished_at": "2026-10-13T06:21:43.462Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run negative attention and needs-me exclusion integration test",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "314c0db"
+      ],
+      "started_at": "2026-10-13T06:21:43.462Z",
+      "finished_at": "2026-10-13T06:21:43.462Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject archive while graph nodes or durable effects remain active",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; durable-work and PostgreSQL reservation-race regressions passed in the current integration run.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent archiving from hiding work or starting new work"
+      },
+      "commits": [
+        "7db9f0e"
+      ],
+      "started_at": "2026-10-13T06:21:43.462Z",
+      "finished_at": "2026-10-13T06:25:39.802Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; durable-work and PostgreSQL reservation-race regressions passed in the current integration run."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire archive admission checks into gate, dispatch, retries, deployment, evaluation and stall selection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/tick.py"
+      ],
+      "note": "Prior repairs retained. Inspected the incoming vanished-worker recovery and preserved archive-aware filters and locked admission guard. The affected recovery, stall, admission and migration selection passed 242 tests.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent archiving from hiding work or starting new work"
+      },
+      "commits": [
+        "726ad41",
+        "190be21"
+      ],
+      "started_at": "2026-10-13T06:25:39.802Z",
+      "finished_at": "2026-10-13T06:45:11.922Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior repairs retained. Inspected the incoming vanished-worker recovery and preserved archive-aware filters and locked admission guard. The affected recovery, stall, admission and migration selection passed 242 tests."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run PostgreSQL active-node archive refusal integration test",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_archive_postgres.py"
+      ],
+      "note": "Prior PostgreSQL active-node refusal evidence retained; this route suite was not rerun in the current batch.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent archiving from hiding work or starting new work"
+      },
+      "commits": [
+        "b42e202"
+      ],
+      "started_at": "2026-10-13T11:13:59.494Z",
+      "finished_at": "2026-10-13T11:13:59.494Z",
+      "run_id": "7bb75b5e-6e34-56cc-bcf7-8420d8d02af3",
+      "attempt": 1,
+      "checkpoint_note": "Prior PostgreSQL active-node refusal evidence retained; this route suite was not rerun in the current batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run PostgreSQL and Redis pending-effect, live-authority and reservation-race tests",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Both PostgreSQL reservation-race tests passed again; earlier PostgreSQL durable-authority evidence is retained. Real Redis checks remain unrun. This evidence task does not independently block code approval.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent archiving from hiding work or starting new work"
+      },
+      "commits": [
+        "dddf2ca"
+      ],
+      "started_at": "2026-10-13T06:45:11.922Z",
+      "finished_at": null,
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Both PostgreSQL reservation-race tests passed again; earlier PostgreSQL durable-authority evidence is retained. Real Redis checks remain unrun. This evidence task does not independently block code approval."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Authorize archive transitions by tenant and PLAN_APPROVE permission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and archive authorization evidence retained.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "started_at": "2026-10-13T06:49:20.901Z",
+      "finished_at": "2026-10-13T06:51:36.138Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and archive authorization evidence retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run read-only and foreign-tenant denial route tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior archive-specific denial evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "35a81bd"
+      ],
+      "started_at": "2026-10-13T06:51:36.138Z",
+      "finished_at": "2026-10-13T06:51:36.138Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior archive-specific denial evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Keep archived detail, cost, lineage and receipt reconciliation readable",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and readback evidence retained.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "5c5abdd"
+      ],
+      "started_at": "2026-10-13T06:51:36.138Z",
+      "finished_at": "2026-10-13T06:55:43.071Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and readback evidence retained."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run archived detail and reconciled-cost readback integration test",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; meter checks used fakeredis. Not rerun in this batch.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "6999f23"
+      ],
+      "started_at": "2026-10-13T06:55:43.071Z",
+      "finished_at": "2026-10-13T06:55:43.071Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; meter checks used fakeredis. Not rerun in this batch."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run negative missing-cost and reused-slug regression tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "5832450"
+      ],
+      "started_at": "2026-10-13T06:55:43.071Z",
+      "finished_at": "2026-10-13T07:08:54.400Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Add graph and list archive controls with refusal guidance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and frontend evidence retained; archive UI was unchanged.",
+      "planStep": {
+        "id": "controls",
+        "title": "Make archiving discoverable in the graph, list and CLI"
+      },
+      "commits": [
+        "0e100e4"
+      ],
+      "started_at": "2026-10-13T07:08:54.400Z",
+      "finished_at": "2026-10-13T07:13:16.724Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and frontend evidence retained; archive UI was unchanged."
+    },
+    {
+      "id": "AC-06-c2",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Add CLI archive, unarchive and archived-list options",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and CLI evidence retained; CLI was unchanged.",
+      "planStep": {
+        "id": "controls",
+        "title": "Make archiving discoverable in the graph, list and CLI"
+      },
+      "commits": [
+        "45d1280",
+        "095493f"
+      ],
+      "started_at": "2026-10-13T07:13:16.724Z",
+      "finished_at": "2026-10-13T07:19:39.498Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and CLI evidence retained; CLI was unchanged."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run frontend component and CLI offline command tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c2"
+      ],
+      "files": [],
+      "note": "Prior frontend and CLI evidence retained; these suites were not rerun in the current CI-focused batch.",
+      "planStep": {
+        "id": "controls",
+        "title": "Make archiving discoverable in the graph, list and CLI"
+      },
+      "commits": [
+        "d6366bb"
+      ],
+      "started_at": "2026-10-13T07:19:39.498Z",
+      "finished_at": "2026-10-13T07:19:39.498Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior frontend and CLI evidence retained; these suites were not rerun in the current CI-focused batch."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Verify dev graph, archived filter and CLI against owner-authorized fixture",
+      "status": "blocked",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c2"
+      ],
+      "files": [],
+      "note": "Deferred to the flow owner after merge and deployment; not performed.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Publish verified code and leave live acceptance to the flow owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the flow owner after merge and deployment; not performed."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Restore derived status without reviving paused or expired execution",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and round-trip evidence retained.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "fccfc3a"
+      ],
+      "started_at": "2026-10-13T07:19:39.498Z",
+      "finished_at": "2026-10-13T07:27:51.180Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and round-trip evidence retained."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Run unarchive idempotence, decision and preserved-execution-state integration tests",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "57fd588"
+      ],
+      "started_at": "2026-10-13T07:27:51.180Z",
+      "finished_at": "2026-10-13T07:27:51.180Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire archive and unarchive to the same flow summary and decision history",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and scenario evidence retained.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "1d2f626"
+      ],
+      "started_at": "2026-10-13T07:27:51.180Z",
+      "finished_at": "2026-10-13T07:30:14.679Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and scenario evidence retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run database-backed archive round-trip scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "7a5dd8c"
+      ],
+      "started_at": "2026-10-13T07:30:14.679Z",
+      "finished_at": "2026-10-13T07:30:14.679Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Keep list rows and status-chip selection aligned",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and gateway/frontend evidence retained.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "1663921"
+      ],
+      "started_at": "2026-10-13T07:30:14.679Z",
+      "finished_at": "2026-10-13T07:32:18.706Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and gateway/frontend evidence retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run mixed-flow list selection scenario with persisted counts",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior gateway and frontend passing evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "b008c3e"
+      ],
+      "started_at": "2026-10-13T07:32:18.706Z",
+      "finished_at": "2026-10-13T07:32:18.706Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway and frontend passing evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Make rejected archive requests leave archive state and decisions untouched",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and refusal evidence retained.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent archiving from hiding work or starting new work"
+      },
+      "started_at": "2026-10-13T07:32:18.706Z",
+      "finished_at": "2026-10-13T07:34:02.390Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and refusal evidence retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run persisted active-work and read-only refusal scenario",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; this scenario was not rerun in the current batch.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent archiving from hiding work or starting new work"
+      },
+      "commits": [
+        "fc20caf"
+      ],
+      "started_at": "2026-10-13T07:34:02.390Z",
+      "finished_at": "2026-10-13T07:34:02.390Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; this scenario was not rerun in the current batch."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Retain usage and lineage access after archiving",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and readback evidence retained.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "started_at": "2026-10-13T07:34:02.390Z",
+      "finished_at": "2026-10-13T07:36:47.743Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and readback evidence retained."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run archived flow cost-readback scenario after meter reconciliation",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Prior passing fakeredis-backed evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "visibility",
+        "title": "Show live work by default without losing archived history"
+      },
+      "commits": [
+        "dded6c2"
+      ],
+      "started_at": "2026-10-13T07:36:47.743Z",
+      "finished_at": "2026-10-13T07:36:47.743Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing fakeredis-backed evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Expose archived flow from graph and explicit archived list view",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and frontend evidence retained.",
+      "planStep": {
+        "id": "controls",
+        "title": "Make archiving discoverable in the graph, list and CLI"
+      },
+      "commits": [
+        "b5fa1c4"
+      ],
+      "started_at": "2026-10-13T07:36:47.743Z",
+      "finished_at": "2026-10-13T07:39:42.412Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and frontend evidence retained."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Run graph/list frontend control test",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [],
+      "note": "Prior frontend test and production-build evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "controls",
+        "title": "Make archiving discoverable in the graph, list and CLI"
+      },
+      "commits": [
+        "3ec03a4"
+      ],
+      "started_at": "2026-10-13T07:39:42.412Z",
+      "finished_at": "2026-10-13T07:39:42.412Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior frontend test and production-build evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "SCN-05-t2",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Capture post-deploy owner graph and CLI scenario evidence",
+      "status": "blocked",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [],
+      "note": "Deferred to the flow owner after merge and deployment; not performed.",
+      "planStep": {
+        "id": "delivery",
+        "title": "Publish verified code and leave live acceptance to the flow owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the flow owner after merge and deployment; not performed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run SQLite archive route and active-node refusal smoke tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; this route suite was not rerun in the current batch.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "158c8ea"
+      ],
+      "started_at": "2026-10-13T06:14:14.348Z",
+      "finished_at": "2026-10-13T06:14:14.348Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; this route suite was not rerun in the current batch."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SQLite persisted-effect archive refusal and settled-work tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Passed again in the 242-test integration run.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent archiving from hiding work or starting new work"
+      },
+      "commits": [
+        "2c7bbf9"
+      ],
+      "started_at": "2026-10-13T06:25:39.802Z",
+      "finished_at": "2026-10-13T06:25:39.802Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Passed again in the 242-test integration run."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SQLite archived candidate and execution-reservation admission tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_archive_admission.py"
+      ],
+      "note": "All admission regressions, including ready/awaiting_gate evaluations and stale candidates, passed again in the 242-test integration run.",
+      "planStep": {
+        "id": "safety",
+        "title": "Prevent archiving from hiding work or starting new work"
+      },
+      "commits": [
+        "e5c8094"
+      ],
+      "started_at": "2026-10-13T06:45:11.922Z",
+      "finished_at": "2026-10-13T06:45:11.922Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "All admission regressions, including ready/awaiting_gate evaluations and stale candidates, passed again in the 242-test integration run."
+    },
+    {
+      "id": "AC-06-t3",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run frontend graph/list archive-control and refusal tests",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Prior passing frontend evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "controls",
+        "title": "Make archiving discoverable in the graph, list and CLI"
+      },
+      "commits": [
+        "623f0d8"
+      ],
+      "started_at": "2026-10-13T07:13:16.724Z",
+      "finished_at": "2026-10-13T07:13:16.724Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing frontend evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify archive routes in the operator-plane permission guard",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
+      ],
+      "note": "Prior completion retained; this archive-route inventory test was not rerun in the current CI-focused batch.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "3eac42d"
+      ],
+      "started_at": "2026-10-13T08:10:12.523Z",
+      "finished_at": "2026-10-13T08:10:12.523Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this archive-route inventory test was not rerun in the current CI-focused batch."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run CI Ruff formatting and archived-flow gateway regression suite",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/flow_controls.py",
+        "modules/gateway/tests/orchestration/test_flow_archive.py"
+      ],
+      "note": "Prior archive regression and Ruff evidence retained. The separate Agent control lint/format selection passed locally; remote required-check status remains controller-owned.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "commits": [
+        "81fce1d"
+      ],
+      "started_at": "2026-10-13T08:10:12.523Z",
+      "finished_at": "2026-10-13T08:10:12.523Z",
+      "run_id": "33c81c2a-32ec-57ba-a39a-fa32726f51e4",
+      "attempt": 1,
+      "checkpoint_note": "Prior archive regression and Ruff evidence retained. The separate Agent control lint/format selection passed locally; remote required-check status remains controller-owned."
+    },
+    {
+      "id": "REVIEW-migration-compatibility",
+      "kind": "test",
+      "criterion": "Archive migration compatibility",
+      "title": "Keep migration regressions valid as archive state extends the migration chain",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_094_crew_checkpoints.py",
+        "modules/gateway/tests/migrations/test_095_crew_restore_pins.py",
+        "modules/gateway/tests/migrations/test_096_flow_archive.py"
+      ],
+      "note": "Prior repairs remain intact. Both archive migration tests passed again on the prepared base, verifying single-head inventory ancestry and PostgreSQL upgrade/downgrade protection. Earlier checkpoint/restore evidence is retained.",
+      "planStep": {
+        "id": "state",
+        "title": "Let owners safely put an inactive flow away and restore it"
+      },
+      "started_at": "2026-10-13T11:13:59.494Z",
+      "finished_at": "2026-10-13T11:13:59.494Z",
+      "run_id": "7bb75b5e-6e34-56cc-bcf7-8420d8d02af3",
+      "attempt": 1,
+      "checkpoint_note": "Prior repairs remain intact. Both archive migration tests passed again on the prepared base, verifying single-head inventory ancestry and PostgreSQL upgrade/downgrade protection. Earlier checkpoint/restore evidence is retained."
+    }
+  ]
+}

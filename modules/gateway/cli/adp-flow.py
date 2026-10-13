@@ -81,7 +81,7 @@ ENGINE_FEATURE = "orchestration_engine"
 # Statuses `GET /flows` accepts (src/orchestration/display_state.py FlowStatus).
 # Validated locally so a typo is the usage error it is, reported before a gateway
 # is resolved, instead of an opaque 422 from the server's enum coercion.
-FLOW_STATUSES = ("attention_needed", "awaiting_you", "running", "queued", "complete", "empty")
+FLOW_STATUSES = ("attention_needed", "awaiting_you", "running", "queued", "complete", "empty", "archived")
 
 # Node states that mean a human is being waited on, and states that mean the work
 # needs attention. Both from src/orchestration/state.py's NodeState; `rejected`
@@ -273,6 +273,7 @@ def flow_rows(payload):
             "id": flow.get("id"),
             "title": flow.get("title"),
             "status": flow.get("status"),
+            "archived_at": flow.get("archived_at"),
             "awaiting_gate_count": flow.get("awaiting_gate_count"),
             "stalled_count": flow.get("stalled_count"),
             "total_nodes": flow.get("total_nodes"),
@@ -288,7 +289,13 @@ def list_flows(args, api):
         return unavailable
     payload = api.request(
         "GET",
-        query(FLOWS, {"status": args.status, "limit": args.limit, "offset": args.offset, "needs_me": "true" if args.needs_me else None}),
+        query(FLOWS, {
+            "status": args.status,
+            "limit": args.limit,
+            "offset": args.offset,
+            "needs_me": "true" if args.needs_me else None,
+            "include_archived": "true" if args.include_archived else None,
+        }),
     )
     detail = {
         "flows": flow_rows(payload),
@@ -309,6 +316,34 @@ def list_flows(args, api):
             f"No flows{filtered}. Start one in the ADP dashboard, or run 'adp flow create --file plan.json'.",
         )
     return common.envelope("ok", "flow list", detail, "Run 'adp flow show FLOW_ID' for a flow's graph, gates and next eligible work.")
+
+
+def change_archive_state(args, api):
+    command = f"flow {args.command}"
+    unavailable = require_engine(api, command)
+    if unavailable:
+        return unavailable
+    try:
+        result = api.request(
+            "POST",
+            f"{FLOWS}/{urllib.parse.quote(args.flow_id, safe='')}/{args.command}",
+            {"reason": args.reason.strip()},
+        )
+    except CliError as error:
+        if args.command == "archive" and error.status_code == 409:
+            raise CliError(
+                error.server_message or "Resolve active work before archiving; the slug remains reserved.",
+                "flow_has_active_work",
+                error.exit_code,
+            ) from None
+        raise
+    next_action = (
+        "Archived flows remain readable, their slugs remain reserved, and archiving does not cancel active work. "
+        "Use 'adp flow list --include-archived' to find them."
+        if args.command == "archive"
+        else "Unarchiving preserves execution pause and attempt state. Use 'adp flow show FLOW_ID' to inspect the flow."
+    )
+    return common.envelope("ok", command, result, next_action)
 
 
 def node_summary(node):
@@ -2908,9 +2943,16 @@ def parser():
     listing = commands.add_parser("list", help="List the flows you can see")
     listing.add_argument("--status", choices=FLOW_STATUSES, help="Only flows with this status")
     listing.add_argument("--needs-me", action="store_true", help="Only flows waiting on a decision from you")
+    listing.add_argument("--include-archived", action="store_true", help="Include archived flows in the list and status counts")
     listing.add_argument("--limit", type=int, default=25, metavar="N", help="Page size (1-100)")
     listing.add_argument("--offset", type=int, default=0, metavar="N", help="Skip N flows")
     listing.add_argument("--json", action="store_true", help="Print machine-readable output")
+
+    for verb in ("archive", "unarchive"):
+        change = commands.add_parser(verb, help=f"{verb.title()} a flow without deleting its history or cost")
+        change.add_argument("flow_id", metavar="FLOW_ID")
+        change.add_argument("--reason", required=True, help="Decision reason, 8–4000 characters")
+        change.add_argument("--json", action="store_true", help="Print machine-readable output")
 
     # Every flow-scoped read takes the same positional, so they are built in a
     # loop: a divergent spelling between `show` and `watch` is a papercut a user
@@ -3070,6 +3112,8 @@ HANDLERS = {
     "create": create_flow,
     "draft": revise_draft,
     "list": list_flows,
+    "archive": change_archive_state,
+    "unarchive": change_archive_state,
     "show": show_flow,
     "watch": watch_flow,
     "plans": list_plans,
@@ -3119,6 +3163,8 @@ def main(argv=None):
         # sent a request to the collection path instead.
         if hasattr(args, "flow_id"):
             args.flow_id = flow_id_argument(args.flow_id)
+        if args.command in {"archive", "unarchive"} and not 8 <= len(args.reason.strip()) <= 4000:
+            raise CliError("Use a --reason of 8 to 4000 non-whitespace characters.", "usage_error", 1)
         validate_amendment_arguments(args)
         if getattr(args, "limit", None) is not None and not 1 <= args.limit <= 100:
             raise CliError("Use --limit between 1 and 100.", "usage_error", 1)

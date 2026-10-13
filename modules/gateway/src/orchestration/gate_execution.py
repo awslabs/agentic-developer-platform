@@ -8,7 +8,7 @@ from .compile import PolicyNotAcceptableError
 from .evaluation_acceptance import EvaluationAcceptanceRequest, accept_evaluation, preview_evaluation
 from .evaluation_plan import accepted_evaluation, latest_human_gate_evidence
 from .execution_policy import Action
-from .models import OrchestrationEdge, OrchestrationNode
+from .models import OrchestrationEdge, OrchestrationFlow, OrchestrationNode
 from .policy_admission import load_in_force_policy
 from .repository import OrchestrationRepository
 from .repository_evaluation_contract import canonical
@@ -125,6 +125,15 @@ async def prepare_gate_execution(session, *, gate, actor, window_request=None):
 
 async def authorize_gate_execution(session, *, gate, actor, reviewed):
     prepared = await prepare_gate_execution(session, gate=gate, actor=actor, window_request=(reviewed or {}).get("window_request"))
+    flow = await session.scalar(
+        select(OrchestrationFlow)
+        .where(OrchestrationFlow.org_id == gate.org_id, OrchestrationFlow.id == gate.flow_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if flow is None or flow.archived_at is not None:
+        raise PolicyNotAcceptableError("Unarchive this flow before approving new gate work.")
+
     if not prepared["required"]:
         return
     if not prepared["ready"]:

@@ -233,8 +233,11 @@ Follow and control AI-DLC delivery flows from the terminal, reusing the session
 `adp login` already established:
 
 ```bash
-adp flow list                    # your flows, worst news first
+adp flow list                    # live flows; archived flows are hidden by default
+adp flow list --include-archived # include archived history
 adp flow show FLOW_ID            # progress, blockers, gates, next eligible work
+adp flow archive FLOW_ID --reason "Plan superseded by a correction"
+adp flow unarchive FLOW_ID --reason "Resume review of this flow"
 adp flow watch FLOW_ID           # follow it; Ctrl-C detaches, it does NOT cancel
 adp flow plans FLOW_ID           # plan versions, and which revision is proposed
 adp flow draft preview --help    # preview a revision of an existing unapproved draft

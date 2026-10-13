@@ -57,7 +57,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.shared.models.base import utcnow
 
-from .models import DecisionKind, NodeKind, OrchestrationDecision, OrchestrationEdge, OrchestrationNode
+from .models import DecisionKind, NodeKind, OrchestrationDecision, OrchestrationEdge, OrchestrationFlow, OrchestrationNode
 from .state import ActorKind, NodeState, transition
 
 logger = logging.getLogger("bedrockgateway.orchestration.tick")
@@ -169,18 +169,23 @@ async def _fetch_candidate_page(session: AsyncSession, *, after_id: str | None, 
     this tick to do, and `ix_orchestration_nodes_org_id_state` serves this
     predicate rather than requiring a scan of every flow.
     """
-    stmt = select(
-        OrchestrationNode.id,
-        OrchestrationNode.org_id,
-        OrchestrationNode.flow_id,
-        OrchestrationNode.state,
-        OrchestrationNode.kind,
-    ).where(
-        or_(
-            OrchestrationNode.state == NodeState.PENDING.value,
-            and_(OrchestrationNode.kind == NodeKind.GATE.value, OrchestrationNode.state == NodeState.READY.value),
-            and_(OrchestrationNode.kind == NodeKind.EVAL.value, OrchestrationNode.state == NodeState.READY.value),
-            and_(OrchestrationNode.kind == NodeKind.EVAL.value, OrchestrationNode.state == NodeState.AWAITING_GATE.value),
+    stmt = (
+        select(
+            OrchestrationNode.id,
+            OrchestrationNode.org_id,
+            OrchestrationNode.flow_id,
+            OrchestrationNode.state,
+            OrchestrationNode.kind,
+        )
+        .join(OrchestrationFlow, (OrchestrationFlow.id == OrchestrationNode.flow_id) & (OrchestrationFlow.org_id == OrchestrationNode.org_id))
+        .where(
+            OrchestrationFlow.archived_at.is_(None),
+            or_(
+                OrchestrationNode.state == NodeState.PENDING.value,
+                and_(OrchestrationNode.kind == NodeKind.GATE.value, OrchestrationNode.state == NodeState.READY.value),
+                and_(OrchestrationNode.kind == NodeKind.EVAL.value, OrchestrationNode.state == NodeState.READY.value),
+                and_(OrchestrationNode.kind == NodeKind.EVAL.value, OrchestrationNode.state == NodeState.AWAITING_GATE.value),
+            ),
         )
     )
 
@@ -188,7 +193,7 @@ async def _fetch_candidate_page(session: AsyncSession, *, after_id: str | None, 
         stmt = stmt.where(OrchestrationNode.id > after_id)
 
     # Keep dependency reads coherent with an amendment's topology replacement.
-    stmt = stmt.order_by(OrchestrationNode.id).limit(limit).with_for_update(skip_locked=True)
+    stmt = stmt.order_by(OrchestrationNode.id).limit(limit).with_for_update(of=OrchestrationNode, skip_locked=True)
 
     rows = (await session.execute(stmt)).all()
     return [_Candidate(node_id=row[0], org_id=row[1], flow_id=row[2], observed_state=row[3], kind=row[4]) for row in rows]
@@ -375,6 +380,15 @@ async def _record_evaluation_wait(session, node, code):
 
 async def _advance_node(session: AsyncSession, candidate: _Candidate, report: TickReport) -> None:
     """Decide and effect one candidate's move. Records why it did not move."""
+    flow = await session.scalar(
+        select(OrchestrationFlow)
+        .where(OrchestrationFlow.org_id == candidate.org_id, OrchestrationFlow.id == candidate.flow_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if flow is None or flow.archived_at is not None:
+        report.blocked[candidate.node_id] = ["flow_archived"]
+        return
     predecessors = await _predecessor_states(session, org_id=candidate.org_id, node_id=candidate.node_id)
     blocking = _unsatisfied(predecessors)
 

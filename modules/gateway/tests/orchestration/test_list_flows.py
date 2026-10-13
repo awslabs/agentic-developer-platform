@@ -796,7 +796,7 @@ class TestDisplayCountsAndStatus:
         assert [aggregate.flow.slug for aggregate in attention.flows] == ["stalled-and-running"]
 
     async def test_every_status_filter_agrees_with_the_derived_status(self, session):
-        """Exhaustive: for each of the six statuses, the filter returns exactly the
+        """Exhaustive: for each status, the filter returns exactly the
         rows that report it.
 
         This is what keeps `_status_predicate` and `derive_flow_status` from
@@ -815,11 +815,14 @@ class TestDisplayCountsAndStatus:
         flow_stalled = await seed_flow(session, slug="s-stalled", created_offset=5)
         node = await seed_node(session, flow_stalled, node_ref="n1", state=NodeState.FAILED.value)
         await seed_decision(session, flow_stalled, node, kind=DecisionKind.NODE_STALLED.value)
+        archived = await seed_flow(session, slug="s-archived", created_offset=6)
+        archived.archived_at = datetime.now(UTC)
+        await session.flush()
 
         repo = OrchestrationRepository(session)
-        unfiltered = await repo.list_flows_page_with_aggregates(org_id=ORG_A, limit=100)
+        unfiltered = await repo.list_flows_page_with_aggregates(org_id=ORG_A, limit=100, include_archived=True)
         expected = {status: sorted(a.flow.slug for a in unfiltered.flows if a.status is status) for status in FlowStatus}
-        # Guard the guard: if the seed above stopped covering all six statuses, this
+        # Guard the guard: if the seed above stopped covering all statuses, this
         # test would keep passing while asserting almost nothing.
         assert all(expected[status] for status in FlowStatus), f"seed no longer covers every status: {expected}"
 

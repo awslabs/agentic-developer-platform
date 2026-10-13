@@ -556,6 +556,7 @@ async def _fetch_ready_nodes(session: AsyncSession, *, limit: int) -> list[Orche
         .join(OrchestrationFlow, (OrchestrationFlow.id == OrchestrationNode.flow_id) & (OrchestrationFlow.org_id == OrchestrationNode.org_id))
         .where(
             OrchestrationFlow.execution_paused.is_(False),
+            OrchestrationFlow.archived_at.is_(None),
             OrchestrationNode.state == NodeState.READY.value,
             OrchestrationNode.kind.in_([NodeKind.STORY.value, NodeKind.EVAL.value]),
         )
@@ -721,6 +722,15 @@ async def _dispatch_one_unclaimed(
     reject the message after the node had already committed to running, which is
     the invisible-dispatch failure by another route.
     """
+    flow = await session.scalar(
+        select(OrchestrationFlow)
+        .where(OrchestrationFlow.org_id == node.org_id, OrchestrationFlow.id == node.flow_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if flow is None or flow.archived_at is not None:
+        return
+
     # READY may predate an amendment that added a prerequisite or input. Recheck
     # both under the candidate row lock before dispatching.
     from .accepted_node import accepted_node_contract, unresolved_required_inputs

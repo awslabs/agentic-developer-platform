@@ -8,9 +8,17 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('@/services/api', () => ({
+  apiClient: { get: vi.fn(), post: vi.fn() },
+  buildQueryString: (params: Record<string, unknown>) => {
+    const query = new URLSearchParams(Object.entries(params)
+      .filter(([, value]) => value !== undefined && value !== null && value !== '')
+      .map(([key, value]) => [key, String(value)]));
+    return query.size ? `?${query}` : '';
+  },
+}));
 
-import { getFlowGraph, getGatePlanPreview, approveGate, rejectGate, acceptAmendment, editAmendment, previewAmendment } from '@/services/orchestration';
+import { listFlows, getFlowGraph, getGatePlanPreview, approveGate, rejectGate, acceptAmendment, editAmendment, previewAmendment } from '@/services/orchestration';
 import { apiClient } from '@/services/api';
 
 const mockGet = apiClient.get as ReturnType<typeof vi.fn>;
@@ -110,5 +118,15 @@ describe('amendment revision contract', () => {
 
     await expect(previewAmendment('flow-1', 'draft-1')).resolves.toBe(preview);
     expect(apiClient.post).toHaveBeenCalledExactlyOnceWith('/orchestration/flows/flow-1/amendments/drafts/draft-1/preview', {});
+  });
+});
+
+describe('listFlows archive visibility', () => {
+  it('defaults to live flows and requests archived flows only when opted in', async () => {
+    await listFlows();
+    expect(mockGet).toHaveBeenCalledWith('/orchestration/flows');
+
+    await listFlows({ include_archived: true, status: 'archived' });
+    expect(mockGet).toHaveBeenLastCalledWith('/orchestration/flows?status=archived&include_archived=true');
   });
 });

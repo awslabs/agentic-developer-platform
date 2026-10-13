@@ -289,6 +289,7 @@ class OrchestrationFlow(Base, TenantMixin):
     __table_args__ = (
         Index("uq_orchestration_flows_org_id_id", "org_id", "id", unique=True),
         Index("ix_orchestration_flows_org_id_created_at", "org_id", "created_at"),
+        Index("ix_orchestration_flows_org_archived_created", "org_id", "archived_at", "created_at"),
         # Issue #4898: a flow's slug is the first segment of every node's graph
         # address (`{slug}/{epic}/{wave}/{node}`), and the cost readback groups
         # `usage_logs` by `(org_id, graph_address)`. Two same-slug flows in one
@@ -330,6 +331,7 @@ class OrchestrationFlow(Base, TenantMixin):
     design_history: Mapped[dict | None] = mapped_column(JSON_DOC, nullable=True)
 
     execution_paused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=true())
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False, default=NodeState.PENDING.value)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, onupdate=utcnow)

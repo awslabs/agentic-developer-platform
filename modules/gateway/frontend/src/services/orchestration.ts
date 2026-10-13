@@ -180,6 +180,7 @@ export async function listFlows(params: FlowListParams = {}): Promise<FlowList> 
     // Sent only when true: `needs_me=false` is the default server-side, and
     // omitting it keeps the shared-link URL to the filters actually applied.
     needs_me: params.needs_me ? true : undefined,
+    include_archived: params.include_archived ? true : undefined,
     sort: params.sort,
   });
   return apiClient.get<FlowList>(`/orchestration/flows${query}`);

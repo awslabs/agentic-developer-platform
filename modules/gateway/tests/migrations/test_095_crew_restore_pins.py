@@ -13,7 +13,8 @@ def test_migration_preserves_legacy_pins_without_claiming_their_pod_is_gone():
     config = Config(str(GATEWAY_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(GATEWAY_ROOT / "alembic"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["095_crew_restore_pins"]
+    assert len(scripts.get_heads()) == 1
+    assert "095_crew_restore_pins" in {revision.revision for revision in scripts.walk_revisions()}
     inventory = scripts.get_revision("088_crew_executor_inventory").module
     checkpoint = scripts.get_revision("094_crew_checkpoints").module
     restore = scripts.get_revision("095_crew_restore_pins").module

@@ -51,7 +51,7 @@ class DisplayState(StrEnum):
 class FlowStatus(StrEnum):
     """The one-word answer to "what is happening with this flow".
 
-    Six members, not five: a flow with no nodes is not "queued" — nothing is
+    An unarchived flow with no nodes is not "queued" — nothing is
     waiting on anything, the plan simply compiled to an empty graph. Rendering it
     as queued would have an operator waiting for work that will never start.
     """
@@ -62,6 +62,7 @@ class FlowStatus(StrEnum):
     QUEUED = "queued"  # Work exists, none of it has started
     COMPLETE = "complete"  # Every node is done
     EMPTY = "empty"  # No nodes at all
+    ARCHIVED = "archived"  # Explicitly hidden work, regardless of prior node state
 
 
 # The projection, verbatim from `frontend/src/utils/nodeState.ts`. Every one of

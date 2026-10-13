@@ -119,7 +119,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .models import DecisionKind, OrchestrationDecision, OrchestrationNode
+from .models import DecisionKind, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
 from .notify import Notification, NotificationError, NotifyConfig, notify
 from .state import TERMINAL_STATES, ActorKind, NodeState
 from .tick import _ITEM_BACKSTOP, _PAGE_SIZE, apply_guarded_transition
@@ -591,15 +591,19 @@ async def _fetch_candidate_page(session: AsyncSession, *, after_id: str | None, 
     """
     watched = sorted({state.value for state in STALLABLE_STATES | HALTABLE_STATES})
 
-    stmt = select(
-        OrchestrationNode.id,
-        OrchestrationNode.org_id,
-        OrchestrationNode.flow_id,
-        OrchestrationNode.state,
-        OrchestrationNode.attempts,
-        OrchestrationNode.updated_at,
-        OrchestrationNode.created_at,
-    ).where(OrchestrationNode.state.in_(watched))
+    stmt = (
+        select(
+            OrchestrationNode.id,
+            OrchestrationNode.org_id,
+            OrchestrationNode.flow_id,
+            OrchestrationNode.state,
+            OrchestrationNode.attempts,
+            OrchestrationNode.updated_at,
+            OrchestrationNode.created_at,
+        )
+        .join(OrchestrationFlow, (OrchestrationFlow.id == OrchestrationNode.flow_id) & (OrchestrationFlow.org_id == OrchestrationNode.org_id))
+        .where(OrchestrationNode.state.in_(watched), OrchestrationFlow.archived_at.is_(None))
+    )
 
     if after_id is not None:
         stmt = stmt.where(OrchestrationNode.id > after_id)
@@ -706,6 +710,15 @@ async def _propose(
     moved this node matches zero rows and notifies nobody, so overlapping ticks
     produce one notification between them rather than one each.
     """
+    flow = await session.scalar(
+        select(OrchestrationFlow)
+        .where(OrchestrationFlow.org_id == candidate.org_id, OrchestrationFlow.id == candidate.flow_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if flow is None or flow.archived_at is not None:
+        return
+
     rows, allowed = await apply_guarded_transition(
         session,
         node_id=candidate.node_id,

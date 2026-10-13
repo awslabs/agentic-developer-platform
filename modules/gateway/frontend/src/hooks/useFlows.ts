@@ -44,7 +44,7 @@ export const FLOWS_PAGE_SIZE = 25;
 export const FLOW_SORTS = ['created', 'updated', 'stalled'] as const;
 export type FlowSort = (typeof FLOW_SORTS)[number];
 
-/** The six statuses, in the order the chips render. Worst news first. */
+/** The seven statuses, in the order the chips render. Archived work is last. */
 export const FLOW_STATUSES: readonly FlowStatus[] = [
   'attention_needed',
   'awaiting_you',
@@ -52,6 +52,7 @@ export const FLOW_STATUSES: readonly FlowStatus[] = [
   'queued',
   'complete',
   'empty',
+  'archived',
 ];
 
 const FLOW_STATUS_SET = new Set<string>(FLOW_STATUSES);
@@ -68,6 +69,7 @@ export interface FlowFilters {
   q: string;
   status: FlowStatus | undefined;
   needsMe: boolean;
+  includeArchived: boolean;
   sort: FlowSort;
   offset: number;
 }
@@ -101,6 +103,7 @@ export function useFlowFilters(): {
       q: searchParams.get('q') ?? '',
       status: rawStatus && FLOW_STATUS_SET.has(rawStatus) ? (rawStatus as FlowStatus) : undefined,
       needsMe: searchParams.get('needs_me') === 'true',
+      includeArchived: searchParams.get('include_archived') === 'true',
       sort: (FLOW_SORTS as readonly string[]).includes(rawSort ?? '') ? (rawSort as FlowSort) : 'created',
       offset: parseOffset(searchParams.get('offset')),
     };
@@ -118,6 +121,7 @@ export function useFlowFilters(): {
       if (next.q) params.set('q', next.q);
       if (next.status) params.set('status', next.status);
       if (next.needsMe) params.set('needs_me', 'true');
+      if (next.includeArchived) params.set('include_archived', 'true');
       if (next.sort !== 'created') params.set('sort', next.sort);
       if (offset > 0) params.set('offset', String(offset));
 
@@ -139,6 +143,7 @@ export function toFlowListParams(filters: FlowFilters): FlowListParams {
     q: filters.q || undefined,
     status: filters.status,
     needs_me: filters.needsMe,
+    include_archived: filters.includeArchived,
     sort: filters.sort,
   };
 }

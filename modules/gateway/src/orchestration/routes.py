@@ -59,7 +59,7 @@ import os
 import re
 from collections import defaultdict
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
@@ -1071,6 +1071,7 @@ class FlowSummaryResponse(BaseModel):
 
     id: str
     execution_paused: bool = True
+    archived_at: str | None = None
     slug: str
     title: str
     intent_ref: str | None
@@ -1085,13 +1086,13 @@ class FlowSummaryResponse(BaseModel):
     # here for exactly that reason.
     description: str | None
     design_history: dict[str, Any] | None
-    # One of the six `FlowStatus` values, derived by `derive_flow_status`.
+    # Archived status overrides the node-derived flow status.
     status: str
     # Surfaced alongside `status` because `status` is first-match-wins: a flow that
     # is both stalled and gated reports `attention_needed`, and the card still has
     # to be able to say "1 waiting on you".
     awaiting_gate_count: int
-    # Current attention count, identical to display_counts.stalled.
+    # Current attention count; archived flows retain historical display counts.
     stalled_count: int
     display_counts: FlowDisplayCountsResponse
     total_nodes: int
@@ -1114,14 +1115,15 @@ class FlowSummaryResponse(BaseModel):
 
 
 class FlowListResponse(BaseModel):
-    """A page of flows, the filtered total, and the unfiltered status chips.
+    """A page of flows, the filtered total, and status chips for the archive selection.
 
     `total` counts rows matching the **filters across all pages** — it is not
     `len(flows)`. A client showing "Showing 3 of 5" needs both numbers, and a
     `total` that only described the current page would make the pager lie about
     how much is there.
 
-    `status_counts` is **unfiltered and tenant-wide**, which is why it is a
+    `status_counts` ignores search and status filters but shares the archive
+    selection, so it is a
     separate number from `total`: the chips describe the population the operator
     is choosing among, so they still total 5 while a `needs_me` filter shows 3.
     Every status is present including zeroes — "nothing is stalled" is information.
@@ -1160,6 +1162,7 @@ async def list_flows_route(
     offset: Annotated[int, Query(ge=0)] = 0,
     q: Annotated[str | None, Query(max_length=256)] = None,
     status: Annotated[FlowStatus | None, Query()] = None,
+    include_archived: Annotated[bool, Query()] = False,
     needs_me: Annotated[bool, Query()] = False,
     sort: Annotated[Literal["created", "updated", "stalled"], Query()] = "created",
 ) -> FlowListResponse:
@@ -1202,15 +1205,30 @@ async def list_flows_route(
         q=q,
         status=status,
         needs_me=needs_me,
+        include_archived=include_archived,
         sort=sort,
     )
 
+    flows = await _flow_summaries(db, current_user.org_id, page)
+
+    status_counts = await repo.count_flows_by_status(org_id=current_user.org_id, include_archived=include_archived or status is FlowStatus.ARCHIVED)
+
+    return FlowListResponse(
+        flows=flows,
+        total=page.total,
+        limit=limit,
+        offset=offset,
+        status_counts={flow_status.value: count for flow_status, count in status_counts.items()},
+    )
+
+
+async def _flow_summaries(db: AsyncSession, org_id: str, page) -> list[FlowSummaryResponse]:
     # ONE grouped ledger query for the whole page: a flow's slug is its graph
     # address prefix (`compile.address_of`), so every flow's spend comes back from
     # a single `or_()` of prefix predicates. A per-flow cost call here would be the
     # N+1 the address-keyed cost model exists to avoid.
     slugs = [aggregate.flow.slug for aggregate in page.flows]
-    ledger = await get_cost_by_address_prefixes(db, org_id=current_user.org_id, address_prefixes=slugs)
+    ledger = await get_cost_by_address_prefixes(db, org_id=org_id, address_prefixes=slugs)
 
     # Attribute each measured address back to its flow by its FIRST segment, which
     # is the flow slug. Summed per slug rather than per node: the card shows one
@@ -1241,12 +1259,17 @@ async def list_flows_route(
             FlowSummaryResponse(
                 id=aggregate.flow.id,
                 execution_paused=aggregate.flow.execution_paused,
+                archived_at=(
+                    aggregate.flow.archived_at.replace(tzinfo=aggregate.flow.archived_at.tzinfo or UTC).isoformat()
+                    if aggregate.flow.archived_at
+                    else None
+                ),
                 slug=aggregate.flow.slug,
                 title=aggregate.flow.title,
                 intent_ref=aggregate.flow.intent_ref,
                 description=aggregate.flow.description,
                 design_history=aggregate.flow.design_history,
-                status=aggregate.status.value,
+                status="archived" if aggregate.flow.archived_at else aggregate.status.value,
                 awaiting_gate_count=aggregate.awaiting_gate_count,
                 stalled_count=aggregate.stalled_count,
                 display_counts=FlowDisplayCountsResponse(**asdict(aggregate.display_counts)),
@@ -1268,15 +1291,7 @@ async def list_flows_route(
             )
         )
 
-    status_counts = await repo.count_flows_by_status(org_id=current_user.org_id)
-
-    return FlowListResponse(
-        flows=flows,
-        total=page.total,
-        limit=limit,
-        offset=offset,
-        status_counts={flow_status.value: count for flow_status, count in status_counts.items()},
-    )
+    return flows
 
 
 def _roll_up_delivery_cost(slug: str, node_costs: list[NodeCost]) -> NodeCost:
@@ -1416,6 +1431,7 @@ class FlowGraphResponse(BaseModel):
 
     flow_id: str
     execution_paused: bool = True
+    archived_at: str | None = None
     slug: str
     title: str
     intent_ref: str | None
@@ -1703,6 +1719,7 @@ async def get_flow_graph(
     return FlowGraphResponse(
         flow_id=flow.id,
         execution_paused=flow.execution_paused,
+        archived_at=(flow.archived_at.replace(tzinfo=flow.archived_at.tzinfo or UTC).isoformat() if flow.archived_at else None),
         slug=flow.slug,
         title=flow.title,
         intent_ref=flow.intent_ref,

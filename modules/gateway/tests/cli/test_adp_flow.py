@@ -1871,6 +1871,89 @@ def test_an_empty_tenant_is_a_complete_answer_not_a_failure(server):
     assert result["status"] == "ok"
 
 
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        (["list"], ["limit", "offset"]),
+        (["list", "--include-archived"], ["include_archived=true"]),
+        (["list", "--status", "archived"], ["status=archived"]),
+    ],
+)
+def test_archive_list_filters_and_rows_use_server_population(server, arguments, expected):
+    engine_on(server)
+    visible = "--include-archived" in arguments or "--status" in arguments
+    rows = [{"id": FLOW_ID, "status": "archived", "archived_at": "2026-10-13T12:00:00Z"}] if visible else []
+    route(
+        server,
+        "GET",
+        "/api/orchestration/flows",
+        {
+            "flows": rows,
+            "total": len(rows),
+            "limit": 25,
+            "offset": 0,
+            "status_counts": {"archived": len(rows), "running": 0},
+        },
+    )
+
+    code, result = run_cli(arguments + ["--json"])
+
+    assert code == 0
+    path = next(path for method, path, _ in server.received if method == "GET" and "/orchestration/flows" in path)
+    assert all(value in path for value in expected)
+    assert ("include_archived=" in path) is ("--include-archived" in arguments)
+    assert result["detail"]["flows"] == cli.flow_rows({"flows": rows})
+    assert result["detail"]["status_counts"]["archived"] == len(rows)
+
+
+@pytest.mark.parametrize("verb", ["archive", "unarchive"])
+def test_archive_transitions_send_reason_and_return_server_summary(server, verb):
+    engine_on(server)
+    reason = "No active work remains"
+    summary = {
+        "id": FLOW_ID,
+        "status": "archived" if verb == "archive" else "complete",
+        "archived_at": "2026-10-13T12:00:00Z" if verb == "archive" else None,
+    }
+    route(server, "POST", f"/api/orchestration/flows/{FLOW_ID}/{verb}", summary)
+
+    code, result = run_cli([verb, FLOW_ID, "--reason", reason, "--json"])
+
+    assert code == 0
+    assert result["detail"] == summary
+    assert ("POST", f"/api/orchestration/flows/{FLOW_ID}/{verb}", {"reason": reason}) in server.received
+
+
+@pytest.mark.parametrize("reason", [" ", "1234567", "a" * 4001])
+def test_archive_reason_validation_is_offline_and_never_mutates(monkeypatch, reason):
+    monkeypatch.setattr(common, "gateway_url", lambda: (_ for _ in ()).throw(AssertionError("no gateway")))
+    code, result = run_cli(["archive", FLOW_ID, "--reason", reason, "--json"])
+    assert code == 1
+    assert result["error"]["code"] == "usage_error"
+
+
+@pytest.mark.parametrize("status", [403, 404, 409])
+def test_archive_refusal_is_nonzero_machine_readable_and_does_not_claim_success(server, status):
+    engine_on(server)
+    response = (
+        {"detail": {"code": "flow_has_active_work", "message": "Resolve active work before archiving; the slug remains reserved."}}
+        if status == 409
+        else {"detail": "Forbidden" if status == 403 else "Flow not found"}
+    )
+    route(server, "POST", f"/api/orchestration/flows/{FLOW_ID}/archive", response, status=status)
+
+    code, result = run_cli(["archive", FLOW_ID, "--reason", "No active work remains", "--json"])
+
+    assert code != 0
+    assert result["status"] == "failed"
+    assert "error" in result
+    assert not result["detail"]
+    if status == 409:
+        assert result["error"]["code"] == "flow_has_active_work"
+        assert "slug remains reserved" in result["error"]["message"]
+    assert len([entry for entry in server.received if entry[0] == "POST"]) == 1
+
+
 # --- stream separation and exit codes --------------------------------------
 
 

@@ -396,6 +396,7 @@ export interface WaveMetadata {
 }
 
 export interface FlowGraph {
+  archived_at?: string | null;
   execution_window?: ExecutionWindow | null;
   wave_metadata?: WaveMetadata[];
   epic_metadata?: EpicMetadata[];
@@ -482,6 +483,7 @@ export interface ResumeResult {
  * send it.
  */
 export type FlowStatus =
+  | 'archived'
   | 'attention_needed'
   | 'awaiting_you'
   | 'running'
@@ -576,6 +578,7 @@ export interface DesignHistory {
 
 /** One flow as the list page reads it: identity plus everything derived. */
 export interface FlowSummary {
+  archived_at?: string | null;
   execution_paused?: boolean;
   id: string;
   slug: string;
@@ -655,6 +658,7 @@ export interface FlowListParams {
   status?: FlowStatus;
   /** `gate > 0 OR stalled_count > 0` — not an alias of `status`. */
   needs_me?: boolean;
+  include_archived?: boolean;
   /** No `cost`: it lives in another table and cannot be sorted with the page. */
   sort?: 'created' | 'updated' | 'stalled';
 }

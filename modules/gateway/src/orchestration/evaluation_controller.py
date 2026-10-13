@@ -255,6 +255,13 @@ class EvaluationServices:
 
     async def admit(self, session, context, snapshot):
         # K2 holds the current flow/claim/version lock before this settlement.
+        flow = await session.scalar(
+            select(OrchestrationFlow)
+            .where(OrchestrationFlow.org_id == context.identity.org_id, OrchestrationFlow.id == context.execution.flow_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        require(flow is not None and flow.archived_at is None, "flow_archived")
         node = await session.scalar(
             select(OrchestrationNode)
             .where(

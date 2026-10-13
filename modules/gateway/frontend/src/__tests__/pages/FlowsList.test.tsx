@@ -109,6 +109,7 @@ function makeStatusCounts(overrides: Partial<Record<FlowStatus, number>> = {}): 
     queued: 0,
     complete: 0,
     empty: 0,
+    archived: 0,
     ...overrides,
   };
 }
@@ -179,6 +180,7 @@ function renderFlowsList(initialEntry = '/flows') {
 
 function permissions(overrides: Record<string, unknown> = {}) {
   return {
+    hasPermission: () => false,
     isPlatformAdmin: () => false,
     isOrgAdmin: () => false,
     isDeptAdmin: () => false,
@@ -889,7 +891,7 @@ describe('filters live in the query string', () => {
 // ---------------------------------------------------------------------------
 
 describe('the status chips and the summary line', () => {
-  it('renders all six chips including zeroes', async () => {
+  it('renders all seven chips including zeroes', async () => {
     // Absence of a status is information, and a chip row whose shape changes as
     // work moves is harder to scan than one that does not.
     mockListFlows.mockResolvedValue(makeList({ status_counts: makeStatusCounts({ queued: 1 }) }));
@@ -897,10 +899,33 @@ describe('the status chips and the summary line', () => {
     await waitFor(() => expect(screen.getByTestId('status-chips')).toBeInTheDocument());
 
     const chips = screen.getByTestId('status-chips');
-    for (const status of ['attention_needed', 'awaiting_you', 'running', 'queued', 'complete', 'empty']) {
+    for (const status of ['attention_needed', 'awaiting_you', 'running', 'queued', 'complete', 'empty', 'archived']) {
       expect(within(chips).getByTestId(`status-chip-${status}`)).toBeInTheDocument();
     }
     expect(within(chips).getByTestId('status-chip-complete')).toHaveTextContent('0');
+  });
+
+  it('selects archived flows from the chip and keeps counts scoped to that population', async () => {
+    mockListFlows.mockImplementation((params) => Promise.resolve(params.status === 'archived'
+      ? makeList({
+          flows: [makeFlow({ status: 'archived', archived_at: '2026-10-13T12:00:00Z' })],
+          status_counts: makeStatusCounts({ archived: 1, running: 1 }),
+        })
+      : makeList({
+          flows: [makeFlow({ status: 'running' })],
+          status_counts: makeStatusCounts({ running: 1 }),
+        })));
+    renderFlowsList();
+    expect(await screen.findByTestId('status-chip-archived')).toHaveTextContent('0');
+    await userEvent.click(screen.getByTestId('status-chip-archived'));
+    await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'archived' })));
+    await waitFor(() => expect(screen.getByTestId('status-chip-archived')).toHaveTextContent('1'));
+    expect(screen.getByTestId('status-chip-running')).toHaveTextContent('1');
+    expect(screen.getByTestId('flow-card-76fea8c6-8e16-4279-aab2-e7b30989be68')).toHaveTextContent('Archived');
+    expect(screen.getByTestId('location')).toHaveTextContent('/flows?status=archived');
+    await userEvent.click(screen.getByTestId('status-chip-archived'));
+    await waitFor(() => expect(screen.getByTestId('status-chip-archived')).toHaveTextContent('0'));
+    expect(screen.getByTestId('flow-card-76fea8c6-8e16-4279-aab2-e7b30989be68')).toHaveTextContent('Running');
   });
 
   it('keeps the chips tenant-wide while a filter narrows the rows', async () => {
@@ -985,6 +1010,16 @@ it('shows the story count and requested-change hold on the summary card', async 
   expect(screen.getByTestId('changes-requested-summary')).toHaveTextContent('Work behind these gates is paused');
 });
 
+it('offers an archive action outside the card link and shows archived status without false attention', async () => {
+  mockUsePermissions.mockReturnValue({ hasPermission: () => true });
+  mockListFlows.mockResolvedValue(makeList({ flows: [makeFlow({ status: 'archived', archived_at: '2026-10-13T12:00:00Z', display_counts: { queued: 0, in_progress: 0, gate: 0, stalled: 1, complete: 2 } })] }));
+  renderFlowsList();
+  const button = await screen.findByRole('button', { name: 'Unarchive flow' });
+  expect(button.closest('a')).toBeNull();
+  expect(screen.getByTestId(`flow-card-${makeFlow().id}`)).toHaveTextContent('Archived');
+  expect(screen.queryByTestId('stalled-count')).not.toBeInTheDocument();
+});
+
 it('renders flow pause controls outside the navigation link', async () => {
   mockListFlows.mockResolvedValue(makeList({ flows: [makeFlow({ execution_paused: true })] }));
   mockUsePermissions.mockReturnValue({ hasPermission: () => true });
@@ -1008,4 +1043,50 @@ it('shows the current capability description when two epics reuse the same wave 
   expect(screen.getByText('Build and qualify the worker.')).toBeVisible();
   expect(screen.getByTestId('wave-segment-epic-1-wave-1')).toHaveAttribute('data-current', 'false');
   expect(screen.getByTestId('wave-segment-epic-2-wave-1')).toHaveAttribute('data-current', 'true');
+});
+
+it('opens an archived flow from an explicitly included list and restores live-only defaults', async () => {
+  const live = makeFlow({ status: 'running' });
+  const archived = makeFlow({
+    id: 'ad7d768e-d367-43df-bbfd-56521ac82e45',
+    slug: 'completed-delivery',
+    title: 'Completed delivery',
+    status: 'archived',
+    archived_at: '2026-10-13T12:00:00Z',
+  });
+  mockListFlows.mockImplementation((params) => Promise.resolve(makeList({
+    flows: params.include_archived ? [live, archived] : [live],
+    status_counts: makeStatusCounts(params.include_archived ? { running: 1, archived: 1 } : { running: 1 }),
+  })));
+  renderFlowsList();
+  expect(await screen.findByTestId(`flow-card-${live.id}`)).toBeInTheDocument();
+  expect(screen.queryByTestId(`flow-card-${archived.id}`)).not.toBeInTheDocument();
+  expect(screen.getByTestId('include-archived-filter')).not.toBeChecked();
+
+  await userEvent.click(screen.getByLabelText('Include archived flows'));
+  await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: true, offset: 0 })));
+  expect(screen.getByTestId('location')).toHaveTextContent('/flows?include_archived=true');
+  const archivedCard = await screen.findByTestId(`flow-card-${archived.id}`);
+  expect(archivedCard).toHaveTextContent('Archived');
+  expect(archivedCard).toHaveAttribute('href', `/flows/${archived.id}`);
+  expect(screen.getByTestId(`flow-card-${live.id}`)).toBeInTheDocument();
+  expect(screen.getByTestId('status-chip-archived')).toHaveTextContent('1');
+  await userEvent.click(archivedCard);
+  expect(screen.getByTestId('graph-view-stub')).toBeInTheDocument();
+});
+
+it('restores the archived list from a shared URL and returns to live-only on uncheck', async () => {
+  const archived = makeFlow({ status: 'archived', archived_at: '2026-10-13T12:00:00Z' });
+  mockListFlows.mockImplementation((params) => Promise.resolve(makeList({
+    flows: params.include_archived ? [archived] : [],
+    status_counts: makeStatusCounts(params.include_archived ? { archived: 1 } : {}),
+  })));
+  renderFlowsList('/flows?include_archived=true&offset=25');
+  expect(await screen.findByTestId(`flow-card-${archived.id}`)).toBeInTheDocument();
+  expect(screen.getByTestId('include-archived-filter')).toBeChecked();
+  expect(mockListFlows).toHaveBeenCalledWith(expect.objectContaining({ include_archived: true, offset: 25 }));
+  await userEvent.click(screen.getByLabelText('Include archived flows'));
+  await waitFor(() => expect(mockListFlows).toHaveBeenLastCalledWith(expect.objectContaining({ include_archived: false, offset: 0 })));
+  expect(screen.getByTestId('location').textContent).toBe('/flows');
+  await waitFor(() => expect(screen.queryByTestId(`flow-card-${archived.id}`)).not.toBeInTheDocument());
 });

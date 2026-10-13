@@ -8,7 +8,10 @@ you do not trigger each item.
 ```sh
 adp flow list                       # your flows, worst news first
 adp flow list --needs-me            # only the ones waiting on a decision from you
+adp flow list --include-archived    # show live and archived flows; --status archived shows only archived
 adp flow show FLOW_ID               # progress, blockers, outstanding gates, next eligible work
+adp flow archive FLOW_ID --reason "Plan superseded by a correction"
+adp flow unarchive FLOW_ID --reason "Resume review of this flow"
 adp flow watch FLOW_ID              # follow it; Ctrl-C detaches, it does NOT cancel
 adp flow plans FLOW_ID              # plan versions, and which revision is proposed
 adp flow decisions FLOW_ID          # who approved what, in what role
@@ -18,6 +21,15 @@ adp flow gate reject  GATE_ID --reason "scope changed"
 adp flow create --file plan.json    # submit a plan document you already have
 adp flow amendment list FLOW_ID     # changes proposed to a plan already in force
 ```
+
+The default list shows live flows only. `--include-archived` includes archived flows and their status count;
+`--status archived` selects only archived flows without needing the include option.
+Archive and unarchive require a human session with `PLAN_APPROVE` and a reason of 8–4000
+characters. The API refuses archive while nodes or durable work remain active;
+archiving is not cancellation. The slug remains reserved. Detail, decisions and
+recorded cost remain readable, and unarchiving does not resume paused execution,
+renew expired plans, or reset attempts. A refusal exits nonzero, including with
+`--json`; check its error rather than assuming an interrupted request changed state.
 
 You supply no tokens. These commands reuse the session `adp login` already
 established — there is no second credential store and nothing to paste.

@@ -2312,6 +2312,42 @@
       ]
     },
     {
+      "command": "adp flow archive",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "flows.approve.write",
+      "flags": [
+        "--json",
+        "--reason"
+      ],
+      "arguments": [
+        "flow_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/orchestration/**"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "flows.approve.write"
+      ]
+    },
+    {
       "command": "adp flow cost",
       "helper": "adp-flow.py",
       "status": "shipped",
@@ -2580,6 +2616,7 @@
       "mutates": false,
       "operation": "flows.read",
       "flags": [
+        "--include-archived",
         "--json",
         "--limit",
         "--needs-me",
@@ -2720,6 +2757,42 @@
       ],
       "required_capabilities": [
         "flows.draft.write"
+      ]
+    },
+    {
+      "command": "adp flow unarchive",
+      "helper": "adp-flow.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "flows.approve.write",
+      "flags": [
+        "--json",
+        "--reason"
+      ],
+      "arguments": [
+        "flow_id"
+      ],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET",
+          "POST"
+        ],
+        "paths": [
+          "/orchestration/**"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_adp_flow.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "flows.approve.write"
       ]
     },
     {

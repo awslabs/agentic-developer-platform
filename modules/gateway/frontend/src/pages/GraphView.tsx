@@ -1,6 +1,7 @@
 import { ExecutionWindowControl } from '@/components/orchestration/ExecutionWindowControl';
 import { BudgetEnforcementControl } from '@/components/budget/BudgetEnforcementControl';
 import { FlowExecutionControl } from '@/components/orchestration/FlowExecutionControl';
+import { FlowArchiveControl } from '@/components/orchestration/FlowArchiveControl';
 /** Delivery flow: collapsible waves with dependency-ordered parallel groups. */
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -128,7 +129,8 @@ export function GraphView() {
         </div>
 
         <ExecutionWindowControl key={flowId} flowId={flowId!} window={data.execution_window} />
-        <FlowExecutionControl flowId={flowId!} paused={data.execution_paused} />
+        {!data.archived_at && <FlowExecutionControl flowId={flowId!} paused={data.execution_paused} />}
+        <FlowArchiveControl flowId={flowId!} archived={Boolean(data.archived_at)} />
         <BudgetEnforcementControl key={flowId} flowId={flowId} />
 
         <PlanSummary

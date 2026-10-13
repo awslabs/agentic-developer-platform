@@ -37,6 +37,7 @@
 
 import { Link } from 'react-router-dom';
 import { FlowExecutionControl } from '@/components/orchestration/FlowExecutionControl';
+import { FlowArchiveControl } from '@/components/orchestration/FlowArchiveControl';
 import { RollupBar } from '@/components/orchestration/RollupBar';
 import { PlanSummary } from '@/components/orchestration/PlanSummary';
 import { CostFigureDisplay } from '@/components/orchestration/CostFigureDisplay';
@@ -73,6 +74,7 @@ export const WAVE_RAIL_HEIGHT_CLASS = 'h-10';
 
 /** Human labels for the six statuses. The chips and the card badge share them. */
 const STATUS_LABELS: Record<FlowStatus, string> = {
+  archived: 'Archived',
   attention_needed: 'Needs attention',
   awaiting_you: 'Waiting on you',
   running: 'Running',
@@ -83,6 +85,7 @@ const STATUS_LABELS: Record<FlowStatus, string> = {
 
 /** Badge variants, worst-news-first like the status precedence itself. */
 const STATUS_VARIANTS: Record<FlowStatus, 'default' | 'success' | 'warning' | 'danger' | 'info'> = {
+  archived: 'default',
   attention_needed: 'danger',
   awaiting_you: 'warning',
   running: 'info',
@@ -333,7 +336,7 @@ function FlowCard({ flow }: { flow: FlowSummary }) {
 
           <div className="flex flex-col items-end gap-1">
             <Badge variant={STATUS_VARIANTS[flow.status]}>
-              {flow.changes_requested_count ? 'Changes requested' : STATUS_LABELS[flow.status]}
+              {flow.status !== 'archived' && flow.changes_requested_count ? 'Changes requested' : STATUS_LABELS[flow.status]}
             </Badge>
             <CostFigureDisplay figure={flow.delivery_cost} label="Spend" />
           </div>
@@ -357,7 +360,7 @@ function FlowCard({ flow }: { flow: FlowSummary }) {
         {/* The two calls to action, surfaced separately from `status`. `status` is
             first-match-wins, so a flow that is both stalled and gated reports only
             `attention_needed` — and the gate still needs answering. */}
-        {(flow.awaiting_gate_count > 0 || flow.display_counts.stalled > 0) && (
+        {flow.status !== 'archived' && (flow.awaiting_gate_count > 0 || flow.display_counts.stalled > 0) && (
           <div className="mt-2 flex flex-wrap gap-2">
             {flow.awaiting_gate_count > 0 && (
               <span
@@ -412,7 +415,8 @@ function FlowCard({ flow }: { flow: FlowSummary }) {
         </div>
       </Link>
       <div className="border-t border-gray-200 px-4 py-3 dark:border-gray-700">
-        <FlowExecutionControl flowId={flow.id} paused={flow.execution_paused} compact />
+        {flow.status !== 'archived' && <FlowExecutionControl flowId={flow.id} paused={flow.execution_paused} compact />}
+        <FlowArchiveControl flowId={flow.id} archived={flow.status === 'archived'} compact />
       </div>
     </li>
   );
@@ -531,6 +535,17 @@ export function FlowsList() {
               className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
             />
             Only what needs me
+          </label>
+
+          <label className="flex items-center gap-2 pb-2 text-sm text-gray-700 dark:text-gray-300">
+            <input
+              type="checkbox"
+              data-testid="include-archived-filter"
+              checked={filters.includeArchived}
+              onChange={(event) => setFilters({ includeArchived: event.target.checked })}
+              className="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+            />
+            Include archived flows
           </label>
         </div>
       </header>
