@@ -260,13 +260,14 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
     allowed.add(prefix + "recover-uncredentialed")
     original_nine = set(allowed)
     allowed.add(prefix + "recover-unstarted-planning")
-    allowed.add(prefix + "recover-unstarted-bootstrap")
     original_ten = set(allowed)
     allowed.add(prefix + "complete-saved-plan")
     original_eleven = set(allowed)
     allowed.update(
         {prefix + "partial-apply-observation", prefix + "repair-partial-apply"}
     )
+    original_thirteen = set(allowed)
+    allowed.add(prefix + "recover-unstarted-bootstrap")
     observed = set()
     for document in documents:
         statements = document.get("Statement", [])
@@ -302,6 +303,7 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
             original_nine,
             original_ten,
             original_eleven,
+            original_thirteen,
         )
         if legacy_routes
         else observed == allowed,
