@@ -669,6 +669,15 @@ class RunIdentitySession:
         self._correlation_id = (
             correlation.get("correlation_id") if isinstance(correlation, dict) else None
         )
+        # The gateway roots an engine run's model-policy snapshot on its flow and
+        # signs the decision with that chain, while `correlation.correlation_id`
+        # names the run itself. Verify engine decisions against the flow the
+        # envelope declares; webhook-rooted runs keep their own correlation (#7596).
+        orchestration = envelope.get("orchestration")
+        flow_id = orchestration.get("flow_id") if isinstance(orchestration, dict) else None
+        self._policy_chain_id = (
+            flow_id if isinstance(flow_id, str) and flow_id else self._correlation_id
+        )
         if not all(
             isinstance(item, str) and item
             for item in (self._invocation_id, self._tenant_id, self._correlation_id)
@@ -768,7 +777,7 @@ class RunIdentitySession:
                     invocation_id=self._invocation_id,
                     attempt=attempt,
                     tenant_id=self._tenant_id,
-                    correlation_id=self._correlation_id,
+                    correlation_id=self._policy_chain_id,
                     public_keys=load_model_policy_verification_keys(),
                 )
             except ModelPolicyVerificationError as exc:
@@ -887,6 +896,7 @@ def bootstrap_run_identity(envelope: dict) -> RunIdentitySession | None:
     )
     if os.environ.get("ADP_AGENT_AUTHORITY_ENABLED", "false").lower() != "true":
         from lib import run_report
+
         if claims_required and not run_report.enabled():
             raise RunIdentityError("Work ownership requires authenticated worker reporting")
         return None

@@ -358,6 +358,60 @@ def test_unsupported_policy_revision_is_reported_and_never_blocks_legacy_identit
     assert session.model_policy_report.enforcement_failure is None
 
 
+def test_engine_run_verifies_the_policy_decision_against_its_flow_chain(
+    identity, monkeypatch, tmp_path
+):
+    """The gateway roots an engine run's snapshot on its flow and signs that chain.
+
+    `correlation.correlation_id` names the run, so comparing the decision chain
+    against it refused every engine dispatch with decision_chain_mismatch the
+    moment a signed decision was returned (#7596). The envelope's
+    `orchestration.flow_id` is the chain the gateway signs.
+    """
+    _, _ = identity
+    envelope = {
+        "message_id": "run-a",
+        "tenant_id": "tenant",
+        "persona": "agent-codex-operations",
+        "correlation": {"correlation_id": "run-a"},
+        "orchestration": {"flow_id": "flow-f", "node_id": "node-1"},
+        "source_ref": {"repo": "org/repo"},
+    }
+    directory = tmp_path / "engine"
+    directory.mkdir()
+    session = RunIdentitySession(envelope=envelope, directory=directory)
+    try:
+        monkeypatch.setattr(
+            session,
+            "_request",
+            lambda: reply(
+                model_policy=policy_reply(
+                    correlation_id="flow-f", envelope_changes={"chain_id": "flow-f"}
+                )
+            ),
+        )
+        session.refresh()
+        assert session.model_policy_report is not None
+        assert session.model_policy_report.status == "proposed"
+        assert session.model_policy_report.posture_verified is True
+        assert session.model_policy_report.enforcement_failure is None
+        # A decision rooted on some other chain is still refused.
+        monkeypatch.setattr(
+            session,
+            "_request",
+            lambda: reply(
+                model_policy=policy_reply(
+                    correlation_id="run-a", envelope_changes={"chain_id": "run-a"}
+                )
+            ),
+        )
+        session.refresh()
+        assert session.model_policy_report.status == "unavailable"
+        assert session.model_policy_report.reason == "decision_chain_mismatch"
+    finally:
+        session.close()
+
+
 @pytest.mark.parametrize("deadline", [None, "bad", "2026-09-19T15:00:00Z"])
 def test_start_projects_verified_absolute_deadline_without_extending_it_on_refresh(
     identity, monkeypatch, deadline
