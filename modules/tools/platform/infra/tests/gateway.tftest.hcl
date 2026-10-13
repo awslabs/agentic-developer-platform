@@ -32,7 +32,8 @@ run "gateway_uses_bootstrapped_authority" {
       aws_bedrockagentcore_gateway.tools.role_arn == var.gateway_role_arn &&
       aws_bedrockagentcore_gateway.tools.kms_key_arn == var.gateway_kms_key_arn &&
       aws_bedrockagentcore_gateway.tools.authorizer_type == "AWS_IAM" &&
-      aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].session_configuration[0].session_timeout_in_seconds == 900 &&
+      length(aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].session_configuration) == 0 &&
+      aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].streaming_configuration[0].enable_response_streaming == true &&
       length(aws_bedrockagentcore_gateway.tools.interceptor_configuration) == 0 &&
       length(aws_bedrockagentcore_gateway_target.tools) == 0 &&
       output.caller_role_arn == var.tools_facade_role_arn
