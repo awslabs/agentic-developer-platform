@@ -1,0 +1,224 @@
+{
+  "version": 2,
+  "issue": 7272,
+  "updated_at": "2026-10-13T06:21:55.440Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w2-core-tools/tls-d02",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "laptop",
+      "title": "Get from a clean laptop to an understandable ADP tool listing",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-D02-AC01-c1",
+        "TLS-D02-AC01-t1",
+        "TLS-D02-AC01-t2",
+        "TLS-D02-AC01-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "workloads",
+      "title": "Explain how platform workers and future connections use the same tools",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-D02-AC02-c1",
+        "TLS-D02-AC02-t1",
+        "TLS-D02-AC02-t2",
+        "R1"
+      ],
+      "completed": 3,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-D02-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-D02-AC01",
+      "title": "Write a runnable laptop guide for installation, login, both clients, tool discovery, catalogue, permissions, receipts, costs and troubleshooting",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/README.md"
+      ],
+      "note": "Prior completion retained; laptop guidance was not changed in this bounded repair.",
+      "planStep": {
+        "id": "laptop",
+        "title": "Get from a clean laptop to an understandable ADP tool listing"
+      },
+      "commits": [
+        "ff8596d"
+      ],
+      "started_at": "2026-10-13T06:04:06.783Z",
+      "finished_at": "2026-10-13T06:07:38.315Z",
+      "run_id": "orch:8e3992fa-2c63-5ecb-873d-64dbd7f2c73f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; laptop guidance was not changed in this bounded repair."
+    },
+    {
+      "id": "TLS-D02-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-D02-AC01",
+      "title": "Verify documented CLI commands against source and local CLI tests; run public-documentation checks",
+      "status": "done",
+      "covers": [
+        "TLS-D02-AC01-c1"
+      ],
+      "files": [
+        "docs/tools/README.md",
+        "scripts/check-public-docs.py"
+      ],
+      "note": "Reran uv run --no-project --with './modules/tools/facade[dev]' pytest -q modules/tools/facade/tests/test_workload.py tests/cli/test_adp_mcp.py: 49 passed. Public-docs scan: 1,521 files, zero findings.",
+      "planStep": {
+        "id": "laptop",
+        "title": "Get from a clean laptop to an understandable ADP tool listing"
+      },
+      "started_at": "2026-10-13T06:07:38.315Z",
+      "finished_at": "2026-10-13T06:07:38.315Z",
+      "run_id": "orch:8e3992fa-2c63-5ecb-873d-64dbd7f2c73f",
+      "attempt": 1,
+      "checkpoint_note": "Reran uv run --no-project --with './modules/tools/facade[dev]' pytest -q modules/tools/facade/tests/test_workload.py tests/cli/test_adp_mcp.py: 49 passed. Public-docs scan: 1,521 files, zero findings."
+    },
+    {
+      "id": "TLS-D02-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-D02-AC01",
+      "title": "Check clean-profile installation and missing-login or unavailable-gateway troubleshooting without claiming a live result",
+      "status": "done",
+      "covers": [
+        "TLS-D02-AC01-c1"
+      ],
+      "files": [
+        "docs/tools/README.md"
+      ],
+      "note": "Prior completion retained; existing CLI/workload tests passed again. No deployed-gateway result is claimed.",
+      "planStep": {
+        "id": "laptop",
+        "title": "Get from a clean laptop to an understandable ADP tool listing"
+      },
+      "started_at": "2026-10-13T06:07:38.315Z",
+      "finished_at": "2026-10-13T06:07:38.315Z",
+      "run_id": "orch:8e3992fa-2c63-5ecb-873d-64dbd7f2c73f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; existing CLI/workload tests passed again. No deployed-gateway result is claimed."
+    },
+    {
+      "id": "TLS-D02-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-D02-AC01",
+      "title": "Observe Claude Code listing ADP tools within ten minutes on the deployed L2 target",
+      "status": "blocked",
+      "covers": [
+        "TLS-D02-AC01-c1"
+      ],
+      "files": [
+        "docs/tools/README.md"
+      ],
+      "note": "Unchanged deferred task: the L2 live-evaluation owner must check a clean laptop profile against the released gateway. Not run and not a repair blocker.",
+      "planStep": {
+        "id": "laptop",
+        "title": "Get from a clean laptop to an understandable ADP tool listing"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged deferred task: the L2 live-evaluation owner must check a clean laptop profile against the released gateway. Not run and not a repair blocker."
+    },
+    {
+      "id": "TLS-D02-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-D02-AC02",
+      "title": "Explain pod and engine-worker access and distinguish later-wave third-party connections from current capabilities",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/README.md"
+      ],
+      "note": "Completed the truncated connection section using the existing architecture contract; preserved planned availability and deferred live verification.",
+      "planStep": {
+        "id": "workloads",
+        "title": "Explain how platform workers and future connections use the same tools"
+      },
+      "commits": [
+        "5d0e0d6"
+      ],
+      "started_at": "2026-10-13T06:07:38.315Z",
+      "finished_at": "2026-10-13T06:10:36.183Z",
+      "run_id": "orch:8e3992fa-2c63-5ecb-873d-64dbd7f2c73f",
+      "attempt": 1,
+      "checkpoint_note": "Completed the truncated connection section using the existing architecture contract; preserved planned availability and deferred live verification."
+    },
+    {
+      "id": "TLS-D02-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-D02-AC02",
+      "title": "Review the PR diff for distinct pod, worker and connection sections, including absent-section failure checks",
+      "status": "done",
+      "covers": [
+        "TLS-D02-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/README.md"
+      ],
+      "note": "Reviewed the local repair diff. Section-presence and absent-section checks passed, as did connection-content checks that reject the original truncated text.",
+      "planStep": {
+        "id": "workloads",
+        "title": "Explain how platform workers and future connections use the same tools"
+      },
+      "started_at": "2026-10-13T06:10:36.183Z",
+      "finished_at": "2026-10-13T06:10:36.183Z",
+      "run_id": "orch:8e3992fa-2c63-5ecb-873d-64dbd7f2c73f",
+      "attempt": 1,
+      "checkpoint_note": "Reviewed the local repair diff. Section-presence and absent-section checks passed, as did connection-content checks that reject the original truncated text."
+    },
+    {
+      "id": "TLS-D02-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-D02-AC02",
+      "title": "Verify later-wave pod and connection instructions against the deployed L3 and L4 releases",
+      "status": "blocked",
+      "covers": [
+        "TLS-D02-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/README.md"
+      ],
+      "note": "Unchanged deferred task: L3/L4 evaluation owners must verify guidance against released workloads and connectors. Not run and not a repair blocker.",
+      "planStep": {
+        "id": "workloads",
+        "title": "Explain how platform workers and future connections use the same tools"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged deferred task: L3/L4 evaluation owners must verify guidance against released workloads and connectors. Not run and not a repair blocker."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "TLS-D02-AC02",
+      "title": "Complete provider-scope consent and disconnect guidance without claiming live availability",
+      "status": "done",
+      "covers": [
+        "TLS-D02-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/README.md"
+      ],
+      "note": "Reproduced the truncated ending, added the missing guidance, checked authorization and token-handling wording against the architecture, and passed focused validation. Repair remains local for controller publication.",
+      "planStep": {
+        "id": "workloads",
+        "title": "Explain how platform workers and future connections use the same tools"
+      },
+      "started_at": "2026-10-13T06:21:55.440Z",
+      "finished_at": "2026-10-13T06:21:55.440Z",
+      "run_id": "523a3f7c-671c-5cad-94e4-9a1230ecda5b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the truncated ending, added the missing guidance, checked authorization and token-handling wording against the architecture, and passed focused validation. Repair remains local for controller publication."
+    }
+  ]
+}
