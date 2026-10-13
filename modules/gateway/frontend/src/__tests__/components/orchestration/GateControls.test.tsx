@@ -159,6 +159,18 @@ describe('which control a state earns', () => {
     expect(mockApprove).toHaveBeenCalledWith('node-1', undefined, hash, undefined);
   });
 
+  it('shows evaluation evidence and sends the reviewed binding for approval', async () => {
+    const user = userEvent.setup();
+    const evidence = {plan_version: 1, predecessors: [{head_sha: 'b'.repeat(40), merge_sha: 'c'.repeat(40)}]};
+    const execution = {required: false, ready: true, problems: [], runs: [], evidence_id: 'bound-evidence-1', evidence};
+    mockPreview.mockResolvedValue({...plan, execution});
+    renderControls(makeNode('awaiting_gate', 'eval'));
+    expect(await screen.findByText('Review human evaluation evidence')).toBeInTheDocument();
+    expect(screen.getByText(/"merge_sha"/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', {name: 'Accept evaluation'}));
+    expect(mockApprove).toHaveBeenCalledWith('node-1', undefined, hash, execution);
+  });
+
   it('reopens a gate after requested changes', async () => {
     const user = userEvent.setup();
     renderControls(makeNode('rejected_at_gate'));

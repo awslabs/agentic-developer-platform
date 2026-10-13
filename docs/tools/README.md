@@ -214,8 +214,11 @@ checks gateway and façade deployed image digests against source-tagged images,
 then calls the bundled `adp mcp` shim. It removes runner-owned credentials afterward.
 No evaluation infrastructure is created merely to run the tests.
 
-Download the `tools-live-evaluation-<run-id>-<attempt>` run artifact to inspect
-`evidence.json` (per-scenario tags, status and deployed images) and `junit.xml`.
+The workflow retains `tools-live-evaluation-<run-id>-<attempt>` evidence in the
+runner's private CI evidence S3 store for 14 days. An authorized operator uses the
+versioned manifest and checksum in the run's **CI evidence** summary to retrieve
+the archive containing `evidence.json` (per-scenario tags, status and deployed
+images) and `junit.xml`; this is not a GitHub Actions artifact download.
 The `workflow-evaluation/v1`-shaped report is **not** a machine-accepted
 orchestration receipt. Failed, skipped or not-run cases do not qualify an
 increment; local fixtures cannot prove live provider behavior. The L2/L3/L5

@@ -89,7 +89,7 @@ export async function getFlowGraph(flowId: string): Promise<FlowGraph> {
 export async function approveGate(gateId: string, reason?: string, expectedPlanHash?: string, executionPreview?: GateExecutionPreview): Promise<GateDecisionResult> {
   return apiClient.post<GateDecisionResult>(
     `/orchestration/gates/${encodeURIComponent(gateId)}/approve`,
-    { reason: reason ?? null, ...(expectedPlanHash ? { expected_plan_hash: expectedPlanHash } : {}), ...(executionPreview ? { execution_preview: { snapshot: executionPreview.snapshot, window_request: executionPreview.window_request } } : {}) }
+    { reason: reason ?? null, ...(expectedPlanHash ? { expected_plan_hash: expectedPlanHash } : {}), ...(executionPreview ? { execution_preview: { snapshot: executionPreview.snapshot, window_request: executionPreview.window_request, evidence_id: executionPreview.evidence_id } } : {}) }
   );
 }
 
@@ -105,6 +105,8 @@ export interface GateExecutionPreview {
   required: boolean;
   ready: boolean;
   snapshot?: string;
+  evidence_id?: string | null;
+  evidence?: Record<string, unknown> | null;
   problems: string[];
   window_request?: Record<string, unknown> | null;
   runs: { node_id: string; title: string; workflow: string; target: { account_id: string; region: string; resource_id: string }; acceptance: string; criteria: string[] }[];

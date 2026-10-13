@@ -68,6 +68,13 @@ jobs:
           [[ "$GATEWAY_URL" =~ ^https://[a-zA-Z0-9.-]+$ ]]
           [[ "$EXPECTED_ACCOUNT" =~ ^[0-9]{12}$ ]]
           [[ "$EKS_CLUSTER" =~ ^[a-z0-9-]+$ && "$TOOLS_NAMESPACE" =~ ^[a-z0-9-]+$ ]]
+      - name: Preserve runner identity for private CI evidence
+        run: |
+          set -euo pipefail
+          test -n "$AWS_ROLE_ARN"
+          test -f "$AWS_WEB_IDENTITY_TOKEN_FILE"
+          printf 'CI_EVIDENCE_RUNNER_ROLE_ARN=%s\n' "$AWS_ROLE_ARN" >> "$GITHUB_ENV"
+          printf 'CI_EVIDENCE_RUNNER_TOKEN_FILE=%s\n' "$AWS_WEB_IDENTITY_TOKEN_FILE" >> "$GITHUB_ENV"
       - name: Establish protected read identity
         uses: ./.github/actions/trusted-deployment
         with:
@@ -112,7 +119,7 @@ jobs:
           python3 -m tests.e2e.tools.runner --scenario-filter "$SCENARIO_FILTER" --output "$RUNNER_TEMP/tools-eval-evidence" --gateway-url "$GATEWAY_URL" --gateway-revision "$GATEWAY_REVISION" --gateway-image "$GATEWAY_IMAGE" --facade-image "$FACADE_IMAGE"
       - name: Publish result and failure evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: tools-live-evaluation-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tools-eval-evidence/

@@ -8,6 +8,11 @@ ACTOR = "system:orchestration-dispatch"
 # Descriptions deliberately exclude exception text, credential references and
 # provider payloads. A refusal records only its typed reason and current scope.
 _DESCRIPTIONS = {
+    "evaluation_specification_missing": (
+        "flow-owner",
+        "The machine evaluation has no accepted specification; no worker can be dispatched.",
+        "Accept a machine evaluation specification or choose human acceptance in the plan.",
+    ),
     "budget_unavailable": (
         "platform-operator",
         "The accepted flow budget is unavailable; no worker can start.",

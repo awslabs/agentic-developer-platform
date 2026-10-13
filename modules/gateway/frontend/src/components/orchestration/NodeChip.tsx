@@ -56,6 +56,8 @@ export interface NodeChipProps {
  * loses the only information that tells an operator what to actually do.
  */
 function reasonBadge(node: GraphNode): string | null {
+  if (node.kind === 'eval' && node.delivery_progress?.stage === 'admission') return 'Admission refused';
+  if (node.kind === 'eval' && node.delivery_progress?.stage === 'evidence_wait') return 'Evidence needed';
   if (node.state === 'passed' || node.state === 'superseded') return null;
   if (node.state === 'halted') return 'Halted';
   if (node.stalled) return 'Stalled';
@@ -66,7 +68,8 @@ function reasonBadge(node: GraphNode): string | null {
 }
 
 export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTitle, controls, execution }: NodeChipProps) {
-  const display = toDisplayState(node);
+  const evaluationHold = node.kind === 'eval' && ['admission', 'evidence_wait'].includes(node.delivery_progress?.stage ?? '');
+  const display = evaluationHold ? 'stalled' : toDisplayState(node);
   const current = isCurrentPosition(node);
   const badge = reasonBadge(node);
   const resultSummary = node.kind === 'story'
@@ -137,7 +140,16 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
 
           {/* The projected state, as text. The fill is a second channel, never
               the only one. */}
-          {style && node.kind !== 'story' && <p className="mt-0.5 text-xs text-gray-600 dark:text-gray-400">{style.label}</p>}
+          {style && node.kind !== 'story' && <p className="mt-0.5 text-xs text-gray-600 dark:text-gray-400">
+            {node.kind === 'eval' && node.state === 'ready' && !evaluationHold ? 'Ready for evaluation' : style.label}
+          </p>}
+          {node.kind === 'eval' && evaluationHold && node.delivery_progress && (
+            <div className="mt-1 text-sm text-orange-900 dark:text-orange-200" data-testid={`node-eval-progress-${node.node_ref}`}>
+              <p>{node.delivery_progress.detail}</p>
+              {node.delivery_progress.next_action && <p>{node.delivery_progress.next_action}</p>}
+              {node.delivery_progress.next_check_at && <p>Next check {new Date(node.delivery_progress.next_check_at).toLocaleString()}</p>}
+            </div>
+          )}
           {node.state === 'waived' && (
             <div className="mt-1 text-xs text-gray-600 dark:text-gray-400">
               <p>Independent evaluation was not run.</p>
@@ -148,7 +160,7 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
             </div>
           )}
           {node.kind === 'story' && <StoryJourney node={node} execution={execution} />}
-          {node.configuration_problem && <p className="mt-1 text-sm text-amber-700">{node.configuration_problem}</p>}
+          {node.configuration_problem && !evaluationHold && <p className="mt-1 text-sm text-amber-700">{node.configuration_problem}</p>}
           {resultSummary && !node.binding_hold && !node.delivery_progress && <p className="mt-1 text-sm">{resultSummary}</p>}
           <div className="mt-1 flex flex-wrap gap-3 text-xs">
             {node.issue_url && (

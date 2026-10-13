@@ -137,6 +137,9 @@ export function GateControls({ node, flowId }: GateControlsProps) {
           {(reviewed.plan_document.proposed_execution_policy || reviewed.plan_document.execution_policy) &&
             <details><summary>Review execution permissions and limits</summary><p>Spend limits apply only when budget enforcement is enabled.</p><pre className="max-h-64 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(
               reviewed.plan_document.proposed_execution_policy || reviewed.plan_document.execution_policy, null, 2)}</pre></details>}
+          {reviewed.execution?.evidence && <details open><summary>Review human evaluation evidence</summary>
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap text-xs">{JSON.stringify(reviewed.execution.evidence, null, 2)}</pre>
+          </details>}
           {reviewed.execution?.required && <div className="space-y-2">
             <p className="font-medium">Approving starts the following evaluation</p>
             {reviewed.execution.runs.map(run => <div key={run.node_id}>

@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { NodeChip } from '@/components/orchestration/NodeChip';
 import type { GraphNode, StoryRun } from '@/types/orchestration';
+import evaluationRefusal from '../../fixtures/evaluation-refusal-node.json';
 
 const story: GraphNode = {
   id: 'story-1', epic_ref: 'epic-a', wave_ref: 'wave-1', node_ref: 'u1',
@@ -346,6 +347,58 @@ describe('actionable delivery status', () => {
 
 
 describe('evaluation exception', () => {
+  it('renders the graph API admission refusal contract as an actionable evaluation node', () => {
+    const graphNode: GraphNode = { ...story, ...evaluationRefusal, kind: 'eval', state: 'ready', display_state: 'stalled' };
+    render(card(graphNode));
+    expect(screen.getByTestId('node-u1')).toHaveAttribute('data-display-state', evaluationRefusal.display_state);
+    expect(screen.getByTestId('node-reason-u1')).toHaveTextContent('Admission refused');
+    expect(screen.getByTestId('node-eval-progress-u1')).toHaveTextContent(evaluationRefusal.delivery_progress.detail);
+    expect(screen.getByTestId('node-eval-progress-u1')).toHaveTextContent(evaluationRefusal.delivery_progress.next_action);
+    expect(screen.queryByText('Queued')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /run/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Link an evaluation issue/)).not.toBeInTheDocument();
+  });
+
+  it('prioritizes a typed graph refusal over a stale evaluation configuration hint', () => {
+    const graphNode: GraphNode = {
+      ...story, ...evaluationRefusal, kind: 'eval', state: 'ready', display_state: 'stalled',
+      configuration_problem: 'Link an evaluation issue in the plan before this evaluation can run.',
+    };
+    render(card(graphNode));
+    expect(screen.getByTestId('node-reason-u1')).toHaveTextContent('Admission refused');
+    expect(screen.getByTestId('node-eval-progress-u1')).toHaveTextContent(evaluationRefusal.delivery_progress.next_action);
+    expect(screen.queryByText(/Link an evaluation issue/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['admission', 'evaluation_specification_missing', 'Admission refused', 'Accept a machine specification or choose human acceptance.'],
+    ['evidence_wait', 'verified_deployment_required', 'Evidence needed', 'Verify deployment of the current predecessor revision.'],
+  ])('shows %s as an actionable evaluation hold, not queued work', (stage, blocker, badge, action) => {
+    render(card({ ...story, kind: 'eval', state: 'ready', run_id: null, attempts: 0, issue_ref: null,
+      delivery_progress: { stage, actor: 'flow-owner', blocker, blockers: [blocker],
+        detail: 'Evidence unavailable for this evaluation.', next_action: action,
+        next_check_at: null, automation: 'blocked' } }));
+    expect(screen.getByTestId('node-u1')).toHaveAttribute('data-display-state', 'stalled');
+    expect(screen.getByTestId('node-reason-u1')).toHaveTextContent(badge);
+    expect(screen.getByTestId('node-eval-progress-u1')).toHaveTextContent(action);
+    expect(screen.getByText('Evidence unavailable for this evaluation.')).toBeVisible();
+    expect(screen.queryByText('Queued')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /run/i })).not.toBeInTheDocument();
+  });
+
+  it('replaces a stale refusal with the current human gate', () => {
+    const view = render(card({ ...story, kind: 'eval', state: 'ready', run_id: null, attempts: 0,
+      delivery_progress: { stage: 'admission', actor: 'flow-owner', detail: 'Admission refused.',
+        blocker: 'budget_unavailable', blockers: ['budget_unavailable'], automation: 'blocked' } }));
+    view.rerender(card({ ...story, kind: 'eval', state: 'awaiting_gate', run_id: null, attempts: 0,
+      delivery_progress: { stage: 'awaiting_gate', actor: 'flow-owner', detail: 'Human evaluation is ready for review.',
+        blockers: [], automation: 'paused' } }));
+    expect(screen.getByTestId('node-u1')).toHaveAttribute('data-display-state', 'gate');
+    expect(screen.getByText('Waiting on a gate')).toBeVisible();
+    expect(screen.queryByText('Queued')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('node-eval-progress-u1')).not.toBeInTheDocument();
+  });
+
   it('shows owner waiver and its reason without a passing test verdict or run', () => {
     render(card({ ...story, kind: 'eval', state: 'waived', run_id: null, attempts: 0,
       evaluation_waiver: { decision_id: 'waiver-1', actor_id: 'owner-1', created_at: '2026-09-24T12:00:00Z',

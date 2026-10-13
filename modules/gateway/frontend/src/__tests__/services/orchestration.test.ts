@@ -53,6 +53,15 @@ describe('gate revision contract', () => {
     expect(apiClient.post).toHaveBeenCalledWith(expect.stringMatching(/gates\/gate-1\/(approve|reject)$/),
       {reason: 'Reviewed', expected_plan_hash: plan.plan_hash});
   });
+  it('binds evaluation approval to the evidence in the reviewed preview', async () => {
+    await approveGate('eval-1', 'Reviewed evidence', plan.plan_hash, {
+      required: false, ready: true, problems: [], runs: [], evidence_id: 'gate-evidence-1',
+    });
+    expect(apiClient.post).toHaveBeenCalledWith('/orchestration/gates/eval-1/approve', {
+      reason: 'Reviewed evidence', expected_plan_hash: plan.plan_hash,
+      execution_preview: {snapshot: undefined, window_request: undefined, evidence_id: 'gate-evidence-1'},
+    });
+  });
   it('selects the current revision rather than a superseded plan', async () => {
     mockGet.mockResolvedValue([{...plan, superseded_at: '2026-09-27'}, plan]);
     await expect(getGatePlanPreview('flow-1')).resolves.toEqual(plan);

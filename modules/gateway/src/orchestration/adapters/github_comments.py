@@ -1180,6 +1180,35 @@ async def apply_gate_answer_for_context(
                 decision_id=decision_id,
             )
 
+    if approve and node.kind == "eval" and observed_state == NodeState.AWAITING_GATE.value:
+        from ..evaluation_plan import validate_human_gate_evidence
+        from ..review_cycle import CycleBlockedError
+
+        try:
+            await validate_human_gate_evidence(session, node, (execution_preview or {}).get("evidence_id"))
+        except (CycleBlockedError, ValueError) as error:
+            refusal = error.reason if isinstance(error, CycleBlockedError) else "evaluation_gate_evidence_unverifiable"
+            record, decision_id = await _record_refusal(
+                session,
+                org_id=org_id,
+                flow_id=node.flow_id,
+                node_id=node_id,
+                actor_id=context.user_id,
+                actor_role=actor_role,
+                input_path=input_path,
+                reason=reason,
+                rejection_reason=refusal,
+                from_state=observed_state,
+                to_state=target_state,
+            )
+            return GateAnswerOutcome(
+                status=GateAnswerStatus.REFUSED_STALE_PLAN,
+                node_id=node_id,
+                message=f"this evaluation gate was NOT answered: {refusal}. Review the current gate evidence and retry.",
+                decision=record,
+                decision_id=decision_id,
+            )
+
     rows, allowed, rejection_reason = await _gate_transition(
         session,
         node_id=node_id,
@@ -1265,6 +1294,11 @@ async def apply_gate_answer_for_context(
     )
     repo = repository_module.OrchestrationRepository(session)
     appended = await repo.append_decision(**record.to_append_kwargs())
+
+    if approve and node.kind == "eval":
+        from ..tick import release_satisfied_successors
+
+        await release_satisfied_successors(session, node)
 
     # --- activate a proposed execution policy, if this answer is its grant ----
     # After the append, so the decision row this policy is accepted *by* already

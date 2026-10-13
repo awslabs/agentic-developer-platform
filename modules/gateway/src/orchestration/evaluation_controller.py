@@ -12,7 +12,15 @@ from sqlalchemy import select
 
 from .evaluation_contract import models
 from .evaluation_evidence import EvaluationEvidenceError, EvaluationExpectation, evidence_summary, specification_hash
-from .evaluation_plan import accepted_evaluation, current_deployment, managed_evaluation, predecessor_deployments, require
+from .evaluation_plan import (
+    accepted_evaluation,
+    current_deployment,
+    human_gate_evidence,
+    managed_evaluation,
+    predecessor_deployments,
+    record_human_gate_evidence,
+    require,
+)
 from .evaluation_provider import EvaluationProvider
 from .evaluation_runtime import EvaluationRuntime
 from .execution_runner import DecisionKind, HandlerDecision, HandlerObservation, ObservationKind, OperationIdentity, RunnerContext
@@ -276,6 +284,8 @@ class EvaluationServices:
         node.attempts += 1
         if spec.acceptance_mode == "human":
             await move(session, node, NodeState.AWAITING_GATE, reason="Human evaluation mode requires the existing approval control.")
+            bound = await human_gate_evidence(session, node, plan, spec, now=datetime.now(UTC))
+            await record_human_gate_evidence(session, node, bound, actor_id=ACTOR)
             return
         identity = ExecutionIdentity(node.org_id, node.id, node.attempts, plan.version, anchor.identity.claim_id, anchor.identity.claim_generation)
         created = await create_execution(

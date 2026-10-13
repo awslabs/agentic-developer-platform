@@ -938,7 +938,9 @@ bind evaluation to the release. No agent gets a target AWS role.
 
 The runner (`tests/e2e/tools/runner.py`) communicates over JSON-RPC with the bundled
 `adp mcp` stdio shim; an empty filter or missing result fails instead of silently
-qualifying. The uploaded `tools-live-evaluation-<run-id>-<attempt>` artifact contains
+qualifying. The private S3 `tools-live-evaluation-<run-id>-<attempt>` evidence archive
+is retained for 14 days; its versioned manifest and checksum appear in the run's
+**CI evidence** summary for authorized operator retrieval. It contains
 `evidence.json` and `junit.xml`, with selection, `@scenario`/`@story` tags,
 deployed image digests, client version and per-scenario verdicts. This is a
 `workflow-evaluation/v1`-shaped producer report, **not** the machine-accepted

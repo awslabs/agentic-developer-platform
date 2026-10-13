@@ -34,6 +34,78 @@ class DeliveryProgress(BaseModel):
     review_state: str | None = None
 
 
+EVALUATION_WAIT_DETAILS = {
+    "verified_deployment_required": (
+        "flow-owner",
+        "The required deployment receipt is missing or stale.",
+        "Verify deployment of the current predecessor revision.",
+    ),
+    "evaluation_predecessor_evidence_missing": ("engine", "A passed predecessor has no acceptance evidence.", "Reconcile the predecessor decision."),
+    "evaluation_merge_evidence_missing_or_ambiguous": (
+        "engine",
+        "Current merge and check evidence cannot be verified.",
+        "Reconcile the predecessor merge and checks.",
+    ),
+    "evaluation_predecessor_binding_changed": (
+        "developer",
+        "The predecessor pull request binding changed.",
+        "Register and verify the current predecessor revision.",
+    ),
+    "evaluation_merge_plan_changed": (
+        "flow-owner",
+        "The predecessor merge no longer matches the accepted plan.",
+        "Review the changed plan and obtain current evidence.",
+    ),
+    "evaluation_specification_missing": (
+        "flow-owner",
+        "The machine evaluation has no accepted specification.",
+        "Accept a machine specification or choose human acceptance.",
+    ),
+    "evaluation_flow_paused": ("flow-owner", "The flow is paused.", "Resume the flow before presenting the evaluation gate."),
+    "evaluation_flow_not_active": ("flow-owner", "The flow is not active.", "Resume the flow before presenting the evaluation gate."),
+    "evaluation_evidence_unverifiable": (
+        "platform-operator",
+        "Accepted evaluation evidence cannot be verified.",
+        "Reconcile the accepted plan and predecessor evidence before retrying the evaluation.",
+    ),
+    "deployment_authority_unverifiable": (
+        "platform-operator",
+        "Required deployment evidence cannot be verified.",
+        "Restore deployment evidence access.",
+    ),
+}
+
+
+def _admission_progress(node, plan_version, policy_hash, refusal):
+    if node.state != "ready" or not isinstance(refusal, dict):
+        return None
+    from .admission_diagnostics import CONTRACT, description, recognized_code
+
+    if (
+        refusal.get("contract") != CONTRACT
+        or type(refusal.get("attempt")) is not int
+        or refusal["attempt"] != node.attempts
+        or type(refusal.get("accepted_plan_version")) is not int
+        or refusal["accepted_plan_version"] != plan_version
+        or refusal.get("policy_hash") != policy_hash
+        or not isinstance(refusal.get("block_code"), str)
+        or not recognized_code(refusal["block_code"])
+    ):
+        return None
+    code = refusal["block_code"]
+    owner, detail, action = description(code)
+    return DeliveryProgress(
+        stage="admission",
+        actor=owner,
+        blocker=code,
+        blockers=[code],
+        detail=detail,
+        next_action=action,
+        automation="blocked",
+        observed_at=refusal.get("observed_at"),
+    )
+
+
 def provider_progress(binding, evidence) -> dict:
     """Bounded provider facts; never grants approval or claims a job is scheduled."""
     if evidence is None:
@@ -181,9 +253,65 @@ def node_progress(
     preserved_execution=False,
     policy_hash=None,
     admission_refusal=None,
+    evaluation_wait=None,
     developer_retry=None,
     observed_at=None,
 ) -> DeliveryProgress | None:
+    if node.kind == "eval":
+        if node.state == "passed":
+            return DeliveryProgress(stage="complete", actor="none", detail="Evaluation was accepted.", automation="not_applicable")
+        if node.state == "waived":
+            return DeliveryProgress(stage="waived", actor="none", detail="Owner waived independent evaluation.", automation="not_applicable")
+        if node.state == "superseded":
+            return DeliveryProgress(stage="superseded", actor="none", detail="Evaluation was superseded.", automation="not_applicable")
+        if node.state in {"running", "awaiting_merge"}:
+            return DeliveryProgress(stage=node.state, actor="engine", detail="Evaluation is in progress.", automation="engine")
+        if node.state == "awaiting_gate":
+            return DeliveryProgress(
+                stage="awaiting_gate",
+                actor="flow-owner",
+                detail="Human evaluation is ready for review.",
+                next_action="Review the presented evidence and decide whether to approve the gate.",
+                automation="paused",
+            )
+        if node.state in {"pending", "ready"}:
+            admission = _admission_progress(node, plan_version, policy_hash, admission_refusal)
+            if admission is not None:
+                return admission
+            if (
+                isinstance(evaluation_wait, dict)
+                and type(evaluation_wait.get("attempt")) is int
+                and evaluation_wait["attempt"] == node.attempts
+                and type(evaluation_wait.get("plan_version")) is int
+                and evaluation_wait["plan_version"] == plan_version
+                and evaluation_wait.get("block_code") in EVALUATION_WAIT_DETAILS
+            ):
+                code = evaluation_wait["block_code"]
+                owner, detail, action = EVALUATION_WAIT_DETAILS[code]
+                return DeliveryProgress(
+                    stage="evidence_wait",
+                    actor=owner,
+                    blocker=code,
+                    blockers=[code],
+                    detail=detail,
+                    next_action=action,
+                    automation="blocked",
+                    observed_at=evaluation_wait.get("observed_at"),
+                )
+            return DeliveryProgress(
+                stage=node.state,
+                actor="engine",
+                detail=("Evaluation is ready for the next engine check." if node.state == "ready" else "Evaluation is waiting for its predecessors."),
+                automation="not_started",
+            )
+        return DeliveryProgress(
+            stage=node.state,
+            actor="operator",
+            blocker=node.state,
+            blockers=[node.state],
+            detail="Evaluation requires a decision before it can continue.",
+            automation="paused",
+        )
     if node.kind != "story":
         return None
     if node.state == "passed":
@@ -240,33 +368,9 @@ def node_progress(
             next_action=None if node.state == "superseded" else "Inspect the recorded hold and use the appropriate approval or resume control.",
             automation="paused",
         )
-    if node.state == "ready" and isinstance(admission_refusal, dict):
-        from .admission_diagnostics import CONTRACT, description, recognized_code
-
-        if (
-            admission_refusal.get("contract") == CONTRACT
-            and type(admission_refusal.get("attempt")) is int
-            and admission_refusal["attempt"] == node.attempts
-            and type(admission_refusal.get("accepted_plan_version")) is int
-            and admission_refusal.get("accepted_plan_version") == plan_version
-            and admission_refusal.get("policy_hash") == policy_hash
-            and isinstance(admission_refusal.get("block_code"), str)
-            and recognized_code(admission_refusal["block_code"])
-        ):
-            # Stored exception detail is never rendered. The typed code selects
-            # safe text, and an old attempt/policy cannot override current work.
-            code = admission_refusal["block_code"]
-            owner, detail, action = description(code)
-            return DeliveryProgress(
-                stage="admission",
-                actor=owner,
-                blocker=code,
-                blockers=[code],
-                detail=detail,
-                next_action=action,
-                automation="blocked",
-                observed_at=admission_refusal.get("observed_at"),
-            )
+    admission = _admission_progress(node, plan_version, policy_hash, admission_refusal)
+    if admission is not None:
+        return admission
     if execution is not None:
         current_execution = (
             policy_enabled

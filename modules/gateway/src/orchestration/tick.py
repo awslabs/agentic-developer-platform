@@ -48,6 +48,7 @@ another's view.
 
 from __future__ import annotations
 
+import json
 import logging
 from dataclasses import dataclass, field
 
@@ -178,6 +179,8 @@ async def _fetch_candidate_page(session: AsyncSession, *, after_id: str | None, 
         or_(
             OrchestrationNode.state == NodeState.PENDING.value,
             and_(OrchestrationNode.kind == NodeKind.GATE.value, OrchestrationNode.state == NodeState.READY.value),
+            and_(OrchestrationNode.kind == NodeKind.EVAL.value, OrchestrationNode.state == NodeState.READY.value),
+            and_(OrchestrationNode.kind == NodeKind.EVAL.value, OrchestrationNode.state == NodeState.AWAITING_GATE.value),
         )
     )
 
@@ -332,6 +335,44 @@ async def apply_guarded_transition(
     return rows, True
 
 
+async def _record_evaluation_wait(session, node, code):
+    from .delivery_progress import EVALUATION_WAIT_DETAILS
+    from .repository import OrchestrationRepository
+
+    if code is not None and code not in EVALUATION_WAIT_DETAILS:
+        code = "evaluation_evidence_unverifiable"
+    previous = await session.scalar(
+        select(OrchestrationDecision)
+        .where(
+            OrchestrationDecision.org_id == node.org_id,
+            OrchestrationDecision.flow_id == node.flow_id,
+            OrchestrationDecision.node_id == node.id,
+            OrchestrationDecision.kind.in_(("evaluation_evidence_wait", "evaluation_evidence_ready")),
+        )
+        .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+        .limit(1)
+    )
+    if code is None and previous is None:
+        return
+    plan = await OrchestrationRepository(session).get_accepted_plan(org_id=node.org_id, flow_id=node.flow_id)
+    scope = {"attempt": node.attempts, "plan_version": plan.version if plan else None, "block_code": code}
+    if previous is not None and json.loads(previous.reason or "{}") == scope:
+        return
+    session.add(
+        OrchestrationDecision(
+            org_id=node.org_id,
+            flow_id=node.flow_id,
+            node_id=node.id,
+            kind="evaluation_evidence_wait" if code else "evaluation_evidence_ready",
+            actor_id=_TICK_ACTOR_ID,
+            actor_role=_TICK_ACTOR_ROLE,
+            actor_kind=_TICK_ACTOR.value,
+            reason=json.dumps(scope, sort_keys=True),
+        )
+    )
+    await session.flush()
+
+
 async def _advance_node(session: AsyncSession, candidate: _Candidate, report: TickReport) -> None:
     """Decide and effect one candidate's move. Records why it did not move."""
     predecessors = await _predecessor_states(session, org_id=candidate.org_id, node_id=candidate.node_id)
@@ -352,31 +393,76 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
             report.blocked[candidate.node_id] = [f"required_input:{item.name}:{item.source}" for item in unresolved]
             return
 
+    human = None
     if candidate.kind == NodeKind.EVAL.value:
         from datetime import UTC, datetime
 
-        from .evaluation_plan import accepted_evaluation, managed_evaluation, predecessor_deployments
+        from .evaluation_plan import (
+            accepted_evaluation,
+            human_evaluation,
+            human_gate_evidence,
+            latest_human_gate_evidence,
+            managed_evaluation,
+            predecessor_deployments,
+            record_human_gate_evidence,
+        )
         from .review_cycle import CycleBlockedError
 
         evaluation = await session.get(OrchestrationNode, candidate.node_id)
         if evaluation is not None and evaluation.org_id == candidate.org_id:
             try:
-                if await managed_evaluation(session, evaluation):
+                human = await human_evaluation(session, evaluation)
+                if human is not None:
+                    evidence = await human_gate_evidence(session, evaluation, *human, now=datetime.now(UTC))
+                elif await managed_evaluation(session, evaluation):
                     accepted = await accepted_evaluation(session, evaluation)
                     if accepted is None:
                         report.blocked[candidate.node_id] = ["evaluation_specification_missing"]
+                        await _record_evaluation_wait(session, evaluation, "evaluation_specification_missing")
                         return
                     if accepted[1].evidence_schema not in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
                         deployed = await predecessor_deployments(session, evaluation, accepted[0].version, now=datetime.now(UTC))
                         if not deployed:
                             report.blocked[candidate.node_id] = ["verified_deployment_required"]
+                            await _record_evaluation_wait(session, evaluation, "verified_deployment_required")
                             return
-            except (CycleBlockedError, ValueError):
-                report.blocked[candidate.node_id] = ["deployment_authority_unverifiable"]
+            except CycleBlockedError as error:
+                report.blocked[candidate.node_id] = [str(error)]
+                await _record_evaluation_wait(session, evaluation, str(error))
                 return
+            except ValueError:
+                report.blocked[candidate.node_id] = ["deployment_authority_unverifiable"]
+                await _record_evaluation_wait(session, evaluation, "deployment_authority_unverifiable")
+                return
+            await _record_evaluation_wait(session, evaluation, None)
 
+    if candidate.kind == NodeKind.EVAL.value and candidate.observed_state == NodeState.AWAITING_GATE.value:
+        if human is None:
+            report.blocked[candidate.node_id] = ["evaluation_human_contract_changed"]
+            return
+        _, bound = await latest_human_gate_evidence(session, evaluation)
+        if bound != evidence:
+            await record_human_gate_evidence(session, evaluation, evidence, actor_id=_TICK_ACTOR_ID)
+            session.add(
+                OrchestrationDecision(
+                    org_id=candidate.org_id,
+                    flow_id=candidate.flow_id,
+                    node_id=candidate.node_id,
+                    kind="gate_refreshed",
+                    actor_id=_TICK_ACTOR_ID,
+                    actor_role=_TICK_ACTOR_ROLE,
+                    actor_kind=_TICK_ACTOR.value,
+                    reason="Human evaluation evidence changed; review the refreshed gate before approving.",
+                )
+            )
+            await session.flush()
+            report.record(candidate.org_id, "transitions_effected")
+        return
+
+    if candidate.kind == NodeKind.EVAL.value and candidate.observed_state == NodeState.READY.value and human is None:
+        return
     targets = [NodeState.READY] if candidate.observed_state == NodeState.PENDING.value else []
-    if candidate.kind == NodeKind.GATE.value:
+    if candidate.kind == NodeKind.GATE.value or human is not None:
         # Present a decision using existing legal edges, without a worker or an
         # attempt charge. The savepoint makes the intermediate RUNNING invisible.
         # Neither this path nor any service actor can answer the gate.
@@ -392,13 +478,15 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
                 observed_state=observed,
                 to_state=target,
                 reason=f"all {len(predecessors)} predecessor(s) satisfied; "
-                + ("human decision required" if candidate.kind == NodeKind.GATE.value else "ready for execution"),
+                + ("human decision required" if candidate.kind == NodeKind.GATE.value or human is not None else "ready for execution"),
             )
             if not allowed or rows != 1:
                 if observed != candidate.observed_state:
                     raise RuntimeError("gate presentation did not complete; rolling back its intermediate states")
                 break
             observed = target.value
+            if target is NodeState.AWAITING_GATE and human is not None:
+                await record_human_gate_evidence(session, evaluation, evidence, actor_id=_TICK_ACTOR_ID)
 
     if not allowed:
         # The authority guard refused the edge. Already recorded as a decision

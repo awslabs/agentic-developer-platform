@@ -1496,6 +1496,7 @@ async def get_flow_graph(
     waivers: dict[str, dict] = {}
     observed_at: dict[str, tuple[int, str]] = {}
     admission_refusals: dict[str, dict] = {}
+    evaluation_waits: dict[str, dict] = {}
     developer_retries: dict[str, dict] = {}
     from .admission_diagnostics import ACTOR as ADMISSION_ACTOR
     from .admission_diagnostics import CONTRACT as ADMISSION_CONTRACT
@@ -1530,6 +1531,15 @@ async def get_flow_graph(
                 pass
         if decision.kind == DecisionKind.NODE_DISPATCHED.value:
             admission_refusals.pop(decision.node_id, None)
+        if decision.kind == "evaluation_evidence_ready" and decision.actor_id == "system:orchestration-tick" and decision.actor_kind == "service":
+            evaluation_waits.pop(decision.node_id, None)
+        if decision.kind == "evaluation_evidence_wait" and decision.actor_id == "system:orchestration-tick" and decision.actor_kind == "service":
+            try:
+                wait = json.loads(decision.reason or "{}")
+                if isinstance(wait, dict):
+                    evaluation_waits[decision.node_id] = {**wait, "observed_at": decision.created_at.isoformat()}
+            except (ValueError, TypeError):
+                pass
         if decision.kind in (DecisionKind.GATE_APPROVED.value, DecisionKind.GATE_REJECTED.value) and decision.node_id:
             gate_decisions[decision.node_id] = GateDecisionSummary(
                 action="approved" if decision.kind == DecisionKind.GATE_APPROVED.value else "changes_requested",
@@ -1637,13 +1647,16 @@ async def get_flow_graph(
                     preserved_execution=is_preserved_execution(executions_by_node.get(node.id), preserved),
                     policy_hash=policy_inputs.policy.policy_hash if policy_inputs.policy else None,
                     admission_refusal=admission_refusals.get(node.id),
+                    evaluation_wait=evaluation_waits.get(node.id),
                     developer_retry=developer_retries.get(node.id),
                     observed_at=observed_at[node.id][1] if node.id in observed_at and observed_at[node.id][0] == node.attempts else None,
                 ),
                 last_gate_decision=gate_decisions.get(node.id),
                 evaluation_waiver=waivers.get(node.id) if node.state == "waived" else None,
                 configuration_problem=(
-                    "Link an evaluation issue in the plan before this evaluation can run." if node.kind == "eval" and not node.issue_ref else None
+                    "Link an evaluation issue in the plan before this evaluation can run."
+                    if node.kind == "eval" and not node.issue_ref and policy_inputs.policy is None and policy_inputs.refusal is None
+                    else None
                 ),
                 display_state=display_states[node.id],
                 stalled=node.state == "failed" and node.id in stalled_node_ids,
@@ -1671,6 +1684,11 @@ async def get_flow_graph(
                 updated_at=node.updated_at.isoformat() if node.updated_at else None,
             )
         )
+        if node.kind == "eval" and graph_nodes[-1].delivery_progress:
+            if graph_nodes[-1].delivery_progress.stage in {"admission", "evidence_wait"}:
+                graph_nodes[-1].display_state = "stalled"
+            if graph_nodes[-1].delivery_progress.stage in {"awaiting_gate", "evidence_wait", "admission"}:
+                graph_nodes[-1].configuration_problem = None
 
     # Retain observed history after merge or interruption. Queued/replaced
     # stories must not borrow a previous attempt's activity.

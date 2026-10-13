@@ -99,8 +99,20 @@ def test_workflow_requires_protected_identity_and_verified_images():
     assert 'imageTag=$revision' in source and '"$digest" == "$expected"' in source
     assert 'secrets.TLS_EVAL_REFRESH_TOKEN' in str(steps)
     assert "bg-cognito-auth.sh import" in source and "tests.e2e.tools.runner" in source
-    assert any(step.get("uses") == "actions/upload-artifact@v6" and step.get("if") == "always()"
-               for step in steps)
+    upload = next(step for step in steps if step.get("uses") == "./.github/actions/upload-ci-evidence-s3")
+    assert upload["if"] == "always()"
+    assert upload["with"] == {
+        "name": "tools-live-evaluation-${{ github.run_id }}-${{ github.run_attempt }}",
+        "path": "${{ runner.temp }}/tools-eval-evidence/",
+        "if-no-files-found": "error",
+        "retention-days": "14",
+    }
+    preserve = next(step for step in steps if "CI_EVIDENCE_RUNNER_ROLE_ARN=" in step.get("run", ""))
+    assume = next(step for step in steps if step.get("uses") == "./.github/actions/trusted-deployment")
+    assert steps.index(preserve) < steps.index(assume) < steps.index(upload)
+    assert 'test -n "$AWS_ROLE_ARN"' in preserve["run"]
+    assert 'test -f "$AWS_WEB_IDENTITY_TOKEN_FILE"' in preserve["run"]
+    assert 'CI_EVIDENCE_RUNNER_TOKEN_FILE=%s' in preserve["run"]
 
 
 def test_lint_accepts_registered_tags():

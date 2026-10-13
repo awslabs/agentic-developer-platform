@@ -1,0 +1,598 @@
+{
+  "version": 2,
+  "issue": 7381,
+  "updated_at": "2026-10-13T11:06:49.507Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Present human evaluations for review when their evidence is ready",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Approve only current evidence and safely continue the flow",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Explain evaluation stalls directly on graph nodes",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P4",
+      "title": "Leave live acceptance with the deployment owner",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "AC-04-t-local",
+        "SCN-03-t-local"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "R1",
+      "title": "Restore required checks without changing evaluation acceptance",
+      "status": "done",
+      "taskIds": [
+        "R-CI-c1",
+        "R-CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Route ready default and specified human evaluations to an evidence-bound gate without a worker",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/tick.py"
+      ],
+      "note": "Existing implementation preserved; covered by the passing gateway regression suite on the combined tree.",
+      "planStep": {
+        "id": "P1",
+        "title": "Present human evaluations for review when their evidence is ready"
+      },
+      "commits": [
+        "a1af7c9"
+      ],
+      "started_at": "2026-10-13T06:02:47.478Z",
+      "finished_at": "2026-10-13T06:16:14.473Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; covered by the passing gateway regression suite on the combined tree."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Prove one-tick gate presentation and zero worker dispatch with gateway integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Real-PostgreSQL cases passed in the 505-test gateway run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Present human evaluations for review when their evidence is ready"
+      },
+      "started_at": "2026-10-13T06:16:14.473Z",
+      "finished_at": "2026-10-13T06:16:14.473Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Real-PostgreSQL cases passed in the 505-test gateway run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Prove missing or stale declared deployment evidence cannot present a successful gate",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Deployment-evidence and paused-flow cases passed in the gateway run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Present human evaluations for review when their evidence is ready"
+      },
+      "started_at": "2026-10-13T06:16:14.473Z",
+      "finished_at": "2026-10-13T06:16:14.473Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Deployment-evidence and paused-flow cases passed in the gateway run."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect ready-to-gate transitions to the existing approval path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/tick.py"
+      ],
+      "note": "Existing implementation preserved and its PostgreSQL scenario passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Present human evaluations for review when their evidence is ready"
+      },
+      "commits": [
+        "b864c8b"
+      ],
+      "started_at": "2026-10-13T06:16:14.473Z",
+      "finished_at": "2026-10-13T06:20:11.950Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved and its PostgreSQL scenario passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Prove ready-to-gate-to-passed scenario in gateway integration tests",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Persisted approval and successor-release scenario passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Present human evaluations for review when their evidence is ready"
+      },
+      "started_at": "2026-10-13T06:20:11.950Z",
+      "finished_at": "2026-10-13T06:20:11.950Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Persisted approval and successor-release scenario passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Revalidate evidence and authority on approval and release successors once",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/evaluation_plan.py"
+      ],
+      "note": "Existing implementation preserved; stale, unauthorized and duplicate-approval regressions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Approve only current evidence and safely continue the flow"
+      },
+      "commits": [
+        "fb95279"
+      ],
+      "started_at": "2026-10-13T06:20:11.950Z",
+      "finished_at": "2026-10-13T06:40:04.818Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; stale, unauthorized and duplicate-approval regressions passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Prove authorized approval passes the node and releases successors once",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "PostgreSQL approval and successor-state checks passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Approve only current evidence and safely continue the flow"
+      },
+      "started_at": "2026-10-13T06:40:04.818Z",
+      "finished_at": "2026-10-13T06:40:04.818Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "PostgreSQL approval and successor-state checks passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject stale, unauthorized and duplicate approval without duplicate release",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Stale evidence, authority, refresh and idempotency cases passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Approve only current evidence and safely continue the flow"
+      },
+      "started_at": "2026-10-13T06:40:04.818Z",
+      "finished_at": "2026-10-13T06:40:04.818Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Stale evidence, authority, refresh and idempotency cases passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Project typed evaluation refusal and evidence-wait detail through graph API",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/delivery_progress.py",
+        "modules/gateway/src/orchestration/routes.py",
+        "modules/gateway/src/orchestration/tick.py",
+        "modules/gateway/src/orchestration/admission_diagnostics.py"
+      ],
+      "note": "Existing implementation preserved; graph/progress regressions passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain evaluation stalls directly on graph nodes"
+      },
+      "commits": [
+        "c3022c2"
+      ],
+      "started_at": "2026-10-13T06:40:04.818Z",
+      "finished_at": "2026-10-13T07:03:00.868Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; graph/progress regressions passed."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Render evaluation progress and refusal in NodeChip without a queued label",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/orchestration/NodeChip.tsx"
+      ],
+      "note": "Existing implementation preserved; NodeChip tests and frontend build passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain evaluation stalls directly on graph nodes"
+      },
+      "started_at": "2026-10-13T07:03:00.868Z",
+      "finished_at": "2026-10-13T07:03:00.868Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; NodeChip tests and frontend build passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove typed refusal reaches graph API and NodeChip with pytest and vitest",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_delivery_progress.py",
+        "modules/gateway/frontend/src/__tests__/components/orchestration/NodeChip.test.tsx"
+      ],
+      "note": "Gateway graph tests and frontend NodeChip tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain evaluation stalls directly on graph nodes"
+      },
+      "started_at": "2026-10-13T07:03:00.868Z",
+      "finished_at": "2026-10-13T07:03:00.868Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Gateway graph tests and frontend NodeChip tests passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Prove evidence wait and admission refusal never appear as queued evaluation work",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py",
+        "modules/gateway/tests/orchestration/test_delivery_progress.py",
+        "modules/gateway/frontend/src/__tests__/components/orchestration/NodeChip.test.tsx"
+      ],
+      "note": "Evidence-wait, display-state and NodeChip hold cases passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain evaluation stalls directly on graph nodes"
+      },
+      "started_at": "2026-10-13T07:03:00.868Z",
+      "finished_at": "2026-10-13T07:03:00.868Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Evidence-wait, display-state and NodeChip hold cases passed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect graph refusal projection to the evaluation node display",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/orchestration/NodeChip.tsx",
+        "modules/gateway/frontend/src/__tests__/fixtures/evaluation-refusal-node.json"
+      ],
+      "note": "Existing implementation and shared fixture preserved.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain evaluation stalls directly on graph nodes"
+      },
+      "commits": [
+        "0cea585"
+      ],
+      "started_at": "2026-10-13T07:03:00.868Z",
+      "finished_at": "2026-10-13T07:05:22.245Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation and shared fixture preserved."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Verify refusal visibility across graph API and NodeChip unit fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_delivery_progress.py",
+        "modules/gateway/frontend/src/__tests__/components/orchestration/NodeChip.test.tsx"
+      ],
+      "note": "Shared graph-response fixture checks passed in both suites.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain evaluation stalls directly on graph nodes"
+      },
+      "started_at": "2026-10-13T07:05:22.245Z",
+      "finished_at": "2026-10-13T07:05:22.245Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Shared graph-response fixture checks passed in both suites."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Deliver the locally tested human-gate path for subsequent dev deployment",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Local implementation preserved and retested; deployment is not claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Leave live acceptance with the deployment owner"
+      },
+      "commits": [
+        "6419849"
+      ],
+      "started_at": "2026-10-13T07:05:22.245Z",
+      "finished_at": "2026-10-13T07:15:31.036Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Local implementation preserved and retested; deployment is not claimed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Observe a human evaluation reaching a gate within one dev tick after deployment",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: after authorized deployment, the flow owner must capture the test-flow gate, screenshot and decision. Not a code-review blocker.",
+      "planStep": {
+        "id": "P4",
+        "title": "Leave live acceptance with the deployment owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: after authorized deployment, the flow owner must capture the test-flow gate, screenshot and decision. Not a code-review blocker."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Retain the gate path for the post-deployment live scenario",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/tick.py",
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Existing gate path preserved and locally retested; no live observation claimed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Leave live acceptance with the deployment owner"
+      },
+      "commits": [
+        "75a5828"
+      ],
+      "started_at": "2026-10-13T07:15:31.036Z",
+      "finished_at": "2026-10-13T07:25:15.427Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Existing gate path preserved and locally retested; no live observation claimed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Capture live gate timing and UI state on the authorized dev test flow",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: the post-deployment flow owner supplies live timing and UI evidence. Not run and not a code-review blocker.",
+      "planStep": {
+        "id": "P4",
+        "title": "Leave live acceptance with the deployment owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: the post-deployment flow owner supplies live timing and UI evidence. Not run and not a code-review blocker."
+    },
+    {
+      "id": "AC-04-t-local",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Prove the locally delivered human-gate path and ready-node graph read",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_delivery_progress.py",
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Accepted-policy/default-human and legacy graph cases passed locally; this does not replace live acceptance.",
+      "planStep": {
+        "id": "P4",
+        "title": "Leave live acceptance with the deployment owner"
+      },
+      "started_at": "2026-10-13T07:15:31.036Z",
+      "finished_at": "2026-10-13T07:15:31.036Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "Accepted-policy/default-human and legacy graph cases passed locally; this does not replace live acceptance."
+    },
+    {
+      "id": "SCN-03-t-local",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Prove the one-tick human gate is exposed as a gate in a PostgreSQL graph read",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "PostgreSQL one-tick graph-read regression passed; live timing remains unverified.",
+      "planStep": {
+        "id": "P4",
+        "title": "Leave live acceptance with the deployment owner"
+      },
+      "started_at": "2026-10-13T07:25:15.427Z",
+      "finished_at": "2026-10-13T07:25:15.427Z",
+      "run_id": "b4f624a6-33ca-5827-9cea-db92ee8d2e37",
+      "attempt": 1,
+      "checkpoint_note": "PostgreSQL one-tick graph-read regression passed; live timing remains unverified."
+    },
+    {
+      "id": "R-CI-c1",
+      "kind": "code",
+      "criterion": "Required release-contract CI",
+      "title": "Retain tools evaluation evidence through the existing private S3 transport",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-live-evaluation.yml",
+        "docs/tools/README.md",
+        "docs/tools/architecture.md"
+      ],
+      "note": "Local repair preserves upload-on-failure, retention and runner identity isolation. The release-contract assertion and acceptance behavior are unchanged; publication remains controller-owned.",
+      "planStep": {
+        "id": "R1",
+        "title": "Restore required checks without changing evaluation acceptance"
+      },
+      "started_at": "2026-10-13T11:06:49.507Z",
+      "finished_at": "2026-10-13T11:06:49.507Z",
+      "run_id": "81dfe8ae-effb-5525-a2e1-57b44a0abc0b",
+      "attempt": 1,
+      "checkpoint_note": "Local repair preserves upload-on-failure, retention and runner identity isolation. The release-contract assertion and acceptance behavior are unchanged; publication remains controller-owned."
+    },
+    {
+      "id": "R-CI-t1",
+      "kind": "test",
+      "criterion": "Required release-contract CI",
+      "title": "Verify evidence publication configuration and combined-tree regressions",
+      "status": "done",
+      "covers": [
+        "R-CI-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py",
+        ".github/scripts/tests/test_ci_evidence_s3.py"
+      ],
+      "note": "Reproduced the release-contract failure before repair; all 44 evidence tests and 52 tools checks pass afterward. Combined-tree gateway, frontend, release and upgrade regressions also pass. Real S3 upload and remote CI were not run.",
+      "planStep": {
+        "id": "R1",
+        "title": "Restore required checks without changing evaluation acceptance"
+      },
+      "started_at": "2026-10-13T11:06:49.507Z",
+      "finished_at": "2026-10-13T11:06:49.507Z",
+      "run_id": "81dfe8ae-effb-5525-a2e1-57b44a0abc0b",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the release-contract failure before repair; all 44 evidence tests and 52 tools checks pass afterward. Combined-tree gateway, frontend, release and upgrade regressions also pass. Real S3 upload and remote CI were not run."
+    }
+  ]
+}

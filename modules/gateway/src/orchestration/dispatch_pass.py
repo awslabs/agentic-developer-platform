@@ -1511,13 +1511,17 @@ async def _shared_continuation(session, node) -> bool:
 
 async def _dispatch_one_attempt(session, node, *, config, report, scope) -> None:
     from .accepted_node import accepted_node_contract
-    from .evaluation_plan import accepted_evaluation, managed_evaluation
+    from .evaluation_plan import accepted_evaluation, human_evaluation, managed_evaluation
     from .work_admission import admit, enabled, require_authority, resolve_repository_id
     from .work_claims import ClaimOwner, OwnerKind, WorkClaimError
 
     contract = await accepted_node_contract(session, node)
     if contract is not None and contract.node.repository_identity and "/" in contract.node.repository_identity:
         config = replace(config, repo=contract.node.repository_identity)
+
+    if await human_evaluation(session, node):
+        report.record(node.org_id, "undispatchable")
+        return
 
     if await managed_evaluation(session, node):
         from .repository_evaluation import block_on_required_inputs, observe_repository_evaluation

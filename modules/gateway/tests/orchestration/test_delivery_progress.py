@@ -2,13 +2,14 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
 
 from src.orchestration.delivery_progress import node_progress, provider_progress
-from src.orchestration.models import DecisionKind, OrchestrationDecision
+from src.orchestration.models import DecisionKind, OrchestrationAcceptedPlan, OrchestrationDecision
 from src.orchestration.results import observe_results
 from tests.orchestration import test_pr_binding_api as api
 from tests.orchestration import test_read_api as read
@@ -309,6 +310,133 @@ async def test_graph_reads_durable_admission_and_discards_it_after_dispatch(sess
     await session.flush()
     card = client.get(read.route(flow.id)).json()["nodes"][0]
     assert card["delivery_progress"]["blocker"] is None
+
+
+@pytest.mark.parametrize("change", [None, "attempt", "plan", "state", "unknown"])
+def test_evaluation_evidence_wait_is_current_and_typed(change):
+    wait = {"attempt": 0, "plan_version": 3, "block_code": "verified_deployment_required", "observed_at": "2026-10-13T00:00:00Z"}
+    target = node(kind="eval", state="ready", attempts=0)
+    if change == "attempt":
+        wait["attempt"] = 1
+    elif change == "plan":
+        wait["plan_version"] = 2
+    elif change == "state":
+        target.state = "awaiting_gate"
+    elif change == "unknown":
+        wait["block_code"] = "SECRET PROVIDER PAYLOAD"
+    progress = node_progress(node=target, binding=None, dispatch={}, result={}, plan_version=3, evaluation_wait=wait)
+    assert "SECRET" not in progress.model_dump_json()
+    assert (progress.blocker == "verified_deployment_required") is (change is None)
+    if change is None:
+        assert progress.stage == "evidence_wait" and progress.actor == "flow-owner" and progress.next_action
+        assert progress.observed_at == wait["observed_at"] and progress.automation == "blocked"
+    assert progress.next_check_at is None and progress.scheduled_action is None
+
+
+async def test_graph_projects_persisted_evaluation_refusal_and_wait(session, app_with_router):
+    import json
+
+    from src.orchestration.dispatch_pass import _admission_refused, _record_admission_refusal
+
+    flow = await read.seed_flow(session)
+    evaluation = await read.seed_node(session, flow, node_ref="evaluation", kind="eval", state="ready", attempts=0)
+    await _record_admission_refusal(
+        session,
+        node_id=evaluation.id,
+        org_id=evaluation.org_id,
+        flow_id=flow.id,
+        admission=_admission_refused("evaluation_specification_missing", owner="engine", required_input="SECRET", detail="SECRET"),
+        scope={"attempt": 0, "accepted_plan_version": 0, "policy_hash": None},
+    )
+    client = read.client_for(app_with_router)
+    response = client.get(read.route(flow.id))
+    assert response.status_code == 200, response.text
+    card = response.json()["nodes"][0]
+    fixture = Path(__file__).resolve().parents[2] / "frontend/src/__tests__/fixtures/evaluation-refusal-node.json"
+    expected = json.loads(fixture.read_text())
+    assert {field: card[field] for field in expected if field != "delivery_progress"} == {
+        field: value for field, value in expected.items() if field != "delivery_progress"
+    }
+    assert {field: card["delivery_progress"][field] for field in expected["delivery_progress"]} == expected["delivery_progress"]
+    assert card["delivery_progress"]["stage"] == "admission"
+    assert card["display_state"] == "stalled" and card["configuration_problem"] is None
+    assert card["delivery_progress"]["blocker"] == "evaluation_specification_missing"
+    assert card["delivery_progress"]["next_action"] and card["delivery_progress"]["next_check_at"] is None
+    assert card["run_id"] is None and "SECRET" not in response.text
+
+    session.add(
+        OrchestrationDecision(
+            org_id=evaluation.org_id,
+            flow_id=flow.id,
+            node_id=evaluation.id,
+            kind="node_dispatched",
+            actor_id="system:orchestration-dispatch",
+            actor_role="engine",
+            actor_kind="service",
+            reason="{}",
+        )
+    )
+    session.add(
+        OrchestrationDecision(
+            org_id=evaluation.org_id,
+            flow_id=flow.id,
+            node_id=evaluation.id,
+            kind="evaluation_evidence_wait",
+            actor_id="system:orchestration-tick",
+            actor_role="engine",
+            actor_kind="service",
+            reason=json.dumps({"attempt": 0, "plan_version": 0, "block_code": "verified_deployment_required", "raw": "SECRET"}),
+        )
+    )
+    await session.flush()
+    response = client.get(read.route(flow.id))
+    card = response.json()["nodes"][0]
+    assert card["delivery_progress"]["stage"] == "evidence_wait"
+    assert card["display_state"] == "stalled" and card["configuration_problem"] is None
+    assert card["delivery_progress"]["blocker"] == "verified_deployment_required"
+    assert card["delivery_progress"]["next_action"] and card["delivery_progress"]["next_check_at"] is None
+    assert "SECRET" not in response.text
+
+    session.add(
+        OrchestrationDecision(
+            org_id=evaluation.org_id,
+            flow_id=flow.id,
+            node_id=evaluation.id,
+            kind="evaluation_evidence_ready",
+            actor_id="system:orchestration-tick",
+            actor_role="engine",
+            actor_kind="service",
+            reason="{}",
+        )
+    )
+    await session.flush()
+    card = client.get(read.route(flow.id)).json()["nodes"][0]
+    assert card["delivery_progress"]["stage"] == "ready" and card["delivery_progress"]["blocker"] is None
+
+
+async def test_graph_does_not_require_issue_for_ready_default_human_evaluation(session, app_with_router):
+    flow = await read.seed_flow(session)
+    evaluation = await read.seed_node(session, flow, node_ref="default-human", kind="eval", state="ready")
+    await read.accept_policy(session, flow)
+    plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
+    plan.plan_document = {**plan.plan_document, "nodes": [{"address": read.address_of(evaluation), "kind": "eval"}]}
+    await session.flush()
+
+    client = read.client_for(app_with_router)
+    response = client.get(read.route(flow.id))
+    assert response.status_code == 200, response.text
+    card = response.json()["nodes"][0]
+    assert card["state"] == "ready" and card["issue_ref"] is None
+    assert card["configuration_problem"] is None
+    assert card["delivery_progress"]["stage"] == "ready"
+    assert card["delivery_progress"]["automation"] == "not_started"
+    assert card["run_id"] is None
+
+    legacy = await read.seed_flow(session, slug="legacy-evaluation")
+    await read.seed_node(session, legacy, node_ref="legacy", kind="eval", state="ready")
+    response = client.get(read.route(legacy.id))
+    assert response.status_code == 200, response.text
+    assert response.json()["nodes"][0]["configuration_problem"] == ("Link an evaluation issue in the plan before this evaluation can run.")
 
 
 @pytest.mark.parametrize("outcome", ["retry_backoff", "scheduled", "attempts_exhausted", "flow_deadline_exhausted"])
