@@ -544,7 +544,7 @@ async def _run_validated_lifecycle(operation, context, phase_state):
             if not outcome.ready:
                 raise LifecycleRefused(
                     "workspace bootstrap has not positively registered readiness"
-                )
+                ) from outcome.refusal
             anchor = await bootstrap_result_anchor(current, context, outcome)
             result.update(
                 await record_artifact(
@@ -594,6 +594,11 @@ async def _run_validated_lifecycle(operation, context, phase_state):
 
             await seal_applied_inventory(operation, context, step_result)
 
+    # Harness deliberately treats an exception as an uncertain provider call.
+    # Preserve its original code locations before that boundary consumes it.
+    from .diagnostics import diagnostic_hook
+
+    hook = diagnostic_hook(hook)
     server = ExecutionRPCServer(
         connect=context.connect,
         provider_call=hook,
