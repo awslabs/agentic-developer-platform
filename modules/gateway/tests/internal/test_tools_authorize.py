@@ -18,6 +18,7 @@ from src.budget.reservations import ReservationOutcome
 from src.internal import tools_authorize as routes
 from src.shared.database import get_db
 from src.shared.models.budget import BudgetUsage
+from src.shared.schemas.auth import TokenContext
 from src.shared.schemas.budget import DenyReason
 
 HUMAN = "00000000-0000-4000-8000-000000000001"
@@ -474,3 +475,63 @@ def test_internal_router_exposes_authorize_once():
     from src.internal.routes import router
 
     assert [route.path for route in router.routes].count("/internal/v1/tools/authorize") == 1
+
+
+def real_bearer_identity(monkeypatch, **overrides):
+    """Each validation builds a fresh TokenContext, as the Cognito validator does in production."""
+    exp = datetime.now(UTC) + timedelta(minutes=5)
+
+    def build():
+        values = dict(
+            user_id="login-subject",
+            org_id="tenant-one",
+            team_id="team-one",
+            department_id="dept-one",
+            account_type="human",
+            cognito_username="login@example.test",
+            expires_at=exp,
+        )
+        values.update(overrides)
+        return TokenContext(**values)
+
+    validator = AsyncMock(side_effect=lambda token: build())
+    user = SimpleNamespace(id=HUMAN, user_kind="human", is_shadow=False, team_id="team-one")
+    member = AsyncMock(return_value=(user, "membership-one", SimpleNamespace(id="team-one")))
+    monkeypatch.setattr(routes, "validate_cognito_jwt", validator)
+    monkeypatch.setattr(routes, "membership", member)
+    return validator
+
+
+def test_bearer_recheck_compares_identity_not_context_object(decision_api, monkeypatch):
+    # TokenContext carries per-request private budget state, so two validations
+    # of one token are never ``==``; the re-check must compare the identity.
+    client, *_ = decision_api
+    validator = real_bearer_identity(monkeypatch)
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers={"x-adp-user-authorization": "Bearer signed-login"})
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["principal"]["user_id"] == HUMAN
+    assert validator.await_count == 2
+    listing = client.post(
+        "/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers={"x-adp-user-authorization": "Bearer signed-login"}
+    )
+    assert listing.status_code == 200, listing.text
+
+
+def test_bearer_recheck_still_refuses_a_changed_identity(decision_api, monkeypatch):
+    client, *_ = decision_api
+    first = TokenContext(
+        user_id="login-subject",
+        org_id="tenant-one",
+        team_id="team-one",
+        department_id="dept-one",
+        account_type="human",
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+    second = first.model_copy(update={"org_id": "tenant-two"})
+    validator = AsyncMock(side_effect=[first, second])
+    user = SimpleNamespace(id=HUMAN, user_kind="human", is_shadow=False, team_id="team-one")
+    monkeypatch.setattr(routes, "validate_cognito_jwt", validator)
+    monkeypatch.setattr(routes, "membership", AsyncMock(return_value=(user, "membership-one", SimpleNamespace(id="team-one"))))
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers={"x-adp-user-authorization": "Bearer signed-login"})
+    assert reply.status_code == 403
+    assert reply.json()["detail"] == "tool authority refused"

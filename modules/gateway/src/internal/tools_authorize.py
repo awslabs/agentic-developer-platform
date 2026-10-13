@@ -73,6 +73,17 @@ def require_facade(request: Request) -> None:
         raise HTTPException(403, "tools facade identity required")
 
 
+def same_principal(current, refreshed) -> bool:
+    """Compare the authenticated identity, not the context object.
+
+    TokenContext carries per-request private state (budget admission timestamps
+    and reservations), so two validations of the same bearer are never ``==``.
+    Comparing the model would refuse every human tool call on the re-check.
+    """
+    fields = ("user_id", "org_id", "team_id", "department_id", "account_type", "auth_source", "cognito_username", "is_admin", "expires_at")
+    return all(getattr(current, name, None) == getattr(refreshed, name, None) for name in fields)
+
+
 async def authenticate_workload(request: Request, runtime):
     try:
         context = await run_in_threadpool(
@@ -146,7 +157,7 @@ async def tools_authorize(
     if body.action in ("recover", "close"):
         if bearer:
             refreshed, owner, refreshed_team = await authenticate_human(request, db)
-            if refreshed != context or owner.id != human_id or refreshed_team != team_id:
+            if not same_principal(context, refreshed) or owner.id != human_id or refreshed_team != team_id:
                 raise HTTPException(403, "tool authority refused")
         elif (await authenticate_crew(request) if crew else await authenticate_workload(request, runtime)) != context:
             raise HTTPException(404, "unknown_run")
@@ -232,7 +243,7 @@ async def tools_authorize(
             raise HTTPException(403, "tool authority refused")
     if bearer:
         refreshed, owner, refreshed_team = await authenticate_human(request, db)
-        if refreshed != context or owner.id != human_id or refreshed_team != team_id:
+        if not same_principal(context, refreshed) or owner.id != human_id or refreshed_team != team_id:
             raise HTTPException(403, "tool authority refused")
     elif (await authenticate_crew(request) if crew else await authenticate_workload(request, runtime)) != context:
         raise HTTPException(404, "unknown_run")
