@@ -20,6 +20,29 @@ MAX_PAYLOAD = 65536
 MAX_ENVELOPE = 128 * 1024
 MAX_SCAN_ARCHIVE = 16 * 1024 * 1024
 PREFIX = "deployment-evidence/v1"
+# Workflows whose deployment context and components whose release receipts the
+# engine reads from this store (#7624). A name outside these sets is refused by
+# both the publisher and the reader, so adding a workflow here is a reviewed step.
+CONTEXT_WORKFLOWS = frozenset(
+    {
+        "gateway-deploy.yml",
+        "run-gateway-migrations.yml",
+        "security-scan.yml",
+        "tools-interceptor-deploy.yml",
+        "tools-facade-deploy.yml",
+        "tools-platform-deploy.yml",
+    }
+)
+RELEASE_COMPONENTS = frozenset(
+    {
+        "gateway-backend",
+        "gateway-frontend",
+        "gateway-migrations",
+        "tools-interceptor",
+        "tools-facade",
+        "tools-platform",
+    }
+)
 
 
 def bucket_name(account, environment):
@@ -32,10 +55,10 @@ def object_key(repository_id, run_id, attempt, kind, name):
     if any(type(v) is not int or v <= 0 for v in (repository_id, run_id, attempt)):
         raise ValueError("invalid evidence run identity")
     if kind == "context":
-        if name not in {"gateway-deploy.yml", "run-gateway-migrations.yml", "security-scan.yml"}:
+        if name not in CONTEXT_WORKFLOWS:
             raise ValueError("unsupported context workflow")
     elif kind == "release":
-        if name not in {"gateway-backend", "gateway-frontend", "gateway-migrations"}:
+        if name not in RELEASE_COMPONENTS:
             raise ValueError("unsupported release component")
     elif kind == "repository-artifact":
         if name not in {"scan", "cleanup", "reconciliation"}:

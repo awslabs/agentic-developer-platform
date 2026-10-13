@@ -154,8 +154,20 @@ async def test_interceptor_context_producer_is_adopted_by_workflow_consumer(prov
     document = yaml.load((root / path).read_text(), Loader=yaml.BaseLoader)
     steps = document["jobs"]["deploy"]["steps"]
     upload = next(step for step in steps if step.get("name") == "Publish deployment workflow context")
-    assert upload["uses"] == "actions/upload-artifact@v4"
-    provider.context_artifact_name = upload["with"]["name"].replace("${{ github.run_attempt }}", "1")
+    # Deployment evidence is published to the signed S3 store, never to GitHub artifacts (#7624).
+    assert "uses" not in upload and document["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert upload["run"].endswith(
+        'publish-deployment-evidence.py" context tools-interceptor-deploy.yml "$RUNNER_TEMP/adp-deployment-context/deployment-context.json"'
+    )
+    reference = "s3://adp-dev-deployment-evidence-123456789012/deployment-evidence/v1/17/42/1/context/tools-interceptor-deploy.yml.json?versionId=one"
+    reads = []
+
+    def read_evidence(**expected):
+        reads.append(expected)
+        payload = json.dumps(provider.document).encode()
+        return payload, hashlib.sha256(payload).hexdigest(), reference
+
+    provider.provider.evidence_store = SimpleNamespace(read=read_evidence)
     correlation = "c" * 64 if event == "workflow_dispatch" else ""
     revision = APPROVED if event == "workflow_dispatch" else SOURCE
     env = {
@@ -185,6 +197,7 @@ async def test_interceptor_context_producer_is_adopted_by_workflow_consumer(prov
     provider.definition = replace(
         provider.definition,
         dispatch_revision=revision,
+        evidence_transport="s3-oidc-v1",
         defaults={name: value["default"] for name, value in document["on"]["workflow_dispatch"]["inputs"].items()},
     )
     provider.target = SimpleNamespace(account_id="123456789012", region="us-east-1", resource_kind="lambda-function", resource_id=arn)
@@ -201,7 +214,8 @@ async def test_interceptor_context_producer_is_adopted_by_workflow_consumer(prov
     assert not incomplete
     assert result is not None and result.run_id == 42 and result.conclusion == "success"
     assert result.context.source_revision == SOURCE and result.context.workflow_revision == revision
-    assert result.context.resource_id == arn and result.artifact_id == 77
+    assert result.context.resource_id == arn and result.artifact_id is None and result.artifact_ref == reference
+    assert reads[0]["name"] == "tools-interceptor-deploy.yml" and reads[0]["kind"] == "context"
 
 
 @pytest.mark.parametrize("field,value", [("account_id", "999999999999"), ("source_revision", "c" * 40), ("run_id", 99), ("repository_id", 99)])
