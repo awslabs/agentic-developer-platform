@@ -21,7 +21,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.proxy.mantle_auth import MantleAuthError, SigV4MantleAuth, make_mantle_auth
-from src.proxy.mantle_service import MantlePassthroughService, MantleResponse
+from src.proxy.mantle_service import MantlePassthroughService, MantleResponse, MantleUpstreamError
 from src.proxy.model_resolver import ModelResolver
 from src.proxy.routes import get_mantle_service, get_token_context, router, set_mantle_service, set_model_resolver
 from src.shared.schemas.auth import TokenContext
@@ -92,7 +92,7 @@ def make_service(handler, *, no_log: bool = True) -> MantlePassthroughService:
     svc = MantlePassthroughService(StubAuth(), "https://bedrock-mantle.us-east-1.api.aws", http_client=client)
     if no_log:
         # Metering hits the DB; silence it for pure-passthrough tests.
-        svc._log_usage = AsyncMock()  # type: ignore[method-assign]
+        svc._log_usage = AsyncMock(return_value=True)  # type: ignore[method-assign]
     return svc
 
 
@@ -183,7 +183,7 @@ class TestMantlePassthrough:
         auth = SigV4MantleAuth("us-east-1", session=_fake_session())
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         svc = MantlePassthroughService(auth, "https://bedrock-mantle.us-east-1.api.aws", http_client=client)
-        svc._log_usage = AsyncMock()  # type: ignore[method-assign]
+        svc._log_usage = AsyncMock(return_value=True)  # type: ignore[method-assign]
         await svc.create_response(body, token_context, stream=False, model="openai.gpt-5.5")
 
         assert captured["auth"].startswith("AWS4-HMAC-SHA256 ")
@@ -248,10 +248,11 @@ class TestMantlePassthrough:
         ]
         captured = {}
 
-        async def spy(context, model, usage, latency_ms, status_code, request_id, agent_run_id, *, routing_decision=None):
+        async def spy(context, model, usage, latency_ms, status_code, request_id, agent_run_id, *, routing_decision=None, **kwargs):
             captured["usage"] = dict(usage)
             captured["model"] = model
             captured["status"] = status_code
+            return True
 
         def handler(request: httpx.Request) -> httpx.Response:
             return httpx.Response(200, stream=httpx.ByteStream(b"".join(chunks)))
@@ -274,7 +275,8 @@ class TestMantlePassthrough:
         with caplog.at_level("DEBUG"):
             # Make get_session_factory blow up so the warning branch logs.
             with patch("src.proxy.mantle_service.get_session_factory", side_effect=RuntimeError("no db")):
-                await svc.create_response(b"{}", token_context, stream=False, model="openai.gpt-5.5")
+                with pytest.raises(MantleUpstreamError, match="mantle upstream error"):
+                    await svc.create_response(b"{}", token_context, stream=False, model="openai.gpt-5.5")
         assert SIGV4_SECRET_KEY not in caplog.text
 
     async def test_metering_records_openai_model(self, token_context):

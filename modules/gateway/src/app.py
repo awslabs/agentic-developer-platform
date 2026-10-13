@@ -7,6 +7,7 @@ from importlib import import_module
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from src.admin.middleware import create_request_logging_middleware
 from src.agentauth.model_identity import AgentModelIdentityMiddleware
@@ -248,9 +249,26 @@ UNIT_MODULES = [
 ]
 
 
+class ShutdownAdmissionMiddleware:
+    def __init__(self, app: ASGIApp, gateway: FastAPI) -> None:
+        self.app = app
+        self.gateway = gateway
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and getattr(self.gateway.state, "shutting_down", False):
+            response = JSONResponse(
+                status_code=503,
+                content={"error": "gateway_shutting_down", "message": "Gateway is draining model usage settlements."},
+            )
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("BedrockGateway starting up", extra={"event": "startup"})
+    app.state.shutting_down = False
 
     # Issue #2918: Only run create_all when BG_DB_AUTO_CREATE=true (local dev).
     # In deployed environments, alembic migrations are the single source of truth.
@@ -338,6 +356,10 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        app.state.shutting_down = True
+        from src.proxy.mantle_service import drain_usage_finalizers
+
+        await drain_usage_finalizers()
         notifications_task.cancel()
         with suppress(asyncio.CancelledError):
             await notifications_task
@@ -445,6 +467,7 @@ def create_app() -> FastAPI:
     # budget and rate-limit middleware access it.
     app.add_middleware(TokenContextMiddleware)
     logger.info("Token context middleware enabled")
+    app.add_middleware(ShutdownAdmissionMiddleware, gateway=app)
     # Outermost: every admission/settlement path sees one server-owned identity.
     app.add_middleware(RequestIdentityMiddleware)
 

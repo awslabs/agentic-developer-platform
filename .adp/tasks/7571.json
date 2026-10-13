@@ -1,0 +1,665 @@
+{
+  "version": 2,
+  "issue": 7571,
+  "updated_at": "2026-10-13T12:46:14.219Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "gateway-completion",
+      "title": "Make completed model responses depend on recorded usage",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "gateway-shutdown",
+      "title": "Keep settlement safe when the gateway shuts down",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "worker-budget",
+      "title": "Let workers wait safely for temporary budget holds",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "worker-integration",
+      "title": "Prove budget waits reach running model clients",
+      "status": "done",
+      "taskIds": [
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "review-repair",
+      "title": "Preserve truthful completion and safe retries on the current base",
+      "status": "done",
+      "taskIds": [
+        "review-repair"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "review-verification",
+      "title": "Verify the repair batch without weakening checks",
+      "status": "done",
+      "taskIds": [
+        "review-verification"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "controller-delivery",
+      "title": "Deliver the independently verified PR through the controller",
+      "status": "open",
+      "taskIds": [
+        "controller-delivery"
+      ],
+      "completed": 0,
+      "total": 1
+    },
+    {
+      "id": "claude-settlement-refusal",
+      "title": "Prevent Claude from replaying completed model operations after accounting fails",
+      "status": "done",
+      "taskIds": [
+        "R1-c1",
+        "R1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-gate-compatibility",
+      "title": "Keep legacy evaluation approvals compatible with evidence-bound gates",
+      "status": "done",
+      "taskIds": [
+        "CI8-c1",
+        "CI8-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "current-base-gates",
+      "title": "Reconcile gate compatibility with current-base safeguards",
+      "status": "done",
+      "taskIds": [
+        "R2-c1",
+        "R2-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "base-refusal-regressions",
+      "title": "Preserve gate refusal coverage on the refreshed base",
+      "status": "done",
+      "taskIds": [
+        "base-refresh-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Gate streamed and ordinary gateway completion on durable usage settlement",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/proxy/mantle_service.py",
+        "modules/gateway/src/proxy/service.py"
+      ],
+      "note": "Previously completed settlement repair retained; unchanged.",
+      "planStep": {
+        "id": "gateway-completion",
+        "title": "Make completed model responses depend on recorded usage"
+      },
+      "commits": [
+        "347b9d4"
+      ],
+      "started_at": "2026-10-13T06:02:41.919Z",
+      "finished_at": "2026-10-13T06:20:53.448Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed settlement repair retained; unchanged."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Drain registered usage finalizers before gateway shutdown closes clients",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py"
+      ],
+      "note": "Previously completed shutdown and request-identity repair retained; unchanged.",
+      "planStep": {
+        "id": "gateway-completion",
+        "title": "Make completed model responses depend on recorded usage"
+      },
+      "commits": [
+        "a86d2df"
+      ],
+      "started_at": "2026-10-13T06:20:53.448Z",
+      "finished_at": "2026-10-13T06:24:14.897Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed shutdown and request-identity repair retained; unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway proxy unit tests for committed receipts and completion ordering",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy"
+      ],
+      "note": "Prior completion-ordering evidence retained; not rerun for this test-only conflict resolution.",
+      "planStep": {
+        "id": "gateway-completion",
+        "title": "Make completed model responses depend on recorded usage"
+      },
+      "started_at": "2026-10-13T06:20:53.448Z",
+      "finished_at": "2026-10-13T06:20:53.448Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion-ordering evidence retained; not rerun for this test-only conflict resolution."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run gateway fault tests for settlement failure, interrupted stream and replayed receipt",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy"
+      ],
+      "note": "Prior settlement-fault and SQLite replay evidence retained. No new live termination or accounting-race qualification is claimed.",
+      "planStep": {
+        "id": "gateway-completion",
+        "title": "Make completed model responses depend on recorded usage"
+      },
+      "commits": [
+        "63f624d"
+      ],
+      "started_at": "2026-10-13T06:24:14.897Z",
+      "finished_at": "2026-10-13T06:26:10.997Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Prior settlement-fault and SQLite replay evidence retained. No new live termination or accounting-race qualification is claimed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect shutdown drain to active gateway stream finalization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py",
+        "modules/gateway/src/proxy/mantle_service.py",
+        "modules/gateway/src/proxy/service.py"
+      ],
+      "note": "Previously completed finalizer integration retained; unchanged.",
+      "planStep": {
+        "id": "gateway-shutdown",
+        "title": "Keep settlement safe when the gateway shuts down"
+      },
+      "started_at": "2026-10-13T06:24:14.897Z",
+      "finished_at": "2026-10-13T06:24:14.897Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed finalizer integration retained; unchanged."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run lifespan integration test with completed stream and pending settlement",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/proxy/test_stream_settlement_on_shutdown.py"
+      ],
+      "note": "Prior synthetic lifespan, cancellation, timeout, admission, and identity evidence retained; not live rollout evidence.",
+      "planStep": {
+        "id": "gateway-shutdown",
+        "title": "Keep settlement safe when the gateway shuts down"
+      },
+      "started_at": "2026-10-13T06:24:14.897Z",
+      "finished_at": "2026-10-13T06:24:14.897Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic lifespan, cancellation, timeout, admission, and identity evidence retained; not live rollout evidence."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wait and retry only exact pre-provider budget-hold denials within a deadline",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/sigv4-proxy.ts"
+      ],
+      "note": "Previously completed budget-wait behavior retained; unchanged.",
+      "planStep": {
+        "id": "worker-budget",
+        "title": "Let workers wait safely for temporary budget holds"
+      },
+      "commits": [
+        "90d53aa"
+      ],
+      "started_at": "2026-10-13T06:26:10.997Z",
+      "finished_at": "2026-10-13T06:31:56.082Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed budget-wait behavior retained; unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose bounded budget-wait progress through the installed model transport",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/sigv4-proxy.ts"
+      ],
+      "note": "Previously completed authenticated progress integration retained; unchanged.",
+      "planStep": {
+        "id": "worker-budget",
+        "title": "Let workers wait safely for temporary budget holds"
+      },
+      "commits": [
+        "cd7850b"
+      ],
+      "started_at": "2026-10-13T06:31:56.082Z",
+      "finished_at": "2026-10-13T06:38:30.432Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed authenticated progress integration retained; unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run worker transport tests for hold denial followed by admitted success",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/sigv4-proxy.lifecycle.test.ts"
+      ],
+      "note": "Prior loopback transport evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "worker-budget",
+        "title": "Let workers wait safely for temporary budget holds"
+      },
+      "started_at": "2026-10-13T06:31:56.082Z",
+      "finished_at": "2026-10-13T06:31:56.082Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Prior loopback transport evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run worker negative tests for deadline, abort, expired authority and ordinary provider errors",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/sigv4-proxy.lifecycle.test.ts"
+      ],
+      "note": "Prior 47-test proxy result retained; no worker transport changes in this batch.",
+      "planStep": {
+        "id": "worker-budget",
+        "title": "Let workers wait safely for temporary budget holds"
+      },
+      "started_at": "2026-10-13T06:38:30.432Z",
+      "finished_at": "2026-10-13T06:38:30.432Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Prior 47-test proxy result retained; no worker transport changes in this batch."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Preserve budget-wait behavior through the worker model client path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/sigv4-proxy.ts"
+      ],
+      "note": "Published SDK-compatible accounting refusal and budget-wait integration retained; unchanged.",
+      "planStep": {
+        "id": "worker-integration",
+        "title": "Prove budget waits reach running model clients"
+      },
+      "commits": [
+        "95c55fe",
+        "3513fbe"
+      ],
+      "started_at": "2026-10-13T06:38:30.432Z",
+      "finished_at": "2026-10-13T06:57:28.276Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Published SDK-compatible accounting refusal and budget-wait integration retained; unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run installed-worker integration test for budget denial then success",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/codex-harness/test/sdk-budget-wait.mjs",
+        ".github/workflows/codex-harness-tests.yml"
+      ],
+      "note": "Prior installed-SDK integration and harness evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "worker-integration",
+        "title": "Prove budget waits reach running model clients"
+      },
+      "commits": [
+        "397ccc4"
+      ],
+      "started_at": "2026-10-13T06:57:28.276Z",
+      "finished_at": "2026-10-13T06:57:28.276Z",
+      "run_id": "e1685bbe-3a7f-53a2-a731-53ffb13af833",
+      "attempt": 1,
+      "checkpoint_note": "Prior installed-SDK integration and harness evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "review-repair",
+      "kind": "code",
+      "criterion": "AC-01, AC-02 and current-base compatibility",
+      "title": "Repair confirmed completion, transport, and merge-integration defects",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Published repair batch retained. Subsequent base-conflict resolutions are recorded separately.",
+      "planStep": {
+        "id": "review-repair",
+        "title": "Preserve truthful completion and safe retries on the current base"
+      },
+      "started_at": "2026-10-13T11:18:28.150Z",
+      "finished_at": "2026-10-13T11:18:28.150Z",
+      "run_id": "29c529e4-92f9-5ad1-9da0-d4c3dc99fc6c",
+      "attempt": 1,
+      "checkpoint_note": "Published repair batch retained. Subsequent base-conflict resolutions are recorded separately."
+    },
+    {
+      "id": "review-verification",
+      "kind": "test",
+      "criterion": "Affected behavior and reported CI failures",
+      "title": "Verify repairs and reproduce the relevant CI test selections",
+      "status": "done",
+      "covers": [
+        "review-repair"
+      ],
+      "files": [],
+      "note": "Prior gateway, authorization, control, and coverage evidence retained. Current combined-revision verification is recorded separately.",
+      "planStep": {
+        "id": "review-verification",
+        "title": "Verify the repair batch without weakening checks"
+      },
+      "started_at": "2026-10-13T11:18:28.150Z",
+      "finished_at": "2026-10-13T11:18:28.150Z",
+      "run_id": "29c529e4-92f9-5ad1-9da0-d4c3dc99fc6c",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway, authorization, control, and coverage evidence retained. Current combined-revision verification is recorded separately."
+    },
+    {
+      "id": "controller-delivery",
+      "kind": "infra",
+      "criterion": "Required current-head CI and guarded merge",
+      "title": "Publish verified repairs, pass required CI, and confirm merge",
+      "status": "open",
+      "covers": [
+        "review-repair",
+        "review-verification",
+        "CI8-c1",
+        "CI8-t1",
+        "R2-c1",
+        "R2-t1",
+        "base-refresh-t1"
+      ],
+      "files": [],
+      "note": "Controller-owned. Repairs through e85173d are published. The prepared merge with 69040b1 has its content conflict resolved and needs independent inspection, index finalization, publication, required CI, and confirmed merge.",
+      "planStep": {
+        "id": "controller-delivery",
+        "title": "Deliver the independently verified PR through the controller"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Controller-owned. Repairs through e85173d are published. The prepared merge with 69040b1 has its content conflict resolved and needs independent inspection, index finalization, publication, required CI, and confirmed merge."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "R1: no replay after provider execution and accounting refusal",
+      "title": "Make accounting refusal terminal for both installed model clients",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/sigv4-proxy.ts"
+      ],
+      "note": "Published x-should-retry: false repair retained unchanged.",
+      "planStep": {
+        "id": "claude-settlement-refusal",
+        "title": "Prevent Claude from replaying completed model operations after accounting fails"
+      },
+      "started_at": "2026-10-13T11:27:24.840Z",
+      "finished_at": "2026-10-13T11:27:24.840Z",
+      "run_id": "29c529e4-92f9-5ad1-9da0-d4c3dc99fc6c",
+      "attempt": 1,
+      "checkpoint_note": "Published x-should-retry: false repair retained unchanged."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "R1: installed-Claude regression and Codex compatibility",
+      "title": "Verify terminal accounting refusal through both installed SDKs",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/tests/sdk-settlement-refusal.mjs",
+        "modules/agent-factory/agent/src/sigv4-proxy.lifecycle.test.ts",
+        ".github/workflows/agent-control-ci.yml"
+      ],
+      "note": "Prior installed-Claude red/green regression and installed-Codex no-replay evidence retained; not rerun in this batch.",
+      "planStep": {
+        "id": "claude-settlement-refusal",
+        "title": "Prevent Claude from replaying completed model operations after accounting fails"
+      },
+      "started_at": "2026-10-13T11:27:24.840Z",
+      "finished_at": "2026-10-13T11:27:24.840Z",
+      "run_id": "29c529e4-92f9-5ad1-9da0-d4c3dc99fc6c",
+      "attempt": 1,
+      "checkpoint_note": "Prior installed-Claude red/green regression and installed-Codex no-replay evidence retained; not rerun in this batch."
+    },
+    {
+      "id": "CI8-c1",
+      "kind": "code",
+      "criterion": "Required shard-8 failure: preserve legacy evaluation compatibility without bypassing managed evidence checks",
+      "title": "Restore legacy evaluation preview and approval while retaining evidence-bound gate checks",
+      "status": "done",
+      "covers": [
+        "review-repair"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/evaluation_plan.py",
+        "modules/gateway/src/orchestration/gate_execution.py",
+        "modules/gateway/src/orchestration/tick.py"
+      ],
+      "note": "Published compatibility repair and subsequent policy-history safeguards retained; no production edits in this refresh.",
+      "planStep": {
+        "id": "ci-gate-compatibility",
+        "title": "Keep legacy evaluation approvals compatible with evidence-bound gates"
+      },
+      "started_at": "2026-10-13T12:22:05.894Z",
+      "finished_at": "2026-10-13T12:22:05.894Z",
+      "run_id": "29c529e4-92f9-5ad1-9da0-d4c3dc99fc6c",
+      "attempt": 1,
+      "checkpoint_note": "Published compatibility repair and subsequent policy-history safeguards retained; no production edits in this refresh."
+    },
+    {
+      "id": "CI8-t1",
+      "kind": "test",
+      "criterion": "Reproduce the failed gateway cases and verify legacy success plus managed-gate refusals",
+      "title": "Verify evaluation compatibility and authorization safeguards in the affected CI selection",
+      "status": "done",
+      "covers": [
+        "CI8-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_engine_execution.py",
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Legacy-flow and managed-refusal cases passed again in the current 83-test selection. Prior full-shard evidence and its packaging-fixture limitation remain unchanged.",
+      "planStep": {
+        "id": "ci-gate-compatibility",
+        "title": "Keep legacy evaluation approvals compatible with evidence-bound gates"
+      },
+      "started_at": "2026-10-13T12:22:05.894Z",
+      "finished_at": "2026-10-13T12:22:05.894Z",
+      "run_id": "29c529e4-92f9-5ad1-9da0-d4c3dc99fc6c",
+      "attempt": 1,
+      "checkpoint_note": "Legacy-flow and managed-refusal cases passed again in the current 83-test selection. Prior full-shard evidence and its packaging-fixture limitation remain unchanged."
+    },
+    {
+      "id": "R2-c1",
+      "kind": "code",
+      "criterion": "R2: resolve the prepared merge without losing policy-history, retained-evidence, archive, or legacy-compatibility behavior",
+      "title": "Reconcile duplicate legacy-gate handling with current-base safeguards",
+      "status": "done",
+      "covers": [
+        "CI8-c1"
+      ],
+      "files": [
+        "modules/gateway/src/orchestration/evaluation_plan.py",
+        "modules/gateway/src/orchestration/gate_execution.py",
+        "modules/gateway/src/orchestration/tick.py"
+      ],
+      "note": "Published in e85173d. The shared history-aware helper and archive safeguards are retained without further production changes.",
+      "planStep": {
+        "id": "current-base-gates",
+        "title": "Reconcile gate compatibility with current-base safeguards"
+      },
+      "started_at": "2026-10-13T12:40:22.185Z",
+      "finished_at": "2026-10-13T12:40:22.185Z",
+      "run_id": "29c529e4-92f9-5ad1-9da0-d4c3dc99fc6c",
+      "attempt": 1,
+      "checkpoint_note": "Published in e85173d. The shared history-aware helper and archive safeguards are retained without further production changes."
+    },
+    {
+      "id": "R2-t1",
+      "kind": "test",
+      "criterion": "R2: verify combined legacy approval, managed-gate refusal, policy-history protection, and archived-flow paths",
+      "title": "Verify the resolved gate and archive behavior without weakening checks",
+      "status": "done",
+      "covers": [
+        "R2-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Prior 92-test and 202-test selections retained. Policy-history-without-binding and archive-after-preview regressions passed again in the current gate selection.",
+      "planStep": {
+        "id": "current-base-gates",
+        "title": "Reconcile gate compatibility with current-base safeguards"
+      },
+      "started_at": "2026-10-13T12:40:22.185Z",
+      "finished_at": "2026-10-13T12:40:22.185Z",
+      "run_id": "29c529e4-92f9-5ad1-9da0-d4c3dc99fc6c",
+      "attempt": 1,
+      "checkpoint_note": "Prior 92-test and 202-test selections retained. Policy-history-without-binding and archive-after-preview regressions passed again in the current gate selection."
+    },
+    {
+      "id": "base-refresh-t1",
+      "kind": "test",
+      "criterion": "Resolve the assigned test conflict against base 69040b1 while preserving both branches’ regression coverage",
+      "title": "Reconcile and verify gate regressions on the refreshed base",
+      "status": "done",
+      "covers": [
+        "CI8-c1",
+        "R2-c1",
+        "R2-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Mechanically combined all nine refusal scenarios without dropping assertions. All 83 tests in the evaluation-controller and engine-execution suites passed with locked Python 3.12 dependencies. Ruff lint, format, conflict-marker, and diff checks passed. No production code was manually changed; controller-owned staging and CI remain pending.",
+      "planStep": {
+        "id": "base-refusal-regressions",
+        "title": "Preserve gate refusal coverage on the refreshed base"
+      },
+      "started_at": "2026-10-13T12:46:14.219Z",
+      "finished_at": "2026-10-13T12:46:14.219Z",
+      "run_id": "29c529e4-92f9-5ad1-9da0-d4c3dc99fc6c",
+      "attempt": 1,
+      "checkpoint_note": "Mechanically combined all nine refusal scenarios without dropping assertions. All 83 tests in the evaluation-controller and engine-execution suites passed with locked Python 3.12 dependencies. Ruff lint, format, conflict-marker, and diff checks passed. No production code was manually changed; controller-owned staging and CI remain pending."
+    }
+  ]
+}

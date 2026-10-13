@@ -23,6 +23,14 @@ from src.shared.schemas.auth import TokenContext
 from tests.proxy.conftest import MockBedrockClient, MockPoolService
 
 
+@pytest.fixture(autouse=True)
+def confirmed_receipt(monkeypatch):
+    async def confirm_usage(self, **kwargs):
+        return True
+
+    monkeypatch.setattr(ProxyService, "_log_usage", confirm_usage)
+
+
 @pytest.fixture
 def mock_token_context() -> TokenContext:
     """Create a mock token context for testing."""

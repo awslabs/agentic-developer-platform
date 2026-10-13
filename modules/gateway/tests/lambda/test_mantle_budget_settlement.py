@@ -128,21 +128,34 @@ async def test_absent_usage_does_not_fabricate_settled_zero(metering, stream):
     writer, usage_service, _ = metering
     svc, _, client = await invoke(stream, usage=False)
     async with client:
-        result = await svc.create_response(b"{}", context(), stream=stream, model="openai.gpt-5.5", request_id="no-usage")
         if stream:
-            _ = [chunk async for chunk in result]
+            result = await svc.create_response(b"{}", context(), stream=True, model="openai.gpt-5.5", request_id="no-usage")
+            payload = b"".join([chunk async for chunk in result])
+            assert b"response.completed" not in payload
+            assert b"usage_settlement_unconfirmed" in payload
+        else:
+            with pytest.raises(mantle_service.MantleUpstreamError) as failure:
+                await svc.create_response(b"{}", context(), stream=False, model="openai.gpt-5.5", request_id="no-usage")
+            assert failure.value.status_code == 502
+            assert json.loads(failure.value.content)["error"] == "usage_settlement_unconfirmed"
+            assert json.loads(failure.value.content)["retryable"] is False
     await flush_chat_logs()
     writer.write_log.assert_not_awaited()
     usage_service.log_request.assert_awaited_once()
+    assert mantle_service.reconcile_budget_reservation.await_args.kwargs["retain_failed_bound"] is True
 
 
-async def test_usage_db_failure_still_emits_settlement_event(metering):
+async def test_usage_db_failure_withholds_success_but_emits_settlement_event(metering):
     writer, usage_service, _ = metering
     usage_service.log_request.side_effect = RuntimeError("database temporarily unavailable")
-    svc, wire, client = await invoke(False)
+    svc, _, client = await invoke(False)
     async with client:
-        result = await svc.create_response(b"{}", context(), stream=False, model="openai.gpt-5.5", request_id="db-down")
-    assert result.content == wire
+        with pytest.raises(mantle_service.MantleUpstreamError) as failure:
+            await svc.create_response(b"{}", context(), stream=False, model="openai.gpt-5.5", request_id="db-down")
+    assert failure.value.status_code == 502
+    assert json.loads(failure.value.content)["error"] == "usage_settlement_unconfirmed"
+    assert json.loads(failure.value.content)["retryable"] is False
+    assert mantle_service.reconcile_budget_reservation.await_args.kwargs["retain_failed_bound"] is True
     await flush_chat_logs()
     writer.write_log.assert_awaited_once()
 

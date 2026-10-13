@@ -416,6 +416,7 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
             human_evaluation,
             human_gate_evidence,
             latest_human_gate_evidence,
+            legacy_worker_gate,
             managed_evaluation,
             predecessor_deployments,
             record_human_gate_evidence,
@@ -451,8 +452,12 @@ async def _advance_node(session: AsyncSession, candidate: _Candidate, report: Ti
             await _record_evaluation_wait(session, evaluation, None)
 
     if candidate.kind == NodeKind.EVAL.value and candidate.observed_state == NodeState.AWAITING_GATE.value:
-        if human is None:
+        if evaluation is None or evaluation.org_id != candidate.org_id:
             report.blocked[candidate.node_id] = ["evaluation_human_contract_changed"]
+            return
+        if human is None:
+            if not await legacy_worker_gate(session, evaluation):
+                report.blocked[candidate.node_id] = ["evaluation_human_contract_changed"]
             return
         _, bound = await latest_human_gate_evidence(session, evaluation)
         if bound != evidence:

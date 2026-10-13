@@ -622,7 +622,18 @@ async def answer_human_gate(ctx, db, preview, *, authorized=True):
 
 
 @pytest.mark.parametrize(
-    "fault", ["missing_preview", "predecessor_changed", "plan_changed", "empty_policy", "proposed_policy", "policy_removed", "unauthorized"]
+    "fault",
+    [
+        "missing_preview",
+        "predecessor_changed",
+        "plan_changed",
+        "empty_policy",
+        "proposed_policy",
+        "policy_removed",
+        "policy_null",
+        "evidence_removed",
+        "unauthorized",
+    ],
 )
 async def test_human_approval_refuses_stale_or_unauthorized_gate(reviewable_human_gate, fault):
     from src.orchestration.gate_execution import prepare_gate_execution
@@ -663,6 +674,13 @@ async def test_human_approval_refuses_stale_or_unauthorized_gate(reviewable_huma
                 document["execution_policy"] = {}
             plan.plan_document = document
             await db.flush()
+        elif fault == "policy_null":
+            plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+            plan.plan_document = {**plan.plan_document, "execution_policy": None}
+            await db.flush()
+        elif fault == "evidence_removed":
+            await db.delete(await db.get(OrchestrationDecision, preview["evidence_id"]))
+            await db.flush()
         result, access = await answer_human_gate(ctx, db, preview, authorized=fault != "unauthorized")
         expected = GateAnswerStatus.REFUSED_NO_PERMISSION if fault == "unauthorized" else GateAnswerStatus.REFUSED_STALE_PLAN
         assert result.status is expected
@@ -689,6 +707,65 @@ async def test_human_approval_refuses_stale_or_unauthorized_gate(reviewable_huma
                 )
             )
         )
+
+
+async def test_policy_history_prevents_legacy_gate_without_retained_evidence(reviewable_human_gate):
+    from src.orchestration.gate_execution import prepare_gate_execution
+    from src.orchestration.tick import run_tick
+
+    ctx = reviewable_human_gate
+    async with ctx.factory() as db:
+        gate = await db.get(OrchestrationNode, ctx.eval_id)
+        original_preview = await prepare_gate_execution(db, gate=gate, actor=None)
+        original_plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        original_plan.superseded_at = datetime.now(UTC)
+        amended = OrchestrationAcceptedPlan(
+            org_id=original_plan.org_id,
+            flow_id=original_plan.flow_id,
+            version=original_plan.version + 1,
+            plan_document={key: value for key, value in original_plan.plan_document.items() if key != "execution_policy"},
+            plan_hash="f" * 64,
+            accepted_by_decision_id=original_plan.accepted_by_decision_id,
+        )
+        db.add(amended)
+        await db.delete(await db.get(OrchestrationDecision, original_preview["evidence_id"]))
+        await db.commit()
+        ctx.plan = amended
+
+        preview = await prepare_gate_execution(db, gate=gate, actor=None)
+        assert preview["ready"] is False
+        assert preview["evidence_id"] is None
+        report = await run_tick(db)
+        assert report.success
+        assert report.blocked[gate.id] == ["evaluation_human_contract_changed"]
+        result, access = await answer_human_gate(ctx, db, preview)
+        assert result.status is GateAnswerStatus.REFUSED_STALE_PLAN
+        assert "evaluation_gate_evidence_not_reviewed" in result.message
+        access.check_permission.assert_awaited_once()
+        await db.commit()
+
+    async with ctx.factory() as db:
+        assert (await db.get(OrchestrationNode, ctx.eval_id)).state == "awaiting_gate"
+        assert (await db.get(OrchestrationNode, ctx.next_id)).state == "pending"
+
+
+async def test_archived_flow_refuses_reviewed_evaluation_gate(reviewable_human_gate):
+    from src.orchestration.compile import PolicyNotAcceptableError
+    from src.orchestration.gate_execution import authorize_gate_execution, prepare_gate_execution
+
+    ctx = reviewable_human_gate
+    async with ctx.factory() as db:
+        gate = await db.get(OrchestrationNode, ctx.eval_id)
+        preview = await prepare_gate_execution(db, gate=gate, actor=None)
+        assert preview["ready"] is True
+        flow = await db.get(OrchestrationFlow, gate.flow_id)
+        flow.archived_at = datetime.now(UTC)
+        await db.commit()
+
+        with pytest.raises(PolicyNotAcceptableError, match="Unarchive this flow"):
+            await authorize_gate_execution(db, gate=gate, actor=None, reviewed=preview)
+        assert gate.state == "awaiting_gate"
+        assert (await db.get(OrchestrationNode, ctx.next_id)).state == "pending"
 
 
 async def test_changed_human_evidence_refreshes_gate_before_approval(reviewable_human_gate):

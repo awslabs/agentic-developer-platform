@@ -39,6 +39,7 @@ from src.proxy.schemas import (
 )
 from src.proxy.stream_handler import StreamHandler
 from src.shared.database import get_session_factory
+from src.shared.exceptions import BedrockGatewayError
 from src.shared.interfaces.pool import IPoolService
 from src.shared.interfaces.proxy import IProxyService
 from src.shared.logging import get_logger
@@ -476,17 +477,33 @@ class ProxyService(IProxyService):
     # Usage Logging (Issue #992)
     # =========================================================================
 
-    async def _log_usage(self, **kwargs) -> None:
-        capture = kwargs.get("pricing_capture")
-        if capture is None or capture.routing is None:
-            await self._log_usage_impl(**kwargs)
-            return
-        # A disconnect may arrive after measured usage while pricing or usage
-        # persistence is awaiting I/O. Keep this one request's completion alive;
-        # the logging wrapper awaits it before emitting the durable S3 event.
-        task = asyncio.create_task(self._log_usage_impl(**kwargs), name=f"pricing_finalize_{capture.request_id}")
-        capture.finalization_task = task
-        await asyncio.shield(task)
+    async def _log_usage(self, **kwargs) -> bool:
+        try:
+            capture = kwargs.get("pricing_capture")
+            if capture is None or capture.routing is None:
+                return await self._log_usage_impl(**kwargs)
+            # A disconnect may arrive after measured usage while pricing or usage
+            # persistence is awaiting I/O. Keep this one request's completion alive;
+            # the logging wrapper awaits it before emitting the durable S3 event.
+            from src.proxy.mantle_service import register_usage_finalizer
+
+            task = asyncio.create_task(self._log_usage_impl(**kwargs), name=f"pricing_finalize_{capture.request_id}")
+            register_usage_finalizer(task)
+            capture.finalization_task = task
+            return await asyncio.shield(task)
+
+        except Exception:
+            logger.exception("Claude usage settlement could not be confirmed")
+            return False
+
+    @staticmethod
+    def _settlement_failure() -> BedrockGatewayError:
+        return BedrockGatewayError(
+            "usage_settlement_unconfirmed",
+            "Model usage could not be confirmed; do not retry this model call.",
+            502,
+            {"retryable": False},
+        )
 
     async def _log_usage_impl(
         self,
@@ -502,7 +519,7 @@ class ProxyService(IProxyService):
         cache_creation_input_tokens: int | None = None,
         routing_decision: RoutingDecision | None = None,
         pricing_capture: PricingCapture | None = None,
-    ) -> None:
+    ) -> bool:
         """Write a row to usage_logs for admin dashboard visibility.
 
         Issue #1074: Now includes request_id (from contextvar or explicit param)
@@ -595,7 +612,7 @@ class ProxyService(IProxyService):
         if pricing_capture is not None and pricing_capture.routing is None and rejection is None:
             pricing_failed = True
 
-        async def persist_usage():
+        async def persist_usage() -> bool:
             if pricing_failed:
                 await reconcile_budget_reservation(
                     context=context,
@@ -609,10 +626,10 @@ class ProxyService(IProxyService):
                     # bound. Retain that bound (as the Responses path already does)
                     # instead of marking the flow's spend unknown, which refuses
                     # every sibling worker's calls until the marker is abandoned.
-                    retain_failed_bound=status_code >= 500,
+                    retain_failed_bound=status_code >= 500 or status_code < 400,
                 )
                 if status_code < 400:
-                    return
+                    return False
                 # Keep the existing diagnostic record for a failed invocation.
                 # Its error status and zero charge are not a measured success;
                 # no pricing decision exists, so no settlement event is emitted.
@@ -675,7 +692,9 @@ class ProxyService(IProxyService):
                     output_tokens=0,
                     actual_cost_usd=Decimal("0"),
                     usage_known=False,
+                    retain_failed_bound=True,
                 )
+                return False
             else:
                 if not pricing_failed:
                     await reconcile_budget_reservation(
@@ -686,11 +705,12 @@ class ProxyService(IProxyService):
                         output_tokens=output_tokens,
                         **({"actual_cost_usd": actual_cost} if actual_cost is not None else {}),
                     )
+            return not pricing_failed
 
         if pricing_capture is not None and pricing_capture.routing is not None:
             try:
                 async with asyncio.timeout(CLAUDE_PERSISTENCE_TIMEOUT_SECONDS):
-                    await persist_usage()
+                    return await persist_usage()
             except TimeoutError:
                 # The existing estimate remains held; never perform an unbounded
                 # second Redis attempt after this finalizer's deadline.
@@ -699,8 +719,9 @@ class ProxyService(IProxyService):
                     "Claude usage persistence timed out; keeping measured pricing decision for settlement",
                     extra={"request_id": request_id, "pricing_decision_available": pricing_capture.decision is not None},
                 )
+                return False
         else:
-            await persist_usage()
+            return await persist_usage()
 
     @staticmethod
     def _cache_tokens_from_usage(usage: dict[str, Any]) -> tuple[int | None, int | None]:
@@ -993,7 +1014,7 @@ class ProxyService(IProxyService):
             raise
         finally:
             latency_ms = (time.time() - start_time) * 1000
-            await self._log_usage(
+            confirmed = await self._log_usage(
                 context=context,
                 model=model,
                 input_tokens=tokens_in,
@@ -1006,6 +1027,8 @@ class ProxyService(IProxyService):
                 routing_decision=decision,
                 pricing_capture=pricing_capture,
             )
+            if status_code < 400 and pricing_capture is not None and not confirmed:
+                raise self._settlement_failure()
 
     async def _stream_openai_response(
         self,
@@ -1029,6 +1052,7 @@ class ProxyService(IProxyService):
         start_time = time.time()
         usage: dict[str, int] = {"input_tokens": 0, "output_tokens": 0}
         status_code = 200
+        usage_finalized = False
         # Issue #4744: see `invoke_stream` — set before the try so the `finally`
         # settlement path always has a decision to record, even if resolution failed.
         decision = RoutingDecision()
@@ -1044,27 +1068,59 @@ class ProxyService(IProxyService):
             async for chunk in self._stream_handler.create_sse_response(bedrock_stream, "openai", model, response_id):
                 # Extract usage from streaming chunks for logging
                 self._extract_usage_from_sse_chunk(chunk, usage)
+                if chunk == b"data: [DONE]\n\n" and pricing_capture is not None and not usage_finalized:
+                    usage_finalized = True
+                    confirmed = await self._log_usage(
+                        context=context,
+                        model=model,
+                        input_tokens=usage["input_tokens"],
+                        output_tokens=usage["output_tokens"],
+                        cost_usd=0.0,
+                        latency_ms=int((time.time() - start_time) * 1000),
+                        status_code=status_code,
+                        cache_read_input_tokens=usage.get("cache_read_input_tokens"),
+                        cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
+                        routing_decision=decision,
+                        pricing_capture=pricing_capture,
+                    )
+                    if not confirmed:
+                        yield self._settlement_failure_event()
+                        return
                 yield chunk
         except Exception:
             status_code = 500
             raise
         finally:
             latency_ms = (time.time() - start_time) * 1000
-            await self._log_usage(
-                context=context,
-                model=model,
-                input_tokens=usage["input_tokens"],
-                output_tokens=usage["output_tokens"],
-                cost_usd=0.0,
-                latency_ms=int(latency_ms),
-                status_code=status_code,
-                # Issue #4180: absent keys stay absent in the accumulator, so
-                # .get() yields None for "provider never reported it".
-                cache_read_input_tokens=usage.get("cache_read_input_tokens"),
-                cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
-                routing_decision=decision,
-                pricing_capture=pricing_capture,
-            )
+            if not usage_finalized:
+                await self._log_usage(
+                    context=context,
+                    model=model,
+                    input_tokens=usage["input_tokens"],
+                    output_tokens=usage["output_tokens"],
+                    cost_usd=0.0,
+                    latency_ms=int(latency_ms),
+                    status_code=status_code,
+                    # Issue #4180: absent keys stay absent in the accumulator, so
+                    # .get() yields None for "provider never reported it".
+                    cache_read_input_tokens=usage.get("cache_read_input_tokens"),
+                    cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
+                    routing_decision=decision,
+                    pricing_capture=pricing_capture,
+                )
+
+    @staticmethod
+    def _settlement_failure_event() -> bytes:
+        return (
+            b"event: error\ndata: "
+            + json.dumps(
+                {
+                    "type": "error",
+                    "error": {"type": "usage_settlement_unconfirmed", "message": "Model usage could not be confirmed.", "retryable": False},
+                }
+            ).encode()
+            + b"\n\n"
+        )
 
     async def _invoke_anthropic_response(
         self,
@@ -1116,7 +1172,7 @@ class ProxyService(IProxyService):
             raise
         finally:
             latency_ms = (time.time() - start_time) * 1000
-            await self._log_usage(
+            confirmed = await self._log_usage(
                 context=context,
                 model=model,
                 input_tokens=tokens_in,
@@ -1129,6 +1185,8 @@ class ProxyService(IProxyService):
                 routing_decision=decision,
                 pricing_capture=pricing_capture,
             )
+            if status_code < 400 and pricing_capture is not None and not confirmed:
+                raise self._settlement_failure()
 
     async def _stream_anthropic_response(
         self,
@@ -1153,6 +1211,7 @@ class ProxyService(IProxyService):
         usage: dict[str, int] = {"input_tokens": 0, "output_tokens": 0}
         status_code = 200
         stream_started = False
+        usage_finalized = False
         # Issue #4744: see `invoke_stream` — set before the try so the `finally`
         # settlement path always has a decision to record, even if resolution failed.
         decision = RoutingDecision()
@@ -1170,6 +1229,24 @@ class ProxyService(IProxyService):
                 stream_started = True
                 if chunk.startswith(b"event: error\n"):
                     status_code = 500
+                if chunk.startswith(b"event: message_stop\n") and pricing_capture is not None:
+                    usage_finalized = True
+                    confirmed = await self._log_usage(
+                        context=context,
+                        model=model,
+                        input_tokens=usage["input_tokens"],
+                        output_tokens=usage["output_tokens"],
+                        cost_usd=0.0,
+                        latency_ms=int((time.time() - start_time) * 1000),
+                        status_code=status_code,
+                        cache_read_input_tokens=usage.get("cache_read_input_tokens"),
+                        cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
+                        routing_decision=decision,
+                        pricing_capture=pricing_capture,
+                    )
+                    if not confirmed:
+                        yield self._settlement_failure_event()
+                        return
                 yield chunk
                 if status_code == 500:
                     break
@@ -1182,21 +1259,22 @@ class ProxyService(IProxyService):
             yield f"event: error\ndata: {json.dumps(error)}\n\n".encode()
         finally:
             latency_ms = (time.time() - start_time) * 1000
-            await self._log_usage(
-                context=context,
-                model=model,
-                input_tokens=usage["input_tokens"],
-                output_tokens=usage["output_tokens"],
-                cost_usd=0.0,
-                latency_ms=int(latency_ms),
-                status_code=status_code,
-                # Issue #4180: absent keys stay absent in the accumulator, so
-                # .get() yields None for "provider never reported it".
-                cache_read_input_tokens=usage.get("cache_read_input_tokens"),
-                cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
-                routing_decision=decision,
-                pricing_capture=pricing_capture,
-            )
+            if not usage_finalized:
+                await self._log_usage(
+                    context=context,
+                    model=model,
+                    input_tokens=usage["input_tokens"],
+                    output_tokens=usage["output_tokens"],
+                    cost_usd=0.0,
+                    latency_ms=int(latency_ms),
+                    status_code=status_code,
+                    # Issue #4180: absent keys stay absent in the accumulator, so
+                    # .get() yields None for "provider never reported it".
+                    cache_read_input_tokens=usage.get("cache_read_input_tokens"),
+                    cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
+                    routing_decision=decision,
+                    pricing_capture=pricing_capture,
+                )
 
     async def _invoke_bedrock_response(
         self,
@@ -1241,7 +1319,7 @@ class ProxyService(IProxyService):
             raise
         finally:
             latency_ms = (time.time() - start_time) * 1000
-            await self._log_usage(
+            confirmed = await self._log_usage(
                 context=context,
                 model=bedrock_model_id,
                 input_tokens=tokens_in,
@@ -1254,6 +1332,8 @@ class ProxyService(IProxyService):
                 routing_decision=decision,
                 pricing_capture=pricing_capture,
             )
+            if status_code < 400 and pricing_capture is not None and not confirmed:
+                raise self._settlement_failure()
 
     async def _stream_bedrock_response(
         self,
@@ -1275,6 +1355,7 @@ class ProxyService(IProxyService):
         start_time = time.time()
         usage: dict[str, int] = {"input_tokens": 0, "output_tokens": 0}
         status_code = 200
+        usage_finalized = False
         # Issue #4744: see `invoke_stream` — set before the try so the `finally`
         # settlement path always has a decision to record, even if resolution failed.
         decision = RoutingDecision()
@@ -1292,6 +1373,24 @@ class ProxyService(IProxyService):
                 async for chunk in stream:
                     has_chunks = True
                     self._extract_usage_from_sse_chunk(chunk, usage)
+                    if chunk.startswith(b"event: message_stop\n") and pricing_capture is not None:
+                        usage_finalized = True
+                        confirmed = await self._log_usage(
+                            context=context,
+                            model=bedrock_model_id,
+                            input_tokens=usage["input_tokens"],
+                            output_tokens=usage["output_tokens"],
+                            cost_usd=0.0,
+                            latency_ms=int((time.time() - start_time) * 1000),
+                            status_code=status_code,
+                            cache_read_input_tokens=usage.get("cache_read_input_tokens"),
+                            cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
+                            routing_decision=decision,
+                            pricing_capture=pricing_capture,
+                        )
+                        if not confirmed:
+                            yield self._settlement_failure_event()
+                            return
                     yield chunk
             if not has_chunks:
                 raise BedrockInvocationError("Bedrock returned an empty stream")
@@ -1303,21 +1402,22 @@ class ProxyService(IProxyService):
             raise
         finally:
             latency_ms = (time.time() - start_time) * 1000
-            await self._log_usage(
-                context=context,
-                model=bedrock_model_id,
-                input_tokens=usage["input_tokens"],
-                output_tokens=usage["output_tokens"],
-                cost_usd=0.0,
-                latency_ms=int(latency_ms),
-                status_code=status_code,
-                # Issue #4180: absent keys stay absent in the accumulator, so
-                # .get() yields None for "provider never reported it".
-                cache_read_input_tokens=usage.get("cache_read_input_tokens"),
-                cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
-                routing_decision=decision,
-                pricing_capture=pricing_capture,
-            )
+            if not usage_finalized:
+                confirmed = await self._log_usage(
+                    context=context,
+                    model=bedrock_model_id,
+                    input_tokens=usage["input_tokens"],
+                    output_tokens=usage["output_tokens"],
+                    cost_usd=0.0,
+                    latency_ms=int(latency_ms),
+                    status_code=status_code,
+                    cache_read_input_tokens=usage.get("cache_read_input_tokens"),
+                    cache_creation_input_tokens=usage.get("cache_creation_input_tokens"),
+                    routing_decision=decision,
+                    pricing_capture=pricing_capture,
+                )
+                if status_code < 400 and pricing_capture is not None and not confirmed:
+                    raise self._settlement_failure()
 
     # =========================================================================
     # Streaming Usage Extraction

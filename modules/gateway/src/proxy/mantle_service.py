@@ -68,13 +68,29 @@ logger = logging.getLogger(__name__)
 
 # Retain settlement tasks after a streaming client disconnects. Cancellation of
 # the HTTP response must not discard measured usage or strand budget holds.
-_usage_finalizers: set[asyncio.Task[None]] = set()
+_usage_finalizers: set[asyncio.Task[bool]] = set()
 
 
-def _usage_finalized(task: asyncio.Task[None]) -> None:
+def _usage_finalized(task: asyncio.Task[bool]) -> None:
     _usage_finalizers.discard(task)
     if not task.cancelled() and (error := task.exception()) is not None:
-        logger.error("Mantle usage finalization failed: %s", task.get_name(), exc_info=(type(error), error, error.__traceback__))
+        logger.error("Gateway usage finalization failed: %s", task.get_name(), exc_info=(type(error), error, error.__traceback__))
+
+
+def register_usage_finalizer(task: asyncio.Task[bool]) -> None:
+    _usage_finalizers.add(task)
+    task.add_done_callback(_usage_finalized)
+
+
+async def drain_usage_finalizers(timeout_seconds: float = 30.0) -> int:
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    while pending := {task for task in _usage_finalizers if not task.done()}:
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            logger.error("Gateway shutdown left %d usage settlements pending", len(pending))
+            return len(pending)
+        await asyncio.wait(pending, timeout=remaining)
+    return 0
 
 
 # GPT-5.5 quirk: mantle serves the Responses API on this path.
@@ -110,6 +126,13 @@ _GEO_PREFIXES = ("us.", "eu.", "apac.", "in.", "global.", "us-gov.")
 # unboundedly — metering must never threaten gateway pod memory or the stream.
 _MAX_SNIFF_BUFFER_BYTES = 1024 * 1024  # 1 MiB
 _TERMINAL_EVENTS = {"response.completed", "response.incomplete", "response.failed", "error"}
+_SSE_EVENT_END = re.compile(rb"(?:\r\n|\r(?!\n)|(?<!\r)\n){2}")
+
+
+def _settlement_error(request_id: str | None) -> bytes:
+    return json.dumps(
+        {"error": "usage_settlement_unconfirmed", "message": "Model usage could not be confirmed.", "retryable": False, "request_id": request_id}
+    ).encode()
 
 
 @dataclass
@@ -446,7 +469,7 @@ class MantlePassthroughService:
             if 200 <= status_code < 300:
                 usage = self._extract_usage(content)
                 metadata.update(self._response_metadata_from_bytes(content))
-            return MantleResponse(
+            result = MantleResponse(
                 status_code=status_code,
                 content=content,
                 media_type=resp.headers.get("content-type", "application/json"),
@@ -456,17 +479,24 @@ class MantlePassthroughService:
             if self._http_client is None:
                 await client.aclose()
             latency_ms = (time.monotonic() - start) * 1000
-            await self._log_usage(
-                context,
-                model,
-                self._capture_usage(usage, body, model, metadata, base_url=routed.base_url),
-                int(latency_ms),
-                status_code,
-                request_id,
-                agent_run_id,
-                routing_decision=routed.decision,
-                **({"retain_failed_bound": True} if explicit_server_failure else {}),
-            )
+            try:
+                settled = await self._log_usage(
+                    context,
+                    model,
+                    self._capture_usage(usage, body, model, metadata, base_url=routed.base_url),
+                    int(latency_ms),
+                    status_code,
+                    request_id,
+                    agent_run_id,
+                    routing_decision=routed.decision,
+                    **({"retain_failed_bound": True} if explicit_server_failure else {}),
+                )
+            except Exception:
+                logger.exception("Mantle usage settlement could not be confirmed", extra={"request_id": request_id})
+                settled = False
+            if 200 <= status_code < 300 and not settled:
+                raise MantleUpstreamError(502, _settlement_error(request_id))
+        return result
 
     async def _stream(
         self,
@@ -570,6 +600,9 @@ class MantlePassthroughService:
             boundary = SSEBoundary()
             outcome = "interrupted"
             result_status = 502
+            settled = False
+            finalizer_task: asyncio.Task[bool] | None = None
+            pending_event = bytearray()
 
             def error_event(code: str, message: str) -> bytes:
                 # No response.completed fabrication or automatic replay after
@@ -583,14 +616,61 @@ class MantlePassthroughService:
                 }
                 return b"event: error\ndata: " + json.dumps(payload).encode() + b"\n\n"
 
+            async def finalize_usage(final_status: int) -> bool:
+                nonlocal finalizer_task
+                if finalizer_task is not None:
+                    return await asyncio.shield(finalizer_task)
+                finalizer_task = asyncio.create_task(
+                    self._log_usage(
+                        context,
+                        model,
+                        self._capture_usage(sniffer.usage, body, model, sniffer.metadata, base_url=routed.base_url),
+                        int((time.monotonic() - start) * 1000),
+                        final_status,
+                        request_id,
+                        agent_run_id,
+                        routing_decision=routed.decision,
+                        **({"retain_failed_bound": True} if sniffer.terminal_event is None else {}),
+                    ),
+                    name=f"mantle_usage_finalize_{request_id}",
+                )
+                register_usage_finalizer(finalizer_task)
+                try:
+                    return await asyncio.shield(finalizer_task)
+                except Exception:
+                    logger.exception("Mantle usage settlement could not be confirmed", extra={"request_id": request_id})
+                    return False
+
             try:
-                async for chunk in resp.aiter_bytes():
-                    # Passthrough: yield upstream bytes verbatim, sniff usage as
-                    # we go. The sniffer buffers partial lines internally; the
-                    # yielded bytes are never modified.
-                    sniffer.feed(chunk)
-                    boundary.feed(chunk)
-                    yield chunk
+                upstream_chunks = resp.aiter_bytes()
+                while True:
+                    chunk = await anext(upstream_chunks, None)
+                    if chunk is not None:
+                        pending_event.extend(chunk)
+                    while match := _SSE_EVENT_END.search(pending_event):
+                        if chunk is not None and match.end() == len(pending_event) and pending_event[-1:] == b"\r":
+                            break
+                        if match.end() > _MAX_SNIFF_BUFFER_BYTES:
+                            raise httpx.RemoteProtocolError("Upstream SSE event exceeds settlement buffer limit")
+                        event = bytes(pending_event[: match.end()])
+                        del pending_event[: match.end()]
+                        sniffer.feed(event)
+                        if sniffer.terminal_event == "response.completed":
+                            settled = await finalize_usage(status_code)
+                            if not settled:
+                                outcome = "settlement_unconfirmed"
+                                result_status = 502
+                                yield error_event("usage_settlement_unconfirmed", "Model usage could not be confirmed; do not retry this model call.")
+                                return
+                        boundary.feed(event)
+                        yield event
+                    if len(pending_event) > _MAX_SNIFF_BUFFER_BYTES:
+                        raise httpx.RemoteProtocolError("Upstream SSE event exceeds settlement buffer limit")
+                    if chunk is None:
+                        break
+                if pending_event and not (sniffer.terminal_event and not pending_event.strip()):
+                    outcome = "premature_eof"
+                    raise httpx.RemoteProtocolError("Upstream ended inside a Responses event")
                 if sniffer.terminal_event is None:
                     outcome = "premature_eof"
                     if not boundary.at_boundary:
@@ -603,7 +683,7 @@ class MantlePassthroughService:
                     result_status = 504 if isinstance(exc, httpx.ReadTimeout) else 502
                     # A partial data line has already reached the client. An
                     # injected error here would corrupt that line as well.
-                    if not boundary.at_boundary:
+                    if pending_event or not boundary.at_boundary or "settlement buffer limit" in str(exc):
                         raise
                     code = "upstream_stream_timeout" if isinstance(exc, httpx.ReadTimeout) else "upstream_stream_error"
                     message = "Timed out waiting for model output." if isinstance(exc, httpx.ReadTimeout) else "The upstream model connection failed."
@@ -621,7 +701,7 @@ class MantlePassthroughService:
                     if owns_client:
                         await client.aclose()
                     latency_ms = (time.monotonic() - start) * 1000
-                    if sniffer.terminal_event:
+                    if sniffer.terminal_event and outcome != "settlement_unconfirmed":
                         outcome = sniffer.terminal_event.removeprefix("response.")
                         result_status = 502 if sniffer.terminal_event in {"error", "response.failed"} else status_code
                     logger.log(
@@ -639,29 +719,8 @@ class MantlePassthroughService:
                             "status_code": result_status,
                         },
                     )
-                    finalizer = asyncio.create_task(
-                        self._log_usage(
-                            context,
-                            model,
-                            self._capture_usage(sniffer.usage, body, model, sniffer.metadata, base_url=routed.base_url),
-                            int(latency_ms),
-                            result_status,
-                            request_id,
-                            agent_run_id,
-                            routing_decision=routed.decision,
-                            # An interrupted stream has no final receipt. Keep its full
-                            # admitted bound, as for HTTP 5xx, so affordable retries work.
-                            **(
-                                {"retain_failed_bound": True}
-                                if outcome in {"read_timeout", "transport_error", "premature_eof", "client_cancelled"}
-                                else {}
-                            ),
-                        ),
-                        name=f"mantle_usage_finalize_{request_id}",
-                    )
-                    _usage_finalizers.add(finalizer)
-                    finalizer.add_done_callback(_usage_finalized)
-                    await asyncio.shield(finalizer)
+                    if finalizer_task is None and not settled and outcome != "settlement_unconfirmed":
+                        await finalize_usage(result_status)
 
         return _passthrough()
 
@@ -789,7 +848,7 @@ class MantlePassthroughService:
         *,
         routing_decision: RoutingDecision | None = None,
         retain_failed_bound: bool = False,
-    ) -> None:
+    ) -> bool:
         """Write a usage_logs row for this passthrough call.
 
         Mirrors ``ProxyService._log_usage``: failures are swallowed so metering
@@ -811,6 +870,7 @@ class MantlePassthroughService:
         resolve it again after the request: rules may have changed meanwhile.
         """
         decision = None
+        persisted = False
         request_id = request_id or str(uuid4())
         try:
             evidence = getattr(usage, "routing", None) or self._capture_usage(usage, b"{}", model, {}).routing
@@ -893,6 +953,7 @@ class MantlePassthroughService:
                     provider_request_id=getattr(usage, "provider_request_id", None),
                     destination_region=evidence.endpoint_region if evidence else None,
                 )
+                persisted = True
         except Exception as exc:  # noqa: BLE001 - metering must not break the proxy
             logger.warning("Failed to write mantle usage_logs row", extra={"error": str(exc), "model": model})
             await reconcile_budget_reservation(
@@ -903,7 +964,7 @@ class MantlePassthroughService:
                 output_tokens=0,
                 actual_cost_usd=Decimal("0"),
                 usage_known=False,
-                **({"retain_failed_bound": True} if retain_failed_bound else {}),
+                retain_failed_bound=True,
             )
         else:
             await reconcile_budget_reservation(
@@ -914,7 +975,7 @@ class MantlePassthroughService:
                 output_tokens=output_tokens,
                 actual_cost_usd=cost_usd,
                 usage_known=decision is not None and trusted.known,
-                **({"retain_failed_bound": True} if retain_failed_bound else {}),
+                retain_failed_bound=retain_failed_bound or (status_code < 400 and (decision is None or not trusted.known)),
             )
 
         # Optional transcript emission shares the already-committed SQL receipt.
@@ -955,3 +1016,4 @@ class MantlePassthroughService:
                 )
             except Exception as exc:  # noqa: BLE001 - settlement must not break the proxy or usage logging
                 logger.warning("Failed to schedule mantle budget settlement", extra={"error": str(exc), "model": model})
+        return persisted and decision is not None and trusted.known

@@ -106,7 +106,7 @@ async def test_partial_event_failure_does_not_inject_into_json(context, error):
         with pytest.raises(httpx.HTTPError):
             async for chunk in await open_stream(service, context):
                 received.append(chunk)
-    assert received == [partial]
+    assert received == []  # a partial terminal event cannot escape the settlement barrier
     assert stream.closed
     assert service._log_usage.call_args.args[4] in (502, 504)
     assert service._log_usage.call_args.kwargs["retain_failed_bound"] is True
@@ -338,12 +338,17 @@ async def test_disconnect_does_not_cancel_usage_settlement(context, payload, sta
         started.set()
         await release.wait()
         settled.set()
+        return True
 
     service._log_usage.side_effect = settle
     async with client:
         result = await open_stream(service, context)
-        assert await anext(result) == payload
-        consumer = asyncio.create_task(result.aclose())
+        if payload == COMPLETED:
+            consumer = asyncio.create_task(anext(result))
+            await asyncio.wait_for(started.wait(), 1)
+        else:
+            assert await anext(result) == payload
+            consumer = asyncio.create_task(result.aclose())
         try:
             await asyncio.wait_for(started.wait(), 1)
             consumer.cancel()
@@ -351,6 +356,8 @@ async def test_disconnect_does_not_cancel_usage_settlement(context, payload, sta
                 await consumer
             release.set()
             await asyncio.wait_for(settled.wait(), 1)
+            if payload == COMPLETED:
+                await result.aclose()
             service._log_usage.assert_awaited_once()
             assert service._log_usage.call_args.args[2] == usage
             assert service._log_usage.call_args.args[4] == status
@@ -360,3 +367,64 @@ async def test_disconnect_does_not_cancel_usage_settlement(context, payload, sta
             if not consumer.done():
                 consumer.cancel()
                 await asyncio.gather(consumer, return_exceptions=True)
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])
+@pytest.mark.parametrize("split", [False, True])
+async def test_completed_event_waits_for_usage_receipt(context, newline, split):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    delta = DELTA.replace(b"\n", newline)
+    completed = COMPLETED.replace(b"\n", newline)
+    payload = delta + completed
+    chunks = [payload[index : index + 1] for index in range(len(payload))] if split else [payload]
+    service, client = service_for(ScriptedStream(chunks))
+
+    async def persist(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return True
+
+    service._log_usage.side_effect = persist
+    async with client:
+        result = await open_stream(service, context)
+        assert await anext(result) == delta
+        completion = asyncio.create_task(anext(result))
+        await asyncio.wait_for(started.wait(), 1)
+        assert not completion.done()
+        release.set()
+        assert await asyncio.wait_for(completion, 1) == completed
+        await result.aclose()
+    service._log_usage.assert_awaited_once()
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n", b"\r"])
+@pytest.mark.parametrize("split", [False, True])
+async def test_failed_receipt_withholds_completed_event(context, newline, split):
+    delta = DELTA.replace(b"\n", newline)
+    completed = COMPLETED.replace(b"\n", newline)
+    payload = delta + completed
+    chunks = [payload[index : index + 1] for index in range(len(payload))] if split else [payload]
+    service, client = service_for(ScriptedStream(chunks))
+    service._log_usage.return_value = False
+    async with client:
+        result = await open_stream(service, context)
+        payload = b"".join([chunk async for chunk in result])
+    assert payload.startswith(delta)
+    assert b"response.completed" not in payload
+    assert b"usage_settlement_unconfirmed" in payload
+    service._log_usage.assert_awaited_once()
+
+
+@pytest.mark.parametrize("split", [False, True])
+async def test_complete_oversized_event_is_refused_before_forwarding(context, split):
+    payload = b'data: {"type":"response.output_text.delta","delta":"' + b"x" * _MAX_SNIFF_BUFFER_BYTES + b'"}\n\n'
+    chunks = [payload[:100], payload[100:]] if split else [payload]
+    service, client = service_for(ScriptedStream(chunks))
+    received = []
+    async with client:
+        with pytest.raises(httpx.RemoteProtocolError, match="settlement buffer limit"):
+            async for chunk in await open_stream(service, context):
+                received.append(chunk)
+    assert received == []
+    assert service._log_usage.call_args.kwargs["retain_failed_bound"] is True

@@ -194,6 +194,8 @@ def finish(table, envelope, status="complete", **updates):
 
 
 async def test_two_wave_flow_via_ui_controls(session, registrar, api):
+    from src.orchestration.gate_execution import prepare_gate_execution
+
     flow_id = await setup_plan(session, registrar)
     table, evidence = MemoryTable(), Evidence()
     store = EngineRunStore(table)
@@ -230,6 +232,12 @@ async def test_two_wave_flow_via_ui_controls(session, registrar, api):
     assert nodes["eval-w1"]["state"] == "awaiting_gate"
     assert nodes["eval-w1"]["run_id"] == evaluation["message_id"]
     assert nodes["eval-w1"]["issue_url"].endswith("/issues/9001")
+    waiting = await run_tick(session)
+    assert nodes["eval-w1"]["id"] not in waiting.blocked
+    gate = await session.get(OrchestrationNode, nodes["eval-w1"]["id"])
+    preview = await prepare_gate_execution(session, gate=gate, actor=None)
+    assert preview["ready"] is True
+    assert preview.get("evidence_id") is None
     assert await tick_dispatch(session, store) == []
     preview = await api.get(f"/orchestration/gates/{nodes['eval-w1']['id']}/execution-preview")
     assert preview.status_code == 200, preview.text

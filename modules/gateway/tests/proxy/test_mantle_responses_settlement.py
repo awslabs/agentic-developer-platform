@@ -68,15 +68,24 @@ async def call(usage, *, stream):
     auth.sign.return_value = {"Authorization": "upstream-credential"}
     service = mantle_service.MantlePassthroughService(auth, "https://bedrock-runtime.us-east-1.amazonaws.com", http_client=client)
     async with client:
-        result = await service.create_response(
-            json.dumps({"model": MODEL, "input": "hello", "max_output_tokens": 16}).encode(),
-            context(),
-            stream=stream,
-            model=MODEL,
-            request_id="req-1",
-        )
-        body = b"".join([chunk async for chunk in result]) if stream else result.content
-    assert body == wire  # the passthrough is byte-exact either way
+        try:
+            result = await service.create_response(
+                json.dumps({"model": MODEL, "input": "hello", "max_output_tokens": 16}).encode(),
+                context(),
+                stream=stream,
+                model=MODEL,
+                request_id="req-1",
+            )
+            body = b"".join([chunk async for chunk in result]) if stream else result.content
+        except mantle_service.MantleUpstreamError as error:
+            body = error.content
+    log_request = mantle_service.UsageService(None).log_request
+    known = log_request.side_effect is None and log_request.await_args.kwargs["reservation_usage_known"]
+    if known:
+        assert body == wire
+    else:
+        assert b"usage_settlement_unconfirmed" in body
+        assert b"response.completed" not in body
     return service
 
 
@@ -119,7 +128,7 @@ async def test_reasoning_output_settles_within_the_reported_output(settlement, s
 async def test_an_absent_usage_block_retains_the_hold(settlement, stream):
     kwargs = await settled(settlement, None, stream=stream)
     assert kwargs["usage_known"] is False
-    assert not kwargs.get("retain_failed_bound", False)
+    assert kwargs["retain_failed_bound"] is True
 
 
 @pytest.mark.parametrize("stream", [False, True])

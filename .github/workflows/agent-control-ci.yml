@@ -765,6 +765,10 @@ jobs:
         working-directory: modules/agent-factory/agent
         run: npm ci
 
+      - name: Verify installed Claude SDK settlement refusal without live models
+        working-directory: modules/agent-factory/agent
+        run: python3 ../codex-harness/test/run-isolated.py -- node tests/sdk-settlement-refusal.mjs
+
       - name: Typecheck
         working-directory: modules/agent-factory/agent
         # The listener is wired into agent-worker.ts; a type error there is a
