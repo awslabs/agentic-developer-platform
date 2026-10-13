@@ -32,18 +32,51 @@ class DispatchGuardTests(unittest.TestCase):
             capture_output=True, text=True, check=False,
         )
 
+    def _definition_repo(self, directory):
+        """A reviewed main history whose workflow file the dispatched run must match byte for byte."""
+        def git(*args):
+            return subprocess.run(["git", *args], cwd=directory, capture_output=True, text=True, check=True).stdout.strip()
+
+        workflow = Path(directory) / ".github/workflows/tools-platform-deploy.yml"
+        workflow.parent.mkdir(parents=True)
+        workflow.write_text("name: Deploy tools platform\n")
+        git("init", "-b", "main")
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "reviewed definition")
+        reviewed = git("rev-parse", "HEAD")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "unrelated main commit")
+        git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"))
+        return git, reviewed, workflow
+
     def test_valid_engine_and_manual_definition(self):
-        self.assertEqual(self.guard("definition").returncode, 0)
-        self.env.update(ADP_CORRELATION="", ADP_SOURCE="", ADP_DEFINITION="", ADP_MANUAL_SOURCE="a" * 40)
-        self.assertEqual(self.guard("definition").returncode, 0)
+        with tempfile.TemporaryDirectory() as directory:
+            git, reviewed, _workflow = self._definition_repo(directory)
+            # The engine pins the reviewed definition; main has moved on with an
+            # unrelated commit, so the actual workflow_sha differs while the file
+            # is identical. That must pass: pins would otherwise go stale on every
+            # merge to main.
+            self.env.update(ADP_DEFINITION=reviewed, ACTUAL_DEFINITION=git("rev-parse", "HEAD"))
+            self.assertEqual(self.guard("definition", directory).returncode, 0)
+            self.env.update(ADP_CORRELATION="orch:12345678-1234-5234-9234-123456789abc")
+            self.assertEqual(self.guard("definition", directory).returncode, 0)
+            self.env.update(ADP_CORRELATION="", ADP_SOURCE="", ADP_DEFINITION="", ADP_MANUAL_SOURCE="a" * 40)
+            self.assertEqual(self.guard("definition", directory).returncode, 0)
 
     def test_mismatch_and_missing_engine_fields_refused(self):
-        self.env["ACTUAL_DEFINITION"] = "d" * 40
-        self.assertNotEqual(self.guard("definition").returncode, 0)
-        self.env["ADP_DEFINITION"] = ""
-        self.assertNotEqual(self.guard("definition").returncode, 0)
-        self.env["ADP_MANUAL_SOURCE"] = "e" * 40
-        self.assertNotEqual(self.guard("definition").returncode, 0)
+        with tempfile.TemporaryDirectory() as directory:
+            git, reviewed, workflow = self._definition_repo(directory)
+            self.env.update(ADP_DEFINITION=reviewed, ACTUAL_DEFINITION=git("rev-parse", "HEAD"))
+            workflow.write_text("name: Deploy tools platform\non: [push]\n")
+            self.assertNotEqual(self.guard("definition", directory).returncode, 0, "changed workflow definition must be refused")
+            workflow.write_text("name: Deploy tools platform\n")
+            self.env["ADP_DEFINITION"] = "d" * 40
+            self.assertNotEqual(self.guard("definition", directory).returncode, 0, "unknown definition commit must be refused")
+            self.env["ADP_DEFINITION"] = ""
+            self.assertNotEqual(self.guard("definition", directory).returncode, 0)
+            self.env["ADP_MANUAL_SOURCE"] = "e" * 40
+            self.assertNotEqual(self.guard("definition", directory).returncode, 0)
+            self.env.update(ADP_MANUAL_SOURCE="", ADP_DEFINITION=reviewed, ADP_CORRELATION="not-a-correlation")
+            self.assertNotEqual(self.guard("definition", directory).returncode, 0)
 
     def test_non_main_dispatch_refused(self):
         self.env["GITHUB_REF"] = "refs/heads/feature"
