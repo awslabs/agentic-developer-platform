@@ -28,7 +28,7 @@ its Lambda ARN. This does not add a second login, client ID or direct AgentCore 
 Its code or an open PR does not mean the gateway is deployed, or that laptop tools work; those journeys
 require the façade, interceptor and live L1 verification. The façade asks the gateway's internal
 plane for each tool decision and receives a human-rooted principal and receipt ID only if policy,
-consent and budget allow it; there is no production policy writer yet. The façade signs the
+consent and budget allow it; there is no production entitlement-policy creator yet. The façade signs the
 tenant-and-tool-bound assertion for AgentCore. AgentCore's IAM resource policy permits only the
 façade role, and the interceptor verifies the signature and binding. None of these source checks
 establishes a deployed two-user proof or durable provider-outcome and denial receipts.
@@ -39,6 +39,15 @@ CloudFront `/api/*`; EKS agents use SigV4 through API Gateway with a human-roote
 and workload proof. Existing `POST /tools/{tool}` paths remain as façade compatibility routes;
 the gateway denies an expired or ended run before the façade forwards another call. Clients never
 receive the AgentCore URL or signing key.
+
+## Choosing what agents can use
+
+In Settings → Credentials, switch “Available to agents” on only for personal
+credentials you want agents to use. The Tools tab on the same page lists tools
+your organization permits; turn on the ones you allow. New and existing credentials
+start off. A tool or credential must also meet all organization and run policy checks;
+turning on a switch does not grant a new entitlement. If no tool policy has been
+configured, the tab has no tools to enable. A failed save leaves the switch unchanged.
 
 An approved call now returns an opaque `execution_id`. Passing it on a later call requires
 the same canonical user, tool and (for pods) verified run and workload; a refreshed login token

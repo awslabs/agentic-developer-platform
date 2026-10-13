@@ -99,7 +99,7 @@ def test_verified_gateway_is_bound_to_request_and_current_consent(client):
     assert send(transport).json() == {"consented": ["cred-1"]}
     assert send(transport, {**BODY, "agent_id": "another-agent"}).status_code == 403
     assert send(transport, signed=assertion(tool="credentials___raw_read")).status_code == 403
-    rows.clear()
+    rows[0].agent_consent = False
     assert send(transport).json() == {"consented": []}
     policy["consented_tools"].clear()
     denied = send(transport)

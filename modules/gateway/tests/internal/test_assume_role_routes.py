@@ -640,7 +640,7 @@ class TestGatewayPrincipalBinding:
             assert tags["adp:user_id"] == "user-alice"
             assert tags["adp:agent_id"] == "tools-facade"
 
-            rows.clear()
+            rows[0].agent_consent = False
             denied = client.post("/internal/v1/credential-assume-role", json=body, headers=headers)
             assert denied.status_code == 403, denied.text
             assert denied.json()["detail"]["error"] == "not_consented"

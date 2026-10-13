@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { listCredentials, deleteCredential, extractCredentialError, type CredentialItem } from '@/services/credentials';
+import { listCredentials, deleteCredential, extractCredentialError, getToolsConsent, setCredentialAgentConsent, setToolsConsent, type CredentialItem, type ToolsConsent } from '@/services/credentials';
 import RegisterGitHubPat from '@/components/RegisterGitHubPat';
 import { AwsConnectionRow } from '@/components/aws/AwsConnectionRow';
 import { BedrockAccountSelector } from '@/components/aws/BedrockAccountSelector';
@@ -24,6 +24,10 @@ export default function SettingsCredentials() {
   const [credentials, setCredentials] = useState<CredentialItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'credentials' | 'tools'>('credentials');
+  const [tools, setTools] = useState<ToolsConsent | null>(null);
+  const [toolsLoading, setToolsLoading] = useState(false);
+  const [savingConsent, setSavingConsent] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showPatForm, setShowPatForm] = useState(false);
   const [patSuccess, setPatSuccess] = useState(false);
@@ -44,6 +48,61 @@ export default function SettingsCredentials() {
   useEffect(() => {
     loadCredentials();
   }, [loadCredentials]);
+
+  useEffect(() => {
+    if (activeTab !== 'tools') return;
+    let cancelled = false;
+    setToolsLoading(true);
+    setError(null);
+    getToolsConsent().then((result) => {
+      if (!cancelled) setTools(result);
+    }).catch((err: unknown) => {
+      if (!cancelled) {
+        setTools(null);
+        if ((err as { status?: number }).status !== 404) setError(extractCredentialError(err));
+      }
+    }).finally(() => {
+      if (!cancelled) setToolsLoading(false);
+    });
+    return () => { cancelled = true; };
+  }, [activeTab]);
+
+  const handleCredentialConsent = async (cred: CredentialItem) => {
+    setSavingConsent(cred.id);
+    setError(null);
+    try {
+      const updated = await setCredentialAgentConsent(cred.id, !cred.agent_consent);
+      setCredentials((previous) => previous.map((item) => item.id === cred.id ? updated : item));
+    } catch (err: unknown) {
+      setError(extractCredentialError(err));
+    } finally {
+      setSavingConsent(null);
+    }
+  };
+
+  const handleToolConsent = async (tool: string) => {
+    if (!tools) return;
+    setSavingConsent(tool);
+    setError(null);
+    const next = tools.consented_tools.includes(tool)
+      ? tools.consented_tools.filter((name) => name !== tool)
+      : [...tools.consented_tools, tool];
+    try {
+      setTools(await setToolsConsent(next));
+    } catch (err: unknown) {
+      setError(extractCredentialError(err));
+    } finally {
+      setSavingConsent(null);
+    }
+  };
+
+  const credentialToggle = (cred: CredentialItem) => cred.scope === 'user' ? (
+    <label className="flex items-center gap-2 text-sm">
+      <input type="checkbox" checked={cred.agent_consent} disabled={savingConsent !== null}
+        onChange={() => handleCredentialConsent(cred)} aria-label={`Available to agents: ${cred.label}`} />
+      Available to agents
+    </label>
+  ) : null;
 
   const handleDelete = async (cred: CredentialItem) => {
     const confirmed = window.confirm(
@@ -85,6 +144,13 @@ export default function SettingsCredentials() {
     <div className="max-w-4xl mx-auto p-6">
       <h1 className="text-2xl font-bold mb-6">My Credentials</h1>
 
+      <div role="tablist" aria-label="Agent access" className="flex gap-4 mb-6 border-b">
+        <button type="button" role="tab" aria-selected={activeTab === 'credentials'}
+          onClick={() => { setError(null); setActiveTab('credentials'); }}>Credentials</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'tools'}
+          onClick={() => setActiveTab('tools')}>Tools</button>
+      </div>
+
       {error && (
         <div className="mb-4 bg-red-50 border border-red-200 rounded-md p-4">
           <p className="text-sm text-red-800">{error}</p>
@@ -97,7 +163,24 @@ export default function SettingsCredentials() {
         </div>
       )}
 
-      {isLoading ? (
+      {activeTab === 'tools' ? (
+        <section role="tabpanel" aria-label="Tools">
+          <h2 className="text-lg font-semibold mb-3">Agent tools</h2>
+          <p className="text-sm text-gray-600 mb-4">Only tools you allow here and your organization permits are available to agents.</p>
+          {toolsLoading ? <p>Loading tools...</p> : tools?.allowed_tools.length ? (
+            <div className="space-y-3">
+              {tools.allowed_tools.map((tool) => (
+                <label key={tool} className="flex items-center gap-2">
+                  <input type="checkbox" checked={tools.consented_tools.includes(tool)}
+                    disabled={savingConsent !== null} onChange={() => handleToolConsent(tool)}
+                    aria-label={`Available to agents: ${tool}`} />
+                  {tool}
+                </label>
+              ))}
+            </div>
+          ) : !error && <p>No tools currently available.</p>}
+        </section>
+      ) : isLoading ? (
         <p className="text-gray-500">Loading credentials...</p>
       ) : (
         <>
@@ -115,6 +198,7 @@ export default function SettingsCredentials() {
                     accountId={cred.scopes?.account_id}
                     status={cred.scopes?.status}
                   >
+                    {credentialToggle(cred)}
                     <button
                       onClick={() => handleDelete(cred)}
                       disabled={deletingId === cred.id}
@@ -158,6 +242,7 @@ export default function SettingsCredentials() {
                     </span>
                   )}
                 </div>
+                {credentialToggle(githubPatCredential)}
                 <button
                   onClick={() => handleDelete(githubPatCredential)}
                   disabled={deletingId === githubPatCredential.id}
@@ -203,6 +288,7 @@ export default function SettingsCredentials() {
                         <span className="text-sm text-gray-500 ml-2">{cred.service}</span>
                       </div>
                     </div>
+                    {credentialToggle(cred)}
                     <button
                       onClick={() => handleDelete(cred)}
                       disabled={deletingId === cred.id}

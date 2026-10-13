@@ -88,6 +88,7 @@ class CredentialResponse(BaseModel):
     expires_at: datetime | None
     last_used_at: datetime | None
     strict: bool
+    agent_consent: bool
     created_at: datetime
     updated_at: datetime | None
 
@@ -104,6 +105,7 @@ class CredentialResponse(BaseModel):
             expires_at=cred.expires_at,
             last_used_at=cred.last_used_at,
             strict=cred.strict,
+            agent_consent=cred.agent_consent,
             created_at=cred.created_at,
             updated_at=cred.updated_at,
         )

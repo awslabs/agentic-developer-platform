@@ -40,6 +40,7 @@ export interface CredentialItem {
   expires_at: string | null;
   last_used_at: string | null;
   strict: boolean;
+  agent_consent: boolean;
   created_at: string;
   updated_at: string | null;
 }
@@ -85,6 +86,25 @@ export async function listCredentials(): Promise<CredentialItem[]> {
  */
 export async function deleteCredential(id: string): Promise<void> {
   return apiClient.delete<void>(`/auth/credentials/${id}`);
+}
+
+export async function setCredentialAgentConsent(id: string, agentConsent: boolean): Promise<CredentialItem> {
+  return apiClient.put<CredentialItem>(`/auth/credentials/${encodeURIComponent(id)}/agent-consent`, {
+    agent_consent: agentConsent,
+  });
+}
+
+export interface ToolsConsent {
+  allowed_tools: string[];
+  consented_tools: string[];
+}
+
+export async function getToolsConsent(): Promise<ToolsConsent> {
+  return apiClient.get<ToolsConsent>('/auth/tools/consent');
+}
+
+export async function setToolsConsent(consentedTools: string[]): Promise<ToolsConsent> {
+  return apiClient.put<ToolsConsent>('/auth/tools/consent', { consented_tools: consentedTools });
 }
 
 // ---------------------------------------------------------------------------

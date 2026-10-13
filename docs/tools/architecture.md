@@ -164,11 +164,29 @@ establish deployment or a successful live tool call.
 `POST /internal/v1/tools/authorize` for both bearer and workload callers. The gateway resolves
 the canonical human and tenant server-side, checks current membership or run authority, then
 intersects configured entitlement, consent, tool cost ceiling and budget. Missing policy denies;
-malformed catalogs deny discovery, and no production policy writer is available yet. Ended runs return `unknown_run`
+malformed catalogs deny discovery, and no production entitlement-policy creator is available yet. Ended runs return `unknown_run`
 before a decision (including at the final recheck). Positive responses carry the human-rooted
 principal and a generated receipt ID; approved calls persist an authorization activity row.
 Fully linked denial and provider outcome accounting remains the target lifecycle below. Existing Task-based
 authority is unchanged.
+
+### User consent controls [TLS-S08]
+
+Settings → Credentials shows an “Available to agents” toggle for each personally owned
+credential. `PUT /auth/credentials/{id}/agent-consent` updates only a credential owned
+by the authenticated human in their current organization; listing credentials exposes
+the saved flag but never a secret. The additive `agent_consent` column defaults to
+false for existing and newly registered credentials. Shared credentials cannot be
+enabled through an individual's toggle.
+
+The Tools tab loads `GET /auth/tools/consent` and submits the complete selected set
+with `PUT /auth/tools/consent`. The owner's existing protected tool policy supplies
+the entitled names; a missing policy grants nothing, and a write cannot add a tool
+outside those entitlements or silently overwrite a concurrent entitlement change.
+The authorization decision and credential broker re-read current policy and consent
+before effects, rather than trusting the UI or a previously issued tool listing.
+These are source and local-test guarantees; denial within 30 seconds on the deployed
+gateway remains an L2 live-evaluation check.
 
 ```
 allow_mutation(call) = identity_resolved

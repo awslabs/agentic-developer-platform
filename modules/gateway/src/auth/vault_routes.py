@@ -25,10 +25,13 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
+from src.agentauth.routes import get_agent_runtime
+from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.config import get_settings
 from src.shared.database import get_db
 from src.shared.identity.providers import is_linkable_provider
@@ -40,7 +43,7 @@ from src.shared.identity.verification import (
 )
 from src.shared.models.audit import AuditLog
 from src.shared.models.organization import User
-from src.shared.models.vault import MagicLinkNonce, UserIdentity
+from src.shared.models.vault import MagicLinkNonce, UserCredential, UserIdentity
 from src.shared.services.secrets_manager import SecretsManagerHelper
 
 from .magic_link import (
@@ -159,6 +162,91 @@ async def _resolve_user_id_in_context(token_context, db: AsyncSession) -> None:
 # ---------------------------------------------------------------------------
 # Credential endpoints
 # ---------------------------------------------------------------------------
+
+
+class AgentConsentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_consent: bool
+
+
+class ToolsConsentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    consented_tools: list[str] = Field(max_length=64)
+
+
+def _tools_policy(runtime) -> ToolsPolicyStore:
+    return ToolsPolicyStore(table_name=runtime.store.table, client=runtime.store.client)
+
+
+@router.put("/credentials/{credential_id}/agent-consent", response_model=CredentialResponse)
+async def update_agent_consent(
+    credential_id: str,
+    body: AgentConsentUpdate,
+    token_context=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+) -> CredentialResponse:
+    await _resolve_user_id_in_context(token_context, db)
+    if token_context.account_type != "human" or not token_context.org_id:
+        raise HTTPException(403, "human authority required")
+    credential = await db.scalar(
+        select(UserCredential)
+        .where(
+            UserCredential.id == credential_id,
+            UserCredential.org_id == token_context.org_id,
+            UserCredential.user_id == token_context.user_id,
+        )
+        .with_for_update()
+    )
+    if credential is None:
+        raise HTTPException(404, "credential not found")
+    credential.agent_consent = body.agent_consent
+    await db.commit()
+    await db.refresh(credential)
+    return CredentialResponse.from_model(credential)
+
+
+@router.get("/tools/consent")
+async def get_tools_consent(
+    token_context=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    runtime=Depends(get_agent_runtime),
+) -> dict:
+    await _resolve_user_id_in_context(token_context, db)
+    if token_context.account_type != "human" or not token_context.org_id:
+        raise HTTPException(403, "human authority required")
+    policy = await run_in_threadpool(_tools_policy(runtime).get, tenant_id=token_context.org_id, owner_id=token_context.user_id)
+    if policy is None:
+        raise HTTPException(404, "tool policy not found")
+    allowed = policy.get("allowed_tools")
+    consented = policy.get("consented_tools", [])
+    if (
+        policy.get("status") != "active"
+        or not isinstance(allowed, list)
+        or not isinstance(consented, list)
+        or not all(isinstance(tool, str) for tool in allowed + consented)
+    ):
+        raise HTTPException(503, "tool policy unavailable")
+    return {"allowed_tools": allowed, "consented_tools": consented}
+
+
+@router.put("/tools/consent")
+async def update_tools_consent(
+    body: ToolsConsentUpdate,
+    token_context=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    runtime=Depends(get_agent_runtime),
+) -> dict:
+    current = await get_tools_consent(token_context, db, runtime)
+    if len(body.consented_tools) != len(set(body.consented_tools)) or not set(body.consented_tools).issubset(current["allowed_tools"]):
+        raise HTTPException(400, "consent must name distinct entitled tools")
+    await run_in_threadpool(
+        _tools_policy(runtime).put_consent,
+        tenant_id=token_context.org_id,
+        owner_id=token_context.user_id,
+        allowed_tools=current["allowed_tools"],
+        consented_tools=body.consented_tools,
+    )
+    return {"allowed_tools": current["allowed_tools"], "consented_tools": body.consented_tools}
 
 
 @router.get(

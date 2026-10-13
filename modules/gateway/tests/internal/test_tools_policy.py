@@ -2,6 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 from boto3.dynamodb.types import TypeSerializer
+from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
 from src.internal.tools_policy import ToolsPolicyStore
@@ -50,3 +51,25 @@ def test_missing_policy_does_not_grant_tools():
     client = Mock()
     client.get_item.return_value = {}
     assert ToolsPolicyStore(table_name="authority", client=client).get(tenant_id=TENANT, owner_id=OWNER) is None
+
+
+def test_consent_update_is_conditional_on_owner_and_entitlements():
+    client = Mock()
+    ToolsPolicyStore(table_name="authority", client=client).put_consent(
+        tenant_id=TENANT, owner_id=OWNER, allowed_tools=["websearch.search"], consented_tools=[]
+    )
+    params = client.update_item.call_args.kwargs
+    assert params["Key"] == {"pk": {"S": f"TENANT#{TENANT}"}, "sk": {"S": f"TOOLS_POLICY#{OWNER}"}}
+    assert params["ExpressionAttributeValues"][":consent"] == {"L": []}
+    assert params["ExpressionAttributeValues"][":allowed"] == {"L": [{"S": "websearch.search"}]}
+    assert "owner_id = :owner" in params["ConditionExpression"]
+
+
+def test_stale_entitlements_refuse_consent_write():
+    client = Mock()
+    client.update_item.side_effect = ClientError({"Error": {"Code": "ConditionalCheckFailedException"}}, "UpdateItem")
+    with pytest.raises(HTTPException) as refused:
+        ToolsPolicyStore(table_name="authority", client=client).put_consent(
+            tenant_id=TENANT, owner_id=OWNER, allowed_tools=["websearch.search"], consented_tools=[]
+        )
+    assert refused.value.status_code == 409
