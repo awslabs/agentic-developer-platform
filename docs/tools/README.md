@@ -190,3 +190,38 @@ are capped at 15 minutes; disconnecting alone does not prove an active provider
 session has stopped. The L4 live-evaluation owner must verify consent, permitted
 calls and denial after disconnect against the released connector. See the
 [connection design](architecture.md#8-third-party-connections--agentcore-identity-behind-the-vault).
+
+## Protected live evaluation (source checkpoint)
+
+`tools-live-evaluation.yml` is a dispatch-only test of the **deployed** tools
+route, not a laptop smoke test or a deploy command. The engine (or an authorized
+manual dispatch on `main`) supplies the full `adp_source_revision` of the deployed
+façade, full `gateway_revision`, full `adp_definition_revision` of the running
+workflow, and `adp_correlation`. `scenario_filter` is a scenario-ID glob (default
+`SCN-TLS-00*`); `full` and `l5` include the exact earlier gate cases and
+all 0050–0059 lifecycle cases. A filter with no registered cases fails. The workflow has no
+pull-request or scheduled live trigger. `Tools CI` runs only local tag-lint and
+runner tests for a PR.
+
+Before dispatch, the operator must verify the approved revisions and configure the
+protected `adp-tools-deploy-dev` GitHub environment with the scoped deployment
+role, expected account, Kubernetes cluster/namespace, HTTPS ADP gateway base URL
+(`ADP_TOOLS_EVAL_GATEWAY_URL`) and `TLS_EVAL_REFRESH_TOKEN` secret for an
+isolated, authorized test user. The environment reviewer releases the job; an
+agent has no AWS role. Missing configuration fails the job rather than choosing
+a fallback gateway or identity. The job imports the test-user session privately,
+checks gateway and façade deployed image digests against source-tagged images,
+then calls the bundled `adp mcp` shim. It removes runner-owned credentials afterward.
+No evaluation infrastructure is created merely to run the tests.
+
+Download the `tools-live-evaluation-<run-id>-<attempt>` run artifact to inspect
+`evidence.json` (per-scenario tags, status and deployed images) and `junit.xml`.
+The `workflow-evaluation/v1`-shaped report is **not** a machine-accepted
+orchestration receipt. Failed, skipped or not-run cases do not qualify an
+increment; local fixtures cannot prove live provider behavior. The L2/L3/L5
+evaluation owners must review the real-client and independent provider-cleanup
+evidence before recording acceptance. At this source checkpoint, only
+`SCN-TLS-0017` executes a basic MCP tool-list probe. The 0050–0059 lifecycle
+recipes are selected but remain not-run until an authorized isolated fault
+driver and independent provider observations are available; they do not establish
+Claude Code/Codex compatibility or browser/interpreter lifecycle success.

@@ -922,6 +922,41 @@ policy independently of provider cleanup [TLS-S10-AC14, TLS-S19].
 
 Scenarios are `SCN-TLS-nnnn`, tagged with the stories they prove, produced by `tools-live-evaluation.yml`.
 
+
+### Protected evidence producer (TLS-C06 repository checkpoint)
+
+The source now includes a **dispatch-only** `.github/workflows/tools-live-evaluation.yml` on
+`arc-runner-org` in the protected `adp-tools-deploy-dev` environment. The engine supplies the
+approved façade source, workflow definition and gateway source revisions; a manual
+`workflow_dispatch` uses the same inputs. The GitHub environment reviewer releases the
+job. A test user's refresh token stays in an environment secret, is imported into a
+runner-private CLI directory via standard input and is removed after the run. The
+workflow's protected deployment role checks the expected account and exact assumed
+role, reads the deployed Kubernetes image digests, and matches each to the source-tagged
+ECR image. Gateway `/health` reports health, **not** a revision; health alone does not
+bind evaluation to the release. No agent gets a target AWS role.
+
+The runner (`tests/e2e/tools/runner.py`) communicates over JSON-RPC with the bundled
+`adp mcp` stdio shim; an empty filter or missing result fails instead of silently
+qualifying. The uploaded `tools-live-evaluation-<run-id>-<attempt>` artifact contains
+`evidence.json` and `junit.xml`, with selection, `@scenario`/`@story` tags,
+deployed image digests, client version and per-scenario verdicts. This is a
+`workflow-evaluation/v1`-shaped producer report, **not** the machine-accepted
+orchestration evaluation receipt: that separate adapter still pins the CLI Uplift
+workflow. Local fixtures are labelled non-live; real gateway and provider acceptance
+remains with L2/L3/L5 after release and environment approval. At this checkpoint,
+only the workflow artifact/list probe `SCN-TLS-0017` has a configured live driver;
+`SCN-TLS-0050–0059` have bounded, run-owned fault recipes tested with a synthetic
+driver, but remain not-run without an authorized isolated provider driver and
+independent provider observations. A synthetic driver never establishes acceptance.
+The `full` and `l5` selectors register the exact earlier L1–L5 scenario IDs as well as
+0050–0059. They report each applicable CLI/Claude Code/Codex × tool result
+separately, plus Crew-pod and engine-worker × interpreter/browser results for
+0058–0059. No real-client result inherits a headless shim probe: without its
+own pinned client version, run-owned provider observations and independent
+termination/expiry it stays not-run or blocked. `SCN-TLS-0017` remains blocked
+until its uploaded artifact is verified by the gate, not merely created locally.
+
 ### Lifecycle acceptance added on 2026-10-10
 
 The [epic amendment](https://github.com/aws-e/adp/issues/7245) makes this lifecycle part of acceptance:
