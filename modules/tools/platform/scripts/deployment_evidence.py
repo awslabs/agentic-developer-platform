@@ -24,7 +24,7 @@ def _identity(env):
     if not all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (source, revision)):
         raise ValueError("immutable source and definition required")
     correlation = env.get("CONTEXT_CORRELATION", "")
-    if correlation and not re.fullmatch(r"[0-9a-f]{64}", correlation):
+    if correlation and not re.fullmatch(r"[0-9a-f]{64}|orch:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", correlation):
         raise ValueError("invalid engine correlation")
     identity = {
         "repository_id": int(env["CONTEXT_REPOSITORY_ID"]),
