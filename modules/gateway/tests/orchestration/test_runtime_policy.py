@@ -816,3 +816,23 @@ async def test_preserving_amendment_keeps_authorizing_the_running_worker(session
 async def test_amendment_that_changes_the_node_still_blocks_its_worker(session, assignment):
     await _amend_preserving(session, assignment, change_definition=True)
     assert (await check(session, assignment)).reason is DenyReason.STALE_POLICY_VERSION
+
+
+async def test_credential_check_reconciles_the_meter_before_reading_it(session, assignment, monkeypatch):
+    """An abandoned strict marker must be settled before the meter is read (#7451).
+
+    Review cycles and credential mints admit no new dispatch, so they were the
+    only readers of a meter that nothing else repaired: one expired marker made
+    every reviewer of the flow refuse with spend_unknown until an operator acted.
+    """
+    from decimal import Decimal
+
+    reconcile = AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("1.00"), has_pending=False))
+    read = AsyncMock(return_value=None)
+    monkeypatch.setattr("src.orchestration.flow_meter.reconcile_flow_meter", reconcile)
+    monkeypatch.setattr("src.orchestration.flow_meter.read_flow_meter", read)
+    result = await check(session, assignment)
+    assert result.permitted, result.reason
+    reconcile.assert_awaited_once()
+    assert reconcile.await_args.args[0] is session
+    read.assert_not_awaited()

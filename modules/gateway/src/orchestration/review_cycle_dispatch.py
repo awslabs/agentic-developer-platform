@@ -238,10 +238,13 @@ class ReviewCycleServices:
             )
         ):
             raise CycleBlockedError("policy_changed", BlockCode.AUTHORITY_UNVERIFIABLE)
-        from .flow_meter import read_flow_meter
+        from .flow_meter import reconcile_flow_meter
         from .runtime_policy import flow_started_at, policy_github_permissions
 
-        meter = await read_flow_meter(org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
+        # Repair missed settlement first: a review cycle admits no new dispatch,
+        # so without this an abandoned strict marker left the meter unreadable and
+        # every reviewer refused with spend_unknown for the rest of the flow (#7451).
+        meter = await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
         principal = await resolve_root_user_entity_id(session, node.org_id, grant.authority.human_id)
         auth = await resolve_authorization_context(
             session,

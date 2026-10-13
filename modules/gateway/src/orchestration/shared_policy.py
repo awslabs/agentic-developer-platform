@@ -546,7 +546,7 @@ async def authorize_shared_model(session, assignment):
         _refuse("model_action_unverifiable")
     # A development request precedes PR binding, so it uses the authoritative
     # assignment's repository and node scope instead of inventing a PR binding.
-    meter = await read_flow_meter(org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
+    meter = await reconcile_flow_meter(session, org_id=node.org_id, flow_id=node.flow_id, policy=inputs.policy)
     if inputs.policy._budget_enforcement_enabled and (meter is None or meter.total_usd < Decimal(marker["prior_spend_usd"])):
         _refuse("budget_unavailable", BlockCode.BUDGET_EXHAUSTED)
     if protected:

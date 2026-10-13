@@ -145,7 +145,7 @@ async def effective_shared_budget(session, plan, policy):
 
 async def prepare_increase(session, *, flow_id, actor, request, lock=False):
     from .shared_amendment import current_plan
-    from .shared_policy import read_flow_meter, shared_inputs
+    from .shared_policy import reconcile_flow_meter, shared_inputs
 
     if actor.actor_kind != ActorKind.HUMAN or actor.actor_role != "platform_admin":
         raise BudgetIncreaseError("human_platform_admin_required")
@@ -178,7 +178,7 @@ async def prepare_increase(session, *, flow_id, actor, request, lock=False):
         raise BudgetIncreaseError("budget_increase_must_not_reduce_limits")
     if request.limits == before:
         raise BudgetIncreaseError("budget_limits_unchanged")
-    meter = await read_flow_meter(org_id=actor.org_id, flow_id=flow_id, policy=policy)
+    meter = await reconcile_flow_meter(session, org_id=actor.org_id, flow_id=flow_id, policy=policy)
     if meter is None or meter.total_usd < baseline:
         raise BudgetIncreaseError("budget_usage_unavailable")
     document = {

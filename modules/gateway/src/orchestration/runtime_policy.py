@@ -266,9 +266,9 @@ async def authorize_worker_credential(
         return Decision.block(DenyReason.MEMBERSHIP_REVOKED, "policy principal no longer resolves in this tenant")
     if principal != accepted_principal:
         return Decision.block(DenyReason.MEMBERSHIP_REVOKED, "worker authority does not belong to the policy principal")
-    from .flow_meter import read_flow_meter
+    from .flow_meter import reconcile_flow_meter
 
-    meter = await read_flow_meter(org_id=grant.tenant_id, flow_id=grant.flow_id, policy=policy)
+    meter = await reconcile_flow_meter(session, org_id=grant.tenant_id, flow_id=grant.flow_id, policy=policy)
     spend = SpendObservation(total_usd=meter.total_usd if meter is not None else None)
     repo = execution.get("repo", {}).get("S")
     repository_id = execution.get("provider_repository_id", {}).get("N", "")
