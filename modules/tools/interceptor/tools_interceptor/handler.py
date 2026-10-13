@@ -176,5 +176,16 @@ def handler(event, context):
             "transformedGatewayRequest": {"body": body}
         }}
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RuntimeError, BotoCoreError, ClientError) as exc:
-        LOGGER.info("Tool interceptor refused %s phase: %s", "response" if "gatewayResponse" in mcp else "request", type(exc).__name__)
+        gateway_response = mcp.get("gatewayResponse")
+        if isinstance(gateway_response, dict):
+            # Shape only — never the payload: lets an operator see which response
+            # contract the gateway used when a refusal is unexpected.
+            body = gateway_response.get("body")
+            LOGGER.info(
+                "Tool interceptor refused response phase: %s status=%s streaming=%s response_keys=%s body=%s",
+                type(exc).__name__, gateway_response.get("statusCode"), gateway_response.get("isStreamingResponse"),
+                sorted(gateway_response.keys()), sorted(body.keys()) if isinstance(body, dict) else type(body).__name__,
+            )
+        else:
+            LOGGER.info("Tool interceptor refused request phase: %s", type(exc).__name__)
         return _deny(request, "untrusted_assertion")
