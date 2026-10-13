@@ -77,7 +77,11 @@ case "$1 $2" in
   'bedrock-agentcore-control list-gateway-targets') printf '{"items":[{"targetId":"search-target"},{"targetId":"code-target"},{"targetId":"browser-target"}]}\\n' ;;
   'bedrock-agentcore-control get-gateway-target')
     while [[ $# -gt 0 ]]; do if [[ "$1" == --target-id ]]; then target_id=$2; break; fi; shift; done
-    printf '{"targetId":"%s","gatewayArn":"%s","status":"%s","lastSynchronizedAt":"2026-01-01T00:00:00Z"}\\n' "$target_id" "$FAKE_GATEWAY_ARN" "${FAKE_TARGET_STATUS:-READY}" ;;
+    if [[ "${FAKE_TARGET_TYPE:-}" == lambda ]]; then
+      printf '{"targetId":"%s","gatewayArn":"%s","status":"%s","updatedAt":"2026-01-01T00:00:00+00:00","targetConfiguration":{"mcp":{"lambda":{"lambdaArn":"arn:aws:lambda:us-east-1:123456789012:function:shared"}}}}\\n' "$target_id" "$FAKE_GATEWAY_ARN" "${FAKE_TARGET_STATUS:-READY}"
+    else
+      printf '{"targetId":"%s","gatewayArn":"%s","status":"%s","lastSynchronizedAt":"2026-01-01T00:00:00Z"}\\n' "$target_id" "$FAKE_GATEWAY_ARN" "${FAKE_TARGET_STATUS:-READY}"
+    fi ;;
   'ssm put-parameter') printf '%s\\n' "$*" >> "$FAKE_AWS_LOG" ;;
   'ssm get-parameter') [[ "${FAKE_MISSING_SSM:-}" != true ]] ;;
   'lambda get-alias')
@@ -348,6 +352,19 @@ else:
         self.assertLess(writes.rindex("synchronize-gateway-targets"), writes.index("ssm put-parameter"))
         published = json.loads(writes.split("--name /adp/dev/tools/release --value ", 1)[1].split(" --type", 1)[0])
         self.assertEqual(published, release)
+
+    def test_lambda_targets_are_not_synchronized_but_must_be_ready(self):
+        # AgentCore rejects SynchronizeGatewayTargets for Lambda targets; the
+        # release must still require READY and publish without a sync timestamp.
+        self.env["FAKE_TARGET_TYPE"] = "lambda"
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        writes = self.aws_log.read_text()
+        self.assertNotIn("synchronize-gateway-targets", writes)
+        self.assertIn("--name /adp/dev/tools/release", writes)
+        self.env["FAKE_TARGET_STATUS"] = "CREATING"
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
 
     def test_smoke_failures_cannot_publish(self):
         for scenario in ("authentication-failure", "discovery-failure", "wrong-gateway", "old-facade",

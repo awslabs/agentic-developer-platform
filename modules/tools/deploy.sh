@@ -169,9 +169,21 @@ done
 target_ids=$(jq -c '.target_ids.value | values | select(type == "object") | [.[]] | select(length > 0 and all(.[]; type == "string" and length > 0)) | sort' "$workdir/outputs.json")
 [[ -n "$target_ids" ]] || { echo 'No valid gateway target IDs in Terraform outputs' >&2; exit 1; }
 mapfile -t target_list < <(jq -r '.[]' <<<"$target_ids")
+# AgentCore only synchronizes MCP-server and OpenAPI targets; Lambda targets
+# (the shared tools) are READY without a synchronization and the API rejects
+# SynchronizeGatewayTargets for them ("Target type LAMBDA is not supported").
+# Record which targets were synchronized so readiness can require a
+# synchronization timestamp only where one can exist.
+: > "$workdir/synchronized-target-ids"
 for target_id in "${target_list[@]}"; do
+  aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$gateway_id" \
+    --target-id "$target_id" --region "$region" --output json > "$workdir/target.json"
+  if jq -e '.targetConfiguration.mcp.lambda? != null' "$workdir/target.json" >/dev/null; then
+    continue
+  fi
   aws bedrock-agentcore-control synchronize-gateway-targets --gateway-identifier "$gateway_id" \
     --target-id-list "$target_id" --region "$region" --output json > "$workdir/sync.json"
+  printf '%s\n' "$target_id" >> "$workdir/synchronized-target-ids"
 done
 synced=false
 for attempt in {1..30}; do
@@ -182,8 +194,13 @@ for attempt in {1..30}; do
     for target_id in "${target_list[@]}"; do
       aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$gateway_id" \
         --target-id "$target_id" --region "$region" --output json > "$workdir/target.json"
+      if grep -qx "$target_id" "$workdir/synchronized-target-ids"; then
+        sync_filter='(.lastSynchronizedAt | type == "string" and length > 0)'
+      else
+        sync_filter='true'
+      fi
       if ! jq -e --arg id "$target_id" --arg arn "$(jq -r '.gateway_arn.value' "$workdir/outputs.json")" \
-        '.targetId == $id and .gatewayArn == $arn and .status == "READY" and (.lastSynchronizedAt | type == "string" and length > 0)' "$workdir/target.json" >/dev/null; then
+        ".targetId == \$id and .gatewayArn == \$arn and .status == \"READY\" and $sync_filter" "$workdir/target.json" >/dev/null; then
         synced=false
         break
       fi

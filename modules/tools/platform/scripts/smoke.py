@@ -67,7 +67,15 @@ def target_revision(path):
     targets = [json.loads(line) for line in path.read_text().splitlines()]
     values = []
     for target in targets:
-        timestamp = datetime.fromisoformat(target["lastSynchronizedAt"])
+        # MCP-server and OpenAPI targets carry a synchronization timestamp;
+        # Lambda targets are never synchronized, so their last update is the
+        # revision of the tool schema the gateway serves.
+        if target.get("lastSynchronizedAt"):
+            timestamp = datetime.fromisoformat(target["lastSynchronizedAt"])
+        elif target.get("targetConfiguration", {}).get("mcp", {}).get("lambda"):
+            timestamp = datetime.fromisoformat(target["updatedAt"])
+        else:
+            raise ValueError("Target %s has no synchronization timestamp" % target.get("targetId"))
         if timestamp.tzinfo is None:
             raise ValueError("Synchronization timestamp has no timezone")
         values.append((target["targetId"], timestamp.isoformat()))
