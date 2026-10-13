@@ -91,8 +91,12 @@ def test_workflow_publishes_context_after_identity_before_mutation():
         "INPUT_ROLLBACK_TO_VERSION": "${{ inputs.rollback_to_version || '' }}",
         "TOOLS_INTERCEPTOR_FUNCTION_NAME": "${{ vars.ADP_TOOLS_INTERCEPTOR_FUNCTION_NAME }}",
     }
-    assert upload["with"]["name"] == "adp-deployment-context-tools-interceptor-deploy.yml-${{ github.run_attempt }}"
-    assert upload["with"]["path"] == "${{ runner.temp }}/adp-deployment-context/deployment-context.json"
-    assert upload["with"]["if-no-files-found"] == "error"
+    assert "uses" not in upload, "deployment evidence is published to S3, never to GitHub artifacts"
+    assert upload["run"] == (
+        'python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" context '
+        'tools-interceptor-deploy.yml "$RUNNER_TEMP/adp-deployment-context/deployment-context.json"'
+    )
+    assert workflow["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert names.index("Load deployment evidence publisher from workflow revision") < names.index(upload["name"])
     assert names.index("Load deployment config") < names.index(record["name"]) < names.index(upload["name"])
     assert names.index(upload["name"]) < names.index("Publish verified Lambda version and promote live alias")

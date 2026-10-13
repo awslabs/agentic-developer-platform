@@ -49,6 +49,9 @@ permissions:
 concurrency:
   group: tools-release-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
+env:
+  ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
+
 jobs:
   guard:
     runs-on: arc-runner-org
@@ -132,13 +135,54 @@ jobs:
           ADP_SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
           ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}
         run: bash modules/tools/deploy.sh --infra --targets
+      - name: Load deployment evidence publisher from workflow revision
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ADP_WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "${ADP_WORKFLOW_REVISION}^{commit}"
+          git merge-base --is-ancestor "$ADP_WORKFLOW_REVISION" "$GITHUB_SHA"
+          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py; do
+            mkdir -p "$RUNNER_TEMP/adp-deployment-evidence/$(dirname "$file")"
+            git show "$ADP_WORKFLOW_REVISION:modules/gateway/$file" > "$RUNNER_TEMP/adp-deployment-evidence/$file"
+          done
+      - name: Record deployment workflow context
+        env:
+          CONTEXT_REVISION: ${{ github.workflow_sha }}
+          CONTEXT_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          CONTEXT_CORRELATION: ${{ inputs.adp_correlation || '' }}
+          CONTEXT_REPOSITORY_ID: ${{ github.repository_id }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          INPUT_MODE: ${{ inputs.mode || 'release' }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+          ADP_TOOLS_RELEASE_DIR: ${{ runner.temp }}/adp-release-tools-platform
+        run: python3 modules/tools/platform/scripts/deployment_evidence.py context
+      - name: Publish deployment workflow context to S3
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" context tools-platform-deploy.yml "$RUNNER_TEMP/adp-deployment-context/deployment-context.json"
+      - name: Bind tools platform release to reviewed workflow
+        env:
+          CONTEXT_REVISION: ${{ github.workflow_sha }}
+          CONTEXT_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          CONTEXT_CORRELATION: ${{ inputs.adp_correlation || '' }}
+          CONTEXT_REPOSITORY_ID: ${{ github.repository_id }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+          ADP_TOOLS_RELEASE_DIR: ${{ runner.temp }}/adp-release-tools-platform
+        run: python3 modules/tools/platform/scripts/deployment_evidence.py bind-release
       - name: Publish verified tools platform release
-        uses: actions/upload-artifact@v4
-        with:
-          name: adp-release-tools-platform
-          path: ${{ runner.temp }}/adp-release-tools-platform/release.json
-          if-no-files-found: error
-          retention-days: 30
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
+        run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" release tools-platform "$RUNNER_TEMP/adp-release-tools-platform/release.json"
   drift:
     needs: guard
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'drift'))

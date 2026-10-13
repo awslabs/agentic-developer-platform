@@ -235,7 +235,8 @@ def test_workflow_pins_main_and_calls_shared_stage_before_upload():
                 if "bash modules/tools/deploy.sh --interceptor" in command) < next(
         index for index, step in enumerate(steps) if step.get("name") == "Publish release receipt"
     )
-    assert steps[-1]["with"]["if-no-files-found"] == "error"
+    assert steps[-1]["name"] == "Publish release receipt" and "uses" not in steps[-1]
+    assert steps[-1]["run"].endswith('release tools-interceptor "$RUNNER_TEMP/adp-release-tools-interceptor/release.json"')
 
 
 def test_dispatch_guard_rejects_non_main_even_without_engine_inputs(tmp_path):

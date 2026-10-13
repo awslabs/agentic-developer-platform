@@ -49,6 +49,8 @@ locals {
   tools_state_object = "${local.tools_state_bucket}/${local.tools_state_key}"
   tools_state_lock   = "${local.tools_state_object}.tflock"
   tools_function     = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-tools-${var.environment}-interceptor"
+  # Deployment context and release receipts (#7624); bucket and prefix match modules/gateway/infra/deployment-evidence.
+  tools_evidence_objects = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${local.tools_account}/deployment-evidence/v1/*"
   # Shared AgentCore tools Lambda (web search, code interpreter, browser): the release root only reads it to verify it trusts this gateway.
   tools_shared_function = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-${var.environment}-shared-tools-shared"
   tools_shared_function_writes = [
@@ -155,7 +157,8 @@ resource "aws_iam_role_policy" "tools_deployment_ceiling" {
     { Sid = "DenySharedToolsWrites", Effect = "Deny", Action = local.tools_shared_function_writes, Resource = [local.tools_shared_function, "${local.tools_shared_function}:*"] },
     { Sid = "DenyOtherGatewayResources", Effect = "Deny", Action = "bedrock-agentcore:*", NotResource = local.tools_gateway_resources },
     { Sid = "DenyGatewayAndTargetDeletion", Effect = "Deny", Action = ["bedrock-agentcore:DeleteGateway", "bedrock-agentcore:DeleteGatewayTarget", "bedrock-agentcore:DeleteResourcePolicy"], Resource = "*" },
-    { Sid = "DenyOtherStateAndSources", Effect = "Deny", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], NotResource = [local.tools_state_object, local.tools_state_lock, local.tools_build_source] },
+    { Sid = "DenyOtherStateAndSources", Effect = "Deny", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], NotResource = [local.tools_state_object, local.tools_state_lock, local.tools_build_source, local.tools_evidence_objects] },
+    { Sid = "DenyEvidenceDeletion", Effect = "Deny", Action = ["s3:DeleteObject", "s3:DeleteObjectVersion"], Resource = local.tools_evidence_objects },
     { Sid = "DenyReleaseStateDeletion", Effect = "Deny", Action = "s3:DeleteObject", Resource = local.tools_state_object },
     { Sid = "DenyOtherBuckets", Effect = "Deny", Action = "s3:ListBucket", NotResource = local.tools_state_bucket },
     { Sid = "DenyOtherStatePrefixes", Effect = "Deny", Action = "s3:ListBucket", Resource = local.tools_state_bucket,

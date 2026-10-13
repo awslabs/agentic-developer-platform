@@ -73,9 +73,10 @@ def test_workflow_routes_push_to_dev_and_dispatch_to_protected_environment():
     assert "git show \"$ADP_WORKFLOW_REVISION:.github/workflows/tools-facade-deploy.yml\"" in source
     assert "bash modules/tools/deploy.sh --facade" in source
     assert "aws ecr describe-images --repository-name adp-tools-facade" in source
-    assert "name: adp-release-tools-facade-${{ github.run_attempt }}" in source
-    assert "if-no-files-found: error" in source
-    assert "adp-deployment-context-tools-facade-deploy.yml-${{ github.run_attempt }}" in source
+    assert "ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1" in source
+    assert "upload-artifact" not in source
+    assert 'publish-deployment-evidence.py" context tools-facade-deploy.yml' in source
+    assert 'publish-deployment-evidence.py" release tools-facade' in source
     assert "imageDetails[0].imageTags" in source
     assert "kubectl rollout status deployment/tools-facade" in source
     assert "docker build" not in source
@@ -244,5 +245,7 @@ def test_deployment_context_only_publishes_after_digest_readback():
     assert confirmation < names.index("Publish deployment context")
     assert confirmation < names.index("Publish tools façade release")
     assert "OBSERVED_ECR_DIGEST=\"$observed_digest\"" in steps[confirmation]["run"]
-    for name in ("Publish deployment context", "Publish tools façade release"):
-        assert steps[names.index(name)]["with"]["if-no-files-found"] == "error"
+    for name, kind in (("Publish deployment context", "context tools-facade-deploy.yml"), ("Publish tools façade release", "release tools-facade")):
+        step = steps[names.index(name)]
+        assert "uses" not in step, "deployment evidence is published to S3, never to GitHub artifacts"
+        assert f'publish-deployment-evidence.py" {kind} ' in step["run"]

@@ -46,6 +46,9 @@ concurrency:
   group: tools-facade-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
 
+env:
+  ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
+
 jobs:
   test:
     runs-on: arc-runner-org
@@ -136,7 +139,7 @@ jobs:
             [[ "$EXPECTED_DEFINITION" == "$ADP_WORKFLOW_REVISION" ]]
           fi
           git merge-base --is-ancestor "$ADP_SOURCE_REVISION" origin/main
-          git fetch --no-tags origin "$ADP_WORKFLOW_REVISION"
+          git cat-file -e "${ADP_WORKFLOW_REVISION}^{commit}"
           git show "$ADP_WORKFLOW_REVISION:.github/workflows/tools-facade-deploy.yml" | cmp - .github/workflows/tools-facade-deploy.yml
           [[ "$ADP_ENVIRONMENT" == dev || "$ADP_ENVIRONMENT" == prod ]]
           [[ "$GITHUB_EVENT_NAME" != push || ( "$ADP_ENVIRONMENT" == dev && -z "$ADP_TOOLS_FACADE_ROLLBACK_DIGEST" ) ]]
@@ -206,17 +209,25 @@ jobs:
             jq -e --arg source "$ADP_SOURCE_REVISION" 'index($source) != null' <<< "$image_tags" >/dev/null
           fi
           DEPLOYED_IMAGE="$deployed_image" OBSERVED_ECR_DIGEST="$observed_digest" ADP_ACCOUNT_ID="$account_id" python3 modules/tools/scripts/facade_receipt.py
+      - name: Load deployment evidence publisher from workflow revision
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ADP_WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "${ADP_WORKFLOW_REVISION}^{commit}"
+          git merge-base --is-ancestor "$ADP_WORKFLOW_REVISION" "$GITHUB_SHA"
+          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py; do
+            mkdir -p "$RUNNER_TEMP/adp-deployment-evidence/$(dirname "$file")"
+            git show "$ADP_WORKFLOW_REVISION:modules/gateway/$file" > "$RUNNER_TEMP/adp-deployment-evidence/$file"
+          done
       - name: Publish deployment context
-        uses: actions/upload-artifact@v4
-        with:
-          name: adp-deployment-context-tools-facade-deploy.yml-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-deployment-context/deployment-context.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+        run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" context tools-facade-deploy.yml "$RUNNER_TEMP/adp-deployment-context/deployment-context.json"
       - name: Publish tools façade release
-        uses: actions/upload-artifact@v4
-        with:
-          name: adp-release-tools-facade-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-release-tools-facade/release.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+          ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+        run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" release tools-facade "$RUNNER_TEMP/adp-release-tools-facade/release.json"

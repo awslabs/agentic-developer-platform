@@ -254,17 +254,6 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',
             'qualification-${{ github.event.inputs.mode }}-${{ github.run_id }}',
         },
-        'tools-facade-deploy.yml': {
-            'adp-deployment-context-tools-facade-deploy.yml-${{ github.run_attempt }}',
-            'adp-release-tools-facade-${{ github.run_attempt }}',
-        },
-        'tools-interceptor-deploy.yml': {
-            'adp-deployment-context-tools-interceptor-deploy.yml-${{ github.run_attempt }}',
-            'adp-release-tools-interceptor-${{ github.run_attempt }}',
-        },
-        'tools-platform-deploy.yml': {
-            'adp-release-tools-platform',
-        },
     }
     actual = {}
     for path in (ROOT / '.github/workflows').glob('*.yml'):

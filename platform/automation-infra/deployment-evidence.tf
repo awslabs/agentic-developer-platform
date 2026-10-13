@@ -9,6 +9,8 @@ module "gateway_deployment_evidence" {
   writer_roles = toset(concat(
     [aws_iam_role.frontend_deployment.name],
     [for role in aws_iam_role.gateway_backend : role.name],
+    # Tools releases publish their deployment context and release receipts here (#7624).
+    [for role in aws_iam_role.tools_deployment : role.name],
   ))
 }
 output "deployment_evidence_bucket" { value = module.gateway_deployment_evidence.bucket_name }

@@ -414,7 +414,11 @@ esac
         self.assertIn("adp-tools-deploy-dev", release["environment"])
         self.assertIn("refs/heads/main", release["if"])
         self.assertTrue(any("modules/tools/deploy.sh --infra --targets" in step.get("run", "") for step in release["steps"]))
-        self.assertTrue(any(step.get("with", {}).get("name") == "adp-release-tools-platform" for step in release["steps"]))
+        self.assertEqual(workflow["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"], "s3-oidc-v1")
+        self.assertFalse(any("upload-artifact" in step.get("uses", "") for step in release["steps"]))
+        self.assertTrue(any('publish-deployment-evidence.py" release tools-platform' in step.get("run", "") for step in release["steps"]))
+        self.assertTrue(any('publish-deployment-evidence.py" context tools-platform-deploy.yml' in step.get("run", "") for step in release["steps"]))
+        self.assertTrue(any("deployment_evidence.py bind-release" in step.get("run", "") for step in release["steps"]))
 
     def test_scheduled_or_dispatched_drift_job_cannot_apply(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())
