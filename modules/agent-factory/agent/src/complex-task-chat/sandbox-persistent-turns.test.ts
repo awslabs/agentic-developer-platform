@@ -26,7 +26,7 @@ test('interleaves five turns in two exclusive runtimes retaining only their own 
   jest.spyOn(ChatDataClient.prototype, 'sessionMode').mockResolvedValue('persistent');
   jest.spyOn(ChatDataClient.prototype, 'renewSession').mockImplementation(async function (this: ChatDataClient) { return { ...scope(this), session_mode: 'persistent' }; });
   const decisions = jest.spyOn(ChatDataClient.prototype, 'modelDecision').mockImplementation(async function (this: ChatDataClient) {
-    return { modelId: 'approved-model', runId: scope(this).run_id, tenantId: 'tenant-a', generation: state(this).sequence };
+    return { modelId: 'approved-model', runId: scope(this).run_id, tenantId: 'tenant-a', userId: 'owner', generation: state(this).sequence };
   });
   jest.spyOn(ChatDataClient.prototype, 'nextTurn').mockImplementation(async function (this: ChatDataClient) {
     if (state(this).sequence === 1) expect(decisions.mock.calls.length).toBeGreaterThan(0);

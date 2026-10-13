@@ -6,7 +6,7 @@ import { buildSandboxPod, validateSandboxAssignment, type SandboxPodInput } from
 import { bindSandboxGateway, SANDBOX_CA_NAME, SANDBOX_GATEWAY_HOST, type SandboxGatewayBinding } from './sandbox-gateway-binding';
 import {
   GATEWAY_SERVICE_PATH, GATEWAY_EGRESS_POLICY_NAME,
-  isGatewayEgress, isSandboxDeny, isCrewDeny, isCrewGatewayEgress, type NetworkPolicySpec,
+  isGatewayEgress, isSandboxDeny, isCrewDeny, isCrewGatewayEgress, isCrewDashboardIngress, type NetworkPolicySpec,
 } from './sandbox-gateway-network';
 
 type PodSpec = ReturnType<typeof buildSandboxPod>['spec'];
@@ -67,7 +67,8 @@ export async function withSandboxPod<Result>(
   cleanup: () => boolean = () => true,
 ): Promise<Result> {
   validateSandboxAssignment(input);
-  const template = buildSandboxPod(input, await api.resolveGateway());
+  const template = buildSandboxPod(input.executor === 'kirocrew'
+    ? { ...input, dashboardOrigin: process.env.ADP_CREW_DASHBOARD_ORIGIN } : input, await api.resolveGateway());
   const created = await api.create(template);
   const name = created.metadata?.name;
   const uid = created.metadata?.uid;
@@ -135,7 +136,7 @@ export async function withSandboxPod<Result>(
 }
 
 const SANDBOX_ADMISSION_FINGERPRINT = '307a06b1d4401570bfced5fb7f0f6fd26575150028cf6edaad7aa5aa85641515';
-const CREW_ADMISSION_FINGERPRINT = 'e05b1a75b7c7de0b5a1eeb113e0882b0e1675ce4479940d3fbf9371f25ecfa9e';
+const CREW_ADMISSION_FINGERPRINT = 'b24097e2fa21d64be3fd5848276f4bc403b26fd8b92101184ef89b03e08e0413';
 
 export function sandboxAdmissionFingerprint(spec: KubernetesControl['spec']): string {
   const normalized = (expression?: string) => expression?.replace(/\s+/g, ' ').trim() ?? '';
@@ -272,8 +273,10 @@ export class InClusterSandboxPodApi implements SandboxPodApi {
       (template.spec.serviceAccountName === 'adp-crew-pod' && (
         policies.items.filter(policy => policy.metadata?.name === 'chat-crew-deny' && isCrewDeny(policy.spec)).length !== 1 ||
         policies.items.filter(policy => policy.metadata?.name === 'chat-crew-gateway-egress' && isCrewGatewayEgress(policy.spec)).length !== 1 ||
+        policies.items.filter(policy => policy.metadata?.name === 'crew-pod-dashboard-ingress' && isCrewDashboardIngress(policy.spec)).length !== 1 ||
         policies.items.some(policy => selectsSandbox(policy.spec?.podSelector, template.metadata.labels) &&
           !(policy.metadata?.name === 'chat-crew-gateway-egress' && isCrewGatewayEgress(policy.spec)) &&
+          !(policy.metadata?.name === 'crew-pod-dashboard-ingress' && isCrewDashboardIngress(policy.spec)) &&
           ((policy.spec?.egress?.length ?? 0) > 0 || (policy.spec?.ingress?.length ?? 0) > 0))
       )) ||
       (template.spec.serviceAccountName === 'adp-chat-sandbox' && policies.items.some(policy =>

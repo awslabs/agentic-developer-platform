@@ -114,6 +114,7 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal):
   let prepared = await prepareClient(client, scope, model);
   let crew: Awaited<ReturnType<typeof import('./crew-kirocrew').startKiroCrew>> | undefined;
   let adapter: Awaited<ReturnType<typeof import('./crew-model-adapter').startCrewModelAdapter>> | undefined;
+  let custody: Awaited<ReturnType<typeof import('./crew-dashboard-custody').createCrewDashboardCustody>> | undefined;
   try {
     if (env.ADP_EXECUTOR === 'kirocrew') {
       if (await client.sessionMode() !== 'persistent' || !env.ADP_RUN_ID || env.KIROCREW_HOME !== '/tmp/workspace') {
@@ -121,8 +122,17 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal):
       }
       adapter = await (await import('./crew-model-adapter')).startCrewModelAdapter(
         client.withSignal(signal ?? new AbortController().signal), prepared.model.modelId, signal);
+      if (!env.ADP_CREW_POD_IP || env.ADP_CREW_CUSTODY_PORT !== '5477') {
+        throw new ChatDataError('scope_mismatch');
+      }
       crew = await (await import('./crew-kirocrew')).startKiroCrew(env.KIROCREW_HOME, prepared.model.modelId,
-        signal, { adapter });
+        signal, { adapter, ...(env.ADP_CREW_DASHBOARD_ORIGIN ?
+          { podIP: env.ADP_CREW_POD_IP, dashboardOrigin: env.ADP_CREW_DASHBOARD_ORIGIN } : {}) });
+      if (env.ADP_CREW_DASHBOARD_ORIGIN) {
+        custody = (await import('./crew-dashboard-custody')).createCrewDashboardCustody(
+          client, env.ADP_RUN_ID, env.ADP_CREW_POD_IP, env.KIROCREW_HOME);
+        await custody.listen(5477);
+      }
     }
   let retained: Awaited<ReturnType<typeof executeSandboxTurn>> | undefined;
   for (;;) {
@@ -158,6 +168,7 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal):
     prepared = { client, turn, data, model, context: await data.prepare() };
   }
   } finally {
+    await custody?.close();
     crew?.kill('SIGTERM');
     await adapter?.close();
   }

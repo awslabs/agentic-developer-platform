@@ -7,6 +7,7 @@ const yaml = require('js-yaml');
 const sandboxAdmission = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-sandbox-admission.yaml'), 'utf8'))[0];
 const crewAdmission = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-crew-pod-admission.yaml'), 'utf8'))[0];
 const gatewayEgress = yaml.load(readFileSync(resolve(__dirname, '../../k8s/chat-sandbox-gateway-egress.yaml'), 'utf8'));
+const crewIngress = yaml.load(readFileSync(resolve(__dirname, '../../k8s/chat-crew-pod-dashboard-ingress.yaml'), 'utf8'));
 const crewEgress = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-crew-pod-egress.yaml'), 'utf8'));
 const helperEgress = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-crew-helper-egress.yaml'), 'utf8'));
 const helperS3 = yaml.load(readFileSync(resolve(__dirname, '../../k8s/chat-crew-helper-s3-egress.yaml'), 'utf8'));
@@ -47,6 +48,7 @@ function controls() {
       { metadata: { name: 'chat-sandbox-deny' }, spec: { podSelector: { matchLabels: { 'adp.io/chat-sandbox': 'true' } }, policyTypes: ['Ingress', 'Egress'], egress: [], ingress: [] } },
       structuredClone(gatewayEgress),
       ...structuredClone(crewEgress),
+      structuredClone(crewIngress),
     ] as Policy[] },
     gateway: {
       metadata: { name: 'chat-sandbox-gateway', namespace: 'adp-gateway' },
@@ -134,6 +136,14 @@ test.each([
   } },
   { name: 'Crew gateway port changed', mutate: (state: Controls) => {
     state.policies.items[3].spec.egress = [{ ...crewEgress[1].spec.egress[0], ports: [{ protocol: 'TCP', port: 443 }] }];
+  } },
+  { name: 'Crew dashboard permits a foreign namespace', mutate: (state: Controls) => {
+    const rule = state.policies.items[4].spec.ingress as Array<{ from: Array<{ namespaceSelector: { matchLabels: Record<string, string> } }> }>;
+    rule[0].from[0].namespaceSelector.matchLabels['kubernetes.io/metadata.name'] = 'foreign';
+  } },
+  { name: 'Crew dashboard permits another port', mutate: (state: Controls) => {
+    const rule = state.policies.items[4].spec.ingress as Array<{ ports: Array<{ protocol: string; port: number }> }>;
+    rule[0].ports.push({ protocol: 'TCP', port: 9999 });
   } },
   { name: 'another policy widens Crew egress', mutate: (state: Controls) => {
     state.policies.items.push({ metadata: { name: 'widen-crew' }, spec: {

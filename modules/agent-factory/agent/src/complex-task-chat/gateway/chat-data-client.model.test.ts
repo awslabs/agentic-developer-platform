@@ -64,7 +64,7 @@ describe('scoped model decision transport', () => {
 
   it('derives run and generation only from the exchange, then verifies the signed model selection', async () => {
     approved();
-    await expect(client.modelDecision()).resolves.toEqual({ modelId: model, runId: 'run-a', tenantId: 'tenant-a', generation: 1 });
+    await expect(client.modelDecision()).resolves.toEqual({ modelId: model, runId: 'run-a', tenantId: 'tenant-a', userId: 'human', generation: 1 });
     expect(fetchMock.mock.calls[1]).toEqual(['https://gateway.example.test/v1/chat/model/decision', expect.objectContaining({
       redirect: 'error', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer synthetic.scoped.capability',
         'X-Adp-Workload-Token': 'sandbox.workload.token' },
@@ -97,7 +97,7 @@ describe('scoped model decision transport', () => {
     fetchMock.mockResolvedValueOnce(json(nextLease)).mockImplementationOnce(async (_url, options) =>
       json(signedReply(JSON.parse(options!.body as string).nonce, { context: { lease_generation: 2 } })))
       .mockResolvedValueOnce(json(publishedKeys));
-    await expect(client.modelDecision()).resolves.toEqual({ modelId: model, runId: 'run-a', tenantId: 'tenant-a', generation: 2 });
+    await expect(client.modelDecision()).resolves.toEqual({ modelId: model, runId: 'run-a', tenantId: 'tenant-a', userId: 'human', generation: 2 });
   });
 
   it('refuses an absent signature and a wrong verification key', async () => {

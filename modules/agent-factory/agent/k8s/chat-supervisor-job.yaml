@@ -51,6 +51,8 @@ spec:
               value: REPLACE_WITH_SANDBOX_IMAGE_DIGEST
             - name: ADP_CHAT_DATA_URL
               value: REPLACE_WITH_GATEWAY_HTTPS_ORIGIN
+            - name: ADP_CREW_DASHBOARD_ORIGIN
+              value: REPLACE_WITH_CREW_DASHBOARD_ORIGIN
             - name: ADP_CHAT_SANDBOX_CA_CONFIGMAP
               value: REPLACE_WITH_SANDBOX_CA_CONFIGMAP
             - name: AWS_EC2_METADATA_DISABLED

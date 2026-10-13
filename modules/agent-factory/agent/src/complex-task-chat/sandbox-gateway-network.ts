@@ -44,6 +44,16 @@ export function isCrewGatewayEgress(spec: NetworkPolicySpec | undefined): boolea
   return isGatewayEgressFor(spec, CREW_SELECTOR);
 }
 
+export function isCrewDashboardIngress(spec: NetworkPolicySpec | undefined): boolean {
+  return isDeepStrictEqual(spec?.podSelector, CREW_SELECTOR) &&
+    isDeepStrictEqual(spec?.policyTypes, ['Ingress']) && (spec?.egress?.length ?? 0) === 0 &&
+    isDeepStrictEqual(spec?.ingress, [{
+      from: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'adp-gateway' } },
+        podSelector: { matchLabels: { 'app.kubernetes.io/name': 'bedrockgateway' } } }],
+      ports: [{ protocol: 'TCP', port: 5476 }, { protocol: 'TCP', port: 5477 }],
+    }]);
+}
+
 export function isCrewDeny(spec: NetworkPolicySpec | undefined): boolean {
   return isDeepStrictEqual(spec?.podSelector, CREW_SELECTOR) &&
     isDeepStrictEqual(spec?.policyTypes, ['Ingress', 'Egress']) &&

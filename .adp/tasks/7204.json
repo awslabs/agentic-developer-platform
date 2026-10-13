@@ -1,0 +1,501 @@
+{
+  "version": 2,
+  "issue": 7204,
+  "updated_at": "2026-10-13T00:29:11.379Z",
+  "node_address": "cos-runtime-7197/epic-7197/dashboard/dashboard-custody",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Open each Crew dashboard and mint its owner's login link",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S10-AC01-c1",
+        "COS-S10-AC01-t1",
+        "COS-S10-AC01-c2",
+        "COS-S10-AC01-t2",
+        "COS-S10-AC01-i1",
+        "COS-S10-AC01-t3"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "P2",
+      "title": "Keep other pods out of Crew dashboards",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S10-AC02-c1",
+        "COS-S10-AC02-t1",
+        "COS-S10-AC02-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Require gateway authorization and the bound owner",
+      "status": "done",
+      "taskIds": [
+        "COS-S10-AC03-c1",
+        "COS-S10-AC03-t1",
+        "COS-S10-AC03-t2",
+        "COS-S10-AC03-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Refuse links for old Crew leases",
+      "status": "done",
+      "taskIds": [
+        "COS-S10-AC04-c1",
+        "COS-S10-AC04-t1",
+        "COS-S10-AC04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Confirm the gateway can reach a live Crew dashboard",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S10-AC05-c1",
+        "COS-S10-AC05-t1",
+        "COS-S10-AC05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S10-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S10-AC01",
+      "title": "Render the dashboard origin and start Kiro Crew with ephemeral signing keys",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts"
+      ],
+      "note": "Corrected private IPv4 validation in startup. Configuration, startup and key-rotation unit fixtures pass; real container owner-session acceptance remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Open each Crew dashboard and mint its owner's login link"
+      },
+      "commits": [
+        "8ff31ee"
+      ],
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Corrected private IPv4 validation in startup. Configuration, startup and key-rotation unit fixtures pass; real container owner-session acceptance remains unverified."
+    },
+    {
+      "id": "COS-S10-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S10-AC01",
+      "title": "Run unit fixtures for dashboard configuration, startup and key rotation",
+      "status": "done",
+      "covers": [
+        "COS-S10-AC01-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.test.ts"
+      ],
+      "note": "Passed in the 208-test focused run, including new private-range and malformed-address regressions.",
+      "planStep": {
+        "id": "P1",
+        "title": "Open each Crew dashboard and mint its owner's login link"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the 208-test focused run, including new private-range and malformed-address regressions."
+    },
+    {
+      "id": "COS-S10-AC01-c2",
+      "kind": "code",
+      "criterion": "COS-S10-AC01",
+      "title": "Mint and return a five-minute Kiro Crew link from inside the pod",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-dashboard-custody.ts"
+      ],
+      "note": "Corrected custody listener private IPv4 validation. Signed-mint fixtures pass; real Kiro Crew login remains unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Open each Crew dashboard and mint its owner's login link"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Corrected custody listener private IPv4 validation. Signed-mint fixtures pass; real Kiro Crew login remains unverified."
+    },
+    {
+      "id": "COS-S10-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S10-AC01",
+      "title": "Run unit fixtures for successful signed minting and the Kiro Crew CLI call",
+      "status": "done",
+      "covers": [
+        "COS-S10-AC01-c2"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-dashboard-custody.test.ts"
+      ],
+      "note": "Passed for all three private IPv4 ranges, with malformed and non-private address rejection. Minted tokens are synthetic.",
+      "planStep": {
+        "id": "P1",
+        "title": "Open each Crew dashboard and mint its owner's login link"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Passed for all three private IPv4 ranges, with malformed and non-private address rejection. Minted tokens are synthetic."
+    },
+    {
+      "id": "COS-S10-AC01-i1",
+      "kind": "infra",
+      "criterion": "COS-S10-AC01",
+      "title": "Use the existing container-test script and runtime for the owner-session check",
+      "status": "blocked",
+      "covers": [
+        "COS-S10-AC01-t3"
+      ],
+      "files": [],
+      "note": "Preserved prior limitation: the referenced container script and runtime were reported unavailable. Not rechecked or provisioned during this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Open each Crew dashboard and mint its owner's login link"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved prior limitation: the referenced container script and runtime were reported unavailable. Not rechecked or provisioned during this repair."
+    },
+    {
+      "id": "COS-S10-AC01-t3",
+      "kind": "test",
+      "criterion": "COS-S10-AC01",
+      "title": "Run the container test that opens a minted link as the Crew owner",
+      "status": "blocked",
+      "covers": [
+        "COS-S10-AC01-c1",
+        "COS-S10-AC01-c2"
+      ],
+      "files": [],
+      "note": "Not run; still requires the container-test script and runtime. No owner-session result is claimed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Open each Crew dashboard and mint its owner's login link"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run; still requires the container-test script and runtime. No owner-session result is claimed."
+    },
+    {
+      "id": "COS-S10-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S10-AC02",
+      "title": "Allow only gateway pods to enter the two Crew dashboard ports",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/k8s/chat-crew-pod-dashboard-ingress.yaml",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-gateway-network.ts"
+      ],
+      "note": "Preserved unchanged; exact-selector and port fixtures pass. Live denial remains operator-owned.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep other pods out of Crew dashboards"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unchanged; exact-selector and port fixtures pass. Live denial remains operator-owned."
+    },
+    {
+      "id": "COS-S10-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S10-AC02",
+      "title": "Run unit fixtures for exact ingress selectors and ports",
+      "status": "done",
+      "covers": [
+        "COS-S10-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-network-controls.test.ts"
+      ],
+      "note": "Passed in the focused run, including widened-policy rejection.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep other pods out of Crew dashboards"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused run, including widened-policy rejection."
+    },
+    {
+      "id": "COS-S10-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S10-AC02",
+      "title": "Check live denial from a non-gateway pod on both ports",
+      "status": "blocked",
+      "covers": [
+        "COS-S10-AC02-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned after approved deployment; not run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep other pods out of Crew dashboards"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned after approved deployment; not run."
+    },
+    {
+      "id": "COS-S10-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S10-AC03",
+      "title": "Reject unsigned, forged and cross-owner mint requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-dashboard-custody.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/gateway/chat-data-client.ts"
+      ],
+      "note": "Authorization behavior is unchanged; missing-signature, forged-signature and wrong-owner fixtures pass after the repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Require gateway authorization and the bound owner"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Authorization behavior is unchanged; missing-signature, forged-signature and wrong-owner fixtures pass after the repair."
+    },
+    {
+      "id": "COS-S10-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S10-AC03",
+      "title": "Run unit fixtures for valid and missing mint signatures",
+      "status": "done",
+      "covers": [
+        "COS-S10-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-dashboard-custody.test.ts"
+      ],
+      "note": "Passed; missing signature returns 401 without minting.",
+      "planStep": {
+        "id": "P3",
+        "title": "Require gateway authorization and the bound owner"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Passed; missing signature returns 401 without minting."
+    },
+    {
+      "id": "COS-S10-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S10-AC03",
+      "title": "Run a forged-signature negative-path unit fixture",
+      "status": "done",
+      "covers": [
+        "COS-S10-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-dashboard-custody.test.ts"
+      ],
+      "note": "Passed; forged signature returns 403 without minting.",
+      "planStep": {
+        "id": "P3",
+        "title": "Require gateway authorization and the bound owner"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Passed; forged signature returns 403 without minting."
+    },
+    {
+      "id": "COS-S10-AC03-t3",
+      "kind": "test",
+      "criterion": "COS-S10-AC03",
+      "title": "Run a wrong-owner negative-path unit fixture",
+      "status": "done",
+      "covers": [
+        "COS-S10-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-dashboard-custody.test.ts"
+      ],
+      "note": "Passed; a different user ID returns 403 without minting.",
+      "planStep": {
+        "id": "P3",
+        "title": "Require gateway authorization and the bound owner"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Passed; a different user ID returns 403 without minting."
+    },
+    {
+      "id": "COS-S10-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S10-AC04",
+      "title": "Fence stale leases and replayed mint requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-dashboard-custody.ts"
+      ],
+      "note": "Lease and replay protections are unchanged; affected fixtures pass.",
+      "planStep": {
+        "id": "P4",
+        "title": "Refuse links for old Crew leases"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Lease and replay protections are unchanged; affected fixtures pass."
+    },
+    {
+      "id": "COS-S10-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S10-AC04",
+      "title": "Run a current-lease mint and replay unit fixture",
+      "status": "done",
+      "covers": [
+        "COS-S10-AC04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-dashboard-custody.test.ts"
+      ],
+      "note": "Passed across the private-address fixtures; first request mints once and replay returns 409.",
+      "planStep": {
+        "id": "P4",
+        "title": "Refuse links for old Crew leases"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Passed across the private-address fixtures; first request mints once and replay returns 409."
+    },
+    {
+      "id": "COS-S10-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S10-AC04",
+      "title": "Run a superseded-lease negative-path unit fixture",
+      "status": "done",
+      "covers": [
+        "COS-S10-AC04-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-dashboard-custody.test.ts"
+      ],
+      "note": "Passed; stale generation returns 409 without minting.",
+      "planStep": {
+        "id": "P4",
+        "title": "Refuse links for old Crew leases"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Passed; stale generation returns 409 without minting."
+    },
+    {
+      "id": "COS-S10-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S10-AC05",
+      "title": "Wire gateway ingress to the Crew health port",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/k8s/chat-crew-pod-dashboard-ingress.yaml",
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.ts"
+      ],
+      "note": "Health-route and ingress fixtures pass; live health remains unverified.",
+      "planStep": {
+        "id": "P5",
+        "title": "Confirm the gateway can reach a live Crew dashboard"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Health-route and ingress fixtures pass; live health remains unverified."
+    },
+    {
+      "id": "COS-S10-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S10-AC05",
+      "title": "Run unit fixtures for the dashboard health route and ingress port",
+      "status": "done",
+      "covers": [
+        "COS-S10-AC05-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew.test.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-network-controls.test.ts"
+      ],
+      "note": "Passed in the focused run; this is not live network evidence.",
+      "planStep": {
+        "id": "P5",
+        "title": "Confirm the gateway can reach a live Crew dashboard"
+      },
+      "started_at": "2026-10-13T00:17:54.028Z",
+      "finished_at": "2026-10-13T00:17:54.028Z",
+      "run_id": "orch:b1524345-170f-5505-b4be-b85e498ba180",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the focused run; this is not live network evidence."
+    },
+    {
+      "id": "COS-S10-AC05-t2",
+      "kind": "test",
+      "criterion": "COS-S10-AC05",
+      "title": "Check the live Crew health response from a gateway pod",
+      "status": "blocked",
+      "covers": [
+        "COS-S10-AC05-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned after approved deployment; not run.",
+      "planStep": {
+        "id": "P5",
+        "title": "Confirm the gateway can reach a live Crew dashboard"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned after approved deployment; not run."
+    }
+  ]
+}

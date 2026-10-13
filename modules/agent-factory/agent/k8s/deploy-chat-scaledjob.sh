@@ -21,6 +21,7 @@ PYTHON
   kubectl delete networkpolicy chat-crew-helper-s3-egress -n adp-gateway-agents --ignore-not-found
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-service-accounts.yaml"
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-egress.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-dashboard-ingress.yaml"
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-helper-egress.yaml"
   if [[ -n "${ADP_CREW_S3_INTERFACE_IP:-}" ]]; then
     sed "s/REPLACE_WITH_APPROVED_S3_INTERFACE_IP/${ADP_CREW_S3_INTERFACE_IP}/" \
@@ -68,7 +69,7 @@ matches = [item["metadata"]["name"] for item in json.load(sys.stdin)["items"]
 if len(matches) != 1: sys.exit("Expected one published sandbox gateway CA")
 print(matches[0])')"
 export SUPERVISOR_IMAGE SUPERVISOR_ROLE_ARN AWS_REGION CHAT_FIFO_URL
-export SANDBOX_IMAGE_DIGEST="$SANDBOX_IMAGE" GATEWAY_HTTPS_ORIGIN SANDBOX_CA_CONFIGMAP
+export SANDBOX_IMAGE_DIGEST="$SANDBOX_IMAGE" GATEWAY_HTTPS_ORIGIN SANDBOX_CA_CONFIGMAP ADP_CREW_DASHBOARD_ORIGIN
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 node "${SCRIPT_DIR}/render-chat-supervisor-job.mjs" > "$WORK/supervisor.yaml"
@@ -100,6 +101,7 @@ kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-admission.yaml"
 kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-admission.yaml"
 kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-network-policy.yaml"
 kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-gateway-egress.yaml"
+kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-dashboard-ingress.yaml"
 kubectl apply -f "${SCRIPT_DIR}/chat-supervisor-rbac.yaml"
 if kubectl get job adp-chat-supervisor-once -n "$NAMESPACE" -o json > "$WORK/existing.json" 2>/dev/null; then
   python3 - "$WORK/existing.json" <<'PYCODE'

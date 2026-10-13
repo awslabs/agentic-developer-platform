@@ -1,7 +1,8 @@
 import { execFile as runFile, spawn, type ChildProcess } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
-import { mkdir, open, readFile, realpath, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, symlink } from 'node:fs/promises';
+import { isIPv4 } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -53,8 +54,14 @@ export async function verifyEmbeddingModel(modelPath: string, expectedSha256 = C
 }
 
 export async function renderCrewConfig(home: string, modelId: string, modelPath = CREW_MODEL_PATH,
-  modelSha256 = CREW_MODEL_SHA256, defaultAgent = DEFAULT_AGENT): Promise<void> {
+  modelSha256 = CREW_MODEL_SHA256, defaultAgent = DEFAULT_AGENT, dashboardOrigin?: string): Promise<void> {
   if (!home.startsWith('/') || !modelId || !modelPath.startsWith('/')) throw new Error('Kiro Crew requires an admitted home and model');
+  if (dashboardOrigin !== undefined) {
+    const origin = new URL(dashboardOrigin);
+    if (origin.protocol !== 'https:' || origin.origin !== dashboardOrigin || origin.pathname !== '/' || origin.search || origin.hash) {
+      throw new Error('Crew dashboard requires an HTTPS origin');
+    }
+  }
   await verifyEmbeddingModel(modelPath, modelSha256);
   await mkdir(home, { recursive: true, mode: 0o700 });
   const agents = join(home, '.kiro', 'agents');
@@ -69,7 +76,7 @@ export async function renderCrewConfig(home: string, modelId: string, modelPath 
     agent: { ...section(previous.agent), acp_backend: 'claude', member_acp_backend: 'claude', model: modelId,
       sandbox: 'auto', sandbox_allow_unsandboxed_exec: true, default_agent: 'kirocrew' },
     memory: { ...section(previous.memory), embed_model_path: modelPath, embedding_dim: 1024 },
-    dashboard: { ...section(previous.dashboard), url: CREW_URL },
+    dashboard: { ...section(previous.dashboard), url: dashboardOrigin ?? CREW_URL },
   });
   const agentFile = join(agents, 'kirocrew.json');
   const agent = await readConfig(agentFile, await readConfig(defaultAgent, {}));
@@ -84,18 +91,34 @@ export async function renderCrewConfig(home: string, modelId: string, modelPath 
 export async function startKiroCrew(
   home: string, modelId: string, signal?: AbortSignal,
   options: { modelPath?: string; modelSha256?: string; defaultAgent?: string;
-    adapter?: { baseUrl: string; secret: string };
+    adapter?: { baseUrl: string; secret: string }; podIP?: string; dashboardOrigin?: string; authScratch?: string;
     checkProfile?: (env: NodeJS.ProcessEnv, key: string) => Promise<string>;
     launch?: (env: NodeJS.ProcessEnv) => ChildProcess;
     request?: typeof fetch; now?: () => number; pause?: (ms: number) => Promise<void> } = {},
 ): Promise<ChildProcess> {
   if (!options.adapter || !/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(options.adapter.baseUrl) ||
     !/^[a-f0-9]{64}$/.test(options.adapter.secret)) throw new Error('Scoped Crew model adapter unavailable');
-  await renderCrewConfig(home, modelId, options.modelPath, options.modelSha256, options.defaultAgent);
+  if (options.podIP && (!isIPv4(options.podIP) ||
+      !/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(options.podIP))) {
+    throw new Error('Crew dashboard requires a private pod IP');
+  }
+  await renderCrewConfig(home, modelId, options.modelPath, options.modelSha256, options.defaultAgent, options.dashboardOrigin);
   signal?.throwIfAborted();
+  if (options.dashboardOrigin) {
+    const scratch = await mkdtemp(join(options.authScratch ?? '/tmp', 'crew-auth-'));
+    const secret = join(scratch, 'token_signing.key');
+    const handle = await open(secret, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+    try { await handle.writeFile(randomBytes(32)); }
+    finally { await handle.close(); }
+    const retainedKey = join(home, 'token_signing.key');
+    await rm(retainedKey, { force: true });
+    await symlink(secret, retainedKey);
+  }
   const env: NodeJS.ProcessEnv = { HOME: home, KIROCREW_HOME: home, PATH: '/opt/kirocrew/clients/node_modules/.bin:/opt/kirocrew/venv/bin:/usr/local/bin:/usr/bin:/bin',
     CLAUDE_AGENT_ACP_BIN: ACP_BIN, CLAUDE_CODE_EXECUTABLE: CLAUDE_BIN,
     ANTHROPIC_BASE_URL: options.adapter.baseUrl, ANTHROPIC_API_KEY: options.adapter.secret, ANTHROPIC_MODEL: modelId,
+    ...(options.podIP ? { KIROCREW_BIND: '0.0.0.0' } : {}),
+    ...(options.dashboardOrigin ? { KIROCREW_CORS_ORIGINS: options.dashboardOrigin } : {}),
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1' };
   const checkProfile = options.checkProfile ?? (async (environment: NodeJS.ProcessEnv, key: string) =>
     (await execFile(CREW_BIN, ['config', 'get', key], { cwd: home, env: environment, timeout: 3_000 })).stdout.trim());

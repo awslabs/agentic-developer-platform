@@ -484,7 +484,7 @@ export class ChatDataClient {
     });
   }
 
-  async modelDecision(signal?: AbortSignal): Promise<{ modelId: string; runId: string; tenantId: string; generation: number }> {
+  async modelDecision(signal?: AbortSignal): Promise<{ modelId: string; runId: string; tenantId: string; userId: string; generation: number }> {
     return this.#withBinding(async binding => {
       if (!binding.lease_generation || !binding.attempt) throw new ChatDataError('invalid_response');
       const nonce = randomBytes(32).toString('hex');
@@ -517,7 +517,20 @@ export class ChatDataClient {
         throw new ChatDataError('denied');
       }
       return { modelId: result.model_policy.decision.resolved_model_id, runId: binding.run_id,
-        tenantId: result.tenant_id, generation: binding.lease_generation };
+        tenantId: result.tenant_id, userId: result.model_policy.decision.principal_id, generation: binding.lease_generation };
+    });
+  }
+
+  async dashboardVerificationKeys(): Promise<Map<string, import('node:crypto').KeyObject>> {
+    return this.#withBinding(async binding => {
+      if (binding.session_mode !== 'persistent' || !binding.lease_generation) throw new ChatDataError('scope_mismatch');
+      const raw = await this.#request('keys', JSON.stringify({ run_id: binding.run_id, session_id: binding.session_id }), {
+        Authorization: `Bearer ${binding.capability}`,
+        'X-Adp-Workload-Token': await this.#readWorkloadToken(),
+      }, false, 'model');
+      const parsed = modelKeysSchema.safeParse(raw);
+      if (!parsed.success) throw new ChatDataError('invalid_response');
+      return parseVerificationKeys(JSON.stringify(parsed.data.keys));
     });
   }
 

@@ -86,11 +86,24 @@ spec:
         object.spec.containers[0].resources.limits['ephemeral-storage'] == '4Gi'
       message: Crew pod resources must stay within the reviewed budget
     - expression: >-
-        size(object.spec.containers[0].env) == 12 &&
-        object.spec.containers[0].env.all(e, has(e.value) && !has(e.valueFrom) &&
+        (object.spec.containers[0].env.exists(e, e.name == 'ADP_EXECUTOR' && e.value == 'kirocrew') ?
+          (size(object.spec.containers[0].env) == 14 || size(object.spec.containers[0].env) == 15) :
+          size(object.spec.containers[0].env) == 12) &&
+        object.spec.containers[0].env.all(e,
+          (e.name == 'ADP_CREW_POD_IP' && has(e.valueFrom) && !has(e.value) &&
+           e.valueFrom.fieldRef.fieldPath == 'status.podIP') ||
+          (has(e.value) && !has(e.valueFrom) &&
           e.name in ['ADP_CHAT_MODEL_POLICY_ENABLED', 'ADP_CHAT_DATA_ENABLED',
             'ADP_CHAT_DATA_URL', 'CONTEXT_STRATEGY', 'MEMORY_STRATEGY',
-            'ARTIFACT_STRATEGY', 'ADP_WORKLOAD_TOKEN_FILE', 'CLAUDE_CONFIG_DIR', 'HOME', 'NODE_EXTRA_CA_CERTS', 'KIROCREW_HOME', 'ADP_RUN_ID']) &&
+            'ARTIFACT_STRATEGY', 'ADP_WORKLOAD_TOKEN_FILE', 'CLAUDE_CONFIG_DIR', 'HOME', 'NODE_EXTRA_CA_CERTS', 'KIROCREW_HOME', 'ADP_RUN_ID', 'ADP_CREW_CUSTODY_PORT', 'ADP_CREW_DASHBOARD_ORIGIN'])) &&
+        (!object.spec.containers[0].env.exists(e, e.name == 'ADP_EXECUTOR' && e.value == 'kirocrew') ||
+          object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CREW_POD_IP' && has(e.valueFrom) &&
+            e.valueFrom.fieldRef.fieldPath == 'status.podIP')) &&
+        (!object.spec.containers[0].env.exists(e, e.name == 'ADP_EXECUTOR' && e.value == 'kirocrew') ||
+          object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CREW_CUSTODY_PORT' && e.value == '5477')) &&
+        (!object.spec.containers[0].env.exists(e, e.name == 'ADP_CREW_DASHBOARD_ORIGIN') ||
+          object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CREW_DASHBOARD_ORIGIN' &&
+            e.value.matches('^https://[a-z0-9.-]+$'))) &&
         object.spec.containers[0].env.exists_one(entry, entry.name == 'NODE_EXTRA_CA_CERTS' && entry.value == '/var/run/adp-chat-ca/ca.crt') &&
         object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CHAT_MODEL_POLICY_ENABLED' && e.value == 'true') &&
         object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CHAT_DATA_ENABLED' && e.value == 'true') &&
@@ -127,7 +140,14 @@ spec:
         !has(object.spec.containers[0].securityContext.privileged) &&
         object.spec.containers[0].securityContext.capabilities.drop == ['ALL'] &&
         object.spec.containers[0].securityContext.seccompProfile.type == 'RuntimeDefault' &&
-        !has(object.spec.containers[0].ports) && !has(object.spec.containers[0].volumeDevices)
+        (object.spec.containers[0].env.exists(e, e.name == 'ADP_EXECUTOR' && e.value == 'kirocrew') ?
+          (has(object.spec.containers[0].ports) && size(object.spec.containers[0].ports) == 2 &&
+            object.spec.containers[0].ports.exists_one(p, p.containerPort == 5476 && p.protocol == 'TCP' &&
+              !has(p.name) && !has(p.hostPort) && !has(p.hostIP)) &&
+            object.spec.containers[0].ports.exists_one(p, p.containerPort == 5477 && p.protocol == 'TCP' &&
+              !has(p.name) && !has(p.hostPort) && !has(p.hostIP))) :
+          !has(object.spec.containers[0].ports)) &&
+        !has(object.spec.containers[0].volumeDevices)
       message: Chat Crew pod process must not gain host or container privileges
     - expression: >-
         has(object.spec.hostAliases) && size(object.spec.hostAliases) == 1 &&

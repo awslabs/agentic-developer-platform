@@ -8,6 +8,7 @@ import { SandboxDataRuntime } from './sandbox-data';
 import * as qualification from './sandbox-qualification';
 import * as crewModule from './crew-kirocrew';
 import * as modelAdapter from './crew-model-adapter';
+import * as custodyModule from './crew-dashboard-custody';
 
 jest.mock('../lib/projectedWorkloadToken', () => ({ readIdentityToken: jest.fn(() => 'sandbox.workload.token') }));
 
@@ -37,7 +38,7 @@ describe('fixed-template sandbox executable', () => {
     jest.spyOn(ChatDataClient.prototype, 'sessionMode').mockResolvedValue('ephemeral');
     nextTurn = jest.spyOn(ChatDataClient.prototype, 'nextTurn').mockResolvedValue(accepted as Awaited<ReturnType<ChatDataClient['nextTurn']>>);
     modelDecision = jest.spyOn(ChatDataClient.prototype, 'modelDecision').mockResolvedValue({
-      modelId: 'approved-model', runId: 'run-a', tenantId: 'tenant-a', generation: 1,
+      modelId: 'approved-model', runId: 'run-a', tenantId: 'tenant-a', userId: 'owner', generation: 1,
     });
     sessionScope = jest.spyOn(ChatDataClient.prototype, 'sessionScope').mockResolvedValue({ run_id: 'run-a', session_id: 'session-a' });
     prepareData = jest.spyOn(SandboxDataRuntime.prototype, 'prepare').mockResolvedValue({
@@ -119,6 +120,7 @@ describe('fixed-template sandbox executable', () => {
       'src/complex-task-chat/context/store/gateway-history.ts',
       'src/complex-task-chat/context/summarize/gateway-summarizer.ts',
       'src/complex-task-chat/context/tokens/char-estimator.ts',
+      'src/complex-task-chat/crew-dashboard-custody.ts',
       'src/complex-task-chat/crew-kirocrew.ts',
       'src/complex-task-chat/crew-model-adapter.ts',
       'src/complex-task-chat/crew-turn.ts',
@@ -190,7 +192,7 @@ describe('fixed-template sandbox executable', () => {
   });
 
   it('refuses a model policy decision bound to another run', async () => {
-    modelDecision.mockResolvedValue({ modelId: 'approved-model', runId: 'run-other', tenantId: 'tenant-a', generation: 1 });
+    modelDecision.mockResolvedValue({ modelId: 'approved-model', runId: 'run-other', tenantId: 'tenant-a', userId: 'owner', generation: 1 });
     await expect(prepareSandboxTurn(env, async () => 'sandbox.workload.token')).rejects.toThrow('model scope unavailable');
   });
 
@@ -207,17 +209,22 @@ describe('fixed-template sandbox executable', () => {
     jest.spyOn(modelAdapter, 'startCrewModelAdapter').mockResolvedValue({
       baseUrl: 'http://127.0.0.1:5477', secret: 'synthetic', gatewayError: undefined, close,
     });
+    const custodyClose = jest.fn(async () => undefined);
+    jest.spyOn(custodyModule, 'createCrewDashboardCustody').mockReturnValue({ listen: jest.fn(async () => undefined),
+      close: custodyClose, address: jest.fn() });
     const kill = jest.fn();
     jest.spyOn(crewModule, 'startKiroCrew').mockResolvedValue({ kill } as unknown as Awaited<ReturnType<typeof crewModule.startKiroCrew>>);
     const invoke = jest.spyOn(ChatDataClient.prototype, 'invokeModel');
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
     await expect(startSandboxTurn({ ...env, ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443',
-      ADP_RUN_ID: '00000000-0000-4000-8000-000000000001', ADP_EXECUTOR: 'kirocrew', KIROCREW_HOME: '/tmp/workspace' })).resolves.toBeUndefined();
+      ADP_RUN_ID: '00000000-0000-4000-8000-000000000001', ADP_EXECUTOR: 'kirocrew', KIROCREW_HOME: '/tmp/workspace',
+      ADP_CREW_POD_IP: '10.1.2.3', ADP_CREW_CUSTODY_PORT: '5477', ADP_CREW_DASHBOARD_ORIGIN: 'https://crew.example.test' })).resolves.toBeUndefined();
     expect(ChatDataClient.prototype.submitTurnResult).toHaveBeenCalledWith({ outcome: 'failed', error_class: 'executor_not_wired' });
     expect(invoke).not.toHaveBeenCalled();
     expect(kill).toHaveBeenCalledWith('SIGTERM');
     expect(close).toHaveBeenCalledTimes(1);
+    expect(custodyClose).toHaveBeenCalledTimes(1);
   });
 
   it('waits only for initial admission and reads the owner turn once', async () => {

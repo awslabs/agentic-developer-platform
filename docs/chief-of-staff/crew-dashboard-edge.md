@@ -56,3 +56,31 @@ Static Terraform checks alone do not establish any of these live results.
 Per-user wildcard hosts are **not** provisioned. If that option is selected
 later, it needs a separate DNS/certificate and identity-routing design;
 changing the shared hostname to a wildcard is not part of this rollout.
+
+## Crew pod handoff contract
+
+The chat-agent rollout may set `ADP_CREW_DASHBOARD_ORIGIN` to a validated HTTPS
+origin such as `https://crew.example.test`. When absent, Kiro Crew stays
+loopback-only and its custody listener does not start. With the origin set, the
+pod binds Kiro Crew to all pod interfaces, renders that origin into the dashboard
+configuration and CORS settings, and listens for `POST /mint` on port 5477.
+The bind is `0.0.0.0` rather than the proposed pod IP because the pinned Kiro
+Crew mint CLI must connect to `127.0.0.1:5476`, and Kiro Crew supports only one
+bind address. Kubernetes NetworkPolicy supplies the network boundary; the
+custody listener itself still binds only the pod IP.
+The `crew-pod-dashboard-ingress` policy allows only `bedrockgateway` pods in
+`adp-gateway` to reach ports 5476 and 5477; the existing crew deny-all remains.
+
+The gateway must send a JSON body with `run_id`, `lease_generation`, `user_id`
+and a unique UUID `request_id`, plus `X-Adp-Crew-Signature`: a gateway control
+envelope with audience `adp-crew-dashboard-mint`, action `dashboard.mint`,
+command ID equal to `request_id`, target run/generation equal to the body's
+lease identity, principal equal to `user_id`, and body digest of the *exact*
+JSON bytes transmitted. The envelope expires within 30 seconds. The pod loads
+verification-only keys over its projected-workload-token-authenticated gateway
+connection, checks the current signed model decision's owner and generation,
+and returns only the link token, its expiry and lease generation. Requests are
+single-use; no Kiro Crew login credentials leave the pod. Gateway proxy work
+must add `Secure` to forwarded `Set-Cookie` because Kiro Crew only honors
+`X-Forwarded-Proto` from loopback. Kiro Crew treats proxied sessions as remote,
+so secret reveal stays read-only.

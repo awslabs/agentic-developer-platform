@@ -8,6 +8,7 @@ const values = {
   SANDBOX_IMAGE_DIGEST: process.env.SANDBOX_IMAGE_DIGEST,
   GATEWAY_HTTPS_ORIGIN: process.env.GATEWAY_HTTPS_ORIGIN,
   SANDBOX_CA_CONFIGMAP: process.env.SANDBOX_CA_CONFIGMAP,
+  CREW_DASHBOARD_ORIGIN: process.env.ADP_CREW_DASHBOARD_ORIGIN ?? '',
 };
 const imagePattern = /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/;
 const rolePattern = /^arn:(aws|aws-us-gov|aws-cn):iam::([0-9]{12}):role\/adp-[a-z0-9-]+-chat-supervisor-role$/;
@@ -34,6 +35,13 @@ try {
       !/^[a-z0-9.-]+$/.test(gateway.hostname) ||
       /^chat-sandbox-gateway(?:\.|$)/.test(gateway.hostname)) {
     throw new Error('Supervisor requires an ordinary gateway HTTPS origin');
+  }
+  if (values.CREW_DASHBOARD_ORIGIN) {
+    const origin = new URL(values.CREW_DASHBOARD_ORIGIN);
+    if (origin.protocol !== 'https:' || origin.origin !== values.CREW_DASHBOARD_ORIGIN ||
+        origin.pathname !== '/' || origin.search || origin.hash || !/^[a-z0-9.-]+$/.test(origin.hostname)) {
+      throw new Error('Crew dashboard origin must be HTTPS');
+    }
   }
   let rendered = readFileSync(new URL('./chat-supervisor-job.yaml', import.meta.url), 'utf8');
   for (const [key, value] of Object.entries(values)) {

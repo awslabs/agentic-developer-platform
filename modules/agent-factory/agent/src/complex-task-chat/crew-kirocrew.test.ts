@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, readlinkSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -146,4 +146,51 @@ test('a missing embedding model cannot start the gateway or download one', async
   await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: join(root, 'missing.gguf'), adapter, launch }))
     .rejects.toThrow();
   expect(launch).not.toHaveBeenCalled();
+});
+
+test.each(['10.3.4.5', '172.16.1.2', '172.31.1.2', '192.168.1.2'])(
+  'exposes Kiro Crew for private pod IP %s and renders the externally routed origin', async podIP => {
+  const child = childProcess();
+  const launch = jest.fn((_env: NodeJS.ProcessEnv) => child);
+  const request = jest.fn(async (_input: string | URL | Request) => new Response(JSON.stringify({ ok: true, app: 'kirocrew' })));
+  await startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256,
+    defaultAgent: defaults, adapter, checkProfile: nativeProfile, launch, request,
+    podIP, dashboardOrigin: 'https://crew.example.test', authScratch: root });
+  expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).dashboard.url).toBe('https://crew.example.test');
+  expect(readlinkSync(join(home, 'token_signing.key'))).toMatch(/^\/.*crew-auth-.*\/token_signing\.key$/);
+  expect(launch.mock.calls[0][0]).toMatchObject({ KIROCREW_BIND: '0.0.0.0',
+    KIROCREW_CORS_ORIGINS: 'https://crew.example.test' });
+  expect(request.mock.calls[0][0]).toBe('http://127.0.0.1:5476/api/health');
+});
+
+test.each(['10.256.1.2', '192.168.1.2.3', '172.16.1.2.3', '172.15.1.2', '172.32.1.2',
+  '192.169.1.2', '127.0.0.1', '8.8.8.8'])(
+  'rejects invalid or non-private pod IP %s before launching Kiro Crew', async podIP => {
+  const launch = jest.fn(() => childProcess());
+  const request = jest.fn(async () => new Response(JSON.stringify({ ok: true, app: 'kirocrew' })));
+  await expect(startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256,
+    defaultAgent: defaults, adapter, checkProfile: nativeProfile, launch, request,
+    podIP, dashboardOrigin: 'https://crew.example.test', authScratch: root }))
+    .rejects.toThrow('Crew dashboard requires a private pod IP');
+  expect(launch).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+});
+
+test('rejects an insecure dashboard origin before launching', async () => {
+  await expect(renderCrewConfig(home, 'approved-model', model, modelSha256, defaults,
+    'http://crew.example.test')).rejects.toThrow('HTTPS origin');
+});
+
+test('a replacement pod rotates its signing key without losing its retained profile', async () => {
+  const options = { modelPath: model, modelSha256, defaultAgent: defaults, adapter,
+    podIP: '10.3.4.5', dashboardOrigin: 'https://crew.example.test', authScratch: root,
+    checkProfile: nativeProfile, launch: () => childProcess(),
+    request: async () => new Response(JSON.stringify({ ok: true, app: 'kirocrew' })) };
+  await startKiroCrew(home, 'approved-model', undefined, options);
+  const firstKey = readFileSync(join(home, 'token_signing.key'));
+  const firstPath = readlinkSync(join(home, 'token_signing.key'));
+  await startKiroCrew(home, 'approved-model', undefined, options);
+  expect(readlinkSync(join(home, 'token_signing.key'))).not.toBe(firstPath);
+  expect(readFileSync(join(home, 'token_signing.key'))).not.toEqual(firstKey);
+  expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).agent.model).toBe('approved-model');
 });

@@ -303,3 +303,16 @@ test.each([
 ])('rejects invalid immutable assignment %p', invalid => {
   expect(() => buildSandboxPod(invalid, gatewayBinding)).toThrow();
 });
+
+test('only a Kiro Crew pod receives the dashboard ports, origin and downward pod IP', () => {
+  const crew = buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a',
+    ownerKey: 'a'.repeat(52), runBindingId: '00000000-0000-4000-8000-000000000001',
+    executor: 'kirocrew', dashboardOrigin: 'https://crew.example.test' }, gatewayBinding);
+  expect(crew.spec.containers[0].ports).toEqual([
+    { containerPort: 5476, protocol: 'TCP' }, { containerPort: 5477, protocol: 'TCP' },
+  ]);
+  expect(crew.spec.containers[0].env).toContainEqual({ name: 'ADP_CREW_POD_IP',
+    valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } });
+  expect(crew.spec.containers[0].env).toContainEqual({ name: 'ADP_CREW_DASHBOARD_ORIGIN', value: 'https://crew.example.test' });
+  expect(() => buildSandboxPod({ ...assignment, dashboardOrigin: 'https://crew.example.test' }, gatewayBinding)).toThrow();
+});

@@ -15,6 +15,7 @@ export interface SandboxPodInput {
   ownerKey?: string;
   runBindingId?: string;
   executor?: 'sandbox-loop' | 'claude-code' | 'kirocrew';
+  dashboardOrigin?: string;
 }
 
 export function sandboxCreationName(runId: string): string {
@@ -47,6 +48,11 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
   }
   if (persistent && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(input.runBindingId ?? '')) {
     throw new Error('Persistent Crew requires a minted run binding');
+  }
+  if (input.dashboardOrigin !== undefined) {
+    const origin = new URL(input.dashboardOrigin);
+    if (input.executor !== 'kirocrew' || origin.protocol !== 'https:' || origin.origin !== input.dashboardOrigin ||
+        origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Invalid Crew dashboard origin');
   }
   return {
     apiVersion: 'v1',
@@ -100,6 +106,7 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
         imagePullPolicy: 'IfNotPresent',
         command: ['/app/chat-sandbox-entrypoint'],
         workingDir: '/tmp',
+        ...(input.executor === 'kirocrew' ? { ports: [{ containerPort: 5476, protocol: 'TCP' }, { containerPort: 5477, protocol: 'TCP' }] } : {}),
         env: [
           { name: 'ADP_CHAT_MODEL_POLICY_ENABLED', value: 'true' },
           { name: 'ADP_CHAT_DATA_ENABLED', value: 'true' },
@@ -114,6 +121,9 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
           ...(persistent ? [{ name: 'ADP_EXECUTOR', value: input.executor ?? 'sandbox-loop' },
             { name: 'KIROCREW_HOME', value: '/tmp/workspace' },
             { name: 'ADP_RUN_ID', value: input.runBindingId! }] : []),
+          ...(input.executor === 'kirocrew' ? [{ name: 'ADP_CREW_POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } },
+            { name: 'ADP_CREW_CUSTODY_PORT', value: '5477' },
+            ...(input.dashboardOrigin ? [{ name: 'ADP_CREW_DASHBOARD_ORIGIN', value: input.dashboardOrigin }] : [])] : []),
         ],
         volumeMounts: [
           { name: 'sandbox-identity', mountPath: '/var/run/adp-model', readOnly: true },
