@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'modules/tools/platform/infra/**'
+      - 'modules/tools/platform/bootstrap/**'
       - 'modules/tools/platform/scripts/**'
       - 'modules/tools/platform/tests/**'
       - '.github/workflows/tools-platform-ci.yml'
@@ -57,6 +58,14 @@ jobs:
           terraform init -backend=false -lockfile=readonly -input=false
           terraform validate -no-color
           terraform test -no-color
+      - name: Validate bootstrap-owned infrastructure with mock providers
+        working-directory: modules/tools/platform/bootstrap
+        run: |
+          set -euo pipefail
+          terraform fmt -check -recursive
+          terraform init -backend=false -lockfile=readonly -input=false
+          terraform validate -no-color
+          terraform test -no-color
       - name: Check read-only plan configuration
         env:
           PLAN_TFVARS_JSON: ${{ secrets.ADP_TOOLS_PLAN_TFVARS_JSON }}
@@ -93,19 +102,18 @@ jobs:
         working-directory: modules/tools/platform/infra
         run: |
           set -euo pipefail
-          terraform init -input=false -backend-config="bucket=$STATE_BUCKET" -backend-config='key=tools/platform/dev.tfstate' -backend-config="region=$AWS_REGION" -backend-config='encrypt=true'
+          terraform init -input=false -backend-config="bucket=$STATE_BUCKET" -backend-config='key=tools/platform/dev.tfstate' -backend-config="region=$AWS_REGION" -backend-config='encrypt=true' -backend-config='use_lockfile=true'
           terraform plan -input=false -lock=false -no-color -var-file="$RUNNER_TEMP/tools-platform.tfvars.json" -out="$RUNNER_TEMP/tools-platform.tfplan"
           expected_targets=$(jq -r 'if (.interceptor_lambda_arn // "") == "" then 0 else 3 end' "$RUNNER_TEMP/tools-platform.tfvars.json")
           terraform show -json "$RUNNER_TEMP/tools-platform.tfplan" | jq -e --argjson expected_targets "$expected_targets" '
             [(.planned_values.root_module.resources // [])[] | .type] as $resources
             | select(
                 ([$resources[] | select(. == "aws_bedrockagentcore_gateway")] | length) == 1 and
-                (([$resources[] | select(. == "aws_kms_key")] | length) as $keys | $keys >= 1 and $keys <= 2) and
-                ([$resources[] | select(startswith("aws_cognito_"))] | length) == 0 and
+                all($resources[]; startswith("aws_bedrockagentcore_")) and
                 ([$resources[] | select(. == "aws_bedrockagentcore_gateway_target")] | length) == $expected_targets
               )
             | {format_version, terraform_version,
-               resources: {gateways: 1, kms_keys: ([$resources[] | select(. == "aws_kms_key")] | length), cognito: 0, targets: $expected_targets},
+               resources: {gateways: 1, targets: $expected_targets},
                changes: [.resource_changes[]? | {address, actions: .change.actions}]}
           ' > "$RUNNER_TEMP/tools-platform-plan.json"
           test -s "$RUNNER_TEMP/tools-platform-plan.json"

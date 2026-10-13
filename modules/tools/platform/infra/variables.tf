@@ -44,8 +44,8 @@ variable "interceptor_lambda_arn" {
   type        = string
   default     = ""
   validation {
-    condition     = var.interceptor_lambda_arn == "" || (var.interceptor_execution_role_arn != "" && can(regex("^arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)?$", var.interceptor_lambda_arn)))
-    error_message = "Supply an interceptor Lambda function ARN in the target account and region."
+    condition     = var.interceptor_lambda_arn == "" || (var.interceptor_lambda_arn == "arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:adp-tools-${var.environment}-interceptor:live" && var.interceptor_execution_role_arn == "arn:aws:iam::${var.aws_account_id}:role/adp-tools-${var.environment}-interceptor")
+    error_message = "Supply the reviewed managed interceptor live alias and execution role in the target account and region."
   }
 }
 
@@ -189,5 +189,33 @@ variable "credential_broker_role_arn" {
       can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", var.credential_broker_role_arn))
     )
     error_message = "Supply the existing same-account ADP gateway role when enabling the credential target."
+  }
+}
+
+variable "gateway_role_arn" {
+  description = "Existing gateway execution role from approved bootstrap state."
+  type        = string
+  validation {
+    condition     = var.gateway_role_arn == "arn:aws:iam::${var.aws_account_id}:role/adp-tools-${var.environment}-gateway"
+    error_message = "Gateway role must match the bootstrapped tools role."
+  }
+}
+
+variable "gateway_kms_key_arn" {
+  description = "Existing gateway encryption key from approved bootstrap state."
+  type        = string
+  validation {
+    condition     = can(regex("^arn:aws:kms:${var.aws_region}:${var.aws_account_id}:key/[a-f0-9-]+$", var.gateway_kms_key_arn))
+    error_message = "Supply the bootstrapped gateway key ARN."
+  }
+}
+
+variable "assertion_signing_key_arn" {
+  description = "Existing assertion verification key from approved bootstrap state."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.assertion_signing_key_arn == "" || can(regex("^arn:aws:kms:${var.aws_region}:${var.aws_account_id}:key/[a-f0-9-]+$", var.assertion_signing_key_arn))
+    error_message = "Supply the bootstrapped assertion signing key ARN."
   }
 }

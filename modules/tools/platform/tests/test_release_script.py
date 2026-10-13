@@ -1,5 +1,8 @@
+import base64
+import hashlib
 import json
 import os
+import runpy
 import subprocess
 import tempfile
 import unittest
@@ -16,6 +19,9 @@ ROLE = f"arn:aws:iam::{ACCOUNT}:role/adp-tools-trusted-deployment"
 FACADE_ROLE = f"arn:aws:iam::{ACCOUNT}:role/adp-dev-role-tools-facade"
 GATEWAY_ARN = f"arn:aws:bedrock-agentcore:us-east-1:{ACCOUNT}:gateway/example"
 KEY_ARN = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/00000000-0000-0000-0000-000000000001"
+ASSERTION_KEY = f"arn:aws:kms:us-east-1:{ACCOUNT}:key/00000000-0000-0000-0000-000000000002"
+INTERCEPTOR_ARN = f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:adp-tools-dev-interceptor:live"
+INTERCEPTOR_ROLE = f"arn:aws:iam::{ACCOUNT}:role/adp-tools-dev-interceptor"
 URL = "https://tools.example.invalid/mcp"
 
 
@@ -54,6 +60,21 @@ case "$1 $2" in
   'bedrock-agentcore-control get-gateway') printf '{"status":"%s","gatewayId":"example","gatewayArn":"%s","gatewayUrl":"%s","kmsKeyArn":"%s"}\\n' "${FAKE_GATEWAY_STATUS:-READY}" "$FAKE_GATEWAY_ARN" "$FAKE_GATEWAY_URL" "$FAKE_KEY_ARN" ;;
   'ssm put-parameter') printf '%s\\n' "$*" >> "$FAKE_AWS_LOG" ;;
   'ssm get-parameter') [[ "${FAKE_MISSING_SSM:-}" != true ]] ;;
+  'lambda get-alias')
+    count=$(cat "$FAKE_ALIAS_COUNT_FILE" 2>/dev/null || echo 0)
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$FAKE_ALIAS_COUNT_FILE"
+    version="${FAKE_INTERCEPTOR_VERSION:-42}"
+    if [[ "${FAKE_ALIAS_CHANGE_ON:-}" == "$count" ]]; then version=43; fi
+    printf '{"AliasArn":"%s","FunctionVersion":"%s","RoutingConfig":{"AdditionalVersionWeights":%s}}\n' \
+      "$FAKE_INTERCEPTOR_ARN" "$version" "${FAKE_ALIAS_WEIGHTS:-{}}" ;;
+  'lambda get-function')
+    version="${FAKE_INTERCEPTOR_VERSION:-42}"
+    printf '{"FunctionArn":"%s:%s","Version":"%s","CodeSha256":"%s","Role":"%s","Runtime":"python3.12","Handler":"%s","State":"%s","LastUpdateStatus":"%s","Environment":{"Variables":{"ADP_TOOLS_FACADE_ROLE_ARN":"%s","ADP_TOOLS_ASSERTION_KEY_ARN":"%s"}}}\n' \
+      "${FAKE_INTERCEPTOR_ARN%:live}" "$version" "$version" "${FAKE_INTERCEPTOR_SHA:-}" \
+      "${FAKE_INTERCEPTOR_ROLE:-}" "${FAKE_INTERCEPTOR_HANDLER:-tools_interceptor.handler.handler}" \
+      "${FAKE_INTERCEPTOR_STATE:-Active}" "${FAKE_INTERCEPTOR_STATUS:-Successful}" \
+      "$FAKE_FACADE_ROLE" "${FAKE_INTERCEPTOR_KEY:-}" ;;
   'ecr describe-repositories') [[ "${FAKE_MISSING_ECR:-}" != true ]] ;;
   *) exit 2 ;;
 esac
@@ -78,8 +99,14 @@ esac
         }))
         self.plan = self.directory / "plan.json"
         self.plan.write_text(json.dumps({
-            "resource_changes": [{"address": "aws_bedrockagentcore_gateway.tools", "change": {"actions": ["update"]}}],
+            "resource_changes": [{
+                "type": "aws_bedrockagentcore_gateway", "address": "aws_bedrockagentcore_gateway.tools",
+                "change": {"actions": ["update"]},
+            }],
         }))
+        archive = self.directory / "interceptor.zip"
+        runpy.run_path(str(ROOT / "modules/tools/interceptor/package.py"))["build"](archive)
+        digest = base64.b64encode(hashlib.sha256(archive.read_bytes()).digest()).decode()
         self.tf_log = self.directory / "terraform.log"
         self.aws_log = self.directory / "aws.log"
         self.release_dir = self.directory / "release"
@@ -93,7 +120,7 @@ esac
             "ADP_TOOLS_ACCOUNT_ID": ACCOUNT,
             "ADP_TOOLS_STATE_BUCKET": "state.example.invalid",
             "ADP_TOOLS_DEPLOY_ROLE_ARN": ROLE,
-            "ADP_TOOLS_TFVARS_JSON": json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE, "interceptor_lambda_arn": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:example-interceptor", "interceptor_execution_role_arn": f"arn:aws:iam::{ACCOUNT}:role/example-interceptor"}),
+            "ADP_TOOLS_TFVARS_JSON": json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE, "interceptor_lambda_arn": INTERCEPTOR_ARN, "interceptor_execution_role_arn": INTERCEPTOR_ROLE, "assertion_signing_key_arn": ASSERTION_KEY}),
             "ADP_TOOLS_RELEASE_DIR": str(self.release_dir),
             "ADP_SOURCE_REVISION": "a" * 40,
             "ADP_DEFINITION_REVISION": "b" * 40,
@@ -109,11 +136,77 @@ esac
             "FAKE_GATEWAY_ARN": GATEWAY_ARN,
             "FAKE_GATEWAY_URL": URL,
             "FAKE_KEY_ARN": KEY_ARN,
+            "FAKE_INTERCEPTOR_ARN": INTERCEPTOR_ARN,
+            "FAKE_INTERCEPTOR_ROLE": INTERCEPTOR_ROLE,
+            "FAKE_INTERCEPTOR_KEY": ASSERTION_KEY,
+            "FAKE_FACADE_ROLE": FACADE_ROLE,
+            "FAKE_INTERCEPTOR_SHA": digest,
+            "FAKE_ALIAS_COUNT_FILE": str(self.directory / "alias-count"),
         }
 
     def invoke(self):
         return subprocess.run(["bash", str(SCRIPT), "--infra", "--targets"], env=self.env,
                               cwd=ROOT, capture_output=True, text=True, check=False)
+
+    def test_unverified_interceptor_never_reaches_terraform(self):
+        cases = [
+            ("FAKE_INTERCEPTOR_SHA", "invalid", "version, hash or verification configuration"),
+            ("FAKE_INTERCEPTOR_ROLE", "arn:aws:iam::123456789012:role/other", "version, hash or verification configuration"),
+            ("FAKE_INTERCEPTOR_KEY", KEY_ARN, "version, hash or verification configuration"),
+            ("FAKE_INTERCEPTOR_HANDLER", "bootstrap_placeholder.handler", "version, hash or verification configuration"),
+            ("FAKE_INTERCEPTOR_STATE", "Pending", "version, hash or verification configuration"),
+            ("FAKE_INTERCEPTOR_STATUS", "InProgress", "version, hash or verification configuration"),
+            ("FAKE_INTERCEPTOR_VERSION", "$LATEST", "must point to one numbered version"),
+            ("FAKE_ALIAS_WEIGHTS", '{"41":0.5}', "must point to one numbered version"),
+            ("FAKE_INTERCEPTOR_ARN", INTERCEPTOR_ARN.replace("adp-tools-dev", "untrusted"), "must point to one numbered version"),
+        ]
+        for key, value, message in cases:
+            with self.subTest(key=key):
+                self.env[key] = value
+                result = self.invoke()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse(self.tf_log.exists())
+                self.assertFalse(self.release_dir.exists())
+                self.env.pop(key)
+                (self.directory / "alias-count").unlink(missing_ok=True)
+
+    def test_interceptor_alias_changes_during_plan_never_apply(self):
+        self.env["FAKE_ALIAS_CHANGE_ON"] = "2"
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("alias changed during platform release", result.stderr)
+        self.assertIn(" plan ", self.tf_log.read_text())
+        self.assertNotIn(" apply ", self.tf_log.read_text())
+        self.assertFalse(self.release_dir.exists())
+
+    def test_interceptor_alias_changes_after_apply_never_publish_receipt(self):
+        self.env["FAKE_ALIAS_CHANGE_ON"] = "3"
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("alias changed during platform release", result.stderr)
+        self.assertIn(" apply ", self.tf_log.read_text())
+        self.assertFalse(self.release_dir.exists())
+
+    def test_interceptor_alias_changes_before_receipt_is_rejected(self):
+        self.env["FAKE_ALIAS_CHANGE_ON"] = "4"
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("alias changed during platform release", result.stderr)
+        self.assertIn(" apply ", self.tf_log.read_text())
+        self.assertFalse(self.release_dir.exists())
+
+    def test_interceptor_configuration_requires_managed_live_alias(self):
+        for name in ("adp-tools-dev-interceptor", "other-interceptor:live"):
+            with self.subTest(name=name):
+                config = json.loads(self.env["ADP_TOOLS_TFVARS_JSON"])
+                config["interceptor_lambda_arn"] = f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:{name}"
+                self.env["ADP_TOOLS_TFVARS_JSON"] = json.dumps(config)
+                result = self.invoke()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("reviewed interceptor alias", result.stderr)
+                self.assertFalse(self.tf_log.exists())
+                self.assertFalse(self.release_dir.exists())
 
     def test_release_plans_applies_verifies_and_publishes(self):
         result = self.invoke()
@@ -127,6 +220,10 @@ esac
         self.assertEqual(release["caller_role_arn"], FACADE_ROLE)
         self.assertEqual(set(release["targets"]), {"websearch", "code-interpreter", "browser"})
         self.assertEqual(release["source_revision"], "a" * 40)
+        self.assertEqual(release["interceptor_lambda_arn"], INTERCEPTOR_ARN)
+        self.assertEqual(release["interceptor_version"], "42")
+        self.assertEqual(release["interceptor_code_sha256"], self.env["FAKE_INTERCEPTOR_SHA"])
+        self.assertEqual((self.directory / "alias-count").read_text().strip(), "4")
         writes = self.aws_log.read_text()
         self.assertEqual(writes.count("ssm put-parameter"), 9)
         self.assertIn("--name /adp/dev/tools/assertion-signing-key-arn --value arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002", writes)
@@ -144,6 +241,22 @@ esac
         self.assertIn("Tools targets require a configured interceptor", result.stderr)
         self.assertFalse(self.tf_log.exists())
 
+    def test_release_refuses_bootstrap_or_destructive_plan_before_apply(self):
+        for resource_type, address, actions in [
+            ("aws_iam_role_policy", "aws_iam_role_policy.gateway_kms", ["update"]),
+            ("aws_kms_key", "aws_kms_key.gateway", ["update"]),
+            ("aws_ecr_repository", "aws_ecr_repository.facade", ["create"]),
+            ("aws_bedrockagentcore_gateway", "aws_bedrockagentcore_gateway.tools", ["delete", "create"]),
+        ]:
+            with self.subTest(address=address, actions=actions):
+                self.plan.write_text(json.dumps({"resource_changes": [{
+                    "type": resource_type, "address": address, "change": {"actions": actions},
+                }]}))
+                result = self.invoke()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("bootstrap-owned or destructive", result.stderr)
+                self.assertNotIn(" apply ", self.tf_log.read_text())
+                self.tf_log.write_text("")
     def test_stage_selection_and_resume_use_target_bound_state(self):
         state = self.directory / "deploy-state.json"
         self.env["ADP_TOOLS_DEPLOY_STATE_FILE"] = str(state)
@@ -281,6 +394,17 @@ esac
         self.env.update(ADP_TOOLS_MODE="drift", GITHUB_EVENT_NAME="schedule", FAKE_MAIN_SHA="b" * 40)
         self.assertNotEqual(self.invoke().returncode, 0)
         self.assertFalse(self.tf_log.exists())
+
+    def test_interceptor_alias_and_gateway_apply_share_serial_release_group(self):
+        platform = yaml.safe_load(WORKFLOW.read_text())
+        interceptor = yaml.safe_load((ROOT / ".github/workflows/tools-interceptor-deploy.yml").read_text())
+        expected = "tools-release-${{ inputs.environment || 'dev' }}"
+        for workflow in (platform, interceptor):
+            self.assertEqual(workflow["concurrency"]["group"], expected)
+            self.assertFalse(workflow["concurrency"]["cancel-in-progress"])
+        apply = next(step for step in platform["jobs"]["release"]["steps"]
+                     if "modules/tools/deploy.sh --infra --targets" in step.get("run", ""))
+        self.assertEqual(apply["env"]["ADP_TOOLS_TFVARS_JSON"], "${{ secrets.ADP_TOOLS_DEPLOY_TFVARS_JSON }}")
 
     def test_workflow_release_requires_guard_and_environment(self):
         workflow = yaml.safe_load(WORKFLOW.read_text())

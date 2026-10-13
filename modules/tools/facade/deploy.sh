@@ -15,7 +15,7 @@ namespace=${ADP_TOOLS_NAMESPACE:-adp-gateway}
 bucket=${ADP_TOOLS_STATE_BUCKET:?Set the source staging bucket}
 source_sha=${ADP_SOURCE_REVISION:?Set the reviewed source revision}
 [[ "$environment" =~ ^(dev|prod)$ && "$region" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ && "$account" =~ ^[0-9]{12}$ ]] || exit 2
-[[ "$cluster" =~ ^[a-zA-Z][a-zA-Z0-9_-]{0,99}$ && "$namespace" =~ ^[a-z0-9-]+$ && "$bucket" =~ ^[a-z0-9.-]{3,63}$ ]] || exit 2
+[[ "$cluster" =~ ^[a-zA-Z][a-zA-Z0-9_-]{0,99}$ && "$namespace" == adp-gateway && "$bucket" =~ ^[a-z0-9.-]{3,63}$ ]] || exit 2
 [[ "$source_sha" =~ ^[0-9a-f]{40}$ && "$(git -C "$root" rev-parse HEAD)" == "$source_sha" ]] || exit 2
 
 repository=adp-tools-facade
@@ -24,6 +24,14 @@ registry="${account}.dkr.ecr.${region}.amazonaws.com"
 umask 077
 workdir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/adp-tools-facade.XXXXXX")
 trap 'rm -rf "$workdir"' EXIT
+
+export KUBECONFIG="$workdir/kubeconfig"
+aws eks update-kubeconfig --region "$region" --name "$cluster" --kubeconfig "$KUBECONFIG" >/dev/null
+for object in deployment/tools-facade service/tools-facade \
+  serviceaccount/tools-facade serviceaccount/tools-facade-reconciler \
+  cronjob/tools-facade-reconciler; do
+  kubectl get "$object" -n "$namespace" -o name >/dev/null || { echo "Bootstrap must pre-create $object in $namespace" >&2; exit 2; }
+done
 
 image_digest() {
   aws ecr describe-images --region "$region" --repository-name "$repository" \
@@ -78,8 +86,6 @@ auth_base=$(param "/adp/${environment}/gateway/apigw-invoke-url")
 [[ "$auth_base" =~ ^https://[a-z0-9]+\.execute-api\.${region}\.amazonaws\.com/[a-z0-9]+$ ]] || { echo 'Unexpected gateway invoke URL' >&2; exit 1; }
 auth_url="${auth_base}/internal/v1/tools/authorize"
 
-export KUBECONFIG="$workdir/kubeconfig"
-aws eks update-kubeconfig --region "$region" --name "$cluster" --kubeconfig "$KUBECONFIG" >/dev/null
 mkdir -p "$workdir/k8s"
 for manifest in serviceaccount reconciler-serviceaccount service deployment reconciler-cronjob; do
   sed -e "s|REPLACE_WITH_TOOLS_FACADE_IMAGE|${image}|g" \

@@ -10,6 +10,13 @@ test or an MCP registration is not evidence that a deployed tool is available.
 Get the address of a released, tools-enabled ADP gateway from your administrator.
 The L2 evaluation must still check the clean-laptop journey against that gateway.
 
+| Read | For |
+|---|---|
+| [architecture.md](architecture.md) | end-to-end design: identity, authorization, execution lifecycle/recovery, tools, credentials, deployment and live gates — epic [#7245 `TLS-E1`](https://github.com/aws-e/adp/issues/7245) |
+| [deployment.md](deployment.md) | owner-approved dev bootstrap, protected environment, release evidence and rollback; **not a live deployment record** |
+| [shared-agentcore-tools.md](shared-agentcore-tools.md) | the three REST tools as built today for engine workers (`POST /tools/*`) |
+| [agentcore-integration.md](agentcore-integration.md) | AgentCore Browser / Code Interpreter / Web Search integration notes |
+
 ## Start on a laptop
 
 You need an ADP account, the authorized gateway address, `curl`, `jq`, `python3`,

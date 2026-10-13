@@ -142,7 +142,7 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert job["environment"] == "adp-chat-deploy-dev", name
             elif kind == "deployment" and name in {"gateway-deploy.yml", "run-gateway-migrations.yml", "pricing-finalize.yml"}:
                 assert job["environment"].startswith("adp-gateway-deploy-"), name
-            elif kind == "deployment" and name in {"tools-platform-deploy.yml", "tools-facade-deploy.yml"}:
+            elif kind == "deployment" and name in {"tools-platform-deploy.yml", "tools-facade-deploy.yml", "tools-interceptor-deploy.yml"}:
                 # #7513: the tools platform releases under its own scoped identity.
                 assert "adp-tools-deploy-" in job["environment"], name
             else:
@@ -151,6 +151,11 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
             if name == "gateway-infra-apply.yml":
                 assert kind == "deployment"
                 assert_gateway_reviewed_source(workflow, job, matching[0])
+            elif name == "tools-interceptor-deploy.yml":
+                assert any(s.get("name") == "Verify reviewed immutable source" and
+                           'git merge-base --is-ancestor "$ADP_SOURCE" "origin/$DEFAULT_BRANCH"' in s.get("run", "") and
+                           'git show "$ADP_DEFINITION:.github/workflows/tools-interceptor-deploy.yml" | cmp' in s.get("run", "")
+                           for s in steps[:matching[0]]), name
             else:
                 assert any(s.get("name") == "Verify source belongs to reviewed main history" and "git merge-base --is-ancestor HEAD FETCH_HEAD" in s.get("run", "") for s in steps[:matching[0]]), name
             for step in steps:
@@ -159,7 +164,8 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
             for step in steps[:matching[0]]:
                 assert not re.search(r"\b(aws|terraform|kubectl)\s", step.get("run", "")), f"{name}: cloud operation before trusted identity"
                 if "uses" in step:
-                    assert step["uses"].startswith("actions/checkout@"), name
+                    assert (step["uses"].startswith("actions/checkout@") or
+                            (name == "tools-interceptor-deploy.yml" and step["uses"].startswith("actions/setup-python@"))), name
         assert found, name
 
 
@@ -295,6 +301,38 @@ def test_scan_jobs_keep_scoped_identity_and_no_schedule():
                 assert any(s.get("uses") == "awslabs/agentic-developer-platform/.github/actions/trusted-scan@1c750b906b46b7806a2363a5e47dcfed92fac918" for s in job["steps"])
         if name == "security-scan.yml":
             assert "adp-dev-agent-runner-role" not in raw
+
+
+def test_tools_workflows_are_exactly_admitted_and_unlisted_workflow_is_rejected():
+    inventory = json.loads((AUTOMATION / "deployment-workflows.json").read_text())
+    tools = {"tools-facade-deploy.yml", "tools-platform-deploy.yml", "tools-interceptor-deploy.yml"}
+    assert {name for name in inventory if name.startswith("tools-")} == tools
+    assert len(inventory) == len(set(inventory))
+    assert "tools-unlisted-deploy.yml" not in inventory
+    for name in tools:
+        workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
+        protected = [job for job in workflow["jobs"].values()
+                     if any(step.get("uses") == "./.github/actions/trusted-deployment"
+                            for step in job.get("steps", []))]
+        assert protected
+        for job in protected:
+            assert job["environment"] in {
+                "adp-tools-deploy-dev",
+                "adp-tools-deploy-${{ inputs.environment || 'dev' }}",
+                "${{ inputs.environment == 'prod' && 'adp-tools-deploy-prod' || 'adp-tools-deploy-dev' }}",
+            }
+            assert "github.ref == 'refs/heads/main'" in job["if"]
+            trusted = next(step for step in job["steps"] if step.get("uses") == "./.github/actions/trusted-deployment")
+            assert trusted["with"]["role_arn"] == "${{ vars.ADP_DEPLOY_ROLE_ARN }}"
+
+    workflow_refs = [f"aws-e/adp/.github/workflows/{name}@refs/heads/main" for name in inventory]
+    runner_group = {"visibility": "selected", "restricted_to_workflows": True,
+                    "selected_workflows": workflow_refs}
+    cutover.verify_group(runner_group, workflow_refs, 1)
+    with pytest.raises(AssertionError, match="allowlist differs"):
+        cutover.verify_group(runner_group | {
+            "selected_workflows": workflow_refs + ["aws-e/adp/.github/workflows/tools-unlisted-deploy.yml@refs/heads/main"]
+        }, workflow_refs, 1)
 
 
 def test_domain_deployments_and_live_evaluations_are_in_trusted_inventory():

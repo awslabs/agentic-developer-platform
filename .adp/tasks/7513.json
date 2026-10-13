@@ -1,0 +1,603 @@
+{
+  "version": 2,
+  "issue": 7513,
+  "updated_at": "2026-10-13T11:16:54.416Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "scope-release",
+      "title": "Keep ordinary tools releases from changing infrastructure authority",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "admit-workflows",
+      "title": "Admit only the three intended tools workflows",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "release-path",
+      "title": "Prepare a protected, verifiable façade and platform rollout",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "interceptor-release",
+      "title": "Publish a real interceptor before enabling protected tools targets",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "handoff",
+      "title": "Make the authorized live rollout and client-spike check reproducible",
+      "status": "blocked",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "resolve-base-conflict",
+      "title": "Preserve the tools deployment guidance alongside the current user guide",
+      "status": "in_progress",
+      "taskIds": [
+        "review-merge-conflict"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "repair-first-interceptor-release",
+      "title": "Permit first interceptor publication without broadening access to other functions",
+      "status": "done",
+      "taskIds": [
+        "F1-code",
+        "F1-test"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Separate privileged tools bootstrap from routine release Terraform",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/bootstrap",
+        "modules/tools/platform/infra",
+        "modules/tools/deploy.sh"
+      ],
+      "note": "Prior completion preserved; implementation unchanged by this base merge. Live state migration remains with the platform owner.",
+      "planStep": {
+        "id": "scope-release",
+        "title": "Keep ordinary tools releases from changing infrastructure authority"
+      },
+      "commits": [
+        "1895a03",
+        "62c60f0"
+      ],
+      "started_at": "2026-10-13T06:03:02.432Z",
+      "finished_at": "2026-10-13T06:16:05.190Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; implementation unchanged by this base merge. Live state migration remains with the platform owner."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Replace broad tools deployment grants with scoped IAM and dedicated named-resource Kubernetes RBAC",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/automation-infra/tools-deployment.tf",
+        "platform/infra/tools-release-rbac.tf"
+      ],
+      "note": "Prior completion preserved. The scoped IAM policy, including the first-alias repair, is unchanged by this base merge.",
+      "planStep": {
+        "id": "scope-release",
+        "title": "Keep ordinary tools releases from changing infrastructure authority"
+      },
+      "commits": [
+        "0034e96"
+      ],
+      "started_at": "2026-10-13T06:16:05.190Z",
+      "finished_at": "2026-10-13T06:25:49.796Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. The scoped IAM policy, including the first-alias repair, is unchanged by this base merge."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mock-provider Terraform tests for exact trust, scoped allows and default-off identity",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "platform/automation-infra/tests/tools_deployment.tftest.hcl"
+      ],
+      "note": "Prior six-test passing result preserved; unchanged IAM tests were not rerun in this merge-validation batch.",
+      "planStep": {
+        "id": "scope-release",
+        "title": "Keep ordinary tools releases from changing infrastructure authority"
+      },
+      "started_at": "2026-10-13T06:25:49.796Z",
+      "finished_at": "2026-10-13T06:25:49.796Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior six-test passing result preserved; unchanged IAM tests were not rerun in this merge-validation batch."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run negative policy and Kubernetes RBAC tests rejecting IAM/KMS mutation and other workloads",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "platform/automation-infra/tests/test_tools_deployment_permissions.py",
+        "platform/infra/tests/tools_release_rbac.tftest.hcl"
+      ],
+      "note": "Prior permission/trust and RBAC results preserved; not rerun in this batch. Live authorization remains unverified.",
+      "planStep": {
+        "id": "scope-release",
+        "title": "Keep ordinary tools releases from changing infrastructure authority"
+      },
+      "started_at": "2026-10-13T06:25:49.796Z",
+      "finished_at": "2026-10-13T06:25:49.796Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior permission/trust and RBAC results preserved; not rerun in this batch. Live authorization remains unverified."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Admit the interceptor workflow alongside the existing façade and platform workflows",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/automation-infra/deployment-workflows.json"
+      ],
+      "note": "Prior completion preserved; deployment inventory unchanged.",
+      "planStep": {
+        "id": "admit-workflows",
+        "title": "Admit only the three intended tools workflows"
+      },
+      "commits": [
+        "9f23f0c"
+      ],
+      "started_at": "2026-10-13T06:25:49.796Z",
+      "finished_at": "2026-10-13T06:28:39.134Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; deployment inventory unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run trust-contract pytest for three admitted workflows and rejection of unlisted identities",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "platform/automation-infra/tests/test_trust_contract.py"
+      ],
+      "note": "Prior 64-test passing result preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "admit-workflows",
+        "title": "Admit only the three intended tools workflows"
+      },
+      "started_at": "2026-10-13T06:28:39.134Z",
+      "finished_at": "2026-10-13T06:28:39.134Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior 64-test passing result preserved; not rerun in this batch."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire façade release to pre-created named workloads and protected environment configuration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/deploy.sh",
+        ".github/workflows/tools-facade-deploy.yml"
+      ],
+      "note": "Prior completion preserved; unchanged. No live rollout performed.",
+      "planStep": {
+        "id": "release-path",
+        "title": "Prepare a protected, verifiable façade and platform rollout"
+      },
+      "commits": [
+        "03561a0"
+      ],
+      "started_at": "2026-10-13T06:28:39.134Z",
+      "finished_at": "2026-10-13T06:32:40.455Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; unchanged. No live rollout performed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run local façade deployment/workflow tests for immutable rollout and deployment context",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "tests/unit/test_tools_facade_deploy.py",
+        "modules/tools/facade/tests"
+      ],
+      "note": "Prior reported result preserved; façade deployment/package tests were not rerun in this batch.",
+      "planStep": {
+        "id": "release-path",
+        "title": "Prepare a protected, verifiable façade and platform rollout"
+      },
+      "started_at": "2026-10-13T06:32:40.455Z",
+      "finished_at": "2026-10-13T06:32:40.455Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported result preserved; façade deployment/package tests were not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify named façade Deployment rollout and published context on main",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred deployed-target work: platform owner after approved bootstrap, merge and protected-environment binding. Outside this source-only assignment.",
+      "planStep": {
+        "id": "release-path",
+        "title": "Prepare a protected, verifiable façade and platform rollout"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred deployed-target work: platform owner after approved bootstrap, merge and protected-environment binding. Outside this source-only assignment."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Bootstrap a fail-closed interceptor and guard platform release against privileged state changes and premature activation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/bootstrap/interceptor.tf",
+        "modules/tools/interceptor/bootstrap_placeholder.py",
+        "modules/tools/platform/infra/variables.tf"
+      ],
+      "note": "Prior completion and verification preserved; bootstrap implementation unchanged.",
+      "planStep": {
+        "id": "interceptor-release",
+        "title": "Publish a real interceptor before enabling protected tools targets"
+      },
+      "commits": [
+        "c5bd230"
+      ],
+      "started_at": "2026-10-13T06:32:40.455Z",
+      "finished_at": "2026-10-13T06:38:29.968Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and verification preserved; bootstrap implementation unchanged."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect numbered interceptor publication and verified alias to gateway target activation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/deploy.sh",
+        "modules/tools/platform/bootstrap/main.tf",
+        ".github/workflows/tools-platform-deploy.yml",
+        ".github/workflows/tools-interceptor-deploy.yml"
+      ],
+      "note": "Prior completion preserved; release wiring and the first-alias permission repair remain unchanged.",
+      "planStep": {
+        "id": "interceptor-release",
+        "title": "Publish a real interceptor before enabling protected tools targets"
+      },
+      "commits": [
+        "ccddbbf",
+        "fd9b7ee"
+      ],
+      "started_at": "2026-10-13T06:38:29.968Z",
+      "finished_at": "2026-10-13T06:43:04.402Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; release wiring and the first-alias permission repair remain unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run interceptor release, platform plan and gateway wiring tests with synthetic fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_release_script.py",
+        "modules/tools/interceptor/tests",
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "All 45 platform unittests passed in this batch. Prior 102-test interceptor and gateway Terraform results preserved; those unchanged suites were not rerun.",
+      "planStep": {
+        "id": "interceptor-release",
+        "title": "Publish a real interceptor before enabling protected tools targets"
+      },
+      "started_at": "2026-10-13T06:43:04.402Z",
+      "finished_at": "2026-10-13T06:43:04.402Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "All 45 platform unittests passed in this batch. Prior 102-test interceptor and gateway Terraform results preserved; those unchanged suites were not rerun."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify applied gateway and numbered Lambda version, hash and live alias",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred deployed-target work: platform owner after approved infrastructure and controlled release. Outside this source-only assignment.",
+      "planStep": {
+        "id": "interceptor-release",
+        "title": "Publish a real interceptor before enabling protected tools targets"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred deployed-target work: platform owner after approved infrastructure and controlled release. Outside this source-only assignment."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Document protected environment setup, state reconciliation and phased verification for the tools spike",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/deployment.md",
+        "docs/tools/README.md",
+        "modules/tools/platform/bootstrap/README.md"
+      ],
+      "note": "Prepared merge preserves main’s private-evidence documentation changes and this PR’s deployment-runbook navigation. No manual source edit was needed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the authorized live rollout and client-spike check reproducible"
+      },
+      "commits": [
+        "592b8a0"
+      ],
+      "started_at": "2026-10-13T06:43:04.402Z",
+      "finished_at": "2026-10-13T06:59:53.405Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prepared merge preserves main’s private-evidence documentation changes and this PR’s deployment-runbook navigation. No manual source edit was needed."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run public-documentation check and verify runbook preserves live acceptance and rollback steps",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "tests/unit/test_tools_deployment_runbook.py",
+        "tests/unit/test_public_docs.py"
+      ],
+      "note": "Revalidated: six documentation tests passed within the 58-test focused run. Public-doc scanner checked 1,522 files with zero findings.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the authorized live rollout and client-spike check reproducible"
+      },
+      "started_at": "2026-10-13T06:59:53.405Z",
+      "finished_at": "2026-10-13T06:59:53.405Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated: six documentation tests passed within the 58-test focused run. Public-doc scanner checked 1,522 files with zero findings."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Resume story 7253 against the deployed façade and retain its spike evidence",
+      "status": "blocked",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Deferred deployed-target work: tools/platform owner after approved apply and deployment. Local tests do not establish spike acceptance.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make the authorized live rollout and client-spike check reproducible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred deployed-target work: tools/platform owner after approved apply and deployment. Local tests do not establish spike acceptance."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Validate separated Terraform roots and run bootstrap/release mock-provider and source-boundary tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/tools/platform/bootstrap",
+        "modules/tools/platform/infra"
+      ],
+      "note": "Prior mock-provider results preserved. This batch passed formatting checks for both roots and all 45 platform unittests; it did not rerun Terraform validation or mock-provider suites.",
+      "planStep": {
+        "id": "scope-release",
+        "title": "Keep ordinary tools releases from changing infrastructure authority"
+      },
+      "started_at": "2026-10-13T06:16:05.190Z",
+      "finished_at": "2026-10-13T06:16:05.190Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior mock-provider results preserved. This batch passed formatting checks for both roots and all 45 platform unittests; it did not rerun Terraform validation or mock-provider suites."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run mock-provider bootstrap and negative placeholder/package tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/tools/platform/bootstrap/tests/interceptor.tftest.hcl",
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl",
+        "modules/tools/interceptor/tests/test_placeholder.py"
+      ],
+      "note": "Prior passing bootstrap and placeholder/package results preserved; not rerun in this batch.",
+      "planStep": {
+        "id": "interceptor-release",
+        "title": "Publish a real interceptor before enabling protected tools targets"
+      },
+      "started_at": "2026-10-13T06:38:29.968Z",
+      "finished_at": "2026-10-13T06:38:29.968Z",
+      "run_id": "b3d625e9-964b-5fb6-a3e7-4f31da9e7746",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing bootstrap and placeholder/package results preserved; not rerun in this batch."
+    },
+    {
+      "id": "review-merge-conflict",
+      "kind": "code",
+      "criterion": "Current-head/base compatibility",
+      "title": "Resolve the prepared merge while preserving tools documentation from both branches",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "docs/tools/README.md"
+      ],
+      "note": "Revalidated against prepared base 511f7960: no unmerged entries, exact base README plus PR navigation, unchanged tools implementation/IAM. All 58 focused tests, scenario lint, public-doc scan and diff checks passed. No manual conflict resolution was necessary.",
+      "planStep": {
+        "id": "resolve-base-conflict",
+        "title": "Preserve the tools deployment guidance alongside the current user guide"
+      },
+      "started_at": "2026-10-13T11:05:11.101Z",
+      "finished_at": "2026-10-13T11:05:11.101Z",
+      "run_id": "28b1dcec-4f8f-5de2-a656-6b3bb3e300f8",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated against prepared base 511f7960: no unmerged entries, exact base README plus PR navigation, unchanged tools implementation/IAM. All 58 focused tests, scenario lint, public-doc scan and diff checks passed. No manual conflict resolution was necessary."
+    },
+    {
+      "id": "F1-code",
+      "kind": "code",
+      "criterion": "F1 / AC-01 / AC-04",
+      "title": "Allow the first real interceptor release to create its live alias",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/automation-infra/tools-deployment.tf"
+      ],
+      "note": "Verified unchanged by this base merge. Prior scoped CreateAlias repair and its verification are preserved.",
+      "planStep": {
+        "id": "repair-first-interceptor-release",
+        "title": "Permit first interceptor publication without broadening access to other functions"
+      },
+      "started_at": "2026-10-13T11:10:11.030Z",
+      "finished_at": "2026-10-13T11:10:11.030Z",
+      "run_id": "28b1dcec-4f8f-5de2-a656-6b3bb3e300f8",
+      "attempt": 1,
+      "checkpoint_note": "Verified unchanged by this base merge. Prior scoped CreateAlias repair and its verification are preserved."
+    },
+    {
+      "id": "F1-test",
+      "kind": "test",
+      "criterion": "F1 / AC-01 / AC-04",
+      "title": "Verify first publication against the action ceiling and exact-function boundary",
+      "status": "done",
+      "covers": [
+        "F1-code"
+      ],
+      "files": [
+        "modules/tools/interceptor/tests/test_deploy.py",
+        "platform/automation-infra/tests/tools_deployment.tftest.hcl"
+      ],
+      "note": "Prior before/after regression evidence and passing interceptor/scoped-IAM suites preserved. Tests and affected implementation are unchanged; not rerun in this batch.",
+      "planStep": {
+        "id": "repair-first-interceptor-release",
+        "title": "Permit first interceptor publication without broadening access to other functions"
+      },
+      "started_at": "2026-10-13T11:10:11.030Z",
+      "finished_at": "2026-10-13T11:10:11.030Z",
+      "run_id": "28b1dcec-4f8f-5de2-a656-6b3bb3e300f8",
+      "attempt": 1,
+      "checkpoint_note": "Prior before/after regression evidence and passing interceptor/scoped-IAM suites preserved. Tests and affected implementation are unchanged; not rerun in this batch."
+    }
+  ]
+}

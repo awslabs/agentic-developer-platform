@@ -1,0 +1,66 @@
+mock_provider "aws" {
+  mock_data "aws_availability_zones" { defaults = { names = ["us-east-1a", "us-east-1b"] } }
+  mock_data "aws_iam_policy_document" { defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" } }
+}
+mock_provider "kubernetes" {}
+mock_provider "tls" {}
+mock_provider "time" {}
+
+variables { environment = "dev" }
+
+run "release_group_only_edits_precreated_tools_objects" {
+  command = plan
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "123456789012", arn = "arn:aws:iam::123456789012:user/test-deployer" }
+  }
+  assert {
+    condition = (
+      kubernetes_role_v1.tools_release[0].metadata[0].namespace == "adp-gateway" &&
+      kubernetes_role_binding_v1.tools_release[0].metadata[0].namespace == "adp-gateway" &&
+      kubernetes_role_binding_v1.tools_release[0].subject[0].kind == "Group" &&
+      kubernetes_role_binding_v1.tools_release[0].subject[0].name == "adp:tools-release-dev" &&
+      kubernetes_role_binding_v1.tools_release[0].role_ref[0].kind == "Role"
+    )
+    error_message = "Only the selected tools release group is bound to the adp-gateway Role."
+  }
+  assert {
+    condition = (
+      length(kubernetes_role_v1.tools_release[0].rule) == 4 &&
+      anytrue([for rule in kubernetes_role_v1.tools_release[0].rule :
+        contains(rule.resources, "deployments") && toset(rule.resource_names) == toset(["tools-facade"]) && contains(rule.verbs, "patch") && contains(rule.verbs, "watch")
+      ]) &&
+      anytrue([for rule in kubernetes_role_v1.tools_release[0].rule :
+        contains(rule.resources, "serviceaccounts") && toset(rule.resource_names) == toset(["tools-facade", "tools-facade-reconciler"]) && contains(rule.verbs, "patch")
+      ]) &&
+      anytrue([for rule in kubernetes_role_v1.tools_release[0].rule :
+        contains(rule.resources, "cronjobs") && toset(rule.resource_names) == toset(["tools-facade-reconciler"]) && contains(rule.verbs, "patch")
+      ])
+    )
+    error_message = "Release may patch only the named pre-created workload objects."
+  }
+  assert {
+    condition = alltrue([for rule in kubernetes_role_v1.tools_release[0].rule :
+      !contains(rule.verbs, "create") && !contains(rule.verbs, "delete") && !contains(rule.verbs, "list") &&
+      !contains(rule.verbs, "*") && !contains(rule.resource_names, "other-deployment") &&
+      !contains(rule.resources, "secrets") && !contains(rule.resources, "roles") &&
+      !contains(rule.resources, "rolebindings") && !contains(rule.resources, "pods/exec") &&
+      !contains(rule.resources, "serviceaccounts/token") && !contains(rule.resources, "*") &&
+      length(rule.resource_names) > 0
+    ])
+    error_message = "Other workloads, secret/exec/token/RBAC access and resource creation must be denied."
+  }
+}
+
+run "production_never_gets_direct_push_role" {
+  command = plan
+  variables { environment = "prod" }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "123456789012", arn = "arn:aws:iam::123456789012:user/test-deployer" }
+  }
+  assert {
+    condition     = length(kubernetes_role_v1.tools_release) == 0 && length(kubernetes_role_binding_v1.tools_release) == 0
+    error_message = "Production remains dispatch-only; no direct tools RBAC is installed."
+  }
+}

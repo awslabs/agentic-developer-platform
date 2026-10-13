@@ -47,7 +47,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: tools-platform-${{ inputs.environment || 'dev' }}
+  group: tools-release-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
 jobs:
   guard:

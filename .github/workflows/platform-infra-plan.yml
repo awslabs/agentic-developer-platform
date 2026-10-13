@@ -189,3 +189,4 @@ jobs:
         run: |
           terraform init -backend=false -input=false
           terraform validate -no-color
+          terraform test -no-color -filter=tests/tools_release_rbac.tftest.hcl

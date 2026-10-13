@@ -7,6 +7,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/tools-facade-deploy.yml"
@@ -24,7 +25,7 @@ def environment():
         "AWS_REGION": "us-east-1",
         "ADP_ENVIRONMENT": "dev",
         "ADP_TOOLS_EKS_CLUSTER_NAME": "adp-dev-eks-cluster",
-        "ADP_TOOLS_NAMESPACE": "adp-tools",
+        "ADP_TOOLS_NAMESPACE": "adp-gateway",
         "DEPLOYED_IMAGE": f"123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-tools-facade@{digest}",
         "OBSERVED_ECR_DIGEST": digest,
         "GITHUB_REPOSITORY_ID": "10",
@@ -81,6 +82,7 @@ def test_workflow_routes_push_to_dev_and_dispatch_to_protected_environment():
     assert "docker push" not in source
     assert "kubectl set image" not in source
     assert "terraform apply" not in source
+    assert "python -m pytest -q tests/unit/test_tools_facade_deploy.py" in source
 
 
 @pytest.mark.parametrize(
@@ -126,3 +128,121 @@ def test_rollback_receipt_names_previous_digest_without_mislabeling_source():
     assert context["inputs"]["rollback_to_digest"] == release["image_digest"]
     with pytest.raises(ValueError, match="requested digest"):
         RECEIPT.evidence(values | {"ADP_TOOLS_FACADE_ROLLBACK_DIGEST": "sha256:" + "0" * 64})
+
+def test_facade_release_requires_bootstrapped_named_objects_before_apply():
+    script = (ROOT / "modules/tools/facade/deploy.sh").read_text()
+    guard = script.index('kubectl get "$object" -n "$namespace" -o name')
+    apply = script.index('kubectl apply -n "$namespace"')
+    assert guard < apply
+    for named in (
+        "deployment/tools-facade",
+        "service/tools-facade",
+        "serviceaccount/tools-facade",
+        "serviceaccount/tools-facade-reconciler",
+        "cronjob/tools-facade-reconciler",
+    ):
+        assert named in script[script.rfind("for object in", 0, guard):guard]
+
+@pytest.fixture
+def facade_release_harness(tmp_path):
+    command_dir = tmp_path / "bin"
+    command_dir.mkdir()
+    command_log = tmp_path / "commands.log"
+    source_sha = "b" * 40
+    image_digest = "sha256:" + "a" * 64
+    executables = {
+        "git": '#!/usr/bin/env bash\n[[ "$*" == *"rev-parse HEAD"* ]] && printf "%s\\n" "$FAKE_SOURCE_SHA"\n',
+        "aws": '''#!/usr/bin/env bash
+printf 'aws %s\\n' "$*" >> "$FAKE_COMMAND_LOG"
+case "$1 $2" in
+  'eks update-kubeconfig') exit 0 ;;
+  'ecr describe-images') printf '%s\\n' "$FAKE_IMAGE_DIGEST" ;;
+  'ssm get-parameter')
+    case "$*" in
+      */tools/gateway-url*) echo https://example.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp ;;
+      */tools/assertion-signing-key-arn*) echo arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001 ;;
+      */tools/execution-table-name*) echo adp-tools-dev-executions ;;
+      */tools/caller-role-arn*) echo arn:aws:iam::123456789012:role/adp-dev-role-tools-facade ;;
+      */gateway/apigw-invoke-url*) echo https://abc123.execute-api.us-east-1.amazonaws.com/dev ;;
+      *) exit 2 ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+''',
+        "kubectl": '''#!/usr/bin/env bash
+printf 'kubectl %s\\n' "$*" >> "$FAKE_COMMAND_LOG"
+if [[ "$1" == get ]]; then
+  [[ "$2" != "${FAKE_MISSING_K8S:-}" ]] || exit 1
+  printf '%s\\n' "$2"
+fi
+''',
+    }
+    for name, body in executables.items():
+        executable = command_dir / name
+        executable.write_text(body)
+        executable.chmod(0o755)
+    environment = os.environ | {
+        "PATH": f"{command_dir}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "FAKE_COMMAND_LOG": str(command_log),
+        "FAKE_SOURCE_SHA": source_sha,
+        "FAKE_IMAGE_DIGEST": image_digest,
+        "ADP_SOURCE_REVISION": source_sha,
+        "ADP_TOOLS_ENVIRONMENT": "dev",
+        "ADP_TOOLS_AWS_REGION": "us-east-1",
+        "ADP_TOOLS_ACCOUNT_ID": "123456789012",
+        "ADP_TOOLS_EKS_CLUSTER_NAME": "adp-dev-eks-cluster",
+        "ADP_TOOLS_NAMESPACE": "adp-gateway",
+        "ADP_TOOLS_STATE_BUCKET": "example-state",
+    }
+
+    def invoke(**overrides):
+        result = subprocess.run(
+            ["bash", str(ROOT / "modules/tools/facade/deploy.sh")],
+            cwd=ROOT, env=environment | overrides, capture_output=True, text=True,
+            check=False,
+        )
+        return result, command_log.read_text() if command_log.exists() else ""
+
+    return invoke
+
+
+def test_precreated_facade_objects_are_checked_before_build(facade_release_harness):
+    result, commands = facade_release_harness(FAKE_MISSING_K8S="service/tools-facade")
+    assert result.returncode == 2
+    assert "Bootstrap must pre-create service/tools-facade" in result.stderr
+    assert "aws eks update-kubeconfig" in commands
+    assert "aws ecr" not in commands
+    assert "aws s3" not in commands
+    assert "aws codebuild" not in commands
+    assert "kubectl apply" not in commands
+
+
+def test_wrong_namespace_is_rejected_before_cloud_calls(facade_release_harness):
+    result, commands = facade_release_harness(ADP_TOOLS_NAMESPACE="other-workloads")
+    assert result.returncode == 2
+    assert commands == ""
+
+
+def test_existing_facade_rolls_to_immutable_digest(facade_release_harness):
+    result, commands = facade_release_harness()
+    assert result.returncode == 0, result.stderr
+    assert commands.count("kubectl get ") == 5
+    assert commands.index("kubectl get deployment/tools-facade") < commands.index("aws ecr describe-images")
+    assert commands.count("kubectl apply ") == 1
+    assert "kubectl rollout status deployment/tools-facade" in commands
+    assert "aws s3" not in commands
+    assert "aws codebuild" not in commands
+    assert "@sha256:" + "a" * 64 in result.stdout
+
+
+def test_deployment_context_only_publishes_after_digest_readback():
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    steps = workflow["jobs"]["deploy"]["steps"]
+    names = [step.get("name") for step in steps]
+    confirmation = names.index("Confirm rolled image and existing ECR digest")
+    assert confirmation < names.index("Publish deployment context")
+    assert confirmation < names.index("Publish tools façade release")
+    assert "OBSERVED_ECR_DIGEST=\"$observed_digest\"" in steps[confirmation]["run"]
+    for name in ("Publish deployment context", "Publish tools façade release"):
+        assert steps[names.index(name)]["with"]["if-no-files-found"] == "error"

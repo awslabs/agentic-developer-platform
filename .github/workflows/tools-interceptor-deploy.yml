@@ -42,11 +42,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: tools-interceptor-${{ inputs.environment || 'dev' }}
+  group: tools-release-${{ inputs.environment || 'dev' }}
   cancel-in-progress: false
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: arc-runner-org
     environment: adp-tools-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 25

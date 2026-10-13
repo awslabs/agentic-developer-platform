@@ -3,11 +3,11 @@ output "gateway_id" {
 }
 
 output "execution_table_name" {
-  value = aws_dynamodb_table.executions.name
+  value = "adp-tools-${var.environment}-executions"
 }
 
 output "execution_table_arn" {
-  value = aws_dynamodb_table.executions.arn
+  value = "arn:aws:dynamodb:${var.aws_region}:${var.aws_account_id}:table/adp-tools-${var.environment}-executions"
 }
 
 output "gateway_arn" {
@@ -15,7 +15,7 @@ output "gateway_arn" {
 }
 
 output "target_role_arn" {
-  value = aws_iam_role.gateway.arn
+  value = var.gateway_role_arn
 }
 
 output "gateway_url" {
@@ -28,7 +28,7 @@ output "caller_role_arn" {
 }
 
 output "kms_key_arn" {
-  value = aws_kms_key.gateway.arn
+  value = var.gateway_kms_key_arn
 }
 
 output "target_ids" {
@@ -37,5 +37,5 @@ output "target_ids" {
 
 output "assertion_signing_key_arn" {
   description = "Asymmetric key for gateway-signed principal assertions; empty until the interceptor is configured."
-  value       = length(aws_kms_key.assertion) > 0 ? aws_kms_key.assertion[0].arn : ""
+  value       = var.assertion_signing_key_arn
 }

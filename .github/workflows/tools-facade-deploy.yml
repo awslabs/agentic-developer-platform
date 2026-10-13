@@ -81,6 +81,7 @@ jobs:
           python -m pip install -e 'modules/tools/facade[dev]'
           ruff check modules/tools/facade
           python -m pytest -q modules/tools/facade/tests
+          python -m pytest -q tests/unit/test_tools_facade_deploy.py
 
   deploy:
     needs: test
@@ -145,7 +146,7 @@ jobs:
           fi
           test -f modules/tools/deploy.sh
           [[ "$ADP_TOOLS_EKS_CLUSTER_NAME" =~ ^[a-z0-9-]+$ && -n "$ADP_TOOLS_EKS_CLUSTER_NAME" ]]
-          [[ "$ADP_TOOLS_NAMESPACE" =~ ^[a-z0-9-]+$ && -n "$ADP_TOOLS_NAMESPACE" ]]
+          [[ "$ADP_TOOLS_NAMESPACE" == adp-gateway ]]
       - name: Establish protected deployment identity
         uses: ./.github/actions/trusted-deployment
         with:
@@ -201,7 +202,6 @@ jobs:
           image_tags=$(aws ecr describe-images --repository-name adp-tools-facade --image-ids "imageDigest=$digest" --region "$AWS_REGION" --query 'imageDetails[0].imageTags' --output json)
           if [[ -n "$ADP_TOOLS_FACADE_ROLLBACK_DIGEST" ]]; then
             [[ "$deployed_image" == "$ADP_TOOLS_FACADE_ROLLBACK_IMAGE" ]]
-            kubectl rollout history deployment/tools-facade -n "$ADP_TOOLS_NAMESPACE"
           else
             jq -e --arg source "$ADP_SOURCE_REVISION" 'index($source) != null' <<< "$image_tags" >/dev/null
           fi

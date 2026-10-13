@@ -19,11 +19,18 @@ class PlanWorkflowTests(unittest.TestCase):
     def test_module_and_workflow_changes_trigger_pull_request_plan(self):
         paths = self.workflow[True]["pull_request"]["paths"]
         self.assertIn("modules/tools/platform/infra/**", paths)
+        self.assertIn("modules/tools/platform/bootstrap/**", paths)
         self.assertIn("modules/tools/platform/scripts/**", paths)
         self.assertIn("modules/tools/platform/tests/**", paths)
         self.assertIn(".github/workflows/tools-platform-ci.yml", paths)
         self.assertIn(".github/workflows/tools-platform-deploy.yml", paths)
         self.assertIn("modules/tools/deploy.sh", paths)
+
+    def test_bootstrap_is_validated_without_live_state(self):
+        step = next(step for step in self.job["steps"] if step.get("name") == "Validate bootstrap-owned infrastructure with mock providers")
+        self.assertEqual(step["working-directory"], "modules/tools/platform/bootstrap")
+        self.assertIn("terraform test -no-color", step["run"])
+        self.assertIn("-backend=false", step["run"])
 
     def test_pull_request_job_only_plans_and_uploads_redacted_actions(self):
         steps = self.job["steps"]
@@ -41,7 +48,7 @@ class PlanWorkflowTests(unittest.TestCase):
     def test_plan_artifact_requires_target_count_matching_interceptor_configuration(self):
         plan = next(step for step in self.job["steps"] if step.get("name") == "Validate and plan against the existing dev state")
         expression = re.search(r"terraform show -json .*?\| jq -e --argjson expected_targets \"\$expected_targets\" '(.*?)' > ", plan["run"], re.DOTALL).group(1)
-        resource_types = ["aws_bedrockagentcore_gateway", "aws_kms_key", "aws_iam_role"]
+        resource_types = ["aws_bedrockagentcore_gateway"]
         for types, expected_targets, expected in [
             (resource_types, 0, True),
             (resource_types + ["aws_bedrockagentcore_gateway_target"] * 3, 3, True),
@@ -50,6 +57,8 @@ class PlanWorkflowTests(unittest.TestCase):
             (resource_types + ["aws_bedrockagentcore_gateway_target"], 0, False),
             (resource_types + ["aws_bedrockagentcore_gateway_target"] * 2, 3, False),
             (resource_types + ["aws_cognito_user_pool"], 0, False),
+            (resource_types + ["aws_kms_key"], 0, False),
+            (resource_types + ["aws_iam_role"], 0, False),
         ]:
             with self.subTest(types=types):
                 fixture = {"planned_values": {"root_module": {"resources": [{"type": kind} for kind in types]}}}

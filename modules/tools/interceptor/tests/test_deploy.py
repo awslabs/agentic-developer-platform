@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import runpy
 import subprocess
 from pathlib import Path
@@ -29,6 +30,11 @@ args = sys.argv[1:]
 with Path(os.environ['AWS_TEST_CALLS']).open('a') as calls:
     calls.write(json.dumps(args) + '\\n')
 operation = args[:2]
+if operation[0] == 'lambda' and 'AWS_TEST_LAMBDA_ACTIONS' in os.environ:
+    action = 'lambda:' + ('GetFunctionConfiguration' if operation[1] == 'wait' else
+                         ''.join(part.title() for part in operation[1].split('-')))
+    if action not in json.loads(os.environ['AWS_TEST_LAMBDA_ACTIONS']):
+        raise SystemExit('AccessDenied: DenyOtherAPIs: ' + action)
 metadata_path = Path(os.environ['AWS_TEST_STATE'] + '.metadata')
 metadata = json.loads(metadata_path.read_text()) if metadata_path.exists() else {
     'RevisionId': 'revision-1',
@@ -51,6 +57,8 @@ elif operation == ['lambda', 'get-function']:
     else:
         print(os.environ['AWS_TEST_SHA'])
 elif operation == ['lambda', 'get-alias']:
+    if not Path(os.environ['AWS_TEST_STATE']).exists():
+        raise SystemExit('ResourceNotFoundException')
     snapshot = {**metadata, 'FunctionVersion':
         '1' if os.environ.get('AWS_TEST_STALE_ALIAS') else Path(os.environ['AWS_TEST_STATE']).read_text()}
     checked_routing = '--query' not in args or args[args.index('--query') + 1] == 'RoutingConfig.AdditionalVersionWeights'
@@ -157,6 +165,38 @@ def test_publish_verifies_digest_and_alias_before_receipt(tmp_path):
     assert operations.index(["lambda", "update-function-code"]) < operations.index(["lambda", "get-function"])
     assert operations.index(["lambda", "get-function"]) < operations.index(["lambda", "update-alias"])
     assert calls(env)[operations.index(["lambda", "update-function-code"])].count("--publish") == 1
+
+
+@pytest.mark.parametrize("deny_create_alias", [False, True])
+def test_first_release_obeys_scoped_policy_action_ceiling(tmp_path, deny_create_alias):
+    source = (ROOT / "platform/automation-infra/tools-deployment.tf").read_text()
+    assert "tools_actions = distinct(flatten([for statement in local.tools_resource_grants : statement.Action]))" in source
+    assert 'Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*"' in source
+    grant = re.search(r'Sid = "InterceptorCode", Effect = "Allow", Action = \[(.*?)\]', source, re.S)
+    actions = re.findall(r'"(lambda:[A-Za-z]+)"', grant.group(1))
+    if deny_create_alias:
+        actions = [action for action in actions if action != "lambda:CreateAlias"]
+    env, digest, state = aws_stub(tmp_path)
+    state.unlink()
+    env["TOOLS_INTERCEPTOR_FUNCTION_NAME"] = "adp-tools-dev-interceptor"
+    env["AWS_TEST_LAMBDA_ACTIONS"] = json.dumps(actions)
+    result = run_deploy(env)
+    operations = [call[:2] for call in calls(env)]
+    assert ["lambda", "create-alias"] in operations
+    assert ["lambda", "update-alias"] not in operations
+    if deny_create_alias:
+        assert result.returncode != 0
+        assert "AccessDenied: DenyOtherAPIs: lambda:CreateAlias" in result.stderr
+        assert not state.exists()
+        assert not (tmp_path / "release/release.json").exists()
+    else:
+        assert result.returncode == 0, result.stderr
+        assert state.read_text() == "42"
+        assert json.loads((tmp_path / "release/release.json").read_text()) == {
+            "version": "42", "code_sha256": digest
+        }
+        assert operations.index(["lambda", "get-function"]) < operations.index(["lambda", "create-alias"])
+        assert operations[-1] == ["lambda", "get-alias"]
 
 
 @pytest.mark.parametrize("failure", ["sha", "account", "missing_function"])

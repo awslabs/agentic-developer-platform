@@ -10,76 +10,90 @@ variable "enable_tools_deployment" {
   default = false
 }
 
+variable "tools_gateway_arn" {
+  description = "Existing AgentCore gateway ARN from the reviewed bootstrap state; no wildcard or automatic discovery."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_gateway_arn == "" || can(regex("^arn:aws:bedrock-agentcore:${var.aws_region}:[0-9]{12}:gateway/[A-Za-z0-9_-]+$", var.tools_gateway_arn))
+    error_message = "Select exactly one existing tools gateway ARN."
+  }
+}
+
+variable "tools_gateway_target_arns" {
+  description = "Exact existing target ARNs approved for ordinary configuration updates."
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for arn in var.tools_gateway_target_arns : startswith(arn, "${var.tools_gateway_arn}/target/") && can(regex("^arn:aws:bedrock-agentcore:${var.aws_region}:[0-9]{12}:gateway/[A-Za-z0-9_-]+/target/[A-Za-z0-9_-]+$", arn))])
+    error_message = "Each selected target must belong to the selected existing gateway."
+  }
+}
+
+variable "tools_inputs_secret_arn" {
+  description = "Optional existing private tools inputs secret; never a grant to create or edit secrets."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_inputs_secret_arn == "" || can(regex("^arn:aws:secretsmanager:${var.aws_region}:[0-9]{12}:secret:adp/${var.environment}/tools/inputs-[A-Za-z0-9]+$", var.tools_inputs_secret_arn))
+    error_message = "Supply only the existing tools inputs secret ARN."
+  }
+}
+
 locals {
-  tools_account    = data.aws_caller_identity.current.account_id
-  tools_cluster    = "arn:aws:eks:${var.aws_region}:${local.tools_account}:cluster/${var.cluster_name}"
-  tools_repository = "arn:aws:ecr:${var.aws_region}:${local.tools_account}:repository/adp-tools-facade"
-  tools_state      = "arn:aws:s3:::adp-terraform-state-${local.tools_account}"
-  tools_state_keys = "${local.tools_state}/tools/platform/*"
-  tools_table      = "arn:aws:dynamodb:${var.aws_region}:${local.tools_account}:table/adp-tools-${var.environment}-executions"
-  tools_gateways   = "arn:aws:bedrock-agentcore:${var.aws_region}:${local.tools_account}:gateway/*"
-  tools_function   = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-tools-${var.environment}-interceptor"
-  tools_log_groups = [
-    "arn:aws:logs:${var.aws_region}:${local.tools_account}:log-group:/aws/lambda/adp-tools-${var.environment}-*",
-    "arn:aws:logs:${var.aws_region}:${local.tools_account}:log-group:/aws/codebuild/adp-tools-${var.environment}-*",
-  ]
+  tools_account       = data.aws_caller_identity.current.account_id
+  tools_cluster       = "arn:aws:eks:${var.aws_region}:${local.tools_account}:cluster/${var.cluster_name}"
+  tools_repository    = "arn:aws:ecr:${var.aws_region}:${local.tools_account}:repository/adp-tools-facade"
+  tools_state_bucket  = "arn:aws:s3:::adp-terraform-state-${local.tools_account}"
+  tools_state_key     = "tools/platform/${var.environment}.tfstate"
+  tools_state_object  = "${local.tools_state_bucket}/${local.tools_state_key}"
+  tools_state_lock    = "${local.tools_state_object}.tflock"
+  tools_function      = "arn:aws:lambda:${var.aws_region}:${local.tools_account}:function:adp-tools-${var.environment}-interceptor"
   tools_build_project = "arn:aws:codebuild:${var.aws_region}:${local.tools_account}:project/adp-tools-${var.environment}-facade-build"
-  tools_build_source  = "${local.tools_state}/codebuild/src/adp-tools-${var.environment}-facade-build/*"
-  tools_ssm_release   = "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/tools/*"
-  tools_ssm_read = [
-    local.tools_ssm_release,
+  tools_build         = "arn:aws:codebuild:${var.aws_region}:${local.tools_account}:build/adp-tools-${var.environment}-facade-build:*"
+  tools_build_source  = "${local.tools_state_bucket}/codebuild/src/adp-tools-${var.environment}-facade-build/*"
+  tools_ssm_release = [for key in [
+    "gateway-id", "gateway-arn", "gateway-url", "kms-key-arn", "caller-role-arn",
+    "target-role-arn", "targets", "assertion-signing-key-arn", "execution-table-name", "release",
+  ] : "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/tools/${key}"]
+  tools_ssm_read = concat(local.tools_ssm_release, [
     "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/gateway/internal-plane-alb-dns",
     "arn:aws:ssm:${var.aws_region}:${local.tools_account}:parameter/adp/${var.environment}/gateway/apigw-invoke-url",
-  ]
-  # The exact workload roles the tools platform Terraform owns. Anything else is
-  # denied below even if a resource policy would allow it.
-  tools_roles = [
-    "arn:aws:iam::${local.tools_account}:role/adp-tools-${var.environment}-gateway",
-    "arn:aws:iam::${local.tools_account}:role/adp-tools-${var.environment}-interceptor",
-    "arn:aws:iam::${local.tools_account}:role/adp-${var.environment}-role-tools-facade",
-    "arn:aws:iam::${local.tools_account}:role/adp-tools-${var.environment}-facade-build",
-  ]
-  tools_actions = [
-    "sts:GetCallerIdentity", "eks:DescribeCluster",
-    "ssm:GetParameter", "ssm:PutParameter",
-    "s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject",
-    "ecr:GetAuthorizationToken", "ecr:CreateRepository", "ecr:DescribeRepositories", "ecr:DescribeImages",
-    "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer", "ecr:BatchCheckLayerAvailability",
-    "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
-    "ecr:GetLifecyclePolicy", "ecr:PutLifecyclePolicy", "ecr:ListTagsForResource", "ecr:TagResource",
-    "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability",
-    "dynamodb:CreateTable", "dynamodb:DescribeTable", "dynamodb:UpdateTable", "dynamodb:DescribeContinuousBackups",
-    "dynamodb:UpdateContinuousBackups", "dynamodb:DescribeTimeToLive", "dynamodb:UpdateTimeToLive",
-    "dynamodb:ListTagsOfResource", "dynamodb:TagResource", "dynamodb:UntagResource",
-    "kms:CreateKey", "kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy", "kms:GetKeyRotationStatus",
-    "kms:EnableKeyRotation", "kms:ListResourceTags", "kms:TagResource", "kms:CreateAlias", "kms:UpdateAlias",
-    "kms:DeleteAlias", "kms:ListAliases",
-    # DynamoDB and AgentCore encrypt the tools table and gateway with the keys this
-    # stack creates; the creating caller must be able to hand them a data key and a
-    # grant. Other keys' policies do not admit this role, so the reach stays at the
-    # tools keys.
-    "kms:GenerateDataKey", "kms:Decrypt", "kms:Encrypt", "kms:CreateGrant", "kms:RetireGrant", "kms:ListGrants",
-    "iam:CreateRole", "iam:GetRole", "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:GetRolePolicy",
-    "iam:DeleteRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole",
-    "iam:TagRole", "iam:ListRoleTags", "iam:PassRole",
-    "bedrock-agentcore:CreateGateway", "bedrock-agentcore:GetGateway", "bedrock-agentcore:UpdateGateway",
-    "bedrock-agentcore:ListGateways", "bedrock-agentcore:CreateGatewayTarget", "bedrock-agentcore:GetGatewayTarget",
-    "bedrock-agentcore:UpdateGatewayTarget", "bedrock-agentcore:DeleteGatewayTarget", "bedrock-agentcore:ListGatewayTargets",
-    "bedrock-agentcore:SynchronizeGatewayTargets", "bedrock-agentcore:PutResourcePolicy", "bedrock-agentcore:GetResourcePolicy",
-    "bedrock-agentcore:DeleteResourcePolicy", "bedrock-agentcore:TagResource", "bedrock-agentcore:ListTagsForResource",
-    # Creating a gateway makes the service register a workload identity in the
-    # account's default directory on the caller's behalf; without these the
-    # gateway is created and then settles FAILED.
-    "bedrock-agentcore:CreateWorkloadIdentity", "bedrock-agentcore:GetWorkloadIdentity",
-    "bedrock-agentcore:UpdateWorkloadIdentity", "bedrock-agentcore:ListWorkloadIdentities",
-    "lambda:CreateFunction", "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionConfiguration",
-    "lambda:UpdateFunctionCode", "lambda:PublishVersion", "lambda:ListVersionsByFunction", "lambda:GetAlias",
-    "lambda:CreateAlias", "lambda:UpdateAlias", "lambda:ListAliases", "lambda:GetPolicy", "lambda:AddPermission",
-    "lambda:TagResource", "lambda:ListTags",
-    "logs:CreateLogGroup", "logs:DescribeLogGroups", "logs:PutRetentionPolicy", "logs:TagResource", "logs:ListTagsForResource",
-    "codebuild:CreateProject", "codebuild:UpdateProject", "codebuild:BatchGetProjects", "codebuild:StartBuild",
-    "codebuild:BatchGetBuilds", "codebuild:ListTagsForResource",
-  ]
+  ])
+  tools_gateway_resources = concat([var.tools_gateway_arn], var.tools_gateway_target_arns)
+  tools_resource_grants = concat([
+    { Sid = "CallerIdentity", Effect = "Allow", Action = ["sts:GetCallerIdentity", "ecr:GetAuthorizationToken"], Resource = "*" },
+    { Sid = "ClusterDescribe", Effect = "Allow", Action = ["eks:DescribeCluster"], Resource = local.tools_cluster },
+    { Sid = "Repository", Effect = "Allow", Action = [
+      "ecr:DescribeRepositories", "ecr:DescribeImages", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+      "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
+      "ecr:CompleteLayerUpload", "ecr:PutImage",
+    ], Resource = local.tools_repository },
+    { Sid = "BuildProject", Effect = "Allow", Action = ["codebuild:StartBuild", "codebuild:BatchGetProjects"], Resource = local.tools_build_project },
+    { Sid = "BuildEvidence", Effect = "Allow", Action = ["codebuild:BatchGetBuilds"], Resource = local.tools_build },
+    { Sid = "StateBucket", Effect = "Allow", Action = ["s3:ListBucket"], Resource = local.tools_state_bucket,
+    Condition = { StringLike = { "s3:prefix" = [local.tools_state_key, "${local.tools_state_key}.tflock"] } } },
+    { Sid = "ReleaseState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = local.tools_state_object },
+    { Sid = "ReleaseStateLock", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = local.tools_state_lock },
+    { Sid = "BuildSource", Effect = "Allow", Action = ["s3:PutObject"], Resource = local.tools_build_source },
+    { Sid = "ReadReleaseInputs", Effect = "Allow", Action = ["ssm:GetParameter"], Resource = local.tools_ssm_read },
+    { Sid = "PublishReleaseContext", Effect = "Allow", Action = ["ssm:PutParameter"], Resource = local.tools_ssm_release },
+    { Sid = "InterceptorCode", Effect = "Allow", Action = [
+      "lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:UpdateFunctionCode", "lambda:PublishVersion",
+      "lambda:GetAlias", "lambda:CreateAlias", "lambda:UpdateAlias", "lambda:ListVersionsByFunction",
+    ], Resource = [local.tools_function, "${local.tools_function}:*"] },
+    { Sid = "GatewayConfiguration", Effect = "Allow", Action = [
+      "bedrock-agentcore:GetGateway", "bedrock-agentcore:UpdateGateway", "bedrock-agentcore:GetResourcePolicy",
+      "bedrock-agentcore:PutResourcePolicy", "bedrock-agentcore:ListTagsForResource",
+    ], Resource = var.tools_gateway_arn },
+    { Sid = "TargetConfiguration", Effect = "Allow", Action = [
+      "bedrock-agentcore:GetGatewayTarget", "bedrock-agentcore:UpdateGatewayTarget",
+      "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:SynchronizeGatewayTargets",
+    ], Resource = local.tools_gateway_resources },
+    ], var.tools_inputs_secret_arn == "" ? [] : [
+    { Sid = "ToolsInputsOnly", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = var.tools_inputs_secret_arn },
+  ])
+  tools_actions = distinct(flatten([for statement in local.tools_resource_grants : statement.Action]))
 }
 
 resource "aws_iam_role" "tools_deployment" {
@@ -97,62 +111,58 @@ resource "aws_iam_role" "tools_deployment" {
 }
 
 resource "aws_iam_role_policy" "tools_deployment" {
+  count  = var.enable_tools_deployment ? 1 : 0
+  name   = "tools-platform-release"
+  role   = aws_iam_role.tools_deployment[0].id
+  policy = jsonencode({ Version = "2012-10-17", Statement = local.tools_resource_grants })
+  lifecycle {
+    precondition {
+      condition     = var.tools_gateway_arn != "" && startswith(var.tools_gateway_arn, "arn:aws:bedrock-agentcore:${var.aws_region}:${local.tools_account}:gateway/")
+      error_message = "Select the reviewed gateway from this account before enabling tools deployment."
+    }
+    precondition {
+      condition     = var.tools_inputs_secret_arn == "" || startswith(var.tools_inputs_secret_arn, "arn:aws:secretsmanager:${var.aws_region}:${local.tools_account}:secret:")
+      error_message = "Tools inputs secret must belong to this account."
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "tools_deployment_ceiling" {
   count = var.enable_tools_deployment ? 1 : 0
-  name  = "tools-platform-release"
+  name  = "tools-platform-denials"
   role  = aws_iam_role.tools_deployment[0].id
-  policy = jsonencode({ Version = "2012-10-17", Statement = [
-    { Sid = "AllowDeclaredAPIs", Effect = "Allow", Action = local.tools_actions, Resource = "*" },
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat([
     { Sid = "DenyOtherAPIs", Effect = "Deny", NotAction = local.tools_actions, Resource = "*" },
+    { Sid = "DenyIdentityMutation", Effect = "Deny", Action = ["iam:*", "sts:AssumeRole", "sts:AssumeRoleWithWebIdentity"], Resource = "*" },
+    { Sid = "DenyKeyMutation", Effect = "Deny", Action = ["kms:PutKeyPolicy", "kms:CreateKey", "kms:ScheduleKeyDeletion", "kms:DisableKey"], Resource = "*" },
     { Sid = "DenyOtherClusters", Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.tools_cluster },
+    { Sid = "DenyOtherRepositories", Effect = "Deny", Action = [
+      "ecr:DescribeRepositories", "ecr:DescribeImages", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+      "ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
+      "ecr:CompleteLayerUpload", "ecr:PutImage",
+    ], NotResource = local.tools_repository },
+    { Sid = "DenyOtherFunctions", Effect = "Deny", Action = "lambda:*", NotResource = [local.tools_function, "${local.tools_function}:*"] },
+    { Sid = "DenyOtherGatewayResources", Effect = "Deny", Action = "bedrock-agentcore:*", NotResource = local.tools_gateway_resources },
+    { Sid = "DenyGatewayAndTargetDeletion", Effect = "Deny", Action = ["bedrock-agentcore:DeleteGateway", "bedrock-agentcore:DeleteGatewayTarget", "bedrock-agentcore:DeleteResourcePolicy"], Resource = "*" },
+    { Sid = "DenyOtherStateAndSources", Effect = "Deny", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], NotResource = [local.tools_state_object, local.tools_state_lock, local.tools_build_source] },
+    { Sid = "DenyReleaseStateDeletion", Effect = "Deny", Action = "s3:DeleteObject", Resource = local.tools_state_object },
+    { Sid = "DenyOtherBuckets", Effect = "Deny", Action = "s3:ListBucket", NotResource = local.tools_state_bucket },
+    { Sid = "DenyOtherStatePrefixes", Effect = "Deny", Action = "s3:ListBucket", Resource = local.tools_state_bucket,
+    Condition = { StringNotLike = { "s3:prefix" = [local.tools_state_key, "${local.tools_state_key}.tflock"] } } },
     { Sid = "DenyOtherParameterReads", Effect = "Deny", Action = "ssm:GetParameter", NotResource = local.tools_ssm_read },
     { Sid = "DenyOtherParameterWrites", Effect = "Deny", Action = "ssm:PutParameter", NotResource = local.tools_ssm_release },
-    { Sid = "DenyOtherStateObjects", Effect = "Deny", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], NotResource = [local.tools_state_keys, local.tools_build_source] },
-    { Sid = "DenyOtherBuckets", Effect = "Deny", Action = "s3:ListBucket", NotResource = local.tools_state },
-    { Sid = "DenyOtherRepositories", Effect = "Deny", NotAction = "ecr:GetAuthorizationToken", NotResource = local.tools_repository,
-    Condition = { "ForAnyValue:StringLike" = { "aws:CalledVia" = ["ecr.amazonaws.com"] } } },
-    { Sid = "DenyOtherRepositoryWrites", Effect = "Deny", Action = [
-      "ecr:CreateRepository", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage",
-      "ecr:PutLifecyclePolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:TagResource",
-    ], NotResource = local.tools_repository },
-    { Sid = "DenyOtherTables", Effect = "Deny", Action = "dynamodb:*", NotResource = [local.tools_table, "${local.tools_table}/*"] },
-    { Sid = "DenyKeyDestruction", Effect = "Deny", Action = ["kms:ScheduleKeyDeletion", "kms:DisableKey", "kms:DeleteImportedKeyMaterial"], Resource = "*" },
-    { Sid = "DenyOtherRoles", Effect = "Deny", Action = "iam:*", NotResource = local.tools_roles },
-    { Sid = "DenyPassRoleElsewhere", Effect = "Deny", Action = "iam:PassRole", Resource = "*",
-    Condition = { "ForAnyValue:StringNotEquals" = { "iam:PassedToService" = ["bedrock-agentcore.amazonaws.com", "lambda.amazonaws.com", "codebuild.amazonaws.com"] } } },
-    { Sid = "DenyGatewayDeletion", Effect = "Deny", Action = "bedrock-agentcore:DeleteGateway", Resource = "*" },
-    { Sid = "DenyOtherFunctions", Effect = "Deny", Action = "lambda:*", NotResource = [local.tools_function, "${local.tools_function}:*"] },
-    # logs:DescribeLogGroups is a list call with no resource ARN, so a blanket
-    # "logs:*" deny on other groups also denies the read Terraform needs before
-    # it can create the tools groups. Pin the deny to the resource-bound actions.
-    { Sid = "DenyOtherLogGroups", Effect = "Deny", Action = [
-      "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:PutRetentionPolicy", "logs:DeleteRetentionPolicy",
-      "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource", "logs:CreateLogStream", "logs:DeleteLogStream",
-      "logs:PutLogEvents", "logs:GetLogEvents", "logs:FilterLogEvents", "logs:PutSubscriptionFilter", "logs:DeleteSubscriptionFilter",
-      "logs:PutMetricFilter", "logs:DeleteMetricFilter", "logs:AssociateKmsKey", "logs:DisassociateKmsKey", "logs:PutDataProtectionPolicy",
-    ], NotResource = concat(local.tools_log_groups, [for group in local.tools_log_groups : "${group}:*"]) },
-    { Sid = "DenyOtherBuildProjects", Effect = "Deny", Action = "codebuild:*", NotResource = [local.tools_build_project, "${local.tools_build_project}:*"] },
-  ] })
+    { Sid = "DenyOtherBuilds", Effect = "Deny", Action = ["codebuild:StartBuild", "codebuild:BatchGetProjects", "codebuild:BatchGetBuilds"], NotResource = [local.tools_build_project, local.tools_build] },
+    ], var.tools_inputs_secret_arn == "" ? [] : [
+    { Sid = "DenyOtherSecrets", Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = var.tools_inputs_secret_arn },
+  ]) })
 }
 
 resource "aws_eks_access_entry" "tools_deployment" {
-  count         = var.enable_tools_deployment ? 1 : 0
-  cluster_name  = var.cluster_name
-  principal_arn = aws_iam_role.tools_deployment[0].arn
-  type          = "STANDARD"
-}
-
-resource "aws_eks_access_policy_association" "tools_deployment" {
-  count         = var.enable_tools_deployment ? 1 : 0
-  cluster_name  = var.cluster_name
-  principal_arn = aws_eks_access_entry.tools_deployment[0].principal_arn
-  # Edit, not admin: the façade release applies a Deployment, Service,
-  # ServiceAccount and CronJob in the gateway namespace and nothing else.
-  policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSEditPolicy"
-  access_scope {
-    type       = "namespace"
-    namespaces = ["adp-gateway"]
-  }
-  depends_on = [aws_eks_access_entry.tools_deployment]
+  count             = var.enable_tools_deployment ? 1 : 0
+  cluster_name      = var.cluster_name
+  principal_arn     = aws_iam_role.tools_deployment[0].arn
+  type              = "STANDARD"
+  kubernetes_groups = ["adp:tools-release-${var.environment}"]
 }
 
 output "tools_deployment_role_arn" {

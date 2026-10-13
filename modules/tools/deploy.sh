@@ -54,12 +54,53 @@ committed="$(cd "$(dirname "$0")/../.." && pwd)/environments/${environment}/modu
 jq -s '.[0] * .[1]' "$committed" <(printf '%s' "${ADP_TOOLS_TFVARS_JSON:-{\}}") > "$workdir/variables.tfvars.json"
 jq -e --arg account "$expected_account" 'type == "object" and .aws_account_id == $account and (.tools_facade_role_arn | type == "string")' "$workdir/variables.tfvars.json" >/dev/null
 jq -e '.interceptor_lambda_arn | type == "string" and length > 0' "$workdir/variables.tfvars.json" >/dev/null || { echo "Tools targets require a configured interceptor before release" >&2; exit 2; }
+function_name="adp-tools-${environment}-interceptor"
+function_arn="arn:aws:lambda:${region}:${expected_account}:function:${function_name}"
+interceptor_arn=$(jq -r '.interceptor_lambda_arn' "$workdir/variables.tfvars.json")
+interceptor_role=$(jq -r '.interceptor_execution_role_arn // ""' "$workdir/variables.tfvars.json")
+facade_role=$(jq -r '.tools_facade_role_arn' "$workdir/variables.tfvars.json")
+assertion_key=$(jq -r '.assertion_signing_key_arn // ""' "$workdir/variables.tfvars.json")
+[[ "$interceptor_arn" == "${function_arn}:live" &&
+   "$interceptor_role" == "arn:aws:iam::${expected_account}:role/${function_name}" &&
+   "$facade_role" == "arn:aws:iam::${expected_account}:role/adp-${environment}-role-tools-facade" &&
+   "$assertion_key" =~ ^arn:aws:kms:${region}:${expected_account}:key/[0-9a-f-]+$ ]] || {
+  echo 'Tools targets require the reviewed interceptor alias, role and assertion key' >&2
+  exit 2
+}
+python3 "$(dirname "$0")/interceptor/package.py" "$workdir/interceptor.zip"
+interceptor_code_sha256=$(openssl dgst -sha256 -binary "$workdir/interceptor.zip" | openssl base64 -A)
+verify_interceptor() {
+  local snapshot version configuration
+  snapshot=$(aws lambda get-alias --region "$region" --function-name "$function_name" --name live --output json)
+  version=$(jq -er --arg arn "$interceptor_arn" '
+    select(.AliasArn == $arn and ((.RoutingConfig.AdditionalVersionWeights // {}) | length == 0))
+    | .FunctionVersion | select(type == "string" and test("^[1-9][0-9]*$"))
+  ' <<< "$snapshot") || { echo 'Tools interceptor live alias must point to one numbered version' >&2; return 2; }
+  [[ -z "${interceptor_version:-}" || "$version" == "$interceptor_version" ]] || {
+    echo 'Tools interceptor alias changed during platform release' >&2; return 2;
+  }
+  configuration=$(aws lambda get-function --region "$region" --function-name "$function_name" --qualifier "$version" --query Configuration --output json)
+  jq -e --arg arn "${function_arn}:${version}" --arg role "$interceptor_role" \
+    --arg facade "$facade_role" --arg key "$assertion_key" --arg hash "$interceptor_code_sha256" '
+    .FunctionArn == $arn and .Version == ($arn | split(":")[-1]) and
+    .CodeSha256 == $hash and .Role == $role and
+    .Runtime == "python3.12" and .Handler == "tools_interceptor.handler.handler" and
+    .State == "Active" and .LastUpdateStatus == "Successful" and
+    .Environment.Variables.ADP_TOOLS_FACADE_ROLE_ARN == $facade and
+    .Environment.Variables.ADP_TOOLS_ASSERTION_KEY_ARN == $key
+  ' <<< "$configuration" >/dev/null || {
+    echo 'Tools interceptor version, hash or verification configuration does not match reviewed source' >&2
+    return 2
+  }
+  interceptor_version=$version
+}
+verify_interceptor
 infra_dir=$(cd "$(dirname "$0")/platform/infra" && pwd)
 [[ ! -e "$infra_dir/adp_teardown_target_override.tf.json" ]] || { echo "Remove the tools teardown provider/KMS override before deploying" >&2; exit 2; }
 terraform -chdir="$infra_dir" init -input=false \
   -backend-config="bucket=$ADP_TOOLS_STATE_BUCKET" \
   -backend-config="key=tools/platform/${environment}.tfstate" \
-  -backend-config="region=$region" -backend-config='encrypt=true'
+  -backend-config="region=$region" -backend-config='encrypt=true' -backend-config='use_lockfile=true'
 terraform -chdir="$infra_dir" validate -no-color
 plan_options=()
 if [[ "$mode" == drift ]]; then
@@ -69,9 +110,24 @@ plan_status=0
 terraform -chdir="$infra_dir" plan -input=false -no-color "${plan_options[@]}" \
   -var-file="$workdir/variables.tfvars.json" -var="environment=$environment" \
   -var="aws_region=$region" -out="$workdir/platform.tfplan" || plan_status=$?
+if [[ "$plan_status" -eq 0 || ( "$mode" == drift && "$plan_status" -eq 2 ) ]]; then
+  terraform -chdir="$infra_dir" show -json "$workdir/platform.tfplan" > "$workdir/platform-plan.json"
+  jq -e '
+    (.resource_changes | type == "array") and
+    all(.resource_changes[] | select(.change.actions != ["no-op"]);
+      (.change.actions | index("delete") | not) and
+      ((.type == "aws_bedrockagentcore_gateway" and .address == "aws_bedrockagentcore_gateway.tools" and .change.actions == ["update"]) or
+       (.type == "aws_bedrockagentcore_gateway_target" and
+        (.address | test("^aws_bedrockagentcore_gateway_target\\.(tools|credentials|knowledge)(\\[.*\\])?$"))) or
+       (.type == "aws_bedrockagentcore_resource_policy" and .address == "aws_bedrockagentcore_resource_policy.gateway")))
+  ' "$workdir/platform-plan.json" >/dev/null || {
+    echo 'Tools release plan changes bootstrap-owned or destructive resources; reconcile state ownership before release' >&2
+    exit 2
+  }
+fi
 if [[ "$mode" == drift ]]; then
   if [[ "$plan_status" -eq 2 ]]; then
-    changes=$(terraform -chdir="$infra_dir" show -json "$workdir/platform.tfplan" | jq -r '[.resource_changes[]? | select(.change.actions != ["no-op"]) | .address] | if length > 0 then join(", ") else "state differs from main" end')
+    changes=$(jq -r '[.resource_changes[]? | select(.change.actions != ["no-op"]) | .address] | if length > 0 then join(", ") else "state differs from main" end' "$workdir/platform-plan.json")
     echo "::error::Tools platform drift: $changes" >&2
     exit 1
   fi
@@ -79,6 +135,7 @@ if [[ "$mode" == drift ]]; then
 fi
 [[ "$plan_status" -eq 0 ]] || exit "$plan_status"
 [[ "$mode" == apply ]] || exit 0
+verify_interceptor
 
 changes=$(terraform -chdir="$infra_dir" show -json "$workdir/platform.tfplan" | jq '[.resource_changes[]? | select(.change.actions != ["no-op"])] | length')
 if [[ "$changes" -eq 0 ]]; then
@@ -86,6 +143,7 @@ if [[ "$changes" -eq 0 ]]; then
 else
   terraform -chdir="$infra_dir" apply -input=false -no-color "$workdir/platform.tfplan"
 fi
+verify_interceptor
 terraform -chdir="$infra_dir" output -json > "$workdir/outputs.json"
 gateway_id=$(jq -er '.gateway_id.value | select(type == "string" and length > 0)' "$workdir/outputs.json")
 jq -e '.gateway_arn.value | type == "string" and length > 0' "$workdir/outputs.json" >/dev/null
@@ -104,13 +162,16 @@ for attempt in {1..30}; do
   sleep 10
 done
 [[ "$ready" == true ]] || { echo 'Gateway did not become READY with the planned KMS key and URL' >&2; exit 1; }
+verify_interceptor
 
 release_dir=${ADP_TOOLS_RELEASE_DIR:?Set the release artifact directory}
 mkdir -p "$release_dir"
 jq -n --slurpfile outputs "$workdir/outputs.json" \
+  --arg interceptor_arn "$interceptor_arn" --arg interceptor_version "$interceptor_version" \
+  --arg interceptor_code_sha256 "$interceptor_code_sha256" \
   --arg environment "$environment" --arg source_revision "$ADP_SOURCE_REVISION" \
   --arg definition_revision "$ADP_DEFINITION_REVISION" --arg correlation "${ADP_CORRELATION:-}" \
-  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,caller_role_arn:$outputs[0].caller_role_arn.value,target_role_arn:($outputs[0].target_role_arn.value // ""),targets:$outputs[0].target_ids.value,assertion_signing_key_arn:($outputs[0].assertion_signing_key_arn.value // ""),execution_table_name:($outputs[0].execution_table_name.value // "")}' > "$release_dir/release.json"
+  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,interceptor_lambda_arn:$interceptor_arn,interceptor_version:$interceptor_version,interceptor_code_sha256:$interceptor_code_sha256,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,caller_role_arn:$outputs[0].caller_role_arn.value,target_role_arn:($outputs[0].target_role_arn.value // ""),targets:$outputs[0].target_ids.value,assertion_signing_key_arn:($outputs[0].assertion_signing_key_arn.value // ""),execution_table_name:($outputs[0].execution_table_name.value // "")}' > "$release_dir/release.json"
 
 for field in gateway_id gateway_arn gateway_url kms_key_arn caller_role_arn target_role_arn targets assertion_signing_key_arn execution_table_name; do
   if [[ "$field" == targets ]]; then
