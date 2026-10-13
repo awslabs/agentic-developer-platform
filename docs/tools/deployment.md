@@ -66,8 +66,11 @@ same region/account/role and the named function; unset is a stop. Store the
 private `ADP_TOOLS_DEPLOY_TFVARS_JSON` overlay as an environment **secret**, not
 in source. It must select reviewed bootstrap `gateway_role_arn`,
 `gateway_kms_key_arn`, `assertion_signing_key_arn`,
-`interceptor_execution_role_arn` and `interceptor_lambda_arn` (the reviewed
-function's `:live` alias); keep any other private target identifiers there.
+`interceptor_execution_role_arn`, `interceptor_lambda_arn` (the reviewed
+function's `:live` alias) and `gateway_internal_api_execution_arn` (the ADP
+gateway's API Gateway stage execution ARN, so the façade role may invoke
+`POST /internal/v1/tools/authorize`); keep any other private target identifiers
+there.
 The merge with checked-in portable defaults is preserved. Never copy actual
 account numbers, function ARNs, endpoints, secrets or run logs into public docs
 or the PR. Confirm the selected gateway/target ARNs in the deployment role

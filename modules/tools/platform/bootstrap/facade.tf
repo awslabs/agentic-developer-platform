@@ -65,6 +65,10 @@ resource "aws_iam_role_policy" "facade" {
     Version = "2012-10-17"
     Statement = [
       { Sid = "InvokeToolsGateway", Effect = "Allow", Action = "bedrock-agentcore:InvokeGateway", Resource = var.gateway_arn },
+      # The façade authorises every human tool call through the ADP gateway's
+      # internal plane (API Gateway, IAM auth). Without this grant every call is
+      # refused before the gateway sees it.
+      { Sid = "InvokeGatewayToolsAuthorize", Effect = "Allow", Action = "execute-api:Invoke", Resource = "${var.gateway_internal_api_execution_arn}/POST/internal/v1/tools/authorize" },
       { Sid = "SignPrincipalAssertions", Effect = "Allow", Action = "kms:Sign", Resource = aws_kms_key.assertion[0].arn },
       { Sid = "OwnExecutionRecords", Effect = "Allow", Action = [
         "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query",

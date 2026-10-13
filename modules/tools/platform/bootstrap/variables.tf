@@ -220,3 +220,13 @@ variable "shared_tools_function_name" {
   type        = string
   default     = ""
 }
+
+variable "gateway_internal_api_execution_arn" {
+  description = "Execution ARN of the ADP gateway's API Gateway stage (arn:aws:execute-api:<region>:<account>:<api-id>/<stage>) whose /internal/v1/tools/authorize route the façade must invoke."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.gateway_internal_api_execution_arn == "" || can(regex("^arn:aws:execute-api:[a-z0-9-]+:[0-9]{12}:[a-z0-9]+/[A-Za-z0-9_-]+$", var.gateway_internal_api_execution_arn))
+    error_message = "Provide the API Gateway stage execution ARN (…:<api-id>/<stage>) or leave empty."
+  }
+}
