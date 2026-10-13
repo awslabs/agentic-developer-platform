@@ -2,6 +2,7 @@
 
 # ruff: noqa: F811
 from datetime import UTC, datetime, timedelta
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -194,6 +195,33 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
             proof = await prove(*args)
             proof["owner_evidence_id"] = "second-owner-proof"
             proof["owner_evidence"]["record_id"] = "second-owner-proof"
+            if denied_first_grant:
+                prior = json.loads(receipt["proof"])
+                reference = {
+                    "reauthorization_id": receipt["reauthorization_id"],
+                    "source_fence": receipt["source_fence"],
+                    "proof_sha256": digest(prior),
+                    "journal": {
+                        k: prior["denied_grant"][k]
+                        for k in (
+                            "operation_id",
+                            "org_id",
+                            "workspace_id",
+                            "generation",
+                            "claim",
+                            "plan_sha256",
+                        )
+                    },
+                }
+                for value in (proof, proof["owner_evidence"]):
+                    value.pop("denied_grant")
+                    value.update(
+                        evidence_kind="bootstrap-retained-revocation-barrier-v1",
+                        retained_revocation=reference,
+                    )
+                proof.pop("bootstrap_grants_created")
+                proof.pop("bootstrap_journal_revoked")
+                proof["bootstrap_mutations_started"] = False
             return proof
 
         async with harness.connect() as connection:

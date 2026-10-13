@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from src.internal.domain_operation_store import aws_client, domain_connect, harness
+from src.internal.domain_operation_store import aws_client, domain_connect, harness, operation_connect
 from src.internal.domain_provider_authority import read as read_authority
 from src.internal.domain_provider_authority import tables
 from src.internal.domain_provider_recovery import expired_execution_proof, require
@@ -14,6 +14,7 @@ from src.internal.domain_provider_session import sealed_target
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import journal_identity, match_revoked
 from src.shared.domain_bootstrap_recovery import IDENTITY, record_id, validate
+from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
 from src.shared.domain_provider_contract import digest, reserved
 from src.shared.models.audit import AuditLog
 
@@ -135,6 +136,40 @@ def read_evidence(identity):
     return value
 
 
+async def retained_revocation(binding, operation, source_key, source_fence, journal):
+    """Bind the retained journal to the immutable retry that launched this call.
+
+    The earlier owner evidence may be expired. Its consumed receipt remains
+    history, never new authority. Only an exact denied-first-grant predecessor
+    and its unchanged positively revoked journal qualify this boundary.
+    """
+    async with operation_connect(binding) as connection:
+        rows = await connection.fetch(
+            "SELECT * FROM harness_provider_retries WHERE operation_id=$1 AND replacement_key=$2",
+            operation["operation_id"],
+            source_key,
+        )
+    require(len(rows) == 1)
+    prior = dict(rows[0])
+    proof = json.loads(prior["proof"])
+    owner = harness("provider_retry").bootstrap_boundary_identity(proof)
+    require(
+        prior["recovery_scope"] == "unstarted-bootstrap"
+        and prior["source_fence"] < source_fence
+        and prior["restored_version"] == operation["version"]
+        and all(prior[k] == operation[k] for k in ("org_id", "workspace_id", "plan_digest"))
+        and proof["evidence_kind"] == DENIED_KIND
+        and all(owner[k] == operation[k] for k in ("operation_id", "org_id", "workspace_id", "plan_digest"))
+    )
+    match_revoked(journal, owner)
+    return {
+        "reauthorization_id": prior["reauthorization_id"],
+        "source_fence": prior["source_fence"],
+        "proof_sha256": digest(proof),
+        "journal": journal_identity(journal, complete=True),
+    }
+
+
 async def untouched(binding, operation, request, evidence=None):
     """Read protected domain journals; caller absence claims are never accepted."""
     async with domain_connect(binding) as connection:
@@ -151,10 +186,17 @@ async def untouched(binding, operation, request, evidence=None):
         # distinct denied-first-grant boundary requires one exact retained,
         # positively revoked journal independently qualified by the owner.
         denied = evidence is not None and evidence["evidence_kind"] == DENIED_KIND
-        if denied:
+        retained = evidence is not None and evidence["evidence_kind"] == RETAINED_KIND
+        if denied or retained:
             rows = await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
             require(len(rows) == 1)
-            match_revoked(dict(rows[0]), evidence)
+            if retained:
+                require(
+                    await retained_revocation(binding, operation, evidence["source_key"], evidence["source_fence"], dict(rows[0]))
+                    == evidence["retained_revocation"]
+                )
+            else:
+                match_revoked(dict(rows[0]), evidence)
         else:
             require(
                 not await connection.fetchval(
@@ -187,6 +229,8 @@ async def untouched(binding, operation, request, evidence=None):
         require(outputs.get("account_id") == json.loads(request.parameters["lifecycle_request"])["target_account_id"])
         if denied:
             require(outputs.get("cluster_arn") == evidence["denied_grant"]["cluster_arn"])
+        if retained:
+            require(outputs.get("cluster_arn") == evidence["retained_revocation"]["journal"]["cluster_arn"])
     return digest({k: artifact[k] for k in ("artifact_id", "source_operation_id", "artifact_metadata_json", "source_payload_digest")})
 
 
@@ -270,6 +314,7 @@ async def prove(db, store, binding, operation, lease, call):
         "evidence_kind": evidence["evidence_kind"],
         "bootstrap_mutations_started": denied,
         **({"bootstrap_grants_created": False, "bootstrap_journal_revoked": True, "denied_grant": evidence["denied_grant"]} if denied else {}),
+        **({"retained_revocation": evidence["retained_revocation"]} if evidence["evidence_kind"] == RETAINED_KIND else {}),
         "original_authority_expired": True,
         "issued_sessions_expired": True,
         "owner_evidence_id": evidence["record_id"],

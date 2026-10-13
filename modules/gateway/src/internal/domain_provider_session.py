@@ -346,7 +346,11 @@ async def governed_session(
         service=service,
         label=label,
     )
-    await refresh()
+    # The caller has already authenticated the current operation. Read-only
+    # preflight brackets provider I/O once; credential issuance retains its
+    # additional checks around STS and audit publication below.
+    if not preflight_only:
+        await refresh()
     record = await resolve(db, sm, credential_id, **args)
     require(record["account_id"] == account and record["region"] == body.region)
     deadline = min(deadline, datetime.fromisoformat(record["expires_at"]))
@@ -366,7 +370,10 @@ async def governed_session(
             require(datetime.now(UTC) < expiry <= deadline)
 
     if preflight_only:
-        await revalidate()
+        await asyncio.to_thread(read_report, record, None)
+        require(await resolve(db, sm, credential_id, **args) == record)
+        await refresh()
+        require(datetime.now(UTC) < deadline)
         return {"admits_work": True, "operation_id": body.operation_id, "authority_expires_at": deadline.isoformat()}
     secret = await material(sm, record)
     await revalidate()

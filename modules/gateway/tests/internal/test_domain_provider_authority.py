@@ -415,7 +415,8 @@ assert evidence.ownership.owner_principal.startswith("domain_app:superplane/")
     assert completed.returncode == 0, completed.stderr
 
 
-async def test_full_paid_broker_uses_governed_preflight_and_retains_final_fence_check(context, monkeypatch):
+@pytest.mark.parametrize("change", ["fence", "approval", "deadline", "requester", "generation", "membership", "disabled", "secret", "report"])
+async def test_full_paid_broker_preflight_rechecks_changes_during_report_read(context, monkeypatch, change):
     future = datetime.now(UTC) + timedelta(hours=1)
     operation = dict(
         requester="subject",
@@ -447,12 +448,59 @@ async def test_full_paid_broker_uses_governed_preflight_and_retains_final_fence_
     assert answer["admits_work"] is True
     personal.assert_not_awaited()
 
-    def changed_fence(*args):
-        lease["fence_token"] += 1
+    def changed_authority(*args):
+        if change == "fence":
+            lease["fence_token"] += 1
+        elif change == "approval":
+            operation["approval_expires_at"] = datetime.now(UTC) - timedelta(seconds=1)
+        elif change == "deadline":
+            lease["runtime_deadline"] = datetime.now(UTC) - timedelta(seconds=1)
+        elif change == "requester":
+            operation["requester"] = "other"
+        elif change == "generation":
+            context.value["generation"] += 1
+        elif change == "membership":
+            context.identity["membership_id"] = "other"
+        elif change == "disabled":
+            context.identity["enabled"] = False
+        elif change == "secret":
+            context.sm.current_version_id = lambda arn: "rotated"
+        else:
+            raise HTTPException(403, "provider report withdrawn")
 
-    monkeypatch.setattr(authority, "read_report", changed_fence)
+    monkeypatch.setattr(authority, "read_report", changed_authority)
     with pytest.raises(HTTPException):
         await broker.provider_session(None, body, context.db, context.sm, preflight_only=True)
+
+
+async def test_provider_identity_reads_overlap_and_finish_before_refusal(context, monkeypatch):
+    import threading
+
+    barrier = threading.Barrier(3, timeout=5)
+    completed = set()
+
+    def registrations(*args):
+        barrier.wait()
+        completed.add("registrations")
+        raise HTTPException(403, "registration withdrawn")
+
+    def registration(**kwargs):
+        barrier.wait()
+        completed.add("installation")
+        return {"installation_id": "a" * 24, "namespace": "superplane-demo"}
+
+    def version(*args):
+        barrier.wait()
+        completed.add("version")
+        return "d" * 32
+
+    monkeypatch.setattr(authority, "current_registrations", registrations)
+    monkeypatch.setattr(proxy, "registration", registration)
+    context.sm.current_version_id = version
+    with pytest.raises(HTTPException, match="registration withdrawn"):
+        await authority.resolve(context.db, context.sm, handle(ROLE), subject="subject")
+    assert completed == {"registrations", "installation", "version"}
+    context.db.scalar.assert_awaited_once()
 
 
 @pytest.mark.parametrize("shorten", [False, True])

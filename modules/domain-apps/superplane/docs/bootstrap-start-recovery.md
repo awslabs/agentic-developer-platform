@@ -113,3 +113,29 @@ chain from the original call. Any intervening execution, missing claim, changed
 workspace or mismatched holder refuses recovery. The original call and producer
 remain the evidence source; all execution grants and issued sessions must still
 pass their expiry checks. Observer claims do not consume or reset paid attempts.
+
+## A later attempt after retained revocation
+
+`bootstrap-retained-revocation-barrier-v1` identifies a later qualified attempt
+that never created a new authority journal. The earlier denied attempt's journal
+must remain positively revoked and byte-equivalent to the identity in the exact
+consumed predecessor receipt. The new proof binds that receipt's ID, fence and
+proof digest to the current failed call's replacement key. A journal from another
+operation, a changed plan, any extra progress, or a new journal refuses recovery.
+The original absent-journal boundary continues to reject retained journals.
+
+The installation owner uses `installation.bootstrap_retained.collect_retained`
+with live expiry and predecessor readers. Gateway independently reads the prior
+receipt and current journals, requires absent reservations/effects/memberships
+and an unchanged apply artifact, and authenticates the new source pod and image.
+Harness checks the predecessor again when recording and consuming the new receipt.
+Fresh expiry checks and a new decision still apply; expired predecessor evidence
+is historical provenance only. No native cleanup is repeated, no journal is
+removed, and no attempt limit or old authorization is extended.
+
+Provider preflight validates the operation before and after provider reads. It
+checks the provider enrollment before and after its evidence read, while issuing
+no credentials. Independent installation, membership, policy and secret-version
+reads run concurrently and must all finish successfully; the final consistent
+enrollment read still rejects revocation during I/O. Credential issuance retains
+its separate checks around STS, audit publication and response delivery.

@@ -131,6 +131,7 @@ async def active_call_rows(connection, operation_id, rows):
             partial_repair_identity(json.loads(receipt["proof"]))
         if receipt["recovery_scope"] == "unstarted-bootstrap":
             bootstrap_boundary_identity(json.loads(receipt["proof"]))
+            bootstrap_retained_predecessor(json.loads(receipt["proof"]), previous)
         original = await connection.fetchrow(
             "SELECT * FROM harness_provider_call_intent WHERE idempotency_key=$1",
             receipt["original_key"],
@@ -181,6 +182,31 @@ def bootstrap_no_effects(proof):
         return (
             proof.get("bootstrap_mutations_started") is False
             and "denied_grant" not in proof
+            and "retained_revocation" not in proof
+        )
+    if proof.get("evidence_kind") == "bootstrap-retained-revocation-barrier-v1":
+        owner = proof.get("owner_evidence", {})
+        retained = proof.get("retained_revocation", {})
+        journal = retained.get("journal", {})
+        return (
+            proof.get("bootstrap_mutations_started") is False
+            and "denied_grant" not in proof
+            and retained == owner.get("retained_revocation")
+            and bool(retained.get("reauthorization_id"))
+            and type(retained.get("source_fence")) is int
+            and type(owner.get("source_fence")) is int
+            and 0 < retained["source_fence"] < owner["source_fence"]
+            and isinstance(retained.get("proof_sha256"), str)
+            and bool(re.fullmatch(r"[a-f0-9]{64}", retained["proof_sha256"]))
+            and all(
+                journal.get(k) == owner.get(k)
+                for k in ("operation_id", "org_id", "workspace_id")
+            )
+            and all(
+                isinstance(journal.get(k), str)
+                and re.fullmatch(r"[a-f0-9]{64}", journal[k])
+                for k in ("generation", "claim", "plan_sha256")
+            )
         )
     if proof.get("evidence_kind") != "bootstrap-denied-first-grant-v1":
         return False
@@ -211,6 +237,31 @@ def bootstrap_no_effects(proof):
             )
         )
     )
+
+
+def bootstrap_retained_predecessor(proof, prior):
+    if proof.get("evidence_kind") != "bootstrap-retained-revocation-barrier-v1":
+        return
+    retained = proof["retained_revocation"]
+    previous = json.loads(prior["proof"]) if prior is not None else {}
+    if (
+        prior is None
+        or previous.get("evidence_kind") != "bootstrap-denied-first-grant-v1"
+        or not bootstrap_no_effects(previous)
+        or retained["reauthorization_id"] != prior["reauthorization_id"]
+        or retained["source_fence"] != prior["source_fence"]
+        or proof["owner_evidence"]["source_key"] != prior["replacement_key"]
+        or retained["proof_sha256"]
+        != hashlib.sha256(
+            json.dumps(previous, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        or any(
+            previous["denied_grant"].get(k) != v for k, v in retained["journal"].items()
+        )
+    ):
+        raise OperationRefused(
+            "retained revocation differs from prior bootstrap receipt"
+        )
 
 
 def bootstrap_boundary_identity(proof):
@@ -525,6 +576,9 @@ async def recover_uncredentialed(
             deadline = min(deadline, await authorize(dict(operation), dict(paid)))
             if recovery_scope == "unstarted-bootstrap":
                 owner = bootstrap_boundary_identity(proof)
+                bootstrap_retained_predecessor(
+                    proof, receipts[-1] if receipts else None
+                )
                 if (
                     any(
                         owner.get(k) != operation[k]
@@ -678,6 +732,11 @@ async def recover_uncredentialed(
                     "native revocation completed with no grants; journal retained"
                     if recovery_scope == "unstarted-bootstrap"
                     and proof.get("evidence_kind") == "bootstrap-denied-first-grant-v1"
+                    else "Protected owner qualified the later unstarted bootstrap; "
+                    "the predecessor's positively revoked journal is unchanged"
+                    if recovery_scope == "unstarted-bootstrap"
+                    and proof.get("evidence_kind")
+                    == "bootstrap-retained-revocation-barrier-v1"
                     else "Protected owner qualified the bootstrap journal barrier; "
                     "expired authority and absent protected mutation journals "
                     "permit a retry"

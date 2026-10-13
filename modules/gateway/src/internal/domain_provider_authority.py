@@ -89,19 +89,30 @@ async def resolve(db, sm, credential_id, *, subject, adp_org_id=None, org_id=Non
     require(record["account_id"] == os.environ.get("ADP_DOMAIN_PROVIDER_ACCOUNT_ID"))
     binding = binding_for("superplane", record["org_id"])
     require(binding.adp_org_id == record["adp_org_id"] and digest(asdict(binding)) == record["binding_sha256"])
-    await asyncio.to_thread(current_registrations, record, binding)
     from src.domain_proxy.superplane import registration, route_bucket
 
     require(route_bucket() == f"adp-terraform-state-{record['account_id']}")
-    installed = await asyncio.to_thread(registration, fresh=True)
-    require(installed.get("installation_id") == record["installation_id"] and installed.get("namespace") == binding.worker_namespace)
-    await human(db, record, subject)
     try:
         iam = aws_client("iam")
-        role_id, policy = await asyncio.to_thread(policy_identity, iam, record["role_arn"], record["managed_policy_arns"])
-        child = await asyncio.to_thread(boundary_identity, iam, record["child_boundary_arn"])
+        # These independent reads use the same immutable enrollment snapshot.
+        # Await every reader before inspecting results or releasing the DB
+        # session; never cache authority or leave a failed reader running.
+        results = await asyncio.gather(
+            asyncio.to_thread(current_registrations, record, binding),
+            asyncio.to_thread(registration, fresh=True),
+            human(db, record, subject),
+            asyncio.to_thread(policy_identity, iam, record["role_arn"], record["managed_policy_arns"]),
+            asyncio.to_thread(boundary_identity, iam, record["child_boundary_arn"]),
+            asyncio.to_thread(sm.current_version_id, record["secret_arn"]),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+        _, installed, _, (role_id, policy), child, version = results
+        require(installed.get("installation_id") == record["installation_id"] and installed.get("namespace") == binding.worker_namespace)
         require((role_id, policy, child) == (record["role_id"], record["policy_sha256"], record["child_boundary_sha256"]))
-        require(await asyncio.to_thread(sm.current_version_id, record["secret_arn"]) == record["secret_version"])
+        require(version == record["secret_version"])
     except HTTPException:
         raise
     except Exception:
