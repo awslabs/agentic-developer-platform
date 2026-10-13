@@ -67,35 +67,29 @@ resource "kubernetes_role_binding" "runner_deploy_gateway" {
 # -----------------------------------------------------------------------------
 # adp-gateway-evals: throwaway clean-room pods only
 # -----------------------------------------------------------------------------
-# The namespace is owned here, next to the only RBAC that lives in it, so every
-# environment this root is applied to gets it. gateway-deploy.yml deliberately
-# skips cluster-scoped manifests ("platform-owned"), so the reference manifest
-# modules/gateway/k8s/eval-namespace.yaml was never applied by any pipeline and
-# dev lost the namespace (observed absent 2026-10-11, blocking the live
-# qualification of flow claude-desktop-6850-v2 / #7349). Labels mirror that
-# manifest. The deployment identity's access to this namespace is granted in
+# The namespace itself is owned by platform/infra/modules/eks (applied in the
+# platform phase, before this root), which carries the same Pod Security labels.
+# #7389 briefly created it here too, so a fresh install failed with
+# `namespaces "adp-gateway-evals" already exists`. Environments that applied
+# #7389 drop it from this state without deleting the live namespace.
+# The deployment identity's access to this namespace is granted in
 # platform/automation-infra (AmazonEKSEditPolicy scoped to it).
-resource "kubernetes_namespace" "gateway_evals" {
-  metadata {
-    name = "adp-gateway-evals"
-    labels = {
-      "app.kubernetes.io/part-of"                  = "adp"
-      "app.kubernetes.io/component"                = "gateway-evals"
-      "pod-security.kubernetes.io/enforce"         = "baseline"
-      "pod-security.kubernetes.io/enforce-version" = "latest"
-      "pod-security.kubernetes.io/warn"            = "restricted"
-      "pod-security.kubernetes.io/warn-version"    = "latest"
-      "pod-security.kubernetes.io/audit"           = "restricted"
-      "pod-security.kubernetes.io/audit-version"   = "latest"
-    }
-  }
+locals {
+  gateway_evals_namespace = "adp-gateway-evals"
 }
 
+removed {
+  from = kubernetes_namespace.gateway_evals
+
+  lifecycle {
+    destroy = false
+  }
+}
 
 resource "kubernetes_role" "runner_gateway_evals" {
   metadata {
     name      = "adp-runner-evals"
-    namespace = kubernetes_namespace.gateway_evals.metadata[0].name
+    namespace = local.gateway_evals_namespace
 
     labels = {
       "app.kubernetes.io/managed-by" = "terraform"
@@ -120,7 +114,7 @@ resource "kubernetes_role" "runner_gateway_evals" {
 resource "kubernetes_role_binding" "runner_gateway_evals" {
   metadata {
     name      = "adp-runner-evals"
-    namespace = kubernetes_namespace.gateway_evals.metadata[0].name
+    namespace = local.gateway_evals_namespace
 
     labels = {
       "app.kubernetes.io/managed-by" = "terraform"
