@@ -374,6 +374,24 @@ def build_gate_decision(
     )
 
 
+async def _flow_ever_had_execution_policy(session, node) -> bool:
+    """True when any accepted plan version of this flow declared an execution policy.
+
+    An amendment that drops the policy must not turn a contracted evaluation
+    back into a plain decision (policy history); a flow whose plans never had
+    one is the legacy shape that approves without evidence.
+    """
+    from ..models import OrchestrationAcceptedPlan
+
+    documents = await session.scalars(
+        select(OrchestrationAcceptedPlan.plan_document).where(
+            OrchestrationAcceptedPlan.org_id == node.org_id,
+            OrchestrationAcceptedPlan.flow_id == node.flow_id,
+        )
+    )
+    return any((document or {}).get("execution_policy") for document in documents)
+
+
 async def _resolve_platform_identity(
     session: AsyncSession,
     *,
@@ -1181,11 +1199,19 @@ async def apply_gate_answer_for_context(
             )
 
     if approve and node.kind == "eval" and observed_state == NodeState.AWAITING_GATE.value:
-        from ..evaluation_plan import validate_human_gate_evidence
+        from ..evaluation_plan import human_evaluation, latest_human_gate_evidence, validate_human_gate_evidence
         from ..review_cycle import CycleBlockedError
 
         try:
-            await validate_human_gate_evidence(session, node, (execution_preview or {}).get("evidence_id"))
+            # Gate evidence binds an evaluation that carries, or once carried, a
+            # human acceptance contract (#7381): a recorded evidence row, a live
+            # contract, or any accepted plan version in this flow's history that
+            # declared an execution policy all mean the approval must cite
+            # reviewed evidence. A flow that never had an execution policy
+            # presents its eval as a plain decision, exactly as before.
+            recorded, _ = await latest_human_gate_evidence(session, node)
+            if recorded is not None or await _flow_ever_had_execution_policy(session, node) or await human_evaluation(session, node) is not None:
+                await validate_human_gate_evidence(session, node, (execution_preview or {}).get("evidence_id"))
         except (CycleBlockedError, ValueError) as error:
             refusal = error.reason if isinstance(error, CycleBlockedError) else "evaluation_gate_evidence_unverifiable"
             record, decision_id = await _record_refusal(
