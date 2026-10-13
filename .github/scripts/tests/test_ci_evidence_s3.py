@@ -234,11 +234,6 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'adp-deployment-context-dev-box-deploy.yml-${{ github.run_attempt }}',
             'adp-release-dev-box-${{ github.run_attempt }}',
         },
-        'chat-agent-deploy.yml': {
-            'adp-deployment-context-chat-agent-deploy.yml-${{ github.run_attempt }}',
-            'adp-release-agent-worker-${{ github.run_attempt }}',
-            'adp-release-chat-worker-${{ github.run_attempt }}',
-        },
         'eval-claude-desktop-gateway.yml': {
             'adp-deployment-context-eval-claude-desktop-gateway.yml-${{ github.run_attempt }}',
         },

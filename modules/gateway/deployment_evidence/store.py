@@ -31,6 +31,7 @@ CONTEXT_WORKFLOWS = frozenset(
         "tools-interceptor-deploy.yml",
         "tools-facade-deploy.yml",
         "tools-platform-deploy.yml",
+        "chat-agent-deploy.yml",
     }
 )
 RELEASE_COMPONENTS = frozenset(
@@ -41,6 +42,8 @@ RELEASE_COMPONENTS = frozenset(
         "tools-interceptor",
         "tools-facade",
         "tools-platform",
+        "agent-worker",
+        "chat-worker",
     }
 )
 

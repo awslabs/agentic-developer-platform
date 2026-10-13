@@ -198,7 +198,8 @@ def test_key_and_bucket_inputs_cannot_escape_selected_scope():
             object_key(17, 42, 2, "context", name)
     for name in ("tools-interceptor-deploy.yml", "tools-facade-deploy.yml", "tools-platform-deploy.yml"):
         assert object_key(17, 42, 2, "context", name).endswith(f"/context/{name}.json")
-    for component in ("tools-interceptor", "tools-facade", "tools-platform"):
+    assert object_key(17, 42, 2, "context", "chat-agent-deploy.yml").endswith("/context/chat-agent-deploy.yml.json")
+    for component in ("tools-interceptor", "tools-facade", "tools-platform", "agent-worker", "chat-worker"):
         assert object_key(17, 42, 2, "release", component).endswith(f"/release/{component}.json")
     with pytest.raises(ValueError):
         object_key(17, 42, 2, "release", "tools-platform-deploy.yml")

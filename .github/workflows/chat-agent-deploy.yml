@@ -95,6 +95,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
   ADP_CHAT_EXISTING_NAMESPACE_ONLY: 'true'
   ADP_CHAT_MODEL_ACCESS_MODE: verify
   ADP_CHAT_MODEL_POLICY_ENABLED: ${{ vars.ADP_CHAT_MODEL_POLICY_ENABLED || 'true' }}
@@ -216,12 +217,11 @@ jobs:
 
       - name: Publish engine deployment context
         if: ${{ inputs.legacy_security_update != true }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: adp-deployment-context-chat-agent-deploy.yml-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-deployment-context/deployment-context.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        # Deployment evidence is published to the signed S3 store, never to GitHub
+        # artifacts (#7624). The publisher runs from the workflow-revision checkout.
+        run: python3 .adp-trusted-deployment/modules/gateway/scripts/publish-deployment-evidence.py context chat-agent-deploy.yml "$RUNNER_TEMP/adp-deployment-context/deployment-context.json"
 
       # ── 0. Ensure required CLI tools are on the ARC runner ──────────────
       # The ARC runner image pinned at 2.333.1 ships a bare Ubuntu — no zip,
@@ -327,21 +327,15 @@ jobs:
 
       - name: Publish engine chat-worker release
         if: ${{ inputs.skip_deploy != true }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: adp-release-chat-worker-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-release-chat-worker/release.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: python3 .adp-trusted-deployment/modules/gateway/scripts/publish-deployment-evidence.py release chat-worker "$RUNNER_TEMP/adp-release-chat-worker/release.json"
 
       - name: Publish engine agent-worker release
         if: ${{ inputs.skip_deploy != true }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: adp-release-agent-worker-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-release-agent-worker/release.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: python3 .adp-trusted-deployment/modules/gateway/scripts/publish-deployment-evidence.py release agent-worker "$RUNNER_TEMP/adp-release-agent-worker/release.json"
 
       - name: Summary
         env:

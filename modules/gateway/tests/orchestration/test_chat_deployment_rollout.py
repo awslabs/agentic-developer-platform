@@ -1,10 +1,12 @@
 """Offline chat rollout contract: no cluster or validation service is required."""
 
+import hashlib
 import importlib.util
 import json
 import os
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -127,6 +129,18 @@ async def test_generated_chat_context_is_accepted_by_workflow_observation(provid
     provider.document = release_module.context(env, fake_read)
     provider.target.resource_id = "fixture-cluster/adp-gateway-agents"
     provider.run.update(path=path, event=event, display_title="ADP deployment " + correlation)
+    # The workflow publishes its context to the signed S3 store (#7624); the
+    # observer must read it from there, never from a GitHub artifact.
+    assert definition.evidence_transport == "s3-oidc-v1"
+    reference = "s3://adp-dev-deployment-evidence-123456789012/deployment-evidence/v1/17/42/1/context/chat-agent-deploy.yml.json?versionId=one"
+    reads = []
+
+    def read_evidence(**expected):
+        reads.append(expected)
+        payload = json.dumps(provider.document).encode()
+        return payload, hashlib.sha256(payload).hexdigest(), reference
+
+    provider.provider.evidence_store = SimpleNamespace(read=read_evidence)
     result, incomplete = await provider.provider.observe(
         provider.binding,
         workflow=provider.workflow,
@@ -139,6 +153,8 @@ async def test_generated_chat_context_is_accepted_by_workflow_observation(provid
     assert not incomplete
     assert result.run_id == 42 and result.conclusion == "success"
     assert result.context.inputs["crew_controls_only"] == str(controls_only)
+    assert result.artifact_id is None and result.artifact_ref == reference
+    assert reads[0]["name"] == "chat-agent-deploy.yml" and reads[0]["kind"] == "context"
 
 
 def test_chat_selected_connection_inputs_reach_deployment_configuration():
@@ -184,12 +200,14 @@ def test_workflow_publishes_context_and_both_release_artifacts_after_rollout():
         < names.index("Record verified release manifests")
         < names.index("Publish engine chat-worker release")
     )
-    artifacts = {step["with"]["name"] for step in steps if step.get("uses") == "actions/upload-artifact@v4"}
-    assert artifacts == {
-        "adp-deployment-context-chat-agent-deploy.yml-${{ github.run_attempt }}",
-        "adp-release-chat-worker-${{ github.run_attempt }}",
-        "adp-release-agent-worker-${{ github.run_attempt }}",
-    }
+    # Deployment evidence is published to the signed S3 store, never to GitHub artifacts (#7624).
+    assert not any(step.get("uses", "").startswith("actions/upload-artifact@") for step in steps)
+    assert document["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
+    publishes = {step["name"]: step["run"] for step in steps if "publish-deployment-evidence.py" in step.get("run", "")}
+    context_target = '"$RUNNER_TEMP/adp-deployment-context/deployment-context.json"'
+    assert publishes["Publish engine deployment context"].endswith(f"context chat-agent-deploy.yml {context_target}")
+    assert publishes["Publish engine chat-worker release"].endswith('release chat-worker "$RUNNER_TEMP/adp-release-chat-worker/release.json"')
+    assert publishes["Publish engine agent-worker release"].endswith('release agent-worker "$RUNNER_TEMP/adp-release-agent-worker/release.json"')
     build = next(step for step in steps if step.get("name") == "Build image via CodeBuild")
     assert build["with"]["source_revision"] == "${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}"
     rollout = next(step for step in steps if step.get("name") == "Update chat ScaledJob manifest")
