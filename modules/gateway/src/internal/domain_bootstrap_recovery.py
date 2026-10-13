@@ -1,4 +1,4 @@
-"""Reconcile only the original bootstrap proven to precede its mutation journal."""
+"""Reconcile an original bootstrap at an independently proven no-effect boundary."""
 
 import json
 from datetime import UTC, datetime, timedelta
@@ -11,9 +11,118 @@ from src.internal.domain_provider_authority import read as read_authority
 from src.internal.domain_provider_authority import tables
 from src.internal.domain_provider_recovery import expired_execution_proof, require
 from src.internal.domain_provider_session import sealed_target
+from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
+from src.shared.domain_bootstrap_denial import journal_identity, match_revoked
 from src.shared.domain_bootstrap_recovery import IDENTITY, record_id, validate
 from src.shared.domain_provider_contract import digest, reserved
 from src.shared.models.audit import AuditLog
+
+
+async def cleanup_authority(db, store, binding, operation, lease, call):
+    """Read-only owner preflight. Expiry alone never authorizes a retry."""
+    request = harness("identity").decode_payload(operation["request_payload"])
+    lifecycle = json.loads(request.parameters.get("lifecycle_request", "{}"))
+    credential, _ = sealed_target(operation, lifecycle.get("region"))
+    require(
+        request.action == "provision"
+        and request.parameters.get("lifecycle_phase") == "bootstrap-workspace"
+        and lifecycle.get("mode") == "existing-account-managed"
+        and not request.parameters.get("shared_membership")
+        and operation["state"] == "running"
+        and call["stage"] == "intended"
+        and call["outcome"] is None
+        and call["fence_token"] == lease["fence_token"]
+        and call["attempt_id"] == lease["holder"]
+        and reserved(credential[0])
+    )
+    mappings = await expired_execution_proof(store, binding, operation, lease)
+    rows = (
+        (
+            await db.execute(
+                select(AuditLog).where(
+                    AuditLog.org_id == binding.adp_org_id,
+                    AuditLog.event_type.in_(("paid_domain_provider_session_issued", "paid_provider_session_issued")),
+                    AuditLog.details["operation_id"].as_string() == operation["operation_id"],
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    expirations = [lease["runtime_deadline"], lease["expires_at"]]
+    expirations.extend(datetime.fromisoformat(m["expired_at"]) for m in mappings)
+    for row in rows:
+        expiry = datetime.fromisoformat(row.details["expires_at"])
+        require(
+            row.event_type == "paid_domain_provider_session_issued" and row.details["credential_id"] == credential[0] and expiry.tzinfo is not None
+        )
+        expirations.append(expiry)
+    guard = max(expirations) + timedelta(seconds=900)
+    require(datetime.now(UTC) >= guard)
+    return {
+        "operation_id": operation["operation_id"],
+        "source_principal": lease["holder"],
+        "source_fence": call["fence_token"],
+        "source_key": call["idempotency_key"],
+        "earliest_owner_evidence_at": guard.isoformat(),
+        "original_authority_expired": True,
+        "issued_sessions_expired": True,
+        "mappings": mappings,
+        "issuance_audit_ids": sorted(str(row.id) for row in rows),
+    }
+
+
+async def cleanup_snapshot(binding, operation, *, complete=False):
+    """Read the whole protected workspace before owner-native cleanup."""
+    request = harness("identity").decode_payload(operation["request_payload"])
+    async with domain_connect(binding) as connection:
+        async with connection.transaction(readonly=True):
+            require(
+                await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id::text=$1 AND org_id::text=$2 "
+                    "AND provisioning_operation_id=$3 AND status='Provisioning' AND cluster_id IS NULL)",
+                    operation["workspace_id"],
+                    binding.org_id,
+                    operation["operation_id"],
+                )
+            )
+            rows = await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
+            require(len(rows) == 1)
+            row = dict(rows[0])
+            identity = journal_identity(row, complete=complete)
+            require(all(identity[k] == operation[k] for k in ("org_id", "workspace_id", "operation_id")))
+            for table in ("workspace_lifecycle_effects", "cluster_memberships"):
+                require(
+                    not await connection.fetchval("SELECT EXISTS(SELECT 1 FROM " + table + " WHERE workspace_id::text=$1)", operation["workspace_id"])
+                )
+            require(
+                not await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM workspace_lifecycle_artifacts WHERE source_operation_id=$1)", operation["operation_id"]
+                )
+            )
+            require(
+                await connection.fetchval(
+                    "SELECT count(*) FROM workspace_bootstrap_reservations WHERE workspace_id::text=$1", operation["workspace_id"]
+                )
+                == (0 if complete else 1)
+            )
+            artifact = await connection.fetchrow(
+                "SELECT * FROM workspace_lifecycle_artifacts WHERE artifact_id=$1 AND org_id=$2 AND workspace_id=$3",
+                request.parameters["lifecycle_artifact_id"],
+                operation["org_id"],
+                operation["workspace_id"],
+            )
+            require(artifact is not None)
+            metadata = json.loads(artifact["artifact_metadata_json"])
+            outputs = {k: v["value"] for k, v in metadata["outputs"].items()}
+            require(metadata.get("next_phase") == "bootstrap-workspace" and outputs.get("cluster_endpoint_public_access") is True)
+            require(outputs.get("cluster_arn") == row["cluster_arn"])
+            # Only stable protected fields leave this read; driver observations
+            # compare this snapshot again before every native cleanup boundary.
+            return {
+                k: row[k]
+                for k in ("workspace_id", "operation_id", "org_id", "cluster_arn", "generation", "claim", "plan_json", "progress_json", "revoked")
+            }
 
 
 def read_evidence(identity):
@@ -26,7 +135,7 @@ def read_evidence(identity):
     return value
 
 
-async def untouched(binding, operation, request):
+async def untouched(binding, operation, request, evidence=None):
     """Read protected domain journals; caller absence claims are never accepted."""
     async with domain_connect(binding) as connection:
         require(
@@ -38,9 +147,21 @@ async def untouched(binding, operation, request):
                 operation["operation_id"],
             )
         )
-        # Check the whole workspace, including prior operations. A revoked journal
-        # still proves mutation was possible and must never authorize this retry.
-        for table in ("workspace_bootstrap_authority", "workspace_bootstrap_reservations", "workspace_lifecycle_effects", "cluster_memberships"):
+        # A journal never satisfies the original absent-journal barrier. The
+        # distinct denied-first-grant boundary requires one exact retained,
+        # positively revoked journal independently qualified by the owner.
+        denied = evidence is not None and evidence["evidence_kind"] == DENIED_KIND
+        if denied:
+            rows = await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
+            require(len(rows) == 1)
+            match_revoked(dict(rows[0]), evidence)
+        else:
+            require(
+                not await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM workspace_bootstrap_authority WHERE workspace_id::text=$1)", operation["workspace_id"]
+                )
+            )
+        for table in ("workspace_bootstrap_reservations", "workspace_lifecycle_effects", "cluster_memberships"):
             require(
                 not await connection.fetchval(
                     "SELECT EXISTS(SELECT 1 FROM " + table + " WHERE workspace_id::text=$1)",
@@ -64,6 +185,8 @@ async def untouched(binding, operation, request):
         outputs = {key: value["value"] for key, value in metadata["outputs"].items()}
         require(metadata.get("next_phase") == "bootstrap-workspace" and outputs.get("cluster_endpoint_public_access") is True)
         require(outputs.get("account_id") == json.loads(request.parameters["lifecycle_request"])["target_account_id"])
+        if denied:
+            require(outputs.get("cluster_arn") == evidence["denied_grant"]["cluster_arn"])
     return digest({k: artifact[k] for k in ("artifact_id", "source_operation_id", "artifact_metadata_json", "source_payload_digest")})
 
 
@@ -89,7 +212,7 @@ async def prove(db, store, binding, operation, lease, call):
     identity.update(source_key=call["idempotency_key"], source_fence=call["fence_token"])
     evidence = await run_in_threadpool(read_evidence, identity)
     authority = await run_in_threadpool(read_authority, credential[0])
-    mappings = await expired_execution_proof(store, binding, operation, lease)
+    mappings = await expired_execution_proof(store, binding, operation, lease, source_principal=call["attempt_id"])
     checked = datetime.fromisoformat(evidence["checked_at"])
     require(
         evidence["credential_id"] == credential[0]
@@ -100,13 +223,19 @@ async def prove(db, store, binding, operation, lease, call):
         and authority["org_id"] == operation["org_id"]
         and authority["workspace_id"] == operation["workspace_id"]
         and authority["subject"] == operation["requester"]
-        and evidence["source_principal"] == lease["holder"] == call["attempt_id"]
+        and evidence["source_principal"] == call["attempt_id"]
+        # Harness verifies every intervening authenticated observation claim
+        # under the operation lock; observers never replace the source producer.
+        and (
+            call["fence_token"] < lease["fence_token"]
+            or evidence["source_principal"] == lease["holder"]
+            and datetime.fromisoformat(evidence["source_acquired_at"]) == lease["acquired_at"]
+        )
         and evidence["policy_sha256"] == p["lifecycle_policy_sha256"]
-        and datetime.fromisoformat(evidence["source_acquired_at"]) == lease["acquired_at"]
-        and checked >= lease["runtime_deadline"] + timedelta(seconds=900)
+        and (call["fence_token"] < lease["fence_token"] or checked >= lease["runtime_deadline"] + timedelta(seconds=900))
         and all(checked >= datetime.fromisoformat(m["expired_at"]) + timedelta(seconds=900) for m in mappings)
     )
-    invocation, attempt = lease["holder"].rsplit("#", 1)
+    invocation, attempt = evidence["source_principal"].rsplit("#", 1)
     record = await run_in_threadpool(store.authority.load_execution, invocation_id=invocation, tenant_id=binding.adp_org_id)
     raw = await run_in_threadpool(store._read, "TENANT#" + binding.adp_org_id, "EXEC#" + invocation)
     require(record is not None and attempt == "1" and record.workload_binding == evidence["workload_binding"])
@@ -130,15 +259,17 @@ async def prove(db, store, binding, operation, lease, call):
             row.event_type == "paid_domain_provider_session_issued"
             and row.details["credential_id"] == credential[0]
             and expiry.tzinfo is not None
-            and expiry <= checked <= datetime.now(UTC)
+            and expiry + timedelta(seconds=900) <= checked <= datetime.now(UTC)
         )
-    artifact_digest = await untouched(binding, operation, request)
+    artifact_digest = await untouched(binding, operation, request, evidence)
     require(await run_in_threadpool(read_evidence, identity) == evidence)
     require(await run_in_threadpool(read_authority, credential[0]) == authority)
-    require(await untouched(binding, operation, request) == artifact_digest)
+    require(await untouched(binding, operation, request, evidence) == artifact_digest)
+    denied = evidence["evidence_kind"] == DENIED_KIND
     return {
-        "evidence_kind": "bootstrap-journal-barrier-v1",
-        "bootstrap_mutations_started": False,
+        "evidence_kind": evidence["evidence_kind"],
+        "bootstrap_mutations_started": denied,
+        **({"bootstrap_grants_created": False, "bootstrap_journal_revoked": True, "denied_grant": evidence["denied_grant"]} if denied else {}),
         "original_authority_expired": True,
         "issued_sessions_expired": True,
         "owner_evidence_id": evidence["record_id"],

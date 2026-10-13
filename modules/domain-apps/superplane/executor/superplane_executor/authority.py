@@ -130,16 +130,20 @@ class GatewayAuthority:
         headers = await asyncio.to_thread(self._headers, url, data, bootstrap=bootstrap)
         options = {}
         if path in {
+            "/internal/v1/controller-execution/authority",
             "/internal/v1/controller-execution/provider-session",
             "/internal/v1/controller-execution/provider-preflight",
             "/internal/v1/controller-execution/recovery/lifecycle",
         }:
-            # Provider routes revalidate authority several times. Lifecycle
+            # These routes revalidate authority several times. Lifecycle
             # recovery additionally allows a 20-second AWS inventory census.
             # Wait for these bounded responses below API Gateway's 29-second
             # limit. Neither issuance nor lifecycle recovery is retried here;
             # read-only preflight retains one total deadline across retries.
             options["timeout"] = httpx.Timeout(10, read=25)
+        elif path == "/internal/v1/controller-execution/task/acquire":
+            # SQS may long-poll for ten seconds before returning an empty queue.
+            options["timeout"] = httpx.Timeout(10, read=15)
         try:
             read_only = path in {
                 "/internal/v1/controller-execution/authority",

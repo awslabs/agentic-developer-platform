@@ -270,3 +270,97 @@ async def test_later_bootstrap_failure_requires_fresh_proof_and_retains_chain(
             dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
             == admission
         )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "not-revoked",
+        "created",
+        "not-attempted",
+        "owner",
+        "event",
+        "absence",
+        "hash",
+    ],
+)
+async def test_denied_first_grant_boundary_keeps_attempt_and_admission_history(
+    pool, fault
+):
+    record, original, _ = await source(pool, bootstrap=True)
+
+    async def prove(*args):
+        proof = await boundary(*args)
+        owner = proof["owner_evidence"]
+        denial = {
+            **{k: owner[k] for k in ("operation_id", "org_id", "workspace_id")},
+            **{
+                k: "d" * 64
+                for k in (
+                    "generation",
+                    "claim",
+                    "plan_sha256",
+                    "cloudtrail_sha256",
+                    "inventory_sha256",
+                )
+            },
+            "event_ids": ["aws-denial"],
+            "denied_request_verified": True,
+            "absence_verified": True,
+        }
+        owner.update(
+            evidence_kind="bootstrap-denied-first-grant-v1", denied_grant=dict(denial)
+        )
+        proof.update(
+            evidence_kind=owner["evidence_kind"],
+            bootstrap_mutations_started=True,
+            bootstrap_grants_created=False,
+            bootstrap_journal_revoked=True,
+            denied_grant=denial,
+        )
+        if fault == "not-revoked":
+            proof["bootstrap_journal_revoked"] = False
+        elif fault == "created":
+            proof["bootstrap_grants_created"] = True
+        elif fault == "not-attempted":
+            proof["bootstrap_mutations_started"] = False
+        elif fault == "owner":
+            owner["denied_grant"]["generation"] = "e" * 64
+        elif fault == "event":
+            denial["event_ids"] = []
+            owner["denied_grant"]["event_ids"] = []
+        elif fault == "absence":
+            denial["absence_verified"] = owner["denied_grant"]["absence_verified"] = (
+                False
+            )
+        elif fault == "hash":
+            denial["plan_sha256"] = owner["denied_grant"]["plan_sha256"] = "bad"
+        return proof
+
+    async with pool.acquire() as c:
+        before = dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+        if fault:
+            with pytest.raises(OperationRefused):
+                await recover(
+                    c,
+                    record,
+                    recovery_scope="unstarted-bootstrap",
+                    prove_not_started=prove,
+                )
+            assert (
+                await c.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+            )
+        else:
+            receipt = await recover(
+                c, record, recovery_scope="unstarted-bootstrap", prove_not_started=prove
+            )
+            assert json.loads(receipt["proof"])["bootstrap_mutations_started"] is True
+        assert (
+            await c.fetchval("SELECT attempts FROM harness_operation_leases")
+            == original.attempts
+        )
+        assert (
+            dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+            == before
+        )

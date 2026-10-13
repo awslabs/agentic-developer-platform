@@ -253,12 +253,21 @@ def collect(
     }
 
 
-def record(installer, enrollment, original, descriptor, session, *, check_only=True):
+def record(
+    installer,
+    enrollment,
+    original,
+    descriptor,
+    session,
+    *,
+    check_only=True,
+    evidence_collector=collect,
+):
     require(
         installer.receipt.get("remote_lock")
         and installer.owner == enrollment["authority"]["installation_id"]
     )
-    evidence = collect(enrollment, original, descriptor, session)
+    evidence = evidence_collector(enrollment, original, descriptor, session)
     if check_only:
         return {
             "state": "bootstrap-boundary-reviewed",

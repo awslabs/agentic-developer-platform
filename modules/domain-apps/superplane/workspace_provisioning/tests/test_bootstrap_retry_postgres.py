@@ -19,8 +19,9 @@ from .postgres_bridge import requires_harness_postgres
 pytestmark = requires_harness_postgres
 
 
+@pytest.mark.parametrize("denied_first_grant", [False, True])
 def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
-    harness, tmp_path, monkeypatch
+    harness, tmp_path, monkeypatch, denied_first_grant
 ):
     async def run():
         scenario, _, _, artifact, recovery, _ = await interrupted_apply(
@@ -87,7 +88,7 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
                 source_image="test-qualified-image",
                 source_hashes={"runtime": "test-qualified"},
             )
-            return dict(
+            proof = dict(
                 evidence_kind=owner["evidence_kind"],
                 owner_evidence_id=owner["record_id"],
                 owner_evidence=owner,
@@ -107,6 +108,38 @@ def test_retry_executes_original_bootstrap_after_apply_artifact_expires(
                     }
                 ),
             )
+
+            if denied_first_grant:
+                denial = {
+                    **{
+                        k: operation[k]
+                        for k in ("operation_id", "org_id", "workspace_id")
+                    },
+                    **{
+                        k: "d" * 64
+                        for k in (
+                            "generation",
+                            "claim",
+                            "plan_sha256",
+                            "cloudtrail_sha256",
+                            "inventory_sha256",
+                        )
+                    },
+                    "event_ids": ["verified-denial"],
+                    "denied_request_verified": True,
+                    "absence_verified": True,
+                }
+                owner.update(
+                    evidence_kind="bootstrap-denied-first-grant-v1", denied_grant=denial
+                )
+                proof.update(
+                    evidence_kind=owner["evidence_kind"],
+                    bootstrap_mutations_started=True,
+                    bootstrap_grants_created=False,
+                    bootstrap_journal_revoked=True,
+                    denied_grant=denial,
+                )
+            return proof
 
         async with harness.connect() as connection:
             receipt = await recover_uncredentialed(

@@ -62,6 +62,18 @@ boundary, session tags and protected execution path.
 
 ## Verification
 
+Tagged bootstrap access-entry creation needs both `eks:CreateAccessEntry` on the
+cluster and `eks:TagResource` on the new entry. Tagging is limited to the same
+three actor entry ARNs as deletion; node entries and other clusters are excluded.
+The create grant still requires the exact organization and workspace request tags.
+
+For an existing enrollment, review and apply the provider Terraform plan, then use
+`installation.provider_authority --repair-access-entry-tags-from` with the exact
+predecessor document, authenticated policy snapshot, successor document and new
+managed-policy version. This conditional repair adds only that tagging action and
+advances the enrollment generation without extending its expiry or changing other
+permissions. It does not reconcile a failed bootstrap journal or authorize a retry.
+
 `terraform init -backend=false` and `terraform test` use Terraform 1.9.8 and the
 pinned AWS provider. Tests use mocked AWS resources; they create no cloud objects.
 They verify inert preparation, exact four policy limits/coverage and replaced
