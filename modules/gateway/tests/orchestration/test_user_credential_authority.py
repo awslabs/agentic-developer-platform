@@ -158,9 +158,6 @@ async def broker(session, assignment, monkeypatch):
         monkeypatch.setitem(module.verify_internal_or_irsa.__globals__, "get_settings", lambda: settings)
     for module in (credential_routes, assume_role_routes):
         monkeypatch.setattr(module, "get_settings", lambda: settings)
-        monkeypatch.setattr(
-            module, "resolve_credential_binding", lambda **_: SimpleNamespace(resolved_user_id=APPROVER, from_registry=True, drift_detected=False)
-        )
     sm = MagicMock()
     sm.get_secret.return_value = "provider-key"
     app = FastAPI()

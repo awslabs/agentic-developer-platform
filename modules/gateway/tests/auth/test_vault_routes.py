@@ -19,6 +19,7 @@ import asyncio
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -29,6 +30,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from src.agentauth.routes import get_agent_runtime
+from src.auth import vault_routes
 from src.auth.middleware import get_current_user_context
 from src.auth.vault_routes import get_secrets_manager, router
 from src.shared.database import get_db
@@ -233,6 +236,45 @@ async def _insert_identity(
 # ===========================================================================
 # Credential endpoint tests
 # ===========================================================================
+
+
+class TestAgentConsent:
+    def test_owner_toggle_persists_and_non_owner_cannot_toggle(self, db, sm):
+        event_loop = asyncio.get_event_loop()
+        own = event_loop.run_until_complete(_insert_cred(db, user_id="user-alice"))
+        other = event_loop.run_until_complete(_insert_cred(db, user_id="user-bob"))
+        client = _make_app(ALICE, db, sm)
+        assert next(item for item in client.get("/auth/credentials").json() if item["id"] == own.id)["agent_consent"] is False
+        path = f"/auth/credentials/{own.id}/agent-consent"
+        assert client.put(path, json={"agent_consent": True}).json()["agent_consent"] is True
+        assert next(item for item in client.get("/auth/credentials").json() if item["id"] == own.id)["agent_consent"] is True
+        assert client.put(f"/auth/credentials/{other.id}/agent-consent", json={"agent_consent": True}).status_code == 404
+        assert client.put(path, json={"agent_consent": False}).json()["agent_consent"] is False
+
+    def test_tools_policy_consent_scoped_and_entitlement_bounded(self, db, sm, monkeypatch):
+        policy = {"status": "active", "allowed_tools": ["websearch.search"]}
+        read = MagicMock(return_value=policy)
+        write = MagicMock()
+        monkeypatch.setattr(vault_routes, "_tools_policy", lambda runtime: SimpleNamespace(get=read, put_consent=write))
+        client = _make_app(ALICE, db, sm)
+        client.app.dependency_overrides[get_agent_runtime] = lambda: object()
+        assert client.get("/auth/tools/consent").json() == {"allowed_tools": ["websearch.search"], "consented_tools": []}
+        assert client.put("/auth/tools/consent", json={"consented_tools": ["websearch.search"]}).status_code == 200
+        read.assert_called_with(tenant_id="org-acme", owner_id="user-alice")
+        write.assert_called_once_with(
+            tenant_id="org-acme",
+            owner_id="user-alice",
+            allowed_tools=["websearch.search"],
+            consented_tools=["websearch.search"],
+        )
+        assert client.put("/auth/tools/consent", json={"consented_tools": ["unentitled.tool"]}).status_code == 400
+        assert write.call_count == 1
+
+    def test_missing_tool_policy_does_not_create_entitlements(self, db, sm, monkeypatch):
+        monkeypatch.setattr(vault_routes, "_tools_policy", lambda runtime: SimpleNamespace(get=lambda **kwargs: None))
+        client = _make_app(ALICE, db, sm)
+        client.app.dependency_overrides[get_agent_runtime] = lambda: object()
+        assert client.put("/auth/tools/consent", json={"consented_tools": ["websearch.search"]}).status_code == 404
 
 
 class TestListCredentials:

@@ -29,7 +29,7 @@ locals {
   facade_role_name    = "adp-${var.environment}-role-tools-facade"
   facade_build_name   = "adp-tools-${var.environment}-facade-build"
   facade_issuer       = local.facade_enabled ? split("oidc-provider/", var.eks_oidc_provider_arn)[1] : ""
-  assertion_key_count = (local.facade_enabled || var.interceptor_lambda_arn != "") ? 1 : 0
+  assertion_key_count = (local.facade_enabled || var.interceptor_lambda_arn != "" || var.credential_target_url != "") ? 1 : 0
 }
 
 resource "aws_iam_role" "facade" {

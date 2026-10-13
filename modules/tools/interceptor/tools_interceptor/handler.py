@@ -116,7 +116,14 @@ def handler(event, context):
         if response:
             gateway_response = mcp["gatewayResponse"]
             body = gateway_response["body"]
-            if "result" in body and isinstance(body["result"], dict):
+            if (gateway_response.get("statusCode") == 403
+                    and claims["tool"].startswith("knowledge___")
+                    and (not isinstance(body, dict) or not isinstance(body.get("error"), dict))):
+                body = {"jsonrpc": "2.0", "id": request["body"].get("id"), "error": {
+                    "code": -32003, "message": "knowledge_access_denied",
+                    "data": {"adp_receipt_id": claims["receipt_id"]},
+                }}
+            elif "result" in body and isinstance(body["result"], dict):
                 result = body["result"]
                 body = {**body, "result": {**result, "_meta": {
                     **result.get("_meta", {}), "adp_receipt_id": claims["receipt_id"]

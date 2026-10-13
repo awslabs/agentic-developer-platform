@@ -7,9 +7,11 @@ Ingestion callbacks authenticate independently with their asset/attempt grant.
 from __future__ import annotations
 
 import logging
+import os
 
 from fastapi import Header, HTTPException, Request
 
+from src.auth.agent_registry import parse_assumed_role_arn
 from src.auth.caller_provenance import has_caller_identity_assertion, verified_caller_identity
 from src.auth.middleware import extract_iam_identity_from_headers
 from src.shared.config import get_settings
@@ -26,7 +28,8 @@ async def verify_internal_or_irsa(
 ) -> None:
     """Resolve IAM identity; sensitive operations additionally verify run authority."""
     if has_caller_identity_assertion(request):
-        if verified_caller_identity(request, settings=get_settings()) is None:
+        caller_arn = verified_caller_identity(request, settings=get_settings())
+        if caller_arn is None:
             # An unvouched assertion never establishes a principal.
             logger.warning("Rejecting internal request: X-Caller-Identity failed provenance verification")
             raise HTTPException(
@@ -36,6 +39,13 @@ async def verify_internal_or_irsa(
                     "message": "X-Caller-Identity did not arrive through an identity-verified route.",
                 },
             )
+
+        gateway_role = os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN")
+        if request.headers.get("x-adp-assertion") or (gateway_role and parse_assumed_role_arn(caller_arn) == gateway_role):
+            from src.internal.tools_credential_auth import verify_tools_credential_request
+
+            await verify_tools_credential_request(request)
+            return
 
         # IRSA path: extract_iam_identity_from_headers validates the IAM ARN
         # and looks up the caller in the agent_registry DynamoDB table.

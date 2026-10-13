@@ -109,9 +109,9 @@ mkdir -p "$release_dir"
 jq -n --slurpfile outputs "$workdir/outputs.json" \
   --arg environment "$environment" --arg source_revision "$ADP_SOURCE_REVISION" \
   --arg definition_revision "$ADP_DEFINITION_REVISION" --arg correlation "${ADP_CORRELATION:-}" \
-  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,caller_role_arn:$outputs[0].caller_role_arn.value,targets:$outputs[0].target_ids.value,assertion_signing_key_arn:($outputs[0].assertion_signing_key_arn.value // ""),execution_table_name:($outputs[0].execution_table_name.value // "")}' > "$release_dir/release.json"
+  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,caller_role_arn:$outputs[0].caller_role_arn.value,target_role_arn:($outputs[0].target_role_arn.value // ""),targets:$outputs[0].target_ids.value,assertion_signing_key_arn:($outputs[0].assertion_signing_key_arn.value // ""),execution_table_name:($outputs[0].execution_table_name.value // "")}' > "$release_dir/release.json"
 
-for field in gateway_id gateway_arn gateway_url kms_key_arn caller_role_arn targets assertion_signing_key_arn execution_table_name; do
+for field in gateway_id gateway_arn gateway_url kms_key_arn caller_role_arn target_role_arn targets assertion_signing_key_arn execution_table_name; do
   if [[ "$field" == targets ]]; then
     value=$(jq -c '.targets' "$release_dir/release.json")
   else

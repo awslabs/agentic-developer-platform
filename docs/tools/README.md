@@ -28,7 +28,7 @@ its Lambda ARN. This does not add a second login, client ID or direct AgentCore 
 Its code or an open PR does not mean the gateway is deployed, or that laptop tools work; those journeys
 require the façade, interceptor and live L1 verification. The façade asks the gateway's internal
 plane for each tool decision and receives a human-rooted principal and receipt ID only if policy,
-consent and budget allow it; there is no production policy writer yet. The façade signs the
+consent and budget allow it; there is no production entitlement-policy creator yet. The façade signs the
 tenant-and-tool-bound assertion for AgentCore. AgentCore's IAM resource policy permits only the
 façade role, and the interceptor verifies the signature and binding. None of these source checks
 establishes a deployed two-user proof or durable provider-outcome and denial receipts.
@@ -39,6 +39,15 @@ CloudFront `/api/*`; EKS agents use SigV4 through API Gateway with a human-roote
 and workload proof. Existing `POST /tools/{tool}` paths remain as façade compatibility routes;
 the gateway denies an expired or ended run before the façade forwards another call. Clients never
 receive the AgentCore URL or signing key.
+
+## Choosing what agents can use
+
+In Settings → Credentials, switch “Available to agents” on only for personal
+credentials you want agents to use. The Tools tab on the same page lists tools
+your organization permits; turn on the ones you allow. New and existing credentials
+start off. A tool or credential must also meet all organization and run policy checks;
+turning on a switch does not grant a new entitlement. If no tool policy has been
+configured, the tab has no tools to enable. A failed save leaves the switch unchanged.
 
 An approved call now returns an opaque `execution_id`. Passing it on a later call requires
 the same canonical user, tool and (for pods) verified run and workload; a refreshed login token
@@ -109,9 +118,21 @@ Legacy `adp logout` clears local tokens only; it does **not** revoke Cognito cre
 Already-issued access tokens follow the gateway's revocation/expiry behavior, and neither logout
 command proves an active provider session has stopped.
 
-After an authorized release, ask your agent to search the web, run code, drive a browser, query the
-knowledge layer, or use a credential you consented to in Settings → Credentials. The gateway limits
-each tool by user and tenant RPM and checks its configured cost ceiling against budget caps before
+After an authorized release, ask your agent to search the web, run code or drive a browser.
+`knowledge___*` (including `knowledge___search`) is **not yet available** through the shared gateway:
+the optional private Door target has no supported signed identity forwarding path. Engine workers
+keep their existing knowledge route. Do not configure a private Door ingress or enable its target
+as a working user feature until signing, connectivity and deployed allow/deny behavior have been
+verified. Credential tools are implemented as an **optional** target, not yet a verified live user
+feature. Once the owner-consent flow [TLS-S08] and the target have been released, an agent can
+list approved credential metadata (`credentials___list`), ask the broker to make an HTTP call with
+a stored key (`credentials___proxy_request`), request a tagged AWS session valid for no more than
+900 seconds (`credentials___assume_role`), or obtain a short-lived URL for an approved file
+(`credentials___materialize`). The broker rechecks current owner consent and rejects a selected
+credential without it (`not_consented`); `raw-read` is not a gateway tool. Do not paste stored keys
+into tool arguments. The AWS session response itself contains temporary credentials; it is not
+the stored role configuration. The gateway limits each tool by user and tenant RPM and checks its
+configured cost ceiling against budget caps before
 dispatch. A cap returns 429 with a reason and `Retry-After` without invoking the provider. Approved
 calls appear in ADP activity with the tool name, authorization receipt and **estimated** cost, not
 a settled provider charge or proof of completed work. This source behavior is not yet live-verified.

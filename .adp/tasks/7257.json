@@ -1,0 +1,308 @@
+{
+  "version": 2,
+  "issue": 7257,
+  "updated_at": "2026-10-13T02:29:48.951Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w2-core-tools/tls-s08",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "consent-storage",
+      "title": "Save each person's agent-access choices without changing existing credentials",
+      "status": "done",
+      "taskIds": [
+        "TLS-S08-AC01-c1"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "consent-enforcement",
+      "title": "Make disabled credentials and tools unavailable on the next authorization",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S08-AC01-c-wire",
+        "TLS-S08-AC01-t1",
+        "TLS-S08-AC01-t2",
+        "TLS-S08-AC01-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "settings-controls",
+      "title": "Let users review and change what their agents may access in Settings",
+      "status": "done",
+      "taskIds": [
+        "TLS-S08-AC02-c1",
+        "TLS-S08-AC02-t1",
+        "TLS-S08-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "documentation",
+      "title": "Explain agent-access consent and how to manage it",
+      "status": "done",
+      "taskIds": [
+        "TLS-S08-AC03-c1",
+        "TLS-S08-AC03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S08-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S08-AC01",
+      "title": "Persist tenant-scoped credential and tool consent through authenticated APIs and an additive migration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/vault_routes.py",
+        "modules/gateway/src/auth/vault_schemas.py",
+        "modules/gateway/src/shared/models/vault.py",
+        "modules/gateway/src/internal/tools_policy.py",
+        "modules/gateway/alembic/versions/094_credential_agent_consent.py"
+      ],
+      "note": "Existing implementation preserved unchanged. Focused consent route, policy, and migration tests passed on the prepared merge.",
+      "planStep": {
+        "id": "consent-storage",
+        "title": "Save each person's agent-access choices without changing existing credentials"
+      },
+      "commits": [
+        "fb9179d",
+        "ce8feb5"
+      ],
+      "started_at": "2026-10-13T01:57:46.639Z",
+      "finished_at": "2026-10-13T02:18:53.854Z",
+      "run_id": "orch:1def210c-e39a-545d-8dfd-127283682afb",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved unchanged. Focused consent route, policy, and migration tests passed on the prepared merge."
+    },
+    {
+      "id": "TLS-S08-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S08-AC01",
+      "title": "Intersect saved consent with entitlements in the live tool and credential authorization paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/gateway/src/internal/tools_credential_auth.py",
+        "modules/gateway/src/shared/models/vault.py"
+      ],
+      "note": "Existing enforcement preserved. Focused authorization and broker tests passed; deployed behavior remains unverified.",
+      "planStep": {
+        "id": "consent-enforcement",
+        "title": "Make disabled credentials and tools unavailable on the next authorization"
+      },
+      "started_at": "2026-10-13T02:18:53.854Z",
+      "finished_at": "2026-10-13T02:18:53.854Z",
+      "run_id": "orch:1def210c-e39a-545d-8dfd-127283682afb",
+      "attempt": 1,
+      "checkpoint_note": "Existing enforcement preserved. Focused authorization and broker tests passed; deployed behavior remains unverified."
+    },
+    {
+      "id": "TLS-S08-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S08-AC01",
+      "title": "Run gateway unit tests for consent APIs, migration and authorization",
+      "status": "done",
+      "covers": [
+        "TLS-S08-AC01-c1",
+        "TLS-S08-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_vault_routes.py",
+        "modules/gateway/tests/internal/test_tools_policy.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/gateway/tests/migrations/test_094_credential_agent_consent.py"
+      ],
+      "note": "Current verification: all 141 tests across the six selected gateway files passed, including credential authorization and assume-role suites. The previously reported broader suite was not rerun.",
+      "planStep": {
+        "id": "consent-enforcement",
+        "title": "Make disabled credentials and tools unavailable on the next authorization"
+      },
+      "commits": [
+        "e0837eb"
+      ],
+      "started_at": "2026-10-13T02:18:53.854Z",
+      "finished_at": "2026-10-13T02:18:53.854Z",
+      "run_id": "orch:1def210c-e39a-545d-8dfd-127283682afb",
+      "attempt": 1,
+      "checkpoint_note": "Current verification: all 141 tests across the six selected gateway files passed, including credential authorization and assume-role suites. The previously reported broader suite was not rerun."
+    },
+    {
+      "id": "TLS-S08-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S08-AC01",
+      "title": "Run negative-path gateway tests proving revoked consent denies credential use",
+      "status": "done",
+      "covers": [
+        "TLS-S08-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_assume_role_routes.py",
+        "modules/gateway/tests/internal/test_tools_credential_auth.py"
+      ],
+      "note": "Both focused suites passed on the prepared merge, including revoked-consent denial before STS.",
+      "planStep": {
+        "id": "consent-enforcement",
+        "title": "Make disabled credentials and tools unavailable on the next authorization"
+      },
+      "commits": [
+        "134d3b4"
+      ],
+      "started_at": "2026-10-13T02:18:53.854Z",
+      "finished_at": "2026-10-13T02:18:53.854Z",
+      "run_id": "orch:1def210c-e39a-545d-8dfd-127283682afb",
+      "attempt": 1,
+      "checkpoint_note": "Both focused suites passed on the prepared merge, including revoked-consent denial before STS."
+    },
+    {
+      "id": "TLS-S08-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S08-AC01",
+      "title": "Verify revoked credential use against the deployed gateway through the L2 evaluation workflow",
+      "status": "blocked",
+      "covers": [
+        "TLS-S08-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved deferred acceptance task. Engine deployment, protected environment reviewer, and L2 evaluation owners must verify the released gateway after merge; not attempted and not a code-review blocker.",
+      "planStep": {
+        "id": "consent-enforcement",
+        "title": "Make disabled credentials and tools unavailable on the next authorization"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved deferred acceptance task. Engine deployment, protected environment reviewer, and L2 evaluation owners must verify the released gateway after merge; not attempted and not a code-review blocker."
+    },
+    {
+      "id": "TLS-S08-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S08-AC02",
+      "title": "Show and persist per-credential and per-tool consent toggles in Settings",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/settings/SettingsCredentials.tsx",
+        "modules/gateway/frontend/src/services/credentials.ts"
+      ],
+      "note": "Existing implementation preserved unchanged; all four focused consent UI tests passed.",
+      "planStep": {
+        "id": "settings-controls",
+        "title": "Let users review and change what their agents may access in Settings"
+      },
+      "commits": [
+        "b2c3f11"
+      ],
+      "started_at": "2026-10-13T02:18:53.854Z",
+      "finished_at": "2026-10-13T02:18:53.854Z",
+      "run_id": "orch:1def210c-e39a-545d-8dfd-127283682afb",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved unchanged; all four focused consent UI tests passed."
+    },
+    {
+      "id": "TLS-S08-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S08-AC02",
+      "title": "Run Vitest UI tests for rendering, loading and persisting consent toggles",
+      "status": "done",
+      "covers": [
+        "TLS-S08-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/SettingsCredentialsConsent.test.tsx"
+      ],
+      "note": "Focused Vitest file passed: four tests. The full frontend suite and build were not rerun during this merge verification.",
+      "planStep": {
+        "id": "settings-controls",
+        "title": "Let users review and change what their agents may access in Settings"
+      },
+      "started_at": "2026-10-13T02:18:53.854Z",
+      "finished_at": "2026-10-13T02:18:53.854Z",
+      "run_id": "orch:1def210c-e39a-545d-8dfd-127283682afb",
+      "attempt": 1,
+      "checkpoint_note": "Focused Vitest file passed: four tests. The full frontend suite and build were not rerun during this merge verification."
+    },
+    {
+      "id": "TLS-S08-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S08-AC02",
+      "title": "Run Vitest failure-path tests for a rejected toggle save",
+      "status": "done",
+      "covers": [
+        "TLS-S08-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/SettingsCredentialsConsent.test.tsx"
+      ],
+      "note": "Rejected credential and tool save tests passed, preserving previously displayed selections.",
+      "planStep": {
+        "id": "settings-controls",
+        "title": "Let users review and change what their agents may access in Settings"
+      },
+      "started_at": "2026-10-13T02:18:53.854Z",
+      "finished_at": "2026-10-13T02:18:53.854Z",
+      "run_id": "orch:1def210c-e39a-545d-8dfd-127283682afb",
+      "attempt": 1,
+      "checkpoint_note": "Rejected credential and tool save tests passed, preserving previously displayed selections."
+    },
+    {
+      "id": "TLS-S08-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S08-AC03",
+      "title": "Document consent behavior and the user-facing Settings controls",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Consent documentation remains unchanged and distinguishes local guarantees from deferred live verification.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain agent-access consent and how to manage it"
+      },
+      "commits": [
+        "ff9222f"
+      ],
+      "started_at": "2026-10-13T02:18:53.854Z",
+      "finished_at": "2026-10-13T02:18:53.854Z",
+      "run_id": "orch:1def210c-e39a-545d-8dfd-127283682afb",
+      "attempt": 1,
+      "checkpoint_note": "Consent documentation remains unchanged and distinguishes local guarantees from deferred live verification."
+    },
+    {
+      "id": "TLS-S08-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S08-AC03",
+      "title": "Run public-documentation check and inspect the consent documentation diff",
+      "status": "done",
+      "covers": [
+        "TLS-S08-AC03-c1"
+      ],
+      "files": [
+        "scripts/check-public-docs.py",
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Documentation diff inspected; python3 scripts/check-public-docs.py passed with 1,510 files checked and zero findings. Merged-revision confirmation remains controller-owned.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain agent-access consent and how to manage it"
+      },
+      "started_at": "2026-10-13T02:18:53.854Z",
+      "finished_at": "2026-10-13T02:18:53.854Z",
+      "run_id": "orch:1def210c-e39a-545d-8dfd-127283682afb",
+      "attempt": 1,
+      "checkpoint_note": "Documentation diff inspected; python3 scripts/check-public-docs.py passed with 1,510 files checked and zero findings. Merged-revision confirmation remains controller-owned."
+    }
+  ]
+}

@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 def worker_tenant(request: Request) -> str | None:
     grant = getattr(request.state, "agent_broker_grant", None)
+    authority = getattr(request.state, "agent_tools_credential_authority", None)
+    if authority is not None:
+        return authority.tenant_id
     return grant.tenant_id if grant is not None else None
 
 
@@ -139,6 +142,17 @@ async def verify_broker_worker(request: Request) -> None:
 
 async def verify_selected_user_credential(request: Request, credential, *, revalidate: bool = False) -> None:
     """Bind the endpoint's actual selection and repeat live checks before effects."""
+    tools_authority = getattr(request.state, "agent_tools_credential_authority", None)
+    if tools_authority is not None and revalidate:
+        from src.internal.tools_credential_auth import verify_tools_credential_request
+
+        await verify_tools_credential_request(request)
+        tools_authority = getattr(request.state, "agent_tools_credential_authority", None)
+    if tools_authority is not None:
+        if credential.id not in tools_authority.credential_ids or credential.org_id != tools_authority.tenant_id:
+            raise HTTPException(403, {"error": "not_consented"})
+        return
+
     authority = getattr(request.state, "agent_user_credential_authority", None)
     if authority is None:
         return

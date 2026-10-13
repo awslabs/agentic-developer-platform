@@ -243,6 +243,8 @@ echo "  Context MCP Server deployed (image: ${CONTEXT_MCP_IMAGE})"
 # Restrict who can reach the Door (#4073 finding #8). Defence in depth behind
 # the DOOR_API_KEY check — see the header comment in the manifest.
 template_file "${SCRIPT_DIR}/manifests/networkpolicy.yaml" | kubectl apply -f -
+export ACCOUNT_ID="${ACCOUNT_ID:-$(aws sts get-caller-identity --query Account --output text)}" AWS_REGION
+bash "${SCRIPT_DIR}/scripts/deploy-door-gateway-ingress.sh"
 echo "  NetworkPolicy context-mcp-ingress applied"
 echo "  Endpoint: http://context-mcp.${NAMESPACE}.svc.cluster.local:5100"
 

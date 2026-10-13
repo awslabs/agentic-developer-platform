@@ -278,3 +278,87 @@ run "deny_facade_role_mismatch" {
   }
   expect_failures = [var.tools_facade_role_arn]
 }
+
+run "credential_target" {
+  command = apply
+  variables {
+    credential_target_url          = "https://api.example.invalid/dev"
+    credential_target_api_arn      = "arn:aws:execute-api:us-east-1:123456789012:apiexample/dev"
+    credential_broker_role_arn     = "arn:aws:iam::123456789012:role/adp-dev-gateway"
+    interceptor_lambda_arn         = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    interceptor_execution_role_arn = "arn:aws:iam::123456789012:role/example-interceptor"
+  }
+  assert {
+    condition = (
+      length(aws_bedrockagentcore_gateway_target.credentials) == 1 &&
+      aws_bedrockagentcore_gateway_target.credentials[0].name == "credentials" &&
+      aws_bedrockagentcore_gateway_target.credentials[0].metadata_configuration[0].allowed_request_headers == toset(["x-adp-assertion"]) &&
+      strcontains(aws_bedrockagentcore_gateway_target.credentials[0].target_configuration[0].mcp[0].open_api_schema[0].inline_payload[0].payload, "https://api.example.invalid/dev") &&
+      !strcontains(aws_bedrockagentcore_gateway_target.credentials[0].target_configuration[0].mcp[0].open_api_schema[0].inline_payload[0].payload, "raw-read")
+    )
+    error_message = "Only the signed, narrow broker OpenAPI target is attached."
+  }
+  assert {
+    condition = (
+      length(jsondecode(aws_iam_role_policy.credential_target[0].policy).Statement[0].Resource) == 4 &&
+      !contains(jsondecode(aws_iam_role_policy.credential_target[0].policy).Statement[0].Resource, "${var.credential_target_api_arn}/POST/internal/v1/credential-raw-read") &&
+      aws_iam_role_policy.credential_broker_verify[0].role == "adp-dev-gateway" &&
+      jsondecode(aws_kms_key.assertion[0].policy).Statement[3].Principal.AWS == var.credential_broker_role_arn
+    )
+    error_message = "Target IAM and KMS grants must exclude raw-read and other principals."
+  }
+}
+
+run "credential_target_requires_interceptor" {
+  command = plan
+  variables {
+    credential_target_url      = "https://api.example.invalid/dev"
+    credential_target_api_arn  = "arn:aws:execute-api:us-east-1:123456789012:apiexample/dev"
+    credential_broker_role_arn = "arn:aws:iam::123456789012:role/adp-dev-gateway"
+  }
+  expect_failures = [aws_bedrockagentcore_gateway_target.credentials]
+}
+
+run "credential_target_rejects_other_account" {
+  command = plan
+  variables {
+    credential_target_url      = "https://api.example.invalid/dev"
+    credential_target_api_arn  = "arn:aws:execute-api:us-east-1:000000000000:apiexample/dev"
+    credential_broker_role_arn = "arn:aws:iam::123456789012:role/adp-dev-gateway"
+  }
+  expect_failures = [var.credential_target_api_arn]
+}
+
+run "knowledge_mcp_target" {
+  command = apply
+  variables {
+    knowledge_door_endpoint           = "https://door.example.invalid/mcp/"
+    knowledge_door_vpc_id             = "vpc-12345678"
+    knowledge_door_subnet_ids         = ["subnet-12345678", "subnet-87654321"]
+    knowledge_door_security_group_ids = ["sg-12345678"]
+    knowledge_door_routing_domain     = "internal-door.example.invalid"
+    interceptor_lambda_arn            = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    interceptor_execution_role_arn    = "arn:aws:iam::123456789012:role/example-interceptor"
+  }
+  assert {
+    condition = (
+      aws_bedrockagentcore_gateway_target.knowledge[0].name == "knowledge" &&
+      aws_bedrockagentcore_gateway_target.knowledge[0].target_configuration[0].mcp[0].mcp_server[0].endpoint == var.knowledge_door_endpoint &&
+      aws_bedrockagentcore_gateway_target.knowledge[0].target_configuration[0].mcp[0].mcp_server[0].listing_mode == "DYNAMIC" &&
+      length(aws_bedrockagentcore_gateway_target.knowledge[0].metadata_configuration) == 0 &&
+      aws_bedrockagentcore_gateway_target.knowledge[0].private_endpoint[0].managed_vpc_resource[0].routing_domain == var.knowledge_door_routing_domain &&
+      output.target_ids.knowledge == aws_bedrockagentcore_gateway_target.knowledge[0].target_id
+    )
+    error_message = "Knowledge must use a private MCP server target without forwarding unsigned client identity headers."
+  }
+}
+
+run "knowledge_requires_private_route_and_interceptor" {
+  command = plan
+  variables {
+    knowledge_door_endpoint        = "https://door.example.invalid/mcp/"
+    interceptor_lambda_arn         = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    interceptor_execution_role_arn = "arn:aws:iam::123456789012:role/example-interceptor"
+  }
+  expect_failures = [aws_bedrockagentcore_gateway_target.knowledge]
+}

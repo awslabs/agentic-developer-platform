@@ -186,6 +186,7 @@ class UserCredential(Base, TenantMixin):
     # Use this for high-sensitivity credentials where an agent should only
     # get the credential when it explicitly owns the right scope.
     strict: Mapped[bool] = mapped_column(default=False, server_default="false", nullable=False)
+    agent_consent: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=utcnow)
 

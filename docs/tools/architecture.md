@@ -56,8 +56,9 @@ API (`POST /tools/{websearch,code-interpreter,browser}`), callable only by engin
 `ADP_TOOLS_WORKER_ROLES`, authorised against a live **Task** by `POST /internal/v1/agent/task/tool/authorize`.
 Knowledge and code search are a separate MCP server (Door, `modules/agent-context/door`) that trusts a
 gateway-signed `x-adp-door-identity` header minted only for engine runs. The credentials vault brokers secrets
-(`proxy-request`, `assume-role`, `materialize`) only to runs with a verified run binding. Result: a developer
-with Claude Code or Codex on a laptop, or a user's Chief-of-Staff pod, cannot use any of it under their own
+(`proxy-request`, `assume-role`, `materialize`) to engine workers with a verified run binding; the new
+consent-bound gateway target is optional and not yet live-verified. A developer with Claude Code or Codex
+on a laptop, or a user's Chief-of-Staff pod, cannot yet use all of it under their own
 identity, and customers cannot let agents act in GitHub, Jira or Slack as themselves.
 
 **Target.** One tool layer behind the one endpoint everyone already uses — the ADP domain — reached with the
@@ -163,11 +164,29 @@ establish deployment or a successful live tool call.
 `POST /internal/v1/tools/authorize` for both bearer and workload callers. The gateway resolves
 the canonical human and tenant server-side, checks current membership or run authority, then
 intersects configured entitlement, consent, tool cost ceiling and budget. Missing policy denies;
-malformed catalogs deny discovery, and no production policy writer is available yet. Ended runs return `unknown_run`
+malformed catalogs deny discovery, and no production entitlement-policy creator is available yet. Ended runs return `unknown_run`
 before a decision (including at the final recheck). Positive responses carry the human-rooted
 principal and a generated receipt ID; approved calls persist an authorization activity row.
 Fully linked denial and provider outcome accounting remains the target lifecycle below. Existing Task-based
 authority is unchanged.
+
+### User consent controls [TLS-S08]
+
+Settings → Credentials shows an “Available to agents” toggle for each personally owned
+credential. `PUT /auth/credentials/{id}/agent-consent` updates only a credential owned
+by the authenticated human in their current organization; listing credentials exposes
+the saved flag but never a secret. The additive `agent_consent` column defaults to
+false for existing and newly registered credentials. Shared credentials cannot be
+enabled through an individual's toggle.
+
+The Tools tab loads `GET /auth/tools/consent` and submits the complete selected set
+with `PUT /auth/tools/consent`. The owner's existing protected tool policy supplies
+the entitled names; a missing policy grants nothing, and a write cannot add a tool
+outside those entitlements or silently overwrite a concurrent entitlement change.
+The authorization decision and credential broker re-read current policy and consent
+before effects, rather than trusting the UI or a previously issued tool listing.
+These are source and local-test guarantees; denial within 30 seconds on the deployed
+gateway remains an L2 live-evaluation check.
 
 ```
 allow_mutation(call) = identity_resolved
@@ -383,7 +402,7 @@ and evidence references for accounting reconciliation; an absent response does n
 | `websearch___search` | Lambda | existing `agentcore_tools/websearch.py` (AgentCore Web Search) | receipts move from Task envelope to principal [TLS-S05] |
 | `code_interpreter___*` | Lambda | existing handler (AgentCore Code Interpreter) | session-per-principal limits [TLS-S05, TLS-S09] |
 | `browser___*` | Lambda → SQS → EKS consumer | existing #6636 path | unchanged backend [TLS-S05] |
-| `knowledge___*` | MCP server | Door (`modules/agent-context/door`) | the interceptor derives `x-adp-door-identity` from the principal assertion; Door ACLs unchanged [TLS-S06] |
+| `knowledge___*` | MCP server | Door (`modules/agent-context/door`) | optional private target; identity propagation is not yet implemented, so this tool family is not ready for use [TLS-S06] |
 | `credentials___*` | OpenAPI | vault broker routes | §7 [TLS-S07] |
 | `github___*`, `jira___*`, `slack___*` | connector / OpenAPI | vendor APIs | outbound OAuth per target via AgentCore Identity [TLS-S15] |
 | `x_amz_bedrock_agentcore_search` | built-in | gateway | semantic tool discovery; keeps prompts small as the catalogue grows |
@@ -393,7 +412,36 @@ original execution, generation and operation identity into provider requests and
 Adapting a Task handler to a principal assertion must preserve ownership, no-replay, evidence and cleanup
 semantics; changing the transport does not discard them [TLS-S05].
 
-**Current:** only the first three exist, as REST for Tasks; Door is reachable by engine workers only.
+**Current:** the first three exist as REST for Tasks; the working Door route remains the engine-worker
+bridge. The optional `knowledge` target and private ingress are source configurations, not a deployed,
+authorized knowledge path. The credential OpenAPI target is implemented but optional, not a verified live
+tools release.
+
+**Knowledge route and identity boundary (TLS-S06).** Door currently runs behind a ClusterIP service;
+its existing engine-worker route is unchanged. The Door deploy workflow can optionally apply a separate
+internal HTTPS ALB ingress on `/mcp` using protected environment variables `ADP_DOOR_MCP_HOST`,
+`ADP_DOOR_MCP_CERTIFICATE_ARN` and `ADP_DOOR_MCP_ALB_SOURCE_CIDR`. It rejects incomplete inputs,
+limits ingress to `/mcp`, and adds a NetworkPolicy for the specified private ALB source range. The
+`tools-platform` workflow accepts the corresponding `knowledge_door_endpoint` (the same HTTPS hostname
+and `/mcp/` path), `knowledge_door_routing_domain` (the internal ALB DNS name), VPC ID, private subnet
+IDs and security-group IDs through its protected Terraform inputs. The target is disabled when the
+endpoint is empty and rejects missing private-route settings or a missing interceptor. The private
+hostname, certificate, ALB address, network identifiers and signing keys belong in protected
+configuration, not public documentation. A configured route does not establish reachability; that
+requires a deployed-gateway check against the released artifact.
+
+Do **not** enable knowledge tools on this configuration yet. Door only trusts a short-lived
+`x-adp-door-identity` signature bound to the exact upstream HTTP method, path and body and carrying
+tenant and a linked GitHub login or owner subject. The current façade assertion includes user, tenant
+and team IDs, but no linked GitHub identity. The documented AgentCore MCP request-interceptor output
+can change a request body but has no header output; it cannot add a Door identity header, nor can it
+prove the bytes that the gateway will send to Door. The knowledge target intentionally forwards no
+client-controlled identity header. A reviewed target-facing signing design and key/role wiring are
+still needed before the user-visible `knowledge___*` tools can be enabled and signed-header tests
+can pass. The interceptor preserves an upstream 403 as an MCP error, but Door's current search ACL
+filters an unauthorized repository to an empty result rather than emitting HTTP 403. The live
+nonmember-403 criterion therefore needs reconciliation with Door's existing ACL behavior; neither
+this target nor the interceptor changes that authorization policy.
 
 ## 7. Credentials — the vault stays the system of record
 
@@ -403,15 +451,31 @@ resolution user→team→org, audit on every access. Broker routes for runs: `pr
 secret and performs the call — the agent never sees it), `credential-assume-role` (STS, ExternalId, session tags),
 `credential-materialize` (300 s URL), gated `raw-read`.
 
-**Target.** The same broker becomes an OpenAPI target; the principal resolved by the gateway's authorize route
-plus the owner's consent set replaces "run binding only"; `raw-read` is not exposed; sessions for laptop/crew callers are capped at 15 min
-so revocation is effective within that window [TLS-S07, TLS-S08, TLS-S16].
+**Implemented target (not deployed/verified here) [TLS-S07].** The optional OpenAPI schema
+`modules/tools/platform/schemas/credentials.yaml` advertises exactly `credentials___list`,
+`credentials___proxy_request`, `credentials___assume_role` and `credentials___materialize`.
+Terraform attaches it only with private broker URL, API ARN, broker verification role and an enabled
+interceptor. The façade forwards a short-lived signed decision for the exact operation and request;
+the broker requires the edge-verified tools gateway role, verifies the signature, and intersects
+the owner's current tool-policy grant with consent on the selected user-owned credential row.
+Requests select a credential by service and optional label, **not** a caller-chosen credential ID.
+Absent or revoked consent returns `not_consented` (403); denied assume-role and proxy selections
+write audit rows. The existing engine-worker run binding stays separate. A signed or unsigned
+gateway-role request for `credential-raw-read` returns 404; raw-read is neither a target operation
+nor in the target's IAM permissions.
+
+Gateway `assume_role` returns temporary STS credentials with a maximum 900-second duration,
+tagged with the verified user and agent; the existing worker duration is unchanged. `proxy_request`
+injects the stored key only server-side and returns the upstream response. `materialize` returns
+a short-lived URL for an approved file credential, not the stored value inline. A positive live
+consent decision awaits the persisted per-credential consent model and UI [TLS-S08], private
+deployment configuration, and L2 evaluation; tests use synthetic consent rows, not live AWS evidence.
 
 ```
-agent ─► credentials___assume_role(credential_id) ─► gateway broker: owner? consented? entitled?
-      ◄─ STS creds ≤ 900 s, tagged adp:user_id/agent_id/run_id          (secret never leaves the gateway)
-agent ─► credentials___proxy_request(credential_id, request) ─► gateway performs the HTTP call with the secret
-      ◄─ response body only
+agent ─► credentials___assume_role(service, label?) ─► broker: signed principal? current consent?
+      ◄─ STS creds ≤ 900 s, tagged adp:user_id and adp:agent_id (stored role configuration stays in vault)
+agent ─► credentials___proxy_request(service, label?, request) ─► broker performs the HTTP call with the stored key
+      ◄─ upstream response, not the stored key
 ```
 
 ## 8. Third-party connections — AgentCore Identity behind the vault
