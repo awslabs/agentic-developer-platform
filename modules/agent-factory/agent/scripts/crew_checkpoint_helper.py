@@ -77,14 +77,15 @@ def run(env, *, opener=urlopen, home=None, quiesced=False, quiescence=None):
                 raise InvalidCheckpoint("unversioned checkpoint upload")
             receipts[label] = {"bucket": target["bucket"], "key": target["key"],
                                "version_id": version, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
-        return _post(opener, endpoint + "/complete", token, {"owner_key": owner_key, "objects": receipts}, context)
+        result = _post(opener, endpoint + "/complete", token, {"owner_key": owner_key, "objects": receipts}, context)
+        if result.get("id") != checkpoint_id or result.get("status") != "verified":
+            raise InvalidCheckpoint("checkpoint verification pending or failed")
+        return result
 
 
 if __name__ == "__main__":
     try:
-        result = run(os.environ)
-        if result.get("status") not in ("uploading", "verified"):
-            raise InvalidCheckpoint("checkpoint verification pending or failed")
+        run(os.environ)
     except Exception as error:
         print(f"checkpoint helper failed: {type(error).__name__}", file=sys.stderr)
         sys.exit(1)

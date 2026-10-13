@@ -21,6 +21,7 @@ POST_PATHS = frozenset(
         "model/keys",
         "model/decision",
         "model/invoke",
+        "model/crew-events",
         "turn/next",
         "data/turn/result",
         "data/bootstrap",

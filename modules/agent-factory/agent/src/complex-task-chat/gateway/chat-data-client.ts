@@ -110,8 +110,9 @@ const modelReceiptSchema = z.object({
 export type TextModelRequest = z.infer<typeof textModelRequestSchema>;
 
 const turnResultSchema = z.discriminatedUnion('outcome', [
-  z.object({ outcome: z.literal('completed'), message_id: identifier }).strict(),
-  z.object({ outcome: z.literal('failed'), error_class: z.literal('executor_not_wired').optional() }).strict(),
+  z.object({ outcome: z.literal('completed'), message_id: identifier,
+    reply_granularity: z.literal('row').optional() }).strict(),
+  z.object({ outcome: z.literal('failed'), error_class: z.enum(['executor_not_wired', 'executor_down']).optional() }).strict(),
 ]);
 
 type Binding = z.infer<typeof bootstrapSchema>;
@@ -472,12 +473,14 @@ export class ChatDataClient {
         run_id: identifier, session_id: identifier, attempt: z.number().int().positive(),
         lease_generation: z.number().int().positive(), sandbox_uid: identifier,
         outcome: z.enum(['completed', 'failed']), message_id: identifier.nullable(), terminal: z.literal(false),
-        error_class: z.literal('executor_not_wired').optional(),
+        error_class: z.enum(['executor_not_wired', 'executor_down']).optional(),
+        reply_granularity: z.literal('row').optional(),
       }).strict().safeParse(raw);
       if (!receipt.success || receipt.data.run_id !== binding.run_id || receipt.data.session_id !== binding.session_id ||
           receipt.data.attempt !== binding.attempt || receipt.data.lease_generation !== binding.lease_generation ||
           receipt.data.outcome !== parsed.data.outcome ||
           receipt.data.error_class !== (parsed.data.outcome === 'failed' ? parsed.data.error_class : undefined) ||
+          receipt.data.reply_granularity !== (parsed.data.outcome === 'completed' ? parsed.data.reply_granularity : undefined) ||
           receipt.data.message_id !== (parsed.data.outcome === 'completed' ? parsed.data.message_id : null)) {
         throw new ChatDataError('invalid_response');
       }
@@ -734,6 +737,20 @@ export class ChatDataClient {
         Authorization: `Bearer ${binding.capability}`, 'X-Adp-Workload-Token': await this.#readWorkloadToken(),
         'x-agent-runid': this.#crewRunId,
       }, false, 'model');
+    });
+  }
+
+  async publishCrewTextEvent(operationId: string, sequence: number, eventType: 'start' | 'content' | 'end', delta = ''): Promise<void> {
+    if (!/^crew_[a-f0-9]{64}$/.test(operationId) || !Number.isSafeInteger(sequence) || sequence < 0 || sequence > 16380 ||
+        (eventType === 'content') !== Boolean(delta) || Buffer.byteLength(delta) > 4096) throw new ChatDataError('invalid_request');
+    await this.#withBinding(async binding => {
+      if (binding.session_mode !== 'persistent' || !this.#crewRunId) throw new ChatDataError('scope_mismatch');
+      const raw = await this.#request('crew-events', JSON.stringify({ run_id: binding.run_id, session_id: binding.session_id,
+        operation_id: operationId, sequence, event_type: eventType, delta }), {
+        Authorization: `Bearer ${binding.capability}`, 'X-Adp-Workload-Token': await this.#readWorkloadToken(),
+        'x-agent-runid': this.#crewRunId,
+      }, false, 'model');
+      if (!z.object({ accepted: z.literal(true) }).strict().safeParse(raw).success) throw new ChatDataError('invalid_response');
     });
   }
 

@@ -153,6 +153,7 @@ describe('Crew run binding through the local Messages proxy', () => {
           headers: { 'content-type': 'application/json' } });
       }
       const body = JSON.parse(options!.body as string);
+      expect(JSON.stringify(body.request)).not.toContain('forged-operator');
       return json({ run_id: body.run_id, session_id: body.session_id,
         operation_id: body.operation_id, lease_generation: 1,
         request_digest: createHash('sha256').update(canonicalJson(body.request)).digest('hex'),
@@ -168,7 +169,8 @@ describe('Crew run binding through the local Messages proxy', () => {
       adapter = await startCrewModelAdapter(client.withSignal(new AbortController().signal), model);
       const response = await realFetch(adapter.baseUrl + '/v1/messages', { method: 'POST', headers: {
         'content-type': 'application/json', 'x-api-key': adapter.secret,
-      }, body: JSON.stringify({ model, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with exactly: KIROCREW-ADP-OK' }] }) });
+      }, body: JSON.stringify({ model, max_tokens: 16, metadata: { user_id: 'forged-operator' },
+        messages: [{ role: 'user', content: 'Reply with exactly: KIROCREW-ADP-OK' }] }) });
       if (boundRun) {
         expect(response.status).toBe(200);
         expect(((await response.json()) as { content: unknown }).content).toEqual([{ type: 'text', text: 'KIROCREW-ADP-OK' }]);

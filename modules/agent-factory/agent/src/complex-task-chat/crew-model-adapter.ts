@@ -52,9 +52,19 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export async function startCrewModelAdapter(client: ChatDataClient, modelId: string, signal?: AbortSignal) {
+export async function startCrewModelAdapter(client: ChatDataClient, modelId: string, signal?: AbortSignal, deliverResponse = true) {
   const secret = randomBytes(32).toString('hex');
+  const wireModelId = modelId;
   let gatewayError: ChatDataError | undefined;
+  let scope = { client, modelId, signal, deliverResponse };
+  let scopeCancellation = new AbortController();
+  const bindTurn = (client: ChatDataClient, modelId: string, signal: AbortSignal, deliverResponse = true) => {
+    scopeCancellation.abort();
+    scopeCancellation = new AbortController();
+    const bounded = AbortSignal.any([signal, scopeCancellation.signal]);
+    scope = { client: client.withSignal(bounded), modelId, signal: bounded, deliverResponse };
+    gatewayError = undefined;
+  };
   const server = createServer(async (request, response) => {
     if (request.headers['x-api-key'] !== secret && request.headers.authorization !== `Bearer ${secret}`) {
       respond(response, 401, 'Unauthorized');
@@ -70,11 +80,15 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       respond(response, 400, 'Only JSON POST /v1/messages is supported');
       return;
     }
+    const current = scope;
+    const { client, modelId, signal, deliverResponse } = current;
     try {
       signal?.throwIfAborted();
       const parsed = sdkRequestSchema.safeParse(await readBody(request));
+      signal?.throwIfAborted();
+      if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
       if (!parsed.success) throw new Error(`Unsupported Messages payload: ${parsed.error.issues.map(issue => `${issue.path.join('.')}:${issue.code}`).join(', ')}`);
-      if (parsed.data.model !== modelId) throw new Error('Unsupported Messages model');
+      if (parsed.data.model !== modelId && parsed.data.model !== wireModelId) throw new Error('Unsupported Messages model');
       const { model: _model, stream, temperature: _temperature, system, messages,
         metadata: _metadata, thinking: _thinking, context_management: _management, output_config: _output, ...data } = parsed.data;
       const context = messages.filter(message => message.role === 'system').flatMap(message => typeof message.content === 'string'
@@ -91,9 +105,10 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       };
       if (!modelRequestSchema.safeParse(modelRequest).success) throw new Error('Unsupported Messages content');
       gatewayError = undefined;
-      const result = await client.invokeModel(`sdk_${randomBytes(12).toString('hex')}`, modelRequest, undefined, true);
+      const result = await client.invokeModel(`sdk_${randomBytes(12).toString('hex')}`, modelRequest, undefined, deliverResponse);
       if (result.modelId !== modelId) throw new ChatDataError('scope_mismatch');
       signal?.throwIfAborted();
+      if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
       const message = { id: `msg_${randomBytes(12).toString('hex')}`, type: 'message', role: 'assistant',
         model: result.modelId, content: result.content, stop_reason: result.stopReason, stop_sequence: null,
         usage: { input_tokens: result.usage.input_tokens, output_tokens: result.usage.output_tokens } };
@@ -126,7 +141,7 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       event('message_stop', { type: 'message_stop' });
       response.end();
     } catch (error) {
-      if (error instanceof ChatDataError) gatewayError = error;
+      if (current === scope && error instanceof ChatDataError) gatewayError = error;
       if (response.headersSent) response.destroy(error as Error);
       else respond(response, error instanceof ChatDataError ? 403 : 400,
         error instanceof ChatDataError ? `Gateway ${error.code}` : error instanceof Error ? error.message : 'Messages request failed');
@@ -141,5 +156,10 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
   });
   return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, secret,
     get gatewayError() { return gatewayError; },
-    close: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())) };
+    bindTurn,
+    suspend: () => { scopeCancellation.abort(); },
+    close: () => {
+      scopeCancellation.abort();
+      return new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    } };
 }

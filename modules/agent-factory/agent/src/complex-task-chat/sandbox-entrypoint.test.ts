@@ -9,6 +9,8 @@ import * as qualification from './sandbox-qualification';
 import * as crewModule from './crew-kirocrew';
 import * as modelAdapter from './crew-model-adapter';
 import * as custodyModule from './crew-dashboard-custody';
+import * as crewBridge from './crew-kirocrew-bridge';
+import * as stopModule from './crew-stop-result';
 
 jest.mock('../lib/projectedWorkloadToken', () => ({ readIdentityToken: jest.fn(() => 'sandbox.workload.token') }));
 
@@ -34,6 +36,8 @@ describe('fixed-template sandbox executable', () => {
 
   beforeEach(() => {
     jest.spyOn(ChatDataClient.prototype, 'submitTurnResult').mockResolvedValue();
+    jest.spyOn(stopModule, 'recordCrewStop').mockResolvedValue({ status: 'checkpoint_unverified',
+      last_verified_checkpoint_id: null, last_verified_checkpoint_id_known: false, consolidation: 'completed' });
     jest.spyOn(ChatDataClient.prototype, 'renewSession').mockResolvedValue({ run_id: 'run-a', session_id: 'session-a', session_mode: 'ephemeral' });
     jest.spyOn(ChatDataClient.prototype, 'sessionMode').mockResolvedValue('ephemeral');
     nextTurn = jest.spyOn(ChatDataClient.prototype, 'nextTurn').mockResolvedValue(accepted as Awaited<ReturnType<ChatDataClient['nextTurn']>>);
@@ -121,8 +125,10 @@ describe('fixed-template sandbox executable', () => {
       'src/complex-task-chat/context/summarize/gateway-summarizer.ts',
       'src/complex-task-chat/context/tokens/char-estimator.ts',
       'src/complex-task-chat/crew-dashboard-custody.ts',
+      'src/complex-task-chat/crew-kirocrew-bridge.ts',
       'src/complex-task-chat/crew-kirocrew.ts',
       'src/complex-task-chat/crew-model-adapter.ts',
+      'src/complex-task-chat/crew-stop-result.ts',
       'src/complex-task-chat/crew-turn.ts',
       'src/complex-task-chat/gateway/chat-data-client.ts',
       'src/complex-task-chat/gateway/chat-model-contract.ts',
@@ -202,29 +208,145 @@ describe('fixed-template sandbox executable', () => {
     expect(ChatDataClient.prototype.submitTurnResult).not.toHaveBeenCalled();
   });
 
-  it('returns the fixed failure class for an admitted Crew turn without invoking a model', async () => {
+  it('routes an admitted Crew turn to the bridge without invoking a direct model', async () => {
     jest.spyOn(ChatDataClient.prototype, 'sessionMode').mockResolvedValue('persistent');
     jest.spyOn(ChatDataClient.prototype, 'renewSession').mockResolvedValue({ run_id: 'run-a', session_id: 'session-a', session_mode: 'persistent' });
-    const close = jest.fn(async () => undefined);
+    const stopOrder: string[] = [];
+    const pendingMessages = Array.from({ length: 10 }, (_, index) => `pending-${index}`);
+    jest.spyOn(stopModule, 'recordCrewStop').mockImplementation(async (_, consolidation) => {
+      stopOrder.push('unverified');
+      return { status: 'checkpoint_unverified', last_verified_checkpoint_id: null,
+        last_verified_checkpoint_id_known: false, consolidation };
+    });
+    const close = jest.fn(async () => { stopOrder.push('adapter'); });
     jest.spyOn(modelAdapter, 'startCrewModelAdapter').mockResolvedValue({
-      baseUrl: 'http://127.0.0.1:5477', secret: 'synthetic', gatewayError: undefined, close,
+      baseUrl: 'http://127.0.0.1:5477', secret: 'synthetic', gatewayError: undefined, close, bindTurn: jest.fn(), suspend: jest.fn(),
     });
     const custodyClose = jest.fn(async () => undefined);
     jest.spyOn(custodyModule, 'createCrewDashboardCustody').mockReturnValue({ listen: jest.fn(async () => undefined),
       close: custodyClose, address: jest.fn() });
-    const kill = jest.fn();
+    const kill = jest.fn(() => { stopOrder.push('gateway'); });
     jest.spyOn(crewModule, 'startKiroCrew').mockResolvedValue({ kill } as unknown as Awaited<ReturnType<typeof crewModule.startKiroCrew>>);
+    const consolidate = jest.spyOn(crewModule, 'consolidateKiroCrew').mockImplementation(async () => {
+      pendingMessages.splice(0);
+      stopOrder.push('consolidation');
+    });
     const invoke = jest.spyOn(ChatDataClient.prototype, 'invokeModel');
+    const cancellation = new AbortController();
+    nextTurn.mockResolvedValue({ ...accepted, session_sequence: 1 } as Awaited<ReturnType<ChatDataClient['nextTurn']>>);
+    const execute = jest.spyOn(crewBridge, 'executeKiroCrewTurn').mockImplementation(async () => { cancellation.abort(); });
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
     await expect(startSandboxTurn({ ...env, ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443',
       ADP_RUN_ID: '00000000-0000-4000-8000-000000000001', ADP_EXECUTOR: 'kirocrew', KIROCREW_HOME: '/tmp/workspace',
-      ADP_CREW_POD_IP: '10.1.2.3', ADP_CREW_CUSTODY_PORT: '5477', ADP_CREW_DASHBOARD_ORIGIN: 'https://crew.example.test' })).resolves.toBeUndefined();
-    expect(ChatDataClient.prototype.submitTurnResult).toHaveBeenCalledWith({ outcome: 'failed', error_class: 'executor_not_wired' });
+      ADP_CREW_POD_IP: '10.1.2.3', ADP_CREW_CUSTODY_PORT: '5477', ADP_CREW_DASHBOARD_ORIGIN: 'https://crew.example.test',
+      ADP_CREW_SESSION_MAP: '/tmp/workspace/adp-crew-session-map' }, cancellation.signal)).resolves.toBeUndefined();
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({ turn: expect.objectContaining(accepted) }), '/tmp/workspace',
+      '/tmp/workspace/adp-crew-session-map', undefined, expect.anything());
+    expect(ChatDataClient.prototype.submitTurnResult).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalled();
     expect(kill).toHaveBeenCalledWith('SIGTERM');
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(consolidate).toHaveBeenCalledWith('/tmp/workspace', 'approved-model', expect.objectContaining({ secret: 'synthetic' }),
+      undefined, expect.any(AbortSignal));
+    expect(pendingMessages).toHaveLength(0);
+    expect(stopOrder).toEqual(['consolidation', 'adapter', 'unverified', 'gateway', 'adapter']);
+    expect(close).toHaveBeenCalledTimes(2);
     expect(custodyClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('delivers a withheld steer as a separate Crew turn after the previous receipt', async () => {
+    jest.spyOn(ChatDataClient.prototype, 'sessionMode').mockResolvedValue('persistent');
+    jest.spyOn(ChatDataClient.prototype, 'renewSession').mockResolvedValue({ run_id: 'run-a', session_id: 'session-a', session_mode: 'persistent' });
+    jest.spyOn(modelAdapter, 'startCrewModelAdapter').mockResolvedValue({
+      baseUrl: 'http://127.0.0.1:5477', secret: 'synthetic', gatewayError: undefined, close: jest.fn(async () => undefined),
+      bindTurn: jest.fn(), suspend: jest.fn(),
+    });
+    jest.spyOn(crewModule, 'startKiroCrew').mockResolvedValue({ kill: jest.fn() } as unknown as
+      Awaited<ReturnType<typeof crewModule.startKiroCrew>>);
+    jest.spyOn(crewModule, 'consolidateKiroCrew').mockResolvedValue();
+    const cancellation = new AbortController();
+    const steer = { ...accepted, ref: `user_${'b'.repeat(64)}`, message: { ...accepted.message, content: 'Steer after this reply' } };
+    nextTurn.mockResolvedValueOnce({ ...accepted, session_sequence: 1 } as Awaited<ReturnType<ChatDataClient['nextTurn']>>)
+      .mockResolvedValueOnce({ ...steer, session_sequence: 2 } as Awaited<ReturnType<ChatDataClient['nextTurn']>>);
+    const preparedContext = { messages: [], protectedMessageCount: 0, memories: [], attachments: [],
+      meta: { rawMessageCount: 0, summaryCount: 0, estimatedTokens: 0, compactionTriggered: false } };
+    prepareData.mockResolvedValueOnce({ ...preparedContext, userMessage: accepted.message.content })
+      .mockResolvedValueOnce({ ...preparedContext, userMessage: steer.message.content });
+    const events: string[] = [];
+    const receipt = jest.spyOn(ChatDataClient.prototype, 'submitTurnResult').mockImplementation(async result => {
+      events.push(`receipt:${result.outcome === 'completed' ? result.message_id : 'failed'}`);
+    });
+    const nextMailboxTurn = jest.spyOn(ChatDataClient.prototype, 'nextMailboxTurn').mockImplementation(async () => {
+      events.push('mailbox');
+      return { sequence: 2, turn_id: 'run-b', message: steer.message.content };
+    });
+    jest.spyOn(ChatDataClient.prototype, 'admitMailboxTurn').mockImplementation(async () => { events.push('admit'); });
+    let active = false;
+    const execute = jest.spyOn(crewBridge, 'executeKiroCrewTurn').mockImplementation(async prepared => {
+      expect(active).toBe(false);
+      active = true;
+      events.push(`send:${prepared.context.userMessage}`);
+      await prepared.client.submitTurnResult({ outcome: 'completed', message_id: prepared.turn.ref, reply_granularity: 'row' });
+      active = false;
+      if (prepared.turn.ref === steer.ref) cancellation.abort();
+    });
+
+    await expect(startSandboxTurn({ ...env, ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443',
+      ADP_RUN_ID: '00000000-0000-4000-8000-000000000001', ADP_EXECUTOR: 'kirocrew', KIROCREW_HOME: '/tmp/workspace',
+      ADP_CREW_POD_IP: '10.1.2.3', ADP_CREW_CUSTODY_PORT: '5477',
+      ADP_CREW_SESSION_MAP: '/tmp/workspace/adp-crew-session-map' }, cancellation.signal)).resolves.toBeUndefined();
+    expect(events).toEqual([`send:${accepted.message.content}`, `receipt:${accepted.ref}`, 'mailbox', 'admit',
+      `send:${steer.message.content}`, `receipt:${steer.ref}`]);
+    expect(nextMailboxTurn).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(receipt).toHaveBeenCalledTimes(2);
+  });
+
+  it('records an unverified stop when consolidation times out without a false Synced result', async () => {
+    jest.spyOn(ChatDataClient.prototype, 'sessionMode').mockResolvedValue('persistent');
+    jest.spyOn(ChatDataClient.prototype, 'renewSession').mockResolvedValue({ run_id: 'run-a', session_id: 'session-a', session_mode: 'persistent' });
+    const close = jest.fn(async () => undefined);
+    jest.spyOn(modelAdapter, 'startCrewModelAdapter').mockResolvedValue({
+      baseUrl: 'http://127.0.0.1:5477', secret: 'synthetic', gatewayError: undefined, close, bindTurn: jest.fn(), suspend: jest.fn(),
+    });
+    const kill = jest.fn();
+    jest.spyOn(crewModule, 'startKiroCrew').mockResolvedValue({ kill } as unknown as Awaited<ReturnType<typeof crewModule.startKiroCrew>>);
+    const consolidate = jest.spyOn(crewModule, 'consolidateKiroCrew').mockRejectedValue(new Error('Kiro Crew consolidation timed out'));
+    const cancellation = new AbortController();
+    nextTurn.mockResolvedValue({ ...accepted, session_sequence: 1 } as Awaited<ReturnType<ChatDataClient['nextTurn']>>);
+    jest.spyOn(crewBridge, 'executeKiroCrewTurn').mockImplementation(async () => { cancellation.abort(); });
+
+    await expect(startSandboxTurn({ ...env, ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443',
+      ADP_RUN_ID: '00000000-0000-4000-8000-000000000001', ADP_EXECUTOR: 'kirocrew', KIROCREW_HOME: '/tmp/workspace',
+      ADP_CREW_POD_IP: '10.1.2.3', ADP_CREW_CUSTODY_PORT: '5477',
+      ADP_CREW_SESSION_MAP: '/tmp/workspace/adp-crew-session-map' }, cancellation.signal))
+      .resolves.toBeUndefined();
+    expect(consolidate).toHaveBeenCalledTimes(1);
+    expect(stopModule.recordCrewStop).toHaveBeenCalledWith('/tmp/workspace', 'failed');
+    expect(kill).toHaveBeenCalledWith('SIGTERM');
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(ChatDataClient.prototype.submitTurnResult).not.toHaveBeenCalledWith(expect.objectContaining({ outcome: 'completed' }));
+  });
+
+  it('records executor_down and exits instead of falling back to Claude Code when Crew dies', async () => {
+    jest.spyOn(ChatDataClient.prototype, 'sessionMode').mockResolvedValue('persistent');
+    jest.spyOn(ChatDataClient.prototype, 'renewSession').mockResolvedValue({ run_id: 'run-a', session_id: 'session-a', session_mode: 'persistent' });
+    jest.spyOn(modelAdapter, 'startCrewModelAdapter').mockResolvedValue({
+      baseUrl: 'http://127.0.0.1:5477', secret: 'synthetic', gatewayError: undefined,
+      close: jest.fn(async () => undefined), bindTurn: jest.fn(), suspend: jest.fn(),
+    });
+    jest.spyOn(crewModule, 'startKiroCrew').mockResolvedValue({ kill: jest.fn() } as unknown as
+      Awaited<ReturnType<typeof crewModule.startKiroCrew>>);
+    const execute = jest.spyOn(crewBridge, 'executeKiroCrewTurn').mockRejectedValue(new crewBridge.CrewExecutorDownError('Crew stream closed'));
+    const invoke = jest.spyOn(ChatDataClient.prototype, 'invokeModel');
+    nextTurn.mockResolvedValue({ ...accepted, session_sequence: 1 } as Awaited<ReturnType<ChatDataClient['nextTurn']>>);
+    await expect(startSandboxTurn({ ...env, ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443',
+      ADP_RUN_ID: '00000000-0000-4000-8000-000000000001', ADP_EXECUTOR: 'kirocrew', KIROCREW_HOME: '/tmp/workspace',
+      ADP_CREW_POD_IP: '10.1.2.3', ADP_CREW_CUSTODY_PORT: '5477',
+      ADP_CREW_SESSION_MAP: '/tmp/workspace/adp-crew-session-map' })).rejects.toBeInstanceOf(crewBridge.CrewExecutorDownError);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(ChatDataClient.prototype.submitTurnResult).toHaveBeenCalledWith({ outcome: 'failed', error_class: 'executor_down' });
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it('waits only for initial admission and reads the owner turn once', async () => {

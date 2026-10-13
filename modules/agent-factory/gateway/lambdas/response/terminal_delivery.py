@@ -18,7 +18,7 @@ def deliver_terminal(response, sessions, router):
         fields.add("error_class")
     if (
         set(response) != fields
-        or (error_class is not None and (response.get("status") != "failed" or error_class != "executor_not_wired"))
+        or (error_class is not None and (response.get("status") != "failed" or error_class not in ("executor_not_wired", "executor_down")))
         or response["terminal_delivery"] is not True
         or response["strict_delivery"] is not True
         or response["channel"] != "webchat"

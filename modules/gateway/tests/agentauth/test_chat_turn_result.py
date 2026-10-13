@@ -72,6 +72,23 @@ async def test_success_requires_saved_assistant_and_records_nonterminal_result(c
     assert turn(runtime) == before
 
 
+async def test_crew_row_granularity_is_recorded_only_for_success(client, runtime, capability):
+    response = await fixtures.append(client, capability)
+    assert response.status_code == 200
+    message_id = response.json()["message_id"]
+    row = await commit(client, capability, outcome="completed", message_id=message_id, reply_granularity="row")
+    assert row.status_code == 200, row.text
+    assert row.json()["reply_granularity"] == "row"
+    assert turn(runtime)["result_candidate"]["reply_granularity"] == "row"
+    assert (await commit(client, capability, outcome="completed", message_id=message_id, reply_granularity="row")).json() == row.json()
+    assert (await commit(client, capability, outcome="completed", message_id=message_id)).status_code == 409
+
+
+async def test_failure_cannot_claim_row_granularity(client, runtime, capability):
+    assert (await commit(client, capability, reply_granularity="row")).status_code == 422
+    assert "result_candidate" not in turn(runtime)
+
+
 async def test_failure_can_be_recorded_without_reply_and_cannot_be_overwritten(client, runtime, capability):
     first = await commit(client, capability)
     assert first.status_code == 200 and first.json()["outcome"] == "failed" and first.json()["message_id"] is None
@@ -82,12 +99,13 @@ async def test_failure_can_be_recorded_without_reply_and_cannot_be_overwritten(c
     assert turn(runtime)["result_candidate"] == first.json()
 
 
-async def test_named_crew_failure_is_fenced_and_idempotent(client, runtime, capability):
-    first = await commit(client, capability, error_class="executor_not_wired")
+@pytest.mark.parametrize("error_class", ["executor_not_wired", "executor_down"])
+async def test_named_crew_failure_is_fenced_and_idempotent(client, runtime, capability, error_class):
+    first = await commit(client, capability, error_class=error_class)
     assert first.status_code == 200, first.text
-    assert first.json()["error_class"] == "executor_not_wired"
+    assert first.json()["error_class"] == error_class
     assert turn(runtime)["result_candidate"] == first.json()
-    assert (await commit(client, capability, error_class="executor_not_wired")).json() == first.json()
+    assert (await commit(client, capability, error_class=error_class)).json() == first.json()
     assert (await commit(client, capability)).status_code == 409
 
 

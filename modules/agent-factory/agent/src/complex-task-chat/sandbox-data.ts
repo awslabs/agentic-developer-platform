@@ -59,12 +59,13 @@ export class SandboxDataRuntime {
     return tool.handler(parsed.data);
   }
 
-  async record(assistantContent: string): Promise<void> {
+  async record(assistantContent: string, replyGranularity?: 'row'): Promise<void> {
     const messageId = await this.context.recordReply({
       sessionId: this.scope.session_id,
       userMessage: { role: 'user', content: this.turn.message.content },
       assistantMessage: { role: 'assistant', content: assistantContent },
     });
-    await this.client.submitTurnResult({ outcome: 'completed', message_id: messageId });
+    await this.client.submitTurnResult({ outcome: 'completed', message_id: messageId,
+      ...(replyGranularity ? { reply_granularity: replyGranularity } : {}) });
   }
 }

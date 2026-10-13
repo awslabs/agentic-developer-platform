@@ -57,7 +57,7 @@ class HelperTest(unittest.TestCase):
                                      for label in ("archive", "manifest")}).encode())
         if request.get_method() == "PUT":
             return Reply(headers={"x-amz-version-id": "immutable-first"})
-        return Reply(b'{"status":"uploading"}')
+        return Reply(json.dumps({"id": self.env["ADP_CHECKPOINT_ID"], "status": "verified"}).encode())
 
     def run_helper(self, opener=None):
         with patch("crew_checkpoint_helper.Path.read_text", return_value="projected-token"), \
@@ -65,7 +65,7 @@ class HelperTest(unittest.TestCase):
             return run(self.env, opener=opener or self.open, home=self.home)
 
     def test_stages_mounted_home_and_completes_only_recorded_versions(self):
-        self.assertEqual(self.run_helper(), {"status": "uploading"})
+        self.assertEqual(self.run_helper(), {"id": self.env["ADP_CHECKPOINT_ID"], "status": "verified"})
         self.assertEqual([request.get_method() for request, _ in self.requests],
                          ["POST", "PUT", "PUT", "POST"])
         grant = json.loads(self.requests[0][0].data)
@@ -77,6 +77,28 @@ class HelperTest(unittest.TestCase):
                          ["signed", "signed"])
         self.assertNotIn("projected-token", json.dumps(completion))
         self.assertNotIn("/var/run/adp-checkpoint/token", json.dumps(completion))
+
+    def test_unverified_or_timed_out_completion_never_reports_success(self):
+        for status in ("uploading", "failed"):
+            self.requests.clear()
+
+            def unverified(request, *, timeout, context):
+                if request.full_url.endswith("/complete"):
+                    self.requests.append((request, context))
+                    return Reply(json.dumps({"id": self.env["ADP_CHECKPOINT_ID"], "status": status}).encode())
+                return self.open(request, timeout=timeout, context=context)
+
+            with self.assertRaisesRegex(InvalidCheckpoint, "verification pending or failed"):
+                self.run_helper(unverified)
+            self.assertEqual(len(self.requests), 4)
+
+        def timed_out(request, *, timeout, context):
+            if request.full_url.endswith("/complete"):
+                raise TimeoutError("verification timed out")
+            return self.open(request, timeout=timeout, context=context)
+
+        with self.assertRaisesRegex(TimeoutError, "verification timed out"):
+            self.run_helper(timed_out)
 
     def test_failed_or_unversioned_upload_cannot_request_completion(self):
         def unversioned(request, *, timeout, context):

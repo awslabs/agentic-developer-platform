@@ -37,6 +37,9 @@ test('selected Kiro Crew sessions use only their owner-bound retained home', () 
   expect(selected.spec.containers[0].volumeMounts).toContainEqual({ name: 'crew-home', mountPath: '/tmp/workspace' });
   expect(selected.spec.containers[0].env).toContainEqual({ name: 'KIROCREW_HOME', value: '/tmp/workspace' });
   expect(selected.spec.containers[0].env).toContainEqual({ name: 'ADP_EXECUTOR', value: 'kirocrew' });
+  expect(selected.spec.containers[0].lifecycle?.preStop.exec.command).toEqual(['/bin/sh', '-c',
+    'kill -TERM 1; while kill -0 1 2>/dev/null; do sleep 1; done']);
+  expect(selected.spec.terminationGracePeriodSeconds).toBe(120);
   expect(() => buildSandboxPod({ ...assignment, executor: 'kirocrew' }, gatewayBinding)).toThrow();
   expect(() => buildSandboxPod({ ...assignment, sessionMode: 'persistent', sessionId: 'session-a',
     runBindingId: '00000000-0000-4000-8000-000000000001', executor: 'kirocrew' }, gatewayBinding)).toThrow();

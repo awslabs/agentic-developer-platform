@@ -155,7 +155,13 @@ class ChatTurnFinalizer(ChatHistoryWriter):
                 "terminal": False,
             }
             if candidate.get("outcome") == "failed" and "error_class" in candidate:
-                expected["error_class"] = "executor_not_wired"
+                if candidate["error_class"] not in ("executor_not_wired", "executor_down"):
+                    raise ChatAuthorizationRefusedError("chat result candidate changed")
+                expected["error_class"] = candidate["error_class"]
+            if "reply_granularity" in candidate:
+                if candidate.get("outcome") != "completed" or candidate["reply_granularity"] != "row":
+                    raise ChatAuthorizationRefusedError("chat result candidate changed")
+                expected["reply_granularity"] = candidate["reply_granularity"]
             if candidate != expected or candidate.get("outcome") not in {"completed", "failed"}:
                 raise ChatAuthorizationRefusedError("chat result candidate changed")
             outcome = candidate["outcome"]

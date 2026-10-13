@@ -31,14 +31,23 @@ describe('sandbox durable result handoff', () => {
     expect(options!.headers).toMatchObject({ Authorization: `Bearer ${binding.capability}`, 'X-Adp-Workload-Token': 'workload.token' });
   });
 
+  it('records row-level Crew reply granularity and rejects a mismatched receipt', async () => {
+    const rowResult = { ...result, reply_granularity: 'row' as const };
+    fetchMock.mockResolvedValue(json({ ...receipt, reply_granularity: 'row' }));
+    await client.submitTurnResult(rowResult);
+    expect(JSON.parse(fetchMock.mock.calls[1][1]!.body as string)).toMatchObject(rowResult);
+    fetchMock.mockResolvedValue(json(receipt));
+    await expect(client.submitTurnResult(rowResult)).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+
   it('reports failure without exception text or a fabricated assistant reference', async () => {
     fetchMock.mockResolvedValue(json({ ...receipt, outcome: 'failed', message_id: null }));
     await client.submitTurnResult({ outcome: 'failed' });
     expect(JSON.parse(fetchMock.mock.calls[1][1]!.body as string)).toEqual({ outcome: 'failed', run_id: 'run-a', session_id: 'session-a' });
   });
 
-  it('submits only the named Crew failure class and verifies its scoped receipt', async () => {
-    const classified = { outcome: 'failed' as const, error_class: 'executor_not_wired' as const };
+  it.each(['executor_not_wired', 'executor_down'] as const)('submits only named failure class %s and verifies its scoped receipt', async errorClass => {
+    const classified = { outcome: 'failed' as const, error_class: errorClass };
     fetchMock.mockResolvedValue(json({ ...receipt, ...classified, message_id: null }));
     await client.submitTurnResult(classified);
     expect(JSON.parse(fetchMock.mock.calls[1][1]!.body as string)).toEqual({ ...classified, run_id: 'run-a', session_id: 'session-a' });
@@ -57,6 +66,7 @@ describe('sandbox durable result handoff', () => {
   it.each([
     { outcome: 'cancelled' }, { outcome: 'completed' }, { outcome: 'failed', message_id: 'forged' },
     { outcome: 'failed', error_class: 'private exception' },
+    { outcome: 'failed', reply_granularity: 'row' }, { ...result, reply_granularity: 'token' },
     { ...result, error_class: 'executor_not_wired' },
     { ...result, run_id: 'other' }, { ...result, terminal: true },
   ])('rejects caller-supplied authority or malformed outcome before transport: %j', async input => {

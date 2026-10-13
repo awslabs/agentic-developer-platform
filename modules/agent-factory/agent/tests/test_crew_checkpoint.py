@@ -33,6 +33,7 @@ class CrewCheckpointTest(unittest.TestCase):
             "members/analyst/briefing.md": b"approved briefing\n",
             "trust/member-rules/analyst.md": b"required approval\n",
             "sessions/conversation.jsonl": b'{"turn":"hello"}\n',
+            "adp-crew-session-map/1234.json": b'{"sessionId":"adp-one","target":"crew-one"}\n',
             "artifacts/report.txt": b"approved output\n",
             ".kiro/sessions/cli/turn.jsonl": b"cli conversation\n",
         }

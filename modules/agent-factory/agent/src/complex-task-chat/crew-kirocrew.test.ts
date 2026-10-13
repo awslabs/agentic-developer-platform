@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { CREW_MODEL_SHA256, renderCrewConfig, startKiroCrew } from './crew-kirocrew';
+import { CREW_MODEL_SHA256, consolidateKiroCrew, renderCrewConfig, startKiroCrew } from './crew-kirocrew';
 
 let root: string;
 let home: string;
@@ -33,6 +33,23 @@ function childProcess() {
   return { exitCode: null, signalCode: null, kill, on: jest.fn() } as unknown as ChildProcess;
 }
 
+test('native stop consolidation processes ten pending messages through the admitted adapter', async () => {
+  const messages = Array.from({ length: 10 }, (_, index) => `pending-${index}`);
+  const runner = jest.fn(async (_executable: string, _args: string[], _options: object) => {
+    messages.splice(0);
+    return { stdout: '', stderr: '' };
+  });
+  await consolidateKiroCrew(home, 'approved-model', adapter, runner as unknown as Parameters<typeof consolidateKiroCrew>[3]);
+  expect(messages).toHaveLength(0);
+  expect(runner).toHaveBeenCalledWith('/opt/kirocrew/venv/bin/kirocrew', ['consolidate', '--all'],
+    expect.objectContaining({ cwd: home, timeout: 90_000,
+      env: expect.objectContaining({ HOME: home, KIROCREW_HOME: home, ANTHROPIC_BASE_URL: adapter.baseUrl,
+        ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: 'approved-model' }) }));
+  await expect(consolidateKiroCrew(home, 'approved-model', adapter, (async () => {
+    throw new Error('private message must not be logged');
+  }) as never)).rejects.toThrow('Kiro Crew consolidation failed');
+});
+
 test('renders a native Claude ACP profile in the retained home and preserves unrelated settings', async () => {
   mkdirSync(home);
   writeFileSync(join(home, 'config.json'), JSON.stringify({ tunnel: { enabled: false }, agent: { streaming: false } }));
@@ -40,7 +57,7 @@ test('renders a native Claude ACP profile in the retained home and preserves unr
   const config = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
   expect(config.tunnel).toEqual({ enabled: false });
   expect(config.agent).toEqual({ streaming: false, acp_backend: 'claude', member_acp_backend: 'claude',
-    model: 'approved-model', sandbox: 'auto', sandbox_allow_unsandboxed_exec: true, default_agent: 'kirocrew' });
+    model: 'approved-model', sandbox: 'auto', sandbox_allow_unsandboxed_exec: true, default_agent: 'kirocrew', session_control: true });
   expect(config.memory).toEqual({ embed_model_path: model, embedding_dim: 1024 });
   expect(config.dashboard.url).toBe('http://127.0.0.1:5476');
   expect(JSON.parse(readFileSync(join(home, '.kiro/agents/kirocrew.json'), 'utf8'))).toEqual({

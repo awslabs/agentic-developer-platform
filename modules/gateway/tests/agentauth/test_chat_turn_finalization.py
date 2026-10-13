@@ -111,6 +111,20 @@ async def test_terminal_outcomes_are_durable_fenced_and_idempotent(client, runti
     assert (await request(client, runtime)).json() == terminal
 
 
+@pytest.mark.parametrize("outcome,granularity", [("completed", "token"), ("completed", None), ("failed", "row")])
+async def test_finalizer_rejects_invalid_persisted_reply_granularity(client, runtime, ready, outcome, granularity):
+    message_id = (await history.append(client, ready)).json()["message_id"] if outcome == "completed" else None
+    assert (await results.commit(client, ready, outcome=outcome, message_id=message_id)).status_code == 200
+    runtime[2].update_item(
+        Key=results.TURN,
+        UpdateExpression="SET result_candidate.reply_granularity = :granularity",
+        ExpressionAttributeValues={":granularity": granularity},
+    )
+    response = await request(client, runtime)
+    assert response.status_code == 404, response.text
+    assert "terminal_result" not in results.turn(runtime)
+
+
 async def test_missing_teardown_never_seals_or_finalizes(client, runtime, capability, sts, monkeypatch):
     supervisor(sts, monkeypatch)
     before = header(runtime)

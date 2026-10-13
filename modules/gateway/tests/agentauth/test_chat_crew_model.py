@@ -281,6 +281,45 @@ async def test_tool_events_are_ordered_and_attributed_by_gateway(bound, monkeypa
     assert "human" not in response.text
 
 
+async def test_crew_text_events_are_lease_fenced_and_emit_ag_ui(bound, monkeypatch):
+    published = []
+
+    async def create(authority, launch, operation_id, authorize):
+        await authorize()
+        relay = SimpleNamespace(stream_id="a" * 64, delivery=SimpleNamespace(thread_id="thread-a", task_id="task-a"), sequence=0)
+
+        async def publish(event):
+            await authorize()
+            published.append((relay.sequence, event))
+            relay.sequence += 1
+
+        relay.publish = publish
+        return relay
+
+    monkeypatch.setattr(chat_model.ChatDeliveryRelay, "create", create)
+    headers = {"Authorization": f"Bearer {bound.token}", "X-Adp-Workload-Token": "sandbox-token", "x-agent-runid": bound.run_id}
+    base = {"run_id": "run-user", "session_id": "session-a", "operation_id": "crew_" + "b" * 64}
+    for sequence, event_type, delta in [(0, "start", ""), (2, "content", "Hello"), (3, "end", "")]:
+        response = await bound.client.post(
+            "/v1/chat/model/crew-events", json={**base, "sequence": sequence, "event_type": event_type, "delta": delta}, headers=headers
+        )
+        assert response.status_code == 200, response.text
+    assert [(sequence, event["event_type"]) for sequence, event in published] == [
+        (0, "RUN_STARTED"),
+        (1, "TEXT_MESSAGE_START"),
+        (2, "TEXT_MESSAGE_CONTENT"),
+        (3, "TEXT_MESSAGE_END"),
+    ]
+    assert published[2][1]["delta"] == "Hello"
+    rejected = await bound.client.post(
+        "/v1/chat/model/crew-events",
+        json={**base, "sequence": 4, "event_type": "content", "delta": "forged"},
+        headers={**headers, "x-agent-runid": "other-run"},
+    )
+    assert rejected.status_code in (403, 404)
+    assert len(published) == 4
+
+
 @pytest.mark.parametrize("character", ["x", "界", "😀"])
 async def test_tool_event_utf8_boundary_and_omission_preserve_order(bound, monkeypatch, character):
     published = []

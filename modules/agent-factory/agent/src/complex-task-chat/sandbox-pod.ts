@@ -105,6 +105,8 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
         image: input.image,
         imagePullPolicy: 'IfNotPresent',
         command: ['/app/chat-sandbox-entrypoint'],
+        ...(input.executor === 'kirocrew' ? { lifecycle: { preStop: { exec: { command: ['/bin/sh', '-c',
+          'kill -TERM 1; while kill -0 1 2>/dev/null; do sleep 1; done'] } } } } : {}),
         workingDir: '/tmp',
         ...(input.executor === 'kirocrew' ? { ports: [{ containerPort: 5476, protocol: 'TCP' }, { containerPort: 5477, protocol: 'TCP' }] } : {}),
         env: [
@@ -123,6 +125,7 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
             { name: 'ADP_RUN_ID', value: input.runBindingId! }] : []),
           ...(input.executor === 'kirocrew' ? [{ name: 'ADP_CREW_POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } },
             { name: 'ADP_CREW_CUSTODY_PORT', value: '5477' },
+            { name: 'ADP_CREW_SESSION_MAP', value: '/tmp/workspace/adp-crew-session-map' },
             ...(input.dashboardOrigin ? [{ name: 'ADP_CREW_DASHBOARD_ORIGIN', value: input.dashboardOrigin }] : [])] : []),
         ],
         volumeMounts: [

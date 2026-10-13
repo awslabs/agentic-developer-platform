@@ -16,6 +16,25 @@ const CLAUDE_BIN = '/opt/kirocrew/clients/node_modules/.bin/claude';
 const DEFAULT_AGENT = '/opt/kirocrew/default-agent.json';
 const execFile = promisify(runFile);
 
+export async function consolidateKiroCrew(home: string, modelId: string,
+  adapter: { baseUrl: string; secret: string }, runner: typeof execFile = execFile, signal?: AbortSignal): Promise<void> {
+  if (!home.startsWith('/') || !modelId || !adapter.baseUrl || !adapter.secret) {
+    throw new Error('Kiro Crew consolidation requires an admitted home and model adapter');
+  }
+  try {
+    await runner(CREW_BIN, ['consolidate', '--all'], {
+      cwd: home, timeout: 90_000, maxBuffer: 16_384, signal,
+      env: { HOME: home, KIROCREW_HOME: home,
+        PATH: '/opt/kirocrew/clients/node_modules/.bin:/opt/kirocrew/venv/bin:/usr/local/bin:/usr/bin:/bin',
+        ANTHROPIC_BASE_URL: adapter.baseUrl, ANTHROPIC_API_KEY: adapter.secret, ANTHROPIC_MODEL: modelId,
+        CLAUDE_AGENT_ACP_BIN: ACP_BIN, CLAUDE_CODE_EXECUTABLE: CLAUDE_BIN,
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_TELEMETRY: '1' },
+    });
+  } catch {
+    throw new Error('Kiro Crew consolidation failed');
+  }
+}
+
 async function writeConfig(path: string, value: object): Promise<void> {
   const temp = `${path}.${process.pid}.tmp`;
   const handle = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
@@ -74,7 +93,7 @@ export async function renderCrewConfig(home: string, modelId: string, modelPath 
   await writeConfig(configFile, {
     ...previous,
     agent: { ...section(previous.agent), acp_backend: 'claude', member_acp_backend: 'claude', model: modelId,
-      sandbox: 'auto', sandbox_allow_unsandboxed_exec: true, default_agent: 'kirocrew' },
+      sandbox: 'auto', sandbox_allow_unsandboxed_exec: true, default_agent: 'kirocrew', session_control: true },
     memory: { ...section(previous.memory), embed_model_path: modelPath, embedding_dim: 1024 },
     dashboard: { ...section(previous.dashboard), url: dashboardOrigin ?? CREW_URL },
   });

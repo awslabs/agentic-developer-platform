@@ -17,7 +17,8 @@ class TurnResult(BaseModel):
 
     outcome: Literal["completed", "failed"]
     message_id: Identifier | None = None
-    error_class: Literal["executor_not_wired"] | None = None
+    error_class: Literal["executor_not_wired", "executor_down"] | None = None
+    reply_granularity: Literal["row"] | None = None
 
     @model_validator(mode="after")
     def consistent_outcome(self):
@@ -25,6 +26,8 @@ class TurnResult(BaseModel):
             raise ValueError("only successful outcomes reference an assistant message")
         if self.error_class is not None and self.outcome != "failed":
             raise ValueError("only failed outcomes have an error class")
+        if self.reply_granularity is not None and self.outcome != "completed":
+            raise ValueError("only successful outcomes have reply granularity")
         return self
 
 
@@ -51,6 +54,8 @@ class ChatTurnResultWriter(ChatHistoryWriter):
         }
         if result.error_class is not None:
             candidate["error_class"] = result.error_class
+        if result.reply_granularity is not None:
+            candidate["reply_granularity"] = result.reply_granularity
         if receipt.get("status") != "accepted":
             raise ChatAuthorizationRefusedError("chat result turn ended")
         existing = receipt.get("result_candidate")

@@ -7,6 +7,7 @@ import os
 import secrets
 from datetime import UTC, datetime
 from functools import lru_cache, partial
+from typing import Literal
 
 from anyio.to_thread import run_sync
 from botocore.config import Config
@@ -258,6 +259,75 @@ class SandboxToolEvent(BaseModel):
     tool_call_id: Identifier
     name: Identifier
     args: dict
+
+
+class SandboxCrewTextEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    run_id: Identifier
+    session_id: Identifier
+    operation_id: Identifier
+    sequence: int = Field(ge=0, le=16380)
+    event_type: Literal["start", "content", "end"]
+    delta: str = Field(default="", max_length=1024)
+
+
+@router.post("/v1/chat/model/crew-events")
+@contract_errors
+async def sandbox_crew_text_event(
+    body: SandboxCrewTextEvent,
+    request: Request,
+    token: str = Depends(bearer),
+    services=Depends(sandbox_runtime),
+) -> JSONResponse:
+    if (
+        not body.operation_id.startswith("crew_")
+        or (body.event_type == "content") != bool(body.delta)
+        or (body.event_type != "content" and body.delta)
+        or len(body.delta.encode()) > 4096
+    ):
+        raise HTTPException(422, detail={"error": "invalid_crew_event"})
+    authority, launch, _, crew_identity = await _sandbox_launch(
+        request,
+        token,
+        services,
+        body.run_id,
+        body.session_id,
+        crew_run=True,
+    )
+    if crew_identity is None:
+        raise ChatAuthorizationRefusedError("chat crew event refused")
+
+    async def authorize():
+        _, current, _, current_crew = await _sandbox_launch(
+            request,
+            token,
+            services,
+            body.run_id,
+            body.session_id,
+            crew_run=True,
+        )
+        if current != launch or current_crew != crew_identity:
+            raise ChatAuthorizationRefusedError("chat crew lease changed")
+        await run_in_threadpool(_accepted_turn, authority, launch)
+
+    relay = await ChatDeliveryRelay.create(authority, launch, body.operation_id, authorize)
+    relay.sequence = body.sequence
+    message_id = "chat_" + relay.stream_id
+    if body.event_type == "start":
+        if body.sequence != 0:
+            raise HTTPException(422, detail={"error": "invalid_crew_event"})
+        await relay.publish({"event_type": "RUN_STARTED", "threadId": relay.delivery.thread_id, "runId": relay.delivery.task_id})
+        await relay.publish({"event_type": "TEXT_MESSAGE_START", "messageId": message_id, "role": "assistant"})
+    elif body.event_type == "content":
+        if body.sequence < 2:
+            raise HTTPException(422, detail={"error": "invalid_crew_event"})
+        await relay.publish({"event_type": "TEXT_MESSAGE_CONTENT", "messageId": message_id, "delta": body.delta})
+    else:
+        if body.sequence < 3:
+            raise HTTPException(422, detail={"error": "invalid_crew_event"})
+        await relay.publish({"event_type": "TEXT_MESSAGE_END", "messageId": message_id})
+    return JSONResponse({"accepted": True}, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/v1/chat/model/tool-events")

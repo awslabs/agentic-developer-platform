@@ -1,0 +1,548 @@
+{
+  "version": 2,
+  "issue": 7209,
+  "updated_at": "2026-10-13T09:39:59.483Z",
+  "node_address": "cos-runtime-7197/epic-7197/kirocrew/kirocrew-bridge",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "session",
+      "title": "Connect each conversation to its persistent Crew session",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S06-AC01-c1",
+        "COS-S06-AC01-c-wire",
+        "COS-S06-AC01-t1",
+        "COS-S06-AC01-t2",
+        "COS-S06-AC01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "turns",
+      "title": "Keep each reply in its own turn and handle steering safely",
+      "status": "done",
+      "taskIds": [
+        "COS-S06-AC02-c1",
+        "COS-S06-AC02-t1",
+        "COS-S06-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "shutdown",
+      "title": "Consolidate memory and verify a final checkpoint before stopping",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S06-AC03-c1",
+        "COS-S06-AC03-c-wire",
+        "COS-S06-AC03-t1",
+        "COS-S06-AC03-t2",
+        "COS-S06-AC03-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "failure",
+      "title": "Recover cleanly when the Crew gateway stops mid-turn",
+      "status": "done",
+      "taskIds": [
+        "COS-S06-AC04-c1",
+        "COS-S06-AC04-t1",
+        "COS-S06-AC04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "live",
+      "title": "Prepare the persistent runtime for operator-led live acceptance",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S06-AC05-c1",
+        "COS-S06-AC05-t1",
+        "COS-S06-AC05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S06-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S06-AC01",
+      "title": "Persist and reuse one Crew session per ADP session",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; retained mapping is unchanged by this formatting repair.",
+      "planStep": {
+        "id": "session",
+        "title": "Connect each conversation to its persistent Crew session"
+      },
+      "commits": [
+        "b3cc963"
+      ],
+      "started_at": "2026-10-13T05:01:59.003Z",
+      "finished_at": "2026-10-13T05:12:13.596Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; retained mapping is unchanged by this formatting repair."
+    },
+    {
+      "id": "COS-S06-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S06-AC01",
+      "title": "Wire accepted mailbox turns to Crew and publish AG-UI results and receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_turn_finalization.py",
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew-bridge.ts"
+      ],
+      "note": "Prior completion preserved. Receipt and SSE repairs remain unchanged; successful Crew receipts wait for consolidation.",
+      "planStep": {
+        "id": "session",
+        "title": "Connect each conversation to its persistent Crew session"
+      },
+      "commits": [
+        "5f74af6",
+        "28ae14b",
+        "d426813"
+      ],
+      "started_at": "2026-10-13T07:23:40.774Z",
+      "finished_at": "2026-10-13T07:35:09.341Z",
+      "run_id": "orch:fadf4f32-efb8-5e71-b9a1-cd6f02f5e9b5",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion preserved. Receipt and SSE repairs remain unchanged; successful Crew receipts wait for consolidation."
+    },
+    {
+      "id": "COS-S06-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S06-AC01",
+      "title": "Run fake-gateway turn and receipt emulator test",
+      "status": "done",
+      "covers": [
+        "COS-S06-AC01-c1",
+        "COS-S06-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior bridge and persistent-completion evidence preserved; not rerun for this formatting-only repair.",
+      "planStep": {
+        "id": "session",
+        "title": "Connect each conversation to its persistent Crew session"
+      },
+      "started_at": "2026-10-13T05:29:02.194Z",
+      "finished_at": "2026-10-13T05:29:02.194Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Prior bridge and persistent-completion evidence preserved; not rerun for this formatting-only repair."
+    },
+    {
+      "id": "COS-S06-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S06-AC02",
+      "title": "Correlate SSE frames to a turn and route a mid-turn steer",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew-bridge.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/crew-model-adapter.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts"
+      ],
+      "note": "Prior completion preserved for separately receipted next-turn steering and refreshed adapter authority. True mid-turn delivery remains deferred.",
+      "planStep": {
+        "id": "turns",
+        "title": "Keep each reply in its own turn and handle steering safely"
+      },
+      "commits": [
+        "6fe9244",
+        "90ae622"
+      ],
+      "started_at": "2026-10-13T08:10:59.863Z",
+      "finished_at": "2026-10-13T08:30:20.077Z",
+      "run_id": "orch:5a1102bf-455d-5490-bf26-d791a2051b9a",
+      "attempt": 3,
+      "checkpoint_note": "Prior completion preserved for separately receipted next-turn steering and refreshed adapter authority. True mid-turn delivery remains deferred."
+    },
+    {
+      "id": "COS-S06-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S06-AC02",
+      "title": "Run successive-turn and mid-turn steer emulator test",
+      "status": "done",
+      "covers": [
+        "COS-S06-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-crew-lifecycle.test.ts"
+      ],
+      "note": "Prior sequential-turn and consolidation-reset evidence preserved. True mid-turn acceptance remains deferred; tests not rerun this batch.",
+      "planStep": {
+        "id": "turns",
+        "title": "Keep each reply in its own turn and handle steering safely"
+      },
+      "started_at": "2026-10-13T08:30:20.077Z",
+      "finished_at": "2026-10-13T08:30:20.077Z",
+      "run_id": "orch:5a1102bf-455d-5490-bf26-d791a2051b9a",
+      "attempt": 1,
+      "checkpoint_note": "Prior sequential-turn and consolidation-reset evidence preserved. True mid-turn acceptance remains deferred; tests not rerun this batch."
+    },
+    {
+      "id": "COS-S06-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S06-AC02",
+      "title": "Reject wrong-turn or duplicate reply frames in emulator test",
+      "status": "done",
+      "covers": [
+        "COS-S06-AC02-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew-bridge.test.ts"
+      ],
+      "note": "Prior frame-correlation, duplicate-handling and multiple-row reconciliation evidence preserved; not rerun this batch.",
+      "planStep": {
+        "id": "turns",
+        "title": "Keep each reply in its own turn and handle steering safely"
+      },
+      "started_at": "2026-10-13T05:32:31.882Z",
+      "finished_at": "2026-10-13T05:32:31.882Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Prior frame-correlation, duplicate-handling and multiple-row reconciliation evidence preserved; not rerun this batch."
+    },
+    {
+      "id": "COS-S06-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S06-AC03",
+      "title": "Run native consolidation before final checkpoint on stop",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-entrypoint.ts",
+        "modules/agent-factory/agent/src/complex-task-chat/crew-kirocrew-bridge.ts"
+      ],
+      "note": "Prior R4 repair preserved: consolidate before successful receipt sealing; idle shutdown reuses the completed result. Final checkpoint remains deferred.",
+      "planStep": {
+        "id": "shutdown",
+        "title": "Consolidate memory and verify a final checkpoint before stopping"
+      },
+      "commits": [
+        "f8f966e"
+      ],
+      "started_at": "2026-10-13T05:32:31.882Z",
+      "finished_at": "2026-10-13T05:34:50.450Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Prior R4 repair preserved: consolidate before successful receipt sealing; idle shutdown reuses the completed result. Final checkpoint remains deferred."
+    },
+    {
+      "id": "COS-S06-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-S06-AC03",
+      "title": "Wire pod preStop and qualify the termination budget against checkpoint inventory",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior configured 90/120-second limits and truthful local stop records preserved. Actual container timing and checkpoint handoff remain deferred.",
+      "planStep": {
+        "id": "shutdown",
+        "title": "Consolidate memory and verify a final checkpoint before stopping"
+      },
+      "commits": [
+        "ba3b3d7",
+        "d4f43e7",
+        "6c3437e",
+        "20354d6",
+        "d3f4b71",
+        "b69216e",
+        "224f5e4",
+        "163c521",
+        "88441d7",
+        "119078f",
+        "f3140c2",
+        "eb0d37c",
+        "08dd5d1",
+        "73031b0",
+        "de72f58",
+        "ec4097b",
+        "b559db3",
+        "9f6bcd4",
+        "2c2c955",
+        "187889b"
+      ],
+      "started_at": "2026-10-13T08:30:20.077Z",
+      "finished_at": "2026-10-13T08:39:37.411Z",
+      "run_id": "orch:5a1102bf-455d-5490-bf26-d791a2051b9a",
+      "attempt": 3,
+      "checkpoint_note": "Prior configured 90/120-second limits and truthful local stop records preserved. Actual container timing and checkpoint handoff remain deferred."
+    },
+    {
+      "id": "COS-S06-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S06-AC03",
+      "title": "Run container or stop-hook test with ten unconsolidated messages",
+      "status": "done",
+      "covers": [
+        "COS-S06-AC03-c1",
+        "COS-S06-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior ten-message stop-hook evidence preserved. Native container execution and final-checkpoint timing remain unverified.",
+      "planStep": {
+        "id": "shutdown",
+        "title": "Consolidate memory and verify a final checkpoint before stopping"
+      },
+      "commits": [
+        "20354d6",
+        "d3f4b71",
+        "b69216e",
+        "224f5e4",
+        "163c521",
+        "88441d7",
+        "119078f",
+        "f3140c2",
+        "eb0d37c",
+        "08dd5d1",
+        "73031b0",
+        "de72f58",
+        "ec4097b",
+        "b559db3",
+        "9f6bcd4",
+        "2c2c955",
+        "187889b"
+      ],
+      "started_at": "2026-10-13T08:39:37.411Z",
+      "finished_at": "2026-10-13T08:39:37.411Z",
+      "run_id": "orch:5a1102bf-455d-5490-bf26-d791a2051b9a",
+      "attempt": 1,
+      "checkpoint_note": "Prior ten-message stop-hook evidence preserved. Native container execution and final-checkpoint timing remain unverified."
+    },
+    {
+      "id": "COS-S06-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S06-AC03",
+      "title": "Verify stop timeout reports checkpoint failure instead of Synced",
+      "status": "blocked",
+      "covers": [
+        "COS-S06-AC03-c1",
+        "COS-S06-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Local failure and timeout evidence preserves checkpoint_unverified. Gateway stop receipt and last-verified pointer remain deferred to the #7202 owner.",
+      "planStep": {
+        "id": "shutdown",
+        "title": "Consolidate memory and verify a final checkpoint before stopping"
+      },
+      "commits": [
+        "f76257e"
+      ],
+      "started_at": "2026-10-13T05:55:12.799Z",
+      "finished_at": null,
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Local failure and timeout evidence preserves checkpoint_unverified. Gateway stop receipt and last-verified pointer remain deferred to the #7202 owner."
+    },
+    {
+      "id": "COS-S06-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S06-AC04",
+      "title": "Fail the turn as executor_down and exit when the Crew gateway dies",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously inspected gateway-loss classification and SSE cleanup repairs remain unchanged.",
+      "planStep": {
+        "id": "failure",
+        "title": "Recover cleanly when the Crew gateway stops mid-turn"
+      },
+      "commits": [
+        "764d1c0"
+      ],
+      "started_at": "2026-10-13T05:55:12.799Z",
+      "finished_at": "2026-10-13T05:55:12.799Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Previously inspected gateway-loss classification and SSE cleanup repairs remain unchanged."
+    },
+    {
+      "id": "COS-S06-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S06-AC04",
+      "title": "Run gateway-loss emulator test for failed receipt and nonzero exit",
+      "status": "done",
+      "covers": [
+        "COS-S06-AC04-c1"
+      ],
+      "files": [],
+      "note": "Prior emulator, executable and HTTP disconnection evidence preserved. Container exit remains unobserved; tests not rerun this batch.",
+      "planStep": {
+        "id": "failure",
+        "title": "Recover cleanly when the Crew gateway stops mid-turn"
+      },
+      "started_at": "2026-10-13T05:55:12.799Z",
+      "finished_at": "2026-10-13T05:55:12.799Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Prior emulator, executable and HTTP disconnection evidence preserved. Container exit remains unobserved; tests not rerun this batch."
+    },
+    {
+      "id": "COS-S06-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S06-AC04",
+      "title": "Verify gateway loss cannot produce a Claude Code fallback reply",
+      "status": "done",
+      "covers": [
+        "COS-S06-AC04-c1"
+      ],
+      "files": [],
+      "note": "Prior no-fallback regression evidence preserved; not rerun this batch.",
+      "planStep": {
+        "id": "failure",
+        "title": "Recover cleanly when the Crew gateway stops mid-turn"
+      },
+      "started_at": "2026-10-13T05:55:12.799Z",
+      "finished_at": "2026-10-13T05:55:12.799Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Prior no-fallback regression evidence preserved; not rerun this batch."
+    },
+    {
+      "id": "COS-S06-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S06-AC05",
+      "title": "Carry Kiro Crew session routing and user attribution into the deployable runtime",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Local routing remains unchanged. This repair changes formatting only; nothing was deployed.",
+      "planStep": {
+        "id": "live",
+        "title": "Prepare the persistent runtime for operator-led live acceptance"
+      },
+      "started_at": "2026-10-13T06:11:16.281Z",
+      "finished_at": "2026-10-13T06:11:16.281Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Local routing remains unchanged. This repair changes formatting only; nothing was deployed."
+    },
+    {
+      "id": "COS-S06-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S06-AC05",
+      "title": "Verify live development turn, UI reply and user usage attribution",
+      "status": "blocked",
+      "covers": [
+        "COS-S06-AC05-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned live acceptance remains pending after authorized deployment.",
+      "planStep": {
+        "id": "live",
+        "title": "Prepare the persistent runtime for operator-led live acceptance"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned live acceptance remains pending after authorized deployment."
+    },
+    {
+      "id": "COS-S06-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S06-AC01",
+      "title": "Run retained-session-map unit test",
+      "status": "done",
+      "covers": [
+        "COS-S06-AC01-c1"
+      ],
+      "files": [],
+      "note": "Prior reuse, isolation and invalid-map test evidence preserved; not rerun this batch.",
+      "planStep": {
+        "id": "session",
+        "title": "Connect each conversation to its persistent Crew session"
+      },
+      "started_at": "2026-10-13T05:12:13.596Z",
+      "finished_at": "2026-10-13T05:12:13.596Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Prior reuse, isolation and invalid-map test evidence preserved; not rerun this batch."
+    },
+    {
+      "id": "COS-S06-AC01-t3",
+      "kind": "test",
+      "criterion": "COS-S06-AC01",
+      "title": "Capture the requested container transcript with fake gateway and proxy",
+      "status": "blocked",
+      "covers": [
+        "COS-S06-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Container transcript remains pending with the container-capable validation owner.",
+      "planStep": {
+        "id": "session",
+        "title": "Connect each conversation to its persistent Crew session"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Container transcript remains pending with the container-capable validation owner."
+    },
+    {
+      "id": "COS-S06-AC03-t3",
+      "kind": "test",
+      "criterion": "COS-S06-AC03",
+      "title": "Verify native consolidation of ten pending messages and teardown order",
+      "status": "done",
+      "covers": [
+        "COS-S06-AC03-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-crew-lifecycle.test.ts",
+        "modules/gateway/tests/agentauth/test_chat_crew_lifecycle_port_integration.py",
+        "modules/gateway/tests/agentauth/fixtures/chat_crew_lifecycle_port.cjs"
+      ],
+      "note": "Prior gateway authorization and adapter integration evidence preserved; not rerun this batch. Native CLI and provider execution use substitutes.",
+      "planStep": {
+        "id": "shutdown",
+        "title": "Consolidate memory and verify a final checkpoint before stopping"
+      },
+      "started_at": "2026-10-13T05:34:50.450Z",
+      "finished_at": "2026-10-13T05:34:50.450Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Prior gateway authorization and adapter integration evidence preserved; not rerun this batch. Native CLI and provider execution use substitutes."
+    },
+    {
+      "id": "COS-S06-AC05-t2",
+      "kind": "test",
+      "criterion": "COS-S06-AC05",
+      "title": "Verify local Crew routing and human-owner usage attribution with emulator fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S06-AC05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_crew_model.py"
+      ],
+      "note": "Reverified this batch: all 16 Crew model tests pass, including scoped inference, verified usage identity, lease fencing and event attribution. Local emulator evidence only.",
+      "planStep": {
+        "id": "live",
+        "title": "Prepare the persistent runtime for operator-led live acceptance"
+      },
+      "commits": [
+        "756afaf"
+      ],
+      "started_at": "2026-10-13T06:11:16.281Z",
+      "finished_at": "2026-10-13T06:11:16.281Z",
+      "run_id": "orch:6b54b42e-612b-5b99-988c-ed032fd92a39",
+      "attempt": 1,
+      "checkpoint_note": "Reverified this batch: all 16 Crew model tests pass, including scoped inference, verified usage identity, lease fencing and event attribution. Local emulator evidence only."
+    }
+  ]
+}
