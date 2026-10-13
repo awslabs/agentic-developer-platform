@@ -369,8 +369,19 @@ provider session itself cannot resume [TLS-S05-AC05–AC08].
 then matches the stored owner, tenant, tool, execution and run binding; recovery bypasses new tool grants and
 budget checks because it does not dispatch work. A confirmed operation exposes its stored JSON result as the
 `result` artifact, in base64 chunks of at most 8192 bytes with the full-result SHA256. Pending and unknown
-operations expose a receipt but no invented artifact. Provider-owned files, async result polling and browser
-artifacts still require provider adapter integration [TLS-S05]; local emulator tests are not live evidence.
+operations expose a receipt but no invented artifact. Bounded interpreter files now preserve their bytes and full SHA256 behind owned recovery reads;
+interpreter close fences new work and records provider-confirmed termination, or remains pending
+when the stop outcome is unknown. The façade preserves the initial authorized interpreter
+tool set on the owned session and reauthorizes each call; the same execution carries start,
+execute, result, file and close across tool names. Result polling reuses the original
+execute request ID and provider task ID; a new result ID cannot find the owned task. Read-only polling recovers a lost response
+using the original provider task ID. Interpreter sessions now have a one-minute scheduled
+cleanup pass over due owned records. A close, an expiry, or a stopped client fences new
+provider mutations; in-flight mutations finish before stop, and uncertain starts retain
+unknown receipts after the bounded provider timeout rather than claiming termination. A rollback
+must retain the scoped interpreter resource policy until existing sessions have been stopped.
+Browser FIFO consumer cleanup and authenticated evidence recovery use the same pending-versus-confirmed
+distinction. Local emulator tests are not live evidence.
 
 ### 5.4 Independent cleanup and provider bounds
 
@@ -412,7 +423,47 @@ original execution, generation and operation identity into provider requests and
 Adapting a Task handler to a principal assertion must preserve ownership, no-replay, evidence and cleanup
 semantics; changing the transport does not discard them [TLS-S05].
 
-**Current:** the first three exist as REST for Tasks; the working Door route remains the engine-worker
+### Shared Lambda targets (TLS-S05 source checkpoint)
+
+The source defines `websearch`, `code-interpreter` and `browser` Lambda targets on the single
+ADP user/workload access gateway. The separate Web Search connector gateway is upstream of the
+search Lambda, not a second user-facing login or gateway. The façade maps the public
+`code_interpreter___*` name to the provider-supported `code-interpreter___*` target name. Tool
+schemas include `websearch___search`, interpreter `start`/`execute`/`result`/`file`/`close`,
+browser `start`/`step`/`inspect`/`close`, and recovery/close operations. Gateway `tools/list`
+must still be checked after a protected release; a Terraform mock-provider plan is not that check.
+
+The façade obtains the current ADP decision and signs the user/tenant/team, root-human identity,
+tool, argument hash and receipt ID. The interceptor verifies this assertion and inserts
+`adp_assertion` into Lambda arguments; callers cannot supply or replace it. The Lambda checks the
+signature, signer role, tool and argument binding again before work. Terraform limits its IAM role
+to `kms:Verify` on the configured signing key (never `kms:Sign`) and refuses target attachment
+unless the existing Lambda reports that same key and façade role. A verified search passes the
+bound arguments to the existing Web Search connector and returns the original receipt with the
+user and tenant. Existing IAM-protected `/tools/websearch`, `/tools/code-interpreter` and
+`/tools/browser` REST paths still use their Task envelopes and remain available during migration.
+
+This is a source checkpoint, **not** a live service claim: local fixtures exercise search through
+the façade, interceptor and Lambda with a synthetic connector result. The signed search
+request is claimed in Lambda storage before the paid query; a lost reply can recover its original
+result or truthful unknown receipt, without another query. Interpreter Gateway start/execute bind
+provider session and task IDs to the original owner and request; result polling reads the owned
+provider task and stores terminal stdout, stderr and exit status without executing code again.
+Interpreter file reads now retain bounded bytes and their full SHA256 for authenticated recovery,
+and close fences the session before requesting a provider stop. An uncertain stop remains pending;
+only a confirmed provider response or not-found establishes termination. A scheduled Lambda
+fences expired interpreter sessions, retries owned stops without the client, and keeps an
+ambiguous start pending after its bounded provider expiry. The Browser FIFO consumer similarly
+retries owned cleanup and retains authenticated evidence. The façade now freezes the interpreter tool set
+from the authorized catalog at session start, rechecks each subsequent operation and carries
+one owned execution across interpreter tool names. A lost execution/file response is polled
+read-only against its original owned request. Advertised recovery schemas alone do not prove
+deployed provider termination;
+never retry uncertain work with a new ID. Protected Lambda publication must provide the reviewed signing-key and façade-role inputs
+before the platform target release attaches the Lambda; neither a PR nor an infrastructure plan
+deploys or verifies the tools. Live L2/L3 checks own provider outcomes and user-A receipts.
+
+**Current:** the first three also exist as REST for Tasks; the working Door route remains the engine-worker
 bridge. The optional `knowledge` target and private ingress are source configurations, not a deployed,
 authorized knowledge path. The credential OpenAPI target is implemented but optional, not a verified live
 tools release.
@@ -870,6 +921,41 @@ policy independently of provider cleanup [TLS-S10-AC14, TLS-S19].
 | **L5** | W5 governance | admin entitlements, cost export; the direct worker-role → Lambda path, Task-only authority and the legacy Door header path retired (the REST `/tools/*` routes stay, served by the façade); full regression |
 
 Scenarios are `SCN-TLS-nnnn`, tagged with the stories they prove, produced by `tools-live-evaluation.yml`.
+
+
+### Protected evidence producer (TLS-C06 repository checkpoint)
+
+The source now includes a **dispatch-only** `.github/workflows/tools-live-evaluation.yml` on
+`arc-runner-org` in the protected `adp-tools-deploy-dev` environment. The engine supplies the
+approved façade source, workflow definition and gateway source revisions; a manual
+`workflow_dispatch` uses the same inputs. The GitHub environment reviewer releases the
+job. A test user's refresh token stays in an environment secret, is imported into a
+runner-private CLI directory via standard input and is removed after the run. The
+workflow's protected deployment role checks the expected account and exact assumed
+role, reads the deployed Kubernetes image digests, and matches each to the source-tagged
+ECR image. Gateway `/health` reports health, **not** a revision; health alone does not
+bind evaluation to the release. No agent gets a target AWS role.
+
+The runner (`tests/e2e/tools/runner.py`) communicates over JSON-RPC with the bundled
+`adp mcp` stdio shim; an empty filter or missing result fails instead of silently
+qualifying. The uploaded `tools-live-evaluation-<run-id>-<attempt>` artifact contains
+`evidence.json` and `junit.xml`, with selection, `@scenario`/`@story` tags,
+deployed image digests, client version and per-scenario verdicts. This is a
+`workflow-evaluation/v1`-shaped producer report, **not** the machine-accepted
+orchestration evaluation receipt: that separate adapter still pins the CLI Uplift
+workflow. Local fixtures are labelled non-live; real gateway and provider acceptance
+remains with L2/L3/L5 after release and environment approval. At this checkpoint,
+only the workflow artifact/list probe `SCN-TLS-0017` has a configured live driver;
+`SCN-TLS-0050–0059` have bounded, run-owned fault recipes tested with a synthetic
+driver, but remain not-run without an authorized isolated provider driver and
+independent provider observations. A synthetic driver never establishes acceptance.
+The `full` and `l5` selectors register the exact earlier L1–L5 scenario IDs as well as
+0050–0059. They report each applicable CLI/Claude Code/Codex × tool result
+separately, plus Crew-pod and engine-worker × interpreter/browser results for
+0058–0059. No real-client result inherits a headless shim probe: without its
+own pinned client version, run-owned provider observations and independent
+termination/expiry it stays not-run or blocked. `SCN-TLS-0017` remains blocked
+until its uploaded artifact is verified by the gate, not merely created locally.
 
 ### Lifecycle acceptance added on 2026-10-10
 

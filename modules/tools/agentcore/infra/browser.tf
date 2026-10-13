@@ -72,6 +72,20 @@ resource "aws_dynamodb_table" "browser" {
     name = "arrived_at"
     type = "S"
   }
+  attribute {
+    name = "cleanup_partition"
+    type = "S"
+  }
+  attribute {
+    name = "next_cleanup_at"
+    type = "N"
+  }
+  global_secondary_index {
+    name            = "cleanup-due"
+    hash_key        = "cleanup_partition"
+    range_key       = "next_cleanup_at"
+    projection_type = "ALL"
+  }
   point_in_time_recovery { enabled = true }
   server_side_encryption { enabled = true }
 }
@@ -144,12 +158,13 @@ resource "aws_iam_role_policy" "browser_service" {
   count = local.browser_active
   name  = "browser-operations"
   role  = aws_iam_role.browser_service[0].id
-  policy = jsonencode({ Version = "2012-10-17", Statement = [
+  policy = jsonencode({ Version = "2012-10-17", Statement = concat([
     { Effect = "Allow", Action = "execute-api:Invoke", Resource = sort(tolist(var.authority_invoke_arns)) },
     { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"], Resource = aws_dynamodb_table.browser[0].arn },
+    { Effect = "Allow", Action = "dynamodb:Query", Resource = "${aws_dynamodb_table.browser[0].arn}/index/cleanup-due" },
     { Effect = "Allow", Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage"], Resource = aws_sqs_queue.browser[0].arn },
     { Effect = "Allow", Action = ["bedrock-agentcore:StartBrowserSession", "bedrock-agentcore:GetBrowserSession", "bedrock-agentcore:ListBrowserSessions", "bedrock-agentcore:StopBrowserSession", "bedrock-agentcore:ConnectBrowserAutomationStream"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } } }
-  ] })
+  ], var.browser_gateway_ready ? [{ Effect = "Allow", Action = "kms:Verify", Resource = var.tools_assertion_key_arn }] : []) })
 }
 resource "kubernetes_service_account" "browser" {
   count = local.browser_active
@@ -190,6 +205,18 @@ resource "kubernetes_deployment" "browser" {
           env {
             name  = "AWS_DEFAULT_REGION"
             value = var.aws_region
+          }
+          env {
+            name  = "ADP_GATEWAY_BROWSER_READY"
+            value = tostring(var.browser_gateway_ready)
+          }
+          env {
+            name  = "ADP_TOOLS_ASSERTION_KEY_ARN"
+            value = var.tools_assertion_key_arn
+          }
+          env {
+            name  = "ADP_TOOLS_FACADE_ROLE_ARN"
+            value = var.tools_facade_role_arn
           }
           env {
             name  = "CYBER_BROWSER_SESSION_SECONDS"

@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 from types import SimpleNamespace
 
@@ -278,3 +279,84 @@ def test_real_facade_authorizer_refuses_gateway_cross_tenant_decision(monkeypatc
     response = TestClient(create_app(agentcore=provider)).post("/agent/tools/call", json=CALL, headers=BEARER)
     assert response.status_code == 403
     assert len(calls) == 1 and provider.calls == []
+
+
+def test_interpreter_public_name_maps_to_gateway_name_in_signed_request(monkeypatch):
+    monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name: SimpleNamespace(
+        sign=lambda **kwargs: {"Signature": b"synthetic-signature"},
+    ))
+    monkeypatch.setattr(server, "signed_headers", lambda *args: {})
+    calls = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            packet = json.loads(content)
+            claims = json.loads(base64.urlsafe_b64decode(headers["x-adp-assertion"] + "=="))["claims"]
+            calls.append((packet["params"]["name"], claims["tool"], claims["receipt_id"]))
+            result = {"content": [{"type": "text", "text": "{}"}]}
+            return httpx.Response(200, json={"jsonrpc": "2.0", "id": packet["id"], "result": result},
+                                  request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(server.httpx, "AsyncClient", Client)
+    decision = server.Decision.model_validate(FakeGateway().decision({"authorization": BEARER["Authorization"]}))
+    result = asyncio.run(server.AgentCoreClient().invoke("code_interpreter___execute", {"code": "print(42)"}, decision))
+    assert result["result"] == {}
+    assert calls == [("code-interpreter___execute", "code-interpreter___execute", "gateway-receipt")]
+    assert server.gateway_tool_name("websearch___search") == "websearch___search"
+
+
+@pytest.mark.parametrize("tool", [
+    "websearch___search", "code_interpreter___operation_get", "browser___execution_close",
+])
+@pytest.mark.parametrize("envelope", ["content", "structuredContent"])
+def test_lambda_mcp_result_decodes_without_changing_receipt_or_owner(tool, envelope):
+    payload = {"result": {"status": "confirmed", "execution_id": "execution", "request_id": "request"},
+               "receipt_id": "original-receipt", "user_id": "original-owner", "tenant_id": "original-tenant"}
+    wrapped = {"content": [{"type": "text", "text": json.dumps(payload)}]} if envelope == "content" else {
+        "structuredContent": payload, "content": [{"type": "text", "text": "human-readable fallback"}]}
+    wrapped["_meta"] = {"adp_receipt_id": "transport-receipt"}
+    response = {"jsonrpc": "2.0", "id": "request", "result": wrapped}
+    assert server.normalize_lambda_result(response, tool) == {
+        "jsonrpc": "2.0", "id": "request", "result": {**payload, "_meta": wrapped["_meta"]}}
+
+
+@pytest.mark.parametrize("result", [
+    None, [], {}, {"structuredContent": []},
+    {"content": [{"type": "text", "text": "not JSON"}]},
+    {"content": [{"type": "text", "text": "[]"}]},
+    {"content": [{"type": "text", "text": "{}"}, {"type": "text", "text": "{}"}]},
+    {"content": [{"type": "image", "text": "{}"}]},
+    {"structuredContent": {}, "isError": "false"},
+])
+def test_lambda_mcp_result_rejects_malformed_payload(result):
+    with pytest.raises(ValueError):
+        server.normalize_lambda_result({"jsonrpc": "2.0", "id": "request", "result": result}, "websearch___search")
+
+
+@pytest.mark.parametrize("response", [
+    {"jsonrpc": "2.0", "id": "request", "error": {"code": -32000, "message": "refused"}},
+    {"jsonrpc": "2.0", "id": "request", "result": {
+        "isError": True, "content": [{"type": "text", "text": "refused"}]}},
+    {"jsonrpc": "2.0", "id": "request", "result": {
+        "isError": True, "structuredContent": {"result": {"status": "confirmed"}}}},
+])
+def test_lambda_mcp_errors_are_never_decoded_as_success(response):
+    assert server.normalize_lambda_result(response, "code_interpreter___execution_close") == response
+
+
+def test_non_lambda_mcp_output_is_preserved():
+    response = {"jsonrpc": "2.0", "id": "request", "result": {"content": [{"type": "text", "text": "knowledge"}]}}
+    assert server.normalize_lambda_result(response, "knowledge___search") == response

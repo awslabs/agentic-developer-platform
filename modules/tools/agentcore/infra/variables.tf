@@ -6,6 +6,11 @@ variable "browser_http_enabled" {
   type    = bool
   default = false
 }
+variable "browser_gateway_ready" {
+  description = "Enable the Gateway browser only after the reviewed consumer and facade release are connected."
+  type        = bool
+  default     = false
+}
 variable "browser_admission_enabled" {
   type    = bool
   default = false
@@ -210,5 +215,25 @@ variable "websearch_target_excludes" {
   validation {
     condition     = length(var.websearch_target_excludes) <= 100 && alltrue([for domain in var.websearch_target_excludes : can(regex("^[a-z0-9.-]+\\.[a-z]{2,}$", domain))])
     error_message = "Supply up to 100 lowercase domain names."
+  }
+}
+
+variable "tools_assertion_key_arn" {
+  description = "Existing tools-platform signing key; only verification is allowed from this Lambda."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_assertion_key_arn == "" || can(regex("^arn:aws:kms:${var.aws_region}:${var.aws_account_id}:key/[A-Za-z0-9-]+$", var.tools_assertion_key_arn))
+    error_message = "Use the existing signing key ARN in the confirmed account and region."
+  }
+}
+
+variable "tools_facade_role_arn" {
+  description = "Existing dedicated facade signer; must match the tools-platform caller."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_facade_role_arn == "" || can(regex("^arn:aws:iam::${var.aws_account_id}:role/adp-(dev|prod)-role-tools-facade$", var.tools_facade_role_arn))
+    error_message = "Use the dedicated tools facade role in the confirmed account."
   }
 }

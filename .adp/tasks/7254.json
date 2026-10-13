@@ -1,0 +1,1029 @@
+{
+  "version": 2,
+  "issue": 7254,
+  "updated_at": "2026-10-13T05:51:58.378Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w2-core-tools/tls-s05",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Expose the three tools through both gateways",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S05-AC01-c1",
+        "TLS-S05-AC01-c-wire",
+        "TLS-S05-AC01-t1",
+        "TLS-S05-AC01-t2",
+        "TLS-S05-AC01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Make gateway calls authorized and recoverable",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S05-AC02-c1",
+        "TLS-S05-AC02-c-wire",
+        "TLS-S05-AC02-t1",
+        "TLS-S05-AC02-t2",
+        "TLS-S05-AC02-t3",
+        "TLS-S05-AC03-c1",
+        "TLS-S05-AC03-t1"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "P5",
+      "title": "Document and validate the integrated tools",
+      "status": "done",
+      "taskIds": [
+        "TLS-S05-AC04-c1",
+        "TLS-S05-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Recover provider outcomes without replaying work",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S05-AC05-c1",
+        "TLS-S05-AC05-t1",
+        "TLS-S05-AC05-t2",
+        "TLS-S05-AC06-c1",
+        "TLS-S05-AC06-c2",
+        "TLS-S05-AC06-t1",
+        "TLS-S05-AC06-t2",
+        "TLS-S05-AC06-t1a",
+        "TLS-S05-AC06-c-wire",
+        "TLS-S05-AC06-t1b"
+      ],
+      "completed": 8,
+      "total": 10
+    },
+    {
+      "id": "P4",
+      "title": "Preserve browser ordering, evidence, and owned cleanup",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S05-AC07-c1",
+        "TLS-S05-AC07-c-wire",
+        "TLS-S05-AC07-t1",
+        "TLS-S05-AC07-t2",
+        "TLS-S05-AC08-c1",
+        "TLS-S05-AC08-t1",
+        "TLS-S05-AC08-t2",
+        "TLS-S05-AC07-t1a"
+      ],
+      "completed": 6,
+      "total": 8
+    },
+    {
+      "id": "P6",
+      "title": "Integrate the current base without losing either change",
+      "status": "done",
+      "taskIds": [
+        "TLS-S05-merge-c1",
+        "TLS-S05-merge-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P7",
+      "title": "Repair gateway results, browser evidence, and interpreter failures",
+      "status": "done",
+      "taskIds": [
+        "TLS-S05-R1-c1",
+        "TLS-S05-R2-c1",
+        "TLS-S05-R3-c1",
+        "TLS-S05-R4-c1",
+        "TLS-S05-repair-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S05-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-AC01",
+      "title": "Define discoverable schemas for all three tools on both gateways",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; schemas unchanged in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Expose the three tools through both gateways"
+      },
+      "commits": [
+        "8e376c5"
+      ],
+      "started_at": "2026-10-13T02:22:46.160Z",
+      "finished_at": "2026-10-13T02:28:37.880Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; schemas unchanged in this repair."
+    },
+    {
+      "id": "TLS-S05-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S05-AC01",
+      "title": "Wire Lambda target permissions and deployment inputs into both gateways",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; missing browser transaction permission repaired under TLS-S05-R2-c1.",
+      "planStep": {
+        "id": "P1",
+        "title": "Expose the three tools through both gateways"
+      },
+      "commits": [
+        "b99a9d6"
+      ],
+      "started_at": "2026-10-13T02:28:37.880Z",
+      "finished_at": "2026-10-13T02:34:06.997Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; missing browser transaction permission repaired under TLS-S05-R2-c1."
+    },
+    {
+      "id": "TLS-S05-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S05-AC01",
+      "title": "Run Terraform and local gateway-schema contract tests",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC01-c1",
+        "TLS-S05-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior platform result retained: 23 passed. Current AgentCore infrastructure suite: 12 passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Expose the three tools through both gateways"
+      },
+      "commits": [
+        "1188686"
+      ],
+      "started_at": "2026-10-13T02:34:06.997Z",
+      "finished_at": "2026-10-13T02:34:06.997Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior platform result retained: 23 passed. Current AgentCore infrastructure suite: 12 passed."
+    },
+    {
+      "id": "TLS-S05-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S05-AC01",
+      "title": "Reject missing tool schemas in local gateway-contract tests",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; platform schema tests were not rerun in this batch.",
+      "planStep": {
+        "id": "P1",
+        "title": "Expose the three tools through both gateways"
+      },
+      "commits": [
+        "e262ca1"
+      ],
+      "started_at": "2026-10-13T02:28:37.880Z",
+      "finished_at": "2026-10-13T02:28:37.880Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; platform schema tests were not rerun in this batch."
+    },
+    {
+      "id": "TLS-S05-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S05-AC01",
+      "title": "Evaluate tools/list on the deployed users gateway",
+      "status": "blocked",
+      "covers": [
+        "TLS-S05-AC01-c1",
+        "TLS-S05-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 evaluation owner after environment-reviewed release; not run here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Expose the three tools through both gateways"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 evaluation owner after environment-reviewed release; not run here."
+    },
+    {
+      "id": "TLS-S05-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-AC02",
+      "title": "Adapt search invocation to the interceptor principal and retain receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; MCP receipt decoding repaired under TLS-S05-R1-c1.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make gateway calls authorized and recoverable"
+      },
+      "commits": [
+        "e873f07"
+      ],
+      "started_at": "2026-10-13T02:34:06.997Z",
+      "finished_at": "2026-10-13T02:40:15.871Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; MCP receipt decoding repaired under TLS-S05-R1-c1."
+    },
+    {
+      "id": "TLS-S05-AC02-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S05-AC02",
+      "title": "Route search gateway events into the provider and receipt path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Search integration now exercises the MCP response envelope at the AgentCore boundary.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make gateway calls authorized and recoverable"
+      },
+      "commits": [
+        "b999725"
+      ],
+      "started_at": "2026-10-13T02:40:15.871Z",
+      "finished_at": "2026-10-13T02:51:23.572Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Search integration now exercises the MCP response envelope at the AgentCore boundary."
+    },
+    {
+      "id": "TLS-S05-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S05-AC02",
+      "title": "Run gateway-event search and owner-receipt unit fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC02-c1",
+        "TLS-S05-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Passed within the final 341-test Python run, including the corrected MCP search fixture.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make gateway calls authorized and recoverable"
+      },
+      "commits": [
+        "930824b"
+      ],
+      "started_at": "2026-10-13T02:51:23.572Z",
+      "finished_at": "2026-10-13T02:51:23.572Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the final 341-test Python run, including the corrected MCP search fixture."
+    },
+    {
+      "id": "TLS-S05-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S05-AC02",
+      "title": "Reject absent or foreign principals in search-event fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC02-c1"
+      ],
+      "files": [],
+      "note": "Denial fixtures passed within the final Python run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make gateway calls authorized and recoverable"
+      },
+      "commits": [
+        "cec7ac1"
+      ],
+      "started_at": "2026-10-13T02:40:15.871Z",
+      "finished_at": "2026-10-13T02:40:15.871Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Denial fixtures passed within the final Python run."
+    },
+    {
+      "id": "TLS-S05-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-S05-AC02",
+      "title": "Evaluate deployed search result and user-A receipt",
+      "status": "blocked",
+      "covers": [
+        "TLS-S05-AC02-c1",
+        "TLS-S05-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 evaluation owner after environment-reviewed release; not run here.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make gateway calls authorized and recoverable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 evaluation owner after environment-reviewed release; not run here."
+    },
+    {
+      "id": "TLS-S05-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-AC03",
+      "title": "Accept gateway Lambda event shapes for interpreter and browser operations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; response-side decoding repaired under TLS-S05-R1-c1.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make gateway calls authorized and recoverable"
+      },
+      "commits": [
+        "91f3cd1"
+      ],
+      "started_at": "2026-10-13T02:51:23.572Z",
+      "finished_at": "2026-10-13T03:01:38.262Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; response-side decoding repaired under TLS-S05-R1-c1."
+    },
+    {
+      "id": "TLS-S05-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S05-AC03",
+      "title": "Run interpreter, browser, and REST handler unit fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC03-c1"
+      ],
+      "files": [],
+      "note": "Gateway and REST fixtures passed within the final 341-test Python run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make gateway calls authorized and recoverable"
+      },
+      "commits": [
+        "65c49d9"
+      ],
+      "started_at": "2026-10-13T03:01:38.262Z",
+      "finished_at": "2026-10-13T03:01:38.262Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Gateway and REST fixtures passed within the final 341-test Python run."
+    },
+    {
+      "id": "TLS-S05-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-AC04",
+      "title": "Document gateway tools, authority, receipts, and migration behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Prior completion retained; documentation unchanged in this batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Document and validate the integrated tools"
+      },
+      "commits": [
+        "184bfd5"
+      ],
+      "started_at": "2026-10-13T03:01:38.262Z",
+      "finished_at": "2026-10-13T03:04:51.802Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; documentation unchanged in this batch."
+    },
+    {
+      "id": "TLS-S05-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-S05-AC04",
+      "title": "Check public documentation and inspect required sections in PR diff",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC04-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md"
+      ],
+      "note": "Prior evidence retained: 1,512 public documentation files checked with zero findings. Not rerun; no documentation changed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Document and validate the integrated tools"
+      },
+      "commits": [
+        "d76a110"
+      ],
+      "started_at": "2026-10-13T03:04:51.802Z",
+      "finished_at": "2026-10-13T03:04:51.802Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained: 1,512 public documentation files checked with zero findings. Not rerun; no documentation changed."
+    },
+    {
+      "id": "TLS-S05-AC05-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-AC05",
+      "title": "Claim search requests durably and recover without rerunning queries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; durable claim implementation unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "commits": [
+        "893a9f9"
+      ],
+      "started_at": "2026-10-13T03:04:51.802Z",
+      "finished_at": "2026-10-13T03:21:26.479Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; durable claim implementation unchanged."
+    },
+    {
+      "id": "TLS-S05-AC05-t1",
+      "kind": "test",
+      "criterion": "TLS-S05-AC05",
+      "title": "Run concurrent, restart, changed-query and lost-response search fault tests",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC05-c1"
+      ],
+      "files": [],
+      "note": "Search fault fixtures passed within the final Python run.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "commits": [
+        "0de3afa"
+      ],
+      "started_at": "2026-10-13T03:21:26.479Z",
+      "finished_at": "2026-10-13T03:21:26.479Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Search fault fixtures passed within the final Python run."
+    },
+    {
+      "id": "TLS-S05-AC05-t2",
+      "kind": "test",
+      "criterion": "TLS-S05-AC05",
+      "title": "Evaluate search recovery against deployed provider",
+      "status": "blocked",
+      "covers": [
+        "TLS-S05-AC05-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 evaluation owner after deployment; not run here.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 evaluation owner after deployment; not run here."
+    },
+    {
+      "id": "TLS-S05-AC06-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-AC06",
+      "title": "Bind interpreter execution and provider IDs to owned durable sessions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Ownership bindings retained; terminal pre-task refusal recovery repaired under TLS-S05-R4-c1.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "commits": [
+        "9661128"
+      ],
+      "started_at": "2026-10-13T03:21:26.479Z",
+      "finished_at": "2026-10-13T03:31:49.285Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Ownership bindings retained; terminal pre-task refusal recovery repaired under TLS-S05-R4-c1."
+    },
+    {
+      "id": "TLS-S05-AC06-c2",
+      "kind": "code",
+      "criterion": "TLS-S05-AC06",
+      "title": "Recover bounded interpreter files and confirm provider termination",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; file and cleanup responses now pass through MCP normalization.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "commits": [
+        "a602fc2"
+      ],
+      "started_at": "2026-10-13T03:31:49.285Z",
+      "finished_at": "2026-10-13T03:40:53.487Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; file and cleanup responses now pass through MCP normalization."
+    },
+    {
+      "id": "TLS-S05-AC06-t1",
+      "kind": "test",
+      "criterion": "TLS-S05-AC06",
+      "title": "Run interpreter interrupt, restart, file-hash and close fault fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC06-c1",
+        "TLS-S05-AC06-c2",
+        "TLS-S05-AC06-c-wire"
+      ],
+      "files": [],
+      "note": "Passed with both MCP text-content and structuredContent response envelopes; provider calls remain mocked.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "commits": [
+        "420ee54"
+      ],
+      "started_at": "2026-10-13T04:02:59.462Z",
+      "finished_at": "2026-10-13T04:02:59.462Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Passed with both MCP text-content and structuredContent response envelopes; provider calls remain mocked."
+    },
+    {
+      "id": "TLS-S05-AC06-t2",
+      "kind": "test",
+      "criterion": "TLS-S05-AC06",
+      "title": "Evaluate interpreter recovery and cleanup against deployed provider",
+      "status": "blocked",
+      "covers": [
+        "TLS-S05-AC06-c1",
+        "TLS-S05-AC06-c2",
+        "TLS-S05-AC06-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 evaluation owner after deployment; not run here.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 evaluation owner after deployment; not run here."
+    },
+    {
+      "id": "TLS-S05-AC07-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-AC07",
+      "title": "Carry browser operation and generation identity through queue and consumer",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; queue ownership and generation bindings unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve browser ordering, evidence, and owned cleanup"
+      },
+      "commits": [
+        "d219e2d"
+      ],
+      "started_at": "2026-10-13T04:02:59.462Z",
+      "finished_at": "2026-10-13T04:09:00.579Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; queue ownership and generation bindings unchanged."
+    },
+    {
+      "id": "TLS-S05-AC07-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S05-AC07",
+      "title": "Connect browser receipts, evidence recovery and close to actual consumer",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Numeric packet persistence and inspection repaired under TLS-S05-R3-c1.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve browser ordering, evidence, and owned cleanup"
+      },
+      "commits": [
+        "014efca",
+        "ffee8fa"
+      ],
+      "started_at": "2026-10-13T04:09:00.579Z",
+      "finished_at": "2026-10-13T04:37:48.737Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Numeric packet persistence and inspection repaired under TLS-S05-R3-c1."
+    },
+    {
+      "id": "TLS-S05-AC07-t1",
+      "kind": "test",
+      "criterion": "TLS-S05-AC07",
+      "title": "Run actual-queue browser restart, evidence-hash and close integration tests",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC07-c1",
+        "TLS-S05-AC07-c-wire"
+      ],
+      "files": [],
+      "note": "Moto FIFO/consumer fixtures passed, including numeric packet inspection and artifact hashes. No live queue or provider was used.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve browser ordering, evidence, and owned cleanup"
+      },
+      "commits": [
+        "a84ea85",
+        "a987f19"
+      ],
+      "started_at": "2026-10-13T04:37:48.737Z",
+      "finished_at": "2026-10-13T04:37:48.737Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Moto FIFO/consumer fixtures passed, including numeric packet inspection and artifact hashes. No live queue or provider was used."
+    },
+    {
+      "id": "TLS-S05-AC07-t2",
+      "kind": "test",
+      "criterion": "TLS-S05-AC07",
+      "title": "Evaluate browser recovery and cleanup against deployed provider",
+      "status": "blocked",
+      "covers": [
+        "TLS-S05-AC07-c1",
+        "TLS-S05-AC07-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 evaluation owner after deployment; not run here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve browser ordering, evidence, and owned cleanup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 evaluation owner after deployment; not run here."
+    },
+    {
+      "id": "TLS-S05-AC08-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-AC08",
+      "title": "Fence stateful operations and reconcile owned cleanup independently",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/agentcore/agentcore_tools/gateway_interpreter.py",
+        "modules/tools/agentcore/agentcore_tools/handler.py",
+        "modules/tools/agentcore/infra/main.tf",
+        "modules/tools/facade/tools_facade/server.py"
+      ],
+      "note": "Existing fences and cleanup behavior retained; affected paths verified after repair.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve browser ordering, evidence, and owned cleanup"
+      },
+      "commits": [
+        "b3b050b",
+        "5425c97"
+      ],
+      "started_at": "2026-10-13T05:07:39.875Z",
+      "finished_at": "2026-10-13T05:22:35.880Z",
+      "run_id": "orch:7fc3125d-1768-5219-b98e-c5ab25cc1d79",
+      "attempt": 2,
+      "checkpoint_note": "Existing fences and cleanup behavior retained; affected paths verified after repair."
+    },
+    {
+      "id": "TLS-S05-AC08-t1",
+      "kind": "test",
+      "criterion": "TLS-S05-AC08",
+      "title": "Run foreign-handle, revocation, expiry, concurrent-close and ambiguous-start faults",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC08-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_gateway_interpreter.py",
+        "modules/tools/agentcore/tests/test_gateway_interpreter_facade.py",
+        "modules/tools/agentcore/tests/test_gateway_browser_facade.py",
+        "modules/tools/agentcore/infra/tests/service.tftest.hcl"
+      ],
+      "note": "Passed within the final Python and AgentCore Terraform suites; local fault fixtures only.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve browser ordering, evidence, and owned cleanup"
+      },
+      "commits": [
+        "289f1a6",
+        "2dffba3",
+        "f069b03"
+      ],
+      "started_at": "2026-10-13T05:22:35.880Z",
+      "finished_at": "2026-10-13T05:22:35.880Z",
+      "run_id": "orch:7fc3125d-1768-5219-b98e-c5ab25cc1d79",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the final Python and AgentCore Terraform suites; local fault fixtures only."
+    },
+    {
+      "id": "TLS-S05-AC08-t2",
+      "kind": "test",
+      "criterion": "TLS-S05-AC08",
+      "title": "Evaluate denied actions and owned cleanup against deployed providers",
+      "status": "blocked",
+      "covers": [
+        "TLS-S05-AC08-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2/L3 evaluation owners after protected release; not run here.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve browser ordering, evidence, and owned cleanup"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2/L3 evaluation owners after protected release; not run here."
+    },
+    {
+      "id": "TLS-S05-AC06-t1a",
+      "kind": "test",
+      "criterion": "TLS-S05-AC06",
+      "title": "Run interpreter start, execute, restart and lost-response unit fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC06-c1"
+      ],
+      "files": [],
+      "note": "Passed, including new explicit-refusal versus inconclusive-response cases.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "commits": [
+        "1bdaa66"
+      ],
+      "started_at": "2026-10-13T03:31:49.285Z",
+      "finished_at": "2026-10-13T03:31:49.285Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including new explicit-refusal versus inconclusive-response cases."
+    },
+    {
+      "id": "TLS-S05-AC06-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S05-AC06",
+      "title": "Carry one owned interpreter session across façade tool names",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing session ownership retained; normalized MCP responses now reach invocation, recovery, and close paths.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "commits": [
+        "00ef27a"
+      ],
+      "started_at": "2026-10-13T03:40:53.487Z",
+      "finished_at": "2026-10-13T04:02:59.462Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Existing session ownership retained; normalized MCP responses now reach invocation, recovery, and close paths."
+    },
+    {
+      "id": "TLS-S05-AC06-t1b",
+      "kind": "test",
+      "criterion": "TLS-S05-AC06",
+      "title": "Run interpreter file, artifact-hash, lost-response and close fault fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC06-c2"
+      ],
+      "files": [],
+      "note": "Passed with both MCP response envelope forms.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover provider outcomes without replaying work"
+      },
+      "commits": [
+        "47ac364"
+      ],
+      "started_at": "2026-10-13T03:40:53.487Z",
+      "finished_at": "2026-10-13T03:40:53.487Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Passed with both MCP response envelope forms."
+    },
+    {
+      "id": "TLS-S05-AC07-t1a",
+      "kind": "test",
+      "criterion": "TLS-S05-AC07",
+      "title": "Run browser FIFO owner, generation, stale-view and lost-response fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S05-AC07-c1"
+      ],
+      "files": [],
+      "note": "Moto FIFO fixtures passed within the final Python run.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve browser ordering, evidence, and owned cleanup"
+      },
+      "commits": [
+        "d8a219c"
+      ],
+      "started_at": "2026-10-13T04:09:00.579Z",
+      "finished_at": "2026-10-13T04:09:00.579Z",
+      "run_id": "orch:df16ba35-fe44-58b1-899b-5bcf64415f9d",
+      "attempt": 1,
+      "checkpoint_note": "Moto FIFO fixtures passed within the final Python run."
+    },
+    {
+      "id": "TLS-S05-merge-c1",
+      "kind": "code",
+      "criterion": "Current-head/base compatibility",
+      "title": "Resolve both merge conflicts while preserving story and base behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Prior resolution retained in controller-created head 0662f004; no merge-conflict files changed in this batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Integrate the current base without losing either change"
+      },
+      "started_at": "2026-10-13T05:40:57.629Z",
+      "finished_at": "2026-10-13T05:40:57.629Z",
+      "run_id": "c6e4841d-c633-5c5c-854f-422886f916b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior resolution retained in controller-created head 0662f004; no merge-conflict files changed in this batch."
+    },
+    {
+      "id": "TLS-S05-merge-t1",
+      "kind": "test",
+      "criterion": "Current-head/base compatibility",
+      "title": "Verify the resolved merge and affected tool behavior",
+      "status": "done",
+      "covers": [
+        "TLS-S05-merge-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Prior merge-verification evidence retained; current repair verification is recorded separately.",
+      "planStep": {
+        "id": "P6",
+        "title": "Integrate the current base without losing either change"
+      },
+      "started_at": "2026-10-13T05:40:57.629Z",
+      "finished_at": "2026-10-13T05:40:57.629Z",
+      "run_id": "c6e4841d-c633-5c5c-854f-422886f916b7",
+      "attempt": 1,
+      "checkpoint_note": "Prior merge-verification evidence retained; current repair verification is recorded separately."
+    },
+    {
+      "id": "TLS-S05-R1-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-R1",
+      "title": "Decode shared Lambda MCP results before processing receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/server.py",
+        "modules/tools/facade/tests/test_laptop.py",
+        "modules/tools/agentcore/tests/test_gateway_interpreter_facade.py",
+        "modules/tools/agentcore/tests/test_mcp_adapter.py"
+      ],
+      "note": "Mechanical repair. Normalizes text-content and structuredContent payloads at AgentCoreClient, preserves errors and metadata, and leaves non-Lambda targets unchanged. Real-envelope regressions pass.",
+      "planStep": {
+        "id": "P7",
+        "title": "Repair gateway results, browser evidence, and interpreter failures"
+      },
+      "started_at": "2026-10-13T05:51:58.378Z",
+      "finished_at": "2026-10-13T05:51:58.378Z",
+      "run_id": "c6e4841d-c633-5c5c-854f-422886f916b7",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair. Normalizes text-content and structuredContent payloads at AgentCoreClient, preserves errors and metadata, and leaves non-Lambda targets unchanged. Real-envelope regressions pass."
+    },
+    {
+      "id": "TLS-S05-R2-c1",
+      "kind": "infra",
+      "criterion": "TLS-S05-R2",
+      "title": "Allow browser transaction condition checks on the owned operations table",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/agentcore/infra/main.tf",
+        "modules/tools/agentcore/infra/tests/browser.tftest.hcl"
+      ],
+      "note": "Mechanical repair. Adds dynamodb:ConditionCheckItem without broadening resources. The new policy assertion failed before the grant and passes afterward.",
+      "planStep": {
+        "id": "P7",
+        "title": "Repair gateway results, browser evidence, and interpreter failures"
+      },
+      "started_at": "2026-10-13T05:51:58.378Z",
+      "finished_at": "2026-10-13T05:51:58.378Z",
+      "run_id": "c6e4841d-c633-5c5c-854f-422886f916b7",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair. Adds dynamodb:ConditionCheckItem without broadening resources. The new policy assertion failed before the grant and passes afterward."
+    },
+    {
+      "id": "TLS-S05-R3-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-R3",
+      "title": "Recover browser inspection artifacts after numeric packet storage",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/agentcore/agentcore_tools/gateway_browser.py",
+        "modules/tools/agentcore/tests/test_gateway_browser_facade.py"
+      ],
+      "note": "Mechanical repair. Stores canonical packet JSON and reads existing Decimal-valued packets compatibly. Restart-to-inspect regressions verify numeric values, artifact hashes, and no repeated provider action.",
+      "planStep": {
+        "id": "P7",
+        "title": "Repair gateway results, browser evidence, and interpreter failures"
+      },
+      "started_at": "2026-10-13T05:51:58.378Z",
+      "finished_at": "2026-10-13T05:51:58.378Z",
+      "run_id": "c6e4841d-c633-5c5c-854f-422886f916b7",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair. Stores canonical packet JSON and reads existing Decimal-valued packets compatibly. Restart-to-inspect regressions verify numeric values, artifact hashes, and no repeated provider action."
+    },
+    {
+      "id": "TLS-S05-R4-c1",
+      "kind": "code",
+      "criterion": "TLS-S05-R4",
+      "title": "Persist and recover definitive interpreter execution refusals",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/agentcore/agentcore_tools/code_interpreter.py",
+        "modules/tools/agentcore/agentcore_tools/gateway_interpreter.py",
+        "modules/tools/facade/tools_facade/server.py",
+        "modules/tools/agentcore/tests/test_gateway_interpreter.py",
+        "modules/tools/agentcore/tests/test_gateway_interpreter_facade.py"
+      ],
+      "note": "Mechanical repair. Explicit isError=true refusal becomes a bounded failed receipt recoverable without a task ID. Lost, empty, and inconclusive responses remain unknown; retries do not rerun code.",
+      "planStep": {
+        "id": "P7",
+        "title": "Repair gateway results, browser evidence, and interpreter failures"
+      },
+      "started_at": "2026-10-13T05:51:58.378Z",
+      "finished_at": "2026-10-13T05:51:58.378Z",
+      "run_id": "c6e4841d-c633-5c5c-854f-422886f916b7",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair. Explicit isError=true refusal becomes a bounded failed receipt recoverable without a task ID. Lost, empty, and inconclusive responses remain unknown; retries do not rerun code."
+    },
+    {
+      "id": "TLS-S05-repair-t1",
+      "kind": "test",
+      "criterion": "TLS-S05-R1, TLS-S05-R2, TLS-S05-R3, TLS-S05-R4",
+      "title": "Verify all four repairs and affected compatibility and authorization paths",
+      "status": "done",
+      "covers": [
+        "TLS-S05-R1-c1",
+        "TLS-S05-R2-c1",
+        "TLS-S05-R3-c1",
+        "TLS-S05-R4-c1"
+      ],
+      "files": [],
+      "note": "Final working-tree verification: 341 Python tests, 12 Terraform mock-provider tests, Ruff, compilation, Terraform formatting and validation, and diff checks passed. No live acceptance or current-head CI pass is claimed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Repair gateway results, browser evidence, and interpreter failures"
+      },
+      "started_at": "2026-10-13T05:51:58.378Z",
+      "finished_at": "2026-10-13T05:51:58.378Z",
+      "run_id": "c6e4841d-c633-5c5c-854f-422886f916b7",
+      "attempt": 1,
+      "checkpoint_note": "Final working-tree verification: 341 Python tests, 12 Terraform mock-provider tests, Ruff, compilation, Terraform formatting and validation, and diff checks passed. No live acceptance or current-head CI pass is claimed."
+    }
+  ]
+}

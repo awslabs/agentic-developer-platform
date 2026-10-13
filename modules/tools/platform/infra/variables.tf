@@ -29,6 +29,16 @@ variable "tools_facade_role_arn" {
   }
 }
 
+variable "tools_browser_consumer_role_arn" {
+  description = "Optional reviewed browser service role that may verify, never sign, queued tools assertions."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.tools_browser_consumer_role_arn == "" || can(regex("^arn:aws:iam::${var.aws_account_id}:role/[a-z0-9-]+-browser-service$", var.tools_browser_consumer_role_arn))
+    error_message = "Use only the same-account Browser service role ARN."
+  }
+}
+
 variable "interceptor_lambda_arn" {
   description = "Optional interceptor Lambda ARN; configured by the interceptor release when available."
   type        = string
@@ -103,6 +113,12 @@ variable "targets" {
       startswith(target.lambda_arn, "arn:aws:lambda:${var.aws_region}:${var.aws_account_id}:function:")
     ])
     error_message = "Every target needs a valid name and a specific Lambda function ARN."
+  }
+  validation {
+    condition = alltrue([for target in var.targets :
+      contains(["websearch", "code-interpreter", "browser"], target.name) || length(target.input_properties) > 0
+    ])
+    error_message = "Custom Lambda targets must declare a nonempty tool input schema."
   }
 }
 

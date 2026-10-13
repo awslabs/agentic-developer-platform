@@ -74,7 +74,7 @@ esac
             "gateway_url": {"value": URL},
             "kms_key_arn": {"value": KEY_ARN},
             "caller_role_arn": {"value": FACADE_ROLE},
-            "target_ids": {"value": {}},
+            "target_ids": {"value": {"websearch": "search-target", "code-interpreter": "code-target", "browser": "browser-target"}},
         }))
         self.plan = self.directory / "plan.json"
         self.plan.write_text(json.dumps({
@@ -93,7 +93,7 @@ esac
             "ADP_TOOLS_ACCOUNT_ID": ACCOUNT,
             "ADP_TOOLS_STATE_BUCKET": "state.example.invalid",
             "ADP_TOOLS_DEPLOY_ROLE_ARN": ROLE,
-            "ADP_TOOLS_TFVARS_JSON": json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE}),
+            "ADP_TOOLS_TFVARS_JSON": json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE, "interceptor_lambda_arn": f"arn:aws:lambda:us-east-1:{ACCOUNT}:function:example-interceptor", "interceptor_execution_role_arn": f"arn:aws:iam::{ACCOUNT}:role/example-interceptor"}),
             "ADP_TOOLS_RELEASE_DIR": str(self.release_dir),
             "ADP_SOURCE_REVISION": "a" * 40,
             "ADP_DEFINITION_REVISION": "b" * 40,
@@ -125,6 +125,7 @@ esac
         self.assertEqual(release["gateway_id"], "example")
         self.assertEqual(release["kms_key_arn"], KEY_ARN)
         self.assertEqual(release["caller_role_arn"], FACADE_ROLE)
+        self.assertEqual(set(release["targets"]), {"websearch", "code-interpreter", "browser"})
         self.assertEqual(release["source_revision"], "a" * 40)
         writes = self.aws_log.read_text()
         self.assertEqual(writes.count("ssm put-parameter"), 9)
@@ -135,6 +136,13 @@ esac
         self.assertIn(f"--name /adp/dev/tools/gateway-arn --value {GATEWAY_ARN}", writes)
         self.assertIn(f"--name /adp/dev/tools/caller-role-arn --value {FACADE_ROLE}", writes)
         self.assertIn("--name /adp/dev/tools/release", writes)
+
+    def test_missing_interceptor_refuses_unprotected_target_release(self):
+        self.env["ADP_TOOLS_TFVARS_JSON"] = json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE})
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Tools targets require a configured interceptor", result.stderr)
+        self.assertFalse(self.tf_log.exists())
 
     def test_stage_selection_and_resume_use_target_bound_state(self):
         state = self.directory / "deploy-state.json"

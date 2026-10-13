@@ -318,3 +318,26 @@ def test_local_gateway_emulator_only_invokes_provider_after_request_allow(kms, m
     else:
         assert request_result["transformedGatewayResponse"]["body"]["error"]["message"] == "tenant_mismatch"
     assert bool(provider_calls) is forwarded
+
+
+def test_signed_search_assertion_reaches_lambda_without_accepting_caller_override(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", body_update={"method": "tools/call", "params": {
+        "name": "websearch___search", "arguments": {"query": "example"},
+    }})
+    original = event["mcp"]["gatewayRequest"]["body"]
+    forwarded = handler(event, None)["mcp"]["transformedGatewayRequest"]["body"]
+    assert forwarded["params"]["arguments"] == {
+        "query": "example", "adp_assertion": event["mcp"]["gatewayRequest"]["headers"]["x-adp-assertion"],
+    }
+    assert original["params"]["arguments"] == {"query": "example"}
+    event["mcp"]["gatewayRequest"]["body"] = forwarded
+    event["mcp"]["gatewayResponse"] = {"statusCode": 200, "body": {
+        "jsonrpc": "2.0", "id": 1, "result": {"content": [{"text": "found"}]},
+    }}
+    result = handler(event, None)["mcp"]["transformedGatewayResponse"]
+    assert result["body"]["result"]["_meta"]["adp_receipt_id"] == "receipt-1"
+    forged = signed_event("request.json", body_update={"method": "tools/call", "params": {
+        "name": "websearch___search", "arguments": {"query": "example", "adp_assertion": "forged"},
+    }})
+    assert_denied(forged, "tool_mismatch")

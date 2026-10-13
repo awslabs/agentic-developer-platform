@@ -13,6 +13,7 @@ import boto3
 import httpx
 from botocore.auth import SigV4Auth
 from botocore.awsrequest import AWSRequest
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -32,6 +33,24 @@ def signed_headers(url, body, service, region, extra_headers=None):
 
 
 TOOL_NAME_PATTERN = r"^[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}$"
+
+INTERPRETER_START = "code_interpreter___start"
+INTERPRETER_FIELDS = {
+    "start": set(),
+    "execute": {"session_id", "code", "language"},
+    "result": {"session_id", "provider_id"},
+    "file": {"session_id", "path"},
+    "close": {"session_id"},
+}
+
+
+BROWSER_START = "browser___start"
+BROWSER_FIELDS = {
+    "start": {"url"},
+    "step": {"session_id", "view_id", "action"},
+    "inspect": {"session_id", "view_id"},
+    "close": {"session_id"},
+}
 
 
 class ToolCall(BaseModel):
@@ -115,8 +134,40 @@ class GatewayAuthorizer:
         return response.json()
 
 
+def gateway_tool_name(tool):
+    if tool.startswith("code_interpreter___"):
+        return "code-interpreter___" + tool.split("___", 1)[1]
+    return tool
+
+
+def normalize_lambda_result(response, tool):
+    if "error" in response or not tool.startswith(("websearch___", "code_interpreter___", "browser___")):
+        return response
+    result = response.get("result")
+    if not isinstance(result, dict):
+        raise ValueError("Invalid AgentCore tool result")
+    if "isError" in result and not isinstance(result["isError"], bool):
+        raise ValueError("Invalid AgentCore error flag")
+    if result.get("isError") is True:
+        return response
+    if "structuredContent" in result:
+        payload = result["structuredContent"]
+    else:
+        content = result.get("content")
+        if (not isinstance(content, list) or len(content) != 1 or not isinstance(content[0], dict)
+                or content[0].get("type") != "text" or not isinstance(content[0].get("text"), str)):
+            raise ValueError("Invalid AgentCore Lambda content")
+        payload = json.loads(content[0]["text"])
+    if not isinstance(payload, dict):
+        raise ValueError("Invalid AgentCore Lambda payload")
+    return {**response, "result": {**payload,
+        **({"_meta": result["_meta"]} if "_meta" in result else {}),
+    }}
+
+
 class AgentCoreClient:
     async def invoke(self, tool, arguments, decision):
+        gateway_tool = gateway_tool_name(tool)
         endpoint = os.environ["ADP_TOOLS_AGENTCORE_URL"]
         region = os.environ["AWS_REGION"]
         parsed = urlsplit(endpoint)
@@ -126,15 +177,16 @@ class AgentCoreClient:
                 parsed.port not in (None, 443)):
             raise RuntimeError("Invalid AgentCore gateway URL")
         packet = {"jsonrpc": "2.0", "id": str(uuid4()), "method": "tools/call",
-                  "params": {"name": tool, "arguments": arguments}}
+                  "params": {"name": gateway_tool, "arguments": arguments}}
         body = canonical(packet)
         now = int(time.time())
         claims = {
             "caller_role_arn": os.environ["ADP_TOOLS_FACADE_ROLE_ARN"],
             "principal": decision.principal.model_dump(exclude={"root_human_id"}),
             "root_human_id": decision.principal.root_human_id,
+            "run_id": decision.run_id, "workload_id": decision.workload_id, "run_expires_at": decision.run_expires_at,
             "receipt_id": decision.receipt_id,
-            "method": "tools/call", "tool": tool,
+            "method": "tools/call", "tool": gateway_tool,
             "arguments_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
             "issued_at": now, "expires_at": now + 30,
         }
@@ -166,9 +218,9 @@ class AgentCoreClient:
             result = events[0]
         else:
             result = response.json()
-        if result.get("jsonrpc") != "2.0" or result.get("id") != packet["id"]:
+        if not isinstance(result, dict) or result.get("jsonrpc") != "2.0" or result.get("id") != packet["id"]:
             raise ValueError("Invalid AgentCore response")
-        return result
+        return normalize_lambda_result(result, tool)
 
 
 def create_app(*, gateway=None, agentcore=None):
@@ -213,6 +265,19 @@ def create_app(*, gateway=None, agentcore=None):
         return {"tools": [tool.model_dump(by_alias=True) for tool in listing.tools], "receipt_id": listing.receipt_id,
                 "root_human_id": listing.principal.root_human_id}
 
+    def interpreter_receipt_matches(execution_id, request_id, tool, decision, receipt, current):
+        if tool in {"start", "execute", "file"}:
+            return (request_id == current["request_id"]["S"] and
+                    receipt == current["receipt_id"]["S"])
+        try:
+            original_tool = INTERPRETER_START if tool == "close" else "code_interpreter___execute"
+            if tool == "result" and request_id != current["request_id"]["S"]:
+                return False
+            original = executions.lookup(UUID(execution_id), UUID(request_id), original_tool, decision)
+            return original["receipt_id"]["S"] == receipt
+        except (HTTPException, ValueError, KeyError):
+            return False
+
     @app.post("/api/agent/tools/call")
     @app.post("/api/tools/{tool}")
     @app.post("/agent/tools/call")
@@ -222,7 +287,11 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(400, "tool mismatch")
         require_identity(request)
         try:
-            decision = Decision.model_validate(await authorizer.authorize(body.tool, body.arguments, request.headers))
+            closing = (body.tool in {"code_interpreter___close", "browser___close"}
+                       and isinstance(provider, AgentCoreClient))
+            decision = Decision.model_validate(await (
+                authorizer.close(body.tool, request.headers) if closing else
+                authorizer.authorize(body.tool, body.arguments, request.headers)))
         except HTTPException:
             raise
         except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
@@ -233,22 +302,170 @@ def create_app(*, gateway=None, agentcore=None):
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):
             raise HTTPException(503, "tool authority unavailable")
+        if body.tool == "websearch___search" and isinstance(provider, AgentCoreClient) and (
+            set(body.arguments) != {"query"} or not isinstance(body.arguments["query"], str)
+        ):
+            raise HTTPException(422, "invalid search arguments")
+        interpreter_operation = None
+        frozen_grants = None
+        if isinstance(provider, AgentCoreClient) and body.tool.startswith("code_interpreter___"):
+            interpreter_operation = body.tool.split("___", 1)[1]
+            if (interpreter_operation not in INTERPRETER_FIELDS or
+                    set(body.arguments) != INTERPRETER_FIELDS[interpreter_operation] or
+                    (interpreter_operation != "start" and body.execution_id is None)):
+                raise HTTPException(422, "invalid interpreter arguments")
+            if interpreter_operation == "start" and body.execution_id is None:
+                try:
+                    listing = ToolListing.model_validate(await authorizer.list_tools(request.headers))
+                except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
+                    raise HTTPException(503, "tool authority unavailable") from exc
+                if (not listing.allowed or listing.principal != decision.principal or
+                        listing.run_id != decision.run_id or listing.workload_id != decision.workload_id or
+                        listing.run_expires_at != decision.run_expires_at):
+                    raise HTTPException(403, "tool authority refused")
+                frozen_grants = sorted({entry.name for entry in listing.tools
+                                        if entry.name.startswith("code_interpreter___") and
+                                        entry.name.split("___", 1)[1] in INTERPRETER_FIELDS})
+                if INTERPRETER_START not in frozen_grants:
+                    raise HTTPException(403, "tool authority refused")
+            if interpreter_operation == "result":
+                await asyncio.to_thread(executions.lookup, body.execution_id, body.request_id,
+                                        "code_interpreter___execute", decision)
+            if interpreter_operation == "close":
+                try:
+                    prior = await asyncio.to_thread(executions.lookup, body.execution_id, body.request_id,
+                                                    body.tool, decision)
+                except HTTPException as exc:
+                    if exc.status_code != 404:
+                        raise
+                else:
+                    if prior["request_digest"]["S"] != hashlib.sha256(canonical(body.arguments)).hexdigest():
+                        raise HTTPException(409, "request id payload conflict")
+                    prior = await recover_interpreter_result(body.execution_id, body.request_id,
+                                                             body.tool, decision, prior)
+                    receipt = executions.receipt(prior)
+                    return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
+        browser_operation = None
+        if isinstance(provider, AgentCoreClient) and body.tool.startswith("browser___"):
+            browser_operation = body.tool.split("___", 1)[1]
+            fields = set(body.arguments)
+            if (browser_operation not in BROWSER_FIELDS or
+                    not BROWSER_FIELDS[browser_operation] <= fields or
+                    fields - BROWSER_FIELDS[browser_operation] -
+                    ({"url", "candidate_id", "seconds"} if browser_operation == "step" else set()) or
+                    (browser_operation != "start" and body.execution_id is None)):
+                raise HTTPException(422, "invalid browser arguments")
+            if browser_operation == "start" and body.execution_id is None:
+                try:
+                    listing = ToolListing.model_validate(await authorizer.list_tools(request.headers))
+                except (httpx.HTTPError, ValidationError, ValueError, KeyError) as exc:
+                    raise HTTPException(503, "tool authority unavailable") from exc
+                if (not listing.allowed or listing.principal != decision.principal or
+                        listing.run_id != decision.run_id or listing.workload_id != decision.workload_id or
+                        listing.run_expires_at != decision.run_expires_at):
+                    raise HTTPException(403, "tool authority refused")
+                frozen_grants = sorted({entry.name for entry in listing.tools
+                                        if entry.name.startswith("browser___") and
+                                        entry.name.split("___", 1)[1] in BROWSER_FIELDS})
+                if BROWSER_START not in frozen_grants:
+                    raise HTTPException(403, "tool authority refused")
+            if browser_operation == "close":
+                try:
+                    prior = await asyncio.to_thread(executions.lookup, body.execution_id, body.request_id,
+                                                    body.tool, decision)
+                except HTTPException as exc:
+                    if exc.status_code != 404:
+                        raise
+                else:
+                    if prior["request_digest"]["S"] != hashlib.sha256(canonical(body.arguments)).hexdigest():
+                        raise HTTPException(409, "request id payload conflict")
+                    prior = await recover_browser_result(body.execution_id, body.request_id,
+                                                         body.tool, decision, prior)
+                    receipt = executions.receipt(prior)
+                    return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
         operation_key, operation, created = await asyncio.to_thread(
             executions.claim, body.execution_id, body.request_id, body.tool, body.arguments, decision,
+            frozen_grants,
         )
         if not created:
+            operation = await recover_search_result(UUID(operation["operation_execution_id"]["S"]), body.request_id,
+                                                    body.tool, decision, operation)
+            operation = await recover_interpreter_result(UUID(operation["operation_execution_id"]["S"]),
+                                                        body.request_id, body.tool, decision, operation)
+            operation = await recover_browser_result(UUID(operation["operation_execution_id"]["S"]),
+                                                    body.request_id, body.tool, decision, operation)
             receipt = executions.receipt(operation)
             return JSONResponse(status_code=200 if receipt["status"] == "confirmed" else 202, content=receipt)
         await asyncio.to_thread(executions.dispatched, operation_key)
         operation["status"] = {"S": "unknown"}
         try:
-            result = await provider.invoke(body.tool, body.arguments, decision)
-        except (httpx.HTTPError, ValueError, KeyError, RuntimeError):
+            arguments = body.arguments
+            if body.tool == "websearch___search" and isinstance(provider, AgentCoreClient):
+                arguments = {"query": body.arguments["query"], "execution_id": operation["operation_execution_id"]["S"],
+                             "request_id": str(body.request_id)}
+            if interpreter_operation is not None:
+                arguments = {**body.arguments, "execution_id": operation["operation_execution_id"]["S"]}
+                if interpreter_operation not in {"close"}:
+                    arguments["request_id"] = str(body.request_id)
+                else:
+                    await asyncio.to_thread(executions.close, body.execution_id, INTERPRETER_START, decision)
+            if browser_operation is not None:
+                arguments = {**body.arguments, "execution_id": operation["operation_execution_id"]["S"],
+                             "request_id": str(body.request_id)}
+                if browser_operation == "close":
+                    await asyncio.to_thread(executions.close, body.execution_id, BROWSER_START, decision)
+            result = await provider.invoke(body.tool, arguments, decision)
+        except (httpx.HTTPError, BotoCoreError, ClientError, ValueError, KeyError, RuntimeError):
             return JSONResponse(status_code=202, content=executions.receipt(operation))
+        tool_result = result.get("result") if isinstance(result, dict) else None
+        search_result = tool_result.get("result") if isinstance(tool_result, dict) else None
+        if body.tool == "websearch___search" and isinstance(provider, AgentCoreClient):
+            if (not isinstance(search_result, dict) or search_result.get("status") != "confirmed"
+                    or search_result.get("execution_id") != operation["operation_execution_id"]["S"]
+                    or search_result.get("request_id") != str(body.request_id)
+                    or search_result.get("receipt_id") != operation["receipt_id"]["S"]):
+                return JSONResponse(status_code=202, content=executions.receipt(operation))
+        if interpreter_operation is not None:
+            if (not isinstance(search_result, dict) or not isinstance(tool_result, dict) or
+                    not interpreter_receipt_matches(operation["operation_execution_id"]["S"],
+                        search_result.get("request_id") if isinstance(search_result, dict) else None,
+                        interpreter_operation, decision,
+                        search_result.get("receipt_id") if isinstance(search_result, dict) else None, operation) or
+                    tool_result.get("user_id") != decision.principal.user_id or
+                    tool_result.get("tenant_id") != decision.principal.tenant_id or
+                    not isinstance(search_result.get("receipt_id"), str) or
+                    search_result.get("execution_id") != operation["operation_execution_id"]["S"] or
+                    search_result.get("status") not in {"confirmed", "failed"} or
+                    (interpreter_operation != "close" and search_result.get("request_id") != str(body.request_id)) or
+                    (interpreter_operation == "close" and
+                     (search_result.get("termination_confirmed") is not True or
+                      search_result.get("status") != "confirmed"))):
+                return JSONResponse(status_code=202, content=executions.receipt(operation))
+            if search_result["status"] == "failed":
+                result = {**result, "result": {**tool_result, "isError": True}}
+        if browser_operation is not None:
+            if (not isinstance(tool_result, dict) or not isinstance(search_result, dict) or
+                    tool_result.get("user_id") != decision.principal.user_id or
+                    tool_result.get("tenant_id") != decision.principal.tenant_id or
+                    search_result.get("execution_id") != operation["operation_execution_id"]["S"] or
+                    search_result.get("request_id") != str(body.request_id) or
+                    search_result.get("receipt_id") != operation["receipt_id"]["S"] or
+                    search_result.get("status") not in {"confirmed", "failed"} or
+                    (browser_operation == "close" and
+                     (search_result["status"] != "confirmed" or
+                      not isinstance(search_result.get("result"), dict) or
+                      search_result["result"].get("termination_confirmed") is not True))):
+                return JSONResponse(status_code=202, content=executions.receipt(operation))
+            if search_result["status"] == "failed":
+                result = {**result, "result": {**tool_result, "isError": True}}
         try:
             confirmed = await asyncio.to_thread(executions.confirmed, operation_key, result)
         except HTTPException:
             return JSONResponse(status_code=202, content=executions.receipt(operation))
+        if interpreter_operation == "close":
+            await asyncio.to_thread(executions.confirm_closed, body.execution_id, INTERPRETER_START, decision)
+        if browser_operation == "close":
+            await asyncio.to_thread(executions.confirm_closed, body.execution_id, BROWSER_START, decision)
         return executions.receipt(confirmed)
 
     async def recover(request, tool):
@@ -285,7 +502,122 @@ def create_app(*, gateway=None, agentcore=None):
         ):
             raise HTTPException(503, "tool authority unavailable")
         receipt = await asyncio.to_thread(executions.close, execution_id, tool, decision)
-        return JSONResponse(status_code=202, content=receipt)
+        if (tool == INTERPRETER_START and isinstance(provider, AgentCoreClient) and
+                receipt["cleanup_status"] != "confirmed"):
+            try:
+                found = await provider.invoke("code_interpreter___execution_close",
+                    {"execution_id": str(execution_id)}, decision)
+                closed = found.get("result", {}).get("result", {})
+                if (closed.get("execution_id") == str(execution_id) and
+                        closed.get("termination_confirmed") is True and closed.get("status") == "confirmed"):
+                    receipt = await asyncio.to_thread(executions.confirm_closed, execution_id, tool, decision)
+            except (httpx.HTTPError, BotoCoreError, ClientError, HTTPException,
+                    ValueError, KeyError, RuntimeError, AttributeError):
+                pass
+        return JSONResponse(status_code=200 if receipt["cleanup_status"] == "confirmed" else 202, content=receipt)
+
+    async def recover_search_result(execution_id, request_id, tool, decision, operation):
+        if (tool != "websearch___search" or not isinstance(provider, AgentCoreClient)
+                or operation["status"]["S"] != "unknown"):
+            return operation
+        try:
+            found = await provider.invoke("websearch___operation_get",
+                {"execution_id": str(execution_id), "request_id": str(request_id)}, decision)
+            envelope = found.get("result", {})
+            receipt = envelope.get("result", {})
+            if not isinstance(receipt, dict) or any(receipt.get(field) != value for field, value in (
+                ("status", "confirmed"), ("execution_id", str(execution_id)),
+                ("request_id", str(request_id)), ("receipt_id", operation["receipt_id"]["S"]),
+            )) or not isinstance(receipt.get("result"), dict):
+                return operation
+            original = {"jsonrpc": "2.0", "id": "recovered", "result": {
+                "result": receipt, "receipt_id": receipt["receipt_id"],
+                "user_id": decision.principal.user_id, "tenant_id": decision.principal.tenant_id,
+            }}
+            operation_key = f"OP#{decision.principal.tenant_id}#{decision.principal.user_id}#{tool}#{request_id}"
+            return await asyncio.to_thread(executions.confirmed, operation_key, original)
+        except (httpx.HTTPError, BotoCoreError, ClientError, HTTPException,
+                ValueError, KeyError, RuntimeError, AttributeError):
+            return await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
+
+    async def recover_interpreter_result(execution_id, request_id, tool, decision, operation):
+        if (not tool.startswith("code_interpreter___") or not isinstance(provider, AgentCoreClient) or
+                operation["status"]["S"] != "unknown"):
+            return operation
+        try:
+            closing = tool == "code_interpreter___close"
+            if closing:
+                await asyncio.to_thread(executions.close, execution_id, INTERPRETER_START, decision)
+            found = await provider.invoke("code_interpreter___execution_close" if closing else
+                "code_interpreter___operation_get", {"execution_id": str(execution_id)} if closing else
+                {"execution_id": str(execution_id), "request_id": str(request_id)}, decision)
+            receipt = found.get("result", {}).get("result", {})
+            if tool in {"code_interpreter___execute", "code_interpreter___result"} and (
+                    receipt.get("status") == "pending" and receipt.get("provider_id") and receipt.get("session_id")):
+                found = await provider.invoke("code_interpreter___result", {
+                    "execution_id": str(execution_id), "request_id": str(request_id),
+                    "session_id": receipt["session_id"], "provider_id": receipt["provider_id"],
+                }, decision)
+                receipt = found.get("result", {}).get("result", {})
+            if (not isinstance(receipt, dict) or
+                    not interpreter_receipt_matches(str(execution_id), receipt.get("request_id"),
+                        tool.split("___", 1)[1], decision, receipt.get("receipt_id"), operation) or
+                    (tool in {"code_interpreter___execute", "code_interpreter___result"} and
+                     not receipt.get("provider_id") and
+                     not (tool == "code_interpreter___execute" and receipt.get("status") == "failed")) or
+                    receipt.get("execution_id") != str(execution_id) or
+                    (not closing and receipt.get("request_id") != str(request_id)) or
+                    (closing and (receipt.get("termination_confirmed") is not True or
+                                  receipt.get("status") != "confirmed")) or
+                    receipt.get("status") not in {"confirmed", "failed"}):
+                return operation
+            if closing:
+                closed = await asyncio.to_thread(executions.confirm_closed, execution_id, INTERPRETER_START, decision)
+                if closed["cleanup_status"] != "confirmed":
+                    return operation
+            original = {"jsonrpc": "2.0", "id": "recovered", "result": {
+                "result": receipt, "receipt_id": receipt.get("receipt_id"),
+                "user_id": decision.principal.user_id, "tenant_id": decision.principal.tenant_id,
+                **({"isError": True} if receipt["status"] == "failed" else {}),
+            }}
+            operation_key = f"OP#{decision.principal.tenant_id}#{decision.principal.user_id}#{tool}#{request_id}"
+            return await asyncio.to_thread(executions.confirmed, operation_key, original)
+        except (httpx.HTTPError, BotoCoreError, ClientError, HTTPException,
+                ValueError, KeyError, RuntimeError, AttributeError):
+            return await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
+
+    async def recover_browser_result(execution_id, request_id, tool, decision, operation):
+        if (not tool.startswith("browser___") or not isinstance(provider, AgentCoreClient) or
+                operation["status"]["S"] != "unknown"):
+            return operation
+        try:
+            found = await provider.invoke("browser___operation_get",
+                {"execution_id": str(execution_id), "request_id": str(request_id)}, decision)
+            receipt = found.get("result", {}).get("result", {})
+            if (not isinstance(receipt, dict) or
+                    receipt.get("execution_id") != str(execution_id) or
+                    receipt.get("request_id") != str(request_id) or
+                    receipt.get("receipt_id") != operation["receipt_id"]["S"] or
+                    receipt.get("status") not in {"confirmed", "failed"} or
+                    (tool == "browser___close" and
+                     (receipt["status"] != "confirmed" or
+                      not isinstance(receipt.get("result"), dict) or
+                      receipt["result"].get("termination_confirmed") is not True))):
+                return operation
+            if tool == "browser___close":
+                closed = await asyncio.to_thread(executions.confirm_closed, execution_id, BROWSER_START, decision)
+                if closed["cleanup_status"] != "confirmed":
+                    return operation
+            original = {"jsonrpc": "2.0", "id": "recovered", "result": {
+                "result": receipt, "receipt_id": receipt["receipt_id"],
+                "user_id": decision.principal.user_id, "tenant_id": decision.principal.tenant_id,
+                **({"isError": True} if receipt["status"] == "failed" else {}),
+            }}
+            operation_key = f"OP#{decision.principal.tenant_id}#{decision.principal.user_id}#{tool}#{request_id}"
+            return await asyncio.to_thread(executions.confirmed, operation_key, original)
+        except (httpx.HTTPError, BotoCoreError, ClientError, HTTPException,
+                ValueError, KeyError, RuntimeError, AttributeError):
+            return await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
 
     @app.get("/api/agent/tools/executions/{execution_id}/operations/{request_id}")
     @app.get("/agent/tools/executions/{execution_id}/operations/{request_id}")
@@ -293,6 +625,9 @@ def create_app(*, gateway=None, agentcore=None):
                             tool: str = Query(pattern=TOOL_NAME_PATTERN)):
         decision = await recover(request, tool)
         operation = await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
+        operation = await recover_search_result(execution_id, request_id, tool, decision, operation)
+        operation = await recover_interpreter_result(execution_id, request_id, tool, decision, operation)
+        operation = await recover_browser_result(execution_id, request_id, tool, decision, operation)
         return executions.receipt(operation)
 
     @app.get("/api/agent/tools/executions/{execution_id}/operations/{request_id}/artifacts/result")
@@ -302,6 +637,9 @@ def create_app(*, gateway=None, agentcore=None):
                             length: int = Query(default=8192, ge=1, le=8192)):
         decision = await recover(request, tool)
         operation = await asyncio.to_thread(executions.lookup, execution_id, request_id, tool, decision)
+        operation = await recover_search_result(execution_id, request_id, tool, decision, operation)
+        operation = await recover_interpreter_result(execution_id, request_id, tool, decision, operation)
+        operation = await recover_browser_result(execution_id, request_id, tool, decision, operation)
         return executions.result_chunk(operation, offset, length)
 
     return app

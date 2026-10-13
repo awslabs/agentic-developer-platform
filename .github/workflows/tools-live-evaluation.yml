@@ -1,0 +1,126 @@
+name: Tools live evaluation
+run-name: ${{ format('ADP tools evaluation {0}', inputs.adp_correlation) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      adp_correlation:
+        description: Engine dispatch correlation
+        required: true
+        type: string
+      adp_source_revision:
+        description: Deployed tools façade source SHA
+        required: true
+        type: string
+      adp_definition_revision:
+        description: Approved evaluation workflow SHA
+        required: true
+        type: string
+      gateway_revision:
+        description: Deployed gateway source SHA
+        required: true
+        type: string
+      scenario_filter:
+        description: Scenario glob, full or l5 for complete regression
+        required: false
+        default: SCN-TLS-00*
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-live-evaluation-dev
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    environment: adp-tools-deploy-dev
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: us-east-1
+      GATEWAY_URL: ${{ vars.ADP_TOOLS_EVAL_GATEWAY_URL }}
+      EKS_CLUSTER: ${{ vars.ADP_TOOLS_EKS_CLUSTER_NAME }}
+      TOOLS_NAMESPACE: ${{ vars.ADP_TOOLS_NAMESPACE }}
+      EXPECTED_ACCOUNT: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
+      EXPECTED_ROLE: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+      SOURCE_REVISION: ${{ inputs.adp_source_revision }}
+      DEFINITION_REVISION: ${{ inputs.adp_definition_revision }}
+      GATEWAY_REVISION: ${{ inputs.gateway_revision }}
+      SCENARIO_FILTER: ${{ inputs.scenario_filter }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require approved definition and source history
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_REVISION" =~ ^[0-9a-f]{40}$ && "$DEFINITION_REVISION" =~ ^[0-9a-f]{40}$ && "$GATEWAY_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" == "$DEFINITION_REVISION" && "$(git rev-parse HEAD)" == "$DEFINITION_REVISION" ]]
+          git merge-base --is-ancestor "$SOURCE_REVISION" HEAD
+          git merge-base --is-ancestor "$GATEWAY_REVISION" HEAD
+          [[ "$GATEWAY_URL" =~ ^https://[a-zA-Z0-9.-]+$ ]]
+          [[ "$EXPECTED_ACCOUNT" =~ ^[0-9]{12}$ ]]
+          [[ "$EKS_CLUSTER" =~ ^[a-z0-9-]+$ && "$TOOLS_NAMESPACE" =~ ^[a-z0-9-]+$ ]]
+      - name: Establish protected read identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ env.AWS_REGION }}
+      - name: Verify the deployed container images against immutable source tags
+        run: |
+          set -euo pipefail
+          account=$(aws sts get-caller-identity --query Account --output text)
+          role=$(aws sts get-caller-identity --query Arn --output text)
+          [[ "$account" == "$EXPECTED_ACCOUNT" && "$EXPECTED_ROLE" =~ ^arn:aws:iam::${account}:role/adp-[a-z0-9-]+-trusted-deployment$ ]]
+          [[ "$role" == "arn:aws:sts::${account}:assumed-role/${EXPECTED_ROLE##*/}/deploy-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" ]]
+          aws eks update-kubeconfig --name "$EKS_CLUSTER" --region "$AWS_REGION" --kubeconfig "$RUNNER_TEMP/tools-eval-kubeconfig" >/dev/null
+          export KUBECONFIG="$RUNNER_TEMP/tools-eval-kubeconfig"
+          gateway_image=$(kubectl get deployment bedrockgateway -n adp-gateway -o json | jq -r '[.spec.template.spec.containers[] | select(.name == "bedrockgateway") | .image] | if length == 1 then .[0] else empty end')
+          facade_image=$(kubectl get deployment tools-facade -n "$TOOLS_NAMESPACE" -o json | jq -r '[.spec.template.spec.containers[] | select(.name == "tools-facade") | .image] | if length == 1 then .[0] else empty end')
+          for component in gateway facade; do
+            if [[ "$component" == gateway ]]; then
+              image=$gateway_image; repository=adp-gateway; revision=$GATEWAY_REVISION
+            else
+              image=$facade_image; repository=adp-tools-facade; revision=$SOURCE_REVISION
+            fi
+            [[ "$image" =~ ^${account}\.dkr\.ecr\.${AWS_REGION}\.amazonaws\.com/${repository}@sha256:[a-f0-9]{64}$ ]]
+            digest=${image##*@}
+            expected=$(aws ecr describe-images --repository-name "$repository" --image-ids "imageTag=$revision" --query 'imageDetails[0].imageDigest' --output text)
+            [[ "$digest" == "$expected" ]]
+          done
+          printf 'GATEWAY_IMAGE=%s\nFACADE_IMAGE=%s\n' "$gateway_image" "$facade_image" >> "$GITHUB_ENV"
+      - name: Import the protected test user's refresh session
+        env:
+          EVAL_REFRESH_TOKEN: ${{ secrets.TLS_EVAL_REFRESH_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ -n "$EVAL_REFRESH_TOKEN" ]]
+          umask 077
+          export HOME="$RUNNER_TEMP/tools-eval-home" BG_CONFIG_DIR="$RUNNER_TEMP/tools-eval-home/.bedrock-gateway"
+          mkdir -p "$BG_CONFIG_DIR"
+          printf '%s\n' "$EVAL_REFRESH_TOKEN" | modules/gateway/cli/bg-cognito-auth.sh import --gateway-url "$GATEWAY_URL/api" >/dev/null
+          printf 'HOME=%s\nBG_CONFIG_DIR=%s\n' "$HOME" "$BG_CONFIG_DIR" >> "$GITHUB_ENV"
+      - name: Exercise deployed gateway through the MCP client
+        run: |
+          python3 -m tests.e2e.tools.runner --scenario-filter "$SCENARIO_FILTER" --output "$RUNNER_TEMP/tools-eval-evidence" --gateway-url "$GATEWAY_URL" --gateway-revision "$GATEWAY_REVISION" --gateway-image "$GATEWAY_IMAGE" --facade-image "$FACADE_IMAGE"
+      - name: Publish result and failure evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: tools-live-evaluation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tools-eval-evidence/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove owned test-user session
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/tools-eval-home" ]; then
+            rm -rf -- "$RUNNER_TEMP/tools-eval-home"
+          fi

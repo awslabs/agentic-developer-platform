@@ -1,0 +1,559 @@
+{
+  "version": 2,
+  "issue": 7260,
+  "updated_at": "2026-10-13T06:36:35.265Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w2-core-tools/tls-c06",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Produce repeatable evidence from the deployed tools",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C06-AC01-c1",
+        "TLS-C06-AC01-c-wire",
+        "TLS-C06-AC01-t1",
+        "TLS-C06-AC01-t2",
+        "TLS-C06-AC01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Reject untraceable scenarios before execution",
+      "status": "done",
+      "taskIds": [
+        "TLS-C06-AC02-c1",
+        "TLS-C06-AC02-t1",
+        "TLS-C06-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P3",
+      "title": "Explain how to run and interpret the evaluation",
+      "status": "in_progress",
+      "taskIds": [
+        "TLS-C06-AC03-c1",
+        "TLS-C06-AC03-t1",
+        "TLS-C06-merge-repair"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Exercise lifecycle recovery without disturbing unrelated workloads",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C06-AC04-c1",
+        "TLS-C06-AC04-t1",
+        "TLS-C06-AC04-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Keep uncertain provider work and cleanup visible",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C06-AC05-c1",
+        "TLS-C06-AC05-t1",
+        "TLS-C06-AC05-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P6",
+      "title": "Report the complete client and workload regression matrix",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C06-AC06-c1",
+        "TLS-C06-AC06-t1",
+        "TLS-C06-AC06-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-C06-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-C06-AC01",
+      "title": "Add protected dispatch-only workflow and scenario-filtered evidence runner",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-live-evaluation.yml",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior implementation retained; no runtime changes in this repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Produce repeatable evidence from the deployed tools"
+      },
+      "commits": [
+        "97c8e55"
+      ],
+      "started_at": "2026-10-13T06:04:02.453Z",
+      "finished_at": "2026-10-13T06:09:52.905Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; no runtime changes in this repair."
+    },
+    {
+      "id": "TLS-C06-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-C06-AC01",
+      "title": "Connect protected workflow inputs, test-user sign-in and MCP execution to evidence publication",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-live-evaluation.yml",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior implementation retained; local contract tests passed, but live execution was not performed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Produce repeatable evidence from the deployed tools"
+      },
+      "started_at": "2026-10-13T06:09:52.905Z",
+      "finished_at": "2026-10-13T06:09:52.905Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; local contract tests passed, but live execution was not performed."
+    },
+    {
+      "id": "TLS-C06-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-C06-AC01",
+      "title": "Run unit fixtures for filtered verdicts, revision binding and JUnit/artifact shape",
+      "status": "done",
+      "covers": [
+        "TLS-C06-AC01-c1",
+        "TLS-C06-AC01-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Revalidated in the passing 90-test suite after conflict resolution.",
+      "planStep": {
+        "id": "P1",
+        "title": "Produce repeatable evidence from the deployed tools"
+      },
+      "commits": [
+        "0c908b4"
+      ],
+      "started_at": "2026-10-13T06:09:52.905Z",
+      "finished_at": "2026-10-13T06:09:52.905Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing 90-test suite after conflict resolution."
+    },
+    {
+      "id": "TLS-C06-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-C06-AC01",
+      "title": "Run negative unit fixture for SCN-TLS-00* filter failure and skipped results",
+      "status": "done",
+      "covers": [
+        "TLS-C06-AC01-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Negative fixtures passed in the current local suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Produce repeatable evidence from the deployed tools"
+      },
+      "started_at": "2026-10-13T06:09:52.905Z",
+      "finished_at": "2026-10-13T06:09:52.905Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Negative fixtures passed in the current local suite."
+    },
+    {
+      "id": "TLS-C06-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-C06-AC01",
+      "title": "Inspect protected-environment live run artifact for SCN-TLS-00*",
+      "status": "blocked",
+      "covers": [
+        "TLS-C06-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: L2 owner needs engine deployment, protected test-user configuration and environment-reviewer release. No live run.",
+      "planStep": {
+        "id": "P1",
+        "title": "Produce repeatable evidence from the deployed tools"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2 owner needs engine deployment, protected test-user configuration and environment-reviewer release. No live run."
+    },
+    {
+      "id": "TLS-C06-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-C06-AC02",
+      "title": "Require scenario and story tags for every registered case",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py",
+        ".github/workflows/tools-ci.yml"
+      ],
+      "note": "Implementation retained; scenario lint and runner tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject untraceable scenarios before execution"
+      },
+      "commits": [
+        "085ea49"
+      ],
+      "started_at": "2026-10-13T06:09:52.905Z",
+      "finished_at": "2026-10-13T06:11:04.154Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Implementation retained; scenario lint and runner tests passed."
+    },
+    {
+      "id": "TLS-C06-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-C06-AC02",
+      "title": "Run unit lint fixture accepting correctly tagged scenarios",
+      "status": "done",
+      "covers": [
+        "TLS-C06-AC02-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Revalidated in the passing local suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject untraceable scenarios before execution"
+      },
+      "started_at": "2026-10-13T06:11:04.154Z",
+      "finished_at": "2026-10-13T06:11:04.154Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated in the passing local suite."
+    },
+    {
+      "id": "TLS-C06-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-C06-AC02",
+      "title": "Run negative unit lint fixture without a story tag",
+      "status": "done",
+      "covers": [
+        "TLS-C06-AC02-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Missing-story-tag regression passed in the current local suite.",
+      "planStep": {
+        "id": "P2",
+        "title": "Reject untraceable scenarios before execution"
+      },
+      "started_at": "2026-10-13T06:11:04.154Z",
+      "finished_at": "2026-10-13T06:11:04.154Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Missing-story-tag regression passed in the current local suite."
+    },
+    {
+      "id": "TLS-C06-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-C06-AC03",
+      "title": "Document dispatch, evidence, safety and live-verification boundary",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Preserved the PR evaluation instructions alongside the base’s updated user guide. Live-verification qualifications remain explicit.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain how to run and interpret the evaluation"
+      },
+      "commits": [
+        "c048ed6"
+      ],
+      "started_at": "2026-10-13T06:11:04.154Z",
+      "finished_at": "2026-10-13T06:12:32.358Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Preserved the PR evaluation instructions alongside the base’s updated user guide. Live-verification qualifications remain explicit."
+    },
+    {
+      "id": "TLS-C06-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-C06-AC03",
+      "title": "Run public-docs scan and verify documentation sections in PR diff",
+      "status": "done",
+      "covers": [
+        "TLS-C06-AC03-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Public-docs scan: 1,523 files, zero findings. Checked the resolution against both merge inputs and verified no conflict markers or duplicate evaluation section.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain how to run and interpret the evaluation"
+      },
+      "started_at": "2026-10-13T06:12:32.358Z",
+      "finished_at": "2026-10-13T06:12:32.358Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Public-docs scan: 1,523 files, zero findings. Checked the resolution against both merge inputs and verified no conflict markers or duplicate evaluation section."
+    },
+    {
+      "id": "TLS-C06-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-C06-AC04",
+      "title": "Implement isolated lifecycle fault fixtures with bounded owned operations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/scenarios.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior bounded recipes and injectable interface retained. No authorized live driver is wired; this limitation is unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Exercise lifecycle recovery without disturbing unrelated workloads"
+      },
+      "commits": [
+        "0f7023c"
+      ],
+      "started_at": "2026-10-13T06:12:32.358Z",
+      "finished_at": "2026-10-13T06:16:00.143Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Prior bounded recipes and injectable interface retained. No authorized live driver is wired; this limitation is unchanged."
+    },
+    {
+      "id": "TLS-C06-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-C06-AC04",
+      "title": "Run unit fixture tests for lifecycle IDs and complete, secret-free observation fields",
+      "status": "done",
+      "covers": [
+        "TLS-C06-AC04-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_scenarios.py",
+        "tests/e2e/tools/test_runner.py"
+      ],
+      "note": "Synthetic fixture tests passed again; they do not establish live provider behavior.",
+      "planStep": {
+        "id": "P4",
+        "title": "Exercise lifecycle recovery without disturbing unrelated workloads"
+      },
+      "started_at": "2026-10-13T06:16:00.143Z",
+      "finished_at": "2026-10-13T06:16:00.143Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic fixture tests passed again; they do not establish live provider behavior."
+    },
+    {
+      "id": "TLS-C06-AC04-t2",
+      "kind": "test",
+      "criterion": "TLS-C06-AC04",
+      "title": "Observe lifecycle fixtures against protected deployed providers",
+      "status": "blocked",
+      "covers": [
+        "TLS-C06-AC04-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2/L3 owners require an authorized isolated fault driver, provider fixtures, deployment and environment release. No live observations.",
+      "planStep": {
+        "id": "P4",
+        "title": "Exercise lifecycle recovery without disturbing unrelated workloads"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2/L3 owners require an authorized isolated fault driver, provider fixtures, deployment and environment release. No live observations."
+    },
+    {
+      "id": "TLS-C06-AC05-c1",
+      "kind": "code",
+      "criterion": "TLS-C06-AC05",
+      "title": "Fail closed on unverifiable provider outcomes and unresolved bounded cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/runner.py",
+        "tests/e2e/tools/scenarios.py"
+      ],
+      "note": "Prior implementation retained; uncertainty and cleanup regression fixtures passed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep uncertain provider work and cleanup visible"
+      },
+      "commits": [
+        "8207ef4"
+      ],
+      "started_at": "2026-10-13T06:16:00.143Z",
+      "finished_at": "2026-10-13T06:17:58.023Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; uncertainty and cleanup regression fixtures passed."
+    },
+    {
+      "id": "TLS-C06-AC05-t1",
+      "kind": "test",
+      "criterion": "TLS-C06-AC05",
+      "title": "Run negative unit fixtures for unknown outcome, missing termination and cleanup timeout",
+      "status": "done",
+      "covers": [
+        "TLS-C06-AC05-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_scenarios.py"
+      ],
+      "note": "Negative fixtures passed again in the current local suite.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep uncertain provider work and cleanup visible"
+      },
+      "started_at": "2026-10-13T06:17:58.023Z",
+      "finished_at": "2026-10-13T06:17:58.023Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Negative fixtures passed again in the current local suite."
+    },
+    {
+      "id": "TLS-C06-AC05-t2",
+      "kind": "test",
+      "criterion": "TLS-C06-AC05",
+      "title": "Verify independent provider termination and cleanup in live run",
+      "status": "blocked",
+      "covers": [
+        "TLS-C06-AC05-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2/L3 owners need an independent provider observer and released protected target. No live verification.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep uncertain provider work and cleanup visible"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2/L3 owners need an independent provider observer and released protected target. No live verification."
+    },
+    {
+      "id": "TLS-C06-AC06-c1",
+      "kind": "code",
+      "criterion": "TLS-C06-AC06",
+      "title": "Include all lifecycle IDs in full and L5 regression and distinguish real-client/workload cells",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "tests/e2e/tools/scenarios.py",
+        "tests/e2e/tools/runner.py",
+        ".github/workflows/tools-live-evaluation.yml"
+      ],
+      "note": "Prior selection and reporting implementation retained. Real-client and workload execution drivers remain absent.",
+      "planStep": {
+        "id": "P6",
+        "title": "Report the complete client and workload regression matrix"
+      },
+      "commits": [
+        "2338830"
+      ],
+      "started_at": "2026-10-13T06:17:58.023Z",
+      "finished_at": "2026-10-13T06:25:12.724Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Prior selection and reporting implementation retained. Real-client and workload execution drivers remain absent."
+    },
+    {
+      "id": "TLS-C06-AC06-t1",
+      "kind": "test",
+      "criterion": "TLS-C06-AC06",
+      "title": "Run unit matrix-selection fixtures proving 0050–0059 and per-client/tool reports",
+      "status": "done",
+      "covers": [
+        "TLS-C06-AC06-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_runner.py",
+        "tests/e2e/tools/test_scenarios.py"
+      ],
+      "note": "Matrix-selection and reporting fixtures passed in the current 90-test suite; Ruff passed.",
+      "planStep": {
+        "id": "P6",
+        "title": "Report the complete client and workload regression matrix"
+      },
+      "commits": [
+        "6d54218"
+      ],
+      "started_at": "2026-10-13T06:25:12.724Z",
+      "finished_at": "2026-10-13T06:25:12.724Z",
+      "run_id": "orch:0ca9e312-45d5-5af4-8105-fadcdc57a253",
+      "attempt": 1,
+      "checkpoint_note": "Matrix-selection and reporting fixtures passed in the current 90-test suite; Ruff passed."
+    },
+    {
+      "id": "TLS-C06-AC06-t2",
+      "kind": "test",
+      "criterion": "TLS-C06-AC06",
+      "title": "Run protected full L2/L3 and L5 real-client/workload regression",
+      "status": "blocked",
+      "covers": [
+        "TLS-C06-AC06-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: L2/L3/L5 owners require pinned real-client/workload drivers, authorized fixtures, provider observations and environment release. Protocol tests cannot substitute.",
+      "planStep": {
+        "id": "P6",
+        "title": "Report the complete client and workload regression matrix"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: L2/L3/L5 owners require pinned real-client/workload drivers, authorized fixtures, provider observations and environment release. Protocol tests cannot substitute."
+    },
+    {
+      "id": "TLS-C06-merge-repair",
+      "kind": "code",
+      "criterion": "Preserve PR and current base behavior while resolving the prepared merge conflict",
+      "title": "Preserve the updated user guide and protected-evaluation instructions",
+      "status": "done",
+      "covers": [
+        "TLS-C06-AC03-c1"
+      ],
+      "files": [
+        "docs/tools/README.md"
+      ],
+      "note": "Resolved and staged the sole conflict. Both documentation contributions are preserved unchanged; no unmerged paths remain. Focused tests, lint, public-docs scan and staged diff checks passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Explain how to run and interpret the evaluation"
+      },
+      "started_at": "2026-10-13T06:36:35.265Z",
+      "finished_at": "2026-10-13T06:36:35.265Z",
+      "run_id": "029c31cf-32f9-5c98-9b91-a12df8307d69",
+      "attempt": 1,
+      "checkpoint_note": "Resolved and staged the sole conflict. Both documentation contributions are preserved unchanged; no unmerged paths remain. Focused tests, lint, public-docs scan and staged diff checks passed."
+    }
+  ]
+}

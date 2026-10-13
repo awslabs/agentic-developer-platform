@@ -41,6 +41,18 @@ class ExecutionStore:
         return not self._client().get_item(TableName=self._table(),
             Key={"execution_id": {"S": ADMISSION_KEY}}, ConsistentRead=True).get("Item")
 
+    @staticmethod
+    def _permits(item, tool):
+        try:
+            original = item["tool"]["S"]
+            grants = json.loads(item["frozen_grants"]["S"])
+            return (isinstance(grants, list) and tool in grants and
+                    (tool == original or original == "code_interpreter___start" and
+                     tool.startswith("code_interpreter___") or original == "browser___start" and
+                     tool.startswith("browser___")))
+        except (KeyError, ValueError, TypeError):
+            return False
+
     def admit(self, execution_id: UUID | None, tool: str, decision) -> str:
         now = int(self.clock())
         owner = decision.principal
@@ -79,9 +91,8 @@ class ExecutionStore:
         item = reply.get("Item", {})
         if any(item.get(field, {}).get("S") != value for field, value in (
             ("schema_version", "1.0"), ("tenant_id", owner.tenant_id), ("owner_id", owner.user_id),
-            ("team_id", owner.team_id), ("binding", binding), ("tool", tool),
-            ("frozen_grants", json.dumps([tool])),
-        )):
+            ("team_id", owner.team_id), ("binding", binding),
+        )) or not self._permits(item, tool):
             raise HTTPException(404, "not found")
         if (item.get("state", {}).get("S") != "active" or
                 int(item.get("deadline_at", {}).get("N", "0")) <= now or
@@ -90,18 +101,19 @@ class ExecutionStore:
         return identifier
 
     @staticmethod
-    def _execution_item(identifier, tool, owner, binding, deadline):
+    def _execution_item(identifier, tool, owner, binding, deadline, frozen_grants=None):
         return {
             "execution_id": {"S": identifier}, "schema_version": {"S": "1.0"},
             "tenant_id": {"S": owner.tenant_id}, "owner_id": {"S": owner.user_id},
             "team_id": {"S": owner.team_id}, "binding": {"S": binding},
-            "tool": {"S": tool}, "frozen_grants": {"S": json.dumps([tool])},
+            "tool": {"S": tool}, "frozen_grants": {"S": json.dumps(frozen_grants or [tool])},
             "deadline_at": {"N": str(deadline)}, "retention_ttl": {"N": str(deadline + 30 * 86400)},
             "generation": {"N": "1"}, "state": {"S": "active"},
             "cleanup_partition": {"S": "due"}, "next_cleanup_at": {"N": str(deadline)},
         }
 
-    def claim(self, execution_id: UUID | None, request_id: UUID, tool: str, arguments: dict, decision):
+    def claim(self, execution_id: UUID | None, request_id: UUID, tool: str, arguments: dict, decision,
+              frozen_grants=None):
         now = int(self.clock())
         owner = decision.principal
         operation_key = f"OP#{owner.tenant_id}#{owner.user_id}#{tool}#{request_id}"
@@ -129,7 +141,7 @@ class ExecutionStore:
         if execution_id is None:
             transaction.append({"Put": {"TableName": self._table(),
                                         "Item": self._execution_item(identifier, tool, owner,
-                                            operation["binding"]["S"], deadline),
+                                            operation["binding"]["S"], deadline, frozen_grants),
                                         "ConditionExpression": "attribute_not_exists(execution_id)"}})
         else:
             transaction.append({"ConditionCheck": {
@@ -226,8 +238,8 @@ class ExecutionStore:
             if any(item.get(field, {}).get("S") != value for field, value in (
                 ("schema_version", "1.0"), ("tenant_id", owner.tenant_id),
                 ("owner_id", owner.user_id), ("team_id", owner.team_id),
-                ("binding", binding), ("tool", tool), ("frozen_grants", json.dumps([tool])),
-            )):
+                ("binding", binding), ("tool", tool),
+            )) or not self._permits(item, tool):
                 raise HTTPException(404, "not found")
             return item
 
@@ -249,7 +261,7 @@ class ExecutionStore:
                             ":version": {"S": "1.0"}, ":tenant": {"S": owner.tenant_id},
                             ":owner": {"S": owner.user_id}, ":team": {"S": owner.team_id},
                             ":binding": {"S": binding}, ":tool": {"S": tool},
-                            ":grants": {"S": json.dumps([tool])},
+                            ":grants": item["frozen_grants"],
                         }, ReturnValues="ALL_NEW",
                     )["Attributes"]
                 except ClientError as exc:
@@ -264,6 +276,31 @@ class ExecutionStore:
             }
         except (ClientError, BotoCoreError, KeyError):
             raise HTTPException(503, "tool execution store unavailable") from None
+
+    def confirm_closed(self, execution_id: UUID, tool: str, decision):
+        current = self.close(execution_id, tool, decision)
+        if current["cleanup_status"] == "confirmed":
+            return current
+        owner = decision.principal
+        binding = f"run:{decision.run_id}:{decision.workload_id}" if decision.run_id else "human"
+        try:
+            row = self._client().update_item(
+                TableName=self._table(), Key={"execution_id": {"S": str(execution_id)}},
+                UpdateExpression="SET #state = :closed, cleanup_status = :confirmed",
+                ConditionExpression=("#state = :closing AND schema_version = :version AND tenant_id = :tenant "
+                                     "AND owner_id = :owner AND team_id = :team AND binding = :binding "
+                                     "AND tool = :tool"),
+                ExpressionAttributeNames={"#state": "state"},
+                ExpressionAttributeValues={":closing": {"S": "closing"}, ":closed": {"S": "closed"},
+                    ":confirmed": {"S": "confirmed"}, ":version": {"S": "1.0"},
+                    ":tenant": {"S": owner.tenant_id}, ":owner": {"S": owner.user_id},
+                    ":team": {"S": owner.team_id}, ":binding": {"S": binding}, ":tool": {"S": tool}},
+                ReturnValues="ALL_NEW",
+            )["Attributes"]
+        except (ClientError, BotoCoreError):
+            return self.close(execution_id, tool, decision)
+        return {"execution_id": str(execution_id), "state": row["state"]["S"],
+                "cleanup_status": row["cleanup_status"]["S"]}
 
     def fence_due(self):
         now = int(self.clock())
@@ -342,9 +379,8 @@ class ExecutionStore:
                 ("request_id", str(request_id)), ("operation_execution_id", str(execution_id)),
             )) or any(execution.get(field, {}).get("S") != value for field, value in (
                 ("schema_version", "1.0"), ("tenant_id", owner.tenant_id), ("owner_id", owner.user_id),
-                ("team_id", owner.team_id), ("binding", binding), ("tool", tool),
-                ("frozen_grants", json.dumps([tool])),
-            ))):
+                ("team_id", owner.team_id), ("binding", binding),
+            )) or not self._permits(execution, tool)):
             raise HTTPException(404, "not found")
         return operation
 
