@@ -1,0 +1,944 @@
+{
+  "version": 2,
+  "issue": 7210,
+  "updated_at": "2026-10-13T05:29:16.028Z",
+  "node_address": "cos-runtime-7197/epic-7197/kirocrew/gateway-user-memory",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "recall",
+      "title": "Share authorized memory across supported assistants",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-c-wire",
+        "SCN-01-t1",
+        "SCN-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "eligibility",
+      "title": "Learn once from eligible human turns",
+      "status": "done",
+      "taskIds": [
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-02-t3",
+        "SCN-02-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "authority",
+      "title": "Prevent cross-owner memory access and mutation",
+      "status": "done",
+      "taskIds": [
+        "SCN-03-c1",
+        "SCN-03-c-wire",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "SCN-03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "durability",
+      "title": "Keep capture durable and report availability honestly",
+      "status": "done",
+      "taskIds": [
+        "SCN-04-c1",
+        "SCN-04-c-wire",
+        "SCN-04-t1",
+        "SCN-04-t2",
+        "SCN-04-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "governance",
+      "title": "Keep corrections and deletions authoritative",
+      "status": "done",
+      "taskIds": [
+        "SCN-05-c1",
+        "SCN-05-t1",
+        "SCN-05-t2",
+        "SCN-05-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "compatibility",
+      "title": "Migrate scoped legacy data without breaking model behavior",
+      "status": "done",
+      "taskIds": [
+        "SCN-06-c1",
+        "SCN-06-c-wire",
+        "SCN-06-t1",
+        "SCN-06-t2",
+        "SCN-06-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "live",
+      "title": "Hand off reproducible live acceptance to the authorized operator",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-07-c1",
+        "SCN-07-t1",
+        "SCN-07-t2",
+        "SCN-07-t0"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required gateway checks without changing memory behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-format",
+        "CI-fixture-isolation"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Derive owner-scoped AgentCore recall and insert bounded untrusted context",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; current AgentCore tests passed.",
+      "planStep": {
+        "id": "recall",
+        "title": "Share authorized memory across supported assistants"
+      },
+      "commits": [
+        "7981eff",
+        "0ad6c55"
+      ],
+      "started_at": "2026-10-12T21:48:41.402Z",
+      "finished_at": "2026-10-12T22:24:54.716Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; current AgentCore tests passed."
+    },
+    {
+      "id": "SCN-01-c-wire",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire Crew and the second supported model adapter through gateway recall",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; mounted model-route tests passed with locally scoped fixtures.",
+      "planStep": {
+        "id": "recall",
+        "title": "Share authorized memory across supported assistants"
+      },
+      "commits": [
+        "f64ced8"
+      ],
+      "started_at": "2026-10-12T22:24:54.716Z",
+      "finished_at": "2026-10-12T22:44:53.461Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; mounted model-route tests passed with locally scoped fixtures."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run mounted-entrypoint cross-assistant recall scenario with owner fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1",
+        "SCN-01-c-wire"
+      ],
+      "files": [],
+      "note": "Mounted model-route tests passed; not deployed proof.",
+      "planStep": {
+        "id": "recall",
+        "title": "Share authorized memory across supported assistants"
+      },
+      "commits": [
+        "69e6640"
+      ],
+      "started_at": "2026-10-12T22:44:53.461Z",
+      "finished_at": "2026-10-12T22:44:53.461Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Mounted model-route tests passed; not deployed proof."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Reject privileged instructions in recalled context in mounted-route tests",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Local model-route tests passed; model compliance is not proven.",
+      "planStep": {
+        "id": "recall",
+        "title": "Share authorized memory across supported assistants"
+      },
+      "commits": [
+        "4ff6231"
+      ],
+      "started_at": "2026-10-12T22:24:54.716Z",
+      "finished_at": "2026-10-12T22:24:54.716Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Local model-route tests passed; model compliance is not proven."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Admit only eligible authenticated turns to deduplicated capture",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_user_turn.py",
+        "modules/gateway/src/agentauth/agentcore_capture.py"
+      ],
+      "note": "Prior admission-epoch repair retained; current capture tests passed.",
+      "planStep": {
+        "id": "eligibility",
+        "title": "Learn once from eligible human turns"
+      },
+      "commits": [
+        "0ce9302"
+      ],
+      "started_at": "2026-10-12T22:44:53.461Z",
+      "finished_at": "2026-10-12T23:09:08.100Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior admission-epoch repair retained; current capture tests passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run mounted-route eligible-turn capture scenario with fixed turn fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_agentcore_capture.py",
+        "modules/gateway/tests/agentauth/test_chat_user_turn.py",
+        "modules/gateway/tests/agentauth/test_chat_followup_activation.py"
+      ],
+      "note": "Prior completion retained; capture regressions passed in the current AgentCore run.",
+      "planStep": {
+        "id": "eligibility",
+        "title": "Learn once from eligible human turns"
+      },
+      "commits": [
+        "1011f16"
+      ],
+      "started_at": "2026-10-12T23:09:08.100Z",
+      "finished_at": "2026-10-12T23:09:08.100Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; capture regressions passed in the current AgentCore run."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Reject replayed requests and repeated history in mounted-route tests",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; current AgentCore tests passed.",
+      "planStep": {
+        "id": "eligibility",
+        "title": "Learn once from eligible human turns"
+      },
+      "commits": [
+        "574c279"
+      ],
+      "started_at": "2026-10-12T23:09:08.100Z",
+      "finished_at": "2026-10-12T23:11:31.587Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; current AgentCore tests passed."
+    },
+    {
+      "id": "SCN-02-t3",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Reject internal extraction and recalled text in mounted-route tests",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Local tests passed; live extraction behavior remains unverified.",
+      "planStep": {
+        "id": "eligibility",
+        "title": "Learn once from eligible human turns"
+      },
+      "commits": [
+        "952d6e0",
+        "25818ac",
+        "0078dcb"
+      ],
+      "started_at": "2026-10-12T23:11:31.587Z",
+      "finished_at": "2026-10-12T23:22:11.344Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Local tests passed; live extraction behavior remains unverified."
+    },
+    {
+      "id": "SCN-02-t4",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Reject document instructions and private or ambiguous turns in mounted-route tests",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Local tests passed; the existing limitation for unmarked pasted documents remains.",
+      "planStep": {
+        "id": "eligibility",
+        "title": "Learn once from eligible human turns"
+      },
+      "commits": [
+        "8e3966e",
+        "915ea34",
+        "2f0a9be"
+      ],
+      "started_at": "2026-10-12T23:22:11.344Z",
+      "finished_at": "2026-10-12T23:36:56.628Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Local tests passed; the existing limitation for unmarked pasted documents remains."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Enforce current owner and run authority at capture, processing, recall and management",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; current local tests passed. Not deployed isolation proof.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-owner memory access and mutation"
+      },
+      "commits": [
+        "0dc5a1d"
+      ],
+      "started_at": "2026-10-12T23:36:56.628Z",
+      "finished_at": "2026-10-12T23:47:42.147Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; current local tests passed. Not deployed isolation proof."
+    },
+    {
+      "id": "SCN-03-c-wire",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Bind scoped inspect, correct, export and forget routes to gateway authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/agentcore_management.py",
+        "modules/gateway/src/agentauth/chat_data_routes.py"
+      ],
+      "note": "Prior governance-revision repair retained; current management-route tests passed.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-owner memory access and mutation"
+      },
+      "commits": [
+        "a9b8295"
+      ],
+      "started_at": "2026-10-12T23:47:42.147Z",
+      "finished_at": "2026-10-12T23:55:53.197Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior governance-revision repair retained; current management-route tests passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run mounted-route same-owner management scenario with A/B fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1",
+        "SCN-03-c-wire"
+      ],
+      "files": [],
+      "note": "Mounted management tests passed with mocked service responses.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-owner memory access and mutation"
+      },
+      "commits": [
+        "89c180b"
+      ],
+      "started_at": "2026-10-12T23:55:53.197Z",
+      "finished_at": "2026-10-12T23:55:53.197Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Mounted management tests passed with mocked service responses."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Reject forged actor and store scope in mounted-route tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; current AgentCore negative tests passed.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-owner memory access and mutation"
+      },
+      "commits": [
+        "3dd1c2a"
+      ],
+      "started_at": "2026-10-12T23:47:42.147Z",
+      "finished_at": "2026-10-12T23:47:42.147Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; current AgentCore negative tests passed."
+    },
+    {
+      "id": "SCN-03-t3",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Reject revoked runs and foreign query, correction and deletion without enumeration",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1",
+        "SCN-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; current local authority and management tests passed.",
+      "planStep": {
+        "id": "authority",
+        "title": "Prevent cross-owner memory access and mutation"
+      },
+      "commits": [
+        "11c76ed"
+      ],
+      "started_at": "2026-10-12T23:55:53.197Z",
+      "finished_at": "2026-10-12T23:58:51.787Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; current local authority and management tests passed."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Persist idempotent capture receipts and restartable processing states",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; current AgentCore tests passed. Deployment was not checked.",
+      "planStep": {
+        "id": "durability",
+        "title": "Keep capture durable and report availability honestly"
+      },
+      "commits": [
+        "1db7745"
+      ],
+      "started_at": "2026-10-12T23:58:51.787Z",
+      "finished_at": "2026-10-13T00:14:24.569Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; current AgentCore tests passed. Deployment was not checked."
+    },
+    {
+      "id": "SCN-04-c-wire",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Apply bounded recall-outage policy on the model response path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Model-route outage tests passed after the fixture-isolation repair.",
+      "planStep": {
+        "id": "durability",
+        "title": "Keep capture durable and report availability honestly"
+      },
+      "commits": [
+        "a5105c1"
+      ],
+      "started_at": "2026-10-13T00:14:24.569Z",
+      "finished_at": "2026-10-13T00:24:56.746Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Model-route outage tests passed after the fixture-isolation repair."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run mounted-route capture and status scenario with injected failure stages",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1",
+        "SCN-04-c-wire"
+      ],
+      "files": [],
+      "note": "Current capture and status tests passed.",
+      "planStep": {
+        "id": "durability",
+        "title": "Keep capture durable and report availability honestly"
+      },
+      "commits": [
+        "2827dbd"
+      ],
+      "started_at": "2026-10-13T00:24:56.746Z",
+      "finished_at": "2026-10-13T00:24:56.746Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Current capture and status tests passed."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Verify crash and retry resume one durable capture in container tests",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Local Moto processing verification retained; not deployed-container proof.",
+      "planStep": {
+        "id": "durability",
+        "title": "Keep capture durable and report availability honestly"
+      },
+      "commits": [
+        "7d0e6f5"
+      ],
+      "started_at": "2026-10-13T00:14:24.569Z",
+      "finished_at": "2026-10-13T00:14:24.569Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Local Moto processing verification retained; not deployed-container proof."
+    },
+    {
+      "id": "SCN-04-t3",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Distinguish delayed visibility, failure and AgentCore outage in mounted-route tests",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1",
+        "SCN-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_agentcore_capture_status.py"
+      ],
+      "note": "Current capture-status and model-route outage regressions passed.",
+      "planStep": {
+        "id": "durability",
+        "title": "Keep capture durable and report availability honestly"
+      },
+      "commits": [
+        "fd2690e",
+        "f50b3da"
+      ],
+      "started_at": "2026-10-13T00:24:56.746Z",
+      "finished_at": "2026-10-13T00:33:36.146Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Current capture-status and model-route outage regressions passed."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Give explicit corrections and deletion fences precedence over stale inference",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/agentcore_capture.py",
+        "modules/gateway/src/agentauth/agentcore_governance.py",
+        "modules/gateway/src/agentauth/agentcore_management.py"
+      ],
+      "note": "Prior repairs retained; current local governance regressions passed.",
+      "planStep": {
+        "id": "governance",
+        "title": "Keep corrections and deletions authoritative"
+      },
+      "commits": [
+        "b4b4be7"
+      ],
+      "started_at": "2026-10-13T00:33:36.146Z",
+      "finished_at": "2026-10-13T00:44:14.902Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Prior repairs retained; current local governance regressions passed."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Run mounted-route correction and deletion scenario with fixed epochs",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_agentcore_capture_status.py"
+      ],
+      "note": "Current correction, receipt and stale-mutation tests passed.",
+      "planStep": {
+        "id": "governance",
+        "title": "Keep corrections and deletions authoritative"
+      },
+      "commits": [
+        "87f5066"
+      ],
+      "started_at": "2026-10-13T00:44:14.902Z",
+      "finished_at": "2026-10-13T00:44:14.902Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Current correction, receipt and stale-mutation tests passed."
+    },
+    {
+      "id": "SCN-05-t2",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Suppress delayed captures and cached recall after correction or deletion",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_agentcore_capture.py"
+      ],
+      "note": "Current capture-fencing and stale-recall tests passed.",
+      "planStep": {
+        "id": "governance",
+        "title": "Keep corrections and deletions authoritative"
+      },
+      "commits": [
+        "68ed6c6"
+      ],
+      "started_at": "2026-10-13T00:44:14.902Z",
+      "finished_at": "2026-10-13T00:47:50.104Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Current capture-fencing and stale-recall tests passed."
+    },
+    {
+      "id": "SCN-05-t3",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Reject re-learning from replayed old Crew prompts in mounted-route tests",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [],
+      "note": "Current capture and model-route replay tests passed.",
+      "planStep": {
+        "id": "governance",
+        "title": "Keep corrections and deletions authoritative"
+      },
+      "commits": [
+        "89435f7"
+      ],
+      "started_at": "2026-10-13T00:47:50.104Z",
+      "finished_at": "2026-10-13T00:54:41.330Z",
+      "run_id": "orch:92f11f31-d44e-5c0d-b63b-82c69f9014f1",
+      "attempt": 1,
+      "checkpoint_note": "Current capture and model-route replay tests passed."
+    },
+    {
+      "id": "SCN-06-c1",
+      "kind": "code",
+      "criterion": "SCN-06",
+      "title": "Dry-run scoped legacy migration with quarantine, journal and rollback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/agentcore_migration.py",
+        "modules/gateway/src/agentauth/chat_data_routes.py"
+      ],
+      "note": "Prior completion retained; local migration tests passed. No live import or cleanup performed.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Migrate scoped legacy data without breaking model behavior"
+      },
+      "commits": [
+        "f131267"
+      ],
+      "started_at": "2026-10-13T01:09:32.483Z",
+      "finished_at": "2026-10-13T01:18:11.224Z",
+      "run_id": "orch:78fe5a18-a833-5927-b85a-3a910c40e378",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained; local migration tests passed. No live import or cleanup performed."
+    },
+    {
+      "id": "SCN-06-c-wire",
+      "kind": "code",
+      "criterion": "SCN-06",
+      "title": "Preserve model protocol, bounded context and cost attribution across adapters",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_model_execution.py"
+      ],
+      "note": "Prior implementation and protocol verification retained. AgentCore service costs remain unmeasured.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Migrate scoped legacy data without breaking model behavior"
+      },
+      "commits": [
+        "18c62de"
+      ],
+      "started_at": "2026-10-13T01:18:11.224Z",
+      "finished_at": "2026-10-13T01:26:20.677Z",
+      "run_id": "orch:78fe5a18-a833-5927-b85a-3a910c40e378",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and protocol verification retained. AgentCore service costs remain unmeasured."
+    },
+    {
+      "id": "SCN-06-t1",
+      "kind": "test",
+      "criterion": "SCN-06",
+      "title": "Run mounted-route scoped migration scenario with owner fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_agentcore_migration.py"
+      ],
+      "note": "Local migration tests passed in the current AgentCore suite.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Migrate scoped legacy data without breaking model behavior"
+      },
+      "started_at": "2026-10-13T01:18:11.224Z",
+      "finished_at": "2026-10-13T01:18:11.224Z",
+      "run_id": "orch:78fe5a18-a833-5927-b85a-3a910c40e378",
+      "attempt": 1,
+      "checkpoint_note": "Local migration tests passed in the current AgentCore suite."
+    },
+    {
+      "id": "SCN-06-t2",
+      "kind": "test",
+      "criterion": "SCN-06",
+      "title": "Quarantine ambiguous ownership and prevent rollback resurrection in migration tests",
+      "status": "done",
+      "covers": [
+        "SCN-06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_agentcore_migration.py"
+      ],
+      "note": "Local migration-negative tests passed in the current AgentCore suite.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Migrate scoped legacy data without breaking model behavior"
+      },
+      "started_at": "2026-10-13T01:18:11.224Z",
+      "finished_at": "2026-10-13T01:18:11.224Z",
+      "run_id": "orch:78fe5a18-a833-5927-b85a-3a910c40e378",
+      "attempt": 1,
+      "checkpoint_note": "Local migration-negative tests passed in the current AgentCore suite."
+    },
+    {
+      "id": "SCN-06-t3",
+      "kind": "test",
+      "criterion": "SCN-06",
+      "title": "Verify tools, streams, cancel, bounded context and costs in container scenario",
+      "status": "done",
+      "covers": [
+        "SCN-06-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_model_execution.py",
+        "modules/gateway/tests/agentauth/test_chat_model_stream.py"
+      ],
+      "note": "Prior local execution/stream evidence retained; not deployed-container or service-cost proof.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Migrate scoped legacy data without breaking model behavior"
+      },
+      "started_at": "2026-10-13T01:26:20.677Z",
+      "finished_at": "2026-10-13T01:26:20.677Z",
+      "run_id": "orch:78fe5a18-a833-5927-b85a-3a910c40e378",
+      "attempt": 1,
+      "checkpoint_note": "Prior local execution/stream evidence retained; not deployed-container or service-cost proof."
+    },
+    {
+      "id": "SCN-07-c1",
+      "kind": "code",
+      "criterion": "SCN-07",
+      "title": "Expose scoped service receipts and coverage for operator verification",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/agentcore_management.py",
+        "modules/gateway/src/agentauth/chat_data_routes.py",
+        "modules/gateway/docs/agentcore-memory-operator-handoff.md"
+      ],
+      "note": "Prior completion retained; current receipt tests passed. Live proof remains with #7217.",
+      "planStep": {
+        "id": "live",
+        "title": "Hand off reproducible live acceptance to the authorized operator"
+      },
+      "commits": [
+        "bd994d8"
+      ],
+      "started_at": "2026-10-13T01:26:20.677Z",
+      "finished_at": "2026-10-13T01:37:26.418Z",
+      "run_id": "orch:78fe5a18-a833-5927-b85a-3a910c40e378",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; current receipt tests passed. Live proof remains with #7217."
+    },
+    {
+      "id": "SCN-07-t1",
+      "kind": "test",
+      "criterion": "SCN-07",
+      "title": "Verify live cross-assistant recall against service and gateway receipts",
+      "status": "blocked",
+      "covers": [
+        "SCN-07-c1"
+      ],
+      "files": [],
+      "note": "Not run. The #7217 operator requires an authorized private target, fixtures and budgets. Separate from this merge decision.",
+      "planStep": {
+        "id": "live",
+        "title": "Hand off reproducible live acceptance to the authorized operator"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. The #7217 operator requires an authorized private target, fixtures and budgets. Separate from this merge decision."
+    },
+    {
+      "id": "SCN-07-t2",
+      "kind": "test",
+      "criterion": "SCN-07",
+      "title": "Verify live cross-user denial and correction/deletion against service receipts",
+      "status": "blocked",
+      "covers": [
+        "SCN-07-c1"
+      ],
+      "files": [],
+      "note": "Not run. The #7217 operator requires an authorized private target, fixtures and budgets. Separate from this merge decision.",
+      "planStep": {
+        "id": "live",
+        "title": "Hand off reproducible live acceptance to the authorized operator"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. The #7217 operator requires an authorized private target, fixtures and budgets. Separate from this merge decision."
+    },
+    {
+      "id": "SCN-07-t0",
+      "kind": "test",
+      "criterion": "SCN-07",
+      "title": "Verify owner-scoped operation receipts and coverage through mounted gateway routes",
+      "status": "done",
+      "covers": [
+        "SCN-07-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_agentcore_capture_status.py",
+        "modules/gateway/tests/agentauth/test_agentcore_management_route.py"
+      ],
+      "note": "Mounted receipt and management tests passed in the current 108-test AgentCore run.",
+      "planStep": {
+        "id": "live",
+        "title": "Hand off reproducible live acceptance to the authorized operator"
+      },
+      "started_at": "2026-10-13T01:37:26.418Z",
+      "finished_at": "2026-10-13T01:37:26.418Z",
+      "run_id": "orch:78fe5a18-a833-5927-b85a-3a910c40e378",
+      "attempt": 1,
+      "checkpoint_note": "Mounted receipt and management tests passed in the current 108-test AgentCore run."
+    },
+    {
+      "id": "CI-format",
+      "kind": "code",
+      "criterion": "Required gateway Lint check",
+      "title": "Make the gateway pass its required formatting check without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/agentcore_authority.py",
+        "modules/gateway/src/agentauth/agentcore_capture.py",
+        "modules/gateway/src/agentauth/agentcore_management.py",
+        "modules/gateway/src/agentauth/chat_data_routes.py",
+        "modules/gateway/src/agentauth/chat_model.py",
+        "modules/gateway/src/agentauth/chat_turn_completion.py",
+        "modules/gateway/tests/agentauth/test_agentcore_capture.py",
+        "modules/gateway/tests/agentauth/test_agentcore_recall.py"
+      ],
+      "note": "Prior formatting repair retained. Gateway-wide Ruff lint and formatting checks passed again; 1,894 files were already formatted.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing memory behavior"
+      },
+      "started_at": "2026-10-13T04:46:44.966Z",
+      "finished_at": "2026-10-13T04:46:44.966Z",
+      "run_id": "9be56b15-781c-55d0-a2f3-71ad5ef4497e",
+      "attempt": 1,
+      "checkpoint_note": "Prior formatting repair retained. Gateway-wide Ruff lint and formatting checks passed again; 1,894 files were already formatted."
+    },
+    {
+      "id": "CI-fixture-isolation",
+      "kind": "test",
+      "criterion": "Required gateway Test shard 2 and Test shard 3",
+      "title": "Keep Crew fixtures local to memory-route tests and eliminate cross-test database collisions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/agentauth/test_agentcore_model_route.py"
+      ],
+      "note": "Reproduced DynamoDB table and SQL organization collisions caused by global fixture registration. Replaced it with module-local fixture aliases without changing assertions. Both full-collection regressions passed; focused route/history tests: 85 passed; AgentCore tests: 108 passed; shard 2: 567 passed; shard 3: 565 passed. Shards were run from modules/gateway using uv run --no-sync pytest tests/ -q",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required gateway checks without changing memory behavior"
+      },
+      "started_at": "2026-10-13T05:29:16.028Z",
+      "finished_at": "2026-10-13T05:29:16.028Z",
+      "run_id": "9be56b15-781c-55d0-a2f3-71ad5ef4497e",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced DynamoDB table and SQL organization collisions caused by global fixture registration. Replaced it with module-local fixture aliases without changing assertions. Both full-collection regressions passed; focused route/history tests: 85 passed; AgentCore tests: 108 passed; shard 2: 567 passed; shard 3: 565 passed. Shards were run from modules/gateway using uv run --no-sync pytest tests/ -q"
+    }
+  ]
+}

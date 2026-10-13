@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import rfc8785
 from starlette.concurrency import run_in_threadpool
 
+from src.agentauth.agentcore_recall import RECALLED_CONTEXT_END, RECALLED_CONTEXT_START
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError
 from src.agentauth.chat_model_journal import ChatModelJournal
 from src.agentauth.chat_model_json import canonical_model_json
@@ -158,7 +159,7 @@ class ChatModelExecution:
                 except asyncio.CancelledError:
                     pass
 
-    async def execute(self, *, launch, operation_id, model_id, request, authorize, on_event=None, crew_identity=None):
+    async def execute(self, *, launch, operation_id, model_id, request, authorize, on_event=None, crew_identity=None, recalled_request=None):
         if bool(launch.session_run_id) != (crew_identity is not None) or (
             crew_identity is not None and crew_identity.root_human_id != launch.user_id
         ):
@@ -170,6 +171,61 @@ class ChatModelExecution:
         if len(encoded) > 65536:
             raise ChatAuthorizationRefusedError("chat model request exceeds frame bound")
         request = json.loads(encoded)
+        if recalled_request is None:
+            provider_request = request
+        else:
+            try:
+                provider_encoded = canonical_model_json(recalled_request)
+            except rfc8785.CanonicalizationError as error:
+                raise ChatAuthorizationRefusedError("recalled model request is not canonical JSON") from error
+            if len(provider_encoded) > 65536:
+                raise ChatAuthorizationRefusedError("recalled model request exceeds frame bound")
+            provider_request = json.loads(provider_encoded)
+            original_messages = request.get("messages")
+            recalled_messages = provider_request.get("messages")
+            if (
+                {key: value for key, value in provider_request.items() if key != "messages"}
+                != {key: value for key, value in request.items() if key != "messages"}
+                or not isinstance(original_messages, list)
+                or not isinstance(recalled_messages, list)
+                or len(original_messages) != len(recalled_messages)
+                or not original_messages
+                or not isinstance(original_messages[-1], dict)
+                or not isinstance(recalled_messages[-1], dict)
+                or original_messages[:-1] != recalled_messages[:-1]
+                or original_messages[-1].get("role") != "user"
+                or {key: value for key, value in original_messages[-1].items() if key != "content"}
+                != {key: value for key, value in recalled_messages[-1].items() if key != "content"}
+            ):
+                raise ChatAuthorizationRefusedError("recalled model request changed protocol")
+            original_content = original_messages[-1].get("content")
+            recalled_content = recalled_messages[-1].get("content")
+            if (
+                isinstance(original_content, str)
+                and original_content
+                and isinstance(recalled_content, str)
+                and recalled_content.endswith(original_content)
+            ):
+                prefix = recalled_content[: -len(original_content)]
+            elif (
+                isinstance(original_content, list)
+                and isinstance(recalled_content, list)
+                and len(recalled_content) == len(original_content) + 1
+                and recalled_content[1:] == original_content
+                and isinstance(recalled_content[0], dict)
+                and set(recalled_content[0]) == {"type", "text"}
+                and recalled_content[0]["type"] == "text"
+            ):
+                prefix = recalled_content[0]["text"]
+            else:
+                raise ChatAuthorizationRefusedError("recalled model request changed user turn")
+            if (
+                not isinstance(prefix, str)
+                or not prefix.startswith(RECALLED_CONTEXT_START)
+                or not prefix.endswith(f"\n{RECALLED_CONTEXT_END}\n\n")
+                or len(prefix) > 1400 + len(RECALLED_CONTEXT_END) + 3
+            ):
+                raise ChatAuthorizationRefusedError("recalled model context invalid")
         operation = await run_in_threadpool(
             self.journal.claim,
             launch,
@@ -201,7 +257,7 @@ class ChatModelExecution:
                 context._crew_root_human_id = crew_identity.root_human_id
                 context._crew_root_run_id = crew_identity.run_id
             binding = {"model_id": model_id, "transport": "anthropic_messages"}
-            quote = await quote_request(json.dumps({"model": model_id, **request}, separators=(",", ":")).encode(), "/v1/messages")
+            quote = await quote_request(json.dumps({"model": model_id, **provider_request}, separators=(",", ":")).encode(), "/v1/messages")
             posture = await self.enforcement.prepare_enforcement_context(context, launch.run_id)
             if posture is not None and not posture.allowed:
                 raise ChatAuthorizationRefusedError("chat model budget unavailable")
@@ -247,7 +303,7 @@ class ChatModelExecution:
                 identity=identity,
                 binding=binding,
                 target=target,
-                request=request,
+                request=provider_request,
                 operation_id=accounting_id,
                 authorize=authorize,
                 on_event=on_event,

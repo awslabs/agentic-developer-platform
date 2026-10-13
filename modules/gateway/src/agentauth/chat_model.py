@@ -1,17 +1,22 @@
 """Per-launch model authority for a registered chat root and verified chat pod."""
 
+import asyncio
 import hashlib
 import json
+import os
 import secrets
 from datetime import UTC, datetime
-from functools import lru_cache
+from functools import lru_cache, partial
 
+from anyio.to_thread import run_sync
+from botocore.config import Config
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 
+from src.agentauth.agentcore_recall import AgentCoreRecall, RecallUnavailableError, insert_recalled_context, recallable_user_message
 from src.agentauth.bootstrap import BootstrapRefusedError, envelope_digest
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError, Identifier, require_sandbox_run
 from src.agentauth.chat_data_routes import bearer, contract_errors
@@ -297,6 +302,98 @@ async def sandbox_tool_event(
     return JSONResponse({"accepted": True}, headers={"Cache-Control": "no-store"})
 
 
+def agentcore_recall():
+    keys = ("ADP_AGENTCORE_MEMORY_ID", "ADP_AGENTCORE_MEMORY_STRATEGY_ID", "ADP_AGENTCORE_MEMORY_REGION", "ADP_AGENTCORE_NAMESPACE_KEY")
+    memory_id, strategy_id, region, secret = (os.environ.get(key, "") for key in keys)
+    if not any((memory_id, strategy_id, region, secret)):
+        return None
+    if not all((memory_id, strategy_id, region, secret)) or (os.environ.get("AWS_REGION") and os.environ["AWS_REGION"] != region):
+        raise ChatAuthorizationUnavailableError("memory target unconfigured")
+    try:
+        key = bytes.fromhex(secret)
+    except ValueError:
+        raise ChatAuthorizationUnavailableError("memory namespace key invalid") from None
+    if len(key) < 32:
+        raise ChatAuthorizationUnavailableError("memory namespace key invalid")
+    import boto3
+
+    return AgentCoreRecall(
+        boto3.client(
+            "bedrock-agentcore", region_name=region, config=Config(connect_timeout=0.2, read_timeout=0.25, retries={"total_max_attempts": 1})
+        ),
+        memory_id=memory_id,
+        strategy_id=strategy_id,
+        namespace_key=key,
+    )
+
+
+RECALL_TIMEOUT_SECONDS = 0.35
+
+
+def recall_outage(model_request):
+    if os.environ.get("ADP_AGENTCORE_RECALL_OUTAGE_POLICY") == "degrade":
+        return model_request, "unavailable"
+    raise ChatAuthorizationUnavailableError("memory recall unavailable")
+
+
+async def recalled_model_request(body, authority, capabilities, token, launch, model_request):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + RECALL_TIMEOUT_SECONDS
+    try:
+        provider = await asyncio.wait_for(run_sync(agentcore_recall, abandon_on_cancel=True), timeout=RECALL_TIMEOUT_SECONDS)
+    except (RecallUnavailableError, TimeoutError):
+        return recall_outage(model_request)
+    if provider is None:
+        return model_request, "unavailable"
+    now = int(datetime.now(UTC).timestamp())
+    await run_in_threadpool(capabilities.verify, token, run_id=launch.run_id, session_id=launch.session_id, operation="memory.search", now=now)
+    header = await run_in_threadpool(
+        lambda: authority.context_table.get_item(Key={"PK": f"session#{launch.session_id}", "SK": "header"}, ConsistentRead=True).get("Item")
+    )
+    owner = (launch.tenant_id, launch.team_id, launch.user_id)
+    if not header or not _owns_context_row(header, owner):
+        raise ChatAuthorizationUnavailableError("memory session ownership unavailable")
+    if header.get("memoryPrivacy") != "shared" or header.get("memoryConsent") is not True:
+        return model_request, "skipped"
+    reference, _ = await run_in_threadpool(_accepted_turn, authority, launch)
+    message = await run_in_threadpool(
+        lambda: authority.context_table.get_item(Key={"PK": f"session#{launch.session_id}", "SK": f"msg#{reference}"}, ConsistentRead=True).get(
+            "Item"
+        )
+    )
+    if not message or not _owns_context_row(message, owner) or message.get("role") != "user":
+        raise ChatAuthorizationUnavailableError("memory user turn unavailable")
+    if message.get("parts") or not isinstance(message.get("content"), str) or not message["content"].strip():
+        return model_request, "skipped"
+    if not recallable_user_message(model_request["messages"][-1]):
+        return model_request, "skipped"
+    try:
+        recalled = await asyncio.wait_for(
+            run_sync(
+                partial(provider.retrieve, capabilities, token, authority=authority, run_id=body.run_id, query=message["content"], now=now),
+                abandon_on_cancel=True,
+            ),
+            timeout=max(0, deadline - loop.time()),
+        )
+    except (RecallUnavailableError, TimeoutError):
+        await run_in_threadpool(capabilities.verify, token, run_id=launch.run_id, session_id=launch.session_id, operation="memory.search", now=now)
+        current = await run_in_threadpool(
+            lambda: authority.context_table.get_item(Key={"PK": f"session#{launch.session_id}", "SK": "header"}, ConsistentRead=True).get("Item")
+        )
+        if not current or not _owns_context_row(current, owner):
+            raise ChatAuthorizationUnavailableError("memory session ownership unavailable")
+        if current.get("memoryPrivacy") != "shared" or current.get("memoryConsent") is not True:
+            return model_request, "skipped"
+        return recall_outage(model_request)
+    current = await run_in_threadpool(
+        lambda: authority.context_table.get_item(Key={"PK": f"session#{launch.session_id}", "SK": "header"}, ConsistentRead=True).get("Item")
+    )
+    if not current or not _owns_context_row(current, owner) or current.get("memoryPrivacy") != "shared" or current.get("memoryConsent") is not True:
+        return model_request, "skipped"
+    augmented = insert_recalled_context(model_request, recalled["context"])
+    return augmented, "skipped" if augmented is model_request and recalled["context"] else recalled["status"]
+
+
 @router.post("/v1/chat/model/invoke")
 @contract_errors
 async def sandbox_model_invoke(
@@ -324,32 +421,39 @@ async def sandbox_model_invoke(
             raise ChatAuthorizationRefusedError("chat model lease changed")
         await run_in_threadpool(_accepted_turn, authority, launch)
 
+    base_request = body.request.model_dump(exclude_none=True)
+    model_request, memory_coverage = await recalled_model_request(body, authority, services[1], token, launch, base_request)
+    recalled_kwargs = {"recalled_request": model_request} if model_request is not base_request else {}
     relay = await ChatDeliveryRelay.create(authority, launch, body.operation_id, authorize) if body.deliver_response else None
 
     if request.headers.get("accept") == MEDIA_TYPE:
         await authorize()
-        return model_stream_response(
+        response = model_stream_response(
             ChatModelExecution(authority, db),
             crew_identity=crew_identity,
             launch=launch,
             operation_id=body.operation_id,
             model_id=result["model_policy"]["decision"]["resolved_model_id"],
-            request=body.request.model_dump(exclude_none=True),
+            request=base_request,
             authorize=authorize,
+            **recalled_kwargs,
             on_event=relay.model_event if relay else None,
         )
 
+        response.headers["X-ADP-Memory-Coverage"] = memory_coverage
+        return response
     receipt = await ChatModelExecution(authority, db).execute(
         crew_identity=crew_identity,
         launch=launch,
         operation_id=body.operation_id,
         model_id=result["model_policy"]["decision"]["resolved_model_id"],
-        request=body.request.model_dump(exclude_none=True),
+        request=base_request,
         authorize=authorize,
+        **recalled_kwargs,
         on_event=relay.model_event if relay else None,
     )
     await authorize()
-    return JSONResponse(receipt, headers={"Cache-Control": "no-store"})
+    return JSONResponse(receipt, headers={"Cache-Control": "no-store", "X-ADP-Memory-Coverage": memory_coverage})
 
 
 class SandboxNextTurnRequest(BaseModel):

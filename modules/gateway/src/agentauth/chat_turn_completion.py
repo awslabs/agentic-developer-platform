@@ -9,6 +9,7 @@ from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import BotoCoreError, ClientError
 
 from src.agentauth import chat_delivery
+from src.agentauth.agentcore_capture import eligible_capture
 from src.agentauth.chat_admission import _encoded
 from src.agentauth.chat_authority import ChatSessionLease
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError, ChatLaunchStore
@@ -57,10 +58,18 @@ def complete_delivered_turn(authority, capabilities, body, *, now, persistent=Fa
         ]
 
     binding = {field: terminal[field] for field in ("run_id", "session_id", "attempt", "lease_generation", "sandbox_uid")}
-    return complete_owner_delivery(authority, terminal, item, binding, first_completion_checks, now=now)
+    return complete_owner_delivery(
+        authority,
+        terminal,
+        item,
+        binding,
+        first_completion_checks,
+        capture=lambda: eligible_capture(writer, launch, terminal, now=now),
+        now=now,
+    )
 
 
-def complete_owner_delivery(authority, terminal, item, binding, first_completion_checks, *, now):
+def complete_owner_delivery(authority, terminal, item, binding, first_completion_checks, *, now, capture=None):
     store = authority.store
     queue_receipt = (item or {}).get("queue_message_id", {}).get("S")
     if item is None or item.get("status") != {"S": "queued"} or not isinstance(queue_receipt, str) or not 1 <= len(queue_receipt) <= 128:
@@ -78,6 +87,25 @@ def complete_owner_delivery(authority, terminal, item, binding, first_completion
     if "completion_receipt" in item or "completion_pending" in item:
         previous = TypeDeserializer().deserialize(item.get("completion_receipt", item.get("completion_pending")))
         completed_at = previous.get("completed_at") if isinstance(previous, dict) else None
+        previous_capture = previous.get("memory_capture") if isinstance(previous, dict) else None
+        if previous_capture is not None:
+            capture_id = previous_capture.get("receipt_id") if isinstance(previous_capture, dict) else None
+            if (
+                not isinstance(capture_id, str)
+                or len(capture_id) != 64
+                or any(character not in "0123456789abcdef" for character in capture_id)
+                or previous_capture != {"status": "captured_for_processing", "receipt_id": capture_id}
+            ):
+                raise ChatAuthorizationUnavailableError("chat capture receipt inconsistent")
+            record = authority.context_table.get_item(Key={"PK": f"memory-capture#{capture_id}", "SK": "capture"}, ConsistentRead=True).get("Item")
+            if (
+                not record
+                or record.get("receiptId") != capture_id
+                or record.get("runId") != binding["run_id"]
+                or record.get("sessionId") != binding["session_id"]
+            ):
+                raise ChatAuthorizationUnavailableError("chat capture receipt unavailable")
+            receipt["memory_capture"] = previous_capture
         if (
             isinstance(completed_at, bool)
             or not isinstance(completed_at, int | Decimal)
@@ -107,6 +135,11 @@ def complete_owner_delivery(authority, terminal, item, binding, first_completion
         raise ChatAuthorizationUnavailableError("chat owner storage unavailable")
     try:
         checks = first_completion_checks()
+        capture_candidate = capture() if capture is not None else None
+        if capture_candidate is not None:
+            capture_checks, capture_receipt = capture_candidate
+            checks.extend(capture_checks)
+            receipt["memory_capture"] = capture_receipt
         row = sessions.get_item(Key={"session_id": delivery.session_id}, ConsistentRead=True).get("Item", {})
         thread = row.get("threads", {}).get(delivery.thread_id, {})
         checked_at = int(time.time())

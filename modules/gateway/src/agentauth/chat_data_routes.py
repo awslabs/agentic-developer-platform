@@ -7,15 +7,17 @@ import os
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from functools import lru_cache
+from functools import lru_cache, partial
+from types import SimpleNamespace
 from typing import Annotated, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from anyio.to_thread import run_sync
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
@@ -26,6 +28,10 @@ from starlette.responses import JSONResponse, Response
 
 from src.activity.chat_work import read_work
 from src.activity.routes import get_activity_service
+from src.agentauth.agentcore_authority import shared_owner_header
+from src.agentauth.agentcore_governance import MemoryGovernanceConflictError, advance_owner_state, mutation_retry_epoch, owner_state
+from src.agentauth.agentcore_management import AgentCoreManagement, MemoryManagementUnavailableError, MemoryRevisionConflictError
+from src.agentauth.agentcore_migration import LegacyMemoryMigration
 from src.agentauth.bootstrap import BootstrapRefusedError, envelope_digest
 from src.agentauth.chat_admission import PERSISTENT_LEASE_SECONDS, admit, renew_lease, root_identity
 from src.agentauth.chat_artifact import (
@@ -128,6 +134,10 @@ def contract_errors(function):
             raise HTTPException(409, detail={"error": "chat_history_conflict"}, headers={"Cache-Control": "no-store"}) from None
         except ChatMemoryConflictError:
             raise HTTPException(409, detail={"error": "chat_memory_conflict"}, headers={"Cache-Control": "no-store"}) from None
+        except (MemoryRevisionConflictError, MemoryGovernanceConflictError):
+            raise HTTPException(409, detail={"error": "memory_revision_conflict"}, headers={"Cache-Control": "no-store"}) from None
+        except MemoryManagementUnavailableError:
+            raise HTTPException(503, detail={"error": "agentcore_memory_unavailable"}, headers={"Cache-Control": "no-store"}) from None
         except ChatDraftConflictError:
             raise HTTPException(409, detail={"error": "chat_draft_conflict"}, headers={"Cache-Control": "no-store"}) from None
         except ChatArtifactConflictError:
@@ -237,6 +247,16 @@ class MemoryWriteRequest(MemoryWrite):
 
 class MemorySearchRequest(MemorySearch):
     run_id: Identifier
+
+
+class AgentCoreRevisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class AgentCoreCorrectionRequest(AgentCoreRevisionRequest):
+    text: str = Field(min_length=1, max_length=2000)
 
 
 class DraftWriteRequest(HistoryRequest, DraftWrite):
@@ -667,6 +687,271 @@ async def compact_history(body: HistoryCompactionRequest, token: Capability, ser
     writer = ChatHistoryCompactor(authority, ChatHistoryStore(authority.context_table, capabilities))
     write = HistoryCompaction.model_validate(body.model_dump(exclude={"run_id", "session_id"}))
     result = await run_in_threadpool(writer.compact, token, run_id=body.run_id, session_id=body.session_id, write=write, now=clock())
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+async def _agentcore_management(session_id, user, table, services, db):
+    await chat_history.owned_session(session_id, user, table, db)
+    authority, _ = services
+    owner = type("MemoryOwner", (), {"tenant_id": user.org_id, "team_id": user.team_id or "", "user_id": user.user_id, "session_id": session_id})()
+    await run_in_threadpool(shared_owner_header, authority.context_table, owner)
+    from src.agentauth.chat_model import agentcore_recall
+
+    provider = await run_in_threadpool(agentcore_recall)
+    if provider is None:
+        raise MemoryManagementUnavailableError("memory target unconfigured")
+    return AgentCoreManagement(provider), provider.owner_namespace(owner)
+
+
+@router.get("/chat/sessions/{session_id}/agentcore-memory/migration", dependencies=[Depends(enabled)])
+@contract_errors
+async def inspect_legacy_memory_migration(
+    session_id: str,
+    limit: int = Query(default=25, ge=1, le=25),
+    cursor: str | None = None,
+    user: TokenContext = Depends(get_current_user),
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    memory=Depends(memory_table),
+    db: AsyncSession = Depends(get_db),
+):
+    manager, _ = await _agentcore_management(session_id, user, table, services, db)
+    owner = SimpleNamespace(tenant_id=user.org_id, team_id=user.team_id or "", user_id=user.user_id, session_id=session_id)
+    report = await run_in_threadpool(
+        LegacyMemoryMigration(memory, services[0].context_table, manager.provider, services[1]).inventory,
+        owner,
+        now=clock(),
+        limit=limit,
+        cursor=cursor,
+    )
+    return JSONResponse(
+        {"counts": report["counts"], "next_cursor": report["next_cursor"], "status": "dry_run"}, headers={"Cache-Control": "no-store"}
+    )
+
+
+def _advance_owner_memory_epoch(table, user, session_id):
+    try:
+        table.update_item(
+            Key={"PK": f"session#{session_id}", "SK": "header"},
+            UpdateExpression="ADD memoryEpoch :one",
+            ConditionExpression=(
+                "tenantId = :tenant AND teamId = :team AND ownerUserId = :user AND memoryPrivacy = :shared AND memoryConsent = :allowed"
+            ),
+            ExpressionAttributeValues={
+                ":one": 1,
+                ":tenant": user.org_id,
+                ":team": user.team_id or "",
+                ":user": user.user_id,
+                ":shared": "shared",
+                ":allowed": True,
+            },
+        )
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            raise ChatAuthorizationRefusedError("memory scope refused") from None
+        raise
+
+
+def _governed_mutation(table, user, session_id, kind, record_id, revision, text=None):
+    owner = SimpleNamespace(tenant_id=user.org_id, team_id=user.team_id or "", user_id=user.user_id, session_id=session_id)
+    shared_owner_header(table, owner)
+    prior = owner_state(table, owner)["fences"].get(record_id)
+    retry_epoch = mutation_retry_epoch(prior, record_id, revision, kind, text)
+    if retry_epoch is not None:
+        return retry_epoch
+    _advance_owner_memory_epoch(table, user, session_id)
+    return advance_owner_state(table, owner, record_id, revision, kind, text)
+
+
+@router.get("/chat/sessions/{session_id}/agentcore-memory/captures/{receipt_id}", dependencies=[Depends(enabled)])
+@contract_errors
+async def agentcore_capture_status(
+    session_id: Identifier,
+    receipt_id: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")],
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+):
+    await chat_history.owned_session(session_id, user, table, db)
+    authority, _ = services
+    owner = SimpleNamespace(tenant_id=user.org_id, team_id=user.team_id or "", user_id=user.user_id, session_id=session_id)
+    await run_in_threadpool(shared_owner_header, authority.context_table, owner)
+    capture = await run_in_threadpool(
+        lambda: authority.context_table.get_item(Key={"PK": f"memory-capture#{receipt_id}", "SK": "capture"}, ConsistentRead=True).get("Item")
+    )
+    if not capture or any(
+        capture.get(field) != expected
+        for field, expected in (
+            ("receiptId", receipt_id),
+            ("tenantId", user.org_id),
+            ("teamId", user.team_id or ""),
+            ("ownerUserId", user.user_id),
+            ("sessionId", session_id),
+        )
+    ):
+        raise ChatAuthorizationRefusedError("memory receipt refused")
+    capture_epoch = capture.get("ownerEpoch")
+    if isinstance(capture_epoch, bool) or not isinstance(capture_epoch, int | Decimal) or capture_epoch < 0 or int(capture_epoch) != capture_epoch:
+        raise MemoryManagementUnavailableError("memory capture epoch unavailable")
+    capture_epoch = int(capture_epoch)
+    await chat_history.owned_session(session_id, user, table, db)
+    await run_in_threadpool(shared_owner_header, authority.context_table, owner)
+    state = capture.get("status")
+    if state == "submitted" and (not isinstance(capture.get("serviceEventId"), str) or not capture["serviceEventId"]):
+        raise MemoryManagementUnavailableError("memory service receipt unavailable")
+    if state not in ("pending", "processing", "submitted", "failed"):
+        raise MemoryManagementUnavailableError("memory receipt unavailable")
+    phase = {"pending": "captured", "processing": "processing", "submitted": "event_accepted", "failed": "failed"}[state]
+    result_status = "failed" if state == "failed" else "pending"
+    coverage = "unverified"
+    record_id = None
+    if state == "submitted":
+        from src.agentauth.chat_model import agentcore_recall
+
+        try:
+            provider = await asyncio.wait_for(run_sync(agentcore_recall, abandon_on_cancel=True), timeout=0.35)
+            if provider is None:
+                raise MemoryManagementUnavailableError("memory target unconfigured")
+            record_id = await asyncio.wait_for(
+                run_sync(
+                    partial(AgentCoreManagement(provider).visible_receipt, provider.owner_namespace(owner), receipt_id, epoch=capture_epoch),
+                    abandon_on_cancel=True,
+                ),
+                timeout=0.75,
+            )
+        except (TimeoutError, MemoryManagementUnavailableError, ChatAuthorizationUnavailableError):
+            result_status, coverage = "unavailable", "unavailable"
+        await chat_history.owned_session(session_id, user, table, db)
+        current = await run_in_threadpool(shared_owner_header, authority.context_table, owner)
+        if current.get("memoryEpoch", 0) != capture.get("memoryEpoch", 0) or owner_state(authority.context_table, owner)["epoch"] != capture_epoch:
+            record_id = None
+            phase, coverage = "fenced", "unverified"
+        elif record_id:
+            result_status, coverage, phase = "available", "verified", "available_for_recall"
+    return JSONResponse(
+        {
+            "receipt_id": receipt_id,
+            "status": result_status,
+            "phase": phase,
+            "service_event_id": capture.get("serviceEventId") if state == "submitted" else None,
+            "record_id": record_id,
+            "coverage": coverage,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get("/chat/sessions/{session_id}/agentcore-memory", dependencies=[Depends(enabled)])
+@contract_errors
+async def inspect_agentcore_memory(
+    session_id: Identifier,
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+):
+    manager, namespace = await _agentcore_management(session_id, user, table, services, db)
+    owner = SimpleNamespace(tenant_id=user.org_id, user_id=user.user_id)
+    result = await run_in_threadpool(manager.inspect, namespace, governance=partial(owner_state, services[0].context_table, owner))
+    await _agentcore_management(session_id, user, table, services, db)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/chat/sessions/{session_id}/agentcore-memory/{record_id}/operations/{receipt_id}", dependencies=[Depends(enabled)])
+@contract_errors
+async def agentcore_memory_operation_status(
+    session_id: Identifier,
+    record_id: Identifier,
+    receipt_id: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")],
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+):
+    manager, namespace = await _agentcore_management(session_id, user, table, services, db)
+    owner = SimpleNamespace(tenant_id=user.org_id, team_id=user.team_id or "", user_id=user.user_id, session_id=session_id)
+    state = await run_in_threadpool(owner_state, services[0].context_table, owner)
+    fence = state["fences"].get(record_id)
+    if not fence or receipt_id != manager.operation_receipt(namespace, record_id, fence["revision"], fence["kind"], fence.get("text")):
+        raise ChatAuthorizationRefusedError("memory receipt refused")
+    try:
+        result = await asyncio.wait_for(
+            run_sync(partial(manager.operation_status, namespace, record_id, receipt_id, fence), abandon_on_cancel=True), timeout=0.75
+        )
+    except (TimeoutError, MemoryManagementUnavailableError):
+        result = {"status": "unavailable", "phase": "service_unavailable", "coverage": "unavailable", "service_record_id": None}
+    await _agentcore_management(session_id, user, table, services, db)
+    if (await run_in_threadpool(owner_state, services[0].context_table, owner))["epoch"] != state["epoch"]:
+        result = {"status": "pending", "phase": "superseded", "coverage": "unverified", "service_record_id": None}
+    return JSONResponse({"receipt_id": receipt_id, **result}, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/chat/sessions/{session_id}/agentcore-memory/export", dependencies=[Depends(enabled)])
+@contract_errors
+async def export_agentcore_memory(
+    session_id: Identifier,
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+):
+    manager, namespace = await _agentcore_management(session_id, user, table, services, db)
+    owner = SimpleNamespace(tenant_id=user.org_id, user_id=user.user_id)
+    result = await run_in_threadpool(manager.inspect, namespace, export=True, governance=partial(owner_state, services[0].context_table, owner))
+    await _agentcore_management(session_id, user, table, services, db)
+    return JSONResponse({**result, "format": "agentcore-memory-v1"}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/chat/sessions/{session_id}/agentcore-memory/{record_id}/correct", dependencies=[Depends(enabled)])
+@contract_errors
+async def correct_agentcore_memory(
+    session_id: Identifier,
+    record_id: Identifier,
+    body: AgentCoreCorrectionRequest,
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+):
+    manager, namespace = await _agentcore_management(session_id, user, table, services, db)
+    owner = SimpleNamespace(tenant_id=user.org_id, user_id=user.user_id)
+    result = await run_in_threadpool(
+        manager.correct,
+        namespace,
+        session_id,
+        record_id,
+        body.revision,
+        body.text,
+        fence=partial(_governed_mutation, services[0].context_table, user, session_id),
+        governance=partial(owner_state, services[0].context_table, owner),
+    )
+    await _agentcore_management(session_id, user, table, services, db)
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/chat/sessions/{session_id}/agentcore-memory/{record_id}", dependencies=[Depends(enabled)])
+@contract_errors
+async def forget_agentcore_memory(
+    session_id: Identifier,
+    record_id: Identifier,
+    body: AgentCoreRevisionRequest,
+    user: Annotated[TokenContext, Depends(get_current_user)],
+    table=Depends(chat_history.store),
+    services=Depends(runtime),
+    db: AsyncSession = Depends(get_db),
+):
+    manager, namespace = await _agentcore_management(session_id, user, table, services, db)
+    owner = SimpleNamespace(tenant_id=user.org_id, user_id=user.user_id)
+    result = await run_in_threadpool(
+        manager.forget,
+        namespace,
+        record_id,
+        body.revision,
+        fence=partial(_governed_mutation, services[0].context_table, user, session_id),
+        governance=partial(owner_state, services[0].context_table, owner),
+    )
+    await _agentcore_management(session_id, user, table, services, db)
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
