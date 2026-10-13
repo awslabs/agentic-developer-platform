@@ -1096,6 +1096,43 @@ async def test_refused_publication_is_retried_not_treated_as_a_delivered_review(
     assert cycle.calls[-1]["message_id"] != failed_run and node.attempts == 1
 
 
+async def test_failed_reviewer_owned_repair_retries_instead_of_stopping_for_a_human(cycle):
+    """A reviewer-owned repair that exits failed is a retryable reviewer continuation.
+
+    TLS-C05 tonight: the reviewer pushed its repair, could not publish the verdict,
+    exited failed, and the cycle blocked worker_failed_or_halted for a human
+    although repair attempts remained.
+    """
+    async with cycle.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, cycle.plan.id)
+        document = json.loads(json.dumps(plan.plan_document))
+        document["execution_policy"]["limits"]["max_attempts_per_node"] = 3
+        plan.plan_document = document
+        await db.commit()
+    assert (await tick(cycle)).effects_succeeded == 1
+    defect = {
+        "finding_id": "R2",
+        "stage": "functional",
+        "severity": "blocking",
+        "disposition": "open",
+        "summary": "Gate release on smoke",
+        "evidence_refs": [],
+    }
+    await review(cycle, findings=[defect])
+    assert (await tick(cycle)).effects_succeeded == 1
+    repair_envelope = cycle.calls[-1]
+    assert repair_envelope["review_cycle_input"]["action"] == "repair"
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{repair_envelope['message_id']}")
+    raw.update(status={"S": "completed"}, terminal_outcome={"S": "failed"})
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    result = await tick(cycle)
+    execution, _, node, actions = await state(cycle)
+    assert result.effects_succeeded == 1, execution.block_detail
+    assert actions[-1].detail["review_retry_of"] == repair_envelope["message_id"]
+    assert cycle.calls[-1]["message_id"] != repair_envelope["message_id"]
+    assert node.attempts == 1
+
+
 async def test_open_blocking_defect_from_a_failed_reviewer_exit_hands_off_to_bounded_repair(cycle):
     """The reviewer recorded a classified open defect and then exited failed.
 

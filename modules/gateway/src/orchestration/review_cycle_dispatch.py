@@ -42,11 +42,17 @@ ACTOR = "system:review-cycle"
 
 
 def failed_review(raw):
-    """A terminal failed review may retry within its remaining stage allowance."""
+    """A terminal failed reviewer continuation may retry within its remaining stage allowance.
+
+    This covers the review itself and the reviewer-owned repair the engine hands
+    an open defect to (#7482): a reviewer that pushed its repair and then could
+    not publish the verdict has exited failed on the same lane, and the bounded
+    retry is the recovery, not a human.
+    """
     return bool(
         raw
         and raw.get("persona") == {"S": "agent-codex-reviewer"}
-        and raw.get("orchestration_continuation_action") == {"S": "review"}
+        and raw.get("orchestration_continuation_action") in ({"S": "review"}, {"S": "repair"})
         and raw.get("orchestration_continuation_receipt")
         and raw.get("status") == {"S": "completed"}
         and raw.get("terminal_outcome") == {"S": "failed"}
