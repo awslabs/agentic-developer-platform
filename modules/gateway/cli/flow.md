@@ -308,11 +308,13 @@ and the prerequisites now holding them, and gate changes called out separately
 because a gate is where a *human* is required.
 
 **EFFECTIVE LIMITS** shows the limits dispatch enforces now and after you accept. "Now"
-includes any approved budget, retry, window or concurrency increase. Those increases
-belong to the current plan version and do **not** carry over to the amended plan. If
-any limit would go down, the preview reports `effective_limit_decrease` and accept is
-refused. To keep the limits, restate them explicitly in the proposal's
-`execution_policy`. Accept is also refused while work is in flight, because the new
+includes any approved budget, retry, window or concurrency increase. Verified receipts
+carry across content-only amendments without renewing their expiry. If an amendment
+changes the original limits or execution authority, the preview warns which receipts
+will be dropped and shows their before/after effective values and reason. The accept
+response reports the committed disposition, including on replay. Re-apply dropped
+increases explicitly if needed; the preview is not an approval and never reapproves
+one automatically. Accept is also refused while work is in flight, because the new
 plan would strand it: a node running or awaiting merge
 (`active_nodes_cross_plan_boundary`), an unfinished execution or action, an unverified
 worker report, or a held work claim. Wait for the work to settle, then preview again.

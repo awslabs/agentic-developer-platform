@@ -1254,6 +1254,7 @@ async def policied_flow_with_draft(session, *, spend: str = "200.00", proposal_s
             reason=json.dumps(
                 {
                     "contract": "shared-budget-increase/v1",
+                    "flow_id": flow_id,
                     "plan_version": plan.version,
                     "plan_hash": plan.plan_hash,
                     "original_policy_hash": stored["policy_hash"],
@@ -1279,7 +1280,7 @@ async def policied_flow_with_draft(session, *, spend: str = "200.00", proposal_s
 class TestEffectiveLimitsAndInFlightWork:
     """Accepting must not silently drop approved limits or strand running work (#5329)."""
 
-    async def test_a_receipt_raised_budget_is_shown_and_its_loss_blocks_preview_and_accept(self, session, app_with_router):
+    async def test_a_receipt_raised_budget_is_shown_and_its_loss_reported_on_preview_and_accept(self, session, app_with_router):
         flow_id, draft = await policied_flow_with_draft(session, spend="200.00", receipt_spend="500.00")
         client = client_for(app_with_router)
 
@@ -1287,16 +1288,16 @@ class TestEffectiveLimitsAndInFlightWork:
 
         assert preview["effective_limits_before"]["max_spend_usd"] == "500.00"
         assert preview["effective_limits_after"]["max_spend_usd"] == "200.00"
-        decrease = [item for item in preview["blocking"] if item["rule"] == "effective_limit_decrease"]
-        assert [item["where"] for item in decrease] == ["execution_policy.limits.max_spend_usd"]
-        assert "State the limits explicitly in the proposal's execution_policy" in decrease[0]["message"]
-        assert preview["acceptable"] is False
+        assert preview["acceptable"] is True, preview["blocking"]
+        assert [(item["kind"], item["reason"]) for item in preview["receipts_dropped"]] == [("budget", "policy_authority_changed")]
 
         response = client.post(draft_route(flow_id, draft.draft_id, "accept"), json=exact_accept_body(client, flow_id, draft.draft_id))
 
-        assert response.status_code == 422
-        assert "effective_limit_decrease" in {item["rule"] for item in response.json()["detail"]["violations"]}
-        assert await count_rows(session, OrchestrationAcceptedPlan) == 1
+        assert response.status_code == 200, response.text
+        assert response.json()["receipts_dropped"] == preview["receipts_dropped"]
+        replay = client.post(draft_route(flow_id, draft.draft_id, "accept"), json=exact_accept_body(client, flow_id, draft.draft_id))
+        assert replay.json()["receipts_dropped"] == response.json()["receipts_dropped"]
+        assert await count_rows(session, OrchestrationAcceptedPlan) == 2
 
     async def test_a_proposal_restating_the_effective_limits_is_acceptable(self, session, app_with_router):
         flow_id, draft = await policied_flow_with_draft(session, spend="200.00", proposal_spend="500.00", receipt_spend="500.00")

@@ -227,10 +227,9 @@ class EffectiveLimits:
     """The limits dispatch would actually enforce, not the ones a document states.
 
     Before acceptance these are the in-force policy with every verified increase
-    receipt applied (`policy_admission.load_in_force_policy`). After acceptance they are
-    the new version's own policy only: budget/retry/window/concurrency receipts are bound
-    to the exact plan version they approved, and an ordinary amendment does not carry
-    them over (`plan_lineage` bridges only paused-wave dependency receipts).
+    receipt applied (`policy_admission.load_in_force_policy`). After acceptance,
+    compatible receipt lineage preserves those bounds; incompatible authority
+    changes use the new plan's own limits and report each dropped receipt.
     """
 
     max_spend_usd: str
@@ -273,6 +272,8 @@ class AmendmentImpact:
     #: Effective limits now and after acceptance. A decrease is a blocker.
     effective_limits_before: EffectiveLimits | None = None
     effective_limits_after: EffectiveLimits | None = None
+    receipts_preserved: list[dict] = field(default_factory=list)
+    receipts_dropped: list[dict] = field(default_factory=list)
     #: Unbound new work that acceptance will publish (or has published) as issues, with
     #: the target repository and whether a NEW issue will be created. Shown before
     #: approval because creating public issues is itself an effect of accepting.
@@ -308,6 +309,7 @@ async def assess_amendment(
     flow_id: str,
     proposal: LoopProposal,
     actor_kind: ActorKind = ActorKind.HUMAN,
+    actor_id: str | None = None,
     require_published: bool = False,
 ) -> AmendmentImpact:
     """Assess what accepting `proposal` would do to `flow_id`'s graph. Writes nothing.
@@ -404,8 +406,26 @@ async def assess_amendment(
         actor_kind=actor_kind,
         publication_blockers=publication_blockers,
     )
-    limits_before, limits_after = await _effective_limits(session, org_id=org_id, flow_id=flow_id, proposal=proposal)
-    blocking.extend(_limit_decreases(limits_before, limits_after))
+    from .amend import AmendmentContext, _receipt_dispositions
+    from .compile import DecisionKind, ExpiredExecutionPolicyError, prepare_execution_policy, require_unexpired_execution_policy
+
+    preserved, dropped = [], []
+    effective_policy = proposal.execution_policy
+    if actor_id and actor_kind == ActorKind.HUMAN:
+        candidate = prepare_execution_policy(
+            proposal,
+            decision=AmendmentContext(org_id=org_id, actor_id=actor_id, actor_role="org_admin").to_approval(),
+            decision_kind=DecisionKind.PLAN_AMENDED,
+        )
+        preserved, dropped, effective_policy = await _receipt_dispositions(session, in_force, candidate.model_dump(mode="json"))
+    effective_proposal = proposal.model_copy(update={"execution_policy": effective_policy})
+    limits_before, limits_after = await _effective_limits(session, org_id=org_id, flow_id=flow_id, proposal=effective_proposal)
+    try:
+        require_unexpired_execution_policy(effective_proposal)
+    except ExpiredExecutionPolicyError as error:
+        blocking.append(Violation(rule="expired_execution_policy", message=str(error), where="execution_policy.expires_at"))
+    if not dropped:
+        blocking.extend(_limit_decreases(limits_before, limits_after))
     blocking.extend(await _in_flight_blockers(session, flow=flow))
     blocking.extend(
         await assignment_conflict_violations(
@@ -439,6 +459,8 @@ async def assess_amendment(
         policy_changed=_policy_dump(policy_before) != _policy_dump(policy_after),
         effective_limits_before=limits_before,
         effective_limits_after=limits_after,
+        receipts_preserved=preserved,
+        receipts_dropped=dropped,
         issue_publications=publications,
         blocking=blocking,
     )
@@ -507,7 +529,7 @@ def _limits_of(policy: ExecutionPolicy | None) -> EffectiveLimits | None:
 async def _effective_limits(
     session: AsyncSession, *, org_id: str, flow_id: str, proposal: LoopProposal
 ) -> tuple[EffectiveLimits | None, EffectiveLimits | None]:
-    """Effective limits before (receipts applied) and after (new version's policy alone).
+    """Effective limits before (receipts applied) and initial after (submitted policy).
 
     `before` is None when no policy is in force, or when the in-force policy cannot be
     verified (admission refuses that flow anyway, so there is nothing to preserve).
@@ -545,8 +567,7 @@ def _limit_decreases(before: EffectiveLimits | None, after: EffectiveLimits | No
                 Violation(
                     rule="effective_limit_decrease",
                     message=(
-                        f"Accepting would lower the effective {label} from {was} to {now}. Approved limit increases are bound "
-                        "to the plan version in force and do not carry over to an amended plan. State the limits explicitly "
+                        f"Accepting would lower the effective {label} from {was} to {now}. State the limits explicitly "
                         f"in the proposal's execution_policy (at least {was}) to keep them, or lower them deliberately in a "
                         "separate reviewed change."
                     ),

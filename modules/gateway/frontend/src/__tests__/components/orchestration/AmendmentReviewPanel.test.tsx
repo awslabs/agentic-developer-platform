@@ -61,6 +61,53 @@ beforeEach(() => {
 });
 
 describe('AmendmentReviewPanel', () => {
+  it.each([false, true])('warns about dropped receipts after acceptance (replayed=%s)', async (alreadyAccepted) => {
+    const dropped = [
+      { kind: 'budget' as const, decision_id: 'budget-1',
+        before: { max_spend_usd: '50.00', max_run_spend_usd: '75.00', max_chain_spend_usd: '75.00' },
+        after: { max_spend_usd: '50.00', max_run_spend_usd: '25.00', max_chain_spend_usd: '25.00' }, reason: 'base limits changed' },
+      { kind: 'window' as const, decision_id: 'window-1',
+        before: { expires_at: '2030-01-01T02:00:00+00:00', max_wall_clock_seconds: 7200 },
+        after: { expires_at: '2030-01-01T01:00:00+00:00', max_wall_clock_seconds: 3600 }, reason: 'base limits changed' },
+      { kind: 'retry' as const, decision_id: 'retry-1', before: 5, after: 3, reason: 'base limits changed' },
+      { kind: 'concurrency' as const, decision_id: 'concurrency-1', before: 7, after: 2, reason: 'base limits changed' },
+    ];
+    const limits = { max_spend_usd: '50.00', max_attempts_per_node: 5, max_concurrent_actions: 7,
+      max_wall_clock_seconds: 7200, expires_at: '2030-01-01T02:00:00+00:00' };
+    const afterLimits = { ...limits, max_attempts_per_node: 3, max_concurrent_actions: 2,
+      max_wall_clock_seconds: 3600, expires_at: '2030-01-01T01:00:00+00:00' };
+    vi.mocked(service.listAmendments).mockResolvedValue([reviewedDraft]);
+    vi.mocked(service.getAmendment).mockResolvedValue(reviewedDraft);
+    vi.mocked(service.previewAmendment).mockResolvedValue({
+      ...impact, receipts_dropped: dropped, effective_limits_before: limits,
+      effective_limits_after: afterLimits,
+    });
+    vi.mocked(service.acceptAmendment).mockResolvedValue({
+      draft_id: 'draft-1', flow_id: flow.flow_id, plan_version: 3, decision_id: 'amendment-1',
+      already_accepted: alreadyAccepted, receipts_dropped: dropped,
+      effective_limits_before: limits, effective_limits_after: afterLimits,
+    });
+    renderPanel();
+    await screen.findByRole('option', { name: /draft-1/ });
+    fireEvent.change(screen.getByLabelText('Pending amendment'), { target: { value: 'draft-1' } });
+    expect(await screen.findByTestId('amendment-effective-limits')).toHaveTextContent('max_spend_usd: 50.00 → 50.00');
+    expect(screen.getByTestId('amendment-impact')).toHaveTextContent('Accepted increases would be dropped on accept');
+    const budgetText = 'budget (decision budget-1): flow $50.00, run $75.00, chain $75.00 → flow $50.00, run $25.00, chain $25.00';
+    const windowText = 'window (decision window-1): expiry 2030-01-01T02:00:00+00:00, wall-clock 7200 seconds → expiry 2030-01-01T01:00:00+00:00, wall-clock 3600 seconds';
+    expect(screen.getByTestId('amendment-impact')).toHaveTextContent(budgetText);
+    expect(screen.getByTestId('amendment-impact')).toHaveTextContent(windowText);
+    expect(screen.getByRole('button', { name: 'Accept exact revision' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Accept exact revision' }));
+    const committed = await screen.findByRole('region', { name: 'Committed receipt outcome' });
+    expect(committed).toHaveTextContent(`Accepted plan v3${alreadyAccepted ? ' (replayed)' : ''}`);
+    expect(committed).toHaveTextContent(`${budgetText} — base limits changed`);
+    expect(committed).toHaveTextContent(windowText);
+    expect(committed).toHaveTextContent('retry (decision retry-1): 5 → 3');
+    expect(committed).toHaveTextContent('concurrency (decision concurrency-1): 7 → 2');
+    expect(committed).not.toHaveTextContent('[object Object]');
+    expect(screen.getByTestId('amendment-committed-limits')).toHaveTextContent('max_spend_usd: 50.00 → 50.00');
+  });
+
   it('saves edits and loads the new preview before accepting that exact revision', async () => {
     const gate = { address: 'delivery/epic-1/wave-2/acceptance', kind: 'gate', title: 'Review cleanup validation' };
     const edge = { from_address: 'delivery/epic-1/wave-1/new', to_address: gate.address };

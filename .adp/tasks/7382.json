@@ -1,0 +1,545 @@
+{
+  "version": 2,
+  "issue": 7382,
+  "updated_at": "2026-10-13T13:21:34.976Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "carry",
+      "title": "Keep accepted increases when an amendment changes only plan content",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-01-t2",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "disposition",
+      "title": "Show exactly which increases an incompatible amendment drops",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-02-t2"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "surface",
+      "title": "Make receipt outcomes visible and hand off live verification",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 4,
+      "total": 6
+    },
+    {
+      "id": "ci-integration",
+      "title": "Preserve compatibility while integrating the current base",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-budget-fixtures",
+        "CI-legacy-gates",
+        "CI-migration-fixtures"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Verify narrow receipt lineage and preserve four supplements across compatible amendments",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/plan_lineage.py"
+      ],
+      "note": "Implementation retained unchanged; PostgreSQL receipt regressions pass on the prepared integration.",
+      "planStep": {
+        "id": "carry",
+        "title": "Keep accepted increases when an amendment changes only plan content"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Implementation retained unchanged; PostgreSQL receipt regressions pass on the prepared integration."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Exercise budget and retry authority readers with real PostgreSQL amendment fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_amendment_postgres.py"
+      ],
+      "note": "PostgreSQL authority-reader regressions pass, including partial receipt retention at the lineage boundary.",
+      "planStep": {
+        "id": "carry",
+        "title": "Keep accepted increases when an amendment changes only plan content"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "PostgreSQL authority-reader regressions pass, including partial receipt retention at the lineage boundary."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject missing or tampered receipt and decision history in PostgreSQL fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_amendment_postgres.py"
+      ],
+      "note": "Missing-history and tampering regressions pass.",
+      "planStep": {
+        "id": "carry",
+        "title": "Keep accepted increases when an amendment changes only plan content"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Missing-history and tampering regressions pass."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect compatible amendment decisions to effective receipt readers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/plan_lineage.py"
+      ],
+      "note": "Implementation retained; this batch does not change execution-identity checks.",
+      "planStep": {
+        "id": "carry",
+        "title": "Keep accepted increases when an amendment changes only plan content"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Implementation retained; this batch does not change execution-identity checks."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Assert compatible amendment readback through independent PostgreSQL reader tests",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_amendment_postgres.py"
+      ],
+      "note": "Compatible amendment and effective authority-readback regressions pass.",
+      "planStep": {
+        "id": "carry",
+        "title": "Keep accepted increases when an amendment changes only plan content"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Compatible amendment and effective authority-readback regressions pass."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist incompatible receipt dispositions and return effective values on amendment and replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/amend.py"
+      ],
+      "note": "Implementation retained unchanged; disposition and replay regressions pass.",
+      "planStep": {
+        "id": "disposition",
+        "title": "Show exactly which increases an incompatible amendment drops"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Implementation retained unchanged; disposition and replay regressions pass."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect preview and committed response to the same receipt compatibility rule",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/amendment_impact.py"
+      ],
+      "note": "Shared prospective-policy calculation retained unchanged.",
+      "planStep": {
+        "id": "disposition",
+        "title": "Show exactly which increases an incompatible amendment drops"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Shared prospective-policy calculation retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Check persisted dropped receipts and replay responses with PostgreSQL fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_amendment_postgres.py"
+      ],
+      "note": "Preview, committed response, replay, and authority-readback regressions pass.",
+      "planStep": {
+        "id": "disposition",
+        "title": "Show exactly which increases an incompatible amendment drops"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Preview, committed response, replay, and authority-readback regressions pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject lower base limits and changed repository or authority scope in PostgreSQL fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_amendment_postgres.py"
+      ],
+      "note": "Incompatible-authority and expired-window regressions pass.",
+      "planStep": {
+        "id": "disposition",
+        "title": "Show exactly which increases an incompatible amendment drops"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Incompatible-authority and expired-window regressions pass."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Serialize amendment and supplement acceptance against a single plan snapshot",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/amend.py"
+      ],
+      "note": "Flow-lock serialization and replay-before-expiry validation retained unchanged.",
+      "planStep": {
+        "id": "disposition",
+        "title": "Show exactly which increases an incompatible amendment drops"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Flow-lock serialization and replay-before-expiry validation retained unchanged."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Prove amendment and increase races cannot silently lose accepted values using real SQL locks",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_amendment_postgres.py"
+      ],
+      "note": "PostgreSQL race regressions pass on the prepared integration.",
+      "planStep": {
+        "id": "disposition",
+        "title": "Show exactly which increases an incompatible amendment drops"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "PostgreSQL race regressions pass on the prepared integration."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Verify window and concurrency receipts across multiple hops with frozen expiry",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_amendment_postgres.py"
+      ],
+      "note": "Multi-hop, renewed-window, expiry, and replay regressions pass.",
+      "planStep": {
+        "id": "disposition",
+        "title": "Show exactly which increases an incompatible amendment drops"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Multi-hop, renewed-window, expiry, and replay regressions pass."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Expose dropped receipts and effective values in CLI and UI amendment output",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/cli/adp-flow.py",
+        "modules/gateway/cli/flow.md",
+        "modules/gateway/frontend/src/components/orchestration/AmendmentReviewPanel.tsx",
+        "modules/gateway/frontend/src/types/orchestration.ts"
+      ],
+      "note": "Previously verified implementation retained unchanged; no CLI or frontend edits in this batch.",
+      "planStep": {
+        "id": "surface",
+        "title": "Make receipt outcomes visible and hand off live verification"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Previously verified implementation retained unchanged; no CLI or frontend edits in this batch."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check CLI/UI rendering and JSON output with local fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cli/test_adp_flow.py",
+        "modules/gateway/frontend/src/__tests__/components/orchestration/AmendmentReviewPanel.test.tsx"
+      ],
+      "note": "Prior completed verification retained; CLI/UI suites were not rerun in this batch.",
+      "planStep": {
+        "id": "surface",
+        "title": "Make receipt outcomes visible and hand off live verification"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed verification retained; CLI/UI suites were not rerun in this batch."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify compatible and incompatible amendments on deployed dev API",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred to the flow owner after merge and authorized deployment; not run here.",
+      "planStep": {
+        "id": "surface",
+        "title": "Make receipt outcomes visible and hand off live verification"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the flow owner after merge and authorized deployment; not run here."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Wire API readback to the displayed disposition and effective receipt values",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/amend.py",
+        "modules/gateway/src/orchestration/routes.py",
+        "modules/gateway/src/orchestration/amendment_review_routes.py",
+        "modules/gateway/src/orchestration/pending_amendments.py"
+      ],
+      "note": "Receipt response implementation retained unchanged.",
+      "planStep": {
+        "id": "surface",
+        "title": "Make receipt outcomes visible and hand off live verification"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Receipt response implementation retained unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Compare API, CLI and UI output in local fixture tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_shared_amendment_postgres.py",
+        "modules/gateway/tests/orchestration/test_pending_amendments_postgres.py",
+        "modules/gateway/tests/cli/test_adp_flow.py",
+        "modules/gateway/frontend/src/__tests__/components/orchestration/AmendmentReviewPanel.test.tsx"
+      ],
+      "note": "Prior parity completion retained. PostgreSQL amendment regressions rerun successfully; full API/CLI/UI parity was not rerun.",
+      "planStep": {
+        "id": "surface",
+        "title": "Make receipt outcomes visible and hand off live verification"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Prior parity completion retained. PostgreSQL amendment regressions rerun successfully; full API/CLI/UI parity was not rerun."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Record deployed amendment response and readback evidence",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Deferred to the flow owner after authorized deployment; no live evidence collected.",
+      "planStep": {
+        "id": "surface",
+        "title": "Make receipt outcomes visible and hand off live verification"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the flow owner after authorized deployment; no live evidence collected."
+    },
+    {
+      "id": "CI-budget-fixtures",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Bind model-request budget fixtures to the accepted flow",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_shared_model_identity.py",
+        "modules/gateway/tests/orchestration/test_shared_budget.py"
+      ],
+      "note": "Both affected suites pass in the 787-test integration run; receipt flow-binding verification remains intact.",
+      "planStep": {
+        "id": "ci-integration",
+        "title": "Preserve compatibility while integrating the current base"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Both affected suites pass in the 787-test integration run; receipt flow-binding verification remains intact."
+    },
+    {
+      "id": "CI-legacy-gates",
+      "kind": "code",
+      "criterion": "Required CI and base compatibility",
+      "title": "Preserve legacy evaluation approval without bypassing policy evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/evaluation_plan.py",
+        "modules/gateway/src/orchestration/gate_execution.py",
+        "modules/gateway/tests/orchestration/test_engine_execution.py",
+        "modules/gateway/tests/orchestration/test_evaluation_controller.py"
+      ],
+      "note": "Resolved both test conflicts. Reproduced the policy-history preview failure and moved explicit policy refusal from classification to approval validation. Missing-evidence blocking, legacy tick behavior, retained-evidence refusal, archive protection, and actual gate-answer rejection all pass.",
+      "planStep": {
+        "id": "ci-integration",
+        "title": "Preserve compatibility while integrating the current base"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Resolved both test conflicts. Reproduced the policy-history preview failure and moved explicit policy refusal from classification to approval validation. Missing-evidence blocking, legacy tick behavior, retained-evidence refusal, archive protection, and actual gate-answer rejection all pass."
+    },
+    {
+      "id": "CI-migration-fixtures",
+      "kind": "test",
+      "criterion": "Required CI and base compatibility",
+      "title": "Include the archive migration in current-schema parity fixtures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/migrations/test_029_orchestration_graph.py",
+        "modules/gateway/tests/migrations/test_039_flow_design_capture.py"
+      ],
+      "note": "Previously verified two-line fixture repair retained unchanged; migration suites and full shard 7 were not rerun in this batch.",
+      "planStep": {
+        "id": "ci-integration",
+        "title": "Preserve compatibility while integrating the current base"
+      },
+      "started_at": "2026-10-13T13:21:34.976Z",
+      "finished_at": "2026-10-13T13:21:34.976Z",
+      "run_id": "d7f7f85c-9146-5bb2-b1d2-e8b07cd32773",
+      "attempt": 1,
+      "checkpoint_note": "Previously verified two-line fixture repair retained unchanged; migration suites and full shard 7 were not rerun in this batch."
+    }
+  ]
+}

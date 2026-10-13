@@ -354,6 +354,10 @@ class AmendmentAcceptResult:
     gate_diff: GateDiff
     superseded_draft_ids: list[str] = field(default_factory=list)
     replayed: bool = False
+    receipts_preserved: list[dict] = field(default_factory=list)
+    receipts_dropped: list[dict] = field(default_factory=list)
+    effective_limits_before: dict | None = None
+    effective_limits_after: dict | None = None
 
 
 def _snapshot(row: OrchestrationAmendmentRequest, *, created: bool) -> AmendmentRequest:
@@ -1393,7 +1397,14 @@ async def publish_for_acceptance(
         proposal = LoopProposal.model_validate(draft.proposal_document)
     except ValueError:
         return []
-    impact = await assess_amendment(session, org_id=actor.org_id, flow_id=flow_id, proposal=proposal, actor_kind=ActorKind.HUMAN)
+    impact = await assess_amendment(
+        session,
+        org_id=actor.org_id,
+        flow_id=flow_id,
+        proposal=proposal,
+        actor_kind=ActorKind.HUMAN,
+        actor_id=actor.actor_id,
+    )
     if impact.blocking or all(plan.action == "reuse" for plan in impact.issue_publications):
         return []
     repo = OrchestrationRepository(session)
@@ -1524,6 +1535,9 @@ async def accept_amendment(
                 raise AmendmentConflictError("base_version_mismatch", "The retry does not name the base version that was accepted.")
             if expected_base_plan_hash is not None and draft.base_plan_hash != expected_base_plan_hash:
                 raise AmendmentConflictError("base_hash_mismatch", "The retry does not name the base hash that was accepted.")
+            from .amend import _saved_receipt_dispositions
+
+            preserved, dropped, limits_before, limits_after = await _saved_receipt_dispositions(session, draft.accepted_by_decision_id)
             return AmendmentAcceptResult(
                 draft_id=draft.id,
                 flow_id=draft.flow_id,
@@ -1532,6 +1546,10 @@ async def accept_amendment(
                 decision_id=draft.accepted_by_decision_id or "",
                 gate_diff=GateDiff(),
                 replayed=True,
+                receipts_preserved=preserved,
+                receipts_dropped=dropped,
+                effective_limits_before=limits_before,
+                effective_limits_after=limits_after,
             )
 
         if draft.state != PendingAmendmentState.PENDING.value:
@@ -1645,6 +1663,7 @@ async def accept_amendment(
             flow_id=draft.flow_id,
             proposal=proposal,
             actor_kind=ActorKind(actor.actor_kind),
+            actor_id=actor.actor_id,
             require_published=True,
         )
         if impact.blocking:
@@ -1746,4 +1765,8 @@ async def accept_amendment(
         gate_diff=diff,
         superseded_draft_ids=[sibling.id for sibling in siblings],
         replayed=False,
+        receipts_preserved=result.receipts_preserved,
+        receipts_dropped=result.receipts_dropped,
+        effective_limits_before=result.effective_limits_before,
+        effective_limits_after=result.effective_limits_after,
     )

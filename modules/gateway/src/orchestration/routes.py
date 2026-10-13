@@ -160,6 +160,16 @@ async def get_flow_run_reports(
     return await load_flow_run_reports(db, org_id=current_user.org_id, flow_id=flow_id, limit=limit, offset=offset)
 
 
+class AmendmentReceiptDisposition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["budget", "retry", "window", "concurrency"]
+    decision_id: str
+    before: Any
+    after: Any
+    reason: str
+
+
 class AmendmentResponse(BaseModel):
     """The outcome of an amendment.
 
@@ -180,6 +190,10 @@ class AmendmentResponse(BaseModel):
     nodes_superseded: int
     edges_created: int
     already_amended: bool
+    receipts_preserved: list[AmendmentReceiptDisposition] = Field(default_factory=list)
+    receipts_dropped: list[AmendmentReceiptDisposition] = Field(default_factory=list)
+    effective_limits_before: dict | None = None
+    effective_limits_after: dict | None = None
 
 
 class DispatchBlockedCause(BaseModel):
@@ -812,6 +826,10 @@ async def create_amendment(
         nodes_superseded=result.nodes_superseded,
         edges_created=result.edges_created,
         already_amended=result.already_amended,
+        receipts_preserved=result.receipts_preserved,
+        receipts_dropped=result.receipts_dropped,
+        effective_limits_before=result.effective_limits_before,
+        effective_limits_after=result.effective_limits_after,
     )
 
 

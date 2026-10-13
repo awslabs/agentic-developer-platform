@@ -29,7 +29,7 @@ export interface AmendmentViolation {
   where?: string | null;
 }
 
-/** Limits dispatch actually enforces: receipts applied before, the new policy alone after. */
+/** Effective dispatch limits on either side of a proposed amendment, including carried receipts. */
 export interface AmendmentEffectiveLimits {
   max_spend_usd: string;
   max_attempts_per_node: number;
@@ -47,6 +47,14 @@ export interface AmendmentIssuePublication {
   creates_issue: boolean;
   issue_number?: number | null;
   url?: string | null;
+}
+
+export interface AmendmentReceiptDisposition {
+  kind: 'budget' | 'retry' | 'window' | 'concurrency';
+  decision_id: string;
+  before: unknown;
+  after: unknown;
+  reason: string;
 }
 
 export interface AmendmentImpact {
@@ -87,6 +95,8 @@ export interface AmendmentImpact {
   policy_changed: boolean;
   effective_limits_before?: AmendmentEffectiveLimits | null;
   effective_limits_after?: AmendmentEffectiveLimits | null;
+  receipts_preserved?: AmendmentReceiptDisposition[];
+  receipts_dropped?: AmendmentReceiptDisposition[];
   issue_publications?: AmendmentIssuePublication[];
   blocking: AmendmentViolation[];
   acceptable: boolean;
@@ -126,6 +136,10 @@ export interface AmendmentAcceptance {
   plan_version: number;
   decision_id: string;
   already_accepted: boolean;
+  receipts_preserved?: AmendmentReceiptDisposition[];
+  receipts_dropped?: AmendmentReceiptDisposition[];
+  effective_limits_before?: AmendmentEffectiveLimits | null;
+  effective_limits_after?: AmendmentEffectiveLimits | null;
 }
 
 /**

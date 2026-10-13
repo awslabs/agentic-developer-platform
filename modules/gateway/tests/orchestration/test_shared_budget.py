@@ -122,7 +122,7 @@ async def test_invalid_increase_writes_no_financial_decision(budget, case):
     assert not list(await b.s.session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == "budget_increased")))
 
 
-@pytest.mark.parametrize("change", ["actor", "hash", "principal", "scope", "contract"])
+@pytest.mark.parametrize("change", ["actor", "hash", "principal", "scope", "contract", "missing_flow", "wrong_flow"])
 async def test_unverifiable_receipt_fails_closed(budget, change):
     b = budget
     receipt, _ = await accept(b)
@@ -135,6 +135,10 @@ async def test_unverifiable_receipt_fails_closed(budget, change):
         data["plan_hash"] = "a" * 64
     elif change == "principal":
         data["principal_id"] = "someone-else"
+    elif change == "missing_flow":
+        data.pop("flow_id")
+    elif change == "wrong_flow":
+        data["flow_id"] = "another-flow"
     elif change == "scope":
         doc = copy.deepcopy(b.s.plan.plan_document)
         doc["execution_policy"]["repository_ids"] = ["other/repo"]

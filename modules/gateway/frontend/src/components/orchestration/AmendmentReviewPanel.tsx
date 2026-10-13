@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Permission } from '@/types';
-import type { AmendmentImpact, FlowGraph, GraphNode, NodeEngineState, NodeKind } from '@/types/orchestration';
+import type { AmendmentEffectiveLimits, AmendmentImpact, AmendmentReceiptDisposition, FlowGraph, GraphNode, NodeEngineState, NodeKind } from '@/types/orchestration';
 import { usePermissions } from '@/hooks/usePermissions';
 import {
   acceptAmendment,
@@ -46,6 +46,42 @@ function Topology({ label, nodes, edges, impact }: { label: string; nodes: Array
   </section>;
 }
 
+function receiptValue(kind: AmendmentReceiptDisposition['kind'], value: unknown): string {
+  if (value == null) return 'none';
+  if (typeof value !== 'object') return String(value);
+  const fields = value as Record<string, unknown>;
+  if (kind === 'budget') {
+    return `flow $${fields.max_spend_usd}, run $${fields.max_run_spend_usd}, chain $${fields.max_chain_spend_usd}`;
+  }
+  if (kind === 'window') {
+    return `expiry ${fields.expires_at}, wall-clock ${fields.max_wall_clock_seconds} seconds`;
+  }
+  return JSON.stringify(value);
+}
+
+function DroppedReceipts({ receipts, preview = false }: { receipts: AmendmentReceiptDisposition[]; preview?: boolean }) {
+  if (receipts.length === 0) return null;
+  return <Alert variant="warning" title={preview ? "Accepted increases would be dropped on accept" : "Accepted increases dropped — re-apply if needed"}>
+    <ul>{receipts.map((item) => <li key={`${item.kind}-${item.decision_id}`}>
+      {item.kind} (decision {item.decision_id}): {receiptValue(item.kind, item.before)} → {receiptValue(item.kind, item.after)} — {item.reason}
+    </li>)}</ul>
+  </Alert>;
+}
+
+function EffectiveLimits({ before, after, committed = false }: {
+  before?: AmendmentEffectiveLimits | null; after?: AmendmentEffectiveLimits | null; committed?: boolean;
+}) {
+  if (!before && !after) return null;
+  return <section data-testid={committed ? 'amendment-committed-limits' : 'amendment-effective-limits'}>
+    <h4 className="font-semibold">{committed ? 'Committed effective limits (before → after)' : 'Effective limits (before → after accept)'}</h4>
+    <ul>{limitKeys.map((key) => {
+      const previous = before?.[key] ?? 'none';
+      const next = after?.[key] ?? 'none';
+      return <li key={key}>{key}: {String(previous)} → {String(next)}{previous !== next ? ' (changed)' : ''}</li>;
+    })}</ul>
+  </section>;
+}
+
 function ImpactPreview({ impact }: { impact: AmendmentImpact }) {
   return (
     <div className="space-y-3 text-sm" data-testid="amendment-impact">
@@ -54,22 +90,14 @@ function ImpactPreview({ impact }: { impact: AmendmentImpact }) {
           <ul>{impact.blocking.map((item) => <li key={`${item.rule}-${item.where}`}>{item.rule}: {item.message}</li>)}</ul>
         </Alert>
       )}
+      <DroppedReceipts receipts={impact.receipts_dropped ?? []} preview />
       {impact.policy_changed && (
         <section>
           <h4 className="font-semibold">Execution authority changes</h4>
           <pre className="overflow-auto rounded bg-gray-100 p-2 text-xs dark:bg-gray-900">{JSON.stringify({ before: impact.policy_before, after: impact.policy_after }, null, 2)}</pre>
         </section>
       )}
-      {(impact.effective_limits_before || impact.effective_limits_after) && (
-        <section data-testid="amendment-effective-limits">
-          <h4 className="font-semibold">Effective limits (before → after accept)</h4>
-          <ul>{limitKeys.map((key) => {
-            const before = impact.effective_limits_before?.[key] ?? 'none';
-            const after = impact.effective_limits_after?.[key] ?? 'none';
-            return <li key={key}>{key}: {String(before)} → {String(after)}{before !== after ? ' (changed)' : ''}</li>;
-          })}</ul>
-        </section>
-      )}
+      <EffectiveLimits before={impact.effective_limits_before} after={impact.effective_limits_after} />
       {(impact.issue_publications?.length ?? 0) > 0 && (
         <section data-testid="amendment-issue-publications">
           <h4 className="font-semibold">Issues published on accept</h4>
@@ -232,6 +260,11 @@ export function AmendmentReviewPanel({ flow }: { flow: FlowGraph }) {
         {(list.data ?? []).map((draft) => <option key={draft.draft_id} value={draft.draft_id}>{draft.state}: {draft.request_text || draft.draft_id}</option>)}
       </select>
       {current && <p className="text-xs">Revision {current.proposal_hash} · base v{current.base_plan_version} ({current.base_plan_hash}) · actor {current.decision_actor ?? 'undecided'} · decision {current.decision_reason ?? 'pending'} · accepted plan {current.accepted_plan_version ?? 'none'}</p>}
+      {mutation.data && 'plan_version' in mutation.data && mutation.data.draft_id === selectedId && <section aria-label="Committed receipt outcome">
+        <h3>Accepted plan v{mutation.data.plan_version}{mutation.data.already_accepted ? ' (replayed)' : ''}</h3>
+        <DroppedReceipts receipts={mutation.data.receipts_dropped ?? []} />
+        <EffectiveLimits before={mutation.data.effective_limits_before} after={mutation.data.effective_limits_after} committed />
+      </section>}
       {preview.data && <ImpactPreview impact={preview.data} />}
       {current && <>
         {hasUnsavedEdits && <Alert variant="warning" title="Unsaved proposal edits">Save your edits and review the new preview before accepting. The graph shown is the saved revision.</Alert>}

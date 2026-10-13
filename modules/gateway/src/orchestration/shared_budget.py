@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from .continuation import digest
-from .execution_policy import ExecutionPolicy, policy_hash, stamp_policy
+from .execution_policy import policy_hash, stamp_policy
 from .models import OrchestrationDecision
 from .state import ActorKind
 
@@ -87,9 +87,10 @@ def only_spend_increased(before, after):
 
 
 def apply_limits(policy, limits, decision_id):
-    raw = policy.model_dump(mode="json", exclude={"policy_id", "policy_hash", "principal_id"})
-    raw["limits"]["max_spend_usd"] = str(limits.max_spend_usd)
-    effective = stamp_policy(ExecutionPolicy.model_validate(raw), principal_id=policy.principal_id, org_id=policy.org_id)
+    draft = policy.model_copy(deep=True)
+    draft.limits = draft.limits.model_copy(update={"max_spend_usd": limits.max_spend_usd})
+    draft.policy_id = draft.policy_hash = draft.principal_id = None
+    effective = stamp_policy(draft, principal_id=policy.principal_id, org_id=policy.org_id)
     effective._shared_run_spend_usd = limits.max_run_spend_usd
     effective._shared_chain_spend_usd = limits.max_chain_spend_usd
     effective._shared_budget_decision_id = decision_id
@@ -130,6 +131,7 @@ async def effective_shared_budget(session, plan, policy):
         or decision.actor_role != "platform_admin"
         or not decision.actor_id
         or data.get("contract") != CONTRACT
+        or data.get("flow_id") != plan.flow_id
         or data.get("plan_hash") != plan.plan_hash
         or plan.plan_hash != accepted_document_hash(plan.plan_document)
         or data.get("original_policy_hash") != policy.policy_hash

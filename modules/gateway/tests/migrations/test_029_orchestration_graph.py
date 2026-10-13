@@ -79,6 +79,7 @@ MIGRATIONS_AFTER_029 = [
     _load_migration("039_flow_design_capture.py"),
     _load_migration("067_flow_execution_pause.py"),
     _load_migration("086_orchestration_node_metadata.py"),
+    _load_migration("096_flow_archive.py"),
 ]
 
 

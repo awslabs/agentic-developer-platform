@@ -709,6 +709,48 @@ async def test_human_approval_refuses_stale_or_unauthorized_gate(reviewable_huma
         )
 
 
+@pytest.mark.parametrize("fault", ["removed", "malformed"])
+async def test_human_gate_policy_cannot_downgrade_to_legacy(reviewable_human_gate, fault):
+    from src.orchestration.continuation import digest
+    from src.orchestration.evaluation_plan import legacy_worker_gate, validate_human_gate_evidence
+    from src.orchestration.gate_execution import prepare_gate_execution
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    ctx = reviewable_human_gate
+    async with ctx.factory() as db:
+        gate = await db.get(OrchestrationNode, ctx.eval_id)
+        preview = await prepare_gate_execution(db, gate=gate, actor=None)
+        plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
+        document = dict(plan.plan_document)
+        if fault == "removed":
+            document.pop("execution_policy")
+        else:
+            document["execution_policy"] = {"unrecognized": True}
+        plan.superseded_at = datetime.now(UTC)
+        amended = OrchestrationAcceptedPlan(
+            org_id=plan.org_id,
+            flow_id=plan.flow_id,
+            version=plan.version + 1,
+            plan_document=document,
+            plan_hash=digest(document),
+            accepted_by_decision_id=plan.accepted_by_decision_id,
+        )
+        db.add(amended)
+        await db.flush()
+        ctx.plan = amended
+        assert await legacy_worker_gate(db, gate) is False
+        retained = await prepare_gate_execution(db, gate=gate, actor=None)
+        assert retained["evidence_id"] == preview["evidence_id"]
+        with pytest.raises(CycleBlockedError, match="evaluation_policy_unverifiable"):
+            await validate_human_gate_evidence(db, gate, preview["evidence_id"])
+        result, access = await answer_human_gate(ctx, db, retained)
+        assert result.status is GateAnswerStatus.REFUSED_STALE_PLAN
+        assert "evaluation_policy_unverifiable" in result.message
+        access.check_permission.assert_awaited_once()
+        assert gate.state == "awaiting_gate"
+        assert (await db.get(OrchestrationNode, ctx.next_id)).state == "pending"
+
+
 async def test_policy_history_prevents_legacy_gate_without_retained_evidence(reviewable_human_gate):
     from src.orchestration.gate_execution import prepare_gate_execution
     from src.orchestration.tick import run_tick

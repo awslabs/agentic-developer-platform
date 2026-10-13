@@ -3227,6 +3227,137 @@ def test_preview_applies_nothing_and_reports_the_binding_values(server):
     assert not [path for method, path, _b in server.received if method == "POST" and path.endswith("/accept")]
 
 
+def test_amendment_preview_and_accept_warn_about_dropped_receipts_in_text_and_json(server, capsys):
+    engine_on(server)
+    dropped = [
+        {"kind": "budget", "decision_id": "budget-1", "before": "75.00", "after": "25.00", "reason": "base limits changed"},
+        {"kind": "retry", "decision_id": "retry-1", "before": 5, "after": 3, "reason": "repository changed"},
+    ]
+    limits = {
+        "max_spend_usd": "75.00",
+        "max_attempts_per_node": 5,
+        "max_concurrent_actions": 2,
+        "max_wall_clock_seconds": 3600,
+        "expires_at": "2030-01-01T01:00:00+00:00",
+    }
+    base = _amendment_routes(
+        server,
+        impact=_impact(
+            receipts_dropped=dropped,
+            effective_limits_before=limits,
+            effective_limits_after={**limits, "max_spend_usd": "25.00", "max_attempts_per_node": 3},
+        ),
+    )
+    route(
+        server,
+        "POST",
+        f"{base}/drafts/{DRAFT_ID}/accept",
+        {
+            "plan_version": 3,
+            "superseded_version": 2,
+            "decision_id": "amendment-1",
+            "receipts_dropped": dropped,
+            "receipts_preserved": [],
+            "effective_limits_before": limits,
+            "effective_limits_after": {**limits, "max_spend_usd": "25.00", "max_attempts_per_node": 3},
+        },
+    )
+    route(server, "GET", f"/api/orchestration/flows/{FLOW_ID}/execution", {"total": 0, "executions": []})
+
+    code, preview = run_cli(["amendment", "preview", FLOW_ID, DRAFT_ID, "--json"])
+    output = capsys.readouterr()
+    assert code == 0
+    assert json.loads(output.out)["detail"]["impact"]["receipts_dropped"] == dropped
+    assert "WARNING: ACCEPTED RECEIPTS WILL BE DROPPED ON ACCEPT" in output.err
+    assert "budget (decision budget-1): 75.00 -> 25.00" in output.err
+    assert "max_attempts_per_node: 5 -> 3" in output.err
+    assert preview["detail"]["impact"]["effective_limits_after"]["max_spend_usd"] == "25.00"
+
+    code, accepted = run_cli(
+        [
+            "amendment",
+            "accept",
+            FLOW_ID,
+            DRAFT_ID,
+            "--yes",
+            "--expect-revision",
+            REVISION,
+            "--expect-base-version",
+            "2",
+            "--expect-base-hash",
+            CURRENT_HASH,
+            "--json",
+        ]
+    )
+    output = capsys.readouterr()
+    assert code == 0
+    assert json.loads(output.out)["detail"]["receipts_dropped"] == dropped
+    assert accepted["detail"]["receipts_preserved"] == []
+    assert accepted["detail"]["effective_limits_before"] == preview["detail"]["impact"]["effective_limits_before"]
+    assert accepted["detail"]["effective_limits_after"] == preview["detail"]["impact"]["effective_limits_after"]
+    assert "COMMITTED EFFECTIVE LIMITS:" in accepted["next_action"]
+    assert "max_spend_usd: 75.00 -> 25.00" in accepted["next_action"]
+    assert "retry (decision retry-1): 5 -> 3" in accepted["next_action"]
+    assert "WARNING: ACCEPTED RECEIPTS DROPPED" in accepted["next_action"]
+
+    code, _ = run_cli(
+        [
+            "amendment",
+            "accept",
+            FLOW_ID,
+            DRAFT_ID,
+            "--yes",
+            "--expect-revision",
+            REVISION,
+            "--expect-base-version",
+            "2",
+            "--expect-base-hash",
+            CURRENT_HASH,
+        ]
+    )
+    output = capsys.readouterr()
+    assert code == 0
+    assert "WARNING: ACCEPTED RECEIPTS DROPPED" in output.out
+    assert "budget (decision budget-1): 75.00 -> 25.00" in output.out
+    assert "COMMITTED EFFECTIVE LIMITS:" in output.out
+
+    route(
+        server,
+        "POST",
+        f"{base}/drafts/{DRAFT_ID}/accept",
+        {
+            "plan_version": 3,
+            "superseded_version": 2,
+            "decision_id": "amendment-1",
+            "already_accepted": True,
+            "receipts_dropped": dropped,
+            "effective_limits_before": limits,
+            "effective_limits_after": {**limits, "max_spend_usd": "25.00", "max_attempts_per_node": 3},
+        },
+    )
+    code, replay = run_cli(
+        [
+            "amendment",
+            "accept",
+            FLOW_ID,
+            DRAFT_ID,
+            "--yes",
+            "--expect-revision",
+            REVISION,
+            "--expect-base-version",
+            "2",
+            "--expect-base-hash",
+            CURRENT_HASH,
+            "--json",
+        ]
+    )
+    assert code == 0
+    assert replay["detail"]["already_accepted"] is True
+    assert replay["detail"]["receipts_dropped"] == accepted["detail"]["receipts_dropped"]
+    assert replay["detail"]["effective_limits_after"] == accepted["detail"]["effective_limits_after"]
+    assert "replay of the approval" in replay["next_action"]
+
+
 def test_amendment_preview_prints_an_executable_exact_revision_accept_command(server):
     engine_on(server)
     base = _amendment_routes(server)

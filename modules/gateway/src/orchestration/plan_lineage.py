@@ -1,7 +1,8 @@
 """Verify narrowly scoped amendments without rewriting worker assignment identities.
 
-Only human-accepted dependency amendments can bridge versions. Each hop must
-preserve every non-edge field and every prerequisite in the protected wave.
+Human-accepted dependency amendments can bridge a worker's execution identity;
+each hop preserves non-edge fields and protected prerequisites. Independently
+accepted limit receipts have a separate, narrower policy-authority hop.
 Ordinary replacement/append plans still invalidate old execution authority.
 """
 
@@ -231,13 +232,118 @@ async def execution_plan_matches(session, *, org_id, flow_id, node_id, version, 
 
 
 async def receipt_plan(session, plan, data, *, node_id=None):
-    """Keep the receipt's original hash/version checks, after proving lineage."""
+    """Find the receipt's original plan without changing worker identity rules."""
     original = await ancestor_plan(session, plan, data.get("plan_version"), node_id=node_id)
+    if original is None and node_id is None:
+        original = await _supplement_ancestor(session, plan, data.get("plan_version"))
     if original is None or original.plan_hash != data.get("plan_hash"):
         return None
     if "plan_id" in data and original.id != data["plan_id"]:
         return None
     return original
+
+
+async def receipt_amendment_change(session, plan, document, data):
+    """Check the proposed hop as well as the receipt's already accepted lineage."""
+    reason = receipt_authority_change(plan.plan_document, document)
+    if reason is not None:
+        return reason
+    version = data.get("plan_version")
+    if type(version) is not int or version < 1 or version > plan.version:
+        return "receipt_lineage_unverifiable"
+    if plan.version + 1 - version > MAX_HOPS:
+        return "receipt_lineage_limit_exceeded"
+    if await receipt_plan(session, plan, data) is None:
+        return "receipt_lineage_unverifiable"
+    return None
+
+
+def receipt_authority_change(before, after):
+    """Describe why a new document cannot inherit independently approved limits."""
+    from .execution_policy import ExecutionPolicy, policy_hash
+
+    try:
+        if (
+            not isinstance(before, dict)
+            or not isinstance(after, dict)
+            or before.get("org_id") != after.get("org_id")
+            or before.get("flow_slug") != after.get("flow_slug")
+            or before.get("execution_continuation") != after.get("execution_continuation")
+        ):
+            return "plan_scope_changed"
+        original = ExecutionPolicy.model_validate(before["execution_policy"])
+        current = ExecutionPolicy.model_validate(after["execution_policy"])
+        if original.policy_hash != policy_hash(original) or current.policy_hash != policy_hash(current):
+            return "policy_hash_unverifiable"
+        previous = {key: value for key, value in before["execution_policy"].items() if key not in {"policy_id", "policy_hash"}}
+        proposed = {key: value for key, value in after["execution_policy"].items() if key not in {"policy_id", "policy_hash"}}
+        if previous == proposed:
+            return None
+        if previous.get("limits") != proposed.get("limits"):
+            return "base_limits_changed"
+        if previous.get("repository_ids") != proposed.get("repository_ids"):
+            return "repository_scope_changed"
+        return "policy_authority_changed"
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return "policy_unverifiable"
+
+
+async def _supplement_ancestor(session, plan, version):
+    """Bridge only human amendments preserving the original policy authority."""
+    if plan is None or type(version) is not int or version < 1 or plan.version - version > MAX_HOPS:
+        return None
+    from .shared_budget import accepted_document_hash
+
+    while plan.version > version:
+        if not plan.accepted_by_decision_id:
+            return None
+        decision = await session.get(OrchestrationDecision, plan.accepted_by_decision_id)
+        base = await session.scalar(
+            select(OrchestrationAcceptedPlan).where(
+                OrchestrationAcceptedPlan.org_id == plan.org_id,
+                OrchestrationAcceptedPlan.flow_id == plan.flow_id,
+                OrchestrationAcceptedPlan.version == plan.version - 1,
+            )
+        )
+        if (
+            decision is None
+            or decision.org_id != plan.org_id
+            or decision.flow_id != plan.flow_id
+            or decision.kind != "plan_amended"
+            or decision.actor_kind != "human"
+            or not decision.actor_id
+            or base is None
+            or base.superseded_at is None
+            or not base.accepted_by_decision_id
+            or base.org_id != plan.org_id
+            or base.flow_id != plan.flow_id
+            or f"[amendment: v{base.version} -> v{plan.version}," not in (decision.reason or "")
+        ):
+            return None
+        predecessor = await session.get(OrchestrationDecision, base.accepted_by_decision_id)
+        if (
+            predecessor is None
+            or predecessor.org_id != base.org_id
+            or predecessor.flow_id != base.flow_id
+            or predecessor.kind not in {"plan_accepted", "plan_amended"}
+            or predecessor.actor_kind != "human"
+            or not predecessor.actor_id
+        ):
+            return None
+        try:
+            before, after = base.plan_document, plan.plan_document
+            if (
+                before.get("org_id") != plan.org_id
+                or after.get("org_id") != plan.org_id
+                or base.plan_hash != accepted_document_hash(before)
+                or plan.plan_hash != accepted_document_hash(after)
+                or receipt_authority_change(before, after) is not None
+            ):
+                return None
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return None
+        plan = base
+    return plan if plan.version == version else None
 
 
 async def preserved_execution_pairs(session, *, org_id, flow_ids=None):

@@ -253,6 +253,10 @@ async def validate_human_gate_evidence(session, node, evidence_id):
         return None
     recorded, bound = await latest_human_gate_evidence(session, node)
     require(recorded is not None and recorded.id == evidence_id, "evaluation_gate_evidence_not_reviewed")
+    from .policy_admission import load_in_force_policy
+
+    inputs = await load_in_force_policy(session, org_id=node.org_id, flow_id=node.flow_id)
+    require(inputs.refusal is None, "evaluation_policy_unverifiable")
     accepted = await human_evaluation(session, node)
     require(accepted is not None, "evaluation_human_contract_changed")
     current = await human_gate_evidence(session, node, *accepted, now=datetime.now(UTC), lock=True)

@@ -2098,6 +2098,32 @@ def amendment_path(template, flow_id, draft_id=None, **params):
     return query(path, params) if params else path
 
 
+def receipt_disposition_text(dropped, *, preview=False):
+    if not dropped:
+        return ""
+    timing = "WILL BE DROPPED ON ACCEPT" if preview else "DROPPED"
+    lines = [f"WARNING: ACCEPTED RECEIPTS {timing} — re-apply these increases if needed:"]
+    for receipt in dropped:
+        lines.append(
+            f"  {receipt['kind']} (decision {receipt['decision_id']}): "
+            f"{receipt['before']} -> {receipt['after']} — {receipt['reason']}"
+        )
+    return "\n".join(lines)
+
+
+def effective_limits_text(before, after, *, committed=False):
+    if not before and not after:
+        return ""
+    label = "COMMITTED EFFECTIVE LIMITS" if committed else "EFFECTIVE LIMITS (before -> after accept)"
+    lines = [f"{label}:"]
+    for key in ("max_spend_usd", "max_attempts_per_node", "max_concurrent_actions", "max_wall_clock_seconds", "expires_at"):
+        was = (before or {}).get(key, "none")
+        now = (after or {}).get(key, "none")
+        mark = "" if was == now else "  (changed)"
+        lines.append(f"  {key}: {was} -> {now}{mark}")
+    return "\n".join(lines)
+
+
 def impact_text(impact):
     """Render the whole proposed graph change, in the order a reviewer needs it.
 
@@ -2124,6 +2150,10 @@ def impact_text(impact):
     else:
         lines.append("No blocking diagnostics.")
 
+    warning = receipt_disposition_text(impact.get("receipts_dropped"), preview=True)
+    if warning:
+        lines.append(warning)
+
     base = impact.get("base_plan_version")
     if base is not None:
         lines.append(f"Against plan version {base} ({(impact.get('base_plan_hash') or '')[:12] or 'unknown'}).")
@@ -2135,15 +2165,9 @@ def impact_text(impact):
 
     limits_before = impact.get("effective_limits_before")
     limits_after = impact.get("effective_limits_after")
-    if limits_before or limits_after:
-        # Effective, not documented: approved increases apply to the plan in force only,
-        # so an ordinary amendment can silently fall back to the document's limits.
-        lines.append("EFFECTIVE LIMITS (before -> after accept):")
-        for key in ("max_spend_usd", "max_attempts_per_node", "max_concurrent_actions", "max_wall_clock_seconds", "expires_at"):
-            was = (limits_before or {}).get(key, "none")
-            now = (limits_after or {}).get(key, "none")
-            mark = "" if was == now else "  (changed)"
-            lines.append(f"  {key}: {was} -> {now}{mark}")
+    summary = effective_limits_text(limits_before, limits_after)
+    if summary:
+        lines.append(summary)
 
     publications = impact.get("issue_publications") or []
     if publications:
@@ -2622,6 +2646,10 @@ def accept_amendment_draft(args, api):
         # Surfaced rather than hidden: a retry whose first response was lost must be
         # able to tell it re-read its own result instead of applying a second version.
         already_accepted=applied.get("already_accepted"),
+        receipts_preserved=applied.get("receipts_preserved") or [],
+        receipts_dropped=applied.get("receipts_dropped") or [],
+        effective_limits_before=applied.get("effective_limits_before"),
+        effective_limits_after=applied.get("effective_limits_after"),
         applied=True,
     )
 
@@ -2631,12 +2659,17 @@ def accept_amendment_draft(args, api):
     detail["dispatch"] = dispatch
     detail["dispatch_confirmed"] = confirmed
     replayed = " This was a replay of the approval already recorded, not a second one." if applied.get("already_accepted") else ""
+    warning = receipt_disposition_text(applied.get("receipts_dropped"))
+    summary = effective_limits_text(applied.get("effective_limits_before"), applied.get("effective_limits_after"), committed=True)
+    outcome = "\n".join(item for item in (warning, summary) if item)
+    if outcome:
+        outcome += "\n"
     return common.envelope(
         "ok",
         command,
         detail,
         f"Applied as plan version {applied.get('plan_version')} (was {applied.get('superseded_version')}).{replayed}\n"
-        f"{dispatch_text(args.flow_id, confirmed, dispatch)}",
+        f"{outcome}{dispatch_text(args.flow_id, confirmed, dispatch)}",
     )
 
 

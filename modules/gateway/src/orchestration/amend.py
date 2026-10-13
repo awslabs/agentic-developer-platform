@@ -54,6 +54,7 @@ append-only, both from the store story's `029_orchestration_graph.py`.
 `DecisionKind.PLAN_AMENDED` already exists in the vocabulary.
 """
 
+import json
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -72,7 +73,7 @@ from .compile import (
     upsert_edges,
     upsert_nodes,
 )
-from .models import DecisionKind, OrchestrationFlow, OrchestrationNode
+from .models import DecisionKind, OrchestrationDecision, OrchestrationFlow, OrchestrationNode
 from .proposal import LoopProposal, validate_proposal
 from .repository import OrchestrationRepository
 from .state import ActorKind, NodeState, transition
@@ -241,6 +242,10 @@ class AmendResult:
     nodes_superseded: int = 0
     edges_created: int = 0
     already_amended: bool = False
+    receipts_preserved: list[dict] = field(default_factory=list)
+    receipts_dropped: list[dict] = field(default_factory=list)
+    effective_limits_before: dict | None = None
+    effective_limits_after: dict | None = None
 
 
 SETTLED_EVALUATION_STATES = frozenset({NodeState.PASSED.value, NodeState.WAIVED.value, NodeState.SUPERSEDED.value})
@@ -379,6 +384,7 @@ async def amend_plan(
         # second version that differs from the first only in its number.
         if in_force is not None and in_force.plan_hash in {document_hash, legacy_document_hash}:
             existing = await repo.list_nodes(org_id=actor.org_id, flow_id=flow.id)
+            preserved, dropped, limits_before, limits_after = await _saved_receipt_dispositions(session, in_force.accepted_by_decision_id)
             return AmendResult(
                 flow_id=flow.id,
                 plan_version=in_force.version,
@@ -387,14 +393,27 @@ async def amend_plan(
                 plan_hash=in_force.plan_hash,
                 node_ids={address_of(flow.slug, node): node.id for node in existing},
                 already_amended=True,
+                receipts_preserved=preserved,
+                receipts_dropped=dropped,
+                effective_limits_before=limits_before,
+                effective_limits_after=limits_after,
             )
 
         # A response-lost retry is identified under the flow lock before time is
         # consulted. Only a genuinely new version must still have live bounds.
-        require_unexpired_execution_policy(proposal)
+        receipts_preserved, receipts_dropped, effective_policy = await _receipt_dispositions(session, in_force, document)
+        require_unexpired_execution_policy(proposal.model_copy(update={"execution_policy": effective_policy}))
 
         require_evaluation_acceptor(proposal, actor.to_approval(), in_force)
         superseded_version = in_force.version if in_force is not None else None
+        from .amendment_impact import _limits_of
+        from .policy_admission import load_in_force_policy
+
+        admission = await load_in_force_policy(session, org_id=actor.org_id, flow_id=flow.id)
+        limits_before = _limits_of(admission.policy)
+        limits_after = _limits_of(effective_policy)
+        effective_limits_before = vars(limits_before) if limits_before is not None else None
+        effective_limits_after = vars(limits_after) if limits_after is not None else None
 
         # --- Supersede the dropped nodes -----------------------------------
         # Unlike additive compilation, absence in the replacement plan
@@ -476,7 +495,8 @@ async def amend_plan(
             actor_id=actor.actor_id,
             actor_role=actor.actor_role,
             actor_kind=ActorKind(actor.actor_kind).value,
-            reason=_amendment_reason(actor.reason, superseded_version, expected_version, nodes_superseded),
+            reason=_amendment_reason(actor.reason, superseded_version, expected_version, nodes_superseded)
+            + _receipt_disposition_detail(receipts_preserved, receipts_dropped, effective_limits_before, effective_limits_after),
         )
 
         # `record_accepted_plan` allocates the next version and marks the prior
@@ -512,6 +532,10 @@ async def amend_plan(
             nodes_created=nodes_created,
             nodes_superseded=nodes_superseded,
             edges_created=edges_created,
+            receipts_preserved=receipts_preserved,
+            receipts_dropped=receipts_dropped,
+            effective_limits_before=effective_limits_before,
+            effective_limits_after=effective_limits_after,
         )
 
 
@@ -617,3 +641,114 @@ def _amendment_reason(
     stated = reason or "plan amended"
     from_version = "none" if superseded_version is None else f"v{superseded_version}"
     return f"{stated} [amendment: {from_version} -> v{created_version}, {nodes_superseded} node(s) superseded]"
+
+
+_RECEIPT_DETAIL = "\n[receipt_disposition/v1] "
+
+
+def _receipt_disposition_detail(preserved, dropped, limits_before, limits_after) -> str:
+    return _RECEIPT_DETAIL + json.dumps(
+        {
+            "receipts_preserved": preserved,
+            "receipts_dropped": dropped,
+            "effective_limits_before": limits_before,
+            "effective_limits_after": limits_after,
+        },
+        sort_keys=True,
+    )
+
+
+async def _saved_receipt_dispositions(session, decision_id):
+    if not decision_id:
+        return [], [], None, None
+    decision = await session.get(OrchestrationDecision, decision_id)
+    if decision is None:
+        raise ProposalRejectedError("amendment decision missing on idempotent replay")
+    _, marker, payload = (decision.reason or "").rpartition(_RECEIPT_DETAIL)
+    if not marker:
+        if decision.kind == DecisionKind.PLAN_AMENDED.value:
+            raise ProposalRejectedError("amendment receipt disposition missing on idempotent replay")
+        return [], [], None, None
+    try:
+        saved = json.loads(payload)
+        preserved, dropped = saved["receipts_preserved"], saved["receipts_dropped"]
+        if not isinstance(preserved, list) or not isinstance(dropped, list):
+            raise ValueError("invalid receipt disposition")
+        before = saved.get("effective_limits_before")
+        after = saved.get("effective_limits_after")
+        if (before is not None and not isinstance(before, dict)) or (after is not None and not isinstance(after, dict)):
+            raise ValueError("invalid effective limits snapshot")
+        return preserved, dropped, before, after
+    except (ValueError, KeyError, TypeError) as error:
+        raise ProposalRejectedError("amendment receipt disposition cannot be verified") from error
+
+
+def _receipt_values(policy, kind):
+    if policy is None:
+        return None
+    if kind == "budget":
+        from .shared_budget import financial_limits
+
+        return financial_limits(policy).model_dump(mode="json")
+    if kind == "retry":
+        return policy.limits.max_attempts_per_node
+    if kind == "window":
+        return {"expires_at": policy.expires_at.isoformat(), "max_wall_clock_seconds": policy.limits.max_wall_clock_seconds}
+    return policy.limits.max_concurrent_actions
+
+
+async def _receipt_dispositions(session, in_force, document):
+    from .execution_policy import ExecutionPolicy
+    from .plan_lineage import receipt_amendment_change
+    from .policy_admission import load_in_force_policy
+    from .shared_budget import accepted_document_hash, apply_limits, financial_limits
+    from .shared_concurrency import apply_concurrency_limit
+    from .shared_retry import apply_retry_limit
+    from .shared_window import apply_window
+
+    candidate = ExecutionPolicy.model_validate(document["execution_policy"]) if document.get("execution_policy") else None
+    if in_force is None or not isinstance(in_force.plan_document, dict) or not in_force.plan_document.get("execution_policy"):
+        return [], [], candidate
+
+    before = await load_in_force_policy(session, org_id=in_force.org_id, flow_id=in_force.flow_id)
+    if before.refusal is not None or before.policy is None:
+        raise ProposalRejectedError("accepted receipt history cannot be verified; amendment refused")
+    source = before.policy
+    decisions = {
+        "budget": source._shared_budget_decision_id,
+        "retry": source._shared_retry_decision_id,
+        "window": source._shared_window_decision_id,
+        "concurrency": source._shared_concurrency_decision_id,
+    }
+    if not any(decisions.values()):
+        return [], [], candidate
+    try:
+        if in_force.plan_hash != accepted_document_hash(in_force.plan_document):
+            raise ValueError("accepted plan hash changed")
+    except ValueError as error:
+        raise ProposalRejectedError("accepted receipt plan cannot be verified; amendment refused") from error
+    preserved, dropped = [], []
+    for kind, decision_id in decisions.items():
+        if decision_id is None:
+            continue
+        decision = await session.get(OrchestrationDecision, decision_id)
+        reason = await receipt_amendment_change(session, in_force, document, json.loads(decision.reason))
+        if reason is None:
+            if kind == "budget":
+                candidate = apply_limits(candidate, financial_limits(source), decision_id)
+            elif kind == "retry":
+                candidate = apply_retry_limit(candidate, source.limits.max_attempts_per_node, decision_id)
+            elif kind == "window":
+                candidate = apply_window(candidate, source.expires_at, decision_id, source.limits.max_wall_clock_seconds)
+            else:
+                candidate = apply_concurrency_limit(candidate, source.limits.max_concurrent_actions, decision_id)
+        old_value = _receipt_values(source, kind)
+        item = {
+            "kind": kind,
+            "decision_id": decision_id,
+            "before": old_value,
+            "after": old_value if reason is None else _receipt_values(candidate, kind),
+            "reason": reason or "authority_unchanged",
+        }
+        (preserved if reason is None else dropped).append(item)
+    return preserved, dropped, candidate

@@ -245,7 +245,7 @@ class NodeImpactModel(BaseModel):
 
 
 class EffectiveLimitsModel(BaseModel):
-    """Limits dispatch would actually enforce: receipts applied before, the new policy alone after."""
+    """Limits dispatch would enforce on either side of an amendment, including carried receipts."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -298,11 +298,13 @@ class ImpactModel(BaseModel):
     policy_before: PolicySummary | None = None
     policy_after: PolicySummary | None = None
     policy_changed: bool = False
-    #: Effective limits now (in-force policy with approved increase receipts applied) and
-    #: after acceptance (the new version's own policy; receipts do not carry over). Any
-    #: decrease is a blocking diagnostic.
+    #: Effective limits now and after accepting the proposed plan. A compatible
+    #: amendment carries verified receipts; incompatible amendments list lost
+    #: receipts and their effective before/after values separately.
     effective_limits_before: EffectiveLimitsModel | None = None
     effective_limits_after: EffectiveLimitsModel | None = None
+    receipts_preserved: list[dict] = Field(default_factory=list)
+    receipts_dropped: list[dict] = Field(default_factory=list)
     issue_publications: list[IssuePublicationModel] = Field(default_factory=list)
     #: Every reason acceptance would refuse, not just the first. `amend_plan` raises on
     #: the first problem it hits; a reviewer fixing one at a time learns the next only by
@@ -445,6 +447,10 @@ class AcceptanceResponse(BaseModel):
     gate_diff: GateDiffModel
     superseded_draft_ids: list[str] = Field(default_factory=list)
     already_accepted: bool = False
+    receipts_preserved: list[dict] = Field(default_factory=list)
+    receipts_dropped: list[dict] = Field(default_factory=list)
+    effective_limits_before: EffectiveLimitsModel | None = None
+    effective_limits_after: EffectiveLimitsModel | None = None
 
 
 # --- Request bodies -------------------------------------------------------------------
@@ -586,6 +592,8 @@ def _impact_model(impact: AmendmentImpact) -> ImpactModel:
         policy_changed=impact.policy_changed,
         effective_limits_before=_limits_model(impact.effective_limits_before),
         effective_limits_after=_limits_model(impact.effective_limits_after),
+        receipts_preserved=list(impact.receipts_preserved),
+        receipts_dropped=list(impact.receipts_dropped),
         issue_publications=[
             IssuePublicationModel(
                 address=plan.address,
@@ -744,7 +752,7 @@ async def _read_scope(
     return org_id, run_id
 
 
-async def _impact_of(db: AsyncSession, *, org_id: str, flow_id: str, document: dict, draft=None) -> ImpactModel:
+async def _impact_of(db: AsyncSession, *, org_id: str, flow_id: str, document: dict, draft=None, actor_id: str | None = None) -> ImpactModel:
     """Assess a stored draft document. Read-only.
 
     `actor_kind=HUMAN` because the reviewer reading this preview is the one who would
@@ -759,6 +767,7 @@ async def _impact_of(db: AsyncSession, *, org_id: str, flow_id: str, document: d
         flow_id=flow_id,
         proposal=LoopProposal(**document),
         actor_kind=ActorKind.HUMAN,
+        actor_id=actor_id,
     )
     lifecycle = []
     if draft is not None:
@@ -984,7 +993,13 @@ async def propose_amendment(
         await db.rollback()
         raise HTTPException(status_code=422, detail=str(error)) from error
 
-    impact = await _impact_of(db, org_id=org_id, flow_id=flow_id, document=document.model_dump(mode="json"))
+    impact = await _impact_of(
+        db,
+        org_id=org_id,
+        flow_id=flow_id,
+        document=document.model_dump(mode="json"),
+        actor_id=current_user.user_id if current_user.account_type == "human" else None,
+    )
     await db.commit()
 
     logger.info(
@@ -1137,7 +1152,14 @@ async def preview_draft(
     except AmendmentDraftNotFoundError as error:
         raise _not_found("draft_not_found", str(error)) from error
 
-    return await _impact_of(db, org_id=org_id, flow_id=view.flow_id, document=view.proposal_document, draft=view)
+    return await _impact_of(
+        db,
+        org_id=org_id,
+        flow_id=view.flow_id,
+        document=view.proposal_document,
+        draft=view,
+        actor_id=current_user.user_id if current_user.account_type == "human" else None,
+    )
 
 
 @router.post("/flows/{flow_id}/amendments/drafts/{draft_id}/edit", response_model=RevisionResponse)
@@ -1200,7 +1222,13 @@ async def edit_draft(
             },
         ) from error
 
-    impact = await _impact_of(db, org_id=org_id, flow_id=revision.flow_id, document=proposal.model_dump(mode="json"))
+    impact = await _impact_of(
+        db,
+        org_id=org_id,
+        flow_id=revision.flow_id,
+        document=proposal.model_dump(mode="json"),
+        actor_id=current_user.user_id if current_user.account_type == "human" else None,
+    )
     await db.commit()
 
     logger.info(
@@ -1396,4 +1424,8 @@ async def accept_draft(
         gate_diff=_gate_diff(result.gate_diff),
         superseded_draft_ids=list(result.superseded_draft_ids),
         already_accepted=result.replayed,
+        receipts_preserved=list(result.receipts_preserved),
+        receipts_dropped=list(result.receipts_dropped),
+        effective_limits_before=EffectiveLimitsModel(**result.effective_limits_before) if result.effective_limits_before else None,
+        effective_limits_after=EffectiveLimitsModel(**result.effective_limits_after) if result.effective_limits_after else None,
     )
