@@ -21,7 +21,9 @@ def _document(value):
     return json.loads(value) if isinstance(value, str) else value
 
 
-async def allocation_reservation(connection, original, accounting, identities):
+async def allocation_reservation(
+    connection, operation_connection, original, accounting, identities
+):
     """Only a teardown admitted against an immutable apply artifact can release it."""
     source_id = accounting.get("allocation_source_operation_id")
     if source_id is None:
@@ -56,7 +58,7 @@ async def allocation_reservation(connection, original, accounting, identities):
         )
     except Exception:
         raise BudgetDenied("retirement allocation artifact unavailable") from None
-    source = await connection.fetchrow(
+    source = await operation_connection.fetchrow(
         "SELECT * FROM harness_operations WHERE operation_id=$1 FOR UPDATE",
         source_id,
     )
@@ -83,16 +85,23 @@ async def allocation_reservation(connection, original, accounting, identities):
     ):
         raise BudgetDenied("retirement allocation is not the approved apply operation")
     reservation = await connection.fetchrow(
-        "SELECT r.*,c.reservation_id AS consumed_reservation_id,c.org_id AS consumed_org_id,"
-        "c.workspace_id AS consumed_workspace_id,c.max_resource_units AS approved_units,"
-        "c.max_runtime_seconds AS approved_runtime,c.max_cost_micros AS approved_cost, "
-        "c.plan_digest AS consumed_plan_digest,c.reservation_state AS consumed_state "
-        "FROM operation_budget_reservations r JOIN harness_approval_consumption c ON c.operation_id=$1 "
-        "WHERE r.job_id=$2 AND r.attempt_id=$3 FOR UPDATE OF r",
-        source_id,
+        "SELECT * FROM operation_budget_reservations "
+        "WHERE job_id=$1 AND attempt_id=$2 FOR UPDATE",
         source["job_id"],
         source["attempt_id"],
     )
+    consumption = await operation_connection.fetchrow(
+        "SELECT reservation_id AS consumed_reservation_id,org_id AS consumed_org_id,"
+        "workspace_id AS consumed_workspace_id,max_resource_units AS approved_units,"
+        "max_runtime_seconds AS approved_runtime,max_cost_micros AS approved_cost,"
+        "plan_digest AS consumed_plan_digest,reservation_state AS consumed_state "
+        "FROM harness_approval_consumption WHERE operation_id=$1",
+        source_id,
+    )
+    if reservation is not None and consumption is not None:
+        reservation = {**dict(reservation), **dict(consumption)}
+    else:
+        reservation = None
     if reservation is None or any(
         [
             reservation["reservation_id"] != reservation["consumed_reservation_id"],
@@ -115,6 +124,7 @@ async def allocation_reservation(connection, original, accounting, identities):
 async def accept_settlement(
     connection,
     *,
+    operation_connection=None,
     receipt_id,
     payload_digest,
     operation_id,
@@ -130,6 +140,7 @@ async def accept_settlement(
     the reservation. All replicas use that order, so concurrent delivery serializes
     before any budget effect. The sender may acknowledge only after commit.
     """
+    operation_connection = operation_connection or connection
     try:
         encoded = canonical(accounting)
     except (TypeError, ValueError):
@@ -137,7 +148,7 @@ async def accept_settlement(
     digest = hashlib.sha256(encoded.encode()).hexdigest()
     if payload_digest != digest or receipt_id != "recovery:" + digest:
         raise BudgetDenied("settlement receipt digest mismatch")
-    original = await connection.fetchrow(
+    original = await operation_connection.fetchrow(
         "SELECT o.state,o.job_id,o.attempt_id,o.org_id,o.workspace_id,o.request_payload,o.plan_digest,"
         "l.closed_at,l.closed_holder,l.closed_attempt_id,l.fence_token,"
         "l.org_id AS lease_org_id,l.workspace_id AS lease_workspace_id,"
@@ -216,7 +227,7 @@ async def accept_settlement(
         job_id,
         attempt_id,
     )
-    consumption = await connection.fetchrow(
+    consumption = await operation_connection.fetchrow(
         "SELECT reservation_id,org_id,workspace_id,plan_digest,reservation_state, "
         "max_resource_units,max_runtime_seconds,max_cost_micros "
         "FROM harness_approval_consumption WHERE operation_id=$1",
@@ -243,7 +254,7 @@ async def accept_settlement(
     ):
         raise BudgetDenied("settlement original reservation mismatch")
     allocation = await allocation_reservation(
-        connection, original, accounting, identities
+        connection, operation_connection, original, accounting, identities
     )
     accepted = await connection.fetchrow(
         "SELECT * FROM operation_settlement_receipts WHERE operation_id=$1",
