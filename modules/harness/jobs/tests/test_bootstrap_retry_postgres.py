@@ -167,3 +167,106 @@ async def test_schema_15_upgrade_preserves_original_admission(pool):
             prove_not_started=boundary,
         )
         assert receipt["recovery_scope"] == "unstarted-bootstrap"
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "reused-proof", "changed-artifact", "ceiling", "started"]
+)
+async def test_later_bootstrap_failure_requires_fresh_proof_and_retains_chain(
+    pool, fault
+):
+    from harness_jobs.provider_retry import effective_step_key
+    from harness_jobs.store import _record
+
+    record, original, step = await source(pool, bootstrap=True)
+    async with pool.acquire() as c:
+        admission = dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+        first = await recover(
+            c, record, recovery_scope="unstarted-bootstrap", prove_not_started=boundary
+        )
+        lease = await acquire(
+            c, operation_id=record.operation_id, holder="retry", attempt_id="retry"
+        )
+        current = _record(await c.fetchrow("SELECT * FROM harness_operations"))
+    await OperationExecutor(lease, connect=pool.acquire).record_intent(
+        idempotency_key=first["replacement_key"],
+        provider=step.provider,
+        operation_kind=step.operation_kind,
+        target=step.target,
+    )
+
+    async def new_boundary(*args):
+        proof = await boundary(*args)
+        if fault != "reused-proof":
+            proof["owner_evidence_id"] = proof["owner_evidence"]["record_id"] = (
+                "new-protected-proof"
+            )
+        if fault == "changed-artifact":
+            proof["source_artifact_sha256"] = "c" * 64
+        if fault == "started":
+            proof["bootstrap_mutations_started"] = True
+        return proof
+
+    async with pool.acquire() as c:
+        await c.execute(
+            "UPDATE harness_operation_leases SET "
+            "expires_at=now()-interval '1 second',"
+            "runtime_deadline=now()-interval '1 second'"
+        )
+        if fault == "ceiling":
+            await c.execute("UPDATE harness_operation_leases SET attempts=max_attempts")
+        before = dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+        args = dict(
+            reauthorization_id="another-human-decision",
+            recovery_scope="unstarted-bootstrap",
+            prove_not_started=new_boundary,
+        )
+        if fault:
+            with pytest.raises(OperationRefused):
+                await recover(c, current, **args)
+            assert (
+                dict(await c.fetchrow("SELECT * FROM harness_operation_leases"))
+                == before
+            )
+            assert (
+                await c.fetchval("SELECT count(*) FROM harness_provider_retries") == 1
+            )
+            assert (
+                await c.fetchval(
+                    "SELECT stage FROM harness_provider_call_intent "
+                    "WHERE idempotency_key=$1",
+                    first["replacement_key"],
+                )
+                == "intended"
+            )
+        else:
+            second = await recover(c, current, **args)
+            assert second["original_key"] == first["replacement_key"]
+            assert (
+                dict(
+                    await c.fetchrow(
+                        "SELECT * FROM harness_provider_retries WHERE source_fence=$1",
+                        original.fence_token,
+                    )
+                )
+                == first
+            )
+            assert (
+                await effective_step_key(c, current, step) == second["replacement_key"]
+            )
+            assert (
+                await c.fetchval(
+                    "SELECT count(*) FROM harness_provider_call_intent "
+                    "WHERE stage='reconciled'"
+                )
+                == 2
+            )
+            third = await acquire(
+                c, operation_id=record.operation_id, holder="third", attempt_id="third"
+            )
+            assert third.attempts == original.attempts + 2
+            assert third.max_attempts == original.max_attempts
+        assert (
+            dict(await c.fetchrow("SELECT * FROM harness_approval_consumption"))
+            == admission
+        )

@@ -1267,3 +1267,126 @@ def test_inventory_read_repair_rejects_unreviewed_changes(setup, problem):
     with pytest.raises((ValueError, RuntimeError)):
         setup.run(**args)
     assert setup.state.writes == 1
+
+
+def access_inventory_rotation(setup):
+    _, snapshot, _ = network_read_rotation(setup)
+    schema = owner.contract()
+    authority = setup.doc["authority"]
+    arn = authority["role_arn"].replace(":role/", ":policy/") + "-lifecycle"
+    cluster = authority["role_arn"].rsplit("/", 1)[1].replace("-spp-", "-spw-")
+    prefix = f"arn:aws:eks:{authority['region']}:{authority['account_id']}:access-entry/{cluster}/"
+    condition = {
+        "StringEquals": {"aws:PrincipalTag/adp:agent_id": "superplane-operation"}
+    }
+    statement = {
+        "Effect": "Allow",
+        "Action": [
+            "eks:DescribeAccessEntry",
+            "eks:ListAssociatedAccessPolicies",
+            "eks:DeleteAccessEntry",
+            "eks:DisassociateAccessPolicy",
+        ],
+        "Resource": [
+            prefix + f"role/{authority['account_id']}/{actor}/*"
+            for actor in ("installer", "registrar", "supervisor")
+        ],
+        "Condition": condition,
+    }
+    snapshot["managed"][arn]["document"]["Statement"] = [statement]
+    setup.state.network_policy = copy.deepcopy(snapshot)
+    authority.update(generation=1, policy_sha256=schema.digest(snapshot))
+    setup.state.items.pop(authority["credential_id"])
+    setup.state.writes = 0
+    setup.run(check_only=False)
+    previous = copy.deepcopy(setup.doc)
+    live = copy.deepcopy(snapshot)
+    live["managed"][arn]["version"] = "v2"
+    live["managed"][arn]["document"]["Statement"][0]["Action"].remove(
+        "eks:DescribeAccessEntry"
+    )
+    live["managed"][arn]["document"]["Statement"].append(
+        {
+            "Effect": "Allow",
+            "Action": ["eks:DescribeAccessEntry"],
+            "Resource": prefix + "*",
+            "Condition": condition,
+        }
+    )
+    setup.state.network_policy = live
+    authority.update(generation=2, policy_sha256=schema.digest(live))
+    return previous, snapshot, arn
+
+
+def test_access_inventory_rotation_preserves_scope_and_reconciles_lost_response(setup):
+    previous, snapshot, arn = access_inventory_rotation(setup)
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_access_inventory_version="v2",
+    )
+    assert setup.run(**args)["state"] == "rotation-reviewed"
+    setup.state.lose_reply = True
+    with pytest.raises(RuntimeError):
+        setup.run(**args, check_only=False)
+    assert setup.run(**args, check_only=False)["state"] == "configured"
+    assert setup.state.writes == 2
+    assert snapshot["managed"][arn]["version"] == "v1"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "write",
+        "other-cluster",
+        "node-mutation",
+        "tag",
+        "trust",
+        "other-shard",
+        "old-version",
+        "renew",
+        "other-repair",
+        "concurrent",
+        "snapshot",
+    ],
+)
+def test_access_inventory_rotation_refuses_additional_changes(setup, fault):
+    previous, snapshot, arn = access_inventory_rotation(setup)
+    live = setup.state.network_policy
+    statements = live["managed"][arn]["document"]["Statement"]
+    args = dict(
+        previous_document=previous,
+        previous_tag_policy=snapshot,
+        repair_access_inventory_version="v2",
+        check_only=False,
+    )
+    if fault == "write":
+        statements[-1]["Action"].append("eks:DeleteAccessEntry")
+    elif fault == "other-cluster":
+        statements[-1]["Resource"] = "*"
+    elif fault == "node-mutation":
+        statements[0]["Resource"] = [statements[-1]["Resource"]]
+    elif fault == "tag":
+        del statements[-1]["Condition"]
+    elif fault == "trust":
+        live["trust"]["Statement"].append(
+            {"Effect": "Allow", "Action": "sts:AssumeRole", "Principal": "*"}
+        )
+    elif fault == "other-shard":
+        live["managed"][next(k for k in live["managed"] if k != arn)]["version"] = "v2"
+    elif fault == "old-version":
+        args["repair_access_inventory_version"] = "v1"
+    elif fault == "renew":
+        args["renew"] = True
+    elif fault == "other-repair":
+        args["repair_inventory_read_version"] = "v2"
+    elif fault == "concurrent":
+        setup.state.items[setup.doc["authority"]["credential_id"]]["revision"]["S"] = (
+            "f" * 64
+        )
+    elif fault == "snapshot":
+        snapshot["managed"][arn]["version"] = "v9"
+    setup.doc["authority"]["policy_sha256"] = owner.contract().digest(live)
+    with pytest.raises((ValueError, RuntimeError)):
+        setup.run(**args)
+    assert setup.state.writes == 1

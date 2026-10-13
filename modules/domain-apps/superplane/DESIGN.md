@@ -133,15 +133,19 @@ before sealing inventory and proceeding to ordinary bootstrap. This requires
 coordinated Harness schema 15, domain migration 053, Gateway, API and worker
 consumers. See [partial apply recovery](docs/partial-apply-recovery.md).
 
-A stopped dedicated bootstrap has one `unstarted-bootstrap` retry only when
+A stopped dedicated bootstrap may receive an `unstarted-bootstrap` retry only when
 qualified historical source guarantees every mutation follows a protected journal.
 The installation owner binds original image/source, pod audit and immutable policy;
-Gateway independently proves all grants and possible sessions expired and that
-bootstrap authority, reservations, network effects, membership and output artifacts
-never existed. Filesystem or cloud absence alone is not proof. The original selected
+Gateway independently proves all grants and possible sessions expired, that no
+bootstrap authority, network effects, membership or output artifact exists, and
+that no registration reservation remains. A pre-authority refusal may release its
+own reservation; durable mutation journals are never removed by that path. Filesystem or cloud absence alone is not proof. The original selected
 human approves the unchanged bootstrap again. Harness retains its admission,
 original call, attempt count and ceiling, appends one retry receipt, and advances
-fencing. Execution uses separate private scratch and the exact completed apply
+fencing. A later stopped attempt requires fresh owner evidence for its exact
+qualified source, pod, call and fence, plus a new human decision. The immutable
+receipt chain must retain the identical completed apply artifact. The original
+attempt ceiling still applies; no attempt extension is accepted. Execution uses separate private scratch and the exact completed apply
 artifact bound in that receipt even after its review age expires. It rechecks
 current authority and prerequisites; this neither refreshes a Terraform plan nor
 replays apply. Harness 16, domain migration 054 and compatible Gateway, API and

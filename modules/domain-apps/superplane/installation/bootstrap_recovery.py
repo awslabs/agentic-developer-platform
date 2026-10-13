@@ -167,8 +167,9 @@ def collect(
     )
     worker = pod["spec"]["containers"][0]
     image = worker["image"]
-    require(image.rsplit("@", 1)[-1] == boundary.SOURCE_IMAGE_DIGEST)
-    require(read_sources(image, list(boundary.SOURCE_HASHES)) == boundary.SOURCE_HASHES)
+    source = boundary.qualified_source(image)
+    require(source is not None)
+    require(read_sources(image, list(source["hashes"])) == source["hashes"])
     mount = next(m for m in worker["volumeMounts"] if m["mountPath"] == "/run/policy")
     volume = next(v for v in pod["spec"]["volumes"] if v["name"] == mount["name"])
     require(
@@ -240,8 +241,8 @@ def collect(
             )
         },
         "source_image": image,
-        "source_revision": boundary.SOURCE_REVISION,
-        "source_hashes": boundary.SOURCE_HASHES,
+        "source_revision": source["revision"],
+        "source_hashes": source["hashes"],
         "source_audit": audit,
         "policy_sha256": policy_digest(selected),
         "policy_configmap_sha256": hashlib.sha256(

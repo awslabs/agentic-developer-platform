@@ -265,6 +265,69 @@ def repaired_nodegroup_role_read_policy(snapshot, previous, schema, version):
     return repaired
 
 
+def repaired_access_inventory_policy(snapshot, previous, schema, version):
+    """Separate exact-cluster description from actor-only entry mutations."""
+    require(isinstance(snapshot, dict) and set(snapshot) == {"trust", "managed"})
+    require(schema.digest(snapshot) == previous["policy_sha256"])
+    require(set(snapshot["managed"]) == set(previous["managed_policy_arns"]))
+    arn = previous["role_arn"].replace(":role/", ":policy/") + "-lifecycle"
+    shard = snapshot["managed"][arn]
+    require(isinstance(version, str) and re.fullmatch(r"v[1-9][0-9]*", version))
+    require(re.fullmatch(r"v[1-9][0-9]*", shard["version"]))
+    require(int(version[1:]) > int(shard["version"][1:]))
+    cluster = previous["role_arn"].rsplit("/", 1)[1].replace("-spp-", "-spw-", 1)
+    prefix = f"arn:aws:eks:{previous['region']}:{previous['account_id']}:access-entry/{cluster}/"
+    statements = shard["document"]["Statement"]
+    matches = [
+        i
+        for i, stmt in enumerate(statements)
+        if "eks:DescribeAccessEntry" in stmt.get("Action", [])
+    ]
+    require(len(matches) == 1)
+    index = matches[0]
+    old = statements[index]
+    resources = old.get("Resource")
+    condition = {
+        "StringEquals": {"aws:PrincipalTag/adp:agent_id": "superplane-operation"}
+    }
+    require(isinstance(resources, list) and len(resources) == 3)
+    require(
+        all(
+            isinstance(r, str)
+            and r.startswith(prefix + "role/" + previous["account_id"] + "/")
+            and r.endswith("/*")
+            for r in resources
+        )
+    )
+    require(
+        old
+        == {
+            "Effect": "Allow",
+            "Action": [
+                "eks:DescribeAccessEntry",
+                "eks:ListAssociatedAccessPolicies",
+                "eks:DeleteAccessEntry",
+                "eks:DisassociateAccessPolicy",
+            ],
+            "Resource": resources,
+            "Condition": condition,
+        }
+    )
+    repaired = copy.deepcopy(snapshot)
+    shard = repaired["managed"][arn]
+    shard["version"] = version
+    shard["document"]["Statement"][index]["Action"].remove("eks:DescribeAccessEntry")
+    shard["document"]["Statement"].append(
+        {
+            "Effect": "Allow",
+            "Action": ["eks:DescribeAccessEntry"],
+            "Resource": prefix + "*",
+            "Condition": condition,
+        }
+    )
+    return repaired
+
+
 def enroll(
     document,
     session,
@@ -279,6 +342,7 @@ def enroll(
     repair_network_reads_version=None,
     repair_nodegroup_role_read_version=None,
     repair_inventory_read_version=None,
+    repair_access_inventory_version=None,
 ):
     require(
         isinstance(document, dict)
@@ -350,6 +414,19 @@ def enroll(
             and repair_nodegroup_role_read_version is None
         )
     )
+    require(
+        repair_access_inventory_version is None
+        or (
+            previous_document is not None
+            and previous_tag_policy is not None
+            and not renew
+            and not revoke
+            and not repair_beneficiary_tag
+            and repair_network_reads_version is None
+            and repair_nodegroup_role_read_version is None
+            and repair_inventory_read_version is None
+        )
+    )
     previous = None
     if previous_document is not None:
         require(isinstance(previous_document, dict))
@@ -385,7 +462,14 @@ def enroll(
                 else repaired_session_tag_policy
             )
             repaired = (
-                repaired_inventory_read_policy(
+                repaired_access_inventory_policy(
+                    previous_tag_policy,
+                    previous,
+                    schema,
+                    repair_access_inventory_version,
+                )
+                if repair_access_inventory_version is not None
+                else repaired_inventory_read_policy(
                     previous_tag_policy, previous, schema, repair_inventory_read_version
                 )
                 if repair_inventory_read_version is not None
@@ -676,6 +760,11 @@ def main():
         metavar="PREVIOUS_DOCUMENT",
         help="Add only regional tag:GetResources for completed infrastructure inventory",
     )
+    mode.add_argument(
+        "--repair-access-inventory-from",
+        metavar="PREVIOUS_DOCUMENT",
+        help="Permit exact-cluster EKS entry descriptions, preserving actor-only mutations",
+    )
     parser.add_argument(
         "--repaired-policy-version",
         help="Exact changed managed-policy version from the reviewed apply",
@@ -699,6 +788,7 @@ def main():
                 or args.repair_network_reads_from
                 or args.repair_nodegroup_role_read_from
                 or args.repair_inventory_read_from
+                or args.repair_access_inventory_from
             )
             == bool(args.previous_policy_document)
         )
@@ -707,6 +797,7 @@ def main():
                 args.repair_network_reads_from
                 or args.repair_nodegroup_role_read_from
                 or args.repair_inventory_read_from
+                or args.repair_access_inventory_from
             )
             == bool(args.repaired_policy_version)
         )
@@ -717,6 +808,7 @@ def main():
             or args.repair_network_reads_from
             or args.repair_nodegroup_role_read_from
             or args.repair_inventory_read_from
+            or args.repair_access_inventory_from
             or args.renew_from
         )
         result = enroll(
@@ -734,6 +826,9 @@ def main():
             else None,
             repair_inventory_read_version=args.repaired_policy_version
             if args.repair_inventory_read_from
+            else None,
+            repair_access_inventory_version=args.repaired_policy_version
+            if args.repair_access_inventory_from
             else None,
             previous_document=private_document(prior_path) if prior_path else None,
             previous_tag_policy=private_document(args.previous_policy_document)
