@@ -16,8 +16,9 @@ class CrewRunConflictError(Exception):
 
 
 class CrewRunStore:
-    def __init__(self, table):
+    def __init__(self, table, *, host_role_arn=None):
         self.table = table
+        self.host_role_arn = host_role_arn
 
     def mint(
         self,
@@ -31,11 +32,16 @@ class CrewRunStore:
         target_ref: str,
         now: int,
         creation_update: dict | None = None,
+        deployment_id: str | None = None,
     ) -> str:
         if not all((tenant_id, user_id, session_id, target_ref)) or target_kind not in ("eks-pod", "ec2-instance"):
             raise ValueError("crew run owner and target required")
         if lease_generation < 1 or lease_expires_at <= now:
             raise ValueError("crew run requires a live lease")
+        if target_kind == "ec2-instance" and not deployment_id:
+            raise ValueError("EC2 runs require the recorded deployment")
+        if target_kind == "ec2-instance" and not self.host_role_arn:
+            raise ValueError("EC2 runs require the approved guest role")
         run_id = str(uuid4())
         arrived_at = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         marker = {
@@ -63,6 +69,10 @@ class CrewRunStore:
             "status": "active",
             "expires_at": lease_expires_at + 86400,
         }
+        if deployment_id is not None:
+            row["deployment_id"] = deployment_id
+        if target_kind == "ec2-instance":
+            row["host_role_arn"] = self.host_role_arn
         reservation = []
         if creation_update is not None:
             reservation = [
@@ -105,6 +115,73 @@ class CrewRunStore:
                 raise CrewRunConflictError("crew lease already bound") from exc
             raise
         return run_id
+
+    def renew_for_lease(
+        self,
+        *,
+        tenant_id: str,
+        user_id: str,
+        session_id: str,
+        lease_generation: int,
+        target_ref: str,
+        run_id: str,
+        lease_expires_at: int,
+        now: int,
+    ) -> None:
+        row = self.read_run(run_id)
+        if (
+            row is None
+            or row.get("kind") != "crew"
+            or row.get("target_kind") != "ec2-instance"
+            or row.get("status") != "active"
+            or row.get("tenant_id") != tenant_id
+            or row.get("user_id") != user_id
+            or row.get("root_human_id") != user_id
+            or row.get("session_id") != session_id
+            or row.get("lease_generation") != lease_generation
+            or row.get("target_ref") != target_ref
+            or row.get("lease_expires_at", 0) <= now
+            or lease_expires_at <= now
+        ):
+            raise CrewRunConflictError("host lease is no longer current")
+        marker = {"event_id": f"crew-lease#{tenant_id}#{session_id}#{lease_generation}", "arrived_at": "crew"}
+        try:
+            self.table.meta.client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": self.table.name,
+                            "Key": {"event_id": run_id, "arrived_at": row["arrived_at"]},
+                            "UpdateExpression": "SET lease_expires_at = :expires, expires_at = :ttl",
+                            "ConditionExpression": "#kind = :crew AND #status = :active AND lease_expires_at > :now AND target_ref = :target",
+                            "ExpressionAttributeNames": {"#kind": "kind", "#status": "status"},
+                            "ExpressionAttributeValues": {
+                                ":crew": "crew",
+                                ":active": "active",
+                                ":expires": lease_expires_at,
+                                ":ttl": lease_expires_at + 86400,
+                                ":now": now,
+                                ":target": target_ref,
+                            },
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": self.table.name,
+                            "Key": marker,
+                            "UpdateExpression": "SET expires_at = :ttl",
+                            "ConditionExpression": "run_id = :run",
+                            "ExpressionAttributeValues": {":ttl": lease_expires_at + 86400, ":run": run_id},
+                        }
+                    },
+                ]
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException" and any(
+                reason.get("Code") == "ConditionalCheckFailed" for reason in exc.response.get("CancellationReasons", [])
+            ):
+                raise CrewRunConflictError("host lease changed during renewal") from exc
+            raise
 
     def read_run(self, run_id: str) -> dict | None:
         response = self.table.query(KeyConditionExpression=Key("event_id").eq(run_id), ScanIndexForward=False, ConsistentRead=True, Limit=1)

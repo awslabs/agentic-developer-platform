@@ -23,6 +23,7 @@ import asyncio
 import fnmatch
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterator
 from typing import Annotated
@@ -188,6 +189,40 @@ async def set_agent_run_id_from_header(request: Request) -> str | None:
         _current_agent_run_id.set(agent_run_id)
     else:
         _current_agent_run_id.set(None)
+    context = getattr(request.state, "token_context", None)
+    iam_service = context is not None and context.account_type == "service" and context.auth_source == "iam"
+    restricted_host = iam_service and context.requires_host_identity
+    if restricted_host and not agent_run_id:
+        raise HTTPException(403, "Host run is required")
+    if agent_run_id and iam_service:
+        from src.auth.agent_registry import parse_assumed_role_arn
+        from src.auth.caller_provenance import verified_caller_identity
+        from src.proxy.bedrock_principal import read_routing_run
+
+        route = request.scope.get("route")
+        try:
+            row = await read_routing_run(agent_run_id)
+        except Exception as exc:
+            raise HTTPException(503, "Host run verification unavailable") from exc
+        if restricted_host and (row is None or row.get("kind") != "crew" or row.get("target_kind") != "ec2-instance"):
+            raise HTTPException(403, "Host run is not authorized")
+        if route is not None and route.path != "/model/{model_id}/invoke":
+            if row is None or row.get("target_kind") == "ec2-instance":
+                raise HTTPException(403, "Host run is not authorized for this model route")
+        if row is not None and row.get("target_kind") == "ec2-instance":
+            caller = verified_caller_identity(request)
+            instance_id = caller.rsplit("/", 1)[-1] if caller else None
+            if (
+                not caller
+                or not caller.startswith("arn:aws:sts::")
+                or ":assumed-role/" not in caller
+                or instance_id != row.get("target_ref")
+                or parse_assumed_role_arn(caller) != row.get("host_role_arn")
+                or not re.fullmatch(r"i-[0-9a-f]{8,17}", instance_id)
+            ):
+                raise HTTPException(403, "Host run is not authorized for this instance")
+            context._dev_box_instance_id = instance_id
+            context._dev_box_role_arn = row["host_role_arn"]
     return agent_run_id
 
 
@@ -349,8 +384,8 @@ def _pricing_log_args(request: Request, context: TokenContext, capture: PricingC
         "account_type": "service" if context.account_type == "service" else "human",
         "model": capture.original_model,
         "api_format": "bedrock",
-        "request_body": body,
-        "headers": dict(request.headers),
+        "request_body": {} if context._dev_box_instance_id else body,
+        "headers": None if context._dev_box_instance_id else dict(request.headers),
         "pricing_capture": capture,
         "only_priced": True,
     }
@@ -376,7 +411,7 @@ async def _invoke_with_failure_logging(invoke, request: Request, context: TokenC
             try:
                 get_chat_logging_service().log_chat_async(
                     **_pricing_log_args(request, context, capture, body),
-                    response_body=capture.response_body,
+                    response_body={} if context._dev_box_instance_id else capture.response_body,
                     latency_ms=(time.monotonic() - started) * 1000,
                 )
             except Exception:
@@ -792,12 +827,12 @@ async def invoke_model_by_path(
     timings = get_timings(request)
     try:
         body = await request.json()
-        request_body_copy = body.copy()  # Copy for logging
+        request_body_copy = {} if context._dev_box_instance_id else body.copy()
         logger.info(
             "Bedrock invoke request",
             extra={
                 "model_id": model_id,
-                "body_keys": list(body.keys()),
+                "body_keys": [] if context._dev_box_instance_id else list(body.keys()),
                 "has_tools": "tools" in body,
                 "has_tool_choice": "tool_choice" in body,
                 "has_anthropic_beta": "anthropic_beta" in body,
@@ -838,7 +873,7 @@ async def invoke_model_by_path(
             extra={
                 "model_id": model_id,
                 "bedrock_latency_ms": bedrock_ms,
-                "response_keys": list(response.keys()) if isinstance(response, dict) else "non-dict",
+                "response_keys": [] if context._dev_box_instance_id else list(response.keys()) if isinstance(response, dict) else "non-dict",
             },
         )
 
@@ -866,8 +901,8 @@ async def invoke_model_by_path(
             api_format="bedrock",
             latency_ms=bedrock_ms,
             request_body=request_body_copy,
-            response_body=response if isinstance(response, dict) else {"raw": str(response)},
-            headers=dict(request.headers) if request.headers else None,
+            response_body={} if context._dev_box_instance_id else response if isinstance(response, dict) else {"raw": str(response)},
+            headers=None if context._dev_box_instance_id else dict(request.headers) if request.headers else None,
             pricing_capture=pricing_capture,
         )
 

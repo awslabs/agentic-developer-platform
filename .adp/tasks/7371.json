@@ -1,0 +1,507 @@
+{
+  "version": 2,
+  "issue": 7371,
+  "updated_at": "2026-10-13T02:38:03.616Z",
+  "node_address": "cos-runtime-7197/epic-7197/targets/host-identity",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "enrollment",
+      "title": "Give only the current owner’s machine a usable assistant identity",
+      "status": "done",
+      "taskIds": [
+        "COS-DB04-AC01-c1",
+        "COS-DB04-AC01-c-wire",
+        "COS-DB04-AC01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "replay",
+      "title": "Reject copied credentials and retired or foreign machines",
+      "status": "done",
+      "taskIds": [
+        "COS-DB04-AC02-c1",
+        "COS-DB04-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "lifecycle",
+      "title": "Remove stale host authority before another generation can run",
+      "status": "done",
+      "taskIds": [
+        "COS-DB04-AC03-c1",
+        "COS-DB04-AC03-c-wire",
+        "COS-DB04-AC03-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "scope",
+      "title": "Keep model and tool use inside the approved run",
+      "status": "done",
+      "taskIds": [
+        "COS-DB04-AC04-c1",
+        "COS-DB04-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "qualification",
+      "title": "Make host qualification reproducible and hand cloud proof to the operator",
+      "status": "blocked",
+      "taskIds": [
+        "COS-DB04-LIVE-c1",
+        "COS-DB04-LIVE-t1",
+        "COS-DB04-LIVE-t2",
+        "COS-DB04-LIVE-t3"
+      ],
+      "completed": 2,
+      "total": 4
+    },
+    {
+      "id": "review-repairs",
+      "title": "Close the four confirmed identity and release-policy defects",
+      "status": "in_progress",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3",
+        "R4"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve host identity and current base behavior during integration",
+      "status": "done",
+      "taskIds": [
+        "R5"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "ci-compatibility",
+      "title": "Keep host qualification tests reliable in the full gateway suite",
+      "status": "done",
+      "taskIds": [
+        "R6"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-DB04-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-DB04-AC01",
+      "title": "Bind admitted host enrollment to canonical human ownership and current instance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved; production code unchanged.",
+      "planStep": {
+        "id": "enrollment",
+        "title": "Give only the current owner’s machine a usable assistant identity"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; production code unchanged."
+    },
+    {
+      "id": "COS-DB04-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB04-AC01",
+      "title": "Connect enrolled host to gateway run attribution and approved model route",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "enrollment",
+        "title": "Give only the current owner’s machine a usable assistant identity"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "COS-DB04-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-DB04-AC01",
+      "title": "Run mounted gateway and controller fixtures for native and GitHub-backed owners",
+      "status": "done",
+      "covers": [
+        "COS-DB04-AC01-c1",
+        "COS-DB04-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved; mounted gateway fixtures pass in shard 6.",
+      "planStep": {
+        "id": "enrollment",
+        "title": "Give only the current owner’s machine a usable assistant identity"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; mounted gateway fixtures pass in shard 6."
+    },
+    {
+      "id": "COS-DB04-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-DB04-AC02",
+      "title": "Consume generation-bound single-use enrollment and reject mismatched instances",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "replay",
+        "title": "Reject copied credentials and retired or foreign machines"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "COS-DB04-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-DB04-AC02",
+      "title": "Run negative registration fixtures for replay, foreign tenant and retired generation",
+      "status": "done",
+      "covers": [
+        "COS-DB04-AC02-c1"
+      ],
+      "files": [],
+      "note": "Negative enrollment fixtures pass in shard 6.",
+      "planStep": {
+        "id": "replay",
+        "title": "Reject copied credentials and retired or foreign machines"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Negative enrollment fixtures pass in shard 6."
+    },
+    {
+      "id": "COS-DB04-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-DB04-AC03",
+      "title": "Fence host runs before lifecycle transitions and recheck current membership",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Remove stale host authority before another generation can run"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "COS-DB04-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-DB04-AC03",
+      "title": "Connect stop, replacement, release and offboarding to authoritative revocation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Remove stale host authority before another generation can run"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved."
+    },
+    {
+      "id": "COS-DB04-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-DB04-AC03",
+      "title": "Run controller and gateway race fixtures for fencing and membership revocation",
+      "status": "done",
+      "covers": [
+        "COS-DB04-AC03-c1",
+        "COS-DB04-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved; cloud-desktop lifecycle fixtures pass in shard 6.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Remove stale host authority before another generation can run"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; cloud-desktop lifecycle fixtures pass in shard 6."
+    },
+    {
+      "id": "COS-DB04-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-DB04-AC04",
+      "title": "Restrict guest run access to the approved gateway route and sanitized audit facts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved; authorization behavior unchanged.",
+      "planStep": {
+        "id": "scope",
+        "title": "Keep model and tool use inside the approved run"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; authorization behavior unchanged."
+    },
+    {
+      "id": "COS-DB04-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-DB04-AC04",
+      "title": "Run policy and route fixtures for cross-run and direct-role denial",
+      "status": "done",
+      "covers": [
+        "COS-DB04-AC04-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved. Mounted guest-isolation tests pass; Terraform tests were not rerun.",
+      "planStep": {
+        "id": "scope",
+        "title": "Keep model and tool use inside the approved run"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved. Mounted guest-isolation tests pass; Terraform tests were not rerun."
+    },
+    {
+      "id": "COS-DB04-LIVE-c1",
+      "kind": "code",
+      "criterion": "COS-DB04-LIVE",
+      "title": "Extend the existing EC2 harness with host-identity qualification scenarios",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved; shipped harness code unchanged.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Make host qualification reproducible and hand cloud proof to the operator"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; shipped harness code unchanged."
+    },
+    {
+      "id": "COS-DB04-LIVE-t1",
+      "kind": "test",
+      "criterion": "COS-DB04-LIVE",
+      "title": "Run offline assistant EC2 harness fixtures for identity qualification",
+      "status": "done",
+      "covers": [
+        "COS-DB04-LIVE-c1"
+      ],
+      "files": [],
+      "note": "Prior completed status preserved. Mounted harness integration now passes with clean and conflicting module caches; the separate full CLI harness suite was not rerun.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Make host qualification reproducible and hand cloud proof to the operator"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved. Mounted harness integration now passes with clean and conflicting module caches; the separate full CLI harness suite was not rerun."
+    },
+    {
+      "id": "COS-DB04-LIVE-t2",
+      "kind": "test",
+      "criterion": "COS-DB04-LIVE",
+      "title": "Qualify two owners on the approved deployed revision with provider and cleanup evidence",
+      "status": "blocked",
+      "covers": [
+        "COS-DB04-LIVE-c1"
+      ],
+      "files": [],
+      "note": "Preserved as unfinished. Operator #7217 owns approved-target deployment and live qualification; no cloud operations were attempted.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Make host qualification reproducible and hand cloud proof to the operator"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved as unfinished. Operator #7217 owns approved-target deployment and live qualification; no cloud operations were attempted."
+    },
+    {
+      "id": "COS-DB04-LIVE-t3",
+      "kind": "test",
+      "criterion": "COS-DB04-LIVE",
+      "title": "Verify Dev Box module CI on the final ready PR revision",
+      "status": "blocked",
+      "covers": [
+        "COS-DB04-LIVE-c1"
+      ],
+      "files": [],
+      "note": "The supplied controller observation reports module success at aebd7ead. CI verification on the revision containing this repair remains controller-owned and pending.",
+      "planStep": {
+        "id": "qualification",
+        "title": "Make host qualification reproducible and hand cloud proof to the operator"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "The supplied controller observation reports module success at aebd7ead. CI verification on the revision containing this repair remains controller-owned and pending."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "COS-DB04-AC04",
+      "title": "Prevent restricted guests from selecting non-host runs",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair preserved; guest-isolation regressions pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Close the four confirmed identity and release-policy defects"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; guest-isolation regressions pass."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "COS-DB04-AC01",
+      "title": "Poll one SSM attestation command and recheck authority before admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair preserved; enrollment and attestation regressions pass.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Close the four confirmed identity and release-policy defects"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved; enrollment and attestation regressions pass."
+    },
+    {
+      "id": "R3",
+      "kind": "infra",
+      "criterion": "COS-DB04-AC01",
+      "title": "Authorize transactional run operations with exact-table item permissions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved. Infrastructure unchanged and not revalidated in this batch.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Close the four confirmed identity and release-policy defects"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved. Infrastructure unchanged and not revalidated in this batch."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "COS-DB04-AC04",
+      "title": "Verify default and host-enabled releases against their approved policy scopes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed status preserved; release implementation unchanged.",
+      "planStep": {
+        "id": "review-repairs",
+        "title": "Close the four confirmed identity and release-policy defects"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status preserved; release implementation unchanged."
+    },
+    {
+      "id": "R5",
+      "kind": "test",
+      "criterion": "COS-DB04-AC03",
+      "title": "Preserve lifecycle fencing in the merged concurrent database fixture",
+      "status": "done",
+      "covers": [
+        "COS-DB04-AC03-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Prior two-table fixture repair remains intact; the lifecycle race test passes in shard 6.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve host identity and current base behavior during integration"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Prior two-table fixture repair remains intact; the lifecycle race test passes in shard 6."
+    },
+    {
+      "id": "R6",
+      "kind": "test",
+      "criterion": "COS-DB04-LIVE",
+      "title": "Isolate mounted EC2 harness imports from other gateway test modules",
+      "status": "done",
+      "covers": [
+        "COS-DB04-LIVE-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_host_enrollment.py"
+      ],
+      "note": "Mechanical test-isolation repair. Reproduced the common.require AttributeError in shard 6. Explicit dependency loading and module-registry restoration preserve real harness checks. Both regression variants pass; the full shard finishes with 5,779 passed and 8 skipped. Pinned lint, formatting and whitespace checks pass.",
+      "planStep": {
+        "id": "ci-compatibility",
+        "title": "Keep host qualification tests reliable in the full gateway suite"
+      },
+      "started_at": "2026-10-13T02:38:03.616Z",
+      "finished_at": "2026-10-13T02:38:03.616Z",
+      "run_id": "a73ae38d-be5b-5c4f-b98b-21c8ce177750",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical test-isolation repair. Reproduced the common.require AttributeError in shard 6. Explicit dependency loading and module-registry restoration preserve real harness checks. Both regression variants pass; the full shard finishes with 5,779 passed and 8 skipped. Pinned lint, formatting and whitespace checks pass."
+    }
+  ]
+}

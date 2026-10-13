@@ -122,7 +122,7 @@ async def maintained_lease(session_factory, operation_id, worker_id, lease_gener
 
 
 async def require_access_fenced(box, action, fence=None):
-    if box.auth_readiness == "unknown":
+    if box.auth_readiness in ("unknown", "fenced"):
         return None
     if fence is None or await fence(box.id, box.machine_generation, action) is not True:
         return "identity_fence_required"

@@ -3,10 +3,11 @@
 import hashlib
 import json
 import os
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -18,7 +19,17 @@ from src.cloud_desktop.status import infrastructure_status
 from src.shared.database import get_db
 from src.shared.identity.workspaces import workspace_user
 from src.shared.models.base import new_uuid
-from src.shared.models.dev_box import DevBox, DevBoxEvent, DevBoxOperation, DevBoxPolicy, DevBoxResource, DevBoxTemplate
+from src.shared.models.dev_box import (
+    DevBox,
+    DevBoxAccessSession,
+    DevBoxDevice,
+    DevBoxEvent,
+    DevBoxInstance,
+    DevBoxOperation,
+    DevBoxPolicy,
+    DevBoxResource,
+    DevBoxTemplate,
+)
 from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(prefix="/cloud-desktops", tags=["cloud-desktops"])
@@ -29,6 +40,12 @@ class SetupRequest(BaseModel):
 
     template: str = Field(min_length=1, max_length=128)
     profile: str = Field(min_length=1, max_length=128)
+
+
+class HostEnrollmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    public_key_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class ReleaseRequest(BaseModel):
@@ -284,6 +301,78 @@ async def get_desktop(desktop_id: str, context: TokenContext = Depends(get_curre
     return await box_response(db, await owned_box(db, desktop_id, user_id, context.org_id, deployment))
 
 
+@router.post("/{desktop_id}/host-enrollment", status_code=201)
+async def approve_host_enrollment(
+    desktop_id: str,
+    body: HostEnrollmentRequest,
+    response: Response,
+    context: TokenContext = Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+):
+    from src.cloud_desktop.host_identity import current_host
+
+    deployment = deployment_id()
+    user_id = await owner(db, context)
+    box = await owned_box(db, desktop_id, user_id, context.org_id, deployment, lock=True)
+    instance = await db.scalar(
+        select(DevBoxInstance).where(
+            DevBoxInstance.box_id == box.id,
+            DevBoxInstance.machine_generation == box.machine_generation,
+        )
+    )
+    if (
+        instance is None
+        or await current_host(
+            db,
+            box_id=box.id,
+            generation=box.machine_generation,
+            provider_instance_id=instance.provider_instance_id,
+            user_id=user_id,
+            org_id=box.org_id,
+            deployment_id=deployment,
+            owner=context,
+        )
+        is None
+    ):
+        raise HTTPException(409, "Current host has not been verified")
+    now = datetime.now(UTC)
+    existing = await db.scalar(
+        select(DevBoxDevice).where(
+            DevBoxDevice.box_id == box.id,
+            DevBoxDevice.machine_generation == box.machine_generation,
+            DevBoxDevice.enrollment_consumed_at.is_(None),
+            DevBoxDevice.revoked_at.is_(None),
+            DevBoxDevice.enrollment_expires_at > now,
+        )
+    )
+    if existing is not None:
+        raise HTTPException(409, "A host enrollment is pending")
+    active = await db.scalar(
+        select(DevBoxAccessSession.id).where(
+            DevBoxAccessSession.box_id == box.id,
+            DevBoxAccessSession.machine_generation == box.machine_generation,
+            DevBoxAccessSession.terminated_at.is_(None),
+            DevBoxAccessSession.expires_at > now,
+        )
+    )
+    if active is not None:
+        raise HTTPException(409, "A host run is already active")
+    challenge = secrets.token_urlsafe(32)
+    device = DevBoxDevice(
+        id=new_uuid(),
+        **scope(box),
+        instance_id=instance.id,
+        public_key_digest=body.public_key_digest,
+        enrollment_digest=hashlib.sha256(challenge.encode()).hexdigest(),
+        enrollment_expires_at=now + timedelta(minutes=5),
+        auth_epoch=0,
+    )
+    db.add(device)
+    await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return {"device_id": device.id, "challenge": challenge, "expires_at": device.enrollment_expires_at.isoformat()}
+
+
 @router.get("/{desktop_id}/operations/{operation_id}")
 async def get_operation(
     desktop_id: str, operation_id: str, context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)
@@ -367,6 +456,10 @@ async def change_state(
     active = await db.scalar(select(DevBoxOperation.id).where(DevBoxOperation.box_id == box.id, DevBoxOperation.status.in_(["pending", "unknown"])))
     if active:
         raise HTTPException(409, "A desktop operation is already active")
+    if action in ("stop", "release"):
+        from src.cloud_desktop.host_fencing import fence_host
+
+        await fence_host(db, box)
     if policy is not None:
         await check_capacity(db, policy, deployment, new_box=False)
         box.lease_expires_at = datetime.now(UTC) + timedelta(minutes=policy.max_lease_minutes)
@@ -381,8 +474,11 @@ async def change_state(
                 DevBoxResource.provider_resource_id.like("vol-%"),
             )
         )
-        if box.status != "stopped" or box.observed_state != "stopped" or box.auth_readiness != "unknown" or disk is None:
+        if box.status != "stopped" or box.observed_state != "stopped" or box.auth_readiness not in ("unknown", "fenced") or disk is None:
             raise HTTPException(409, "Stop and verify the owned workspace before replacement")
+        from src.cloud_desktop.host_fencing import fence_host
+
+        await fence_host(db, box)
         box.machine_generation += 1
         box.observed_state = "unknown"
         box.status = "requested"

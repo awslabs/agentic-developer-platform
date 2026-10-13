@@ -50,6 +50,44 @@ run "private_base" {
   }
 }
 
+run "approved_host_gateway" {
+  command = apply
+  variables {
+    run_table_arn       = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    gateway_execute_arn = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+  }
+
+  assert {
+    condition = length(aws_iam_role_policy.guest_gateway) == 1 && jsondecode(aws_iam_role_policy.guest_gateway[0].policy).Statement == [
+      {
+        Effect   = "Allow"
+        Action   = ["execute-api:Invoke"]
+        Resource = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke"
+      }
+    ]
+    error_message = "The guest can only invoke the approved gateway model route, not Bedrock or other API routes."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.controller_run_registry[0].policy).Statement == [
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"]
+        Resource = var.run_table_arn
+      }
+    ]
+    error_message = "Mint, renewal and revocation require item-level actions on only the selected run table."
+  }
+}
+
+run "reject_foreign_gateway" {
+  command = plan
+  variables {
+    run_table_arn       = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    gateway_execute_arn = "arn:aws:execute-api:us-east-1:111111111111:exampleapi/dev"
+  }
+  expect_failures = [aws_iam_role_policy.guest_gateway]
+}
+
 run "gateway_only_dashboard" {
   command = apply
   variables { dashboard_enabled = true }

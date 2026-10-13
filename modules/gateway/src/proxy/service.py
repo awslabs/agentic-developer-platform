@@ -788,7 +788,7 @@ class ProxyService(IProxyService):
         # SDK retries can repeat a billed invocation after an ambiguous response.
         # A bounded request reserves exactly one attempt; retries must return to
         # gateway admission with a new server-owned spend ID.
-        if context._policy_flow_target is not None:
+        if context._policy_flow_target is not None or context._dev_box_host_run_id is not None:
             return await self._pool_service.get_client(decision.credentials, single_attempt=True)
         return await self._pool_service.get_client(decision.credentials)
 

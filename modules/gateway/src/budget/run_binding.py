@@ -261,7 +261,7 @@ _CACHE_PREFIX = "runbind"
 # alias in _PROJECTION_NAMES below.
 _PROJECTION = (
     "user_id, tenant_id, root_human_id, is_human_rooted, correlation_id, #status, arrived_at, #kind, "
-    "lease_expires_at, session_id, lease_generation, expires_at, target_kind, target_ref"
+    "lease_expires_at, session_id, lease_generation, expires_at, target_kind, target_ref, deployment_id, host_role_arn"
 )
 _PROJECTION_NAMES = {"#status": "status", "#kind": "kind"}
 

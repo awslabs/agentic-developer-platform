@@ -571,9 +571,13 @@ class PilotRuntimeReader:
             and [role.get("Arn") for role in profile.get("Roles", [])] == [receipt.guest_role_arn],
             "deployment_dev_box_role_changed",
         )
+        guest_inline = ["approved-model-route-only"] if receipt.gateway_execute_arn else []
+        controller_inline = ["owned-host-lifecycle", "selected-ebs-key-only"]
+        if receipt.run_table_arn:
+            controller_inline.append("owner-bound-host-runs")
         for arn, expected_attached, expected_inline in (
-            (receipt.guest_role_arn, ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"], []),
-            (receipt.controller_role_arn, [], ["owned-host-lifecycle", "selected-ebs-key-only"]),
+            (receipt.guest_role_arn, ["arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"], guest_inline),
+            (receipt.controller_role_arn, [], controller_inline),
         ):
             name = arn.rsplit("/", 1)[-1]
             role = iam.get_role(RoleName=name)["Role"]
@@ -586,6 +590,48 @@ class PilotRuntimeReader:
                 and sorted(policy["PolicyArn"] for policy in attached.get("AttachedPolicies", [])) == expected_attached
                 and sorted(inline.get("PolicyNames", [])) == sorted(expected_inline),
                 "deployment_dev_box_role_changed",
+            )
+        controller_name = receipt.controller_role_arn.rsplit("/", 1)[-1]
+        lifecycle = iam.get_role_policy(RoleName=controller_name, PolicyName="owned-host-lifecycle")["PolicyDocument"]
+        command_statements = [statement for statement in lifecycle.get("Statement", []) if statement.get("Sid") == "ReadCommandResult"]
+        require(
+            command_statements
+            == [
+                {
+                    "Sid": "ReadCommandResult",
+                    "Effect": "Allow",
+                    "Action": ["ssm:GetCommandInvocation"],
+                    "Resource": "*",
+                    "Condition": {"StringEquals": {"aws:RequestedRegion": receipt.region}},
+                }
+            ],
+            "deployment_dev_box_command_policy_changed",
+        )
+        if receipt.run_table_arn:
+            policy = iam.get_role_policy(RoleName=controller_name, PolicyName="owner-bound-host-runs")["PolicyDocument"]
+            require(
+                policy.get("Statement")
+                == [
+                    {
+                        "Effect": "Allow",
+                        "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
+                        "Resource": receipt.run_table_arn,
+                    }
+                ],
+                "deployment_dev_box_run_policy_changed",
+            )
+        if receipt.gateway_execute_arn:
+            policy = iam.get_role_policy(RoleName=receipt.guest_role_arn.rsplit("/", 1)[-1], PolicyName="approved-model-route-only")["PolicyDocument"]
+            require(
+                policy.get("Statement")
+                == [
+                    {
+                        "Effect": "Allow",
+                        "Action": ["execute-api:Invoke"],
+                        "Resource": f"{receipt.gateway_execute_arn}/POST/agent/model/*/invoke",
+                    }
+                ],
+                "deployment_dev_box_gateway_policy_changed",
             )
         observed = self.dev_box_controller(scoped, receipt)
         require(

@@ -66,6 +66,7 @@ class TokenContext(BaseModel):
     scope: str = ""
     # Registry-owned requirement, never accepted from a worker request/header.
     requires_run_identity: bool = False
+    requires_host_identity: bool = False
     # Issue #4131: the credential scopes this caller has actually been granted,
     # resolved server-side from the agent_registry entry. Empty for human/JWT
     # callers and for any agent that has not been granted one. This is the
@@ -203,6 +204,9 @@ class TokenContext(BaseModel):
     _policy_scope_caps: tuple[Decimal, Decimal] | None = PrivateAttr(default=None)
     _policy_estimated_cost: Decimal | None = PrivateAttr(default=None)
     _policy_request_id: str | None = PrivateAttr(default=None)
+    _dev_box_host_run_id: str | None = PrivateAttr(default=None)
+    _dev_box_instance_id: str | None = PrivateAttr(default=None)
+    _dev_box_role_arn: str | None = PrivateAttr(default=None)
     # Issue #5225: the typed quote whose total became _policy_estimated_cost. Kept
     # alongside the amount so the reservation can be audited against the request
     # bytes, billing model and pricing revision that were actually priced —

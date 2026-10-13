@@ -90,7 +90,69 @@ def verified_operation(gateway, session, receipt, *, timeout=300):
     )
 
 
-def execute(config, evidence):
+def verify_host_identity(gateway, sessions, fixtures, actor, box_id, probe):
+    other = "b1" if actor == "a1" else "a1"
+    digest = probe.public_key_digest(actor, box_id)
+    common.require(
+        isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest),
+        "Host identity probe requires a public key digest",
+    )
+    path = f"/cloud-desktops/{box_id}/host-enrollment"
+    body = {"public_key_digest": digest}
+    status, approved = request(gateway, sessions[actor], path, method="POST", body=body)
+    common.require(
+        status == 201
+        and isinstance(approved, dict)
+        and isinstance(approved.get("device_id"), str)
+        and IDENTIFIER.fullmatch(approved["device_id"])
+        and isinstance(approved.get("challenge"), str)
+        and re.fullmatch(r"[A-Za-z0-9_-]{32,128}", approved["challenge"]),
+        "Current owner cannot approve the verified host",
+    )
+    denied, foreign_body = request(
+        gateway, sessions[other], path, method="POST", body=body
+    )
+    common.require(denied == 404, "Another owner can approve the host")
+    replay, replay_body = request(
+        gateway, sessions[actor], path, method="POST", body=body
+    )
+    common.require(replay == 409, "Host enrollment challenge can be replayed")
+    for response in (foreign_body, replay_body):
+        serialized = json.dumps(response)
+        common.require(
+            all(
+                value not in serialized
+                for value in (box_id, approved["device_id"], approved["challenge"])
+            ),
+            "Denied host enrollment disclosed machine scope",
+        )
+    run_id = probe.attest(actor, box_id, approved["device_id"], approved["challenge"])
+    common.require(
+        isinstance(run_id, str) and re.fullmatch(r"[0-9a-f-]{36}", run_id),
+        "Host attestation did not create a scoped run",
+    )
+    status, attribution = probe.invoke(actor, box_id, run_id, "current")
+    expected = fixtures[actor]
+    common.require(
+        status == 200
+        and isinstance(attribution, dict)
+        and attribution.get("root_human_id") == expected["canonical_user_id"]
+        and attribution.get("tenant_id") == expected["tenant_id"],
+        "Host model use lacks verified human ownership",
+    )
+    for invalid in (
+        "foreign_instance",
+        "foreign_role",
+        "foreign_run",
+        "direct_bedrock",
+        "other_route",
+    ):
+        status, _ = probe.invoke(actor, box_id, run_id, invalid)
+        common.require(status == 403, "Host escaped its approved run or model route")
+    return run_id
+
+
+def execute(config, evidence, *, identity_probe=None):
     settings = config.get("dev_box_lifecycle") or {}
     common.require(
         settings.get("approved") is True
@@ -161,6 +223,27 @@ def execute(config, evidence):
         persist()
         return receipt["desktop_id"]
 
+    identity_checks = []
+
+    def observe_host(actor, box_id, generation):
+        marker = {
+            "actor": actor,
+            "box_id": box_id,
+            "generation": generation,
+            "state": "intent",
+        }
+        record.setdefault("host_identity", []).append(marker)
+        persist()
+        run_id = verify_host_identity(
+            gateway, sessions, config["assistant_users"], actor, box_id, identity_probe
+        )
+        marker["state"] = "verified"
+        persist()
+        identity_checks.append(
+            {"actor": actor, "generation": generation, "verified": True}
+        )
+        return run_id
+
     for actor in ("a1", "b1"):
         box_id = act(actor, "setup")
         record["boxes"][actor] = box_id
@@ -190,8 +273,18 @@ def execute(config, evidence):
             "Dev Box has no uniquely owned encrypted workspace",
         )
         volume_id = disks[0]["provider_resource_id"]
+        run_id = None
+        if identity_probe is not None:
+            run_id = observe_host(actor, box_id, "initial")
         for action in ("stop", "start", "stop", "replace"):
             act(actor, action, box_id)
+            if run_id is not None:
+                status, _ = identity_probe.invoke(actor, box_id, run_id, "stale")
+                common.require(
+                    status == 403, "Stopped or replaced host run remains authorized"
+                )
+        if identity_probe is not None:
+            run_id = observe_host(actor, box_id, "replacement")
         status, after = request(
             gateway, sessions[actor], f"/cloud-desktops/{box_id}/resources"
         )
@@ -209,6 +302,9 @@ def execute(config, evidence):
             "Replacement lost or changed the owned workspace",
         )
         act(actor, "release", box_id)
+        if run_id is not None:
+            status, _ = identity_probe.invoke(actor, box_id, run_id, "stale")
+            common.require(status == 403, "Released host run remains authorized")
         status, released = request(
             gateway, sessions[actor], f"/cloud-desktops/{box_id}/resources"
         )
@@ -226,6 +322,11 @@ def execute(config, evidence):
             "status": "BLOCKED",
             "operation_ids": [entry["operation_id"] for entry in record["operations"]],
             "two_owners": True,
-            "reason": "Local API observations do not establish independent provider/SSM qualification",
+            "identity_checks": identity_checks,
+            "reason": (
+                "Offline host identity and API observations do not establish deployed provider/SSM qualification"
+                if identity_probe is not None
+                else "Host identity unverified; API-only observations cannot establish provider/SSM qualification"
+            ),
         },
     )

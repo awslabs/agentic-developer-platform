@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -16,7 +16,18 @@ from src.auth.middleware import get_current_user_context
 from src.cloud_desktop.routes import router
 from src.shared.database import get_db
 from src.shared.models.base import Base
-from src.shared.models.dev_box import DevBox, DevBoxEvent, DevBoxInstance, DevBoxOperation, DevBoxPolicy, DevBoxResource, DevBoxTemplate, DevBoxUsage
+from src.shared.models.dev_box import (
+    DevBox,
+    DevBoxAccessSession,
+    DevBoxDevice,
+    DevBoxEvent,
+    DevBoxInstance,
+    DevBoxOperation,
+    DevBoxPolicy,
+    DevBoxResource,
+    DevBoxTemplate,
+    DevBoxUsage,
+)
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
 from src.shared.models.vault import UserIdentity
@@ -52,6 +63,8 @@ async def database(monkeypatch):
         DevBoxTemplate.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
+        DevBoxDevice.__table__,
+        DevBoxAccessSession.__table__,
         DevBoxResource.__table__,
         DevBoxUsage.__table__,
         DevBoxOperation.__table__,
@@ -255,6 +268,8 @@ async def concurrent_database(tmp_path, monkeypatch):
         DevBoxTemplate.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
+        DevBoxDevice.__table__,
+        DevBoxAccessSession.__table__,
         DevBoxResource.__table__,
         DevBoxOperation.__table__,
         DevBoxEvent.__table__,
@@ -1623,17 +1638,417 @@ async def test_release_remains_available_after_admissions_are_disabled(database,
 
 @pytest.mark.asyncio
 async def test_release_blocks_guest_before_provider_cleanup(database, monkeypatch):
-    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    http, setup, ec2, _, _ = await boot_workspace(database, monkeypatch)
     identifier = setup["desktop_id"]
     async with database() as db:
         box = await db.get(DevBox, identifier)
         box.auth_readiness = "ready"
         await db.commit()
     release = http.post(f"/cloud-desktops/{identifier}/release", headers={"Idempotency-Key": "guest-release"}, json={"workspace_retention": "delete"})
-    assert release.status_code == 202
-    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-one")
-    operation_url = f"/cloud-desktops/{identifier}/operations/{release.json()['operation_id']}"
-    assert http.get(operation_url).json()["error_class"] == "identity_fence_required"
+    assert release.status_code == 503
+    async with database() as db:
+        assert await db.scalar(select(func.count(DevBoxOperation.id))) == 1
     assert ("terminate", "i-example-owned") not in ec2.actions
     assert ("delete_volume", "vol-owned-example") not in ec2.actions
     assert http.get(f"/cloud-desktops/{identifier}").json()["status"] != "released"
+
+
+@pytest.mark.asyncio
+async def test_current_host_resolves_native_and_github_owner_without_browser_session(database, monkeypatch):
+    from src.cloud_desktop.host_identity import current_host
+    from src.proxy.bedrock_principal import BedrockRoutingIdentityError, resolve_routing_principal
+
+    async with database() as db:
+        db.add_all(
+            [
+                User(id="broker-login", org_id="one", team_id="team", email="broker@example.test", cognito_sub="broker-sub"),
+                User(id="github-owner", org_id="two", team_id="team", email="github@example.test"),
+            ]
+        )
+        await db.flush()
+        db.add(TenantMembership(user_id="github-owner", tenant_id="two", revoked_at=None))
+        db.add(
+            UserIdentity(user_id="github-owner", org_id="two", team_id="team", provider="github", provider_user_id="123", verification_method="oauth")
+        )
+        for box_id, user_id, org_id, provider_id in (("native-box", "alice", "one", "i-native"), ("github-box", "github-owner", "two", "i-github")):
+            db.add(
+                DevBox(
+                    id=box_id,
+                    user_id=user_id,
+                    org_id=org_id,
+                    deployment_id="test-deployment",
+                    template_id="t1",
+                    template_revision="r1",
+                    profile="crew",
+                    machine_generation=2,
+                    desired_state="running",
+                    observed_state="running",
+                    status="running",
+                    auth_readiness="ready",
+                )
+            )
+            await db.flush()
+            db.add(
+                DevBoxInstance(
+                    id=f"instance-{box_id}",
+                    box_id=box_id,
+                    user_id=user_id,
+                    org_id=org_id,
+                    deployment_id="test-deployment",
+                    machine_generation=2,
+                    provider_instance_id=provider_id,
+                    template_revision="r1",
+                    observed_state="running",
+                )
+            )
+            await db.flush()
+            db.add(
+                DevBoxDevice(
+                    id=f"device-{box_id}",
+                    box_id=box_id,
+                    instance_id=f"instance-{box_id}",
+                    user_id=user_id,
+                    org_id=org_id,
+                    deployment_id="test-deployment",
+                    machine_generation=2,
+                    public_key_digest="a" * 64,
+                    enrollment_consumed_at=datetime.now(UTC),
+                )
+            )
+            await db.flush()
+            db.add(
+                DevBoxAccessSession(
+                    box_id=box_id,
+                    device_id=f"device-{box_id}",
+                    user_id=user_id,
+                    org_id=org_id,
+                    deployment_id="test-deployment",
+                    machine_generation=2,
+                    provider_session_ref="run-example",
+                    expires_at=datetime.now(UTC) + timedelta(minutes=5),
+                )
+            )
+        await db.commit()
+
+    row = {
+        "event_id": "run-example",
+        "run_id": "run-example",
+        "kind": "crew",
+        "status": "active",
+        "is_human_rooted": True,
+        "root_human_id": "alice",
+        "user_id": "alice",
+        "tenant_id": "one",
+        "deployment_id": "test-deployment",
+        "session_id": "native-box",
+        "lease_generation": 2,
+        "lease_expires_at": int((datetime.now(UTC) + timedelta(minutes=5)).timestamp()),
+        "target_kind": "ec2-instance",
+        "target_ref": "i-native",
+        "host_role_arn": "arn:aws:iam::000000000000:role/guest",
+        "expires_at": int((datetime.now(UTC) + timedelta(days=1)).timestamp()),
+    }
+
+    async def run_row(_run_id):
+        return row
+
+    monkeypatch.setattr("src.proxy.bedrock_principal.read_routing_run", run_row)
+    async with database() as db:
+        for signed, box_id, user_id, org_id, provider_id in (
+            (context("alice-sub"), "native-box", "alice", "one", "i-native"),
+            (context("broker-sub", "two").model_copy(update={"cognito_username": "GitHub_123"}), "github-box", "github-owner", "two", "i-github"),
+        ):
+            assert (
+                await current_host(
+                    db,
+                    box_id=box_id,
+                    generation=2,
+                    provider_instance_id=provider_id,
+                    user_id=user_id,
+                    org_id=org_id,
+                    deployment_id="test-deployment",
+                    owner=signed,
+                )
+                is not None
+            )
+            assert client(database, signed).get(f"/cloud-desktops/{box_id}").status_code == 200
+            row.update(root_human_id=user_id, user_id=user_id, tenant_id=org_id, session_id=box_id, target_ref=provider_id)
+            service = TokenContext(
+                user_id="gateway-service",
+                org_id=org_id,
+                team_id="",
+                department_id="",
+                account_type="service",
+                auth_source="iam",
+                scope="internal",
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+            service._dev_box_instance_id = provider_id
+            service._dev_box_role_arn = "arn:aws:iam::000000000000:role/guest"
+            routed, root = await resolve_routing_principal(db, service, agent_run_id="run-example")
+            assert routed.user_id == root == user_id
+        row["lease_generation"] = 1
+        with pytest.raises(BedrockRoutingIdentityError):
+            await resolve_routing_principal(db, service, agent_run_id="run-example")
+
+
+@pytest.mark.asyncio
+async def test_owner_can_approve_only_current_host_enrollment(database):
+    async with database() as db:
+        db.add(
+            DevBox(
+                id="host-box",
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                template_id="t1",
+                template_revision="r1",
+                profile="crew",
+                machine_generation=2,
+                desired_state="running",
+                observed_state="running",
+                status="running",
+            )
+        )
+        await db.flush()
+        db.add(
+            DevBoxInstance(
+                box_id="host-box",
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=2,
+                provider_instance_id="i-example",
+                template_revision="r1",
+                observed_state="running",
+            )
+        )
+        await db.commit()
+    url = "/cloud-desktops/host-box/host-enrollment"
+    body = {"public_key_digest": "a" * 64}
+    assert client(database, context("bob-sub")).post(url, json=body).status_code == 404
+    allowed = client(database, context("alice-sub")).post(url, json=body)
+    assert allowed.status_code == 201, allowed.text
+    assert allowed.headers["Cache-Control"] == "no-store"
+    assert len(allowed.json()["challenge"]) >= 32
+    assert client(database, context("alice-sub")).post(url, json=body).status_code == 409
+    async with database() as db:
+        device = await db.scalar(select(DevBoxDevice))
+        assert device.enrollment_digest != allowed.json()["challenge"]
+        assert device.user_id == "alice" and device.machine_generation == 2
+        box = await db.get(DevBox, "host-box")
+        box.machine_generation = 3
+        await db.commit()
+    assert client(database, context("alice-sub")).post(url, json=body).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_github_broker_owner_can_approve_own_host(database):
+    async with database() as db:
+        db.add(User(id="github-owner", org_id="two", team_id="team", email="github@example.test"))
+        await db.flush()
+        db.add(TenantMembership(user_id="github-owner", tenant_id="two", revoked_at=None))
+        db.add(User(id="github-login", org_id="one", team_id="team", email="broker@example.test", cognito_sub="broker-sub"))
+        db.add(
+            UserIdentity(user_id="github-owner", org_id="two", team_id="team", provider="github", provider_user_id="123", verification_method="oauth")
+        )
+        db.add(
+            DevBox(
+                id="github-box",
+                user_id="github-owner",
+                org_id="two",
+                deployment_id="test-deployment",
+                template_id="t1",
+                template_revision="r1",
+                profile="crew",
+                machine_generation=1,
+                desired_state="running",
+                observed_state="running",
+                status="running",
+            )
+        )
+        await db.flush()
+        db.add(
+            DevBoxInstance(
+                box_id="github-box",
+                user_id="github-owner",
+                org_id="two",
+                deployment_id="test-deployment",
+                machine_generation=1,
+                provider_instance_id="i-github",
+                template_revision="r1",
+                observed_state="running",
+            )
+        )
+        await db.commit()
+    signed = context("broker-sub", "two").model_copy(update={"cognito_username": "GitHub_123"})
+    http = client(database, signed)
+    reply = http.post("/cloud-desktops/github-box/host-enrollment", json={"public_key_digest": "b" * 64})
+    assert reply.status_code == 201, reply.text
+    unproven = client(database, context("broker-sub", "two"))
+    assert unproven.post("/cloud-desktops/github-box/host-enrollment", json={"public_key_digest": "b" * 64}).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_controller_attests_approved_host_and_gateway_resolves_its_run(database, monkeypatch):
+    import importlib.util
+    import sys
+    from types import SimpleNamespace
+
+    import boto3
+    from moto import mock_aws
+
+    from src.agentauth.chat_crew_run import CrewRunStore
+    from src.proxy.bedrock_principal import resolve_routing_principal
+
+    controller_root = Path(__file__).resolve().parents[3] / "user-services" / "dev-box"
+    sys.path.insert(0, str(controller_root))
+    spec = importlib.util.spec_from_file_location("dev_box_controller_identity", controller_root / "controller" / "identity.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+
+    class EC2:
+        def describe_instances(self, **arguments):
+            assert arguments["InstanceIds"] == ["i-0123456789abcdef0"]
+            return {
+                "Reservations": [
+                    {
+                        "Instances": [
+                            {
+                                "InstanceId": "i-0123456789abcdef0",
+                                "State": {"Name": "running"},
+                                "Tags": [
+                                    {"Key": key, "Value": value}
+                                    for key, value in {
+                                        "adp:component": "dev-box",
+                                        "adp:deployment-id": "test-deployment",
+                                        "adp:owner-id": "alice",
+                                        "adp:box-id": "approved-box",
+                                        "adp:generation": "1",
+                                    }.items()
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            }
+
+    class SSM:
+        def send_command(self, **arguments):
+            assert arguments["InstanceIds"] == ["i-0123456789abcdef0"]
+            assert "challenge" not in str(arguments)
+            return {"Command": {"CommandId": "ssm-command"}}
+
+        def get_command_invocation(self, **arguments):
+            assert arguments == {"CommandId": "ssm-command", "InstanceId": "i-0123456789abcdef0"}
+            return {
+                "Status": "Success",
+                "StandardOutputContent": (f"{digest}  /run/adp/dev-box-enrollment\n{'a' * 64}  /run/adp/dev-box-public-key\n"),
+            }
+
+    async with database() as db:
+        db.add(
+            DevBox(
+                id="approved-box",
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                template_id="t1",
+                template_revision="r1",
+                profile="crew",
+                machine_generation=1,
+                desired_state="running",
+                observed_state="running",
+                status="running",
+            )
+        )
+        await db.flush()
+        db.add(
+            DevBoxInstance(
+                box_id="approved-box",
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=1,
+                provider_instance_id="i-0123456789abcdef0",
+                template_revision="r1",
+                observed_state="running",
+            )
+        )
+        await db.commit()
+    reply = client(database, context("alice-sub")).post("/cloud-desktops/approved-box/host-enrollment", json={"public_key_digest": "a" * 64})
+    assert reply.status_code == 201, reply.text
+    digest = __import__("hashlib").sha256(reply.json()["challenge"].encode()).hexdigest()
+    with mock_aws():
+        table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+            TableName="host-runs",
+            BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"}, {"AttributeName": "arrived_at", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"}, {"AttributeName": "arrived_at", "AttributeType": "S"}],
+        )
+        monkeypatch.setattr(
+            "src.proxy.bedrock_principal.get_settings", lambda: SimpleNamespace(webhook_events_table=table.name, aws_region="us-east-1")
+        )
+        monkeypatch.setattr("src.proxy.bedrock_principal._get_context_table", lambda: None)
+
+        class MismatchedSSM(SSM):
+            def get_command_invocation(self, **arguments):
+                return {"Status": "Success", "StandardOutputContent": "unverified\n"}
+
+        guest_role = "arn:aws:iam::000000000000:role/guest"
+        guest_store = CrewRunStore(table, host_role_arn=guest_role)
+        assert await module.reconcile_enrollment(database, EC2(), MismatchedSSM(), guest_store, reply.json()["device_id"]) is None
+        assert table.scan()["Count"] == 0
+        from controller.worker import scan_once
+
+        assert await scan_once(database, EC2(), SSM(), "test-deployment", None, "worker", run_store=guest_store) == 1
+        async with database() as db:
+            run_id = (await db.scalar(select(DevBoxAccessSession))).provider_session_ref
+        assert run_id
+        async with database() as db:
+            saved = await db.scalar(select(DevBoxAccessSession))
+            assert saved.provider_session_ref == run_id
+            service = TokenContext(
+                user_id="gateway-service",
+                org_id="one",
+                team_id="",
+                department_id="",
+                account_type="service",
+                auth_source="iam",
+                scope="internal",
+                expires_at=datetime.now(UTC) + timedelta(minutes=5),
+            )
+            service._dev_box_instance_id = "i-0123456789abcdef0"
+            service._dev_box_role_arn = guest_role
+            routed, root = await resolve_routing_principal(db, service, agent_run_id=run_id)
+            assert routed.user_id == root == "alice"
+        from src.proxy.routes import get_proxy_service, get_token_context
+        from src.proxy.routes import router as model_router
+
+        class ProviderSubstitute:
+            async def invoke_model(self, _model_id, _body, context, *, stream, pricing_capture, agent_run_id, **_kwargs):
+                async with database() as db:
+                    _, owner_id = await resolve_routing_principal(db, context, agent_run_id=agent_run_id)
+                return {"owner_id": owner_id}
+
+        app = FastAPI()
+        app.include_router(model_router)
+
+        async def authenticated(request: Request):
+            request.state.token_context = service
+            return service
+
+        app.dependency_overrides[get_token_context] = authenticated
+        monkeypatch.setattr(
+            "src.auth.caller_provenance.verified_caller_identity",
+            lambda _request: "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0",
+        )
+        app.dependency_overrides[get_proxy_service] = lambda: ProviderSubstitute()
+        monkeypatch.setattr("src.proxy.routes.get_chat_logging_service", lambda: SimpleNamespace(log_chat_async=lambda **_kwargs: None))
+        gateway = TestClient(app)
+        denied = gateway.post("/bedrock/invoke", json={"model": "example-model"}, headers={"x-agent-runid": run_id})
+        assert denied.status_code == 403
+        model_reply = gateway.post("/model/example-model/invoke", json={"messages": []}, headers={"x-agent-runid": run_id})
+        assert model_reply.status_code == 200, model_reply.text
+        assert model_reply.json() == {"owner_id": "alice"}

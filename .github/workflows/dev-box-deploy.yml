@@ -96,6 +96,8 @@ jobs:
           tar -czf dev-box-module.tar.gz --exclude=".terraform*" --exclude="*.tfstate*" --exclude="__pycache__" --exclude="tests" -C modules/user-services/dev-box image infra controller release.py runtime.py engine_evidence.py deploy.sh
           export DEV_BOX_INFRA_SHA256="$(sha256sum modules/user-services/dev-box/infra/main.tf | cut -d' ' -f1)"
           export DEV_BOX_MODULE_SHA256="$(sha256sum dev-box-module.tar.gz | cut -d' ' -f1)"
+          export DEV_BOX_RUN_TABLE_ARN="${{ vars.ADP_DEV_BOX_RUN_TABLE_ARN }}"
+          export DEV_BOX_GATEWAY_EXECUTE_ARN="${{ vars.ADP_DEV_BOX_GATEWAY_EXECUTE_ARN }}"
           python modules/user-services/dev-box/release.py --from-env \
             --actual-source "$(git rev-parse HEAD)" \
             --actual-definition "$ACTUAL_DEFINITION" \
@@ -115,6 +117,8 @@ jobs:
           TF_VAR_gateway_security_group_id: ${{ vars.ADP_DEV_BOX_GATEWAY_SG_ID }}
           TF_VAR_ssm_endpoint_security_group_id: ${{ vars.ADP_DEV_BOX_SSM_SG_ID }}
           TF_VAR_controller_principal_arn: ${{ vars.ADP_DEV_BOX_CONTROLLER_PRINCIPAL_ARN }}
+          TF_VAR_run_table_arn: ${{ vars.ADP_DEV_BOX_RUN_TABLE_ARN }}
+          TF_VAR_gateway_execute_arn: ${{ vars.ADP_DEV_BOX_GATEWAY_EXECUTE_ARN }}
           TF_VAR_image_id: ${{ vars.ADP_DEV_BOX_IMAGE_ID }}
           TF_VAR_source_revision: ${{ inputs.adp_source_revision }}
           TF_VAR_template_revision: ${{ vars.ADP_DEV_BOX_TEMPLATE_REVISION }}

@@ -105,6 +105,7 @@ class IamFixture:
             ("OperateOwnedAttachments", ["ec2:AttachVolume", "ec2:DetachVolume"], f"{prefix}:instance/*", owned),
             ("SendOwnedCommand", ["ssm:SendCommand"], "arn:aws:ssm:us-east-1::document/AWS-RunShellScript", {}),
             ("SendOwnedInstanceCommand", ["ssm:SendCommand"], f"{prefix}:instance/*", owned),
+            ("ReadCommandResult", ["ssm:GetCommandInvocation"], "*", {"StringEquals": {"aws:RequestedRegion": "us-east-1"}}),
             ("TagOnCreation", ["ec2:CreateTags"], [f"{prefix}:instance/*", f"{prefix}:volume/*",
                 f"{prefix}:network-interface/*"], {**request, "StringEquals": {**request["StringEquals"],
                                                     "ec2:CreateAction": ["RunInstances", "CreateVolume"]}}),
@@ -147,7 +148,9 @@ class IamFixture:
 
     def list_role_policies(self, **kwargs):
         self.calls.append("list_role_policies")
-        return {"PolicyNames": [] if kwargs["RoleName"] == "example-guest" else list(self.policies)}
+        if kwargs["RoleName"] == "example-guest":
+            return {"PolicyNames": ["approved-model-route-only"] if self.manifest.get("gateway_execute_arn") else []}
+        return {"PolicyNames": [name for name in self.policies if name != "approved-model-route-only"]}
 
     def get_role_policy(self, **kwargs):
         self.calls.append("get_role_policy")
@@ -322,4 +325,65 @@ def test_excess_iam_permissions_rejected(provider, tamper, expected):
             {"PolicyName": "AdministratorAccess", "PolicyArn": "arn:aws:iam::aws:policy/AdministratorAccess"}
         ]}
     with pytest.raises(RUNTIME.VerificationError, match=expected):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def test_guest_policy_rejects_broad_api_or_direct_bedrock_grants(provider):
+    enable_host_policies(provider)
+    expected = f"{provider.manifest['gateway_execute_arn']}/POST/agent/model/*/invoke"
+    RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    for resource, actions in (
+        ("*", ["execute-api:Invoke"]),
+        (expected.replace("/POST/agent/model/*/invoke", "/*/*/agent/*"), ["execute-api:Invoke"]),
+        (expected, ["execute-api:Invoke", "bedrock:InvokeModel"]),
+        ("arn:aws:bedrock:us-east-1:000000000000:foundation-model/*", ["bedrock:InvokeModel"]),
+    ):
+        provider.iam.policies["approved-model-route-only"]["Statement"][0].update(Resource=resource, Action=actions)
+        with pytest.raises(RUNTIME.VerificationError, match="guest gateway route scope mismatch"):
+            RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def enable_host_policies(provider, *, gateway=True):
+    table = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    provider.manifest["run_table_arn"] = table
+    provider.outputs["run_table_arn"] = {"value": table}
+    provider.iam.policies["owner-bound-host-runs"] = {"Statement": [{
+        "Effect": "Allow",
+        "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
+        "Resource": table,
+    }]}
+    if gateway:
+        provider.manifest["gateway_execute_arn"] = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+        provider.iam.policies["approved-model-route-only"] = {"Statement": [{
+            "Effect": "Allow", "Action": ["execute-api:Invoke"],
+            "Resource": f"{provider.manifest['gateway_execute_arn']}/POST/agent/model/*/invoke",
+        }]}
+    sign(provider.manifest)
+
+
+@pytest.mark.parametrize("gateway", [False, True])
+def test_host_release_records_and_verifies_exact_scoped_policies(provider, gateway):
+    enable_host_policies(provider, gateway=gateway)
+    receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    assert receipt["run_table_arn"] == provider.manifest["run_table_arn"]
+    assert receipt["gateway_execute_arn"] == provider.manifest.get("gateway_execute_arn")
+
+
+@pytest.mark.parametrize("tamper", ["missing_put", "missing_update", "unsupported_action", "broad_table", "extra_policy", "global_ssm"])
+def test_host_release_rejects_wrong_item_permissions_and_command_scope(provider, tamper):
+    enable_host_policies(provider)
+    statement = provider.iam.policies["owner-bound-host-runs"]["Statement"][0]
+    if tamper == "missing_put":
+        statement["Action"].remove("dynamodb:PutItem")
+    elif tamper == "missing_update":
+        statement["Action"].remove("dynamodb:UpdateItem")
+    elif tamper == "unsupported_action":
+        statement["Action"].append("dynamodb:TransactWriteItems")
+    elif tamper == "broad_table":
+        statement["Resource"] = "*"
+    elif tamper == "extra_policy":
+        provider.iam.policies["unexpected"] = {"Statement": []}
+    else:
+        next(row for row in provider.iam.policies["owned-host-lifecycle"]["Statement"] if row["Sid"] == "ReadCommandResult")["Condition"] = {}
+    with pytest.raises(RUNTIME.VerificationError):
         RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)

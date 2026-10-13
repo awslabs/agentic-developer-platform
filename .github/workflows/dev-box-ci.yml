@@ -38,7 +38,7 @@ jobs:
           python-version: '3.12'
       - name: Test release and image fixtures
         run: |
-          python -m pip install pytest ruff PyYAML
+          python -m pip install pytest ruff==0.9.6 PyYAML
           ruff check modules/user-services/dev-box/image modules/user-services/dev-box/release.py modules/user-services/dev-box/runtime.py modules/user-services/dev-box/tests/test_image_template.py modules/user-services/dev-box/tests/test_release.py modules/user-services/dev-box/tests/test_release_workflow.py modules/user-services/dev-box/tests/test_runtime.py
           python -m pytest -q modules/user-services/dev-box/tests/test_image_template.py modules/user-services/dev-box/tests/test_release.py modules/user-services/dev-box/tests/test_release_workflow.py modules/user-services/dev-box/tests/test_runtime.py
           ruff check modules/user-services/dev-box/engine_evidence.py modules/user-services/dev-box/tests/test_engine_evidence.py

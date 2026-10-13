@@ -21,7 +21,7 @@ GROUP = "sg-33333333333333333"
 GATEWAY = "sg-11111111111111111"
 
 
-def release(*, ready=True):
+def release(*, ready=True, run_table_arn=None, gateway_execute_arn=None):
     receipt = {
         "schema_version": 1,
         "component": "dev-box",
@@ -40,6 +40,8 @@ def release(*, ready=True):
         "guest_instance_profile_arn": PROFILE,
         "guest_role_arn": GUEST,
         "controller_role_arn": CONTROLLER,
+        "run_table_arn": run_table_arn,
+        "gateway_execute_arn": gateway_execute_arn,
         "dashboard_enabled": True,
         "controller_status": "present" if ready else "absent",
         "controller_digest": DIGEST if ready else None,
@@ -87,6 +89,19 @@ def provider():
         },
     )
     iam = SimpleNamespace(
+        get_role_policy=lambda **kwargs: {
+            "PolicyDocument": {
+                "Statement": [
+                    {
+                        "Sid": "ReadCommandResult",
+                        "Effect": "Allow",
+                        "Action": ["ssm:GetCommandInvocation"],
+                        "Resource": "*",
+                        "Condition": {"StringEquals": {"aws:RequestedRegion": "us-east-1"}},
+                    }
+                ]
+            }
+        },
         get_instance_profile=lambda **kwargs: {"InstanceProfile": {"Arn": PROFILE, "Roles": [{"Arn": GUEST}]}},
         get_role=lambda **kwargs: {"Role": {"Arn": GUEST if kwargs["RoleName"] == "example-guest" else CONTROLLER}},
         list_attached_role_policies=lambda **kwargs: {
@@ -120,6 +135,86 @@ def test_verified_controller_and_immutable_host_are_accepted(provider):
     result = inspect(provider)
     assert result.component == "dev-box" and result.image_digest == DIGEST
     assert result.host_image_id == IMAGE and result.host_template_id == TEMPLATE
+
+
+def host_release(provider, *, gateway=True):
+    artifact = release(
+        run_table_arn=f"arn:aws:dynamodb:us-east-1:{ACCOUNT}:table/example-runs",
+        gateway_execute_arn=f"arn:aws:execute-api:us-east-1:{ACCOUNT}:exampleapi/dev" if gateway else None,
+    )
+    receipt = artifact.dev_box_receipt
+    policies = {
+        "owned-host-lifecycle": provider.iam.get_role_policy()["PolicyDocument"],
+        "owner-bound-host-runs": {
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
+                    "Resource": receipt.run_table_arn,
+                }
+            ]
+        },
+        "approved-model-route-only": {
+            "Statement": [
+                {
+                    "Effect": "Allow",
+                    "Action": ["execute-api:Invoke"],
+                    "Resource": f"{receipt.gateway_execute_arn}/POST/agent/model/*/invoke",
+                }
+            ]
+        },
+    }
+    provider.iam.get_role_policy = lambda **kwargs: {"PolicyDocument": policies[kwargs["PolicyName"]]}
+    provider.iam.list_role_policies = lambda **kwargs: {
+        "PolicyNames": (["approved-model-route-only"] if gateway else [])
+        if kwargs["RoleName"] == "example-guest"
+        else ["owned-host-lifecycle", "selected-ebs-key-only", "owner-bound-host-runs"]
+    }
+    return artifact, policies
+
+
+@pytest.mark.parametrize("gateway", [False, True])
+def test_host_enabled_release_is_accepted_with_exact_policy_scopes(provider, gateway):
+    artifact, _ = host_release(provider, gateway=gateway)
+    ReleaseArtifact.model_validate(artifact.model_dump())
+    assert inspect(provider, artifact).healthy
+
+
+@pytest.mark.parametrize("tamper", ["table", "action", "gateway", "bedrock", "command_region", "extra_policy"])
+def test_host_policy_drift_is_rejected(provider, tamper):
+    artifact, policies = host_release(provider)
+    run = policies["owner-bound-host-runs"]["Statement"][0]
+    guest = policies["approved-model-route-only"]["Statement"][0]
+    if tamper == "table":
+        run["Resource"] = "*"
+    elif tamper == "action":
+        run["Action"].remove("dynamodb:UpdateItem")
+    elif tamper == "gateway":
+        guest["Resource"] = "*"
+    elif tamper == "bedrock":
+        guest["Action"].append("bedrock:InvokeModel")
+    elif tamper == "command_region":
+        policies["owned-host-lifecycle"]["Statement"][0]["Condition"] = {}
+    else:
+        provider.iam.list_role_policies = lambda **kwargs: {"PolicyNames": ["unexpected"]}
+    with pytest.raises(CycleBlockedError, match="deployment_dev_box_"):
+        inspect(provider, artifact)
+
+
+@pytest.mark.parametrize("tamper", ["foreign_table", "foreign_gateway", "wildcard_table", "wildcard_gateway", "missing_table"])
+def test_host_release_contract_rejects_unscoped_authority(provider, tamper):
+    from pydantic import ValidationError
+
+    artifact, _ = host_release(provider)
+    payload = artifact.model_dump()
+    receipt = payload["dev_box_receipt"]
+    if tamper == "missing_table":
+        receipt["run_table_arn"] = None
+    else:
+        field = "run_table_arn" if "table" in tamper else "gateway_execute_arn"
+        receipt[field] = receipt[field].replace(ACCOUNT, "111111111111") if tamper.startswith("foreign") else "*"
+    with pytest.raises(ValidationError):
+        ReleaseArtifact.model_validate(payload)
 
 
 def test_absent_or_unobserved_controller_never_claims_ready(provider):

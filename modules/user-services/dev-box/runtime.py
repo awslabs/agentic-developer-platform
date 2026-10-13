@@ -62,6 +62,7 @@ LIFECYCLE_ACTIONS = {
     "OperateOwnedAttachments": {"ec2:AttachVolume", "ec2:DetachVolume"},
     "SendOwnedCommand": {"ssm:SendCommand"},
     "SendOwnedInstanceCommand": {"ssm:SendCommand"},
+    "ReadCommandResult": {"ssm:GetCommandInvocation"},
     "TagOnCreation": {"ec2:CreateTags"},
     "PassOnlyGuest": {"iam:PassRole"},
 }
@@ -77,14 +78,35 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
         {"PolicyName": "AmazonSSMManagedInstanceCore", "PolicyArn": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"}
     ], "guest role grants mismatch")
     guest_inline = iam.list_role_policies(RoleName=guest)
-    require(not guest_inline.get("IsTruncated") and not guest_inline.get("PolicyNames"), "guest inline grants mismatch")
+    gateway_arn = manifest.get("gateway_execute_arn")
+    run_table_arn = manifest.get("run_table_arn")
+    require(not gateway_arn or bool(run_table_arn), "guest gateway requires run registry")
+    expected_guest_policies = ["approved-model-route-only"] if gateway_arn else []
+    require(not guest_inline.get("IsTruncated") and guest_inline.get("PolicyNames") == expected_guest_policies,
+            "guest inline grants mismatch")
+    if gateway_arn:
+        policy = iam.get_role_policy(RoleName=guest, PolicyName="approved-model-route-only")["PolicyDocument"]
+        require(policy.get("Statement") == [{
+            "Effect": "Allow", "Action": ["execute-api:Invoke"],
+            "Resource": f"{gateway_arn}/POST/agent/model/*/invoke",
+        }], "guest gateway route scope mismatch")
     controller_attached = iam.list_attached_role_policies(RoleName=controller)
     require(not controller_attached.get("IsTruncated") and not controller_attached.get("AttachedPolicies"),
             "controller managed grants mismatch")
     policies = iam.list_role_policies(RoleName=controller)
-    require(not policies.get("IsTruncated") and set(policies.get("PolicyNames", [])) == {
-        "owned-host-lifecycle", "selected-ebs-key-only"
-    }, "controller policies mismatch")
+    expected_controller_policies = {"owned-host-lifecycle", "selected-ebs-key-only"}
+    if run_table_arn:
+        expected_controller_policies.add("owner-bound-host-runs")
+    require(not policies.get("IsTruncated") and set(policies.get("PolicyNames", [])) == expected_controller_policies,
+            "controller policies mismatch")
+    if run_table_arn:
+        require(_output(outputs, "run_table_arn") == run_table_arn, "run registry output mismatch")
+        run_policy = iam.get_role_policy(RoleName=controller, PolicyName="owner-bound-host-runs")["PolicyDocument"]
+        require(run_policy.get("Statement") == [{
+            "Effect": "Allow",
+            "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"],
+            "Resource": run_table_arn,
+        }], "controller run registry scope mismatch")
     lifecycle = iam.get_role_policy(RoleName=controller, PolicyName="owned-host-lifecycle")["PolicyDocument"]
     statements = lifecycle.get("Statement", [])
     require(isinstance(statements, list) and len(statements) == len(LIFECYCLE_ACTIONS), "controller policy count mismatch")
@@ -115,6 +137,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
         "OperateOwnedAttachments": f"{prefix}:instance/*",
         "SendOwnedCommand": f"arn:aws:ssm:{manifest['region']}::document/AWS-RunShellScript",
         "SendOwnedInstanceCommand": f"{prefix}:instance/*",
+        "ReadCommandResult": "*",
         "TagOnCreation": {f"{prefix}:instance/*", f"{prefix}:volume/*", f"{prefix}:network-interface/*"},
         "PassOnlyGuest": guest_arn,
     }
@@ -127,6 +150,8 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
             require(resources == expected, f"controller {sid} resource scope mismatch")
     require(statement_by_sid["Inventory"].get("Condition", {}).get("StringEquals", {}).get("aws:RequestedRegion") == manifest["region"],
             "controller inventory region scope mismatch")
+    require(statement_by_sid["ReadCommandResult"].get("Condition") == {"StringEquals": {"aws:RequestedRegion": manifest["region"]}},
+            "controller command result region scope mismatch")
     for sid in ("OperateOwnedInstances", "OperateOwnedDisks", "OperateOwnedAttachments", "SendOwnedInstanceCommand"):
         condition = statement_by_sid[sid].get("Condition", {})
         scope = condition.get("StringEquals", {})
@@ -246,6 +271,8 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
         "guest_instance_profile_arn": _output(outputs, "guest_instance_profile_arn"),
         "guest_role_arn": _output(outputs, "guest_role_arn"),
         "controller_role_arn": _output(outputs, "controller_role_arn"),
+        "run_table_arn": manifest.get("run_table_arn") or None,
+        "gateway_execute_arn": manifest.get("gateway_execute_arn") or None,
         "dashboard_enabled": manifest["dashboard_enabled"],
         "controller_status": status,
         "controller_digest": manifest.get("controller_digest") if ready else None,

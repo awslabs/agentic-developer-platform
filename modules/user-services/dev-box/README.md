@@ -139,10 +139,10 @@ foundation deployment alone publishes the module archive but does **not** start
 this worker or establish guest identity or assistant-profile readiness. Later
 lifecycle actions and operator-owned cloud qualification remain separate checks.
 
-Until guest revocation is implemented, the controller refuses a stop when guest
-authentication has been enabled. Start refuses to act until owned workspace-disk
-verification is integrated. Both remain visible as unknown operations with an
-explicit error class rather than silently changing or losing workspace state.
+An active guest cannot be stopped or released unless its run-registry revocation
+is confirmed. A failed or unavailable registry returns 503 before admission;
+no successor is admitted, and the owned machine and disk remain accounted for.
+Start still verifies the owned workspace disk before acting.
 
 When the verified controller release supplies an encrypted workspace policy, setup
 records a stable volume client token before creation and does not succeed until
@@ -153,9 +153,79 @@ requires a stopped old machine and an explicit request; the controller observes
 its owned disk detached before launching a new machine generation and attaching
 the same disk. A lost attach/detach response stays unknown until observed. Old
 instance and disk records remain available for attribution and later release.
-Guest admission remains suspended until the identity-fence callback is supplied
-by the separate guest-identity implementation; an active guest without that
-callback cannot be stopped or replaced by this worker.
+Host authority uses the same controller and gateway run registry rather than a
+separate guest identity table or a model key on the guest.
+
+## Assistant-host identity
+
+Host-run admission is off unless the approved release includes both a run-registry
+ARN for the **same** registry used by gateway run binding and the exact gateway
+API/stage execution ARN. The module deployment scopes the controller's assumed
+role to that table; the guest keeps its SSM-management role and only the
+narrow model-route invocation grant. The platform operator supplies the private
+`ADP_DEV_BOX_RUN_TABLE_ARN` deployment variable from the approved gateway
+registry before enabling this option; absence does not grant a fallback role.
+Set `ADP_DEV_BOX_GATEWAY_EXECUTE_ARN` to the approved gateway API **and stage**
+execution ARN in that same account and region to permit signed guest calls.
+Without both values the guest gets no model-route IAM grant. The only additional
+guest grant is `execute-api:Invoke` on the native
+`POST /agent/model/*/invoke` route; no Bedrock, STS assume-role, other gateway
+routes, or controller permissions are granted. Register the guest role with the
+existing gateway IAM agent registry for internal-scope model routing before
+allowing host enrollment; the host installer in #7222 must use SigV4 from the
+instance profile and pass only its controller-issued run ID. API Gateway must
+verify the signature and pass its edge-verified assumed-role session identity;
+the gateway compares both that instance ID and the approved guest role to the
+controller-written run on every request and excludes request and response bodies and IAM headers from
+host chat audit records. A run ID copied to another machine is not sufficient.
+The gateway recognizes module guest roles from their registry-owned
+`adp-dev-box-guest-` role name, independently of the submitted run ID. A custom
+guest-role registry entry must set `requires_host_identity=true`. Such callers
+cannot select ordinary webhook or EKS runs, including after host retirement;
+generic workers retain their existing run-binding behavior.
+
+A signed owner can call `POST /cloud-desktops/{desktop_id}/host-enrollment` with
+`{"public_key_digest":"<64 lowercase hex characters>"}` after the recorded
+instance is running. The reply has a five-minute challenge and device ID; only
+the digest is stored. The host installer owned by #7222 must place the raw
+challenge **without a newline** in `/run/adp/dev-box-enrollment` and the approved
+public-key bytes in `/run/adp/dev-box-public-key`, both root-only ephemeral files.
+The controller uses owned EC2 observation and an SSM command on that exact
+instance to compare only the two SHA-256 digests. These files, their contents,
+run IDs and any model credentials must never appear in logs or release artifacts.
+It polls the same SSM command for at most 30 seconds, allowing initial missing
+results and pending execution. Terminal failure or timeout grants no authority.
+After a successful result, enrollment rechecks challenge expiry and current
+authorization; renewal rechecks the existing session and authorization before
+extending it. The controller's exact-table IAM grant uses the item actions
+required by DynamoDB transactions, not a `TransactWriteItems` IAM action.
+The controller records the issued run on the owner-scoped access session; #7222
+must configure a secure, scoped way for its guest proxy to consume that run
+without placing a browser token, shared platform role or direct Bedrock access
+on the machine. This delivery path is **not** established by this module alone.
+
+Host runs issued before the guest-role binding upgrade lack that recorded role
+and are refused by the gateway. Coordinate a fenced stop and fresh enrollment on
+the verified current generation; do not hand-edit old run records. If the
+model-route ARN is absent, the controller retains registry fencing but cannot
+mark new enrollment ready or renew old runs.
+
+A live host run lasts at most five minutes. The controller rechecks the machine,
+current membership and policy and renews the same run before expiry without
+an open browser session. If renewal cannot be verified, the old run expires;
+it is not revived from a stale command or replaced by another owner's run.
+Stop, replacement and release wait for registry revocation before admitting a
+lifecycle action. Disabling owner policy or revoking membership denies the next
+model request; the controller also sweeps and revokes the remaining row.
+Only the non-streaming native `/model/{model_id}/invoke` route admits a host run;
+the gateway refuses host streaming and other model routes before invocation.
+An already-authorized invocation may finish after revocation: the one-attempt
+provider call uses a 10-second connection timeout and a 3600-second response
+read timeout (plus gateway processing), so revocation fences new requests
+rather than instantly cancelling provider work. Fresh requests read the
+current registry row and fail. A registry error leaves the transition unadmitted and
+its result uncertain until a verified retry; it is not a successful stop or
+release. Cloud proof and cleanup remain #7217's operator-owned work.
 
 ## Explicit release and retention
 
@@ -190,4 +260,13 @@ operator-owned qualification checks independent provider inventory, identity
 fencing, retained cost and cleanup for the deployed revision. No CI job
 provisions a cloud fixture. Module CI runs the gateway-mounted controller,
 fake EC2/SSM lifecycle tests and the offline assistant harness in addition to
-the release/image checks.
+the release/image checks. The existing E51 journey accepts an offline-only
+`identity_probe` adapter: it checks owner enrollment, wrong-owner and replay
+denial, controller-backed attestation, owner/tenant attribution, wrong machine,
+role, run and model-route denial, and fencing after stop, replacement and
+release. The adapter's public-key digest and transient challenge/run ID stay in
+memory; its journal records only owner fixture, box, generation and intent or
+verified state. No provider adapter is installed into the live harness by
+this module. #7217 must wire an approved deployed provider/SSM/guest adapter
+and independently verify the release and cleanup before claiming live
+acceptance; an offline probe cannot lift E51's blocked live status.

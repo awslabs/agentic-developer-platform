@@ -43,7 +43,7 @@ def mint(table, **changes):
         target_ref="pod-123",
         now=NOW,
     )
-    return CrewRunStore(table).mint(**{**arguments, **changes})
+    return CrewRunStore(table, host_role_arn="arn:aws:iam::000000000000:role/guest").mint(**{**arguments, **changes})
 
 
 def test_failed_creation_receipt_write_cannot_leave_a_crew_binding(registry):
@@ -309,3 +309,59 @@ def test_crew_run_is_visible_in_owner_activity_with_date_filters(registry):
     assert service.get_invocation(run_id, user_id="alice", tenant_id="tenant") is not None
     assert service.get_invocation(run_id, user_id="bob", tenant_id="tenant") is None
     assert service.get_invocation(run_id, user_id="alice", tenant_id="tenant-other") is None
+
+
+@pytest.mark.asyncio
+async def test_ec2_run_records_deployment_without_using_chat_session(registry, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.proxy.bedrock_principal import read_routing_run
+
+    monkeypatch.setattr(
+        "src.proxy.bedrock_principal.get_settings", lambda: SimpleNamespace(webhook_events_table=registry.name, aws_region="us-east-1")
+    )
+    monkeypatch.setattr("src.proxy.bedrock_principal._get_context_table", lambda: None)
+    with pytest.raises(ValueError, match="recorded deployment"):
+        mint(registry, target_kind="ec2-instance", target_ref="i-example")
+    with pytest.raises(ValueError, match="approved guest role"):
+        CrewRunStore(registry).mint(
+            tenant_id="tenant",
+            user_id="alice",
+            session_id="session-a",
+            lease_generation=2,
+            lease_expires_at=NOW + 300,
+            target_kind="ec2-instance",
+            target_ref="i-example",
+            deployment_id="example-deployment",
+            now=NOW,
+        )
+    run_id = mint(registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="example-deployment")
+    row = await read_routing_run(run_id)
+    assert row["deployment_id"] == "example-deployment"
+    assert row["target_ref"] == "i-example"
+    assert row["host_role_arn"] == "arn:aws:iam::000000000000:role/guest"
+
+
+def test_ec2_run_renewal_requires_current_owner_generation_and_live_marker(registry):
+    store = CrewRunStore(registry, host_role_arn="arn:aws:iam::000000000000:role/guest")
+    run_id = mint(registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="example-deployment")
+    arguments = dict(
+        tenant_id="tenant",
+        user_id="alice",
+        session_id="session-a",
+        lease_generation=2,
+        target_ref="i-example",
+        run_id=run_id,
+        now=NOW + 200,
+        lease_expires_at=NOW + 600,
+    )
+    with pytest.raises(CrewRunConflictError):
+        store.renew_for_lease(**{**arguments, "target_ref": "i-foreign"})
+    assert store.read_run(run_id)["lease_expires_at"] == NOW + 300
+    store.renew_for_lease(**arguments)
+    assert store.read_run(run_id)["lease_expires_at"] == NOW + 600
+    with pytest.raises(CrewRunConflictError):
+        store.renew_for_lease(**{**arguments, "now": NOW + 601, "lease_expires_at": NOW + 900})
+    assert store.revoke_for_lease(tenant_id="tenant", session_id="session-a", lease_generation=2, expected_run_id=run_id)
+    with pytest.raises(CrewRunConflictError):
+        store.renew_for_lease(**arguments)

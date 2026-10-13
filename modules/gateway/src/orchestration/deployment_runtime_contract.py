@@ -64,6 +64,8 @@ class DevBoxRuntimeEvidence(StrictEvidence):
     guest_instance_profile_arn: Name
     guest_role_arn: Name
     controller_role_arn: Name
+    run_table_arn: str | None = Field(default=None, pattern=r"^arn:aws:dynamodb:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:table/[A-Za-z0-9_.-]+$")
+    gateway_execute_arn: str | None = Field(default=None, pattern=r"^arn:aws:execute-api:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:[a-z0-9]+/[A-Za-z0-9_-]+$")
     dashboard_enabled: bool
     controller_status: Literal["absent", "present"]
     controller_digest: Digest | None = None
@@ -72,6 +74,11 @@ class DevBoxRuntimeEvidence(StrictEvidence):
 
     @model_validator(mode="after")
     def readiness(self):
+        if self.gateway_execute_arn and not self.run_table_arn:
+            raise ValueError("Dev Box gateway access requires a run registry")
+        for service, arn in (("dynamodb", self.run_table_arn), ("execute-api", self.gateway_execute_arn)):
+            if arn and not arn.startswith(f"arn:aws:{service}:{self.region}:{self.account_id}:"):
+                raise ValueError("Dev Box host authority must use the selected account and region")
         if self.verified_at.tzinfo is None or self.controller_ready != (self.controller_status == "present"):
             raise ValueError("Dev Box controller readiness must be an observed, timestamped state")
         if self.controller_ready != (self.controller_digest is not None):

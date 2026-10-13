@@ -45,6 +45,7 @@ class AgentRegistryEntry(TypedDict):
     owner: str
     scope: str
     requires_run_identity: bool
+    requires_host_identity: bool
     budget_config_id: str
     allowed_models: list[str]
     # Issue #4131 (grant step): the credential scopes this agent has actually
@@ -121,6 +122,7 @@ class AgentRegistryService:
             owner=item.get("owner", {}).get("S", ""),
             scope=item.get("scope", {}).get("S", ""),
             requires_run_identity=item.get("requires_run_identity", {}).get("BOOL", False),
+            requires_host_identity=item.get("requires_host_identity", {}).get("BOOL", False),
             budget_config_id=item.get("budget_config_id", {}).get("S", ""),
             allowed_models=item.get("allowed_models", {}).get("SS", []),
             credential_scopes=item.get("credential_scopes", {}).get("SS", []),
@@ -336,6 +338,8 @@ def agent_entry_to_token_context(entry: AgentRegistryEntry) -> TokenContext:
         # Preserve enforcement for protected entries seeded before this field
         # existed. Disabling the gateway rollout flag must not downgrade them.
         requires_run_identity=entry.get("requires_run_identity", False) or entry.get("agent_id") == "authority-worker",
+        requires_host_identity=entry.get("requires_host_identity", False)
+        or bool(re.fullmatch(r"arn:aws:iam::[0-9]{12}:role/adp-dev-box-guest-[^/]+", entry.get("role_arn", ""))),
         # Issue #4131 (grant step): carry the registry-granted credential scopes
         # so credential routes can authorize against them server-side instead of
         # trusting a caller-supplied header. Nothing reads this yet — the

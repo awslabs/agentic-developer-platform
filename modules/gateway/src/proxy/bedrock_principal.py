@@ -44,6 +44,8 @@ async def read_routing_run(run_id: str, *, expected_sandbox_uid: str | None = No
     row = await resolver.read_current(run_id)
     if row is None or row.get("kind") != "crew":
         return row
+    if row.get("target_kind") == "ec2-instance":
+        return row
     table = _get_context_table()
     if table is None:
         raise RuntimeError("crew lease context unavailable")
@@ -77,7 +79,11 @@ async def read_routing_run(run_id: str, *, expected_sandbox_uid: str | None = No
 
 async def resolve_routing_principal(db: AsyncSession, context: TokenContext, *, agent_run_id: str | None = None) -> tuple[TokenContext, str | None]:
     subject = context.user_id
-    hosted = context.account_type == "service" and context.auth_source == "iam" and context.scope in {"internal", "platform"}
+    hosted = (
+        context.account_type == "service"
+        and context.auth_source == "iam"
+        and (context.scope in {"internal", "platform"} or context.requires_host_identity)
+    )
     if hosted:
         if not agent_run_id:
             raise BedrockRoutingIdentityError("missing_run_id")
@@ -85,6 +91,42 @@ async def resolve_routing_principal(db: AsyncSession, context: TokenContext, *, 
             row = await read_routing_run(agent_run_id)
         except Exception as exc:
             raise BedrockRoutingIdentityError("run_lookup_failed", unavailable=True) from exc
+        if context.requires_host_identity and (row is None or row.get("kind") != "crew" or row.get("target_kind") != "ec2-instance"):
+            raise BedrockRoutingIdentityError("host_run_required")
+        if row is not None and row.get("kind") == "crew" and row.get("target_kind") == "ec2-instance":
+            from src.cloud_desktop.host_identity import current_host
+
+            try:
+                generation = row.get("lease_generation")
+                expires_at = row.get("lease_expires_at")
+                valid = (
+                    row.get("status") == "active"
+                    and isinstance(generation, int | Decimal)
+                    and not isinstance(generation, bool)
+                    and generation == int(generation)
+                    and isinstance(expires_at, int | Decimal)
+                    and not isinstance(expires_at, bool)
+                    and expires_at > time.time()
+                    and row.get("root_human_id") == row.get("user_id")
+                    and row.get("target_ref") == context._dev_box_instance_id
+                    and row.get("host_role_arn") == context._dev_box_role_arn
+                    and context._dev_box_role_arn is not None
+                    and await current_host(
+                        db,
+                        box_id=row.get("session_id"),
+                        generation=int(generation),
+                        run_id=agent_run_id,
+                        provider_instance_id=row.get("target_ref"),
+                        user_id=row.get("user_id"),
+                        org_id=row.get("tenant_id"),
+                        deployment_id=row.get("deployment_id"),
+                    )
+                    is not None
+                )
+            except Exception as exc:
+                raise BedrockRoutingIdentityError("host_lookup_failed", unavailable=True) from exc
+            if not valid:
+                raise BedrockRoutingIdentityError("host_fenced")
         if row is None:
             raise BedrockRoutingIdentityError("unknown_run")
         try:
@@ -115,6 +157,8 @@ async def resolve_routing_principal(db: AsyncSession, context: TokenContext, *, 
             raise BedrockRoutingIdentityError("run_owner_mismatch")
         context._crew_root_human_id = user.id
         context._crew_root_run_id = agent_run_id
+        if row.get("target_kind") == "ec2-instance":
+            context._dev_box_host_run_id = agent_run_id
     # The person's own hierarchy also governs cloud calls made in another repo
     # workspace. Do not modify the original authentication/attribution context.
     return context.model_copy(update={"user_id": user.id, "org_id": user.org_id, "team_id": user.team_id}), user.id

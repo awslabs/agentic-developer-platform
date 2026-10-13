@@ -103,3 +103,38 @@ def test_missing_connection_rejected_without_creating_release(dispatch, tmp_path
     assert result.returncode != 0
     assert "invalid selected connection" in result.stderr
     assert not output.exists()
+
+
+def test_host_run_table_is_opt_in_and_pinned_to_approved_account(dispatch):
+    assert "run_table_arn" not in MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    dispatch["run_table_arn"] = (
+        "arn:aws:dynamodb:us-east-1:000000000000:table/example-host-runs"
+    )
+    manifest = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    assert manifest["run_table_arn"] == dispatch["run_table_arn"]
+    dispatch["run_table_arn"] = (
+        "arn:aws:dynamodb:us-east-1:999999999999:table/other-runs"
+    )
+    with pytest.raises(ValueError, match="host run table"):
+        MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+
+
+def test_guest_gateway_grant_requires_exact_selected_api_and_registry(dispatch):
+    selected = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+    dispatch["run_table_arn"] = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
+    dispatch["gateway_execute_arn"] = selected
+    manifest = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    assert manifest["gateway_execute_arn"] == selected
+    for candidate in (
+        "arn:aws:execute-api:us-east-1:111111111111:exampleapi/dev",
+        "arn:aws:execute-api:us-west-2:000000000000:exampleapi/dev",
+        selected + "/*",
+        "arn:aws:iam::000000000000:role/guest",
+    ):
+        dispatch["gateway_execute_arn"] = candidate
+        with pytest.raises(ValueError, match="approved model gateway"):
+            MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    dispatch["gateway_execute_arn"] = selected
+    dispatch.pop("run_table_arn")
+    with pytest.raises(ValueError, match="approved run table"):
+        MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)

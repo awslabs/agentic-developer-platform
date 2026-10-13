@@ -1,0 +1,77 @@
+"""Revoke current host authority before admitting a lifecycle transition."""
+
+from datetime import UTC, datetime
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from starlette.concurrency import run_in_threadpool
+
+from src.agentauth.chat_crew_run import current_crew_store
+from src.shared.models.dev_box import DevBoxAccessSession, DevBoxDevice
+
+
+async def fence_host(db, box, run_store=None):
+    sessions = (
+        await db.scalars(
+            select(DevBoxAccessSession).where(
+                DevBoxAccessSession.box_id == box.id,
+                DevBoxAccessSession.user_id == box.user_id,
+                DevBoxAccessSession.org_id == box.org_id,
+                DevBoxAccessSession.deployment_id == box.deployment_id,
+                DevBoxAccessSession.machine_generation == box.machine_generation,
+                DevBoxAccessSession.terminated_at.is_(None),
+            )
+        )
+    ).all()
+    if box.auth_readiness == "ready" and len(sessions) != 1:
+        raise HTTPException(503, "Host authority cannot be fenced")
+    for session in sessions:
+        if not session.provider_session_ref:
+            raise HTTPException(503, "Host authority cannot be fenced")
+        try:
+            store = run_store or current_crew_store()
+            row = await run_in_threadpool(store.read_run, session.provider_session_ref)
+            if row is not None:
+                if (
+                    row.get("kind") != "crew"
+                    or row.get("target_kind") != "ec2-instance"
+                    or row.get("tenant_id") != box.org_id
+                    or row.get("user_id") != box.user_id
+                    or row.get("session_id") != box.id
+                    or row.get("lease_generation") != box.machine_generation
+                    or row.get("deployment_id") != box.deployment_id
+                ):
+                    raise HTTPException(503, "Host authority cannot be fenced")
+            revoked = await run_in_threadpool(
+                store.revoke_for_lease,
+                tenant_id=box.org_id,
+                session_id=box.id,
+                lease_generation=box.machine_generation,
+                expected_run_id=session.provider_session_ref,
+            )
+            if row is not None and not revoked:
+                raise HTTPException(503, "Host authority cannot be fenced")
+            if await run_in_threadpool(store.read_run, session.provider_session_ref) is not None:
+                raise HTTPException(503, "Host authority cannot be fenced")
+        except HTTPException:
+            raise
+        except Exception as error:
+            raise HTTPException(503, "Host authority cannot be fenced") from error
+        session.terminated_at = datetime.now(UTC)
+        device = await db.get(DevBoxDevice, session.device_id)
+        if device is not None:
+            device.revoked_at = session.terminated_at
+    pending = (
+        await db.scalars(
+            select(DevBoxDevice).where(
+                DevBoxDevice.box_id == box.id,
+                DevBoxDevice.machine_generation == box.machine_generation,
+                DevBoxDevice.enrollment_consumed_at.is_(None),
+                DevBoxDevice.revoked_at.is_(None),
+            )
+        )
+    ).all()
+    for device in pending:
+        device.revoked_at = datetime.now(UTC)
+    if sessions or box.auth_readiness == "ready":
+        box.auth_readiness = "fenced"

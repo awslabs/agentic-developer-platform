@@ -12,12 +12,22 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import boto3
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from src.agentauth.chat_crew_run import CrewRunStore
 from src.shared.database import get_session_factory
 from src.shared.models.base import new_uuid
-from src.shared.models.dev_box import DevBox, DevBoxEvent, DevBoxOperation, DevBoxPolicy
+from src.shared.models.dev_box import (
+    DevBox,
+    DevBoxAccessSession,
+    DevBoxDevice,
+    DevBoxEvent,
+    DevBoxOperation,
+    DevBoxPolicy,
+)
+from src.shared.models.onboarding import TenantMembership
 
 from controller.cleanup import reconcile_release
+from controller.identity import reconcile_enrollment, renew_host_run
 from controller.launch import LaunchTemplate, reconcile_setup
 from controller.state import reconcile_state
 from controller.usage import reconcile_usage
@@ -29,7 +39,7 @@ def aware(value):
     return value.replace(tzinfo=UTC) if value and value.tzinfo is None else value
 
 
-async def schedule_stops(session_factory, deployment_id, *, now=None):
+async def schedule_stops(session_factory, deployment_id, *, now=None, run_store=None):
     now = now or datetime.now(UTC)
     async with session_factory() as db:
         box_ids = list((await db.scalars(select(DevBox.id).where(
@@ -75,6 +85,10 @@ async def schedule_stops(session_factory, deployment_id, *, now=None):
                 request_digest=hashlib.sha256(f"{box.id}:{cause}:{latest}".encode()).hexdigest(),
                 provider_token=hashlib.sha256(operation_id.encode()).hexdigest(), created_at=now,
             )
+            if box.auth_readiness == "ready":
+                from src.cloud_desktop.host_fencing import fence_host
+
+                await fence_host(db, box, run_store)
             box.desired_state = "stopped"
             db.add(operation)
             await db.flush()
@@ -113,20 +127,41 @@ def controller_clients(sts, manifest, outputs):
         aws_session_token=credentials["SessionToken"],
         region_name=manifest["region"],
     )
+    run_table_arn = manifest.get("run_table_arn", "")
+    if run_table_arn:
+        if outputs.get("run_table_arn", {}).get(
+            "value"
+        ) != run_table_arn or not run_table_arn.startswith(
+            f"arn:aws:dynamodb:{manifest['region']}:{account}:table/"
+        ):
+            raise ValueError("Controller run registry differs from approved release")
+        guest_role_arn = outputs["guest_role_arn"]["value"]
+        if not guest_role_arn.startswith(f"arn:aws:iam::{account}:role/adp-dev-box-guest-"):
+            raise ValueError("Controller guest role differs from approved release")
+        store = CrewRunStore(
+            session.resource("dynamodb").Table(run_table_arn.split(":table/", 1)[1]),
+            host_role_arn=guest_role_arn if manifest.get("gateway_execute_arn") else None,
+        )
+        return session.client("ec2"), session.client("ssm"), store
     return session.client("ec2"), session.client("ssm")
 
 
 def validate_release(manifest, outputs, deployment_id):
     release = dict(manifest)
     declared_digest = release.pop("manifest_sha256", None)
-    actual_digest = hashlib.sha256(json.dumps(release, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    actual_digest = hashlib.sha256(
+        json.dumps(release, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
     if declared_digest != actual_digest:
         raise ValueError("Controller release digest mismatch")
     if manifest.get("image_id") != outputs["image_id"]["value"]:
         raise ValueError("Controller image differs from deployed infrastructure")
     if manifest.get("source_revision") != outputs["source_revision"]["value"]:
         raise ValueError("Controller source differs from deployed infrastructure")
-    if manifest.get("component") != "dev-box" or manifest.get("deployment_id") != deployment_id:
+    if (
+        manifest.get("component") != "dev-box"
+        or manifest.get("deployment_id") != deployment_id
+    ):
         raise ValueError("Controller release does not match gateway deployment")
     if manifest.get("template_revision") != outputs["template_revision"]["value"]:
         raise ValueError("Controller template differs from deployed infrastructure")
@@ -142,45 +177,179 @@ def validate_release(manifest, outputs, deployment_id):
     )
 
 
-async def scan_once(session_factory, ec2, ssm, deployment_id, launch_template, worker_id, *, fence=None):
-    await schedule_stops(session_factory, deployment_id)
+async def scan_once(
+    session_factory,
+    ec2,
+    ssm,
+    deployment_id,
+    launch_template,
+    worker_id,
+    *,
+    run_store=None,
+    fence=None,
+):
+    await schedule_stops(session_factory, deployment_id, run_store=run_store)
     await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
     async with session_factory() as db:
-        operations = list((await db.execute(
-            select(DevBoxOperation.id, DevBoxOperation.action)
-            .where(DevBoxOperation.deployment_id == deployment_id,
-                   DevBoxOperation.action.in_(("setup", "start", "stop", "replace", "release")),
-                   DevBoxOperation.status.in_(("pending", "unknown")))
-            .order_by(DevBoxOperation.created_at, DevBoxOperation.id)
-            .limit(32)
-        )).all())
+        operations = list(
+            (
+                await db.execute(
+                    select(DevBoxOperation.id, DevBoxOperation.action)
+                    .where(
+                        DevBoxOperation.deployment_id == deployment_id,
+                        DevBoxOperation.action.in_(
+                            ("setup", "start", "stop", "replace", "release")
+                        ),
+                        DevBoxOperation.status.in_(("pending", "unknown")),
+                    )
+                    .order_by(DevBoxOperation.created_at, DevBoxOperation.id)
+                    .limit(32)
+                )
+            ).all()
+        )
     for operation_id, action in operations:
         if action in ("setup", "replace"):
-            await reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_template, ssm=ssm)
+            await reconcile_setup(
+                session_factory, ec2, operation_id, worker_id, launch_template, ssm=ssm
+            )
         elif action == "release":
-            await reconcile_release(session_factory, ec2, operation_id, worker_id, launch_template)
+            await reconcile_release(
+                session_factory, ec2, operation_id, worker_id, launch_template
+            )
         else:
-            await reconcile_state(session_factory, ec2, operation_id, worker_id, launch_template, fence=fence)
+            await reconcile_state(
+                session_factory, ec2, operation_id, worker_id, launch_template, fence=fence
+            )
     await reconcile_usage(session_factory, ec2, deployment_id, launch_template)
-    return len(operations)
+    if run_store is None:
+        return len(operations)
+    from src.cloud_desktop.host_fencing import fence_host
+
+    async with session_factory() as db:
+        revoked_boxes = (
+            await db.scalars(
+                select(DevBox.id)
+                .outerjoin(
+                    TenantMembership,
+                    (TenantMembership.user_id == DevBox.user_id)
+                    & (TenantMembership.tenant_id == DevBox.org_id)
+                    & TenantMembership.revoked_at.is_not(None),
+                )
+                .outerjoin(
+                    DevBoxPolicy,
+                    (DevBoxPolicy.org_id == DevBox.org_id)
+                    & (DevBoxPolicy.deployment_id == DevBox.deployment_id),
+                )
+                .where(
+                    DevBox.deployment_id == deployment_id,
+                    DevBox.auth_readiness == "ready",
+                    or_(
+                        TenantMembership.id.is_not(None),
+                        DevBoxPolicy.enabled.is_not(True),
+                    ),
+                )
+                .limit(32)
+            )
+        ).all()
+    for box_id in revoked_boxes:
+        async with session_factory() as db:
+            box = await db.scalar(
+                select(DevBox).where(DevBox.id == box_id).with_for_update()
+            )
+            if box is None or box.auth_readiness != "ready":
+                continue
+            revoked = await db.scalar(
+                select(TenantMembership.id).where(
+                    TenantMembership.user_id == box.user_id,
+                    TenantMembership.tenant_id == box.org_id,
+                    TenantMembership.revoked_at.is_not(None),
+                )
+            )
+            policy = await db.scalar(
+                select(DevBoxPolicy).where(
+                    DevBoxPolicy.org_id == box.org_id,
+                    DevBoxPolicy.deployment_id == box.deployment_id,
+                )
+            )
+            if revoked is not None or policy is None or not policy.enabled:
+                await fence_host(db, box, run_store)
+                await db.commit()
+    async with session_factory() as db:
+        devices = list(
+            (
+                await db.scalars(
+                    select(DevBoxDevice.id)
+                    .where(
+                        DevBoxDevice.deployment_id == deployment_id,
+                        DevBoxDevice.enrollment_consumed_at.is_(None),
+                        DevBoxDevice.revoked_at.is_(None),
+                        DevBoxDevice.enrollment_expires_at > datetime.now(UTC),
+                    )
+                    .limit(32)
+                )
+            ).all()
+        )
+    for device_id in devices:
+        if run_store.host_role_arn:
+            await reconcile_enrollment(session_factory, ec2, ssm, run_store, device_id)
+    async with session_factory() as db:
+        renewals = list(
+            (
+                await db.scalars(
+                    select(DevBoxAccessSession.id)
+                    .join(
+                        DevBox,
+                        DevBox.id == DevBoxAccessSession.box_id,
+                    )
+                    .where(
+                        DevBoxAccessSession.deployment_id == deployment_id,
+                        DevBoxAccessSession.terminated_at.is_(None),
+                        DevBoxAccessSession.expires_at > datetime.now(UTC),
+                        DevBoxAccessSession.expires_at
+                        <= datetime.now(UTC) + timedelta(seconds=90),
+                        DevBox.auth_readiness == "ready",
+                    )
+                    .limit(32)
+                )
+            ).all()
+        )
+    for access_session_id in renewals:
+        if run_store.host_role_arn:
+            await renew_host_run(session_factory, ec2, ssm, run_store, access_session_id)
+    return len(operations) + len(revoked_boxes) + (len(devices) + len(renewals) if run_store.host_role_arn else 0)
 
 
-async def serve(session_factory, client_factory, deployment_id, launch_template, *, interval=10, fence=None):
+async def serve(
+    session_factory, client_factory, deployment_id, launch_template, *, interval=10, fence=None
+):
     worker_id = f"{socket.gethostname()}:{os.getpid()}"
     refreshed_at = 0
     while True:
         try:
             if time.monotonic() - refreshed_at >= 2400:
-                ec2, ssm = client_factory()
+                clients = client_factory()
+                ec2, ssm = clients[:2]
+                run_store = clients[2] if len(clients) == 3 else None
                 refreshed_at = time.monotonic()
-            await scan_once(session_factory, ec2, ssm, deployment_id, launch_template, worker_id, fence=fence)
+            await scan_once(
+                session_factory,
+                ec2,
+                ssm,
+                deployment_id,
+                launch_template,
+                worker_id,
+                run_store=run_store,
+                fence=fence,
+            )
         except Exception:
             logger.exception("Dev Box reconciliation tick failed")
         await asyncio.sleep(interval)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Reconcile Dev Box operations against the approved release")
+    parser = argparse.ArgumentParser(
+        description="Reconcile Dev Box operations against the approved release"
+    )
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--outputs", type=Path, required=True)
     arguments = parser.parse_args()
@@ -188,7 +357,14 @@ def main():
     outputs = json.loads(arguments.outputs.read_text())
     deployment = os.environ["BG_DEV_BOX_DEPLOYMENT_ID"]
     launch_template = validate_release(manifest, outputs, deployment)
-    asyncio.run(serve(get_session_factory(), lambda: controller_clients(boto3.client("sts"), manifest, outputs), deployment, launch_template))
+    asyncio.run(
+        serve(
+            get_session_factory(),
+            lambda: controller_clients(boto3.client("sts"), manifest, outputs),
+            deployment,
+            launch_template,
+        )
+    )
 
 
 if __name__ == "__main__":

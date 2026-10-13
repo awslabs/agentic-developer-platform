@@ -23,6 +23,22 @@ variable "gateway_security_group_id" {
 }
 variable "ssm_endpoint_security_group_id" { type = string }
 variable "controller_principal_arn" { type = string }
+variable "run_table_arn" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.run_table_arn == "" || can(regex("^arn:aws:dynamodb:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:table/[A-Za-z0-9_.-]+$", var.run_table_arn))
+    error_message = "The run table must belong to the approved deployment account and region."
+  }
+}
+variable "gateway_execute_arn" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.gateway_execute_arn == "" || can(regex("^arn:aws:execute-api:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:[a-z0-9]+/[A-Za-z0-9_-]+$", var.gateway_execute_arn))
+    error_message = "Supply the exact gateway API and stage ARN for the selected account and region."
+  }
+}
 variable "image_id" { type = string }
 variable "source_revision" { type = string }
 variable "template_revision" { type = string }
@@ -97,6 +113,26 @@ resource "aws_iam_role" "guest" {
 resource "aws_iam_role_policy_attachment" "guest_ssm" {
   role       = aws_iam_role.guest.name
   policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_role_policy" "guest_gateway" {
+  count = var.run_table_arn != "" && var.gateway_execute_arn != "" ? 1 : 0
+  role  = aws_iam_role.guest.id
+  name  = "approved-model-route-only"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["execute-api:Invoke"]
+      Resource = "${var.gateway_execute_arn}/POST/agent/model/*/invoke"
+    }]
+  })
+  lifecycle {
+    precondition {
+      condition     = startswith(var.gateway_execute_arn, "arn:aws:execute-api:${var.region}:${var.account_id}:")
+      error_message = "The model gateway must be in the selected account and region."
+    }
+  }
 }
 
 resource "aws_iam_instance_profile" "guest" {
@@ -175,6 +211,7 @@ resource "aws_iam_role_policy" "controller" {
       { Sid = "OperateOwnedAttachments", Effect = "Allow", Action = ["ec2:AttachVolume", "ec2:DetachVolume"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },
       { Sid = "SendOwnedCommand", Effect = "Allow", Action = ["ssm:SendCommand"], Resource = "arn:aws:ssm:${var.region}::document/AWS-RunShellScript" },
       { Sid = "SendOwnedInstanceCommand", Effect = "Allow", Action = ["ssm:SendCommand"], Resource = "${local.resource_prefix}:instance/*", Condition = local.owned },
+      { Sid = "ReadCommandResult", Effect = "Allow", Action = ["ssm:GetCommandInvocation"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.region } } },
       { Sid = "TagOnCreation", Effect = "Allow", Action = ["ec2:CreateTags"], Resource = ["${local.resource_prefix}:instance/*", "${local.resource_prefix}:volume/*", "${local.resource_prefix}:network-interface/*"], Condition = merge(local.requested, { StringEquals = merge(local.requested.StringEquals, { "ec2:CreateAction" = ["RunInstances", "CreateVolume"] }) }) },
       { Sid = "PassOnlyGuest", Effect = "Allow", Action = ["iam:PassRole"], Resource = aws_iam_role.guest.arn, Condition = { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } } }
     ]
@@ -184,6 +221,27 @@ resource "aws_iam_role_policy" "controller" {
 output "launch_template_id" { value = aws_launch_template.guest.id }
 output "guest_security_group_id" { value = aws_security_group.guest.id }
 output "guest_role_arn" { value = aws_iam_role.guest.arn }
+resource "aws_iam_role_policy" "controller_run_registry" {
+  count = var.run_table_arn == "" ? 0 : 1
+  name  = "owner-bound-host-runs"
+  role  = aws_iam_role.controller.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:Query", "dynamodb:DeleteItem"]
+      Resource = var.run_table_arn
+    }]
+  })
+  lifecycle {
+    precondition {
+      condition     = startswith(var.run_table_arn, "arn:aws:dynamodb:${var.region}:${var.account_id}:table/")
+      error_message = "Run registry must belong to the approved account and region."
+    }
+  }
+}
+
+output "run_table_arn" { value = var.run_table_arn }
 output "controller_role_arn" { value = aws_iam_role.controller.arn }
 output "image_id" { value = var.image_id }
 output "source_revision" { value = var.source_revision }
