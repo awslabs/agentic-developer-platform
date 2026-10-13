@@ -144,7 +144,10 @@ domain connection; claims, admissions and provider-call records use the shared
 operation connection. Separate database schemas must work throughout observation
 and inventory sealing. Unknown
 resources, changed identity or expired claims defer settlement and retain budget;
-bootstrap remains a separately approved continuation. Installation selects
+bootstrap remains a separately approved continuation. The worker waits up to 25
+seconds for lifecycle observation, covering the API's 20-second census deadline
+within API Gateway's 29-second limit. A lost response is reconciled through a
+fresh recovery claim; the transport does not retry inventory publication. Installation selects
 `lifecycle_observation.regions` together with native lifecycle and recovery transport.
 
 When an apply artifact ages out while completion recovery is pending, a fresh

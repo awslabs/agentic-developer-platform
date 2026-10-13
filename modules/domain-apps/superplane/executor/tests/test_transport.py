@@ -203,10 +203,15 @@ async def test_unbound_transport_is_limited_to_actual_bootstrap_paths(tmp_path):
 
 @pytest.mark.parametrize(
     "route,read_timeout",
-    [("provider-session", 25), ("authority", 10), ("provider-preflight", 25)],
+    [
+        ("provider-session", 25),
+        ("authority", 10),
+        ("provider-preflight", 25),
+        ("recovery/lifecycle", 25),
+    ],
 )
 @pytest.mark.parametrize("failure", [None, "refused", "timeout"])
-async def test_provider_session_waits_for_bounded_issuance_without_retry(
+async def test_bounded_authority_responses_and_route_specific_retries(
     tmp_path, monkeypatch, capsys, route, read_timeout, failure
 ):
     seen = []
