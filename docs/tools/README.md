@@ -198,6 +198,18 @@ session has stopped. The L4 live-evaluation owner must verify consent, permitted
 calls and denial after disconnect against the released connector. See the
 [connection design](architecture.md#8-third-party-connections--agentcore-identity-behind-the-vault).
 
+## Platform deployment smoke
+
+The platform deploy workflow now requires target synchronization, live MCP discovery, and one
+authorized `websearch___search` call before publishing its release. Configure the selected protected
+dev or prod environment's `ADP_TOOLS_EVAL_GATEWAY_URL` and `TLS_EVAL_REFRESH_TOKEN` for an isolated
+test user with search permission, reusing the live-evaluation authentication flow. The façade must
+already support live discovery and point to the gateway being deployed; otherwise publication fails.
+The deployment role does not gain direct AgentCore access. Matching discovery reads surround the
+search call, and their digest plus the target synchronization revision are recorded in `release.json`.
+An old façade, broken discovery, failed search or mismatched gateway/list prevents release publication.
+This smoke check is not the full L2 evaluation or a D3 receipt; those retain their separate owners.
+
 ## Protected live evaluation (source checkpoint)
 
 `tools-live-evaluation.yml` is a dispatch-only test of the **deployed** tools

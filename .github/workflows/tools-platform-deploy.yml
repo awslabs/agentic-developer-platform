@@ -121,7 +121,7 @@ jobs:
         with:
           terraform_version: '1.14.6'
           terraform_wrapper: false
-      - name: Apply reviewed source, verify gateway and record release
+      - name: Apply reviewed source, synchronize targets and gate release on authenticated MCP smoke
         env:
           ADP_TOOLS_MODE: apply
           ADP_TOOLS_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
@@ -131,6 +131,8 @@ jobs:
           ADP_TOOLS_DEPLOY_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
           ADP_TOOLS_TFVARS_JSON: ${{ secrets.ADP_TOOLS_DEPLOY_TFVARS_JSON }}
           ADP_TOOLS_RELEASE_DIR: ${{ runner.temp }}/adp-release-tools-platform
+          ADP_TOOLS_SMOKE_GATEWAY_URL: ${{ vars.ADP_TOOLS_EVAL_GATEWAY_URL }}
+          ADP_TOOLS_SMOKE_REFRESH_TOKEN: ${{ secrets.TLS_EVAL_REFRESH_TOKEN }}
           ADP_CORRELATION: ${{ inputs.adp_correlation }}
           ADP_SOURCE_REVISION: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
           ADP_DEFINITION_REVISION: ${{ github.workflow_sha }}

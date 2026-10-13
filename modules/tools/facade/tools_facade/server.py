@@ -168,6 +168,38 @@ def normalize_lambda_result(response, tool):
 class AgentCoreClient:
     async def invoke(self, tool, arguments, decision):
         gateway_tool = gateway_tool_name(tool)
+        result = await self._request("tools/call", gateway_tool, arguments, decision)
+        return normalize_lambda_result(result, tool)
+
+    async def discover(self, decision):
+        tools, seen, names, cursor = [], set(), set(), None
+        for _ in range(5):
+            response = await self._request("tools/list", "tools/list", {"cursor": cursor} if cursor else {}, decision)
+            result = response.get("result")
+            if ("error" in response or not isinstance(result, dict) or not isinstance(result.get("tools"), list)
+                    or result.get("_meta", {}).get("adp_receipt_id") != decision.receipt_id):
+                raise ValueError("Invalid AgentCore discovery")
+            for tool in result["tools"]:
+                if (not isinstance(tool, dict) or not isinstance(tool.get("name"), str) or not tool["name"]
+                        or tool["name"] in names or not isinstance(tool.get("inputSchema"), dict)
+                        or tool["inputSchema"].get("type") != "object"):
+                    raise ValueError("Invalid AgentCore tool schema")
+                names.add(tool["name"])
+                tools.append(tool)
+            cursor = result.get("nextCursor")
+            if not cursor:
+                if "websearch___search" not in names:
+                    raise ValueError("AgentCore search tool missing")
+                return {
+                    "gateway_url_sha256": hashlib.sha256(os.environ["ADP_TOOLS_AGENTCORE_URL"].encode()).hexdigest(),
+                    "tools_list_sha256": hashlib.sha256(canonical(tools)).hexdigest(),
+                }
+            if not isinstance(cursor, str) or len(cursor) > 4096 or cursor in seen:
+                raise ValueError("Invalid AgentCore discovery cursor")
+            seen.add(cursor)
+        raise ValueError("AgentCore discovery page limit exceeded")
+
+    async def _request(self, method, gateway_tool, arguments, decision):
         endpoint = os.environ["ADP_TOOLS_AGENTCORE_URL"]
         region = os.environ["AWS_REGION"]
         parsed = urlsplit(endpoint)
@@ -176,8 +208,8 @@ class AgentCoreClient:
                 parsed.path != "/mcp" or parsed.username or parsed.password or parsed.query or parsed.fragment or
                 parsed.port not in (None, 443)):
             raise RuntimeError("Invalid AgentCore gateway URL")
-        packet = {"jsonrpc": "2.0", "id": str(uuid4()), "method": "tools/call",
-                  "params": {"name": gateway_tool, "arguments": arguments}}
+        packet = {"jsonrpc": "2.0", "id": str(uuid4()), "method": method,
+                  "params": arguments if method == "tools/list" else {"name": gateway_tool, "arguments": arguments}}
         body = canonical(packet)
         now = int(time.time())
         claims = {
@@ -186,7 +218,7 @@ class AgentCoreClient:
             "root_human_id": decision.principal.root_human_id,
             "run_id": decision.run_id, "workload_id": decision.workload_id, "run_expires_at": decision.run_expires_at,
             "receipt_id": decision.receipt_id,
-            "method": "tools/call", "tool": gateway_tool,
+            "method": method, "tool": gateway_tool,
             "arguments_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
             "issued_at": now, "expires_at": now + 30,
         }
@@ -220,7 +252,7 @@ class AgentCoreClient:
             result = response.json()
         if not isinstance(result, dict) or result.get("jsonrpc") != "2.0" or result.get("id") != packet["id"]:
             raise ValueError("Invalid AgentCore response")
-        return normalize_lambda_result(result, tool)
+        return result
 
 
 def create_app(*, gateway=None, agentcore=None):
@@ -252,7 +284,7 @@ def create_app(*, gateway=None, agentcore=None):
 
     @app.get("/api/agent/tools")
     @app.get("/agent/tools")
-    async def list_tools(request: Request):
+    async def list_tools(request: Request, live: bool = False):
         require_identity(request)
         try:
             listing = ToolListing.model_validate(await authorizer.list_tools(request.headers))
@@ -262,8 +294,17 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(503, "tool authority unavailable") from exc
         if not listing.allowed or listing.principal.user_id != listing.principal.root_human_id:
             raise HTTPException(403, "tool authority refused")
+        discovery = {}
+        if live:
+            if not any(tool.name == "websearch___search" for tool in listing.tools):
+                raise HTTPException(403, "search authority required for discovery smoke")
+            try:
+                discovery = {"discovery": await provider.discover(listing)}
+            except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, RuntimeError,
+                    BotoCoreError, ClientError) as exc:
+                raise HTTPException(503, "live tool discovery unavailable") from exc
         return {"tools": [tool.model_dump(by_alias=True) for tool in listing.tools], "receipt_id": listing.receipt_id,
-                "root_human_id": listing.principal.root_human_id}
+                "root_human_id": listing.principal.root_human_id, **discovery}
 
     def interpreter_receipt_matches(execution_id, request_id, tool, decision, receipt, current):
         if tool in {"start", "execute", "file"}:
@@ -286,6 +327,11 @@ def create_app(*, gateway=None, agentcore=None):
         if tool is not None and tool != body.tool:
             raise HTTPException(400, "tool mismatch")
         require_identity(request)
+        expected_gateway = request.headers.get("x-adp-expected-gateway-sha256")
+        if expected_gateway and expected_gateway != hashlib.sha256(
+            os.environ.get("ADP_TOOLS_AGENTCORE_URL", "").encode()
+        ).hexdigest():
+            raise HTTPException(409, "deployed gateway mismatch")
         try:
             closing = (body.tool in {"code_interpreter___close", "browser___close"}
                        and isinstance(provider, AgentCoreClient))
@@ -466,7 +512,8 @@ def create_app(*, gateway=None, agentcore=None):
             await asyncio.to_thread(executions.confirm_closed, body.execution_id, INTERPRETER_START, decision)
         if browser_operation == "close":
             await asyncio.to_thread(executions.confirm_closed, body.execution_id, BROWSER_START, decision)
-        return executions.receipt(confirmed)
+        return {**executions.receipt(confirmed),
+                **({"gateway_url_sha256": expected_gateway} if expected_gateway else {})}
 
     async def recover(request, tool):
         require_identity(request)

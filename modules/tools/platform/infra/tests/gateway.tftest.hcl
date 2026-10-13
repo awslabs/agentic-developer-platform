@@ -63,9 +63,7 @@ run "reject_foreign_gateway_key" {
 run "reject_unprotected_broker_target" {
   command = plan
   variables {
-    credential_target_url      = "https://api.example.invalid/dev"
-    credential_target_api_arn  = "arn:aws:execute-api:us-east-1:123456789012:apiexample/dev"
-    credential_broker_role_arn = "arn:aws:iam::123456789012:role/adp-dev-gateway"
+    credential_target_url = "https://api.example.invalid/dev"
   }
   expect_failures = [aws_bedrockagentcore_gateway_target.credentials]
 }

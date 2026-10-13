@@ -29,16 +29,6 @@ variable "tools_facade_role_arn" {
   }
 }
 
-variable "tools_browser_consumer_role_arn" {
-  description = "Optional reviewed browser service role that may verify, never sign, queued tools assertions."
-  type        = string
-  default     = ""
-  validation {
-    condition     = var.tools_browser_consumer_role_arn == "" || can(regex("^arn:aws:iam::${var.aws_account_id}:role/[a-z0-9-]+-browser-service$", var.tools_browser_consumer_role_arn))
-    error_message = "Use only the same-account Browser service role ARN."
-  }
-}
-
 variable "interceptor_lambda_arn" {
   description = "Optional interceptor Lambda ARN; configured by the interceptor release when available."
   type        = string
@@ -75,15 +65,6 @@ variable "discovery_url" {
   validation {
     condition     = var.discovery_url == "" || can(regex("^https://[^/]+/[^?#]+$", var.discovery_url))
     error_message = "discovery_url must be an HTTPS discovery endpoint."
-  }
-}
-
-variable "kms_key_alias" {
-  type    = string
-  default = ""
-  validation {
-    condition     = var.kms_key_alias == "" || can(regex("^[a-zA-Z0-9/_-]{1,120}$", var.kms_key_alias))
-    error_message = "Supply a KMS alias suffix without the alias/ prefix."
   }
 }
 
@@ -163,32 +144,6 @@ variable "credential_target_url" {
   validation {
     condition     = var.credential_target_url == "" || can(regex("^https://[A-Za-z0-9.-]+(/[A-Za-z0-9/_-]+)?$", var.credential_target_url))
     error_message = "Use an HTTPS broker base URL without a query or fragment."
-  }
-}
-
-variable "credential_target_api_arn" {
-  description = "API Gateway execution ARN and stage hosting only the four broker routes."
-  type        = string
-  default     = ""
-  validation {
-    condition = var.credential_target_url == "" ? var.credential_target_api_arn == "" : (
-      startswith(var.credential_target_api_arn, "arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:") &&
-      can(regex("^arn:aws:execute-api:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9]+/[A-Za-z0-9_-]+$", var.credential_target_api_arn))
-    )
-    error_message = "Supply the same-account, same-region API execution ARN and stage with the broker URL."
-  }
-}
-
-variable "credential_broker_role_arn" {
-  description = "Existing ADP gateway service role allowed to verify signed principal assertions."
-  type        = string
-  default     = ""
-  validation {
-    condition = var.credential_target_url == "" ? var.credential_broker_role_arn == "" : (
-      startswith(var.credential_broker_role_arn, "arn:aws:iam::${var.aws_account_id}:role/") &&
-      can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", var.credential_broker_role_arn))
-    )
-    error_message = "Supply the existing same-account ADP gateway role when enabling the credential target."
   }
 }
 

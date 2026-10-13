@@ -1,0 +1,277 @@
+{
+  "version": 2,
+  "issue": 7259,
+  "updated_at": "2026-10-13T11:46:22.868Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w2-core-tools/tls-c05",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make deployments check the actual gateway before publication",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-C05-AC01-c1",
+        "TLS-C05-AC01-c2",
+        "TLS-C05-AC01-c-wire",
+        "TLS-C05-AC01-t1",
+        "TLS-C05-AC01-t2",
+        "TLS-C05-AC01-t3",
+        "TLS-C05-AC01-t4",
+        "TLS-C05-CI-plan-repair"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "P2",
+      "title": "Document the new release guarantee and its limits",
+      "status": "done",
+      "taskIds": [
+        "TLS-C05-AC02-c1",
+        "TLS-C05-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-C05-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-C05-AC01",
+      "title": "Synchronize deployed targets after apply and before release",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/deploy.sh"
+      ],
+      "note": "Unchanged from the tested implementation. Prior inspection and passing synchronization/readiness regression results are retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make deployments check the actual gateway before publication"
+      },
+      "commits": [
+        "7fe702a"
+      ],
+      "started_at": "2026-10-13T06:09:33.636Z",
+      "finished_at": "2026-10-13T06:12:00.412Z",
+      "run_id": "orch:148eb15a-8299-5f28-a7f3-40a3d05d5b6e",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged from the tested implementation. Prior inspection and passing synchronization/readiness regression results are retained."
+    },
+    {
+      "id": "TLS-C05-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-C05-AC01",
+      "title": "List and search tools on the deployed gateway, compare its digest and record it in release.json",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/facade/tools_facade/server.py",
+        "modules/tools/platform/scripts/smoke.py",
+        "modules/tools/deploy.sh"
+      ],
+      "note": "Authenticated discovery, gateway-bound search, receipt checks, and matching hashes remain unchanged. Prior functional/security inspection is retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make deployments check the actual gateway before publication"
+      },
+      "started_at": "2026-10-13T08:42:15.251Z",
+      "finished_at": "2026-10-13T08:42:15.251Z",
+      "run_id": "927d8168-8565-525a-a0e7-053b729d090d",
+      "attempt": 2,
+      "checkpoint_note": "Authenticated discovery, gateway-bound search, receipt checks, and matching hashes remain unchanged. Prior functional/security inspection is retained."
+    },
+    {
+      "id": "TLS-C05-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-C05-AC01",
+      "title": "Wire successful smoke evidence into the published release artifact consumed by the adapter",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/tools-platform-deploy.yml",
+        "modules/tools/deploy.sh",
+        "modules/tools/platform/scripts/smoke.py"
+      ],
+      "note": "Release wiring remains unchanged, including smoke hashes, interceptor metadata, and final interceptor verification before publication.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make deployments check the actual gateway before publication"
+      },
+      "started_at": "2026-10-13T08:42:15.251Z",
+      "finished_at": "2026-10-13T08:42:15.251Z",
+      "run_id": "927d8168-8565-525a-a0e7-053b729d090d",
+      "attempt": 1,
+      "checkpoint_note": "Release wiring remains unchanged, including smoke hashes, interceptor metadata, and final interceptor verification before publication."
+    },
+    {
+      "id": "TLS-C05-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-C05-AC01",
+      "title": "Run fixture-based deployment success tests for sync and readiness",
+      "status": "done",
+      "covers": [
+        "TLS-C05-AC01-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_release_script.py"
+      ],
+      "note": "Retained the prior 53 passing platform tests. Relevant implementation and tests are unchanged; the suite was not repeated this pass.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make deployments check the actual gateway before publication"
+      },
+      "started_at": "2026-10-13T06:12:00.412Z",
+      "finished_at": "2026-10-13T06:12:00.412Z",
+      "run_id": "orch:148eb15a-8299-5f28-a7f3-40a3d05d5b6e",
+      "attempt": 1,
+      "checkpoint_note": "Retained the prior 53 passing platform tests. Relevant implementation and tests are unchanged; the suite was not repeated this pass."
+    },
+    {
+      "id": "TLS-C05-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-C05-AC01",
+      "title": "Run broken-schema and mismatched-gateway fixture tests proving smoke fails without publishing a release",
+      "status": "done",
+      "covers": [
+        "TLS-C05-AC01-c2",
+        "TLS-C05-AC01-c-wire"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_release_script.py",
+        "modules/tools/facade/tests/test_discovery_smoke.py"
+      ],
+      "note": "Retained passing smoke-failure, malformed-discovery, gateway-binding, and interceptor-alias publication-refusal evidence for unchanged code.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make deployments check the actual gateway before publication"
+      },
+      "started_at": "2026-10-13T08:42:15.251Z",
+      "finished_at": "2026-10-13T08:42:15.251Z",
+      "run_id": "927d8168-8565-525a-a0e7-053b729d090d",
+      "attempt": 1,
+      "checkpoint_note": "Retained passing smoke-failure, malformed-discovery, gateway-binding, and interceptor-alias publication-refusal evidence for unchanged code."
+    },
+    {
+      "id": "TLS-C05-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-C05-AC01",
+      "title": "Verify the protected deployment run and deployed gateway at L2",
+      "status": "blocked",
+      "covers": [
+        "TLS-C05-AC01-c1",
+        "TLS-C05-AC01-c2",
+        "TLS-C05-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Not run. Deferred live acceptance remains with the protected environment reviewer and L2 evaluation owner; it is not an independent merge blocker.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make deployments check the actual gateway before publication"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Deferred live acceptance remains with the protected environment reviewer and L2 evaluation owner; it is not an independent merge blocker."
+    },
+    {
+      "id": "TLS-C05-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-C05-AC02",
+      "title": "Explain target sync, smoke gating and release digest in tools documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Previously reviewed documentation remains unchanged; no documentation edits were made.",
+      "planStep": {
+        "id": "P2",
+        "title": "Document the new release guarantee and its limits"
+      },
+      "commits": [
+        "debba67"
+      ],
+      "started_at": "2026-10-13T06:14:14.028Z",
+      "finished_at": "2026-10-13T06:14:14.028Z",
+      "run_id": "orch:148eb15a-8299-5f28-a7f3-40a3d05d5b6e",
+      "attempt": 1,
+      "checkpoint_note": "Previously reviewed documentation remains unchanged; no documentation edits were made."
+    },
+    {
+      "id": "TLS-C05-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-C05-AC02",
+      "title": "Check documentation delta and public-doc safety at the reviewed revision",
+      "status": "done",
+      "covers": [
+        "TLS-C05-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Retained the prior public-doc check of 1,522 files with zero findings. Current working-tree and staged whitespace checks pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Document the new release guarantee and its limits"
+      },
+      "started_at": "2026-10-13T06:14:14.028Z",
+      "finished_at": "2026-10-13T06:14:14.028Z",
+      "run_id": "orch:148eb15a-8299-5f28-a7f3-40a3d05d5b6e",
+      "attempt": 1,
+      "checkpoint_note": "Retained the prior public-doc check of 1,522 files with zero findings. Current working-tree and staged whitespace checks pass."
+    },
+    {
+      "id": "TLS-C05-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-C05-AC01",
+      "title": "Run fixture-based live-path list/search, digest and release integration tests",
+      "status": "done",
+      "covers": [
+        "TLS-C05-AC01-c2",
+        "TLS-C05-AC01-c-wire"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_discovery_smoke.py",
+        "modules/tools/platform/tests/test_release_script.py",
+        "modules/tools/platform/tests/test_smoke.py"
+      ],
+      "note": "Retained prior passing evidence: 253 façade/interceptor/deployment-unit tests, 53 platform tests, and Ruff checks. These unchanged suites were not rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make deployments check the actual gateway before publication"
+      },
+      "started_at": "2026-10-13T08:42:15.251Z",
+      "finished_at": "2026-10-13T08:42:15.251Z",
+      "run_id": "927d8168-8565-525a-a0e7-053b729d090d",
+      "attempt": 1,
+      "checkpoint_note": "Retained prior passing evidence: 253 façade/interceptor/deployment-unit tests, 53 platform tests, and Ruff checks. These unchanged suites were not rerun."
+    },
+    {
+      "id": "TLS-C05-CI-plan-repair",
+      "kind": "code",
+      "criterion": "Required CI: plan",
+      "title": "Remove obsolete bootstrap-only inputs from the release module",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/variables.tf",
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "The locally verified unused-input repair remains unchanged. Prior TFLint, Terraform formatting, validation, and mock-test results are retained. This completed repair does not establish success of the remote plan check, whose remaining failure still lacks diagnostics.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make deployments check the actual gateway before publication"
+      },
+      "started_at": "2026-10-13T11:32:28.337Z",
+      "finished_at": "2026-10-13T11:32:28.337Z",
+      "run_id": "e51b7f5e-14d9-52fb-9c14-8775b4b41202",
+      "attempt": 1,
+      "checkpoint_note": "The locally verified unused-input repair remains unchanged. Prior TFLint, Terraform formatting, validation, and mock-test results are retained. This completed repair does not establish success of the remote plan check, whose remaining failure still lacks diagnostics."
+    }
+  ]
+}

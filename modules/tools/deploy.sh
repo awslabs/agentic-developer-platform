@@ -47,6 +47,9 @@ fi
 umask 077
 workdir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/adp-tools.XXXXXX")
 trap 'rm -rf "$workdir"' EXIT
+if [[ "$mode" == apply ]]; then
+  [[ -n "${ADP_TOOLS_SMOKE_GATEWAY_URL:-}" && -n "${ADP_TOOLS_SMOKE_REFRESH_TOKEN:-}" ]] || { echo 'Protected MCP smoke configuration required before apply' >&2; exit 2; }
+fi
 # Committed non-secret inputs are the base; ADP_TOOLS_TFVARS_JSON is an optional
 # overlay for private values and wins on conflict (#7457).
 committed="$(cd "$(dirname "$0")/../.." && pwd)/environments/${environment}/modules/tools-platform.tfvars.json"
@@ -162,16 +165,49 @@ for attempt in {1..30}; do
   sleep 10
 done
 [[ "$ready" == true ]] || { echo 'Gateway did not become READY with the planned KMS key and URL' >&2; exit 1; }
+
+target_ids=$(jq -c '.target_ids.value | values | select(type == "object") | [.[]] | select(length > 0 and all(.[]; type == "string" and length > 0)) | sort' "$workdir/outputs.json")
+[[ -n "$target_ids" ]] || { echo 'No valid gateway target IDs in Terraform outputs' >&2; exit 1; }
+mapfile -t target_list < <(jq -r '.[]' <<<"$target_ids")
+for target_id in "${target_list[@]}"; do
+  aws bedrock-agentcore-control synchronize-gateway-targets --gateway-identifier "$gateway_id" \
+    --target-id-list "$target_id" --region "$region" --output json > "$workdir/sync.json"
+done
+synced=false
+for attempt in {1..30}; do
+  aws bedrock-agentcore-control list-gateway-targets --gateway-identifier "$gateway_id" --region "$region" --output json > "$workdir/targets.json"
+  : > "$workdir/synchronized-targets.jsonl"
+  if jq -e --argjson expected "$target_ids" '[.items[]?.targetId] | sort == $expected' "$workdir/targets.json" >/dev/null; then
+    synced=true
+    for target_id in "${target_list[@]}"; do
+      aws bedrock-agentcore-control get-gateway-target --gateway-identifier "$gateway_id" \
+        --target-id "$target_id" --region "$region" --output json > "$workdir/target.json"
+      if ! jq -e --arg id "$target_id" --arg arn "$(jq -r '.gateway_arn.value' "$workdir/outputs.json")" \
+        '.targetId == $id and .gatewayArn == $arn and .status == "READY" and (.lastSynchronizedAt | type == "string" and length > 0)' "$workdir/target.json" >/dev/null; then
+        synced=false
+        break
+      fi
+      jq -c . "$workdir/target.json" >> "$workdir/synchronized-targets.jsonl"
+    done
+    [[ "$synced" == false ]] || break
+  fi
+  sleep 10
+done
+[[ "$synced" == true ]] || { echo 'Gateway targets did not synchronize and become READY' >&2; exit 1; }
+
+RUNNER_TEMP="$workdir" python3 "$(dirname "$0")/platform/scripts/smoke.py" --outputs "$workdir/outputs.json" \
+  --targets "$workdir/synchronized-targets.jsonl" > "$workdir/smoke.json"
+jq -e '(.tools_list_sha256 | test("^[0-9a-f]{64}$")) and (.target_sync_revision | test("^[0-9a-f]{64}$"))' "$workdir/smoke.json" >/dev/null
 verify_interceptor
 
 release_dir=${ADP_TOOLS_RELEASE_DIR:?Set the release artifact directory}
 mkdir -p "$release_dir"
-jq -n --slurpfile outputs "$workdir/outputs.json" \
+jq -n --slurpfile outputs "$workdir/outputs.json" --slurpfile smoke "$workdir/smoke.json" \
   --arg interceptor_arn "$interceptor_arn" --arg interceptor_version "$interceptor_version" \
   --arg interceptor_code_sha256 "$interceptor_code_sha256" \
   --arg environment "$environment" --arg source_revision "$ADP_SOURCE_REVISION" \
   --arg definition_revision "$ADP_DEFINITION_REVISION" --arg correlation "${ADP_CORRELATION:-}" \
-  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,interceptor_lambda_arn:$interceptor_arn,interceptor_version:$interceptor_version,interceptor_code_sha256:$interceptor_code_sha256,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,caller_role_arn:$outputs[0].caller_role_arn.value,target_role_arn:($outputs[0].target_role_arn.value // ""),targets:$outputs[0].target_ids.value,assertion_signing_key_arn:($outputs[0].assertion_signing_key_arn.value // ""),execution_table_name:($outputs[0].execution_table_name.value // "")}' > "$release_dir/release.json"
+  '{component:"tools-platform",environment:$environment,source_revision:$source_revision,definition_revision:$definition_revision,adp_correlation:$correlation,interceptor_lambda_arn:$interceptor_arn,interceptor_version:$interceptor_version,interceptor_code_sha256:$interceptor_code_sha256,gateway_id:$outputs[0].gateway_id.value,gateway_arn:$outputs[0].gateway_arn.value,gateway_url:$outputs[0].gateway_url.value,kms_key_arn:$outputs[0].kms_key_arn.value,caller_role_arn:$outputs[0].caller_role_arn.value,target_role_arn:($outputs[0].target_role_arn.value // ""),targets:$outputs[0].target_ids.value,assertion_signing_key_arn:($outputs[0].assertion_signing_key_arn.value // ""),execution_table_name:($outputs[0].execution_table_name.value // ""),target_sync_revision:$smoke[0].target_sync_revision,tools_list_sha256:$smoke[0].tools_list_sha256}' > "$release_dir/release.json"
 
 for field in gateway_id gateway_arn gateway_url kms_key_arn caller_role_arn target_role_arn targets assertion_signing_key_arn execution_table_name; do
   if [[ "$field" == targets ]]; then

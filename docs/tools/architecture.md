@@ -667,12 +667,35 @@ is dispatch-only under `adp-tools-deploy-prod`, which must require a human envir
 environment must not require a manual reviewer for continuous deployment. Both jobs run on
 `arc-runner-org` and call `modules/tools/deploy.sh --infra --targets` with the same reviewed source.
 The script refuses apply outside main-branch CI, checks the assumed deployment role and account, saves
-and applies one plan, and verifies the live gateway is `READY` with its expected URL and KMS key.
-It then writes `/adp/<env>/tools/{gateway-id,gateway-arn,gateway-url,kms-key-arn,caller-role-arn,targets,release}`
+and applies one plan, verifies the live gateway is `READY` with its expected URL and KMS key,
+then synchronizes the Terraform-selected target IDs through AgentCore and waits for those exact
+targets to report `READY` with synchronization timestamps. A failed sync or target readback
+stops before any release artifact or SSM publication. Before publishing, it imports the protected
+`TLS_EVAL_REFRESH_TOKEN` session using the existing CLI authentication flow against
+`ADP_TOOLS_EVAL_GATEWAY_URL`. The selected dev or prod environment must configure both values for
+an isolated test user authorized to search. The already-deployed façade must support live discovery
+and point at the Terraform-selected gateway; an older façade or missing session fails closed.
+The script obtains live MCP discovery through `/api/agent/tools?live=true`, calls the normal authorized
+`websearch___search` route once with the fixed query `example.com`, and reads discovery again. Both
+discovery results must identify the expected gateway and have the same SHA-256 digest; search must
+return a confirmed successful receipt, not merely HTTP success. The search request also carries an
+expected gateway digest that the façade checks before dispatch, preventing a different façade
+instance from searching another gateway. Any failure prevents release creation and SSM publication.
+Runner-owned tokens are isolated in a temporary directory and removed on success or failure.
+After these checks it writes `/adp/<env>/tools/{gateway-id,gateway-arn,gateway-url,kms-key-arn,caller-role-arn,targets,release}`
 to SSM and uploads `release.json` in the `adp-release-tools-platform` artifact with the source and workflow
-revisions, gateway identifiers, the verified permitted caller role and target IDs. These SSM values
+revisions, gateway identifiers, the verified permitted caller role, target IDs, `target_sync_revision`
+and `tools_list_sha256`. The target revision hashes sorted target IDs and their ISO synchronization
+timestamps using the runtime reader's representation. The discovery digest hashes the complete raw
+AgentCore tool array across pages using compact, sorted-key, UTF-8 JSON, also matching that reader.
+These SSM values
 identify one *internal* AgentCore endpoint for the later façade; they are not laptop/pod URLs or new
-Cognito client IDs. No SSM publication follows a failed readiness check.
+Cognito client IDs. Target readiness alone is not smoke evidence. Live discovery uses the existing
+gateway authorization decision, façade IAM identity and interceptor-bound signed assertion;
+deployment receives no direct gateway invocation or assertion-signing permission. Normal discovery
+still returns the authorization-filtered catalog. The opt-in live response adds only gateway/list
+digests, not raw schemas or names hidden from that user. Fixture checks cover this behavior; protected
+deployment and L2 evaluation remain separate and have not been established by these local checks.
 
 **Tools module commands (TLS-C08; deploy stages not yet all releasable).** `bash modules/tools/deploy.sh --help`
 lists the stage flags. With no stage flags, the script selects `--infra`, `--tool-lambdas`,
@@ -741,7 +764,7 @@ the D3 adapters.
 
 | Component | Paths → component (`components_for_paths`) | Deploy workflow | D3 adapter | Story |
 |---|---|---|---|---|
-| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS and targets; Identity providers later) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (`tools/list` smoke later) | `agentcore-gateway-verification` (registered; release evidence pending) | TLS-C01, C02, C05, C04 |
+| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS and targets; Identity providers later) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (authorized discovery/search smoke before publication) | `agentcore-gateway-verification` (registered; release evidence pending) | TLS-C01, C02, C05, C04 |
 | `tools-facade` (service: image → ECR, Deployment `tools-facade`, own IRSA) | `modules/tools/facade/**` | `tools-facade-deploy.yml` → `deploy.sh --facade` (build, test, push, roll; D3 health) | `tools-facade-health-verification` | TLS-C07, C04, S10 |
 | `tools-interceptor` (Lambda) | `modules/tools/interceptor/**` | `tools-interceptor-deploy.yml` → `deploy.sh --interceptor` (publish version, promote `live` alias; rollback = alias flip) | `lambda-version-verification` | TLS-C03, C04 |
 | tool Lambdas | `modules/tools/agentcore/**` | `shared-agentcore-tools-deploy.yml` (extended from plan-only) | `lambda-version-verification` | TLS-S05 |
@@ -776,14 +799,14 @@ generic health check does not set `runtime_verified` by itself. No rollback adap
   must expose a named `http` port and `/mcp` for this probe; TLS-S10 has not yet
   delivered that service.
 
-**Producer and permission boundary:** the current platform workflow publishes
-neither the engine release envelope nor `target_sync_revision` or
-`tools_list_sha256`. Its deploy role cannot invoke the gateway: the resource policy
-permits only the gateway caller role. The runtime reader intentionally fails closed
-without those fields or permission. The platform owner must provide an approved
-way to capture actual discovery under an authorized role before D3 can verify a
-platform deployment; this change neither relaxes the gateway policy nor claims
-that the dev/L1 receipt was produced. The interceptor workflow binds its alias
+**Producer and permission boundary:** the platform workflow synchronizes and reads back
+target readiness and records `target_sync_revision` and `tools_list_sha256` after authenticated
+façade-backed smoke. Its deploy role still cannot invoke the gateway: the resource policy
+permits only the gateway caller role, and MCP list/search require an authorized, signed
+principal assertion. The platform artifact does not yet provide the full engine release envelope,
+and the D3 reader still needs an authorized discovery path of its own; producing hashes does not
+grant that reader permission or establish a dev/L1 receipt. Those TLS-C04 integration requirements
+remain distinct from the TLS-C05 publication gate. The interceptor workflow binds its alias
 readback to the trusted run and target context before uploading the full engine
 release envelope. Its D3 path still needs an enabled manifest entry and an
 approved dev connection; neither was verified here. The engine and

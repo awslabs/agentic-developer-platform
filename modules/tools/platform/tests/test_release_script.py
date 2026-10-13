@@ -3,7 +3,9 @@ import hashlib
 import json
 import os
 import runpy
+import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -58,6 +60,24 @@ case "$1 $2" in
     elif [[ " $* " == *' --query Arn '* ]]; then echo arn:aws:sts::123456789012:assumed-role/adp-tools-trusted-deployment/ci
     else printf '{"Account":"123456789012","Arn":"arn:aws:sts::123456789012:assumed-role/adp-tools-trusted-deployment/ci"}\\n'; fi ;;
   'bedrock-agentcore-control get-gateway') printf '{"status":"%s","gatewayId":"example","gatewayArn":"%s","gatewayUrl":"%s","kmsKeyArn":"%s"}\\n' "${FAKE_GATEWAY_STATUS:-READY}" "$FAKE_GATEWAY_ARN" "$FAKE_GATEWAY_URL" "$FAKE_KEY_ARN" ;;
+  'bedrock-agentcore-control synchronize-gateway-targets')
+    printf '%s\\n' "$*" >> "$FAKE_AWS_LOG"
+    target_ids=()
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == --target-id-list ]]; then
+        shift
+        while [[ $# -gt 0 && "$1" != --* ]]; do target_ids+=("$1"); shift; done
+        break
+      fi
+      shift
+    done
+    [[ ${#target_ids[@]} -eq 1 ]] || { echo 'targetIdList must contain exactly one item' >&2; exit 2; }
+    [[ "${FAKE_SYNC_REJECT:-}" != true && "${FAKE_SYNC_REJECT_TARGET:-}" != "${target_ids[0]}" ]] || exit 1
+    printf '{"targets":[]}\\n' ;;
+  'bedrock-agentcore-control list-gateway-targets') printf '{"items":[{"targetId":"search-target"},{"targetId":"code-target"},{"targetId":"browser-target"}]}\\n' ;;
+  'bedrock-agentcore-control get-gateway-target')
+    while [[ $# -gt 0 ]]; do if [[ "$1" == --target-id ]]; then target_id=$2; break; fi; shift; done
+    printf '{"targetId":"%s","gatewayArn":"%s","status":"%s","lastSynchronizedAt":"2026-01-01T00:00:00Z"}\\n' "$target_id" "$FAKE_GATEWAY_ARN" "${FAKE_TARGET_STATUS:-READY}" ;;
   'ssm put-parameter') printf '%s\\n' "$*" >> "$FAKE_AWS_LOG" ;;
   'ssm get-parameter') [[ "${FAKE_MISSING_SSM:-}" != true ]] ;;
   'lambda get-alias')
@@ -80,6 +100,71 @@ case "$1 $2" in
 esac
 ''',
             "sleep": "#!/usr/bin/env bash\nexit 0\n",
+            "python3": f'''#!{sys.executable}
+import hashlib
+import io
+import json
+import os
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+scenario = os.environ.get("FAKE_SMOKE_SCENARIO", "success")
+calls = []
+
+def authenticate(command, **kwargs):
+    if scenario == "authentication-failure":
+        raise subprocess.CalledProcessError(1, command)
+    assert kwargs["capture_output"] and kwargs["check"]
+    assert "ADP_TOOLS_SMOKE_REFRESH_TOKEN" not in kwargs["env"]
+    if "import" in command:
+        assert kwargs["input"] == "synthetic-refresh-token\\n"
+    return subprocess.CompletedProcess(command, 0, stdout="synthetic-access-token\\n")
+
+def respond(request, **kwargs):
+    calls.append(request.full_url)
+    Path(os.environ["FAKE_SMOKE_LOG"]).write_text(json.dumps(calls))
+    assert request.get_header("Authorization") == "Bearer synthetic-access-token"
+    digest = hashlib.sha256(b"live-discovery-fixture").hexdigest()
+    gateway = os.environ["FAKE_GATEWAY_URL"]
+    status = 200
+    if request.data:
+        packet = json.loads(request.data)
+        assert packet["tool"] == "websearch___search" and packet["arguments"] == {{"query": "example.com"}}
+        assert request.get_header("X-adp-expected-gateway-sha256") == hashlib.sha256(gateway.encode()).hexdigest()
+        payload = {{"request_id": packet["request_id"], "execution_id": "execution", "receipt_id": "receipt",
+                   "status": "confirmed", "result_status": "success",
+                   "gateway_url_sha256": hashlib.sha256(gateway.encode()).hexdigest()}}
+        if scenario == "search-error":
+            payload["result_status"] = "error"
+        if scenario == "search-pending":
+            status = 202
+        if scenario == "unbound-search":
+            payload.pop("gateway_url_sha256")
+    else:
+        if scenario == "wrong-gateway":
+            gateway += "-different"
+        if scenario == "digest-mismatch" and len(calls) == 3:
+            digest = "f" * 64
+        payload = {{"discovery": {{"gateway_url_sha256": hashlib.sha256(gateway.encode()).hexdigest(),
+                                   "tools_list_sha256": digest}}}}
+        if scenario == "discovery-failure":
+            status = 503
+        if scenario == "old-facade":
+            payload = {{"tools": []}}
+    response = io.BytesIO(json.dumps(payload).encode())
+    response.status = status
+    return response
+
+if sys.argv[1].endswith("/platform/scripts/smoke.py"):
+    script = sys.argv.pop(1)
+    with patch("subprocess.run", side_effect=authenticate), patch("urllib.request.OpenerDirector.open", side_effect=respond):
+        runpy.run_path(script, run_name="__main__")
+else:
+    os.execv(sys.executable, [sys.executable, *sys.argv[1:]])
+''',
             "kubectl": "#!/usr/bin/env bash\n[[ ${FAKE_MISSING_CONTEXT:-} != true ]]\n",
         }
         for name, text in executables.items():
@@ -110,6 +195,7 @@ esac
         self.tf_log = self.directory / "terraform.log"
         self.aws_log = self.directory / "aws.log"
         self.release_dir = self.directory / "release"
+        self.smoke_log = self.directory / "smoke.log"
         self.env = {
             **os.environ,
             "PATH": f"{executable_dir}:{os.environ['PATH']}",
@@ -122,6 +208,8 @@ esac
             "ADP_TOOLS_DEPLOY_ROLE_ARN": ROLE,
             "ADP_TOOLS_TFVARS_JSON": json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE, "interceptor_lambda_arn": INTERCEPTOR_ARN, "interceptor_execution_role_arn": INTERCEPTOR_ROLE, "assertion_signing_key_arn": ASSERTION_KEY}),
             "ADP_TOOLS_RELEASE_DIR": str(self.release_dir),
+            "ADP_TOOLS_SMOKE_GATEWAY_URL": "https://facade.example.invalid",
+            "ADP_TOOLS_SMOKE_REFRESH_TOKEN": "synthetic-refresh-token",
             "ADP_SOURCE_REVISION": "a" * 40,
             "ADP_DEFINITION_REVISION": "b" * 40,
             "ADP_CORRELATION": "c" * 64,
@@ -136,6 +224,7 @@ esac
             "FAKE_GATEWAY_ARN": GATEWAY_ARN,
             "FAKE_GATEWAY_URL": URL,
             "FAKE_KEY_ARN": KEY_ARN,
+            "FAKE_SMOKE_LOG": str(self.smoke_log),
             "FAKE_INTERCEPTOR_ARN": INTERCEPTOR_ARN,
             "FAKE_INTERCEPTOR_ROLE": INTERCEPTOR_ROLE,
             "FAKE_INTERCEPTOR_KEY": ASSERTION_KEY,
@@ -195,6 +284,8 @@ esac
         self.assertIn("alias changed during platform release", result.stderr)
         self.assertIn(" apply ", self.tf_log.read_text())
         self.assertFalse(self.release_dir.exists())
+        self.assertEqual(len(json.loads(self.smoke_log.read_text())), 3)
+        self.assertNotIn("ssm put-parameter", self.aws_log.read_text())
 
     def test_interceptor_configuration_requires_managed_live_alias(self):
         for name in ("adp-tools-dev-interceptor", "other-interceptor:live"):
@@ -220,6 +311,16 @@ esac
         self.assertEqual(release["caller_role_arn"], FACADE_ROLE)
         self.assertEqual(set(release["targets"]), {"websearch", "code-interpreter", "browser"})
         self.assertEqual(release["source_revision"], "a" * 40)
+        self.assertEqual(release["tools_list_sha256"], hashlib.sha256(b"live-discovery-fixture").hexdigest())
+        revision_values = [[target, "2026-01-01T00:00:00+00:00"]
+                           for target in ["browser-target", "code-target", "search-target"]]
+        self.assertEqual(release["target_sync_revision"], hashlib.sha256(
+            json.dumps(revision_values, separators=(",", ":")).encode()).hexdigest())
+        self.assertEqual(json.loads(self.smoke_log.read_text()), [
+            "https://facade.example.invalid/api/agent/tools?live=true",
+            "https://facade.example.invalid/api/agent/tools/call",
+            "https://facade.example.invalid/api/agent/tools?live=true",
+        ])
         self.assertEqual(release["interceptor_lambda_arn"], INTERCEPTOR_ARN)
         self.assertEqual(release["interceptor_version"], "42")
         self.assertEqual(release["interceptor_code_sha256"], self.env["FAKE_INTERCEPTOR_SHA"])
@@ -233,6 +334,62 @@ esac
         self.assertIn(f"--name /adp/dev/tools/gateway-arn --value {GATEWAY_ARN}", writes)
         self.assertIn(f"--name /adp/dev/tools/caller-role-arn --value {FACADE_ROLE}", writes)
         self.assertIn("--name /adp/dev/tools/release", writes)
+        self.assertIn("bedrock-agentcore-control synchronize-gateway-targets", writes)
+        sync_calls = [shlex.split(line) for line in writes.splitlines()
+                      if line.startswith("bedrock-agentcore-control synchronize-gateway-targets ")]
+        requested_targets = []
+        for call in sync_calls:
+            start = call.index("--target-id-list") + 1
+            end = next((index for index in range(start, len(call)) if call[index].startswith("--")), len(call))
+            requested_targets.append(call[start:end])
+            self.assertEqual(call[call.index("--gateway-identifier") + 1], "example")
+            self.assertEqual(call[call.index("--region") + 1], "us-east-1")
+        self.assertEqual(requested_targets, [["browser-target"], ["code-target"], ["search-target"]])
+        self.assertLess(writes.rindex("synchronize-gateway-targets"), writes.index("ssm put-parameter"))
+        published = json.loads(writes.split("--name /adp/dev/tools/release --value ", 1)[1].split(" --type", 1)[0])
+        self.assertEqual(published, release)
+
+    def test_smoke_failures_cannot_publish(self):
+        for scenario in ("authentication-failure", "discovery-failure", "wrong-gateway", "old-facade",
+                         "search-error", "search-pending", "unbound-search", "digest-mismatch"):
+            with self.subTest(scenario=scenario):
+                self.env["FAKE_SMOKE_SCENARIO"] = scenario
+                result = self.invoke()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Authenticated MCP smoke failed", result.stderr)
+                self.assertFalse(self.release_dir.exists())
+                self.assertNotIn("ssm put-parameter", self.aws_log.read_text())
+                self.assertNotIn("synthetic-refresh-token", result.stderr + result.stdout)
+                self.assertNotIn("synthetic-access-token", result.stderr + result.stdout)
+
+    def test_missing_smoke_session_refuses_before_apply(self):
+        self.env.pop("ADP_TOOLS_SMOKE_REFRESH_TOKEN")
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.tf_log.exists())
+        self.assertFalse(self.release_dir.exists())
+
+    def test_later_target_sync_failure_stops_before_publication(self):
+        self.env["FAKE_SYNC_REJECT_TARGET"] = "code-target"
+        result = self.invoke()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.release_dir / "release.json").exists())
+        calls = self.aws_log.read_text()
+        self.assertIn("--target-id-list browser-target --region", calls)
+        self.assertIn("--target-id-list code-target --region", calls)
+        self.assertNotIn("--target-id-list search-target", calls)
+        self.assertNotIn("ssm put-parameter", calls)
+
+    def test_failed_target_sync_does_not_publish(self):
+        for key, value in [("FAKE_SYNC_REJECT", "true"), ("FAKE_TARGET_STATUS", "FAILED")]:
+            with self.subTest(key=key):
+                self.env[key] = value
+                result = self.invoke()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse((self.release_dir / "release.json").exists())
+                self.assertNotIn("ssm put-parameter", self.aws_log.read_text())
+                self.env.pop(key)
+
 
     def test_missing_interceptor_refuses_unprotected_target_release(self):
         self.env["ADP_TOOLS_TFVARS_JSON"] = json.dumps({"aws_account_id": ACCOUNT, "tools_facade_role_arn": FACADE_ROLE})
