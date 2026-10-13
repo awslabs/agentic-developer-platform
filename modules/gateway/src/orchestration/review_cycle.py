@@ -263,6 +263,7 @@ class ReviewCycleHandler:
             latest = dispatches[-1] if dispatches else None
             repairs = [row for row in rows if row.kind == "merge_repair_request" and row.status == "succeeded"]
             repair_request = repairs[-1] if repairs else None
+            owned_repair = None
             if latest is not None and facts.get("review_retry_of"):
                 from .review_assignment import reviewer_owns_delivery
 
@@ -282,8 +283,24 @@ class ReviewCycleHandler:
                             # it is the review the retry exists to publish (#7468).
                             continue
                         if reviewed.get("reviewer_run_id") == facts["active_run_id"] and data.get("reviewed_head_sha") == facts["head_sha"]:
+                            # The reviewer already reviewed this exact head and then
+                            # exited failed. A classified open defect it left behind is
+                            # developer work within the repair allowance, exactly as it
+                            # is when the reviewer exits cleanly (#7482); an external
+                            # blocker or an exhausted allowance still stops for a human.
+                            repair_findings = open_blocking_findings(reviewed.get("findings"))
+                            if repair_findings and facts.get("remaining_repair_attempts", 0) > 0:
+                                owned_repair = (repair_findings, evidence.artifact_ref)
+                                break
                             raise CycleBlockedError("reviewer_delivery_blocked", BlockCode.HUMAN_INPUT_REQUIRED)
-            if latest is not None and facts["active_run_id"] in {facts.get("bootstrap_retry_of"), facts.get("review_retry_of")}:
+            if owned_repair is not None:
+                snapshot.update(
+                    next_action=Action.REPAIR.value,
+                    findings=owned_repair[0],
+                    review_artifact=owned_repair[1],
+                    author_run_id=latest.detail["author_run_id"],
+                )
+            elif latest is not None and facts["active_run_id"] in {facts.get("bootstrap_retry_of"), facts.get("review_retry_of")}:
                 # Retry a terminal failure with remaining allowance through a new
                 # durable action, retaining its PR, author, findings and allowance.
                 snapshot.update(next_action=latest.detail["action"], author_run_id=latest.detail["author_run_id"])

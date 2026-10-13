@@ -880,7 +880,12 @@ async def continue_run(session, *, identity, expected_run_id, run_id, operation_
     bootstrap_retry = action.detail.get("bootstrap_retry_of") == expected_run_id and is_retryable_bootstrap_failure(prior)
     from .review_cycle_dispatch import failed_review
 
-    review_retry = action.detail.get("review_retry_of") == expected_run_id and action.detail.get("action") == "review" and failed_review(prior)
+    # A failed reviewer may be followed by the bounded review retry or, when it
+    # left a classified open defect, by the developer repair that defect hands
+    # off to (#7482); both continue the same lane as sibling executions.
+    review_retry = (
+        action.detail.get("review_retry_of") == expected_run_id and action.detail.get("action") in {"review", "repair"} and failed_review(prior)
+    )
     if recovery_decision_id:
         from .execution_runner import RunnerContext
         from .models import OrchestrationNode

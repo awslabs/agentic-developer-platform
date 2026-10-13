@@ -1096,6 +1096,43 @@ async def test_refused_publication_is_retried_not_treated_as_a_delivered_review(
     assert cycle.calls[-1]["message_id"] != failed_run and node.attempts == 1
 
 
+async def test_open_blocking_defect_from_a_failed_reviewer_exit_hands_off_to_bounded_repair(cycle):
+    """The reviewer recorded a classified open defect and then exited failed.
+
+    Before, the review retry found its own exact-head evidence and stopped for a
+    human (`reviewer_delivery_blocked`) even though the same finding from a clean
+    exit is handed to a bounded developer repair (#7482). The exit code of the
+    reviewer process does not change whose work the defect is.
+    """
+    async with cycle.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, cycle.plan.id)
+        document = json.loads(json.dumps(plan.plan_document))
+        document["execution_policy"]["limits"]["max_attempts_per_node"] = 3
+        plan.plan_document = document
+        await db.commit()
+    assert (await tick(cycle)).effects_succeeded == 1
+    envelope = cycle.calls[-1]
+    assert envelope["review_cycle_input"]["reviewer_owned_delivery"] is True
+    defect = {
+        "finding_id": "TLS-C05-R2",
+        "stage": "functional",
+        "severity": "blocking",
+        "disposition": "open",
+        "summary": "Gate release publication on actual MCP smoke results",
+        "evidence_refs": [],
+    }
+    await review(cycle, findings=[defect])
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{envelope['message_id']}")
+    raw["terminal_outcome"] = {"S": "failed"}
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    result = await tick(cycle)
+    execution, _, node, actions = await state(cycle)
+    assert result.effects_succeeded == 1, execution.block_detail
+    assert actions[-1].detail["action"] == "repair"
+    assert cycle.calls[-1]["review_cycle_input"]["findings"][0]["finding_id"] == "TLS-C05-R2"
+    assert node.attempts == 1
+
+
 async def test_open_blocking_defect_after_reviewer_owned_pass_hands_off_to_bounded_repair(cycle):
     """A classified defect the reviewer could not fix is developer work while repair attempts remain (#7482)."""
     async with cycle.factory() as db:
