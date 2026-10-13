@@ -175,11 +175,48 @@ async def active_call_rows(connection, operation_id, rows):
     return [row for row in rows if row["idempotency_key"] not in excluded]
 
 
+def bootstrap_no_effects(proof):
+    """The denied boundary records a mutation attempt honestly, never as unstarted."""
+    if proof.get("evidence_kind") == "bootstrap-journal-barrier-v1":
+        return (
+            proof.get("bootstrap_mutations_started") is False
+            and "denied_grant" not in proof
+        )
+    if proof.get("evidence_kind") != "bootstrap-denied-first-grant-v1":
+        return False
+    denial = proof.get("denied_grant", {})
+    owner = proof.get("owner_evidence", {})
+    return (
+        proof.get("bootstrap_mutations_started") is True
+        and proof.get("bootstrap_grants_created") is False
+        and proof.get("bootstrap_journal_revoked") is True
+        and denial == owner.get("denied_grant")
+        and denial.get("denied_request_verified") is True
+        and denial.get("absence_verified") is True
+        and isinstance(denial.get("event_ids"), list)
+        and len(denial["event_ids"]) == 1
+        and bool(denial["event_ids"][0])
+        and all(
+            denial.get(k) == owner.get(k)
+            for k in ("operation_id", "org_id", "workspace_id")
+        )
+        and all(
+            isinstance(denial.get(k), str) and re.fullmatch(r"[a-f0-9]{64}", denial[k])
+            for k in (
+                "generation",
+                "claim",
+                "plan_sha256",
+                "cloudtrail_sha256",
+                "inventory_sha256",
+            )
+        )
+    )
+
+
 def bootstrap_boundary_identity(proof):
     owner = proof.get("owner_evidence", {})
     if (
-        proof.get("evidence_kind") != "bootstrap-journal-barrier-v1"
-        or proof.get("bootstrap_mutations_started") is not False
+        not bootstrap_no_effects(proof)
         or proof.get("original_authority_expired") is not True
         or proof.get("issued_sessions_expired") is not True
         or not proof.get("owner_evidence_id")
@@ -549,8 +586,7 @@ async def recover_uncredentialed(
                     .get("offline_guard_passed")
                     is True
                     or recovery_scope == "unstarted-bootstrap"
-                    and proof.get("evidence_kind") == "bootstrap-journal-barrier-v1"
-                    and proof.get("bootstrap_mutations_started") is False
+                    and bootstrap_no_effects(proof)
                     and proof.get("issued_sessions_expired") is True
                     and proof.get("owner_evidence_id")
                     and proof.get("source_artifact_id") == step.target
@@ -638,7 +674,11 @@ async def recover_uncredentialed(
                 idempotency_key=call["idempotency_key"],
                 outcome=CallOutcome.FAILED,
                 detail=(
-                    "Protected owner qualified the original bootstrap journal barrier; "
+                    "Protected owner verified the first bootstrap grant was denied; "
+                    "native revocation completed with no grants; journal retained"
+                    if recovery_scope == "unstarted-bootstrap"
+                    and proof.get("evidence_kind") == "bootstrap-denied-first-grant-v1"
+                    else "Protected owner qualified the bootstrap journal barrier; "
                     "expired authority and absent protected mutation journals "
                     "permit a retry"
                     if recovery_scope == "unstarted-bootstrap"

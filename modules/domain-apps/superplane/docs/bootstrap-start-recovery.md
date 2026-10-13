@@ -35,8 +35,10 @@ The original requester uses the authenticated workspace API:
    must remain unready if it shares the API Service selector.
 4. `bootstrap-recovery/resume` submits the decision to Gateway. Gateway reads protected
    source evidence, grant mappings, session issuance audits and domain journals itself.
-   Any bootstrap authority (including revoked records), remaining reservation, membership,
-   network effect or bootstrap output artifact refuses this scope.
+   The absent-journal proof refuses any bootstrap authority, including revoked
+   records. The distinct denied-first-grant proof below has its own exact journal
+   checks. Both refuse a remaining reservation, membership, network effect or
+   bootstrap output artifact.
 5. Remove only the reviewed dispatch fence through maintained installation maintenance
    after recovery is recorded, then verify ordinary dispatch and workers.
    The replacement call consumes an immutable linked receipt and separate private
@@ -61,3 +63,43 @@ and frames without messages or locals. Failed command output stays only in priva
 worker files. Inspect genuine failures before any further recovery. Completion still
 requires real bootstrap registration, current provider validation, and browser
 readiness across load, reload and reentry.
+
+## A positively denied first grant
+
+`bootstrap-denied-first-grant-v1` covers a qualified worker whose very first
+`CreateAccessEntry` received AWS `AccessDenied`, and whose ordinary cleanup
+recorded that registrar entry absent but failed its final verification. It records
+`bootstrap_mutations_started=true` and `bootstrap_grants_created=false`. It does
+not relabel an attempted mutation as unstarted. The existing recovery ticket and
+receipt scope retain their legacy `unstarted-bootstrap` name for compatibility;
+their evidence kind distinguishes these boundaries.
+
+The installation owner uses `installation.bootstrap_denial.collect_denied` with
+live protected readers. Gateway's read-only `cleanup_authority` verifies the
+original call/fence and every grant/session deadline plus 900 seconds;
+`cleanup_snapshot` verifies the original provisioning workspace, unique journal,
+unchanged apply target and absence of memberships, effects and bootstrap outputs.
+The collector checks the stopped pod and additional pinned grant-plan/EKS source
+files, enumerates CloudTrail for the source session window, requires exactly one
+denied create with the journal's precise client token, actor, tags and target,
+and refuses every other mutation or ambiguous outcome. It requires explicit EKS
+NotFound responses for all three planned actors and a complete access-entry
+inventory without their groups. Missing logs or a failed read do not prove absence.
+
+Under the Installer lock and with dispatch/workers paused, the trusted owner
+composition supplies that revalidated proof to
+`superplane_bootstrap.denied_grant.recover_denied_grant`. This backend has no cloud
+mutation methods. It calls native `TemporaryAuthority.revoke` and
+`SqlRegistrationStore.recover_claim` under the original registration lock. It
+retains the immutable grant plan and positively revoked journal, releases only
+the matching claim, and refuses extra progress or any observed grant identity.
+An uncertain check rolls back this cleanup transaction. Original scratch and
+shared operation history remain untouched.
+
+After cleanup, collect fresh evidence with `complete=True` and publish it through
+`bootstrap_recovery.record` using the denied collector. Gateway independently
+requires the exact retained revoked journal, absent reservation and identical
+apply artifact before consuming the fresh human decision. Deploy compatible
+Gateway/Harness, API and worker readers before activation. This proof authorizes
+only the next existing attempt; it never extends the original ceiling. No new
+schema or workspace Terraform replay is required.
