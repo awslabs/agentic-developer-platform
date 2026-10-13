@@ -15,13 +15,17 @@ import asyncio
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from src.internal.auth_deps import verify_internal_or_irsa
+from src.internal.credential_binding import GatewayCredentialAuthority
 from src.internal.credential_routes import get_secrets_manager, router
 from src.shared.database import get_db
+from src.shared.models.audit import AuditLog
 from src.shared.models.base import Base
 from src.shared.models.organization import Department, Organization, Team, User
 from src.shared.models.vault import UserCredential
@@ -135,6 +139,46 @@ def _settings_mock() -> MagicMock:
     s.enforce_credential_binding = False
     s.webhook_events_table = "adp-test-webhook-events"
     return s
+
+
+@pytest.mark.asyncio
+async def test_gateway_proxy_denial_audits_without_reading_secret(db):
+    mock_sm = MagicMock()
+    client = _make_app(db, mock_sm)
+
+    async def verified_gateway(request: Request):
+        request.state.agent_tools_credential_authority = GatewayCredentialAuthority(
+            user_id="user-canonical",
+            tenant_id="org-canonical",
+            agent_id="tools-facade",
+            credential_ids=frozenset(),
+        )
+
+    client.app.dependency_overrides[verify_internal_or_irsa] = verified_gateway
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=_settings_mock()),
+        patch("src.internal.credential_routes._validate_proxy_url", return_value="https://api.example.test"),
+    ):
+        response = client.post(
+            "/internal/v1/proxy-request",
+            json={
+                "user_id": "user-canonical",
+                "agent_id": "tools-facade",
+                "task_id": "tool-call",
+                "service": "aws",
+                "label": "prod",
+                "method": "GET",
+                "url": "https://api.example.test",
+            },
+        )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "not_consented"
+    mock_sm.get_secret.assert_not_called()
+    audits = (await db.execute(select(AuditLog).where(AuditLog.event_type == "vault_proxy_request_denied"))).scalars().all()
+    assert len(audits) == 1
+    assert audits[0].org_id == "org-canonical"
+    assert audits[0].details["reason"] == "not_consented"
+    assert audits[0].details["authorized_user_id"] == "user-canonical"
 
 
 class TestCredentialListCanonicalResolution:

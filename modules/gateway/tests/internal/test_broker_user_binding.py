@@ -352,10 +352,6 @@ class TestLegitimateRunStillGetsItsOwnMaterial:
         monkeypatch.setattr("src.shared.database.get_session_factory", lambda: lambda: _Session(db))
         with (
             patch("src.internal.assume_role_routes.get_settings", return_value=_settings()),
-            patch(
-                "src.internal.assume_role_routes.resolve_credential_binding",
-                return_value=SimpleNamespace(resolved_user_id=OWNER, from_registry=True, drift_detected=False),
-            ),
             patch("src.internal.sts_assume_service.boto3") as boto3,
         ):
             boto3.client.return_value.assume_role.return_value = {

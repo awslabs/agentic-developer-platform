@@ -100,6 +100,14 @@ resource "aws_kms_key" "assertion" {
         Action    = ["kms:Verify", "kms:DescribeKey"]
         Resource  = "*"
       }
+      ] : [], var.credential_target_url != "" ? [
+      {
+        Sid       = "VerifyFromBrokerOnly"
+        Effect    = "Allow"
+        Principal = { AWS = var.credential_broker_role_arn }
+        Action    = "kms:Verify"
+        Resource  = "*"
+      }
     ] : [])
   })
   lifecycle {
@@ -167,6 +175,62 @@ resource "aws_iam_role_policy" "gateway_interceptor" {
       Resource = var.interceptor_lambda_arn
     }]
   })
+}
+
+resource "aws_iam_role_policy" "credential_target" {
+  count = var.credential_target_url == "" ? 0 : 1
+  name  = "adp-tools-gateway-credential-target"
+  role  = aws_iam_role.gateway.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = "execute-api:Invoke"
+      Resource = [
+        "${var.credential_target_api_arn}/GET/internal/v1/user-credentials",
+        "${var.credential_target_api_arn}/POST/internal/v1/proxy-request",
+        "${var.credential_target_api_arn}/POST/internal/v1/credential-assume-role",
+        "${var.credential_target_api_arn}/POST/internal/v1/credential-materialize",
+      ]
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "credential_broker_verify" {
+  count = var.credential_target_url == "" ? 0 : 1
+  name  = "adp-tools-credential-broker-verify"
+  role  = element(reverse(split("/", var.credential_broker_role_arn)), 0)
+  policy = jsonencode({ Version = "2012-10-17", Statement = [{
+    Effect = "Allow", Action = "kms:Verify", Resource = aws_kms_key.assertion[0].arn
+  }] })
+}
+
+resource "aws_bedrockagentcore_gateway_target" "credentials" {
+  count              = var.credential_target_url == "" ? 0 : 1
+  name               = "credentials"
+  gateway_identifier = aws_bedrockagentcore_gateway.tools.gateway_id
+  credential_provider_configuration {
+    gateway_iam_role { service = "execute-api" }
+  }
+  metadata_configuration {
+    allowed_request_headers = ["x-adp-assertion"]
+  }
+  target_configuration {
+    mcp {
+      open_api_schema {
+        inline_payload {
+          payload = replace(file("${path.module}/../schemas/credentials.yaml"), "https://broker.example.invalid", var.credential_target_url)
+        }
+      }
+    }
+  }
+  lifecycle {
+    precondition {
+      condition     = var.interceptor_lambda_arn != ""
+      error_message = "A verified tools interceptor must be enabled before exposing broker tools."
+    }
+  }
+  depends_on = [aws_bedrockagentcore_resource_policy.gateway, aws_iam_role_policy.credential_target, aws_iam_role_policy.credential_broker_verify]
 }
 
 resource "aws_bedrockagentcore_gateway" "tools" {

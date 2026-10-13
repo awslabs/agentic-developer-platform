@@ -56,8 +56,9 @@ API (`POST /tools/{websearch,code-interpreter,browser}`), callable only by engin
 `ADP_TOOLS_WORKER_ROLES`, authorised against a live **Task** by `POST /internal/v1/agent/task/tool/authorize`.
 Knowledge and code search are a separate MCP server (Door, `modules/agent-context/door`) that trusts a
 gateway-signed `x-adp-door-identity` header minted only for engine runs. The credentials vault brokers secrets
-(`proxy-request`, `assume-role`, `materialize`) only to runs with a verified run binding. Result: a developer
-with Claude Code or Codex on a laptop, or a user's Chief-of-Staff pod, cannot use any of it under their own
+(`proxy-request`, `assume-role`, `materialize`) to engine workers with a verified run binding; the new
+consent-bound gateway target is optional and not yet live-verified. A developer with Claude Code or Codex
+on a laptop, or a user's Chief-of-Staff pod, cannot yet use all of it under their own
 identity, and customers cannot let agents act in GitHub, Jira or Slack as themselves.
 
 **Target.** One tool layer behind the one endpoint everyone already uses — the ADP domain — reached with the
@@ -393,7 +394,8 @@ original execution, generation and operation identity into provider requests and
 Adapting a Task handler to a principal assertion must preserve ownership, no-replay, evidence and cleanup
 semantics; changing the transport does not discard them [TLS-S05].
 
-**Current:** only the first three exist, as REST for Tasks; Door is reachable by engine workers only.
+**Current:** the first three exist as REST for Tasks; Door is reachable by engine workers only. The
+credential OpenAPI target is implemented but optional, not a verified live tools release.
 
 ## 7. Credentials — the vault stays the system of record
 
@@ -403,15 +405,31 @@ resolution user→team→org, audit on every access. Broker routes for runs: `pr
 secret and performs the call — the agent never sees it), `credential-assume-role` (STS, ExternalId, session tags),
 `credential-materialize` (300 s URL), gated `raw-read`.
 
-**Target.** The same broker becomes an OpenAPI target; the principal resolved by the gateway's authorize route
-plus the owner's consent set replaces "run binding only"; `raw-read` is not exposed; sessions for laptop/crew callers are capped at 15 min
-so revocation is effective within that window [TLS-S07, TLS-S08, TLS-S16].
+**Implemented target (not deployed/verified here) [TLS-S07].** The optional OpenAPI schema
+`modules/tools/platform/schemas/credentials.yaml` advertises exactly `credentials___list`,
+`credentials___proxy_request`, `credentials___assume_role` and `credentials___materialize`.
+Terraform attaches it only with private broker URL, API ARN, broker verification role and an enabled
+interceptor. The façade forwards a short-lived signed decision for the exact operation and request;
+the broker requires the edge-verified tools gateway role, verifies the signature, and intersects
+the owner's current tool-policy grant with consent on the selected user-owned credential row.
+Requests select a credential by service and optional label, **not** a caller-chosen credential ID.
+Absent or revoked consent returns `not_consented` (403); denied assume-role and proxy selections
+write audit rows. The existing engine-worker run binding stays separate. A signed or unsigned
+gateway-role request for `credential-raw-read` returns 404; raw-read is neither a target operation
+nor in the target's IAM permissions.
+
+Gateway `assume_role` returns temporary STS credentials with a maximum 900-second duration,
+tagged with the verified user and agent; the existing worker duration is unchanged. `proxy_request`
+injects the stored key only server-side and returns the upstream response. `materialize` returns
+a short-lived URL for an approved file credential, not the stored value inline. A positive live
+consent decision awaits the persisted per-credential consent model and UI [TLS-S08], private
+deployment configuration, and L2 evaluation; tests use synthetic consent rows, not live AWS evidence.
 
 ```
-agent ─► credentials___assume_role(credential_id) ─► gateway broker: owner? consented? entitled?
-      ◄─ STS creds ≤ 900 s, tagged adp:user_id/agent_id/run_id          (secret never leaves the gateway)
-agent ─► credentials___proxy_request(credential_id, request) ─► gateway performs the HTTP call with the secret
-      ◄─ response body only
+agent ─► credentials___assume_role(service, label?) ─► broker: signed principal? current consent?
+      ◄─ STS creds ≤ 900 s, tagged adp:user_id and adp:agent_id (stored role configuration stays in vault)
+agent ─► credentials___proxy_request(service, label?, request) ─► broker performs the HTTP call with the stored key
+      ◄─ upstream response, not the stored key
 ```
 
 ## 8. Third-party connections — AgentCore Identity behind the vault

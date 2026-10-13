@@ -109,9 +109,17 @@ Legacy `adp logout` clears local tokens only; it does **not** revoke Cognito cre
 Already-issued access tokens follow the gateway's revocation/expiry behavior, and neither logout
 command proves an active provider session has stopped.
 
-After an authorized release, ask your agent to search the web, run code, drive a browser, query the
-knowledge layer, or use a credential you consented to in Settings → Credentials. The gateway limits
-each tool by user and tenant RPM and checks its configured cost ceiling against budget caps before
+After an authorized release, ask your agent to search the web, run code, drive a browser or query the
+knowledge layer. Credential tools are implemented as an **optional** target, not yet a verified live
+user feature. Once the owner-consent flow [TLS-S08] and the target have been released, an agent can
+list approved credential metadata (`credentials___list`), ask the broker to make an HTTP call with
+a stored key (`credentials___proxy_request`), request a tagged AWS session valid for no more than
+900 seconds (`credentials___assume_role`), or obtain a short-lived URL for an approved file
+(`credentials___materialize`). The broker rechecks current owner consent and rejects a selected
+credential without it (`not_consented`); `raw-read` is not a gateway tool. Do not paste stored keys
+into tool arguments. The AWS session response itself contains temporary credentials; it is not
+the stored role configuration. The gateway limits each tool by user and tenant RPM and checks its
+configured cost ceiling against budget caps before
 dispatch. A cap returns 429 with a reason and `Retry-After` without invoking the provider. Approved
 calls appear in ADP activity with the tool name, authorization receipt and **estimated** cost, not
 a settled provider charge or proof of completed work. This source behavior is not yet live-verified.

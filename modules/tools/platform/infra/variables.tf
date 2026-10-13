@@ -105,3 +105,39 @@ variable "targets" {
     error_message = "Every target needs a valid name and a specific Lambda function ARN."
   }
 }
+
+variable "credential_target_url" {
+  description = "Private HTTPS base URL for the authenticated ADP broker API; empty disables the credential target."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.credential_target_url == "" || can(regex("^https://[A-Za-z0-9.-]+(/[A-Za-z0-9/_-]+)?$", var.credential_target_url))
+    error_message = "Use an HTTPS broker base URL without a query or fragment."
+  }
+}
+
+variable "credential_target_api_arn" {
+  description = "API Gateway execution ARN and stage hosting only the four broker routes."
+  type        = string
+  default     = ""
+  validation {
+    condition = var.credential_target_url == "" ? var.credential_target_api_arn == "" : (
+      startswith(var.credential_target_api_arn, "arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:") &&
+      can(regex("^arn:aws:execute-api:[a-z0-9-]+:[0-9]{12}:[A-Za-z0-9]+/[A-Za-z0-9_-]+$", var.credential_target_api_arn))
+    )
+    error_message = "Supply the same-account, same-region API execution ARN and stage with the broker URL."
+  }
+}
+
+variable "credential_broker_role_arn" {
+  description = "Existing ADP gateway service role allowed to verify signed principal assertions."
+  type        = string
+  default     = ""
+  validation {
+    condition = var.credential_target_url == "" ? var.credential_broker_role_arn == "" : (
+      startswith(var.credential_broker_role_arn, "arn:aws:iam::${var.aws_account_id}:role/") &&
+      can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", var.credential_broker_role_arn))
+    )
+    error_message = "Supply the existing same-account ADP gateway role when enabling the credential target."
+  }
+}

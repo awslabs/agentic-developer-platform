@@ -26,7 +26,7 @@ from src.agentauth.broker_identity import user_credential_audit, verify_selected
 from src.auth.exceptions import STSClientError
 from src.auth.sts_client import STSClient
 from src.internal.auth_deps import verify_internal_or_irsa
-from src.internal.credential_binding import resolve_credential_binding
+from src.internal.credential_binding import resolve_broker_binding
 from src.internal.sts_assume_service import AssumeRoleResult, STSAssumeError, assume_role
 from src.shared.config import get_settings
 from src.shared.database import get_db
@@ -169,11 +169,11 @@ async def credential_assume_role(
 
     # Issue #3175: Credential-authorization binding (S2).
     # Resolve the effective user from the webhook-events registry.
-    binding = await asyncio.to_thread(
-        resolve_credential_binding,
-        verified_binding=getattr(request.state, "agent_credential_binding", None),
+    binding = resolve_broker_binding(
+        request,
         invocation_id=body.invocation_id,
         body_user_id=body.user_id,
+        agent_id=body.agent_id,
         settings=settings,
     )
     return await assume_bound_role(
@@ -204,7 +204,44 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
         user_id=user.id,
         team_id=user.team_id,
     )
-    await validate(cred)
+
+    async def _validate_selected(*, revalidate=False):
+        try:
+            if revalidate:
+                await validate(cred, revalidate=True)
+            else:
+                await validate(cred)
+        except HTTPException as exc:
+            if (
+                getattr(request.state, "agent_tools_credential_authority", None) is None
+                or not isinstance(exc.detail, dict)
+                or exc.detail.get("error") != "not_consented"
+            ):
+                raise
+            try:
+                await _write_audit(
+                    db,
+                    event_type="vault_aws_role_assumed",
+                    org_id=user.org_id,
+                    actor_id=body.agent_id,
+                    details={
+                        "provenance_id": provenance_id,
+                        "authorized_user_id": effective_user_id,
+                        "agent_id": body.agent_id,
+                        "task_id": body.task_id,
+                        "service": body.service,
+                        "label": body.label,
+                        "credential_id": cred.id,
+                        "success": False,
+                        "error_code": "not_consented",
+                    },
+                )
+                await db.commit()
+            except Exception:
+                logger.warning("AWS role consent denial audit write failed")
+            raise
+
+    await _validate_selected()
 
     # Validate credential type.
     if cred.credential_type != "aws_role":
@@ -265,7 +302,9 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
     default_region = role_config.get("default_region", settings.aws_region)
     label_for_profile = body.label or cred.label or "default"
 
-    await validate(cred, revalidate=True)
+    if getattr(request.state, "agent_tools_credential_authority", None) is not None:
+        session_duration = min(session_duration, 900)
+    await _validate_selected(revalidate=True)
     await db.refresh(cred)
     if verified_connection_evidence(cred) != evidence or await asyncio.to_thread(sm.current_version_id, cred.secret_arn) != version:
         raise connection_conflict()
@@ -350,7 +389,7 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
             },
         ) from exc
 
-    await validate(cred, revalidate=True)
+    await _validate_selected(revalidate=True)
     await db.refresh(cred)
     if verified_connection_evidence(cred) != evidence or await asyncio.to_thread(sm.current_version_id, cred.secret_arn) != version:
         raise connection_conflict()
@@ -394,7 +433,7 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
         body.label,
     )
 
-    await validate(cred, revalidate=True)
+    await _validate_selected(revalidate=True)
     await db.refresh(cred)
     if verified_connection_evidence(cred) != evidence or await asyncio.to_thread(sm.current_version_id, cred.secret_arn) != version:
         raise connection_conflict()

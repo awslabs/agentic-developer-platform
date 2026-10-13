@@ -43,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.agentauth.broker_identity import user_credential_audit, verify_selected_user_credential, worker_tenant
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.credential_authorization import require_credential_capability
-from src.internal.credential_binding import resolve_credential_binding
+from src.internal.credential_binding import resolve_broker_binding
 from src.internal.credential_egress import allowed_hosts_for, host_matches, is_binding_enforced
 from src.internal.credential_injector import FILE_CREDENTIAL_TYPES, inject_credential
 from src.shared.config import Settings, get_settings
@@ -395,11 +395,11 @@ async def list_user_credentials(
 
     # Issue #3477: Credential-authorization binding.
     # Resolve the effective user from the webhook-events registry.
-    binding = await asyncio.to_thread(
-        resolve_credential_binding,
-        verified_binding=getattr(request.state, "agent_credential_binding", None),
+    binding = resolve_broker_binding(
+        request,
         invocation_id=invocation_id,
         body_user_id=user_id,
+        agent_id=None,
         settings=settings,
     )
     effective_user_id = binding.resolved_user_id
@@ -427,6 +427,9 @@ async def list_user_credentials(
         service or "(all)",
     )
     authority = getattr(request.state, "agent_user_credential_authority", None)
+    gateway_authority = getattr(request.state, "agent_tools_credential_authority", None)
+    if gateway_authority is not None:
+        creds = [credential for credential in creds if credential.id in gateway_authority.credential_ids]
     if authority is not None:
         creds = [credential for credential in creds if credential.id in authority.credential_ids]
     return [CredentialMetadata.from_model(c) for c in creds]
@@ -459,11 +462,11 @@ async def proxy_request(
 
     # Issue #3477: Credential-authorization binding — resolve BEFORE URL validation.
     # If the caller isn't authorized, don't reveal whether the URL is allowlisted.
-    binding = await asyncio.to_thread(
-        resolve_credential_binding,
-        verified_binding=getattr(request.state, "agent_credential_binding", None),
+    binding = resolve_broker_binding(
+        request,
         invocation_id=body.invocation_id,
         body_user_id=body.user_id,
+        agent_id=body.agent_id,
         settings=settings,
     )
     effective_user_id = binding.resolved_user_id
@@ -525,7 +528,12 @@ async def proxy_request(
         user_id=user.id,
         team_id=user.team_id,
     )
-    await verify_selected_user_credential(request, cred)
+    try:
+        await verify_selected_user_credential(request, cred)
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict) and exc.detail.get("error") == "not_consented":
+            await _audit_denial(exc, user=user)
+        raise
 
     # Issue #4076: credential->host binding. Runs on the RESOLVED cred.service
     # (never body.service — caller input must not decide this) and BEFORE
@@ -539,7 +547,12 @@ async def proxy_request(
 
     # Fetch secret and inject.
     secret_value = await _fetch_secret(cred.secret_arn, sm)
-    await verify_selected_user_credential(request, cred, revalidate=True)
+    try:
+        await verify_selected_user_credential(request, cred, revalidate=True)
+    except HTTPException as exc:
+        if isinstance(exc.detail, dict) and exc.detail.get("error") == "not_consented":
+            await _audit_denial(exc, user=user)
+        raise
     request_headers = inject_credential(
         cred.credential_type,
         secret_value,
@@ -649,11 +662,11 @@ async def credential_materialize(
 
     # Issue #3477: Credential-authorization binding — resolve BEFORE scope gate.
     # If the caller isn't bound to a valid run, fail fast before checking scopes.
-    binding = await asyncio.to_thread(
-        resolve_credential_binding,
-        verified_binding=getattr(request.state, "agent_credential_binding", None),
+    binding = resolve_broker_binding(
+        request,
         invocation_id=body.invocation_id,
         body_user_id=body.user_id,
+        agent_id=body.agent_id,
         settings=settings,
     )
     effective_user_id = binding.resolved_user_id
@@ -802,11 +815,11 @@ async def credential_raw_read(
 
     # Issue #3175: Credential-authorization binding (S2).
     # Resolve the effective user from the webhook-events registry.
-    binding = await asyncio.to_thread(
-        resolve_credential_binding,
-        verified_binding=getattr(request.state, "agent_credential_binding", None),
+    binding = resolve_broker_binding(
+        request,
         invocation_id=body.invocation_id,
         body_user_id=body.user_id,
+        agent_id=body.agent_id,
         settings=settings,
     )
     effective_user_id = binding.resolved_user_id

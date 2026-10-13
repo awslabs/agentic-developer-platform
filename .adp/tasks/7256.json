@@ -1,0 +1,501 @@
+{
+  "version": 2,
+  "issue": 7256,
+  "updated_at": "2026-10-13T01:38:12.177Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w2-core-tools/tls-s07",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Let verified callers use only credentials they consented to",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S07-AC01-c1",
+        "TLS-S07-AC01-c2",
+        "TLS-S07-AC01-t1",
+        "TLS-S07-AC01-t2",
+        "TLS-S07-AC02-c1",
+        "TLS-S07-AC02-t1",
+        "TLS-S07-AC02-t2",
+        "TLS-S07-AC02-t3",
+        "TLS-S07-AC01-t3",
+        "TLS-S07-AC01-t4"
+      ],
+      "completed": 8,
+      "total": 10
+    },
+    {
+      "id": "P2",
+      "title": "Expose approved credential tools without exposing secrets",
+      "status": "done",
+      "taskIds": [
+        "TLS-S07-AC01-c-wire",
+        "TLS-S07-AC03-c1",
+        "TLS-S07-AC03-t1",
+        "TLS-S07-AC01-t5"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Document the credential-tool boundary and verify the release",
+      "status": "done",
+      "taskIds": [
+        "TLS-S07-AC04-c1",
+        "TLS-S07-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Restore required gateway checks without changing broker behavior",
+      "status": "done",
+      "taskIds": [
+        "TLS-S07-CI-c1",
+        "TLS-S07-CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S07-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S07-AC01",
+      "title": "Authorize credential selection against verified gateway principal and consent while preserving worker binding",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/credential_binding.py"
+      ],
+      "note": "Prior completion retained. Formatting-only repair; production logic unchanged and binding regressions passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "commits": [
+        "2899209"
+      ],
+      "started_at": "2026-10-13T00:27:10.592Z",
+      "finished_at": "2026-10-13T00:32:56.451Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Formatting-only repair; production logic unchanged and binding regressions passed."
+    },
+    {
+      "id": "TLS-S07-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S07-AC01",
+      "title": "Cap gateway STS sessions at 900 seconds and tag the verified user and agent",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/assume_role_routes.py"
+      ],
+      "note": "Prior completion retained. Production logic unchanged; duration and identity-tag tests passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "commits": [
+        "1713064"
+      ],
+      "started_at": "2026-10-13T00:32:56.451Z",
+      "finished_at": "2026-10-13T00:34:39.264Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Production logic unchanged; duration and identity-tag tests passed."
+    },
+    {
+      "id": "TLS-S07-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S07-AC01",
+      "title": "Expose approved broker operations through the real tools gateway integration",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/schemas/credentials.yaml",
+        "modules/gateway/src/internal/tools_credential_auth.py"
+      ],
+      "note": "Prior completion retained. Authentication source changes are formatting-only; signed-request regressions passed. Live integration remains deferred.",
+      "planStep": {
+        "id": "P2",
+        "title": "Expose approved credential tools without exposing secrets"
+      },
+      "commits": [
+        "86bd32c",
+        "5773509"
+      ],
+      "started_at": "2026-10-13T00:34:39.264Z",
+      "finished_at": "2026-10-13T00:48:25.496Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Authentication source changes are formatting-only; signed-request regressions passed. Live integration remains deferred."
+    },
+    {
+      "id": "TLS-S07-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S07-AC01",
+      "title": "Run gateway unit tests for consented STS session duration, tags and broker integration",
+      "status": "done",
+      "covers": [
+        "TLS-S07-AC01-c1",
+        "TLS-S07-AC01-c2",
+        "TLS-S07-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_assume_role_routes.py"
+      ],
+      "note": "Passed in the repaired Python 3.12 credential CI selection; not live AWS evidence.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "started_at": "2026-10-13T00:48:25.496Z",
+      "finished_at": "2026-10-13T00:48:25.496Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Passed in the repaired Python 3.12 credential CI selection; not live AWS evidence."
+    },
+    {
+      "id": "TLS-S07-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S07-AC01",
+      "title": "Evaluate consented assume-role and AWS caller identity against the deployed gateway",
+      "status": "blocked",
+      "covers": [
+        "TLS-S07-AC01-c1",
+        "TLS-S07-AC01-c2",
+        "TLS-S07-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: requires persisted TLS-S08 consent, deployment, and L2 live evaluation. Outside this repair assignment.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: requires persisted TLS-S08 consent, deployment, and L2 live evaluation. Outside this repair assignment."
+    },
+    {
+      "id": "TLS-S07-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S07-AC02",
+      "title": "Return not_consented and audit denied gateway credential selection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/assume_role_routes.py",
+        "modules/gateway/src/internal/credential_routes.py"
+      ],
+      "note": "Prior completion retained; denial and audit regression tests passed after repair.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "commits": [
+        "c6fd7f7"
+      ],
+      "started_at": "2026-10-13T00:48:25.496Z",
+      "finished_at": "2026-10-13T00:54:45.155Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; denial and audit regression tests passed after repair."
+    },
+    {
+      "id": "TLS-S07-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S07-AC02",
+      "title": "Run gateway unit tests for denied non-consented selection and durable audit row",
+      "status": "done",
+      "covers": [
+        "TLS-S07-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_assume_role_routes.py",
+        "modules/gateway/tests/internal/test_credential_routes.py"
+      ],
+      "note": "Passed within the 383-test credential CI selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "started_at": "2026-10-13T00:54:45.155Z",
+      "finished_at": "2026-10-13T00:54:45.155Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the 383-test credential CI selection."
+    },
+    {
+      "id": "TLS-S07-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S07-AC02",
+      "title": "Run negative-path test for non-consented assume-role refusal",
+      "status": "done",
+      "covers": [
+        "TLS-S07-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_assume_role_routes.py"
+      ],
+      "note": "Signed revocation regression passed, preserving refusal, audit persistence, and no additional STS call.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "started_at": "2026-10-13T00:54:45.155Z",
+      "finished_at": "2026-10-13T00:54:45.155Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Signed revocation regression passed, preserving refusal, audit persistence, and no additional STS call."
+    },
+    {
+      "id": "TLS-S07-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-S07-AC02",
+      "title": "Evaluate denied selection and audit against the deployed gateway",
+      "status": "blocked",
+      "covers": [
+        "TLS-S07-AC02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: post-deployment L2 evaluation remains with engine deployment and environment-review owners. Not performed here.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: post-deployment L2 evaluation remains with engine deployment and environment-review owners. Not performed here."
+    },
+    {
+      "id": "TLS-S07-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S07-AC03",
+      "title": "Exclude raw-read from the published credential target and routing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/schemas/credentials.yaml",
+        "modules/gateway/src/internal/auth_deps.py"
+      ],
+      "note": "Prior completion retained; signed and unsigned gateway raw-read refusal tests passed after formatting repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Expose approved credential tools without exposing secrets"
+      },
+      "commits": [
+        "4007ad3"
+      ],
+      "started_at": "2026-10-13T00:54:45.155Z",
+      "finished_at": "2026-10-13T00:56:51.979Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; signed and unsigned gateway raw-read refusal tests passed after formatting repair."
+    },
+    {
+      "id": "TLS-S07-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S07-AC03",
+      "title": "Run schema and gateway target unit tests asserting raw-read is absent and returns 404",
+      "status": "done",
+      "covers": [
+        "TLS-S07-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_credential_auth.py",
+        "modules/tools/platform/tests/test_credential_schema.py",
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Mounted-route refusal tests reran successfully. Prior schema and Terraform results retained for unchanged files.",
+      "planStep": {
+        "id": "P2",
+        "title": "Expose approved credential tools without exposing secrets"
+      },
+      "started_at": "2026-10-13T00:56:51.979Z",
+      "finished_at": "2026-10-13T00:56:51.979Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Mounted-route refusal tests reran successfully. Prior schema and Terraform results retained for unchanged files."
+    },
+    {
+      "id": "TLS-S07-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-S07-AC04",
+      "title": "Explain the broker target, consent boundary and excluded raw-read in public tools documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior completion retained; documentation unchanged in this repair.",
+      "planStep": {
+        "id": "P3",
+        "title": "Document the credential-tool boundary and verify the release"
+      },
+      "commits": [
+        "32948e8"
+      ],
+      "started_at": "2026-10-13T00:56:51.979Z",
+      "finished_at": "2026-10-13T01:03:06.664Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; documentation unchanged in this repair."
+    },
+    {
+      "id": "TLS-S07-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-S07-AC04",
+      "title": "Check documentation diff and run the public-docs publishing guard",
+      "status": "done",
+      "covers": [
+        "TLS-S07-AC04-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior 1,510-file public-docs check with zero findings retained; not rerun because documentation is unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Document the credential-tool boundary and verify the release"
+      },
+      "started_at": "2026-10-13T01:03:06.664Z",
+      "finished_at": "2026-10-13T01:03:06.664Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Prior 1,510-file public-docs check with zero findings retained; not rerun because documentation is unchanged."
+    },
+    {
+      "id": "TLS-S07-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S07-AC01",
+      "title": "Run mounted gateway broker-route and worker-binding regression tests with fixture authority",
+      "status": "done",
+      "covers": [
+        "TLS-S07-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_assume_role_routes.py"
+      ],
+      "note": "Passed alongside worker compatibility and additional gateway authorization regressions on Python 3.12.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "started_at": "2026-10-13T00:32:56.451Z",
+      "finished_at": "2026-10-13T00:32:56.451Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Passed alongside worker compatibility and additional gateway authorization regressions on Python 3.12."
+    },
+    {
+      "id": "TLS-S07-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S07-AC01",
+      "title": "Run gateway STS tests for both capped paths, verified tags and unchanged worker duration",
+      "status": "done",
+      "covers": [
+        "TLS-S07-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_assume_role_routes.py"
+      ],
+      "note": "Passed within the repaired credential CI selection.",
+      "planStep": {
+        "id": "P1",
+        "title": "Let verified callers use only credentials they consented to"
+      },
+      "started_at": "2026-10-13T00:34:39.264Z",
+      "finished_at": "2026-10-13T00:34:39.264Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Passed within the repaired credential CI selection."
+    },
+    {
+      "id": "TLS-S07-AC01-t5",
+      "kind": "test",
+      "criterion": "TLS-S07-AC01",
+      "title": "Check that the OpenAPI broker contract advertises exactly four non-raw operations",
+      "status": "done",
+      "covers": [
+        "TLS-S07-AC01-c-wire"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_credential_schema.py"
+      ],
+      "note": "Prior passing tools-platform result retained; schema and test unchanged in this repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Expose approved credential tools without exposing secrets"
+      },
+      "started_at": "2026-10-13T00:39:41.087Z",
+      "finished_at": "2026-10-13T00:39:41.087Z",
+      "run_id": "orch:af14d010-8631-53bd-9440-8e2091b7e19a",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing tools-platform result retained; schema and test unchanged in this repair."
+    },
+    {
+      "id": "TLS-S07-CI-c1",
+      "kind": "code",
+      "criterion": "Required current-head CI",
+      "title": "Repair the obsolete credential fixture mock and gateway lint failures",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_user_credential_authority.py",
+        "modules/gateway/src/internal/assume_role_routes.py",
+        "modules/gateway/src/internal/auth_deps.py",
+        "modules/gateway/src/internal/credential_authorization.py",
+        "modules/gateway/src/internal/credential_binding.py",
+        "modules/gateway/src/internal/tools_credential_auth.py",
+        "modules/gateway/tests/internal/test_assume_role_routes.py",
+        "modules/gateway/tests/internal/test_credential_routes.py",
+        "modules/gateway/tests/internal/test_tools_credential_auth.py"
+      ],
+      "note": "Mechanical repair: removed the stale helper mock, corrected imports, and applied pinned formatting. No production logic or assertions changed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required gateway checks without changing broker behavior"
+      },
+      "started_at": "2026-10-13T01:38:12.177Z",
+      "finished_at": "2026-10-13T01:38:12.177Z",
+      "run_id": "e2635b3b-7bde-5041-a974-3f57a23ff990",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: removed the stale helper mock, corrected imports, and applied pinned formatting. No production logic or assertions changed."
+    },
+    {
+      "id": "TLS-S07-CI-t1",
+      "kind": "test",
+      "criterion": "Required current-head CI",
+      "title": "Verify the repaired credential CI selection and affected security regressions",
+      "status": "done",
+      "covers": [
+        "TLS-S07-CI-c1"
+      ],
+      "files": [
+        ".github/workflows/credential-path-tests.yml",
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Local verification only: 383 credential tests and 206 additional regressions passed on Python 3.12; every lint-job command passed. Controller-owned remote CI remains pending.",
+      "planStep": {
+        "id": "P4",
+        "title": "Restore required gateway checks without changing broker behavior"
+      },
+      "started_at": "2026-10-13T01:38:12.177Z",
+      "finished_at": "2026-10-13T01:38:12.177Z",
+      "run_id": "e2635b3b-7bde-5041-a974-3f57a23ff990",
+      "attempt": 1,
+      "checkpoint_note": "Local verification only: 383 credential tests and 206 additional regressions passed on Python 3.12; every lint-job command passed. Controller-owned remote CI remains pending."
+    }
+  ]
+}
