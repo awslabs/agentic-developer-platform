@@ -24,9 +24,10 @@ spec:
         object.metadata.labels['adp.io/crew-checkpoint-helper'] == 'true' &&
         !('adp.io/crew-pod' in object.metadata.labels) &&
         !('adp.io/chat-sandbox' in object.metadata.labels) &&
-        object.metadata.labels['adp.io/session-hash'].matches('^[a-f0-9]{64}$') &&
+        has(object.metadata.annotations) &&
+        object.metadata.annotations['adp.io/session-hash'].matches('^[a-f0-9]{64}$') &&
         object.metadata.labels['adp.io/owner-key'].matches('^[a-f0-9]{52}$') &&
-        object.metadata.labels['adp.io/checkpoint-hash'].matches('^[a-f0-9]{64}$') &&
+        object.metadata.annotations['adp.io/checkpoint-hash'].matches('^[a-f0-9]{64}$') &&
         has(object.metadata.generateName) &&
         object.metadata.generateName.matches('^chat-checkpoint-[a-f0-9]{12}-$')
       message: Only the trusted supervisor may select the checkpoint helper class
@@ -34,6 +35,8 @@ spec:
         object.spec.automountServiceAccountToken == false &&
         object.spec.enableServiceLinks == false &&
         object.spec.shareProcessNamespace == false &&
+        object.spec.dnsPolicy == 'ClusterFirst' &&
+        !has(object.spec.dnsConfig) &&
         (!has(object.spec.hostNetwork) || object.spec.hostNetwork == false) &&
         (!has(object.spec.hostPID) || object.spec.hostPID == false) &&
         (!has(object.spec.hostIPC) || object.spec.hostIPC == false) &&

@@ -89,7 +89,7 @@ def test_real_postgres_alembic_upgrade_downgrade_and_index(pg_url):
 
 
 async def test_real_postgres_concurrent_registration_keeps_one_owner_generation(pg_url):
-    upgrade(pg_url, "088_crew_executor_inventory")
+    upgrade(pg_url)
     engine = create_async_engine(to_async_url(pg_url))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     inventory = CrewExecutorInventory(factory)
@@ -97,6 +97,9 @@ async def test_real_postgres_concurrent_registration_keeps_one_owner_generation(
         rows = await asyncio.gather(*(inventory.ensure(tenant_id="tenant-a", user_id="owner-a") for _ in range(8)))
         assert len({row.id for row in rows}) == 1
         assert {row.generation for row in rows} == {1}
+        assert len({row.owner_key for row in rows}) == 1
+        assert len(rows[0].owner_key) == 52
+        assert {row.latest_verified_checkpoint_id for row in rows} == {None}
         other = await inventory.ensure(tenant_id="tenant-b", user_id="owner-a")
         assert other.id != rows[0].id
         async with factory() as session:

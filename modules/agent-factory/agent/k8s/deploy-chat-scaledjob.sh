@@ -19,17 +19,22 @@ PYTHON
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-ebs-storage.yaml"
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-service-account-admission.yaml"
   kubectl delete networkpolicy chat-crew-helper-s3-egress -n adp-gateway-agents --ignore-not-found
+  kubectl delete networkpolicy chat-crew-restore-s3-egress -n adp-gateway-agents --ignore-not-found
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-service-accounts.yaml"
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-egress.yaml"
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-dashboard-ingress.yaml"
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-helper-egress.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-restore-egress.yaml"
   if [[ -n "${ADP_CREW_S3_INTERFACE_IP:-}" ]]; then
     sed "s/REPLACE_WITH_APPROVED_S3_INTERFACE_IP/${ADP_CREW_S3_INTERFACE_IP}/" \
       "${SCRIPT_DIR}/chat-crew-helper-s3-egress.yaml" | kubectl apply -f -
+    sed "s/REPLACE_WITH_APPROVED_S3_INTERFACE_IP/${ADP_CREW_S3_INTERFACE_IP}/" \
+      "${SCRIPT_DIR}/chat-crew-restore-s3-egress.yaml" | kubectl apply -f -
   fi
   kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-admission.yaml"
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-admission.yaml"
   kubectl apply -f "${SCRIPT_DIR}/chat-crew-helper-admission.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-restore-admission.yaml"
   exit 0
 fi
 

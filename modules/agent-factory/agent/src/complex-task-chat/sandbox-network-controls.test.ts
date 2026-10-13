@@ -161,8 +161,8 @@ test.each([
   expect(api.calls.some(call => call.startsWith('POST '))).toBe(false);
 });
 
-test('helper policy defaults to deny with gateway-only egress and opt-in private S3 destination', () => {
-  expect(helperEgress).toHaveLength(2);
+test('helper policy defaults to deny with scoped gateway, cluster DNS and opt-in private S3 egress', () => {
+  expect(helperEgress).toHaveLength(3);
   expect(helperEgress[0].spec).toEqual({
     podSelector: { matchLabels: { 'adp.io/crew-checkpoint-helper': 'true' } },
     policyTypes: ['Ingress', 'Egress'], ingress: [], egress: [],
@@ -172,6 +172,12 @@ test('helper policy defaults to deny with gateway-only egress and opt-in private
     egress: [{ to: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'adp-gateway' } },
       podSelector: { matchLabels: { 'app.kubernetes.io/name': 'chat-sandbox-gateway' } } }],
     ports: [{ protocol: 'TCP', port: 8443 }] }],
+  });
+  expect(helperEgress[2].spec).toEqual({
+    podSelector: helperEgress[0].spec.podSelector, policyTypes: ['Egress'],
+    egress: [{ to: [{ namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'kube-system' } },
+      podSelector: { matchLabels: { 'k8s-app': 'kube-dns' } } }],
+    ports: [{ protocol: 'UDP', port: 53 }, { protocol: 'TCP', port: 53 }] }],
   });
   expect(helperS3.spec).toEqual({ podSelector: helperEgress[0].spec.podSelector, policyTypes: ['Egress'],
     egress: [{ to: [{ ipBlock: { cidr: 'REPLACE_WITH_APPROVED_S3_INTERFACE_IP/32' } }],

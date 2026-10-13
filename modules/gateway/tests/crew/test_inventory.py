@@ -29,6 +29,7 @@ async def test_concurrent_ensure_has_one_live_owner_and_generation(inventory):
     rows = await asyncio.gather(*(repository.ensure(tenant_id="tenant-a", user_id="user-a") for _ in range(8)))
     assert {row.id for row in rows} == {rows[0].id}
     assert {row.generation for row in rows} == {1}
+    assert len(rows[0].owner_key) == 52
     async with factory() as session:
         assert await session.scalar(select(func.count()).select_from(CrewExecutor)) == 1
 
@@ -44,7 +45,30 @@ async def test_partial_index_rejects_second_live_row_but_separates_tenants(inven
         await session.execute(update(CrewExecutor).where(CrewExecutor.id == first.id).values(state="deleted"))
     replacement = await repository.ensure(tenant_id="tenant-a", user_id="shared-user")
     assert replacement.id != first.id and replacement.generation == first.generation + 1
+    assert replacement.owner_key != first.owner_key
+    assert other_tenant.owner_key != first.owner_key
     assert (await repository.ensure(tenant_id="tenant-b", user_id="shared-user")).id == other_tenant.id
+
+
+async def test_replacement_generation_inherits_only_its_owners_selected_checkpoint(inventory):
+    repository, factory = inventory
+    first = await repository.ensure(tenant_id="tenant-a", user_id="shared-user")
+    other = await repository.ensure(tenant_id="tenant-b", user_id="shared-user")
+    async with factory.begin() as session:
+        await session.execute(
+            update(CrewExecutor).where(CrewExecutor.id == first.id).values(state="deleted", latest_verified_checkpoint_id="checkpoint-v1")
+        )
+        await session.execute(update(CrewExecutor).where(CrewExecutor.id == other.id).values(latest_verified_checkpoint_id="foreign-checkpoint"))
+    replacement = await repository.ensure(tenant_id="tenant-a", user_id="shared-user")
+    assert replacement.generation == first.generation + 1
+    assert replacement.latest_verified_checkpoint_id == "checkpoint-v1"
+    assert replacement.owner_key != first.owner_key
+    async with factory.begin() as session:
+        await session.execute(update(CrewExecutor).where(CrewExecutor.id == replacement.id).values(state="deleted"))
+    third = await repository.ensure(tenant_id="tenant-a", user_id="shared-user")
+    assert third.generation == first.generation + 2
+    assert third.latest_verified_checkpoint_id == "checkpoint-v1"
+    assert (await repository.ensure(tenant_id="tenant-b", user_id="shared-user")).id == other.id
 
 
 async def test_registration_requires_both_owner_parts(inventory):

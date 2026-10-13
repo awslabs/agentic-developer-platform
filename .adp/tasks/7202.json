@@ -1,0 +1,825 @@
+{
+  "version": 2,
+  "issue": 7202,
+  "updated_at": "2026-10-13T04:42:55.118Z",
+  "node_address": "cos-runtime-7197/epic-7197/kirocrew/crew-checkpoints",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "capture",
+      "title": "Save and recover the complete approved Crew home without carrying managed secrets",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-c-wire",
+        "SCN-01-t1",
+        "SCN-01-t2",
+        "SCN-01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "publication",
+      "title": "Keep the last verified checkpoint selected through upload failures and retries",
+      "status": "done",
+      "taskIds": [
+        "SCN-02-c1",
+        "SCN-02-c-wire",
+        "SCN-02-t1",
+        "SCN-02-t2",
+        "SCN-02-t3",
+        "SCN-02-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "isolation",
+      "title": "Prevent other users and old executors from accessing or replacing backups",
+      "status": "done",
+      "taskIds": [
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2",
+        "SCN-03-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "consistency",
+      "title": "Capture coherent state and reject backups that cannot safely restore",
+      "status": "done",
+      "taskIds": [
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "retention",
+      "title": "Retain backups in use and remove deleted versions without resurrection",
+      "status": "done",
+      "taskIds": [
+        "SCN-05-c1",
+        "SCN-05-t1",
+        "SCN-05-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "coverage",
+      "title": "Show what is actually saved and avoid overwriting newer local work",
+      "status": "done",
+      "taskIds": [
+        "SCN-06-c1",
+        "SCN-06-t1",
+        "SCN-06-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "handoff",
+      "title": "Make cross-executor recovery verifiable without claiming an unrun live test",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-07-c1",
+        "SCN-07-t1",
+        "SCN-07-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve checkpoint and current base behavior in the merged gateway",
+      "status": "done",
+      "taskIds": [
+        "MERGE-c1",
+        "MERGE-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "checkpoint-auth-coverage",
+      "title": "Keep checkpoint helper routes covered by the gateway authentication checks",
+      "status": "done",
+      "taskIds": [
+        "CI-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Capture approved files and restore verified exact-version archives",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/scripts/crew_checkpoint.py"
+      ],
+      "note": "Prior completion retained; helper implementation unchanged.",
+      "planStep": {
+        "id": "capture",
+        "title": "Save and recover the complete approved Crew home without carrying managed secrets"
+      },
+      "commits": [
+        "e6e953e"
+      ],
+      "started_at": "2026-10-13T00:02:02.605Z",
+      "finished_at": "2026-10-13T00:06:59.143Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; helper implementation unchanged."
+    },
+    {
+      "id": "SCN-01-c-wire",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect checkpoint metadata and helper to the mounted Crew entry point",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; gateway route regressions passed. Actual mounted-container integration remains unverified.",
+      "planStep": {
+        "id": "capture",
+        "title": "Save and recover the complete approved Crew home without carrying managed secrets"
+      },
+      "commits": [
+        "072e922",
+        "8d5fd5d",
+        "39a22c2",
+        "376949b",
+        "9dc5644"
+      ],
+      "started_at": "2026-10-13T00:06:59.143Z",
+      "finished_at": "2026-10-13T00:28:10.351Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; gateway route regressions passed. Actual mounted-container integration remains unverified."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run local Crew-home fixture restore test with V1/V2 data, sessions, rules and excluded secrets",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/agent-factory/agent/tests/test_crew_checkpoint.py"
+      ],
+      "note": "Prior completion retained; standalone helper suite not rerun.",
+      "planStep": {
+        "id": "capture",
+        "title": "Save and recover the complete approved Crew home without carrying managed secrets"
+      },
+      "commits": [
+        "f377e12"
+      ],
+      "started_at": "2026-10-13T00:06:59.143Z",
+      "finished_at": "2026-10-13T00:06:59.143Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; standalone helper suite not rerun."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Admit idempotent candidates and atomically publish only verified objects",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; route and store regressions passed.",
+      "planStep": {
+        "id": "publication",
+        "title": "Keep the last verified checkpoint selected through upload failures and retries"
+      },
+      "commits": [
+        "72e61be"
+      ],
+      "started_at": "2026-10-13T00:28:10.351Z",
+      "finished_at": "2026-10-13T00:31:03.490Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; route and store regressions passed."
+    },
+    {
+      "id": "SCN-02-c-wire",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Add checkpoint schema, pointer migration and owner-scoped gateway routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior migration verification retained. Gateway regressions passed and the prepared merge still has one Alembic head.",
+      "planStep": {
+        "id": "publication",
+        "title": "Keep the last verified checkpoint selected through upload failures and retries"
+      },
+      "commits": [
+        "6adbaa1"
+      ],
+      "started_at": "2026-10-13T00:31:03.490Z",
+      "finished_at": "2026-10-13T00:32:39.053Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior migration verification retained. Gateway regressions passed and the prepared merge still has one Alembic head."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run mounted-route successful publication and retry test with exact-version fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1",
+        "SCN-02-c-wire"
+      ],
+      "files": [],
+      "note": "Publication and retry regressions passed; simulated routes, not actual container mounts.",
+      "planStep": {
+        "id": "publication",
+        "title": "Keep the last verified checkpoint selected through upload failures and retries"
+      },
+      "started_at": "2026-10-13T00:32:39.053Z",
+      "finished_at": "2026-10-13T00:32:39.053Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Publication and retry regressions passed; simulated routes, not actual container mounts."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Inject multipart interruption and assert previous pointer remains selected",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior Moto-fixture completion retained; no live S3 claim.",
+      "planStep": {
+        "id": "publication",
+        "title": "Keep the last verified checkpoint selected through upload failures and retries"
+      },
+      "commits": [
+        "dbc801c"
+      ],
+      "started_at": "2026-10-13T00:32:39.053Z",
+      "finished_at": "2026-10-13T00:33:49.302Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior Moto-fixture completion retained; no live S3 claim."
+    },
+    {
+      "id": "SCN-02-t3",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Corrupt archive or manifest and assert verification failure",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; affected route and store regressions passed.",
+      "planStep": {
+        "id": "publication",
+        "title": "Keep the last verified checkpoint selected through upload failures and retries"
+      },
+      "started_at": "2026-10-13T00:31:03.490Z",
+      "finished_at": "2026-10-13T00:31:03.490Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected route and store regressions passed."
+    },
+    {
+      "id": "SCN-02-t4",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Inject upload-success/database-failure and reconcile one publication on retry",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Store publication-failure and retry regression passed.",
+      "planStep": {
+        "id": "publication",
+        "title": "Keep the last verified checkpoint selected through upload failures and retries"
+      },
+      "started_at": "2026-10-13T00:31:03.490Z",
+      "finished_at": "2026-10-13T00:31:03.490Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Store publication-failure and retry regression passed."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Fence checkpoint operations by authenticated owner and current executor generation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_identity.py"
+      ],
+      "note": "Runtime behavior unchanged. Reviewed workload-token verification and owner binding; identity, route and store regressions passed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent other users and old executors from accessing or replacing backups"
+      },
+      "commits": [
+        "5018e4a"
+      ],
+      "started_at": "2026-10-13T00:33:49.302Z",
+      "finished_at": "2026-10-13T00:40:45.036Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Runtime behavior unchanged. Reviewed workload-token verification and owner binding; identity, route and store regressions passed."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run two-owner concurrent mounted-route publish, restore and delete tests",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Local two-owner route fixtures passed; actual mounted restore remains unverified.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent other users and old executors from accessing or replacing backups"
+      },
+      "commits": [
+        "0daf6b8",
+        "dd3161b"
+      ],
+      "started_at": "2026-10-13T00:40:45.036Z",
+      "finished_at": "2026-10-13T00:45:33.843Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Local two-owner route fixtures passed; actual mounted restore remains unverified."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Reject stale generation and out-of-order completion under concurrent publication",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Identity and store fencing regressions passed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent other users and old executors from accessing or replacing backups"
+      },
+      "started_at": "2026-10-13T00:40:45.036Z",
+      "finished_at": "2026-10-13T00:40:45.036Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Identity and store fencing regressions passed."
+    },
+    {
+      "id": "SCN-03-t3",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Deny old-helper deletion of accepted object versions",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; helper-token owner-deletion denial regression passed. No live IAM-policy claim.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Prevent other users and old executors from accessing or replacing backups"
+      },
+      "commits": [
+        "f2153ed"
+      ],
+      "started_at": "2026-10-13T00:45:33.843Z",
+      "finished_at": "2026-10-13T00:47:36.160Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; helper-token owner-deletion denial regression passed. No live IAM-policy claim."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Keep background capture consistent and require quiescence for handoff",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; capture implementation unchanged. #7209 owns actual external writer pause.",
+      "planStep": {
+        "id": "consistency",
+        "title": "Capture coherent state and reject backups that cannot safely restore"
+      },
+      "commits": [
+        "462f6cb"
+      ],
+      "started_at": "2026-10-13T00:47:36.160Z",
+      "finished_at": "2026-10-13T00:49:39.943Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; capture implementation unchanged. #7209 owns actual external writer pause."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Exercise mounted SQLite writes and final quiesced capture with inventory fixture",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Prior synthetic-writer completion retained; not rerun. No live Crew quiescence claim.",
+      "planStep": {
+        "id": "consistency",
+        "title": "Capture coherent state and reject backups that cannot safely restore"
+      },
+      "started_at": "2026-10-13T00:49:39.943Z",
+      "finished_at": "2026-10-13T00:49:39.943Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic-writer completion retained; not rerun. No live Crew quiescence claim."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Reject incompatible restore without activating partial state",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Prior helper-test completion retained; affected gateway regressions passed.",
+      "planStep": {
+        "id": "consistency",
+        "title": "Capture coherent state and reject backups that cannot safely restore"
+      },
+      "started_at": "2026-10-13T00:49:39.943Z",
+      "finished_at": "2026-10-13T00:49:39.943Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior helper-test completion retained; affected gateway regressions passed."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Pin restores and reconcile retention/deletion of recorded object versions",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/checkpoint_store.py",
+        "modules/gateway/src/crew/checkpoint_routes.py"
+      ],
+      "note": "Runtime behavior unchanged; route and store regressions passed. #7209 owns actual restore invocation.",
+      "planStep": {
+        "id": "retention",
+        "title": "Retain backups in use and remove deleted versions without resurrection"
+      },
+      "commits": [
+        "261b5dc",
+        "7c5457a",
+        "3c0b4e6",
+        "2bbe15d"
+      ],
+      "started_at": "2026-10-13T00:49:39.943Z",
+      "finished_at": "2026-10-13T01:11:00.118Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Runtime behavior unchanged; route and store regressions passed. #7209 owns actual restore invocation."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Race mounted restore pin against retention and owner deletion",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [],
+      "note": "Local pin and retention regressions passed; no actual container mount.",
+      "planStep": {
+        "id": "retention",
+        "title": "Retain backups in use and remove deleted versions without resurrection"
+      },
+      "commits": [
+        "6b097d4"
+      ],
+      "started_at": "2026-10-13T00:52:08.810Z",
+      "finished_at": "2026-10-13T01:09:41.359Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Local pin and retention regressions passed; no actual container mount."
+    },
+    {
+      "id": "SCN-05-t2",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Retry partial version deletion and reject late stale completion",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_store.py"
+      ],
+      "note": "Store deletion and stale-completion regressions passed.",
+      "planStep": {
+        "id": "retention",
+        "title": "Retain backups in use and remove deleted versions without resurrection"
+      },
+      "started_at": "2026-10-13T00:52:08.810Z",
+      "finished_at": "2026-10-13T00:52:08.810Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Store deletion and stale-completion regressions passed."
+    },
+    {
+      "id": "SCN-06-c1",
+      "kind": "code",
+      "criterion": "SCN-06",
+      "title": "Report last verified coverage and preserve newer divergent local state",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; gateway coverage regressions passed.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Show what is actually saved and avoid overwriting newer local work"
+      },
+      "commits": [
+        "efeb526"
+      ],
+      "started_at": "2026-10-13T01:11:00.118Z",
+      "finished_at": "2026-10-13T01:13:48.240Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; gateway coverage regressions passed."
+    },
+    {
+      "id": "SCN-06-t1",
+      "kind": "test",
+      "criterion": "SCN-06",
+      "title": "Lose volume before next checkpoint and assert honest coverage status",
+      "status": "done",
+      "covers": [
+        "SCN-06-c1"
+      ],
+      "files": [],
+      "note": "Local route coverage and foreign-owner denial regressions passed.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Show what is actually saved and avoid overwriting newer local work"
+      },
+      "commits": [
+        "992d433"
+      ],
+      "started_at": "2026-10-13T01:13:48.240Z",
+      "finished_at": "2026-10-13T01:13:48.240Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Local route coverage and foreign-owner denial regressions passed."
+    },
+    {
+      "id": "SCN-06-t2",
+      "kind": "test",
+      "criterion": "SCN-06",
+      "title": "Reject overwrite of nonempty newer mounted home on restore",
+      "status": "done",
+      "covers": [
+        "SCN-06-c1"
+      ],
+      "files": [],
+      "note": "Prior local restore-entrypoint completion retained; not rerun. Not an actual container mount.",
+      "planStep": {
+        "id": "coverage",
+        "title": "Show what is actually saved and avoid overwriting newer local work"
+      },
+      "commits": [
+        "70d71e6"
+      ],
+      "started_at": "2026-10-13T01:13:48.240Z",
+      "finished_at": "2026-10-13T01:13:48.240Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior local restore-entrypoint completion retained; not rerun. Not an actual container mount."
+    },
+    {
+      "id": "SCN-07-c1",
+      "kind": "code",
+      "criterion": "SCN-07",
+      "title": "Expose stable checkpoint identity and status to container and EC2 consumers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/inventory.py",
+        "modules/gateway/src/crew/checkpoint_store.py",
+        "modules/gateway/src/crew/checkpoint_routes.py"
+      ],
+      "note": "Prior completion retained; local handoff route regression passed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make cross-executor recovery verifiable without claiming an unrun live test"
+      },
+      "commits": [
+        "a926080",
+        "ce4c8a3"
+      ],
+      "started_at": "2026-10-13T01:13:48.240Z",
+      "finished_at": "2026-10-13T01:20:11.371Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; local handoff route regression passed."
+    },
+    {
+      "id": "SCN-07-t1",
+      "kind": "test",
+      "criterion": "SCN-07",
+      "title": "Run repository handoff contract test with container and EC2 selector fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-07-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_inventory.py",
+        "modules/gateway/tests/crew/test_checkpoint_routes.py",
+        "docs/chief-of-staff/crew-target-contract.md"
+      ],
+      "note": "Prior completion retained; handoff route regression passed. Documentation unchanged; no deployed recovery claim.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make cross-executor recovery verifiable without claiming an unrun live test"
+      },
+      "commits": [
+        "fc0eb99"
+      ],
+      "started_at": "2026-10-13T01:20:11.371Z",
+      "finished_at": "2026-10-13T01:20:11.371Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; handoff route regression passed. Documentation unchanged; no deployed recovery claim."
+    },
+    {
+      "id": "SCN-07-t2",
+      "kind": "test",
+      "criterion": "SCN-07",
+      "title": "Verify live container-to-EC2-to-container recovery and cleanup",
+      "status": "blocked",
+      "covers": [
+        "SCN-07-c1"
+      ],
+      "files": [],
+      "note": "Preserved unfinished. #7217 operator must select the approved target, fixture, budget and cleanup. No live recovery attempted or claimed.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Make cross-executor recovery verifiable without claiming an unrun live test"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished. #7217 operator must select the approved target, fixture, budget and cleanup. No live recovery attempted or claimed."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run simulated mounted-home helper and gateway-route fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_checkpoint_routes.py"
+      ],
+      "note": "Gateway-route and TLS regressions passed after the authentication-inventory repair. Simulated fixtures, not actual container mounts.",
+      "planStep": {
+        "id": "capture",
+        "title": "Save and recover the complete approved Crew home without carrying managed secrets"
+      },
+      "commits": [
+        "0e1635d"
+      ],
+      "started_at": "2026-10-13T00:28:10.351Z",
+      "finished_at": "2026-10-13T00:28:10.351Z",
+      "run_id": "orch:12fefbca-df16-59f0-88fd-8c0c321f5000",
+      "attempt": 1,
+      "checkpoint_note": "Gateway-route and TLS regressions passed after the authentication-inventory repair. Simulated fixtures, not actual container mounts."
+    },
+    {
+      "id": "SCN-01-t3",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run checkpoint image with an actual mounted Crew volume and restore selector",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1",
+        "SCN-01-c-wire"
+      ],
+      "files": [],
+      "note": "Preserved unfinished. Prior run reported Docker and Podman unavailable; a container-runtime owner must perform this check. Not attempted in this batch.",
+      "planStep": {
+        "id": "capture",
+        "title": "Save and recover the complete approved Crew home without carrying managed secrets"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Preserved unfinished. Prior run reported Docker and Podman unavailable; a container-runtime owner must perform this check. Not attempted in this batch."
+    },
+    {
+      "id": "MERGE-c1",
+      "kind": "code",
+      "criterion": "Current-head/base compatibility",
+      "title": "Restore one migration chain while preserving Crew and credential-consent schemas",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/alembic/versions/094_crew_checkpoints.py"
+      ],
+      "note": "Prior repair retained unchanged. Alembic still reports one head after the newly prepared base merge.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve checkpoint and current base behavior in the merged gateway"
+      },
+      "started_at": "2026-10-13T04:20:10.464Z",
+      "finished_at": "2026-10-13T04:20:10.464Z",
+      "run_id": "61a723f7-0468-5d06-af00-c7668b2d3f9e",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained unchanged. Alembic still reports one head after the newly prepared base merge."
+    },
+    {
+      "id": "MERGE-t1",
+      "kind": "test",
+      "criterion": "Current-head/base compatibility",
+      "title": "Verify migration integration and concurrent registration against the current schema",
+      "status": "done",
+      "covers": [
+        "MERGE-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_094_crew_checkpoints.py",
+        "modules/gateway/tests/migrations/test_088_crew_executor_inventory.py"
+      ],
+      "note": "Prior nine-test PostgreSQL/migration verification retained. This batch also verified nine tests for the newly prepared base's merge-authority change; no text conflicts remain.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve checkpoint and current base behavior in the merged gateway"
+      },
+      "started_at": "2026-10-13T04:20:10.464Z",
+      "finished_at": "2026-10-13T04:20:10.464Z",
+      "run_id": "61a723f7-0468-5d06-af00-c7668b2d3f9e",
+      "attempt": 1,
+      "checkpoint_note": "Prior nine-test PostgreSQL/migration verification retained. This batch also verified nine tests for the newly prepared base's merge-authority change; no text conflicts remain."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Required gateway shard-6 authentication coverage",
+      "title": "Recognize checkpoint workload authentication without weakening route-security coverage",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_mounted_route_identity_coverage.py"
+      ],
+      "note": "Mechanical repair. Reproduced two inventory failures in the full shard, reviewed independent authentication, added four exact route classifications and four guard-binding regressions. Post-repair focused suite: 124 passed. Ruff and diff checks passed. Published-head CI remains pending.",
+      "planStep": {
+        "id": "checkpoint-auth-coverage",
+        "title": "Keep checkpoint helper routes covered by the gateway authentication checks"
+      },
+      "started_at": "2026-10-13T04:42:55.118Z",
+      "finished_at": "2026-10-13T04:42:55.118Z",
+      "run_id": "61a723f7-0468-5d06-af00-c7668b2d3f9e",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair. Reproduced two inventory failures in the full shard, reviewed independent authentication, added four exact route classifications and four guard-binding regressions. Post-repair focused suite: 124 passed. Ruff and diff checks passed. Published-head CI remains pending."
+    }
+  ]
+}

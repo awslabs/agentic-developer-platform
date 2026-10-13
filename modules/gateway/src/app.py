@@ -60,6 +60,7 @@ UNIT_MODULES = [
     "src.agentauth.chat_model",  # Verified chat pod, fresh signed SDK decision.
     "src.agentauth.chat_data_routes",
     "src.crew.proxy",
+    "src.crew.checkpoint_routes",
     "src.agentauth.installation_ui",
     "src.agentauth.chat_cancellation",
     "src.agentauth.work_routes",  # Producer signature and protected invocation; no worker-selected ownership.

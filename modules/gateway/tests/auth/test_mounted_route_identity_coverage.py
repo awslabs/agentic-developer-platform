@@ -27,6 +27,7 @@ import pytest
 from fastapi.routing import APIRoute
 
 from src.agentauth.routes import require_agent_transport
+from src.crew.checkpoint_routes import helper_identity, restore_identity
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.persona_model_probe_routes import verify_model_probe_irsa
 
@@ -90,6 +91,10 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
         (frozenset({"POST"}), "/internal/v1/agent/persona-model/resolve"),
         # chat_model.py: Kubernetes TokenReview pod identity + live grant + bound dispatch
         (frozenset({"POST"}), "/internal/v1/agent/chat/model-decision"),
+        (frozenset({"POST"}), "/internal/v1/agent/crew/checkpoints/{checkpoint_id}/upload-grant"),
+        (frozenset({"POST"}), "/internal/v1/agent/crew/checkpoints/{checkpoint_id}/complete"),
+        (frozenset({"POST"}), "/internal/v1/agent/crew/checkpoints/{checkpoint_id}/restore-grant"),
+        (frozenset({"POST"}), "/internal/v1/agent/crew/checkpoints/{checkpoint_id}/restore-release"),
         # arc_model.py: GitHub OIDC claims -> registered workflow + human owner
         (frozenset({"POST"}), "/internal/v1/agent/arc/model-decision"),
         # cyber_jobs.py: GitHub OIDC claims -> registered workflow + human owner
@@ -237,17 +242,42 @@ class TestReviewedExceptionsAreStable:
         creation verifies body-bound STS supervisor proof and the registered
         tenant against the active persistent session's human owner. Revocation
         binds the supervisor proof to the requested run ID, checks its tenant,
-        and conditionally revokes only the matching lease marker, for a total of 25.
+        and conditionally revokes only the matching lease marker. Four checkpoint
+        helper routes bring the total to 29: upload-grant and complete require
+        helper_identity, while restore-grant and restore-release require the
+        separate restore_identity. Both verify bearer credentials via Kubernetes
+        TokenReview, bind the audience and service account to a live admitted pod,
+        and check its approved image and owner mount. The checkpoint store then
+        binds the checkpoint digest and owner to the current executor generation.
         Negative authentication cases live in test_chat_sandbox_exit.py,
         test_chat_teardown.py, test_chat_turn_finalization.py, test_chat_turn_completion.py,
         test_chat_supervisor_resume.py, test_chat_sandbox_creation.py and
         test_chat_persistent_completion.py. Crew-run creation and revocation
         rejection cases live in test_chat_data_routes.py.
+        Checkpoint rejection cases live in tests/crew/test_checkpoint_identity.py
+        and tests/crew/test_checkpoint_routes.py; the test below pins each mounted
+        checkpoint route to its reviewed identity dependency.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 25, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 25. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 29, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 29. If a new exception was reviewed and added, update this count."
         )
+
+    @pytest.mark.parametrize(
+        ("operation", "identity_guard"),
+        [
+            ("upload-grant", helper_identity),
+            ("complete", helper_identity),
+            ("restore-grant", restore_identity),
+            ("restore-release", restore_identity),
+        ],
+    )
+    def test_checkpoint_exception_keeps_reviewed_workload_identity_guard(self, internal_routes, operation, identity_guard):
+        path = "/internal/v1/agent/crew/checkpoints/{checkpoint_id}/" + operation
+        routes = [route for route in internal_routes if route.path == path and route.methods == {"POST"}]
+        assert len(routes) == 1
+        assert identity_guard in dependency_calls(routes[0].dependant)
+        assert _classify_route(routes[0]) == "exception"
 
     def test_every_exception_exists_in_the_app(self, internal_routes):
         """Every reviewed exception must correspond to a real mounted route.

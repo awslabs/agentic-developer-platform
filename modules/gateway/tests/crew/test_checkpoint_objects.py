@@ -1,0 +1,210 @@
+"""Use immutable version IDs and full-content hashes instead of S3 ETags."""
+
+import hashlib
+import io
+import json
+import tarfile
+
+import pytest
+from botocore.exceptions import ClientError
+
+from src.crew.checkpoint_objects import InvalidCheckpointObjectsError, VersionedCheckpointObjects
+from src.shared.models.crew_checkpoint import CrewCheckpoint
+
+
+class S3Fixture:
+    def __init__(self):
+        self.versioning = "Enabled"
+        self.objects = {}
+        self.gets = []
+        self.deletes = []
+        self.fail_manifest_delete = False
+
+    def get_bucket_versioning(self, **kwargs):
+        return {"Status": self.versioning}
+
+    def generate_presigned_url(self, operation, **kwargs):
+        assert kwargs["ExpiresIn"] == 300
+        if operation == "put_object":
+            assert kwargs["HttpMethod"] == "PUT" and kwargs["Params"]["ChecksumSHA256"]
+        else:
+            assert operation == "get_object" and kwargs["HttpMethod"] == "GET"
+            assert kwargs["Params"]["VersionId"]
+        return "https://s3.fixture/" + kwargs["Params"]["Key"]
+
+    def head_object(self, **kwargs):
+        if (kwargs["Bucket"], kwargs["Key"], kwargs["VersionId"]) not in self.objects:
+            raise ClientError({"Error": {"Code": "404", "Message": "Missing version"}}, "HeadObject")
+        return {"VersionId": kwargs["VersionId"]}
+
+    def delete_object(self, **kwargs):
+        if self.fail_manifest_delete and kwargs["Key"].endswith("/manifest"):
+            raise ClientError({"Error": {"Code": "InternalError", "Message": "Injected failure"}}, "DeleteObject")
+        self.deletes.append((kwargs["Bucket"], kwargs["Key"], kwargs["VersionId"]))
+        self.objects.pop(self.deletes[-1], None)
+        return {}
+
+    def get_object(self, **kwargs):
+        assert kwargs["ChecksumMode"] == "ENABLED"
+        self.gets.append((kwargs["Bucket"], kwargs["Key"], kwargs["VersionId"]))
+        content = self.objects[(kwargs["Bucket"], kwargs["Key"], kwargs["VersionId"])]
+        return {"Body": io.BytesIO(content), "VersionId": kwargs["VersionId"], "ETag": '"untrusted-etag"'}
+
+
+def fixture(archive_name="lessons.jsonl"):
+    data = b'{"provenance":"owner-approved"}\n'
+    tar = io.BytesIO()
+    with tarfile.open(fileobj=tar, mode="w") as output:
+        item = tarfile.TarInfo(archive_name)
+        item.size = len(data)
+        output.addfile(item, io.BytesIO(data))
+    archive = tar.getvalue()
+    manifest = json.dumps(
+        {
+            "format": 1,
+            "crew_version": "0.8.0",
+            "archive_sha256": hashlib.sha256(archive).hexdigest(),
+            "files": {archive_name: {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}},
+        }
+    ).encode()
+    return archive, manifest
+
+
+def prepared(archive_name="lessons.jsonl"):
+    s3 = S3Fixture()
+    adapter = VersionedCheckpointObjects(s3, "fixture-bucket")
+    checkpoint = CrewCheckpoint(id="candidate", owner_key="a" * 52)
+    archive, manifest = fixture(archive_name)
+    objects = {}
+    for label, content in (("archive", archive), ("manifest", manifest)):
+        objects[label] = {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}
+    grant = adapter.grant(checkpoint, objects)
+    for label, content in (("archive", archive), ("manifest", manifest)):
+        setattr(checkpoint, label + "_bucket", grant[label]["bucket"])
+        setattr(checkpoint, label + "_key", grant[label]["key"])
+        setattr(checkpoint, label + "_sha256", objects[label]["sha256"])
+        setattr(checkpoint, label + "_size", len(content))
+        objects[label].update(bucket=grant[label]["bucket"], key=grant[label]["key"], version_id="first")
+        s3.objects[(grant[label]["bucket"], grant[label]["key"], "first")] = content
+    return adapter, s3, checkpoint, objects, grant
+
+
+def test_checks_both_exact_versions_and_full_content_not_etag():
+    adapter, s3, checkpoint, objects, grant = prepared()
+    s3.objects[(grant["archive"]["bucket"], grant["archive"]["key"], "latest")] = b"wrong content"
+    adapter.verify(checkpoint, objects)
+    assert s3.gets == [("fixture-bucket", grant[label]["key"], "first") for label in ("archive", "manifest")]
+    assert grant["archive"]["headers"].get("x-amz-checksum-sha256")
+    objects["archive"]["version_id"] = "latest"
+    with pytest.raises(InvalidCheckpointObjectsError, match="hash"):
+        adapter.verify(checkpoint, objects)
+
+
+def test_partial_upload_corruption_and_wrong_reference_never_verify():
+    adapter, s3, checkpoint, objects, grant = prepared()
+    s3.objects[(grant["manifest"]["bucket"], grant["manifest"]["key"], "first")] = b"broken manifest"
+    with pytest.raises(InvalidCheckpointObjectsError, match="hash"):
+        adapter.verify(checkpoint, objects)
+    objects["archive"]["key"] = "crew-checkpoints/another-owner/candidate/archive"
+    with pytest.raises(InvalidCheckpointObjectsError, match="unrecorded"):
+        adapter.verify(checkpoint, objects)
+
+
+def test_even_matching_malicious_archive_path_is_refused():
+    adapter, _, checkpoint, objects, _ = prepared("../outside")
+    with pytest.raises(InvalidCheckpointObjectsError, match="unsafe"):
+        adapter.verify(checkpoint, objects)
+
+
+def test_disabled_bucket_versioning_fails_before_grants():
+    s3 = S3Fixture()
+    s3.versioning = "Suspended"
+    with pytest.raises(InvalidCheckpointObjectsError, match="versioned"):
+        VersionedCheckpointObjects(s3, "fixture-bucket").grant(
+            CrewCheckpoint(id="candidate", owner_key="a" * 52), {label: {"sha256": "a" * 64, "size": 12} for label in ("archive", "manifest")}
+        )
+
+
+def test_late_helper_put_cannot_erase_accepted_s3_version():
+    import base64
+
+    import boto3
+    from moto import mock_aws
+
+    archive, manifest = fixture()
+    checkpoint = CrewCheckpoint(id="accepted", owner_key="a" * 52)
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="fixture-bucket")
+        s3.put_bucket_versioning(Bucket="fixture-bucket", VersioningConfiguration={"Status": "Enabled"})
+        signed = []
+        presign = s3.generate_presigned_url
+
+        def signed_url(operation, **kwargs):
+            signed.append((operation, kwargs["HttpMethod"]))
+            return presign(operation, **kwargs)
+
+        s3.generate_presigned_url = signed_url
+        adapter = VersionedCheckpointObjects(s3, "fixture-bucket")
+        uploads = {
+            label: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}
+            for label, content in (("archive", archive), ("manifest", manifest))
+        }
+        grants = adapter.grant(checkpoint, uploads)
+        assert signed == [("put_object", "PUT"), ("put_object", "PUT")]
+        receipts = {}
+        for label, content in (("archive", archive), ("manifest", manifest)):
+            item = grants[label]
+            checksum = base64.b64encode(bytes.fromhex(uploads[label]["sha256"])).decode()
+            accepted = s3.put_object(Bucket=item["bucket"], Key=item["key"], Body=content, ChecksumSHA256=checksum)
+            for field in ("bucket", "key", "sha256", "size"):
+                setattr(checkpoint, f"{label}_{field}", item[field] if field in item else uploads[label][field])
+            receipts[label] = {**uploads[label], "bucket": item["bucket"], "key": item["key"], "version_id": accepted["VersionId"]}
+        adapter.verify(checkpoint, receipts)
+        late = s3.put_object(Bucket=grants["archive"]["bucket"], Key=grants["archive"]["key"], Body=b"late-put")
+        assert late["VersionId"] != receipts["archive"]["version_id"]
+        assert (
+            s3.get_object(Bucket=grants["archive"]["bucket"], Key=grants["archive"]["key"], VersionId=receipts["archive"]["version_id"])[
+                "Body"
+            ].read()
+            == archive
+        )
+        adapter.verify(checkpoint, receipts)
+        assert all(grants[label]["url"].startswith("https://") for label in grants)
+        assert all(grants[label]["headers"].get("x-amz-checksum-sha256") for label in grants)
+
+
+def test_retention_removes_only_recorded_versions_and_retry_keeps_newer_versions():
+    import base64
+
+    import boto3
+    from botocore.exceptions import ClientError
+    from moto import mock_aws
+
+    archive, manifest = fixture()
+    checkpoint = CrewCheckpoint(id="retained", owner_key="a" * 52)
+    with mock_aws():
+        s3 = boto3.client("s3", region_name="us-east-1")
+        s3.create_bucket(Bucket="fixture-bucket")
+        s3.put_bucket_versioning(Bucket="fixture-bucket", VersioningConfiguration={"Status": "Enabled"})
+        adapter = VersionedCheckpointObjects(s3, "fixture-bucket")
+        uploads = {
+            label: {"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)}
+            for label, content in (("archive", archive), ("manifest", manifest))
+        }
+        grants = adapter.grant(checkpoint, uploads)
+        versions = {}
+        for label, content in (("archive", archive), ("manifest", manifest)):
+            item = grants[label]
+            checksum = base64.b64encode(bytes.fromhex(uploads[label]["sha256"])).decode()
+            versions[label] = s3.put_object(Bucket=item["bucket"], Key=item["key"], Body=content, ChecksumSHA256=checksum)["VersionId"]
+            for field in ("bucket", "key"):
+                setattr(checkpoint, f"{label}_{field}", item[field])
+            setattr(checkpoint, f"{label}_version_id", versions[label])
+        late = s3.put_object(Bucket="fixture-bucket", Key=grants["archive"]["key"], Body=b"newer-local")
+        adapter.delete_recorded(checkpoint)
+        adapter.delete_recorded(checkpoint)
+        with pytest.raises(ClientError) as error:
+            s3.get_object(Bucket="fixture-bucket", Key=grants["archive"]["key"], VersionId=versions["archive"])
+        assert error.value.response["Error"]["Code"] in ("NoSuchVersion", "NoSuchKey", "404")
+        assert s3.get_object(Bucket="fixture-bucket", Key=grants["archive"]["key"], VersionId=late["VersionId"])["Body"].read() == b"newer-local"

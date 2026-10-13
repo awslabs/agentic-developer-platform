@@ -220,7 +220,7 @@ test('role-free Crew accounts reject role annotations and secret references', ()
   const load = (name: string): any[] => yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s', name), 'utf8'));
   const [policy, binding] = load('chat-crew-service-account-admission.yaml');
   const accounts = load('chat-crew-service-accounts.yaml');
-  expect(accounts.map(account => account.metadata.name)).toEqual(['adp-crew-pod', 'adp-crew-checkpoint-helper']);
+  expect(accounts.map(account => account.metadata.name)).toEqual(['adp-crew-pod', 'adp-crew-checkpoint-helper', 'adp-crew-restore-helper']);
   for (const account of accounts) {
     expect(account.automountServiceAccountToken).toBe(false);
     expect(account.metadata.annotations).toBeUndefined();
@@ -276,6 +276,30 @@ test('helper admission accepts only a separate, uncredentialed checkpoint worklo
   const supervisor: any = yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s/chat-supervisor-pod-policy.yaml'), 'utf8'))[0];
   expect(supervisor.spec.validations[0].expression.replace(/\s+/g, ' ').trim()).toBe(SUPERVISOR_POD_EXPRESSION);
   expect(SUPERVISOR_POD_EXPRESSION).toContain("object.spec.serviceAccountName == 'adp-crew-checkpoint-helper'");
+});
+
+test('restore pod requires its own supervisor-approved writable claim and scoped identity', () => {
+  const load = (name: string): any[] => yaml.loadAll(readFileSync(resolve(__dirname, '../../k8s', name), 'utf8'));
+  const [restore, binding] = load('chat-crew-restore-admission.yaml');
+  const [capture] = load('chat-crew-helper-admission.yaml');
+  const expressions: string = restore.spec.validations.map((rule: any) => rule.expression).join(' ');
+  const captureExpressions: string = capture.spec.validations.map((rule: any) => rule.expression).join(' ');
+  expect(expressions).toContain("object.spec.serviceAccountName == 'adp-crew-restore-helper'");
+  expect(expressions).toContain("request.userInfo.username == 'system:serviceaccount:adp-gateway-agents:adp-chat-supervisor'");
+  expect(expressions).toContain("v.persistentVolumeClaim.claimName == 'crew-home-' + object.metadata.labels['adp.io/owner-key']");
+  expect(expressions).toContain('v.persistentVolumeClaim.readOnly == false');
+  expect(expressions).toContain("m.mountPath == '/mnt/crew' && m.readOnly == false");
+  expect(expressions).toContain("serviceAccountToken.audience == 'adp-checkpoint-restore'");
+  expect(expressions).toContain("object.spec.containers[0].command == ['/app/chat-checkpoint-restore']");
+  expect(expressions).not.toContain('hostPath');
+  expect(captureExpressions).toContain('v.persistentVolumeClaim.readOnly == true');
+  expect(binding.spec.policyName).toBe('adp-crew-restore-helper-template');
+  expect(SUPERVISOR_POD_EXPRESSION).toContain("object.spec.serviceAccountName == 'adp-crew-restore-helper'");
+  const [network] = load('chat-crew-restore-egress.yaml');
+  expect(network.spec.podSelector.matchLabels).toEqual({ 'adp.io/crew-restore-helper': 'true' });
+  expect(network.spec.policyTypes).toEqual(['Ingress', 'Egress']);
+  const [s3] = load('chat-crew-restore-s3-egress.yaml');
+  expect(s3.spec.podSelector.matchLabels).toEqual(network.spec.podSelector.matchLabels);
 });
 
 test('template ignores injected pod authority, service account, mounts and environment', () => {

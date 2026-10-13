@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import secrets
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select, text, update
@@ -73,10 +74,25 @@ class CrewExecutorInventory:
                         CrewExecutor.tenant_id == tenant_id, CrewExecutor.user_id == user_id
                     )
                 )
+                previous_checkpoint_id = None
+                if generation > 1:
+                    previous_checkpoint_id = await session.scalar(
+                        select(CrewExecutor.latest_verified_checkpoint_id).where(
+                            CrewExecutor.tenant_id == tenant_id, CrewExecutor.user_id == user_id, CrewExecutor.generation == generation - 1
+                        )
+                    )
                 insert = pg_insert if dialect == "postgresql" else sqlite_insert
                 statement = (
                     insert(CrewExecutor)
-                    .values(tenant_id=tenant_id, user_id=user_id, target_kind="eks-pod", state="provisioning", generation=generation)
+                    .values(
+                        tenant_id=tenant_id,
+                        user_id=user_id,
+                        target_kind="eks-pod",
+                        state="provisioning",
+                        generation=generation,
+                        owner_key=secrets.token_hex(26),
+                        latest_verified_checkpoint_id=previous_checkpoint_id,
+                    )
                     .on_conflict_do_nothing(index_elements=["tenant_id", "user_id"], index_where=text("state <> 'deleted'"))
                 )
                 await session.execute(statement)
