@@ -117,3 +117,40 @@ class WorkerRolloutTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+
+class ConflictingFake(Fake):
+    """The first patch loses the optimistic lock, as a reconciling DaemonSet does."""
+
+    def __init__(self, failures):
+        super().__init__()
+        self.failures = failures
+        self.gets = 0
+        self.worker['spec']['jobTargetRef']['template']['spec']['containers'][0]['name'] = 'agent-worker'
+
+    def get(self, namespace, kind, name):
+        self.gets += 1
+        return super().get(namespace, kind, name)
+
+    def patch(self, namespace, kind, obj, changes):
+        if self.failures:
+            self.failures -= 1
+            raise m.subprocess.CalledProcessError(1, ['kubectl', 'patch'])
+        super().patch(namespace, kind, obj, changes)
+
+
+class PatchConflictTests(unittest.TestCase):
+    def test_lost_optimistic_lock_is_retried_with_a_fresh_read(self):
+        rollout = ConflictingFake(failures=2)
+        with patch.object(m.time, 'sleep'):
+            rollout.image('scaledjob', 'agent-scaledjob', 'agent-worker', REGISTRY + '@' + NEW)
+        self.assertEqual(rollout.gets, 3)
+        self.assertEqual([e for e in rollout.events if e[0] == 'patch'][0][1], 'scaledjob')
+
+    def test_persistent_conflict_still_fails(self):
+        rollout = ConflictingFake(failures=99)
+        with patch.object(m.time, 'sleep'):
+            with self.assertRaises(m.subprocess.CalledProcessError):
+                rollout.image('scaledjob', 'agent-scaledjob', 'agent-worker', REGISTRY + '@' + NEW)
+        self.assertEqual(rollout.gets, m.Rollout.PATCH_ATTEMPTS)

@@ -9,6 +9,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 
 KEYS = ('AGENT_WORKER_IMAGE_DIGESTS', 'ADP_TASK_WORKER_IMAGE_DIGESTS')
 
@@ -47,20 +48,35 @@ class Rollout:
         patch = [{'op': 'test', 'path': '/metadata/resourceVersion', 'value': obj['metadata']['resourceVersion']}, *changes]
         self.kube(namespace, 'patch', kind, obj['metadata']['name'], '--type=json', '-p', json.dumps(patch))
 
+    # The optimistic lock (`test` on metadata.resourceVersion) protects against
+    # overwriting a concurrent change, but a DaemonSet or Deployment bumps its
+    # resourceVersion on every status update (a node joining is enough), so the
+    # first attempt can lose the race through no fault of ours. Re-read and retry
+    # the same intent a bounded number of times before giving up.
+    PATCH_ATTEMPTS = 5
+
     def image(self, kind, name, container, image):
-        obj = self.get('adp-agents', kind, name)
-        if obj is None:
+        for attempt in range(1, self.PATCH_ATTEMPTS + 1):
+            obj = self.get('adp-agents', kind, name)
+            if obj is None:
+                if kind == 'scaledjob':
+                    raise RuntimeError('Worker ScaledJob is missing; install webhook ingress first')
+                return
+            base = '/spec/jobTargetRef/template/spec' if kind == 'scaledjob' else '/spec/template/spec'
+            spec = obj['spec']['jobTargetRef']['template']['spec'] if kind == 'scaledjob' else obj['spec']['template']['spec']
+            index = next(i for i, value in enumerate(spec['containers']) if value['name'] == container)
+            changes = [{'op': 'replace', 'path': f'{base}/containers/{index}/image', 'value': image}]
             if kind == 'scaledjob':
-                raise RuntimeError('Worker ScaledJob is missing; install webhook ingress first')
-            return
-        base = '/spec/jobTargetRef/template/spec' if kind == 'scaledjob' else '/spec/template/spec'
-        spec = obj['spec']['jobTargetRef']['template']['spec'] if kind == 'scaledjob' else obj['spec']['template']['spec']
-        index = next(i for i, value in enumerate(spec['containers']) if value['name'] == container)
-        changes = [{'op': 'replace', 'path': f'{base}/containers/{index}/image', 'value': image}]
-        if kind == 'scaledjob':
-            # KEDA's default rollout deletes existing jobs. Preserve those jobs.
-            changes.append({'op': 'add', 'path': '/spec/rollout', 'value': {**obj['spec'].get('rollout', {}), 'strategy': 'gradual'}})
-        self.patch('adp-agents', kind, obj, changes)
+                # KEDA's default rollout deletes existing jobs. Preserve those jobs.
+                changes.append({'op': 'add', 'path': '/spec/rollout', 'value': {**obj['spec'].get('rollout', {}), 'strategy': 'gradual'}})
+            try:
+                self.patch('adp-agents', kind, obj, changes)
+                return
+            except subprocess.CalledProcessError:
+                if attempt == self.PATCH_ATTEMPTS:
+                    raise
+                print(f'{kind}/{name} changed while patching (attempt {attempt}); re-reading and retrying', file=sys.stderr)
+                time.sleep(attempt)
 
     def terraform_vars(self):
         release = self.release()
