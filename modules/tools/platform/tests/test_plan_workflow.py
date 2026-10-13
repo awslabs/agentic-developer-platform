@@ -38,24 +38,27 @@ class PlanWorkflowTests(unittest.TestCase):
         self.assertEqual(upload["with"]["if-no-files-found"], "error")
         self.assertEqual(upload["with"]["retention-days"], 7)
 
-    def test_plan_artifact_requires_single_gateway_and_key_without_targets_or_cognito(self):
+    def test_plan_artifact_requires_target_count_matching_interceptor_configuration(self):
         plan = next(step for step in self.job["steps"] if step.get("name") == "Validate and plan against the existing dev state")
-        expression = re.search(r"terraform show -json .*?\| jq -e '(.*?)' > ", plan["run"], re.DOTALL).group(1)
+        expression = re.search(r"terraform show -json .*?\| jq -e --argjson expected_targets \"\$expected_targets\" '(.*?)' > ", plan["run"], re.DOTALL).group(1)
         resource_types = ["aws_bedrockagentcore_gateway", "aws_kms_key", "aws_iam_role"]
-        for types, expected in [
-            (resource_types, True),
-            ([], False),
-            (resource_types + ["aws_bedrockagentcore_gateway"], False),
-            (resource_types + ["aws_bedrockagentcore_gateway_target"], False),
-            (resource_types + ["aws_cognito_user_pool"], False),
+        for types, expected_targets, expected in [
+            (resource_types, 0, True),
+            (resource_types + ["aws_bedrockagentcore_gateway_target"] * 3, 3, True),
+            ([], 0, False),
+            (resource_types + ["aws_bedrockagentcore_gateway"], 0, False),
+            (resource_types + ["aws_bedrockagentcore_gateway_target"], 0, False),
+            (resource_types + ["aws_bedrockagentcore_gateway_target"] * 2, 3, False),
+            (resource_types + ["aws_cognito_user_pool"], 0, False),
         ]:
             with self.subTest(types=types):
                 fixture = {"planned_values": {"root_module": {"resources": [{"type": kind} for kind in types]}}}
-                result = subprocess.run(["jq", "-e", expression], input=json.dumps(fixture), capture_output=True, text=True)
+                result = subprocess.run(["jq", "-e", "--argjson", "expected_targets", str(expected_targets), expression], input=json.dumps(fixture), capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, expected, result.stderr)
-        missing_plan = subprocess.run(["jq", "-e", expression], input="{}", capture_output=True, text=True)
+        missing_plan = subprocess.run(["jq", "-e", "--argjson", "expected_targets", "0", expression], input="{}", capture_output=True, text=True)
         self.assertNotEqual(missing_plan.returncode, 0)
         self.assertIn('test -s "$RUNNER_TEMP/tools-platform-plan.json"', plan["run"])
+        self.assertIn('if (.interceptor_lambda_arn // "") == "" then 0 else 3 end', plan["run"])
 
     def test_evidence_retains_runner_identity_before_planning_role_replaces_credentials(self):
         steps = self.job["steps"]

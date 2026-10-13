@@ -19,6 +19,39 @@ and fresh-install tests exercise the CLI, but neither the published installer no
 façade has been verified for laptops here. The commands below require an authorized gateway release;
 `claude mcp list` and live tool results still need client and L1 acceptance checks.
 
+### Gateway Lambda tools (source checkpoint, not live availability)
+
+The single user/workload gateway now has source-level Lambda target schemas for
+`websearch___search`, public `code_interpreter___*` and `browser___*`. The façade maps
+the public interpreter name to AgentCore's `code-interpreter___*` name. The separate
+Web Search connector gateway is an upstream provider, not a second sign-in. A
+verified search forwards the query to that provider and returns the original
+user/tenant receipt; local tests use a synthetic provider response. The façade's
+signed decision reaches the Lambda through the interceptor and cannot be replaced
+by a client-supplied principal. Existing Task REST routes remain in place.
+
+Search now records its signed, owner-bound request before calling the connector; retries
+return the original result or truthful unknown state without repeating a query. Interpreter
+Gateway start, execute and read-only result polling now bind provider IDs to owned sessions
+and retain unknown outcomes after lost responses. Read-only result polling uses the original
+execute `request_id` and provider task ID, not a new request ID. Bounded interpreter file reads keep a
+recoverable byte hash; close fences new work before stopping the owned provider and reports
+termination only after confirmation. The Browser Gateway route now claims owner-bound
+start, step, inspect and close operations before FIFO dispatch. The consumer checks the
+signed, short-lived assertion again before dispatch, fences the current session and view,
+and stores bounded JSON evidence with a SHA-256 receipt. Polling reads the existing
+operation; an interrupted action or unconfirmed stop remains unknown, not replayed or
+mistaken for provider termination. The original Task REST browser route is unchanged.
+The façade now binds an interpreter session across its tool names using the original
+owner, run and initially visible grants, while reauthorizing each new paid operation. A
+browser session likewise retains its initial operation grants while checking each new
+call's authority. Lost responses can be polled without rerunning code or browser actions.
+Browser Gateway admission must fail closed by default and remain off until independently verified
+live revocation and owned cleanup reconcile expiry, ambiguous starts and interrupted
+closes. The consumer's signed-assertion check alone is not a fresh live-grant check.
+These behaviors and deployed `tools/list`/search results still require a protected
+release and live evaluation. An `unknown` receipt is not permission to replay paid work.
+
 The [gateway foundation pipeline](architecture.md#gateway-foundation-pipeline-tls-c02) is a separate
 deployment step: PRs plan the AgentCore gateway without applying; reviewed main pushes deploy to dev,
 and production requires a protected dispatch. A release records the single internal gateway URL, ARN,

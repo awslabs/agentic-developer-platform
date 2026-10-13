@@ -1,0 +1,394 @@
+"""Provider-backed interpreter session and execution claims survive retries."""
+
+import base64
+import hashlib
+import json
+import time
+
+import boto3
+import pytest
+from fastapi import HTTPException
+from moto import mock_aws
+
+from agentcore_tools.gateway_interpreter import GatewayInterpreter, GatewayInterpreterReconciler
+
+EXECUTION_ID = "00000000-0000-4000-8000-000000000001"
+START_ID = "00000000-0000-4000-8000-000000000002"
+EXECUTE_ID = "00000000-0000-4000-8000-000000000003"
+CLAIMS = {"principal": {"tenant_id": "tenant-one", "user_id": "user-one", "team_id": "team-one"},
+          "receipt_id": "receipt-one"}
+
+
+class Provider:
+    def __init__(self):
+        self.calls = []
+        self.fail_start = False
+        self.fail_execution = False
+        self.fail_file = False
+        self.refuse_file = False
+        self.fail_stop = False
+        self.file_bytes = b"42\n"
+        self.outcome = {"taskStatus": "completed", "stdout": "42\n", "stderr": "", "exitCode": 0}
+
+    def start_code_interpreter_session(self, **kwargs):
+        self.calls.append(("start", kwargs))
+        if self.fail_start:
+            raise TimeoutError("start response lost")
+        return {"sessionId": "private-session"}
+
+    def invoke_code_interpreter(self, **kwargs):
+        self.calls.append((kwargs["name"], kwargs))
+        if kwargs["name"] == "startCommandExecution" and self.fail_execution:
+            raise TimeoutError("execution response lost")
+        if kwargs["name"] == "executeCommand" and self.fail_file:
+            raise TimeoutError("file response lost")
+        if kwargs["name"] == "executeCommand" and self.refuse_file:
+            return {"stream": iter([{"result": {"isError": True}}])}
+        content = {"startCommandExecution": {"taskId": "private-execution"},
+                   "getTask": self.outcome,
+                   "executeCommand": {"stdout": json.dumps({"encoding": "base64",
+                       "data": base64.b64encode(self.file_bytes).decode()})}}[kwargs["name"]]
+        return {"stream": iter([{"result": {"structuredContent": content}}])}
+
+    def stop_code_interpreter_session(self, **kwargs):
+        self.calls.append(("stop", kwargs))
+        if self.fail_stop:
+            raise TimeoutError("stop response lost")
+        return {}
+
+
+@pytest.fixture
+def interpreter(monkeypatch):
+    with mock_aws():
+        client = boto3.client("dynamodb", region_name="us-east-1")
+        client.create_table(TableName="interpreter-ops", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "event_id", "KeyType": "HASH"},
+                       {"AttributeName": "arrived_at", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "event_id", "AttributeType": "S"},
+                                  {"AttributeName": "arrived_at", "AttributeType": "S"},
+                                  {"AttributeName": "cleanup_partition", "AttributeType": "S"},
+                                  {"AttributeName": "next_cleanup_at", "AttributeType": "N"}],
+            GlobalSecondaryIndexes=[{"IndexName": "cleanup-due", "KeySchema": [
+                {"AttributeName": "cleanup_partition", "KeyType": "HASH"},
+                {"AttributeName": "next_cleanup_at", "KeyType": "RANGE"}],
+                "Projection": {"ProjectionType": "ALL"}}])
+        monkeypatch.setenv("ADP_TOOLS_TABLE", "interpreter-ops")
+        monkeypatch.setenv("ADP_CODE_INTERPRETER_ID", "CodeInterpreterExample-0123456789")
+        yield GatewayInterpreter(client, Provider())
+
+
+def start_args():
+    return {"execution_id": EXECUTION_ID, "request_id": START_ID}
+
+
+def execute_args(session_id):
+    return {"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID, "session_id": session_id,
+            "code": "print(42)", "language": "python"}
+
+
+@pytest.mark.parametrize(("events", "expected"), [
+    ([{"result": {"isError": True, "content": [{"type": "text", "text": "private provider detail"}]}}], "failed"),
+    ([], "unknown"),
+    ([{"unexpected": "event"}], "unknown"),
+    ([{"result": {"structuredContent": {"unexpected": "response"}}}], "unknown"),
+])
+def test_execute_rejection_is_terminal_but_inconclusive_responses_stay_unknown(interpreter, monkeypatch,
+                                                                             events, expected):
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = execute_args(start["session_id"])
+    calls = []
+
+    def invoke(**kwargs):
+        calls.append(kwargs)
+        return {"stream": iter(events)}
+
+    monkeypatch.setattr(interpreter.provider, "invoke_code_interpreter", invoke)
+    receipt = interpreter.execute(args, CLAIMS, lambda: (CLAIMS, args))
+    assert receipt["status"] == expected
+    assert "provider_id" not in receipt
+    if expected == "failed":
+        assert receipt["result"] == {"status": "failed", "error": "provider_refused"}
+        assert "private provider detail" not in json.dumps(receipt)
+    restarted = GatewayInterpreter(interpreter.client, interpreter.provider)
+    assert restarted.operation_get({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID}, CLAIMS) == receipt
+    assert restarted.execute(args, CLAIMS, lambda: (CLAIMS, args)) == receipt
+    assert len(calls) == 1
+    with pytest.raises(HTTPException) as foreign:
+        restarted.operation_get({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID},
+            {**CLAIMS, "principal": {**CLAIMS["principal"], "user_id": "foreign"}})
+    assert foreign.value.status_code == 404
+
+
+def test_start_execute_restart_poll_and_hash(interpreter):
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    assert start["status"] == "confirmed" and len(start["session_id"]) == 64
+    assert interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args())) == start
+    args = execute_args(start["session_id"])
+    submitted = interpreter.execute(args, CLAIMS, lambda: (CLAIMS, args))
+    assert submitted["status"] == "pending" and submitted["provider_id"] == "private-execution"
+    restarted = GatewayInterpreter(interpreter.client, interpreter.provider)
+    assert restarted.execute(args, CLAIMS, lambda: (CLAIMS, args)) == submitted
+    assert restarted.operation_get({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID}, CLAIMS) == submitted
+    outcome = restarted.result({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID,
+                                "session_id": start["session_id"], "provider_id": submitted["provider_id"]}, CLAIMS)
+    assert outcome["status"] == "confirmed"
+    assert outcome["result"] == {"status": "completed", "stdout": "42\n", "stderr": "", "exitCode": 0}
+    assert outcome["content_sha256"] == hashlib.sha256(
+        interpreter._read(CLAIMS, EXECUTION_ID, "CODE_OP#" + EXECUTE_ID)["result_json"]["S"].encode()).hexdigest()
+    assert [name for name, _ in interpreter.provider.calls] == ["start", "startCommandExecution", "getTask"]
+    interpreter.client.update_item(TableName="interpreter-ops",
+        Key=interpreter._key(CLAIMS, EXECUTION_ID, "CODE_SESSION"),
+        UpdateExpression="SET deadline_at = :past", ExpressionAttributeValues={":past": {"N": "1"}})
+    assert restarted.execute(args, CLAIMS, lambda: (CLAIMS, args)) == outcome
+    with pytest.raises(HTTPException) as expired:
+        restarted.execute({**args, "request_id": "00000000-0000-4000-8000-000000000004"},
+            CLAIMS, lambda: (CLAIMS, args))
+    assert expired.value.status_code == 409
+    with pytest.raises(HTTPException) as changed:
+        restarted.execute({**args, "code": "print(43)"}, CLAIMS, lambda: (CLAIMS, args))
+    assert changed.value.status_code == 409
+    with pytest.raises(HTTPException) as foreign:
+        restarted.operation_get({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID},
+            {**CLAIMS, "principal": {**CLAIMS["principal"], "user_id": "user-two"}})
+    assert foreign.value.status_code == 404
+    with pytest.raises(HTTPException) as wrong_provider:
+        restarted.result({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID,
+            "session_id": start["session_id"], "provider_id": "foreign"}, CLAIMS)
+    assert wrong_provider.value.status_code == 404
+
+
+def test_ambiguous_start_and_execution_are_never_replayed(interpreter):
+    interpreter.provider.fail_start = True
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    assert start["status"] == "unknown"
+    resumed = GatewayInterpreter(interpreter.client, interpreter.provider)
+    interpreter.provider.fail_start = False
+    assert resumed.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args())) == start
+    assert [name for name, _ in interpreter.provider.calls] == ["start"]
+
+
+def test_ambiguous_execute_cannot_be_retried_to_obtain_new_provider_id(interpreter):
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = execute_args(start["session_id"])
+    interpreter.provider.fail_execution = True
+    first = interpreter.execute(args, CLAIMS, lambda: (CLAIMS, args))
+    assert first["status"] == "unknown" and "provider_id" not in first
+    interpreter.provider.fail_execution = False
+    resumed = GatewayInterpreter(interpreter.client, interpreter.provider)
+    assert resumed.execute(args, CLAIMS, lambda: (CLAIMS, args)) == first
+    assert [name for name, _ in interpreter.provider.calls] == ["start", "startCommandExecution"]
+
+
+def test_provider_failure_remains_truthful(interpreter):
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = execute_args(start["session_id"])
+    submitted = interpreter.execute(args, CLAIMS, lambda: (CLAIMS, args))
+    interpreter.provider.outcome = {"taskStatus": "failed", "stdout": "", "stderr": "bad code", "exitCode": 1}
+    result = interpreter.result({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID,
+        "session_id": start["session_id"], "provider_id": submitted["provider_id"]}, CLAIMS)
+    assert result["result"] == {"status": "failed", "stdout": "", "stderr": "bad code", "exitCode": 1}
+    interpreter.provider.outcome = {"taskStatus": "completed"}
+    assert interpreter.operation_get({"execution_id": EXECUTION_ID, "request_id": EXECUTE_ID}, CLAIMS) == result
+
+
+FILE_ID = "00000000-0000-4000-8000-000000000005"
+
+
+def file_args(session_id, path="/tmp/example.txt"):
+    return {"execution_id": EXECUTION_ID, "request_id": FILE_ID,
+            "session_id": session_id, "path": path}
+
+
+def test_file_recovery_retains_bytes_hash_and_owned_close(interpreter):
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = file_args(start["session_id"])
+    found = interpreter.file(args, CLAIMS, lambda: (CLAIMS, args))
+    assert found["status"] == "confirmed" and found["result"]["path"] == args["path"]
+    assert found["artifact"] == {"artifact_id": FILE_ID, "content_type": "application/octet-stream",
+                                  "content_sha256": hashlib.sha256(b"42\n").hexdigest(), "byte_length": 3}
+    command = interpreter.provider.calls[-1][1]["arguments"]["command"]
+    assert "O_NOFOLLOW" in command and "8193" in command and "ISREG" in command
+    restarted = GatewayInterpreter(interpreter.client, interpreter.provider)
+    artifact = restarted.artifact_read({"execution_id": EXECUTION_ID, "artifact_id": FILE_ID, "offset": 1}, CLAIMS)
+    assert artifact["sha256"] == found["artifact"]["content_sha256"]
+    assert base64.b64decode(artifact["data_base64"]) == b"2\n" and artifact["total_length"] == 3
+    assert restarted.operation_get({"execution_id": EXECUTION_ID, "request_id": FILE_ID}, CLAIMS) == found
+    before = list(interpreter.provider.calls)
+    assert restarted.file(args, CLAIMS, lambda: (CLAIMS, args)) == found
+    assert interpreter.provider.calls == before
+    with pytest.raises(HTTPException) as conflict:
+        restarted.file(file_args(start["session_id"], "/tmp/other.txt"), CLAIMS, lambda: (CLAIMS, args))
+    assert conflict.value.status_code == 409
+    with pytest.raises(HTTPException) as foreign:
+        restarted.artifact_read({"execution_id": EXECUTION_ID, "artifact_id": FILE_ID},
+            {**CLAIMS, "principal": {**CLAIMS["principal"], "user_id": "user-two"}})
+    assert foreign.value.status_code == 404
+    interpreter.provider.fail_stop = True
+    close_args = {"execution_id": EXECUTION_ID, "session_id": start["session_id"]}
+    pending = restarted.close(close_args, CLAIMS, lambda: (CLAIMS, close_args))
+    assert pending["status"] == "pending" and pending["termination_confirmed"] is False
+    interpreter.provider.fail_stop = False
+    confirmed = restarted.close(close_args, CLAIMS, lambda: (CLAIMS, close_args))
+    assert confirmed["status"] == "confirmed" and confirmed["termination_confirmed"] is True
+    assert restarted.close(close_args, CLAIMS, lambda: (CLAIMS, close_args)) == confirmed
+    assert interpreter.provider.calls[-1][0] == "stop"
+    assert [name for name, _ in interpreter.provider.calls].count("stop") == 2
+    assert restarted.artifact_read({"execution_id": EXECUTION_ID, "artifact_id": FILE_ID}, CLAIMS)["sha256"] == found["artifact"]["content_sha256"]
+    with pytest.raises(HTTPException) as closed:
+        restarted.file(file_args(start["session_id"], "/tmp/late.txt"), CLAIMS,
+            lambda: (CLAIMS, file_args(start["session_id"], "/tmp/late.txt")))
+    assert closed.value.status_code == 409
+
+
+def test_file_response_loss_and_oversized_file_do_not_replay(interpreter):
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = file_args(start["session_id"])
+    interpreter.provider.fail_file = True
+    lost = interpreter.file(args, CLAIMS, lambda: (CLAIMS, args))
+    assert lost["status"] == "unknown" and "artifact" not in lost
+    interpreter.provider.fail_file = False
+    assert GatewayInterpreter(interpreter.client, interpreter.provider).file(args, CLAIMS, lambda: (CLAIMS, args)) == lost
+    assert [name for name, _ in interpreter.provider.calls].count("executeCommand") == 1
+    with pytest.raises(HTTPException) as missing:
+        interpreter.artifact_read({"execution_id": EXECUTION_ID, "artifact_id": FILE_ID}, CLAIMS)
+    assert missing.value.status_code == 404
+    other = file_args(start["session_id"], "/tmp/big.txt")
+    other["request_id"] = "00000000-0000-4000-8000-000000000006"
+    interpreter.provider.file_bytes = b"a" * 8193
+    oversized = interpreter.file(other, CLAIMS, lambda: (CLAIMS, other))
+    assert oversized["status"] == "unknown" and "artifact" not in oversized
+    assert GatewayInterpreter(interpreter.client, interpreter.provider).file(other, CLAIMS,
+        lambda: (CLAIMS, other)) == oversized
+    assert [name for name, _ in interpreter.provider.calls].count("executeCommand") == 2
+
+
+def test_ambiguous_start_close_requires_provider_termination_evidence(interpreter):
+    interpreter.provider.fail_start = True
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    assert started["status"] == "unknown"
+    close_args = {"execution_id": EXECUTION_ID, "session_id": hashlib.sha256(
+        json.dumps([interpreter._key(CLAIMS, EXECUTION_ID, "CODE_SESSION")["event_id"]["S"], START_ID],
+            sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+    pending = interpreter.close(close_args, CLAIMS, lambda: (CLAIMS, close_args))
+    assert pending["status"] == "pending" and pending["termination_confirmed"] is False
+    assert [name for name, _ in interpreter.provider.calls] == ["start"]
+
+
+def test_known_file_failure_and_denied_close_do_not_claim_termination(interpreter):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = file_args(started["session_id"])
+    interpreter.provider.refuse_file = True
+    failed = interpreter.file(args, CLAIMS, lambda: (CLAIMS, args))
+    assert failed["status"] == "failed" and failed["result"] == {"status": "failed", "error": "provider_refused"}
+    assert "artifact" not in failed
+    interpreter.provider.refuse_file = False
+    assert GatewayInterpreter(interpreter.client, interpreter.provider).file(args, CLAIMS, lambda: (CLAIMS, args)) == failed
+    assert [name for name, _ in interpreter.provider.calls].count("executeCommand") == 1
+    close_args = {"execution_id": EXECUTION_ID, "session_id": started["session_id"]}
+    with pytest.raises(HTTPException) as refused:
+        interpreter.close(close_args, CLAIMS, lambda: ({}, {}))
+    assert refused.value.status_code == 403
+    assert "cleanup_state" not in interpreter._read(CLAIMS, EXECUTION_ID, "CODE_SESSION")
+    foreign = {**CLAIMS, "principal": {**CLAIMS["principal"], "user_id": "user-two"}}
+    with pytest.raises(HTTPException) as missing:
+        interpreter.close(close_args, foreign, lambda: (foreign, close_args))
+    assert missing.value.status_code == 404
+    assert [name for name, _ in interpreter.provider.calls].count("stop") == 0
+
+
+def test_independent_expiry_retries_owned_stop_without_losing_receipt(interpreter, monkeypatch):
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    key = interpreter._key(CLAIMS, EXECUTION_ID, "CODE_SESSION")
+    interpreter.client.update_item(TableName=interpreter.table, Key=key,
+        UpdateExpression="SET deadline_at = :past, next_cleanup_at = :past",
+        ExpressionAttributeValues={":past": {"N": "1"}})
+    interpreter.provider.fail_stop = True
+    reconciler = GatewayInterpreterReconciler(
+        GatewayInterpreter(interpreter.client, interpreter.provider), clock=lambda: 1000)
+    reconciler.run_once()
+    session = interpreter._read(CLAIMS, EXECUTION_ID, "CODE_SESSION")
+    assert session["cleanup_state"]["S"] == "closing"
+    assert session["provider_id"]["S"] == "private-session"
+    assert interpreter.operation_get({"execution_id": EXECUTION_ID, "request_id": START_ID}, CLAIMS)["receipt_id"] == start["receipt_id"]
+    with pytest.raises(HTTPException) as fenced:
+        interpreter.execute(execute_args(start["session_id"]), CLAIMS,
+            lambda: (CLAIMS, execute_args(start["session_id"])))
+    assert fenced.value.status_code == 409
+    interpreter.provider.fail_stop = False
+    monkeypatch.setenv("ADP_CODE_INTERPRETER_ID", "")
+    GatewayInterpreterReconciler(GatewayInterpreter(interpreter.client, interpreter.provider),
+        clock=lambda: 1060).run_once()
+    session = interpreter._read(CLAIMS, EXECUTION_ID, "CODE_SESSION")
+    assert session["cleanup_state"]["S"] == "closed"
+    assert "cleanup_partition" not in session
+    assert [name for name, _ in interpreter.provider.calls].count("stop") == 2
+    assert interpreter.provider.calls[-1][1]["codeInterpreterIdentifier"] == "CodeInterpreterExample-0123456789"
+
+
+def test_close_fences_inflight_execution_before_owned_stop(interpreter):
+    start = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = execute_args(start["session_id"])
+    close_args = {"execution_id": EXECUTION_ID, "session_id": start["session_id"]}
+    original = interpreter.provider.invoke_code_interpreter
+
+    def during_execute(**kwargs):
+        pending = interpreter.close(close_args, CLAIMS, lambda: (CLAIMS, close_args))
+        assert pending["status"] == "pending"
+        assert [name for name, _ in interpreter.provider.calls].count("stop") == 0
+        return original(**kwargs)
+
+    interpreter.provider.invoke_code_interpreter = during_execute
+    submitted = interpreter.execute(args, CLAIMS, lambda: (CLAIMS, args))
+    assert submitted["status"] == "pending"
+    with pytest.raises(HTTPException) as fenced:
+        interpreter.file({"execution_id": EXECUTION_ID, "request_id": FILE_ID,
+            "session_id": start["session_id"], "path": "/tmp/late.txt"}, CLAIMS, lambda: None)
+    assert fenced.value.status_code == 409
+    GatewayInterpreterReconciler(interpreter, clock=lambda: int(time.time()) + 1).run_once()
+    assert interpreter._read(CLAIMS, EXECUTION_ID, "CODE_SESSION")["cleanup_state"]["S"] == "closed"
+    assert [name for name, _ in interpreter.provider.calls].count("stop") == 1
+
+
+def test_ambiguous_start_remains_unconfirmed_on_independent_expiry(interpreter):
+    interpreter.provider.fail_start = True
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    assert started["status"] == "unknown"
+    interpreter.client.update_item(TableName=interpreter.table,
+        Key=interpreter._key(CLAIMS, EXECUTION_ID, "CODE_SESSION"),
+        UpdateExpression="SET deadline_at = :past, next_cleanup_at = :past",
+        ExpressionAttributeValues={":past": {"N": "1"}})
+    GatewayInterpreterReconciler(interpreter, clock=lambda: 1000).run_once()
+    result = interpreter.operation_get({"execution_id": EXECUTION_ID, "request_id": START_ID}, CLAIMS)
+    assert result["termination_confirmed"] is False and result["cleanup_status"] == "pending"
+    GatewayInterpreterReconciler(interpreter, clock=lambda: 1120).run_once()
+    row = interpreter._read(CLAIMS, EXECUTION_ID, "CODE_SESSION")
+    assert "cleanup_partition" not in row
+    assert interpreter.operation_get({"execution_id": EXECUTION_ID, "request_id": START_ID}, CLAIMS) == result
+    assert [name for name, _ in interpreter.provider.calls] == ["start"]
+
+
+def test_preindex_interrupted_close_can_be_resumed_and_reindexed(interpreter):
+    started = interpreter.start(start_args(), CLAIMS, lambda: (CLAIMS, start_args()))
+    args = {"execution_id": EXECUTION_ID, "session_id": started["session_id"]}
+    key = interpreter._key(CLAIMS, EXECUTION_ID, "CODE_SESSION")
+    interpreter.client.update_item(TableName=interpreter.table, Key=key,
+        UpdateExpression="SET cleanup_state = :closing REMOVE cleanup_partition, next_cleanup_at",
+        ExpressionAttributeValues={":closing": {"S": "closing"}})
+    interpreter.provider.fail_stop = True
+    assert interpreter.close(args, CLAIMS, lambda: (CLAIMS, args))["status"] == "pending"
+    assert interpreter._read(CLAIMS, EXECUTION_ID, "CODE_SESSION")["cleanup_partition"]["S"] == "due"
+    interpreter.provider.fail_stop = False
+    GatewayInterpreterReconciler(interpreter, clock=lambda: int(time.time()) + 1).run_once()
+    assert interpreter.close(args, CLAIMS, lambda: (CLAIMS, args))["termination_confirmed"] is True
+
+
+def test_scheduled_handler_runs_cleanup_without_a_gateway_assertion(monkeypatch):
+    from types import SimpleNamespace
+    from agentcore_tools import handler
+
+    observed = []
+    monkeypatch.setattr("agentcore_tools.gateway_interpreter.GatewayInterpreterReconciler",
+                        lambda: SimpleNamespace(run_once=lambda: observed.append("scheduled")))
+    assert handler.lambda_handler({"action": "reconcile-code-interpreter"},
+                                  SimpleNamespace(client_context=None)) == {"status": "ok"}
+    assert observed == ["scheduled"]

@@ -81,6 +81,10 @@ def _check_binding(claims, request, headers):
     if (not isinstance(headers.get("x-adp-tenant"), str)
             or headers["x-adp-tenant"] != claims["principal"]["tenant_id"]):
         return "tenant_mismatch"
+    if method == "tools/call" and "adp_assertion" in arguments:
+        if not isinstance(arguments["adp_assertion"], str) or arguments["adp_assertion"] != headers.get("x-adp-assertion"):
+            return "tool_mismatch"
+        arguments = {key: value for key, value in arguments.items() if key != "adp_assertion"}
     if (claims.get("method") != method or claims.get("tool") != tool
             or claims.get("arguments_sha256") != hashlib.sha256(_encoded(arguments)).hexdigest()):
         return "tool_mismatch"
@@ -145,8 +149,14 @@ def handler(event, context):
                 "transformedGatewayResponse": {**gateway_response, "body": body}
             }}
         LOGGER.info("Tool interceptor allowed: receipt=%s", claims["receipt_id"])
+        body = request["body"]
+        if body.get("method") == "tools/call" and body["params"]["name"].split("___", 1)[0] in {"websearch", "code-interpreter", "browser"}:
+            arguments = body["params"]["arguments"]
+            if "adp_assertion" in arguments:
+                return _deny(request, "tool_mismatch")
+            body = {**body, "params": {**body["params"], "arguments": {**arguments, "adp_assertion": headers["x-adp-assertion"]}}}
         return {"interceptorOutputVersion": "1.0", "mcp": {
-            "transformedGatewayRequest": {"body": request["body"]}
+            "transformedGatewayRequest": {"body": body}
         }}
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RuntimeError, BotoCoreError, ClientError):
         return _deny(request, "untrusted_assertion")

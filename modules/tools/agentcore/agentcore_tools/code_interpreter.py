@@ -24,6 +24,11 @@ HANDLE = r"^[a-f0-9]{64}$"
 PATH = re.compile(r"^/tmp/(?!\.{1,2}$)[A-Za-z0-9_.-]{1,100}$")
 
 
+class ProviderExecutionRefused(HTTPException):
+    def __init__(self):
+        super().__init__(502, "Provider execution refused")
+
+
 class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: str = Field(pattern=r"^1\.0$")
@@ -158,8 +163,12 @@ class CodeInterpreter:
         result = []
         byte_length = 0
         for event in response["stream"]:
-            if "result" not in event or event["result"].get("isError"):
+            if "result" not in event:
                 raise HTTPException(502, "Provider execution refused")
+            if event["result"].get("isError") is True:
+                raise ProviderExecutionRefused()
+            if event["result"].get("isError"):
+                raise HTTPException(502, "Unexpected provider response")
             byte_length += len(json.dumps(event["result"], default=lambda item: base64.b64encode(item).decode() if isinstance(item, bytes) else str(item)).encode())
             if byte_length > 20000:
                 raise HTTPException(413, "Provider output exceeds bound")

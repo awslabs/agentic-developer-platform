@@ -100,6 +100,22 @@ resource "aws_kms_key" "assertion" {
         Action    = ["kms:Verify", "kms:DescribeKey"]
         Resource  = "*"
       }
+      ] : [], var.interceptor_lambda_arn != "" ? [
+      {
+        Sid       = "VerifyFromSharedToolsOnly"
+        Effect    = "Allow"
+        Principal = { AWS = data.aws_lambda_function.shared_tools[0].role }
+        Action    = "kms:Verify"
+        Resource  = "*"
+      }
+      ] : [], var.tools_browser_consumer_role_arn != "" ? [
+      {
+        Sid       = "VerifyFromBrowserConsumerOnly"
+        Effect    = "Allow"
+        Principal = { AWS = var.tools_browser_consumer_role_arn }
+        Action    = "kms:Verify"
+        Resource  = "*"
+      }
       ] : [], var.credential_target_url != "" ? [
       {
         Sid       = "VerifyFromBrokerOnly"
@@ -150,7 +166,7 @@ resource "aws_iam_role_policy" "gateway_kms" {
 }
 
 resource "aws_iam_role_policy" "gateway_targets" {
-  count = length(var.targets) > 0 ? 1 : 0
+  count = length(local.tool_targets) > 0 ? 1 : 0
   name  = "adp-tools-gateway-targets"
   role  = aws_iam_role.gateway.id
   policy = jsonencode({
@@ -158,7 +174,7 @@ resource "aws_iam_role_policy" "gateway_targets" {
     Statement = [{
       Effect   = "Allow"
       Action   = "lambda:InvokeFunction"
-      Resource = [for target in var.targets : target.lambda_arn]
+      Resource = sort(distinct([for target in values(local.tool_targets) : target.lambda_arn]))
     }]
   })
 }
@@ -348,7 +364,7 @@ resource "aws_bedrockagentcore_resource_policy" "gateway" {
 }
 
 resource "aws_bedrockagentcore_gateway_target" "tools" {
-  for_each           = { for target in var.targets : target.name => target }
+  for_each           = local.tool_targets
   name               = each.value.name
   gateway_identifier = aws_bedrockagentcore_gateway.tools.gateway_id
   credential_provider_configuration {
@@ -359,24 +375,45 @@ resource "aws_bedrockagentcore_gateway_target" "tools" {
       lambda {
         lambda_arn = each.value.lambda_arn
         tool_schema {
-          inline_payload {
-            name        = each.value.tool_name
-            description = each.value.tool_description
-            input_schema {
-              type = "object"
-              dynamic "property" {
-                for_each = each.value.input_properties
-                content {
-                  name        = property.value.name
-                  type        = property.value.type
-                  description = property.value.description
-                  required    = property.value.required
+          dynamic "inline_payload" {
+            for_each = lookup(local.lambda_tool_schemas, each.key, [{
+              name        = each.value.tool_name
+              description = each.value.tool_description
+              properties  = each.value.input_properties
+            }])
+            content {
+              name        = inline_payload.value.name
+              description = inline_payload.value.description
+              input_schema {
+                type = "object"
+                dynamic "property" {
+                  for_each = inline_payload.value.properties
+                  content {
+                    name        = property.value.name
+                    type        = property.value.type
+                    description = property.value.description
+                    required    = property.value.required
+                  }
                 }
               }
             }
           }
         }
       }
+    }
+  }
+  lifecycle {
+    precondition {
+      condition     = !contains(keys(local.shared_tools_targets), each.key) || !contains([for target in var.targets : target.name], each.key)
+      error_message = "Shared tools targets cannot be replaced by explicit target inputs."
+    }
+    precondition {
+      condition = !contains(keys(local.shared_tools_targets), each.key) || (
+        try(data.aws_lambda_function.shared_tools[0].environment[0].variables["ADP_TOOLS_ASSERTION_KEY_ARN"], "") == try(aws_kms_key.assertion[0].arn, "") &&
+        try(data.aws_lambda_function.shared_tools[0].environment[0].variables["ADP_TOOLS_FACADE_ROLE_ARN"], "") == var.tools_facade_role_arn &&
+        data.aws_lambda_function.shared_tools[0].role == "arn:aws:iam::${var.aws_account_id}:role/adp-cyber-tools-shared-lambda"
+      )
+      error_message = "Shared Lambda must verify this gateway signing key and facade role before exposing its tools."
     }
   }
   depends_on = [aws_bedrockagentcore_resource_policy.gateway, aws_iam_role_policy.gateway_targets]

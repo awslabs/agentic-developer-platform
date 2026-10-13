@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from types import SimpleNamespace
@@ -349,3 +350,49 @@ def test_only_original_owner_and_run_can_close(other):
         store.close(identifier, "browser___open", decision())
     assert failure.value.status_code == 404
     assert store.admit(identifier, TOOL, decision()) == str(identifier)
+
+
+def test_interpreter_session_preserves_frozen_tools_without_cross_family_widening():
+    start_tool = "code_interpreter___start"
+    execute_tool = "code_interpreter___execute"
+    allowed = [start_tool, execute_tool, "code_interpreter___file", "code_interpreter___result"]
+    store = ExecutionStore(clock=lambda: 1000)
+    start_id = UUID("00000000-0000-4000-8000-000000000021")
+    execute_id = UUID("00000000-0000-4000-8000-000000000022")
+    _, start, created = store.claim(None, start_id, start_tool, {}, decision(), frozen_grants=allowed)
+    assert created
+    identifier = UUID(start["operation_execution_id"]["S"])
+    restarted = ExecutionStore(clock=lambda: 1001)
+    assert restarted.admit(identifier, execute_tool, decision()) == str(identifier)
+    key, executed, fresh = restarted.claim(identifier, execute_id, execute_tool, {"code": "print(42)"}, decision())
+    assert fresh and executed["operation_execution_id"]["S"] == str(identifier)
+    assert restarted.lookup(identifier, execute_id, execute_tool, decision()) == executed
+    with pytest.raises(HTTPException) as missing_grant:
+        restarted.claim(identifier, UUID("00000000-0000-4000-8000-000000000023"),
+                        "code_interpreter___close", {}, decision())
+    assert missing_grant.value.status_code == 404
+    with pytest.raises(HTTPException) as foreign_family:
+        restarted.admit(identifier, "browser___step", decision())
+    assert foreign_family.value.status_code == 404
+    with pytest.raises(HTTPException) as foreign_owner:
+        restarted.admit(identifier, execute_tool, decision(owner="other-person"))
+    assert foreign_owner.value.status_code == 404
+    original = boto3.client("dynamodb", region_name="us-east-1").get_item(
+        TableName="adp-tools-dev-executions", Key={"execution_id": {"S": str(identifier)}})["Item"]
+    assert json.loads(original["frozen_grants"]["S"]) == allowed
+    assert original["tool"]["S"] == start_tool
+    assert restarted.close(identifier, start_tool, decision())["state"] == "closing"
+    with pytest.raises(HTTPException) as fenced:
+        restarted.claim(identifier, UUID("00000000-0000-4000-8000-000000000024"),
+                        execute_tool, {}, decision())
+    assert fenced.value.status_code == 403
+    assert restarted.lookup(identifier, execute_id, execute_tool, decision()) == executed
+
+
+def test_preexisting_interpreter_start_only_record_does_not_gain_new_operations():
+    store = ExecutionStore(clock=lambda: 1000)
+    identifier = UUID(store.admit(None, "code_interpreter___start", decision()))
+    with pytest.raises(HTTPException) as refused:
+        store.admit(identifier, "code_interpreter___execute", decision())
+    assert refused.value.status_code == 404
+    assert store.admit(identifier, "code_interpreter___start", decision()) == str(identifier)

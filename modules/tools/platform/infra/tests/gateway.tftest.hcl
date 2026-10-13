@@ -1,4 +1,14 @@
 mock_provider "aws" {
+  mock_data "aws_lambda_function" {
+    defaults = {
+      arn  = "arn:aws:lambda:us-east-1:123456789012:function:adp-cyber-tools-shared"
+      role = "arn:aws:iam::123456789012:role/adp-cyber-tools-shared-lambda"
+      environment = [{ variables = {
+        ADP_TOOLS_ASSERTION_KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+        ADP_TOOLS_FACADE_ROLE_ARN   = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
+      } }]
+    }
+  }
   mock_resource "aws_iam_role" {
     defaults = {
       arn = "arn:aws:iam::123456789012:role/adp-tools-dev-gateway"
@@ -216,12 +226,41 @@ run "configured_interceptor" {
       jsondecode(aws_kms_key.assertion[0].policy).Statement[1].Action == "kms:Sign" &&
       jsondecode(aws_kms_key.assertion[0].policy).Statement[2].Principal.AWS == var.interceptor_execution_role_arn &&
       !contains(jsondecode(aws_kms_key.assertion[0].policy).Statement[2].Action, "kms:Sign") &&
+      jsondecode(aws_kms_key.assertion[0].policy).Statement[3].Principal.AWS == data.aws_lambda_function.shared_tools[0].role &&
+      jsondecode(aws_kms_key.assertion[0].policy).Statement[3].Action == "kms:Verify" &&
       output.assertion_signing_key_arn == aws_kms_key.assertion[0].arn
+      && length(aws_bedrockagentcore_gateway_target.tools) == 3 &&
+      jsondecode(aws_iam_role_policy.gateway_targets[0].policy).Statement[0].Resource == [data.aws_lambda_function.shared_tools[0].arn] &&
+      alltrue([for target in values(aws_bedrockagentcore_gateway_target.tools) : target.target_configuration[0].mcp[0].lambda[0].lambda_arn == data.aws_lambda_function.shared_tools[0].arn])
     )
     error_message = "Only the configured interceptor may run at request and response points with forwarded headers."
   }
 }
 
+
+run "deny_shared_tools_without_matching_signer" {
+  command = plan
+  variables {
+    interceptor_lambda_arn         = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    interceptor_execution_role_arn = "arn:aws:iam::123456789012:role/example-interceptor"
+  }
+  override_data {
+    target = data.aws_lambda_function.shared_tools
+    values = {
+      arn  = "arn:aws:lambda:us-east-1:123456789012:function:adp-cyber-tools-shared"
+      role = "arn:aws:iam::123456789012:role/adp-cyber-tools-shared-lambda"
+      environment = [{ variables = {
+        ADP_TOOLS_ASSERTION_KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000002"
+        ADP_TOOLS_FACADE_ROLE_ARN   = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
+      } }]
+    }
+  }
+  expect_failures = [
+    aws_bedrockagentcore_gateway_target.tools["websearch"],
+    aws_bedrockagentcore_gateway_target.tools["code-interpreter"],
+    aws_bedrockagentcore_gateway_target.tools["browser"]
+  ]
+}
 
 run "facade_identity_and_build" {
   command = apply
@@ -303,7 +342,7 @@ run "credential_target" {
       length(jsondecode(aws_iam_role_policy.credential_target[0].policy).Statement[0].Resource) == 4 &&
       !contains(jsondecode(aws_iam_role_policy.credential_target[0].policy).Statement[0].Resource, "${var.credential_target_api_arn}/POST/internal/v1/credential-raw-read") &&
       aws_iam_role_policy.credential_broker_verify[0].role == "adp-dev-gateway" &&
-      jsondecode(aws_kms_key.assertion[0].policy).Statement[3].Principal.AWS == var.credential_broker_role_arn
+      jsondecode(aws_kms_key.assertion[0].policy).Statement[4].Principal.AWS == var.credential_broker_role_arn
     )
     error_message = "Target IAM and KMS grants must exclude raw-read and other principals."
   }
@@ -327,6 +366,82 @@ run "credential_target_rejects_other_account" {
     credential_broker_role_arn = "arn:aws:iam::123456789012:role/adp-dev-gateway"
   }
   expect_failures = [var.credential_target_api_arn]
+}
+
+run "core_tool_schemas" {
+  command = plan
+  variables {
+    credential_target_url          = "https://api.example.invalid/dev"
+    credential_target_api_arn      = "arn:aws:execute-api:us-east-1:123456789012:apiexample/dev"
+    credential_broker_role_arn     = "arn:aws:iam::123456789012:role/adp-dev-gateway"
+    interceptor_lambda_arn         = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    interceptor_execution_role_arn = "arn:aws:iam::123456789012:role/example-interceptor"
+  }
+  assert {
+    condition     = toset([for schema in aws_bedrockagentcore_gateway_target.tools["websearch"].target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload : schema.name]) == toset(["search", "operation_get", "artifact_read", "execution_close"])
+    error_message = "Search and its recovery tools must be discoverable."
+  }
+  assert {
+    condition = alltrue([for schema in aws_bedrockagentcore_gateway_target.tools["websearch"].target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload :
+      schema.name != "search" || toset(schema.input_schema[0].property[*].name) == toset(["execution_id", "request_id", "query", "adp_assertion"])
+    ])
+    error_message = "Search must expose its stable execution and request identifiers."
+  }
+  assert {
+    condition     = length(aws_bedrockagentcore_gateway_target.tools["code-interpreter"].target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload) == 8 && length(aws_bedrockagentcore_gateway_target.tools["browser"].target_configuration[0].mcp[0].lambda[0].tool_schema[0].inline_payload) == 7
+    error_message = "Interpreter and browser must expose their session and recovery tools."
+  }
+}
+
+run "deny_missing_custom_tool_schema" {
+  command = plan
+  variables {
+    credential_target_url          = "https://api.example.invalid/dev"
+    credential_target_api_arn      = "arn:aws:execute-api:us-east-1:123456789012:apiexample/dev"
+    credential_broker_role_arn     = "arn:aws:iam::123456789012:role/adp-dev-gateway"
+    interceptor_lambda_arn         = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    interceptor_execution_role_arn = "arn:aws:iam::123456789012:role/example-interceptor"
+    targets                        = [{ name = "unknown", lambda_arn = "arn:aws:lambda:us-east-1:123456789012:function:unknown", tool_name = "unknown", tool_description = "No schema" }]
+  }
+  expect_failures = [var.targets]
+}
+
+run "deny_shared_target_override" {
+  command = plan
+  variables {
+    credential_target_url          = "https://api.example.invalid/dev"
+    credential_target_api_arn      = "arn:aws:execute-api:us-east-1:123456789012:apiexample/dev"
+    credential_broker_role_arn     = "arn:aws:iam::123456789012:role/adp-dev-gateway"
+    interceptor_lambda_arn         = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    interceptor_execution_role_arn = "arn:aws:iam::123456789012:role/example-interceptor"
+    targets = [{
+      name      = "websearch", lambda_arn = "arn:aws:lambda:us-east-1:123456789012:function:other"
+      tool_name = "search", tool_description = "Override"
+    }]
+  }
+  expect_failures = [aws_bedrockagentcore_gateway_target.tools["websearch"]]
+}
+
+run "browser_consumer_can_verify_but_never_sign" {
+  command = plan
+  variables {
+    interceptor_lambda_arn          = "arn:aws:lambda:us-east-1:123456789012:function:example-interceptor"
+    interceptor_execution_role_arn  = "arn:aws:iam::123456789012:role/example-interceptor"
+    tools_browser_consumer_role_arn = "arn:aws:iam::123456789012:role/adp-cyber-tools-browser-service"
+  }
+  assert {
+    condition = length([for statement in jsondecode(aws_kms_key.assertion[0].policy).Statement : statement
+    if statement.Sid == "VerifyFromBrowserConsumerOnly" && statement.Principal.AWS == var.tools_browser_consumer_role_arn && statement.Action == "kms:Verify"]) == 1
+    error_message = "The browser consumer may only verify the gateway assertion."
+  }
+}
+
+run "reject_foreign_browser_consumer_role" {
+  command = plan
+  variables {
+    tools_browser_consumer_role_arn = "arn:aws:iam::999999999999:role/adp-cyber-tools-browser-service"
+  }
+  expect_failures = [var.tools_browser_consumer_role_arn]
 }
 
 run "knowledge_mcp_target" {

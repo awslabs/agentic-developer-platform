@@ -11,8 +11,11 @@ mock_provider "aws" {
   mock_resource "aws_cloudwatch_log_group" {
     defaults = { arn = "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/browser" }
   }
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:us-east-1:123456789012:rule/interpreter-cleanup" }
+  }
   mock_resource "aws_lambda_function" {
-    defaults = { invoke_arn = "arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:123456789012:function:browser/invocations" }
+    defaults = { arn = "arn:aws:lambda:us-east-1:123456789012:function:browser", invoke_arn = "arn:aws:apigateway:us-east-1:lambda:path/2015-03-31/functions/arn:aws:lambda:us-east-1:123456789012:function:browser/invocations" }
   }
 }
 mock_provider "kubernetes" {}
@@ -28,7 +31,7 @@ run "browser_is_off_by_default" {
 }
 
 run "browser_route_worker_and_consumer_are_scoped" {
-  command = plan
+  command = apply
   variables {
     enabled                   = true
     browser_http_enabled      = true
@@ -57,6 +60,17 @@ run "browser_route_worker_and_consumer_are_scoped" {
     error_message = "The service requires single-owner sessions, durable claims and ordered dispatch."
   }
   assert {
+    condition     = anytrue([for index in aws_dynamodb_table.browser[0].global_secondary_index : index.name == "cleanup-due"])
+    error_message = "Browser cleanup must find expired sessions without a full-table scan."
+  }
+  assert {
+    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.service[0].policy).Statement :
+      statement.Resource == aws_dynamodb_table.browser[0].arn &&
+      try(toset(statement.Action) == toset(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:TransactWriteItems", "dynamodb:ConditionCheckItem"]), false)
+    ])
+    error_message = "Browser transactions require condition checks scoped only to the browser operations table."
+  }
+  assert {
     condition     = tostring(kubernetes_deployment.browser[0].spec[0].replicas) == "1"
     error_message = "Only one browser process may own interactive sessions."
   }
@@ -67,5 +81,12 @@ run "browser_route_worker_and_consumer_are_scoped" {
   assert {
     condition     = aws_lambda_function.browser[0].environment[0].variables["ADP_TASK_BROWSER_HTTP_ENABLED"] == "false"
     error_message = "Provisioning the route must not admit paid Browser starts."
+  }
+  assert {
+    condition = aws_lambda_function.service[0].environment[0].variables["ADP_GATEWAY_BROWSER_READY"] == "false" && anytrue([
+      for env in kubernetes_deployment.browser[0].spec[0].template[0].spec[0].container[0].env :
+      env.name == "ADP_GATEWAY_BROWSER_READY" && env.value == "false"
+    ])
+    error_message = "Neither the Lambda nor the consumer admits Gateway browser work by default."
   }
 }

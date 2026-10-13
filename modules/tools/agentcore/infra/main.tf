@@ -16,6 +16,20 @@ resource "aws_dynamodb_table" "operations" {
     name = "arrived_at"
     type = "S"
   }
+  attribute {
+    name = "cleanup_partition"
+    type = "S"
+  }
+  attribute {
+    name = "next_cleanup_at"
+    type = "N"
+  }
+  global_secondary_index {
+    name            = "cleanup-due"
+    hash_key        = "cleanup_partition"
+    range_key       = "next_cleanup_at"
+    projection_type = "ALL"
+  }
   point_in_time_recovery { enabled = true }
   server_side_encryption { enabled = true }
   deletion_protection_enabled = true
@@ -39,8 +53,12 @@ resource "aws_iam_role_policy" "service" {
   policy = jsonencode({ Version = "2012-10-17", Statement = concat([
     { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.service[0].arn}:*" },
     { Effect = "Allow", Action = "execute-api:Invoke", Resource = sort(tolist(var.authority_invoke_arns)) },
-    { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:TransactWriteItems"], Resource = aws_dynamodb_table.operations[0].arn }
-  ], length(var.subnet_ids) == 0 ? [] : [{ Effect = "Allow", Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = "*" }]) })
+    { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:TransactWriteItems"], Resource = aws_dynamodb_table.operations[0].arn },
+    { Effect = "Allow", Action = "dynamodb:Query", Resource = "${aws_dynamodb_table.operations[0].arn}/index/cleanup-due" }
+    ], [for permission in [
+      { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:TransactWriteItems", "dynamodb:ConditionCheckItem"], Resource = try(aws_dynamodb_table.browser[0].arn, "") },
+      { Effect = "Allow", Action = "sqs:SendMessage", Resource = try(aws_sqs_queue.browser[0].arn, "") }
+  ] : permission if local.browser_active == 1], var.tools_assertion_key_arn == "" ? [] : [{ Effect = "Allow", Action = "kms:Verify", Resource = var.tools_assertion_key_arn }], length(var.subnet_ids) == 0 ? [] : [{ Effect = "Allow", Action = ["ec2:CreateNetworkInterface", "ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets", "ec2:DeleteNetworkInterface", "ec2:AssignPrivateIpAddresses", "ec2:UnassignPrivateIpAddresses"], Resource = "*" }]) })
 }
 resource "aws_security_group" "service" {
   count       = var.enabled && var.vpc_id != "" ? 1 : 0
@@ -70,7 +88,13 @@ resource "aws_lambda_function" "service" {
     variables = {
       ADP_TOOLS_WORKER_ROLES          = join(",", sort(tolist(var.worker_role_arns)))
       ADP_TOOLS_TABLE                 = aws_dynamodb_table.operations[0].name
+      ADP_TOOLS_ASSERTION_KEY_ARN     = var.tools_assertion_key_arn
+      ADP_TOOLS_FACADE_ROLE_ARN       = var.tools_facade_role_arn
       ADP_TASK_AUTHORITY_ENDPOINT     = var.authority_endpoint
+      ADP_GATEWAY_BROWSER_READY       = tostring(var.browser_gateway_ready)
+      ADP_TASK_BROWSER_HTTP_ENABLED   = tostring(var.browser_admission_enabled)
+      BROWSER_OPERATIONS_TABLE        = local.browser_active == 1 ? aws_dynamodb_table.browser[0].name : ""
+      BROWSER_QUEUE_URL               = local.browser_active == 1 ? aws_sqs_queue.browser[0].url : ""
       ADP_CODE_INTERPRETER_ENABLED    = tostring(var.code_interpreter_enabled)
       ADP_CODE_INTERPRETER_ID         = var.code_interpreter_identifier
       ADP_WEBSEARCH_ENABLED           = tostring(var.websearch_enabled)
@@ -88,6 +112,14 @@ resource "aws_lambda_function" "service" {
     }
   }
   lifecycle {
+    precondition {
+      condition     = (var.tools_assertion_key_arn == "") == (var.tools_facade_role_arn == "")
+      error_message = "Configure the gateway assertion key and facade signer together."
+    }
+    precondition {
+      condition     = !var.browser_gateway_ready || (local.browser_active == 1 && var.browser_admission_enabled && var.tools_assertion_key_arn != "" && var.tools_facade_role_arn != "")
+      error_message = "Browser Gateway readiness requires the protected browser consumer and signed facade authority."
+    }
     precondition {
       condition     = var.api_execution_arn == "arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:${var.rest_api_id}" && alltrue([for arn in var.worker_role_arns : startswith(arn, "arn:aws:iam::${var.aws_account_id}:role/")])
       error_message = "Shared API and worker roles must belong to the confirmed account."
@@ -117,6 +149,27 @@ resource "aws_lambda_function" "service" {
     }
   }
   depends_on = [aws_iam_role_policy.service, aws_cloudwatch_log_group.service]
+}
+resource "aws_cloudwatch_event_rule" "interpreter_cleanup" {
+  count               = local.active
+  name                = "${var.name}-interpreter-cleanup"
+  schedule_expression = "rate(1 minute)"
+}
+resource "aws_cloudwatch_event_target" "interpreter_cleanup" {
+  count     = local.active
+  rule      = aws_cloudwatch_event_rule.interpreter_cleanup[0].name
+  arn       = aws_lambda_function.service[0].arn
+  target_id = "interpreter-cleanup"
+  input     = jsonencode({ action = "reconcile-code-interpreter" })
+}
+resource "aws_lambda_permission" "interpreter_cleanup" {
+  count          = local.active
+  statement_id   = "InterpreterCleanupSchedule"
+  action         = "lambda:InvokeFunction"
+  function_name  = aws_lambda_function.service[0].function_name
+  principal      = "events.amazonaws.com"
+  source_arn     = aws_cloudwatch_event_rule.interpreter_cleanup[0].arn
+  source_account = var.aws_account_id
 }
 output "operations_table" { value = try(aws_dynamodb_table.operations[0].name, null) }
 output "operations_table_arn" { value = try(aws_dynamodb_table.operations[0].arn, null) }
