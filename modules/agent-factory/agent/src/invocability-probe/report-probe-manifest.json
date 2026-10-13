@@ -22,6 +22,11 @@
       "openai.gpt-6-astra": "f74be193105bd3e624058cc94b23a44e9018fa483d3aa7c66cae8249d9a593be",
       "openai.gpt-6-sol": "4abdf6f226137f5a940b2b2e3ad8d6782b5af9e0a191bf89dfddaaf7487f012b",
       "openai.gpt-6-luna": "3cdf678e0969469f2b2a4dceb550485e75c0f3bfee29e6bcad6113150bc49a4b"
+    },
+    "agent-codex-operations": {
+      "openai.gpt-6-astra": "6490519796737c99798f1ceb80a088ac5fb1cc0e727e0f66b4d6c9088acbcd82",
+      "openai.gpt-6-sol": "3d8e0081a0f1b43ce4d9830180e1c9da3021d374b41de9bbf71f7559bbeda0c0",
+      "openai.gpt-6-luna": "32cb17df65cad1485801603bb44a1b89869a4721001a5609d8197cdafce46c04"
     }
   }
 }
