@@ -56,7 +56,7 @@ async def test_reauthorization_history_is_immutable(isolated_database):
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "053_partial_preparation_refresh"
+        ).scalar_one() == "054_unstarted_bootstrap"
 
 
 async def test_provider_scope_preserves_history_and_refuses_downgrade(
@@ -105,7 +105,7 @@ async def test_provider_scope_preserves_history_and_refuses_downgrade(
         ).scalar_one() == 2
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "053_partial_preparation_refresh"
+        ).scalar_one() == "054_unstarted_bootstrap"
 
 
 async def test_daily_budget_amendment_terms_and_decision_are_immutable(
@@ -171,7 +171,7 @@ async def test_daily_budget_amendment_terms_and_decision_are_immutable(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "053_partial_preparation_refresh"
+        ).scalar_one() == "054_unstarted_bootstrap"
 
 
 async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
@@ -233,7 +233,7 @@ async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
         ).scalar_one() == terms
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "053_partial_preparation_refresh"
+        ).scalar_one() == "054_unstarted_bootstrap"
 
 
 async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgraded(
@@ -258,7 +258,7 @@ async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgrad
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "053_partial_preparation_refresh"
+        ).scalar_one() == "054_unstarted_bootstrap"
         assert (
             await db.execute(text("SELECT scope FROM operation_reauthorizations"))
         ).scalar_one() == "saved-plan-completion"
@@ -313,7 +313,7 @@ async def test_partial_repair_registry_and_decision_history_are_retained(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "053_partial_preparation_refresh"
+        ).scalar_one() == "054_unstarted_bootstrap"
         assert (
             await db.execute(
                 text("SELECT count(*) FROM workspace_partial_apply_preparations")
@@ -385,4 +385,51 @@ async def test_fresh_preparation_migration_preserves_immutable_prior_rows(
             await db.execute(
                 text("SELECT count(*) FROM workspace_partial_apply_preparations")
             )
+        ).scalar_one() == 2
+
+
+async def test_bootstrap_scope_upgrade_preserves_history_and_blocks_downgrade(
+    isolated_database,
+):
+    _, engine, url, _, schema, _ = isolated_database
+    assert (
+        migrate(url, schema, "upgrade", "053_partial_preparation_refresh").returncode
+        == 0
+    )
+    insert = text("""INSERT INTO operation_reauthorizations
+        (reauthorization_id,idempotency_key,original_approval_id,operation_id,org_id,
+         workspace_id,requester,approved_by,plan_digest,expected_version,expires_at,created_at,scope)
+        VALUES (:id,:id,'original','operation','org','workspace','human','approver',
+                'digest',2,now()+interval '1 hour',now(),:scope)""")
+    async with engine.begin() as db:
+        await db.execute(insert, {"id": "retained", "scope": "unstarted-planning"})
+        before = dict(
+            (await db.execute(text("SELECT * FROM operation_reauthorizations")))
+            .mappings()
+            .one()
+        )
+    result = migrate(url, schema, "upgrade", "head")
+    assert result.returncode == 0, result.stderr
+    async with engine.begin() as db:
+        assert (
+            dict(
+                (await db.execute(text("SELECT * FROM operation_reauthorizations")))
+                .mappings()
+                .one()
+            )
+            == before
+        )
+    result = migrate(url, schema, "downgrade", "053_partial_preparation_refresh")
+    assert result.returncode == 0, result.stderr
+    assert migrate(url, schema, "upgrade", "head").returncode == 0
+    async with engine.begin() as db:
+        await db.execute(insert, {"id": "bootstrap", "scope": "unstarted-bootstrap"})
+    result = migrate(url, schema, "downgrade", "053_partial_preparation_refresh")
+    assert result.returncode != 0 and "cannot discard bootstrap" in result.stderr
+    async with engine.connect() as db:
+        assert (
+            await db.execute(text("SELECT version_num FROM alembic_version"))
+        ).scalar_one() == "054_unstarted_bootstrap"
+        assert (
+            await db.execute(text("SELECT count(*) FROM operation_reauthorizations"))
         ).scalar_one() == 2

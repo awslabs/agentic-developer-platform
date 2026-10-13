@@ -70,6 +70,7 @@ def harness(tmp_path_factory, request):
                 "051_saved_plan_completion",
                 "052_partial_apply_repair",
                 "053_partial_preparation_refresh",
+                "054_unstarted_bootstrap",
             ):
                 path = (
                     Path(__file__).resolve().parents[2]
@@ -621,12 +622,14 @@ def test_adoption_handoff_uses_real_network_journal_before_bootstrap(
     assert "private-provider-body" not in logs
     assert "private-bootstrap-message" not in logs
     diagnostic = next(
-        json.loads(line) for line in logs.splitlines()
+        json.loads(line)
+        for line in logs.splitlines()
         if json.loads(line).get("event") == "lifecycle_provider_failed"
     )
     assert [error["exception_type"] for error in diagnostic["exceptions"]] == (
         ["LifecycleRefused", "BootstrapRefused", "ValueError"]
-        if returned_refusal else ["LifecycleRefused"]
+        if returned_refusal
+        else ["LifecycleRefused"]
     )
 
 

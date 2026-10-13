@@ -260,6 +260,7 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
     allowed.add(prefix + "recover-uncredentialed")
     original_nine = set(allowed)
     allowed.add(prefix + "recover-unstarted-planning")
+    allowed.add(prefix + "recover-unstarted-bootstrap")
     original_ten = set(allowed)
     allowed.add(prefix + "complete-saved-plan")
     original_eleven = set(allowed)

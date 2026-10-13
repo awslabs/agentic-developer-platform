@@ -14,6 +14,7 @@ from app.services.provider_recovery import (
     ProviderRecoveryService,
     SavedPlanCompletionService,
     UnstartedPlanningRecoveryService,
+    UnstartedBootstrapRecoveryService,
 )
 from tests.test_dispatch_reauthorization_postgres import recovery as recovery
 from tests.test_lifecycle_api_postgres import (
@@ -22,6 +23,79 @@ from tests.test_lifecycle_api_postgres import (
     lifecycle as lifecycle,
     pytestmark as pytestmark,
 )
+
+
+async def test_bootstrap_retry_requires_bootstrap_phase_and_its_own_decision(
+    planning_recovery,
+):
+    from dataclasses import replace
+    import json
+    from harness_jobs.identity import decode_payload, encode_payload, payload_digest
+
+    context, planning, _, workspace_id, operation, _ = planning_recovery
+    service = UnstartedBootstrapRecoveryService(context.sessions, context.composition)
+    with context.actor(workspace_id=workspace_id):
+        with pytest.raises(ApprovalDenied):
+            await service.request(
+                workspace_id,
+                expected_version=operation.version,
+                idempotency_key=str(uuid.uuid4()),
+            )
+    # Isolated fixture models a separately admitted bootstrap. No production
+    # recovery endpoint changes an original request, digest, or approval.
+    original = decode_payload(operation.request_payload)
+    parameters = dict(original.parameters)
+    parameters.update(
+        lifecycle_phase="bootstrap-workspace", lifecycle_artifact_id="a" * 64
+    )
+    parameters["execution_steps"] = json.dumps(
+        [
+            {
+                "step_id": "bootstrap-workspace",
+                "provider": "superplane-lifecycle",
+                "operation_kind": "bootstrap-workspace",
+                "target": "a" * 64,
+            }
+        ]
+    )
+    request = replace(original, parameters=parameters)
+    async with context.connections.connect() as db:
+        for table in ("harness_operations", "operation_approvals"):
+            await db.execute(
+                "UPDATE " + table + " SET request_payload=$1,plan_digest=$2",
+                encode_payload(request),
+                payload_digest(request),
+            )
+        await db.execute(
+            "UPDATE harness_approval_consumption SET plan_digest=$1",
+            payload_digest(request),
+        )
+        old = dict(await db.fetchrow("SELECT * FROM operation_approvals"))
+    with context.actor(workspace_id=workspace_id):
+        ticket = await service.request(
+            workspace_id,
+            expected_version=operation.version,
+            idempotency_key=str(uuid.uuid4()),
+        )
+        assert ticket["reauthorization_scope"] == "unstarted-bootstrap"
+        assert "no Terraform replay" in ticket["recovery_scope"]
+    with context.actor("approver", workspace_id):
+        with pytest.raises(ApprovalDenied):
+            await planning.decide(
+                workspace_id, ticket["reauthorization_id"], "allowed-once"
+            )
+        assert (
+            await service.decide(
+                workspace_id, ticket["reauthorization_id"], "allowed-once"
+            )
+        )["result"] == "allowed-once"
+    async with context.connections.connect() as db:
+        assert dict(await db.fetchrow("SELECT * FROM operation_approvals")) == old
+        assert await db.fetchval("SELECT count(*) FROM harness_provider_retries") == 0
+        assert (
+            await db.fetchval("SELECT stage FROM harness_provider_call_intent")
+            == "intended"
+        )
 
 
 @pytest.fixture

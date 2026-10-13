@@ -29,18 +29,26 @@ from .test_admission_postgres import FakeLedger, admit, approval, principal, req
 pytestmark = requires_postgres
 
 
-async def source(pool, *, partial=False):
+async def source(pool, *, partial=False, bootstrap=False):
     async with pool.acquire() as connection:
         req = request(
             execution_steps=json.dumps(
                 [
                     {
-                        "step_id": "apply-infrastructure" if partial else "prepare",
-                        "provider": "superplane-lifecycle" if partial else "test",
-                        "operation_kind": "apply-infrastructure"
+                        "step_id": "bootstrap-workspace"
+                        if bootstrap
+                        else "apply-infrastructure"
                         if partial
                         else "prepare",
-                        "target": "a" * 64 if partial else "target",
+                        "provider": "superplane-lifecycle"
+                        if partial or bootstrap
+                        else "test",
+                        "operation_kind": "bootstrap-workspace"
+                        if bootstrap
+                        else "apply-infrastructure"
+                        if partial
+                        else "prepare",
+                        "target": "a" * 64 if partial or bootstrap else "target",
                     }
                 ]
             )

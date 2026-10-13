@@ -594,6 +594,19 @@ async def recover_unstarted_planning(body: DispatchRecoveryRequest, request: Req
     return result
 
 
+@router.post("/recover-unstarted-bootstrap")
+async def recover_unstarted_bootstrap(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
+    from src.internal.domain_provider_recovery import recover
+
+    binding = producer(request, body)
+    try:
+        result = await recover(binding, body, bootstrap_store(), db, authorize_producer=lambda: producer(request, body), bootstrap=True)
+    except (harness("identity").OperationRefused, ValueError, KeyError, TypeError):
+        raise HTTPException(409, "original bootstrap mutation barrier unavailable") from None
+    producer(request, body)
+    return result
+
+
 @router.post("/complete-saved-plan")
 async def complete_saved_plan(body: DispatchRecoveryRequest, request: Request, db=Depends(get_db)):
     from src.internal.domain_provider_recovery import recover

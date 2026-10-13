@@ -286,7 +286,7 @@ schema:
     # Empty since the repair; kept as a key so the contract test that derives this from the
     # tree keeps asserting it stays empty rather than skipping a missing field.
     duplicate_revision_ids: {}
-    head: 053_partial_preparation_refresh
+    head: 054_unstarted_bootstrap
     base: 001_initial
   compatible_with: null
   blocked_by:

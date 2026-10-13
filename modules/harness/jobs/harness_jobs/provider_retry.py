@@ -107,6 +107,8 @@ async def effective_step_key(connection, record, step):
     for receipt in receipts:
         if receipt["recovery_scope"] == "partial-apply-repair":
             partial_repair_identity(json.loads(receipt["proof"]))
+        if receipt["recovery_scope"] == "unstarted-bootstrap":
+            bootstrap_boundary_identity(json.loads(receipt["proof"]))
         if receipt["original_key"] != key or any(
             receipt[name] != getattr(record, name)
             for name in ("org_id", "workspace_id", "plan_digest")
@@ -127,6 +129,8 @@ async def active_call_rows(connection, operation_id, rows):
     for receipt in receipts:
         if receipt["recovery_scope"] == "partial-apply-repair":
             partial_repair_identity(json.loads(receipt["proof"]))
+        if receipt["recovery_scope"] == "unstarted-bootstrap":
+            bootstrap_boundary_identity(json.loads(receipt["proof"]))
         original = await connection.fetchrow(
             "SELECT * FROM harness_provider_call_intent WHERE idempotency_key=$1",
             receipt["original_key"],
@@ -169,6 +173,30 @@ async def active_call_rows(connection, operation_id, rows):
         excluded.add(receipt["original_key"])
         previous = receipt
     return [row for row in rows if row["idempotency_key"] not in excluded]
+
+
+def bootstrap_boundary_identity(proof):
+    owner = proof.get("owner_evidence", {})
+    if (
+        proof.get("evidence_kind") != "bootstrap-journal-barrier-v1"
+        or proof.get("bootstrap_mutations_started") is not False
+        or proof.get("original_authority_expired") is not True
+        or proof.get("issued_sessions_expired") is not True
+        or not proof.get("owner_evidence_id")
+        or proof["owner_evidence_id"] != owner.get("record_id")
+        or owner.get("evidence_kind") != proof["evidence_kind"]
+        or not owner.get("source_image")
+        or not owner.get("source_hashes")
+        or "attempt_extension" in proof
+        or "attempt_extension" in owner
+        or any(
+            not isinstance(proof.get(key), str)
+            or not re.fullmatch(r"[a-f0-9]{64}", proof[key])
+            for key in ("source_artifact_id", "source_artifact_sha256")
+        )
+    ):
+        raise OperationRefused("protected bootstrap mutation barrier unavailable")
+    return owner
 
 
 def saved_completion_identity(proof):
@@ -308,6 +336,7 @@ async def recover_uncredentialed(
             "unstarted-planning",
             "saved-plan-completion",
             "partial-apply-repair",
+            "unstarted-bootstrap",
         }
         or connection.is_in_transaction()
         or "workspace:provision" not in principal.permissions
@@ -363,7 +392,10 @@ async def recover_uncredentialed(
                 raise OperationRefused(
                     "original operation already used its credential recovery"
                 )
-            if receipts and recovery_scope == "partial-apply-repair":
+            if receipts and recovery_scope in {
+                "partial-apply-repair",
+                "unstarted-bootstrap",
+            }:
                 raise OperationRefused(
                     "partial apply repair already has its single immutable receipt"
                 )
@@ -407,6 +439,15 @@ async def recover_uncredentialed(
             call, step = calls[0], steps[0]
             if recovery_scope == "partial-apply-repair":
                 await verify_partial_source_claim(connection, lease, call)
+            if recovery_scope == "unstarted-bootstrap" and (
+                record.action != "provision"
+                or step.provider != "superplane-lifecycle"
+                or step.step_id != "bootstrap-workspace"
+                or step.operation_kind != "bootstrap-workspace"
+            ):
+                raise OperationRefused(
+                    "bootstrap recovery requires the original bootstrap step"
+                )
             if recovery_scope == "partial-apply-repair" and (
                 record.action != "provision"
                 or step.provider != "superplane-lifecycle"
@@ -448,6 +489,23 @@ async def recover_uncredentialed(
             deadline = await authorize(dict(operation), dict(paid))
             proof = await prove_not_started(dict(operation), dict(lease), dict(call))
             deadline = min(deadline, await authorize(dict(operation), dict(paid)))
+            if recovery_scope == "unstarted-bootstrap":
+                owner = bootstrap_boundary_identity(proof)
+                if (
+                    any(
+                        owner.get(k) != operation[k]
+                        for k in (
+                            "operation_id",
+                            "org_id",
+                            "workspace_id",
+                            "plan_digest",
+                        )
+                    )
+                    or owner.get("source_fence") != call["fence_token"]
+                    or owner.get("source_key") != call["idempotency_key"]
+                    or proof["source_artifact_id"] != step.target
+                ):
+                    raise OperationRefused("bootstrap proof names another intent")
             if recovery_scope == "partial-apply-repair":
                 partial_repair_identity(proof)
                 owner = proof["owner_evidence"]
@@ -493,6 +551,13 @@ async def recover_uncredentialed(
                     .get("observation", {})
                     .get("offline_guard_passed")
                     is True
+                    or recovery_scope == "unstarted-bootstrap"
+                    and proof.get("evidence_kind") == "bootstrap-journal-barrier-v1"
+                    and proof.get("bootstrap_mutations_started") is False
+                    and proof.get("issued_sessions_expired") is True
+                    and proof.get("owner_evidence_id")
+                    and proof.get("source_artifact_id") == step.target
+                    and "attempt_extension" not in proof
                     or recovery_scope == "partial-apply-repair"
                     and proof.get("evidence_kind") == "partial-apply-state-v1"
                     and proof.get("apply_started") is True
@@ -558,7 +623,11 @@ async def recover_uncredentialed(
                 idempotency_key=call["idempotency_key"],
                 outcome=CallOutcome.FAILED,
                 detail=(
-                    "Protected owner observed retained resources "
+                    "Protected owner qualified the original bootstrap journal barrier; "
+                    "expired authority and absent protected mutation journals "
+                    "permit a retry"
+                    if recovery_scope == "unstarted-bootstrap"
+                    else "Protected owner observed retained resources "
                     "from failed partial apply; "
                     "a separately approved new repair plan may finish this allocation"
                     if recovery_scope == "partial-apply-repair"

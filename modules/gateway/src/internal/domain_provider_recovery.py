@@ -156,9 +156,17 @@ async def prove_no_credentials(db, store, binding, operation, lease, call, *, un
     }
 
 
-async def recover(binding, body, store, db, *, authorize_producer, unstarted=False, completion=False):
-    require(binding.current_identity_enforced and not (unstarted and completion))
-    scope = "saved-plan-completion" if completion else "unstarted-planning" if unstarted else "uncredentialed-planning"
+async def recover(binding, body, store, db, *, authorize_producer, unstarted=False, completion=False, bootstrap=False):
+    require(binding.current_identity_enforced and sum((unstarted, completion, bootstrap)) <= 1)
+    scope = (
+        "unstarted-bootstrap"
+        if bootstrap
+        else "saved-plan-completion"
+        if completion
+        else "unstarted-planning"
+        if unstarted
+        else "uncredentialed-planning"
+    )
     principal = harness("identity").ResolvedPrincipal(body.org_id, body.workspace_id, body.requester, frozenset({"workspace:provision"}))
 
     async def authorize(operation, paid):
@@ -177,6 +185,10 @@ async def recover(binding, body, store, db, *, authorize_producer, unstarted=Fal
 
     async def prove(operation, lease, call):
         current = await paid_operation(binding, body.operation_id)
+        if bootstrap:
+            from src.internal.domain_bootstrap_recovery import prove as prove_bootstrap
+
+            return await prove_bootstrap(db, store, binding, current, lease, call)
         return await prove_no_credentials(db, store, binding, current, lease, call, unstarted=unstarted, completion=completion)
 
     async with operation_connect(binding) as connection:
@@ -245,6 +257,11 @@ async def recovered_delivery(binding, envelope, store):
             and receipt["recovery_scope"] == "saved-plan-completion"
             and proof.get("planning_started") is True
             and proof.get("apply_started") is False
+            and proof.get("issued_sessions_expired") is True
+            and proof.get("owner_evidence_id")
+            or proof.get("evidence_kind") == "bootstrap-journal-barrier-v1"
+            and receipt["recovery_scope"] == "unstarted-bootstrap"
+            and proof.get("bootstrap_mutations_started") is False
             and proof.get("issued_sessions_expired") is True
             and proof.get("owner_evidence_id")
             or proof.get("evidence_kind") == "partial-apply-state-v1"

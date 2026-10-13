@@ -225,6 +225,7 @@ def test_dedicated_role_does_not_accept_worker_or_wildcard_authority(adapters):
     policy["Statement"][0]["Resource"].append(prefix + "recover-undispatched")
     policy["Statement"][0]["Resource"].append(prefix + "recover-uncredentialed")
     policy["Statement"][0]["Resource"].append(prefix + "recover-unstarted-planning")
+    policy["Statement"][0]["Resource"].append(prefix + "recover-unstarted-bootstrap")
     policy["Statement"][0]["Resource"].append(prefix + "complete-saved-plan")
     policy["Statement"][0]["Resource"].extend(
         [prefix + "partial-apply-observation", prefix + "repair-partial-apply"]
