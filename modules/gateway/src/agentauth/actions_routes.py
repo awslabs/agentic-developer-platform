@@ -368,19 +368,27 @@ async def _observe(request: Request, runtime: AgentRuntime, *, run_id: int | Non
         )
         provider = WorkflowProvider()
         if run_id is None:
-            response = await provider.request(
-                binding,
-                "GET",
-                f"/repos/{binding.repo}/actions/runs",
-                token=token,
-                max_bytes=128 * 1024,
-                params={"per_page": 20, "page": page},
+            # Scope the listing to the allow-listed workflows on the deployment
+            # branch: a repository-wide page of full run objects exceeded the
+            # provider byte ceiling on busy repositories, so every operations run
+            # saw "provider unavailable" and could never observe its own deploy.
+            workflows = sorted(getattr(issued, "workflow_allowlist", ()) or ())[:8]
+            branch = execution.get("default_branch", {}).get("S", "") if isinstance(execution, dict) else ""
+            scoped = {"per_page": 10, "page": page, **({"branch": branch} if branch else {})}
+            listings = (
+                [(f"/repos/{binding.repo}/actions/workflows/{quote(workflow)}/runs", scoped) for workflow in workflows]
+                if workflows
+                else [(f"/repos/{binding.repo}/actions/runs", {"per_page": 20, "page": page})]
             )
-            data = response.json()
-            if not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list):
-                raise OperationRefusedError("runs listing is invalid")
-            runs = [_project_run(run, repository_id=binding.provider_repository_id) for run in data["workflow_runs"][:20]]
-            return {"runs": runs, "page": page}
+            collected = []
+            for path, params in listings:
+                response = await provider.request(binding, "GET", path, token=token, max_bytes=512 * 1024, params=params)
+                data = response.json()
+                if not isinstance(data, dict) or not isinstance(data.get("workflow_runs"), list):
+                    raise OperationRefusedError("runs listing is invalid")
+                collected.extend(_project_run(run, repository_id=binding.provider_repository_id) for run in data["workflow_runs"][:20])
+            collected.sort(key=lambda run: run["id"], reverse=True)
+            return {"runs": collected[:20], "page": page}
         response = await provider.request(binding, "GET", f"/repos/{binding.repo}/actions/runs/{run_id}", token=token, max_bytes=32 * 1024)
         raw = response.json()
         run = _project_run(raw, repository_id=binding.provider_repository_id)

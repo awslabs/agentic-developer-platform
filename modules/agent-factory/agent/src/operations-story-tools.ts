@@ -37,7 +37,7 @@ export function operationsStoryTools() {
     tool('actions_runs', 'List bounded workflow runs in the assigned repository.', { page: z.number().int().min(1).max(5).optional() }, args => call('actions_runs', args)),
     tool('actions_run', 'Read one workflow run.', { run_id }, args => call('actions_run', args)),
     tool('actions_logs', 'Read the masked, bounded log tail for a run.', { run_id }, args => call('actions_logs', args)),
-    tool('actions_dispatch', 'Dispatch an allow-listed workflow without human approval inputs.', { workflow, inputs: z.record(z.string(), z.string()).optional() }, args => call('actions_dispatch', args)),
+    tool('actions_dispatch', 'Dispatch an allow-listed workflow. The gateway binds the engine correlation, source and definition revisions itself; no inputs are accepted and the workflow defaults apply.', { workflow }, args => call('actions_dispatch', args)),
     tool('actions_rerun', 'Rerun an eligible failed correlated workflow run.', { run_id }, args => call('actions_rerun', args)),
   ] });
   return { allowedTools: operationsStoryToolNames.map(operation => `mcp__${name}__${operation}`), mcpServers: { [name]: server } };

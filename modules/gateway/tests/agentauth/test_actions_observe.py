@@ -64,6 +64,23 @@ async def test_runs_are_paged_and_titles_masked(read_broker):
         actions_routes.RunsRequest(page=6)
 
 
+async def test_runs_listing_is_scoped_to_allow_listed_workflows_on_the_deployment_branch(read_broker, monkeypatch):
+    _run, _authority_calls, provider_calls = read_broker
+    permissions = {"actions": "read", "metadata": "read"}
+    issued = SimpleNamespace(repository="owner/repo", permissions=permissions, workflow_allowlist=frozenset({"deploy.yml"}))
+    binding = SimpleNamespace(repo="owner/repo", org_id="org", installation_id=12, provider_repository_id=789)
+
+    async def authority(*_args, **_kwargs):
+        return issued, binding, {"default_branch": {"S": "main"}}
+
+    monkeypatch.setattr(actions_routes, "_authority", authority)
+    result = await actions_routes._observe(None, None, page=1)
+    assert provider_calls[0][1] == "/repos/owner/repo/actions/workflows/deploy.yml/runs"
+    assert provider_calls[0][2]["params"] == {"per_page": 10, "page": 1, "branch": "main"}
+    assert provider_calls[0][2]["max_bytes"] == 512 * 1024
+    assert len(result["runs"]) == 20 and result["runs"][0]["id"] == 42
+
+
 async def test_run_detail_refuses_repository_identity_mismatch(read_broker):
     run, _authority_calls, _provider_calls = read_broker
     run["repository"] = {"id": 790}

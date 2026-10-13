@@ -71,7 +71,7 @@ it('projects the dedicated no-AWS operations story instructions and repair tools
 });
 
 it('refuses oversized broker requests before invoking the subprocess', async () => {
-  await expect(invokeOperationsStoryTool('actions_dispatch', { workflow: 'deploy.yml', inputs: { data: 'x'.repeat(8192) } }))
+  await expect(invokeOperationsStoryTool('actions_dispatch', { workflow: 'deploy.yml', padding: 'x'.repeat(8192) }))
     .rejects.toThrow('Actions request exceeds limit');
 });
 
