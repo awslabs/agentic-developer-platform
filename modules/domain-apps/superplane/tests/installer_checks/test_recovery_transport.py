@@ -121,7 +121,9 @@ def test_gateway_tls_verifies_real_certificate_and_hostname(
         add = x509.CertificateBuilder.add_extension
 
         def legacy_extensions(self, extension, critical):
-            if isinstance(extension, (x509.AuthorityKeyIdentifier, x509.SubjectKeyIdentifier)):
+            if isinstance(
+                extension, (x509.AuthorityKeyIdentifier, x509.SubjectKeyIdentifier)
+            ):
                 return self
             return add(self, extension, critical)
 
