@@ -132,11 +132,13 @@ class GatewayAuthority:
         if path in {
             "/internal/v1/controller-execution/provider-session",
             "/internal/v1/controller-execution/provider-preflight",
+            "/internal/v1/controller-execution/recovery/lifecycle",
         }:
-            # Both routes revalidate current provider and preparation authority
-            # several times. Allow their bounded response below API Gateway's
-            # 29-second limit. Issuance is never retried; read-only preflight
-            # retains the single total deadline across any transport retry.
+            # Provider routes revalidate authority several times. Lifecycle
+            # recovery additionally allows a 20-second AWS inventory census.
+            # Wait for these bounded responses below API Gateway's 29-second
+            # limit. Neither issuance nor lifecycle recovery is retried here;
+            # read-only preflight retains one total deadline across retries.
             options["timeout"] = httpx.Timeout(10, read=25)
         try:
             read_only = path in {
