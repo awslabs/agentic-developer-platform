@@ -2,8 +2,11 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { CREW_MODEL_SHA256, consolidateKiroCrew, renderCrewConfig, startKiroCrew } from './crew-kirocrew';
+import { crewToolsServer } from './crew-tools';
+import { startCrewModelAdapter } from './crew-model-adapter';
+import { ChatDataClient } from './gateway/chat-data-client';
 
 let root: string;
 let home: string;
@@ -212,6 +215,29 @@ test('a replacement pod rotates its signing key without losing its retained prof
   expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).agent.model).toBe('approved-model');
 });
 
+test('registers the bundled ADP shim for Claude and Crew while preserving existing servers', async () => {
+  mkdirSync(home);
+  writeFileSync(join(home, '.claude.json'), JSON.stringify({ theme: 'dark', mcpServers: { other: { command: 'other' } } }));
+  mkdirSync(join(home, '.kiro', 'agents'), { recursive: true });
+  writeFileSync(join(home, '.kiro', 'agents', 'kirocrew.json'), JSON.stringify({
+    name: 'kirocrew', tools: ['@kirocrew-core'], mcpServers: { other: { command: 'other' } },
+  }));
+  const shim = crewToolsServer(adapter, '00000000-0000-4000-8000-000000000001');
+  await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults, undefined, shim);
+  const claude = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'));
+  const crew = JSON.parse(readFileSync(join(home, '.kiro', 'agents', 'kirocrew.json'), 'utf8'));
+  expect(claude).toEqual({ theme: 'dark', mcpServers: { other: { command: 'other' }, 'adp-tools': shim } });
+  expect(crew.mcpServers).toEqual({ other: { command: 'other' }, 'adp-tools': shim });
+  expect(crew.tools).toEqual(['@kirocrew-core', '@adp-tools']);
+  expect(crew.allowedTools).toEqual(['@adp-tools']);
+  await renderCrewConfig(home, 'approved-model', model, modelSha256, defaults, undefined, shim);
+  expect(JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'))).toEqual(claude);
+  const dockerfile = readFileSync(join(__dirname, '..', '..', 'Dockerfile.sandbox'), 'utf8');
+  expect(dockerfile).toContain('COPY --from=adp-cli adp-mcp.py /opt/adp/adp-mcp.py');
+  expect(dockerfile).toContain('COPY --from=adp-cli adp_common.py /opt/adp/adp_common.py');
+  expect(dockerfile).toContain('ln -s /opt/adp/adp /usr/local/bin/adp');
+});
+
 test('headless private Crew binds to its pod IP without enabling browser origin', async () => {
   const launch = jest.fn((_env: NodeJS.ProcessEnv) => childProcess());
   const request = jest.fn(async () => new Response(JSON.stringify({ ok: true, app: 'kirocrew' })));
@@ -220,3 +246,68 @@ test('headless private Crew binds to its pod IP without enabling browser origin'
   expect(launch.mock.calls[0][0]).toMatchObject({ KIROCREW_BIND: '0.0.0.0' });
   expect(launch.mock.calls[0][0].KIROCREW_CORS_ORIGINS).toBeUndefined();
 });
+
+test('production Crew configuration runs the bundled shim through its scoped gateway client', async () => {
+  const runId = '00000000-0000-4000-8000-000000000001';
+  const forwarded: Array<Record<string, unknown>> = [];
+  const gateway = jest.spyOn(globalThis, 'fetch').mockImplementation(async (url, options) => {
+    if (String(url).endsWith('/bootstrap')) return new Response(JSON.stringify({ capability: 'synthetic.capability',
+      run_id: 'run-a', session_id: 'session-a', session_mode: 'persistent', attempt: 1, lease_generation: 1,
+      expires_at: Math.floor(Date.now() / 1000) + 300 }), { headers: { 'content-type': 'application/json' } });
+    expect(String(url)).toBe('https://gateway.example.test/v1/chat/data/tools');
+    expect(options?.headers).toMatchObject({ Authorization: 'Bearer synthetic.capability',
+      'X-Adp-Workload-Token': 'synthetic.workload', 'x-agent-runid': runId });
+    const request = JSON.parse(options?.body as string);
+    expect(request).toMatchObject({ run_id: 'run-a', session_id: 'session-a' });
+    forwarded.push(request);
+    const body = request.path === '/tools' ? { tools: [{ name: 'websearch___search', description: 'Search', inputSchema: { type: 'object' } }] } :
+      { request_id: request.body.request_id, execution_id: '00000000-0000-4000-8000-000000000002',
+        status: 'confirmed', result_status: 'success', receipt_id: 'receipt-one', root_human_id: 'human-one', result: { text: 'found' } };
+    return new Response(JSON.stringify({ status: 200, body }), { headers: { 'content-type': 'application/json' } });
+  });
+  const local = await startCrewModelAdapter(new ChatDataClient({ baseUrl: 'https://gateway.example.test',
+    workloadToken: async () => 'synthetic.workload', crewRunId: runId }), 'approved-model');
+  try {
+    await startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256,
+      defaultAgent: defaults, adapter: local, toolsRunId: runId, checkProfile: nativeProfile,
+      launch: () => childProcess(), request: async () => new Response(JSON.stringify({ ok: true, app: 'kirocrew' })) });
+    const config = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8')).mcpServers['adp-tools'];
+    const cli = join(__dirname, '..', '..', '..', '..', 'gateway', 'cli', 'adp');
+    const messages = [{ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'websearch___search', arguments: { query: 'example' }, request_id: '00000000-0000-4000-8000-000000000003' } }];
+    const replies = await new Promise<Array<any>>((resolve, reject) => {
+      const shim = spawn('bash', [cli, ...config.args], { env: { PATH: process.env.PATH, HOME: home, ...config.env } });
+      let output = '';
+      let errors = '';
+      const timeout = setTimeout(() => { shim.kill('SIGKILL'); reject(new Error('shim timed out')); }, 10_000);
+      shim.stdout.on('data', chunk => { output += chunk; });
+      shim.stderr.on('data', chunk => { errors += chunk; });
+      shim.on('error', reject);
+      shim.on('exit', code => {
+        clearTimeout(timeout);
+        if (code !== 0) reject(new Error(`shim exited ${code}: ${errors}`));
+        else resolve(output.trim().split('\n').map(line => JSON.parse(line)));
+      });
+      shim.stdin.end(messages.map(message => JSON.stringify(message)).join('\n') + '\n');
+    });
+    expect(replies[0].result.tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'websearch___search' })]));
+    expect(replies[1].result.isError).toBe(false);
+    expect(JSON.parse(replies[1].result.content[0].text)).toMatchObject({ status: 'confirmed', root_human_id: 'human-one' });
+    expect(forwarded.map(request => request.path)).toEqual(['/tools', '/tools/call']);
+    local.suspend();
+    await expect(localFetch()).resolves.toBe(403);
+    expect(forwarded).toHaveLength(2);
+  } finally {
+    gateway.mockRestore();
+    await local.close();
+  }
+  async function localFetch() {
+    const { get } = await import('node:http');
+    return new Promise<number>((resolve, reject) => {
+      const request = get(`${local.baseUrl}/tools`, { headers: { Authorization: `Bearer ${local.secret}` } }, response => {
+        response.resume(); response.on('end', () => resolve(response.statusCode!));
+      });
+      request.on('error', reject);
+    });
+  }
+}, 20_000);

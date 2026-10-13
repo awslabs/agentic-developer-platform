@@ -129,6 +129,7 @@ describe('fixed-template sandbox executable', () => {
       'src/complex-task-chat/crew-kirocrew.ts',
       'src/complex-task-chat/crew-model-adapter.ts',
       'src/complex-task-chat/crew-stop-result.ts',
+      'src/complex-task-chat/crew-tools.ts',
       'src/complex-task-chat/crew-turn.ts',
       'src/complex-task-chat/gateway/chat-data-client.ts',
       'src/complex-task-chat/gateway/chat-model-contract.ts',
@@ -253,6 +254,7 @@ describe('fixed-template sandbox executable', () => {
     expect(consolidate).toHaveBeenCalledWith('/tmp/workspace', 'approved-model', expect.objectContaining({ secret: 'synthetic' }),
       undefined, expect.any(AbortSignal));
     expect(pendingMessages).toHaveLength(0);
+    expect(startCrew.mock.calls[0][3]).toHaveProperty('toolsRunId', '00000000-0000-4000-8000-000000000001');
     expect(stopOrder).toEqual(['consolidation', 'adapter', 'unverified', 'gateway', 'adapter']);
     expect(close).toHaveBeenCalledTimes(2);
     expect(custodyClose).toHaveBeenCalledTimes(mode === 'dashboard' ? 1 : 0);

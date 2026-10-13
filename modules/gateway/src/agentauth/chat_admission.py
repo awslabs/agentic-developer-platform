@@ -27,6 +27,7 @@ from src.orchestration.chat_data_migration import _owner_fields, _owns_context_r
 OPERATIONS = frozenset(
     {
         "model.invoke",
+        "tools.invoke",
         "turn.next",
         "turn.result",
         "history.read",

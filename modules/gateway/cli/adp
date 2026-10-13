@@ -2298,7 +2298,9 @@ main() {
     local command="${1:-}"
     shift || true
 
-    if [ "${command}" = "mcp" ] && [ "$#" -eq 0 ] && [ -n "${SIGV4_PROXY_TARGET:-}" ] && [ -n "${SIGV4_PROXY_PORT:-}" ]; then
+    if [ "${command}" = "mcp" ] && [ "$#" -eq 0 ] && {
+        { [ -n "${SIGV4_PROXY_TARGET:-}" ] && [ -n "${SIGV4_PROXY_PORT:-}" ]; } || [ -n "${ADP_CREW_TOOLS_URL:-}" ];
+    }; then
         if [ -n "${requested_deployment}${requested_tenant}" ]; then
             print_error "Proxy-mode MCP uses its workload binding; laptop deployment and tenant selectors are not supported."
             return 1

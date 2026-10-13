@@ -77,7 +77,7 @@ Laptops and workers have no direct AgentCore invoke grant [TLS-S02, TLS-S10].
 ```mermaid
 flowchart TD
     Laptop["Laptops: CLI / Claude Code / Codex"] -->|"adp mcp + login bearer"| Edge["One ADP domain: CloudFront / API Gateway / ALB"]
-    Worker["Crew pods / engine workers"] -->|"REST or shim + SigV4 + run binding"| Edge
+    Worker["Role-bearing engine workers"] -->|"REST or shim + SigV4 + run binding"| Edge
     Edge -->|"Tools routes"| Facade["Tools facade: own service and IAM role"]
     Edge -->|"Other routes"| Gateway["ADP gateway: identity, policy, budgets, audit"]
     Facade -->|"Internal authorization per operation"| Gateway
@@ -100,9 +100,11 @@ facade remains the only caller of `adp-tools`. Provider-enforced deadlines bound
 that path is unavailable. TLS-S10 must provision this cleanup path and its scoped permissions with the
 shared lifecycle checkpoint.
 
-**One endpoint, one gateway.** Every caller — a developer's laptop, a Chief-of-Staff pod, an engine worker —
-talks only to the ADP domain, the endpoint they already use for models; the load balancer sends `/agent/tools/*`
-and `/tools/*` to the tools façade service and everything else to the gateway pods. Nobody configures a second URL and
+**One façade, one policy authority.** Laptops and role-bearing workers reach the ADP tools
+façade through the ADP domain. Role-free Crew pods use their existing scoped chat gateway,
+which relays to the same façade without exposing AgentCore credentials in the sandbox. The load
+balancer sends `/agent/tools/*` and `/tools/*` to the tools façade service and everything else to
+the gateway pods. Users configure no second URL and
 nobody learns the AgentCore hostname. The ADP gateway remains the single policy point (the façade asks it, per call, over the internal plane and
 forwards nothing it did not approve); the façade's role is the **only** IAM principal allowed on the one
 AgentCore gateway; it forwards each authorized call with a signed principal assertion. A
@@ -111,21 +113,23 @@ it can be added later as its own story without touching this design [TLS-S02, TL
 
 ## 3. Identity — three callers, one principal
 
-**Target flows.** The façade and gateway route implement the identity checks described here,
-but the shim and production tools policy are not available yet, and no live route is verified.
+**Implemented source flows; live qualification pending.** The façade, gateway authorization and bundled shim
+implement the identity checks described here. No deployed Crew route is established by these local results.
 The previously deployed engine-worker Task-scoped REST path retains its existing authorization (§1).
 
 | Caller | Credential presented | How the façade + ADP gateway resolve it | Story |
 |---|---|---|---|
 | Developer laptop (Claude Code, Codex, `adp` CLI) | **The same Cognito access token `adp login` already issues for the model proxy**, sent as a bearer to the tools façade (behind the ADP domain) by the `adp mcp` stdio shim. The shim ships inside the adp CLI bundle (no separate install); `adp claude setup` / `adp codex setup` register it as the `adp-tools` MCP server. No second login, URL, audience or scope set exists | the façade passes the token to the gateway's internal authorize route, which resolves `sub` → `users.id`; tenant from the CLI's selected tenant claim and membership; never from the token alone | TLS-S04, TLS-S10 |
-| Chief-of-Staff pod (EKS) | **REST to the ADP domain**, exactly as for models: SigV4 from the pod's IRSA role through the in-pod sigv4-proxy to API GW `/agent/tools/*`, with `x-adp-run-credential` / `x-adp-workload-token`. Claude Code and Kiro Crew in the pod mount the same `adp mcp` stdio shim as laptops, pointed at the façade | the façade passes the proof headers to the gateway's authorize route, which resolves the run binding → `root_human_id` (COS-S02 mints a human-rooted run per lease) and decides; the façade then calls the AgentCore gateway as itself with a signed principal assertion | TLS-S10, TLS-S11 |
+| Chief-of-Staff pod | The bundled `adp mcp` shim uses a token-protected loopback adapter. The adapter carries the current chat capability, projected workload token, session binding and Crew run through the scoped chat gateway. The pod has no AWS role | The gateway verifies the live pod, session and lease before relay. The façade carries the original proofs in its signed authorization callback; the gateway rechecks them, derives the human and tenant, and enforces the same policy, consent and budget rules | TLS-S10, TLS-S11 |
 | Engine worker (Codex/Claude Code Tasks) | **REST to the ADP domain**: the existing `POST /tools/{websearch,code-interpreter,browser}` routes plus `GET /agent/tools` and `POST /agent/tools/call`, SigV4 + the same proof headers | run binding → human; Task authority still checked for Task-scoped grants | TLS-S10, TLS-S12 |
 
 **One login.** `adp login` is the only sign-in a developer ever performs; models, tools, knowledge and credentials all ride on that token, and `adp logout` ends their shared login. Tool-level permissions are not OAuth scopes — they are ADP consent and entitlement rows (§4), so adding a tool never changes what the token must contain.
 
-**Everyone uses the same endpoint.** Agents on EKS already have one authenticated path to the platform: SigV4 to
-API Gateway, run binding to a human, the ADP domain in front. Laptops already have theirs: the `adp login`
-bearer through CloudFront `/api/*`. Tools ride those paths. The load balancer sends the tools routes
+**Shared tools endpoint.** Role-bearing workers use SigV4 to API Gateway and a human-rooted run binding.
+The role-free Crew sandbox uses `POST /v1/chat/data/tools` on its scoped chat gateway;
+the relay accepts only discovery, call, receipt, close and artifact routes, never an arbitrary destination.
+Laptops use the `adp login` bearer through CloudFront `/api/*`. Tools use those paths for the
+callers that currently have an admitted route. The load balancer sends the tools routes
 (`GET /agent/tools`, `POST /agent/tools/call`, plus the existing `POST /tools/{tool}` routes kept for
 compatibility) to the tools façade — a separate service in `modules/tools/facade` — which obtains the §4
 decision from the ADP gateway's internal plane on every call and is the only principal allowed on the
@@ -151,8 +155,17 @@ The resolved **principal** `{user_id, tenant_id, team_id, run_id?, persona?}` is
 decision uses. Agents never choose their scope: the model cannot pass a user, tenant or namespace.
 
 **Source now:** the bundled stdio shim translates `initialize`, `tools/list` and `tools/call` into
-façade requests; a laptop uses the selected CLI login token and an EKS pod uses the in-pod
-SigV4 proxy. Both clients' setup writers add `adp-tools` with command `adp mcp`, preserving other
+façade requests; a laptop uses the selected CLI login token. The role-bearing worker proxy can forward
+`/tools/*` to the separately configured HTTPS `ADP_TOOLS_GATEWAY_URL`, sign with its own region and
+inject fresh run and workload proofs. Signing separates the URI path and query, including repeated parameters.
+The role-free Crew sandbox instead uses the authenticated loopback adapter and chat relay.
+`ADP_TOOLS_GATEWAY_URL` can configure the gateway's HTTPS façade endpoint; otherwise the
+relay uses the fixed in-cluster façade service. Neither setting is caller-selected.
+Both Crew launch paths register the shim with its local adapter configuration; Claude Code's
+explicit allowlist includes only discovered policy-approved ADP tools and the shim's recovery helpers.
+The adapter follows the active turn binding and rejects requests while suspended. Tool requests
+are not automatically retried after ambiguous responses; the shim retains operation IDs for recovery.
+Both clients' setup writers add `adp-tools` with command `adp mcp`, preserving other
 model settings. The existing installer and self-update lists include the shim; a fresh local
 install test verifies its help command without pip. No separate AgentCore URL or second tools
 credential is written to client configuration. These source and local-test results do not

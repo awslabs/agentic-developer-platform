@@ -67,7 +67,7 @@ exit "\${DOCKER_FIXTURE_RUN_STATUS:-0}"
     expect(workflow).toContain('imageTag=sandbox-${ADP_SELECTED_SOURCE}');
     expect(workflow).toContain('if: ${{ inputs.skip_deploy != true && inputs.crew_controls_only != true }}');
     expect(buildspec).toContain('bash modules/agent-factory/agent/scripts/publish-chat-sandbox-image.sh');
-    expect(publisher).toContain('docker build --pull --no-cache -f modules/agent-factory/agent/Dockerfile.sandbox -t "$IMAGE" modules/agent-factory');
+    expect(publisher).toContain('docker build --pull --no-cache --build-context adp-cli=modules/gateway/cli -f modules/agent-factory/agent/Dockerfile.sandbox -t "$IMAGE" modules/agent-factory');
     expect(publisher).toContain('bash modules/agent-factory/agent/scripts/chat-sandbox-probe-image.test.sh "$IMAGE_ID"');
     expect(dockerfile).toContain('COPY agent/kirocrew-clients/package*.json ./');
     expect(dockerfile).toContain('RUN npm ci --omit=dev --no-audit --no-fund');

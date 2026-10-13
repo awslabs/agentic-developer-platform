@@ -18,6 +18,8 @@ const invokeModel = jest.fn();
 const publishToolCall = jest.fn();
 const record = jest.fn();
 const client = { sessionMode: jest.fn(async () => 'persistent'), withSignal: jest.fn(),
+  crewRunId: '00000000-0000-4000-8000-000000000001',
+  requestTools: jest.fn(async () => ({ status: 200, body: { tools: [{ name: 'websearch___search' }] } })),
   invokeModel, publishToolCall, submitTurnResult: jest.fn(async () => undefined),
   renewSession: jest.fn(async () => ({ run_id: 'run-a', session_id: 'session-a', session_mode: 'persistent' })),
   sessionState: jest.fn(async () => ({ mode: 'persistent', health: 'active' })) };
@@ -36,6 +38,10 @@ test('SDK Messages use the gateway and a scoped workspace tool creates a file', 
     input: { file_path: filename, content: 'hello' } }], stopReason: 'tool_use', modelId,
   usage: { input_tokens: 5, output_tokens: 3 } }).mockResolvedValueOnce(result);
   (query as jest.Mock).mockImplementation(({ options }) => (async function* () {
+    expect(options.mcpServers['adp-tools'].env.ADP_CREW_TOOLS_URL).toBe(options.env.ANTHROPIC_BASE_URL);
+    expect(options.allowedTools).toContain('mcp__adp-tools__websearch___search');
+    expect((await options.canUseTool('mcp__adp-tools__websearch___search')).behavior).toBe('allow');
+    expect((await options.canUseTool('mcp__adp-tools__browser___start')).behavior).toBe('deny');
     const headers = { 'x-api-key': options.env.ANTHROPIC_API_KEY, 'content-type': 'application/json' };
     const first = await fetch(`${options.env.ANTHROPIC_BASE_URL}/v1/messages`, { method: 'POST', headers,
       body: JSON.stringify({ model: modelId, messages: [{ role: 'user', content: 'Create the file' }], max_tokens: 128, stream: true,
@@ -62,6 +68,14 @@ test('SDK Messages use the gateway and a scoped workspace tool creates a file', 
   expect(invokeModel.mock.calls.every(call => call[3] === true)).toBe(true);
   expect(publishToolCall).toHaveBeenCalledWith('write-1', 'write_file', { file_path: filename, content: 'hello' });
   expect(record).toHaveBeenCalledWith('Done');
+});
+
+test('unavailable tool discovery fails the Crew turn instead of silently omitting tools', async () => {
+  client.requestTools.mockResolvedValueOnce({ status: 503, body: { tools: [] } });
+  await expect(executeCrewTurn(prepared as never)).rejects.toThrow(ChatDataError);
+  expect(query).not.toHaveBeenCalled();
+  expect(client.submitTurnResult).toHaveBeenCalledWith({ outcome: 'failed' });
+  expect(record).not.toHaveBeenCalled();
 });
 
 test.each(['x'.repeat(20_000), 'x'.repeat(32_000), '界'.repeat(10_667), '😀'.repeat(8_000)])(

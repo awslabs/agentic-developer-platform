@@ -13,7 +13,7 @@ if ! DIGEST=$(aws ecr describe-images --repository-name adp-chat-agent --image-i
     --region "$AWS_REGION" --query 'imageDetails[0].imageDigest' --output text 2>"$LOOKUP_ERROR"); then
   grep -q ImageNotFoundException "$LOOKUP_ERROR" || { echo 'Sandbox image registry lookup failed' >&2; exit 1; }
   aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
-  docker build --pull --no-cache -f modules/agent-factory/agent/Dockerfile.sandbox -t "$IMAGE" modules/agent-factory
+  docker build --pull --no-cache --build-context adp-cli=modules/gateway/cli -f modules/agent-factory/agent/Dockerfile.sandbox -t "$IMAGE" modules/agent-factory
   IMAGE_ID=$(docker image inspect --format '{{.Id}}' "$IMAGE")
   bash modules/agent-factory/agent/scripts/chat-sandbox-probe-image.test.sh "$IMAGE_ID"
   docker push "$IMAGE"

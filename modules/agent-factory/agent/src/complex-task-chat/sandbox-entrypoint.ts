@@ -150,7 +150,7 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal, 
         throw new ChatDataError('scope_mismatch');
       }
       crew = await (await import('./crew-kirocrew')).startKiroCrew(env.KIROCREW_HOME, prepared.model.modelId,
-        signal, { adapter, ...(env.ADP_CREW_DASHBOARD_ORIGIN || env.ADP_CREW_SCOPE === 'user' ?
+        signal, { adapter, toolsRunId: env.ADP_RUN_ID, ...(env.ADP_CREW_DASHBOARD_ORIGIN || env.ADP_CREW_SCOPE === 'user' ?
           { podIP: env.ADP_CREW_POD_IP } : {}),
           ...(env.ADP_CREW_DASHBOARD_ORIGIN ? { dashboardOrigin: env.ADP_CREW_DASHBOARD_ORIGIN } : {}) });
       if (env.ADP_CREW_DASHBOARD_ORIGIN) {

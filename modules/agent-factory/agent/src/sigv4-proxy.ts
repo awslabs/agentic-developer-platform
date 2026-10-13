@@ -45,6 +45,16 @@ if (!Number.isFinite(BUDGET_WAIT_MAX_SECONDS) || BUDGET_WAIT_MAX_SECONDS <= 0) {
 }
 
 const targetUrl = new URL(TARGET);
+const toolsTargetUrl = (() => {
+  const configured = process.env.ADP_TOOLS_GATEWAY_URL;
+  if (!configured) return null;
+  try {
+    const url = new URL(configured);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+        !url.pathname.endsWith('/agent/tools')) throw new Error('invalid tools gateway');
+    return url;
+  } catch { console.error('ERROR: ADP_TOOLS_GATEWAY_URL must be an HTTPS /agent/tools URL'); process.exit(1); }
+})();
 const REGION = get('--region', gatewaySigningRegion(TARGET));
 const progressPath = (() => {
   if (process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true') return null;
@@ -74,6 +84,14 @@ const signer = new SignatureV4({
   service: 'execute-api',
   sha256: Hash.bind(null, 'sha256'),
 });
+
+const toolsSigner = toolsTargetUrl ? new SignatureV4({
+  credentials: async () => {
+    platformCredentials ??= await workerAwsCredentialProvider();
+    return platformCredentials();
+  },
+  region: gatewaySigningRegion(toolsTargetUrl.href), service: 'execute-api', sha256: Hash.bind(null, 'sha256'),
+}) : null;
 
 const reportBudgetWait = async (remaining: number, downstream: http.ServerResponse): Promise<void> => {
   if (!progressPath || downstream.destroyed) return;
@@ -122,8 +140,16 @@ const server = http.createServer(async (req, res) => {
   }
 
   const method = req.method || 'GET';
-  const upstreamPath = targetUrl.pathname.replace(/\/$/, '') + (req.url || '/');
-  const upstreamUrl  = `${targetUrl.protocol}//${targetUrl.host}${upstreamPath}`;
+  const toolsRoute = /^\/tools(?:\/|\?|$)/.test(req.url || '');
+  if (toolsRoute && (!toolsTargetUrl || process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' ||
+      !/^\/tools(?:\/[A-Za-z0-9_-]+)*$/.test((req.url || '').split('?')[0]))) {
+    res.writeHead(404); res.end(); return;
+  }
+  const upstream = toolsRoute ? toolsTargetUrl! : targetUrl;
+  const upstreamPath = toolsRoute
+    ? upstream.pathname + (req.url || '').slice('/tools'.length)
+    : targetUrl.pathname.replace(/\/$/, '') + (req.url || '/');
+  const upstreamUrl = `${upstream.protocol}//${upstream.host}${upstreamPath}`;
 
   // Collect body
   const chunks: Buffer[] = [];
@@ -136,7 +162,7 @@ const server = http.createServer(async (req, res) => {
     : originalBody;
 
   // Clean headers — strip old auth
-  const headers: Record<string, string> = { host: targetUrl.host };
+  const headers: Record<string, string> = { host: upstream.host };
   for (const [k, v] of Object.entries(req.headers)) {
     if (!STRIP.has(k.toLowerCase()) && typeof v === 'string') {
       headers[k.toLowerCase()] = v;
@@ -177,6 +203,8 @@ const server = http.createServer(async (req, res) => {
   const RESP_IDLE_MS = 600_000; // 10 minutes
 
   const parsed = new URL(upstreamUrl);
+  const query: Record<string, string[]> = Object.create(null);
+  parsed.searchParams.forEach((value, name) => { (query[name] ??= []).push(value); });
   const expiry = (value: string | undefined) => {
     const parsedExpiry = Date.parse(value || '');
     return Number.isFinite(parsedExpiry) ? parsedExpiry : value ? 0 : Infinity;
@@ -219,9 +247,9 @@ const server = http.createServer(async (req, res) => {
       } else if (process.env.ADP_RUN_REPORT_CREDENTIAL_FILE) {
         headers['x-adp-report-credential'] = readIdentityToken(process.env.ADP_RUN_REPORT_CREDENTIAL_FILE);
       }
-      signed = await signer.sign({
-        method, hostname: targetUrl.hostname, path: upstreamPath,
-        protocol: targetUrl.protocol, headers, body: body.length ? body : undefined,
+      signed = await (toolsRoute ? toolsSigner! : signer).sign({
+        method, hostname: upstream.hostname, path: parsed.pathname, query,
+        protocol: upstream.protocol, headers, body: body.length ? body : undefined,
       });
     } catch (err) {
       if (res.destroyed) return;
@@ -243,7 +271,7 @@ const server = http.createServer(async (req, res) => {
       if (res.destroyed) { proxyRes.destroy(); return; }
       console.log(`[proxy] ← ${proxyRes.statusCode}`);
 
-      if ((proxyRes.statusCode === 429 || proxyRes.statusCode === 502) &&
+      if (!toolsRoute && (proxyRes.statusCode === 429 || proxyRes.statusCode === 502) &&
           /\bapplication\/json\b/i.test(String(proxyRes.headers['content-type'] || ''))) {
         const chunks: Buffer[] = [];
         let length = 0;

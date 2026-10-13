@@ -7,6 +7,7 @@ import binascii
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -39,6 +40,16 @@ class GatewayHTTPError(ToolError):
 
 
 def gateway_context():
+    if "ADP_CREW_TOOLS_URL" in os.environ:
+        url = os.environ["ADP_CREW_TOOLS_URL"]
+        token = os.environ.get("ADP_CREW_TOOLS_TOKEN", "")
+        run_id = os.environ.get("ADP_CREW_RUN_ID", "")
+        if (not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{1,5}", url)
+                or not re.fullmatch(r"[a-f0-9]{64}", token)
+                or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", run_id)):
+            raise ToolError("Crew tools binding unavailable")
+        return {"url": url, "headers": {"Authorization": "Bearer " + token}, "proxy": True,
+                "binding": {"mode": "crew-proxy", "run_id": run_id}}
     proxy_port = os.environ.get("SIGV4_PROXY_PORT") if os.environ.get("SIGV4_PROXY_TARGET") else None
     if proxy_port:
         url = f"http://127.0.0.1:{int(proxy_port)}"

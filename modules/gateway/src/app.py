@@ -60,6 +60,7 @@ UNIT_MODULES = [
     "src.agentauth.external_roots",  # Registered ingress creates protected roots before publication.
     "src.agentauth.chat_model",  # Verified chat pod, fresh signed SDK decision.
     "src.agentauth.chat_data_routes",
+    "src.agentauth.chat_tools",
     "src.crew.proxy",
     "src.crew.checkpoint_routes",
     "src.agentauth.installation_ui",

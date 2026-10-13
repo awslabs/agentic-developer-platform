@@ -76,6 +76,15 @@ For **tools only**, without changing existing model settings, run
 Both clients launch the bundled `adp mcp` shim. Neither setup requires a second
 login, a second MCP package or pasted tokens in client configuration.
 
+## Crew session availability
+
+The sandbox image bundles `adp mcp`, and both Crew launch paths register it with a
+loopback adapter. The role-free pod still reaches only its dedicated chat gateway.
+The gateway relays tools requests after checking the live Crew session and pod; the
+façade's signed authorization callback rechecks those proofs and applies tenant
+policy. No laptop login or AWS credential is put in the pod. This is implemented
+in source; local checks do not establish a deployed search or user-owned receipt.
+
 ## Tool catalogue
 
 Discovery returns only tools allowed for your selected ADP identity and tenant.
@@ -158,10 +167,13 @@ direct access to AgentCore.
 ### Chief-of-Staff pods
 
 After the wave 3 release, a pod launched for your active crew lease uses its
-mounted `adp mcp` shim with the in-pod SigV4 proxy. The platform configures the
-proxy target and run proof: `adp mcp` detects proxy mode and does **not** call
-`adp token` or require an interactive `adp login`. Claude Code or the crew
-harness reaches the same ADP tools façade through that proxy. If your pod's
+mounted `adp mcp` shim with a session-scoped loopback adapter. The platform configures
+the adapter URL, local token and Crew run binding; `adp mcp` detects Crew proxy mode
+and does **not** call `adp token` or require an interactive `adp login`. The adapter
+uses the existing chat-gateway connection, not a pod AWS role. The façade signs
+its authorization callback; the gateway derives the user and tenant from the live
+Crew binding. Discovery filters tools by policy, and every call is authorized again.
+If your pod's
 client shows no `adp-tools` server, the pod image/lease setup needs fixing;
 do not enter your personal tokens into it. When available, check the server
 with `claude mcp list`, then ask the client to list available ADP tool names

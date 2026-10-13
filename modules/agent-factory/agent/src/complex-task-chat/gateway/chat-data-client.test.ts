@@ -26,6 +26,26 @@ describe('chat data transport', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
+  it('binds tools to the Crew identity and never retries a lost response', async () => {
+    const crewRunId = '00000000-0000-4000-8000-000000000001';
+    const crew = new ChatDataClient({ baseUrl: 'https://gateway.example.test', workloadToken, crewRunId });
+    fetchMock.mockResolvedValueOnce(json({ ...binding, session_mode: 'persistent' }))
+      .mockRejectedValueOnce(new TypeError('response lost'));
+    await expect(crew.requestTools('POST', '/tools/call', { request_id: 'stable-id' })).rejects.toMatchObject({ code: 'unavailable' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]).toEqual(['https://gateway.example.test/v1/chat/data/tools', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: `Bearer ${binding.capability}`,
+        'X-Adp-Workload-Token': 'synthetic.workload.token', 'x-agent-runid': crewRunId }),
+      body: JSON.stringify({ run_id: 'run-a', session_id: 'session-a', method: 'POST', path: '/tools/call', body: { request_id: 'stable-id' } }),
+    })]);
+  });
+
+  it('refuses tools for an ephemeral sandbox without a Crew run', async () => {
+    fetchMock.mockResolvedValueOnce(json(binding));
+    await expect(client.requestTools('GET', '/tools')).rejects.toMatchObject({ code: 'scope_mismatch' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses qualification when bootstrap did not select it, regardless of supplied approval', async () => {
     fetchMock.mockResolvedValueOnce(json(binding));
     await expect(client.qualificationRequest('pending')).rejects.toMatchObject({ code: 'scope_mismatch' });

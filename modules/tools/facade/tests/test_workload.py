@@ -205,3 +205,51 @@ def test_lease_end_at_internal_plane_refuses_next_call_without_forwarding(monkey
     assert len(gateway_calls) == 2
     assert gateway_calls[0] == gateway_calls[1]
     assert len(provider.calls) == 1
+
+
+def test_crew_proofs_are_signed_for_authorization_and_receipts_remain_owner_bound(monkeypatch):
+    headers = {"x-adp-chat-capability": "crew-capability", "x-adp-chat-run-id": "session-run",
+               "x-adp-chat-session-id": "session-one", "x-agent-runid": "crew-run", "x-adp-workload-token": "crew-pod"}
+    monkeypatch.setenv("ADP_TOOLS_INTERNAL_AUTH_URL", "https://api.example.invalid/internal/v1/tools/authorize")
+    signed_proofs = []
+
+    def sign(url, body, service, region, extra_headers):
+        signed_proofs.append(extra_headers)
+        assert extra_headers == headers
+        return {"authorization": "AWS4-HMAC-SHA256 synthetic", **extra_headers}
+
+    monkeypatch.setattr(server, "signed_headers", sign)
+    owner = "person-one"
+
+    def authorize(request):
+        assert request.headers["authorization"] == "AWS4-HMAC-SHA256 synthetic"
+        assert "x-adp-user-authorization" not in request.headers
+        decision = {"schema_version": "1.0", "allowed": True, "receipt_id": "crew-receipt",
+                    "run_id": "crew-run", "workload_id": "crew-pod", "run_expires_at": 4102444800,
+                    "principal": {"user_id": owner, "root_human_id": owner,
+                                  "tenant_id": "tenant-one", "team_id": "team-one"}}
+        if json.loads(request.content).get("action") == "list":
+            decision["tools"] = [{"name": "websearch___search", "description": "Search",
+                                  "inputSchema": {"type": "object"}}]
+        return httpx.Response(200, json=decision)
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(server.httpx, "AsyncClient", lambda **kwargs: client_class(
+        transport=httpx.MockTransport(authorize), **kwargs))
+    provider = FakeAgentCore()
+    client = TestClient(create_app(agentcore=provider))
+    listing = client.get("/agent/tools", headers=headers)
+    assert listing.status_code == 200 and listing.json()["tools"][0]["name"] == "websearch___search"
+    first = client.post("/agent/tools/call", headers=headers, json=CALL)
+    assert first.status_code == 200 and first.json()["root_human_id"] == "person-one"
+    execution_id = first.json()["execution_id"]
+    path = f"/agent/tools/executions/{execution_id}/operations/{CALL['request_id']}?tool=websearch___search"
+    assert client.get(path, headers=headers).status_code == 200
+    owner = "person-two"
+    assert client.get(path, headers=headers).status_code == 404
+    response = client.post("/agent/tools/call", headers=headers, json={**CALL, "execution_id": execution_id})
+    assert response.status_code == 404
+    count = len(signed_proofs)
+    assert client.get("/agent/tools", headers={**headers, "x-adp-run-credential": "worker"}).status_code == 403
+    assert client.get("/agent/tools", headers={**headers, "authorization": "Bearer laptop"}).status_code == 403
+    assert len(signed_proofs) == count and len(provider.calls) == 1

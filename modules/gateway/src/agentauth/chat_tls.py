@@ -25,6 +25,7 @@ POST_PATHS = frozenset(
         "turn/next",
         "data/turn/result",
         "data/bootstrap",
+        "data/tools",
         "data/qualification/pending",
         "data/qualification/claim",
         "data/qualification/active",

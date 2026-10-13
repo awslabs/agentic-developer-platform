@@ -6,6 +6,7 @@ import { isIPv4 } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { crewToolsServer } from './crew-tools';
 
 export const CREW_URL = 'http://127.0.0.1:5476';
 export const CREW_MODEL_PATH = '/opt/kirocrew/models/qwen3-embedding-0.6b-q8_0.gguf';
@@ -73,7 +74,8 @@ export async function verifyEmbeddingModel(modelPath: string, expectedSha256 = C
 }
 
 export async function renderCrewConfig(home: string, modelId: string, modelPath = CREW_MODEL_PATH,
-  modelSha256 = CREW_MODEL_SHA256, defaultAgent = DEFAULT_AGENT, dashboardOrigin?: string): Promise<void> {
+  modelSha256 = CREW_MODEL_SHA256, defaultAgent = DEFAULT_AGENT, dashboardOrigin?: string,
+  shim?: ReturnType<typeof crewToolsServer>): Promise<void> {
   if (!home.startsWith('/') || !modelId || !modelPath.startsWith('/')) throw new Error('Kiro Crew requires an admitted home and model');
   if (dashboardOrigin !== undefined) {
     const origin = new URL(dashboardOrigin);
@@ -100,7 +102,15 @@ export async function renderCrewConfig(home: string, modelId: string, modelPath 
   const agentFile = join(agents, 'kirocrew.json');
   const agent = await readConfig(agentFile, await readConfig(defaultAgent, {}));
   if (agent.name !== 'kirocrew' || !Array.isArray(agent.tools)) throw new Error('Invalid Kiro Crew agent specification');
-  await writeConfig(agentFile, { ...agent, model: modelId });
+  if (shim) {
+    const claudeFile = join(home, '.claude.json');
+    const claude = await readConfig(claudeFile, {});
+    await writeConfig(claudeFile, { ...claude, mcpServers: { ...section(claude.mcpServers), 'adp-tools': shim } });
+  }
+  await writeConfig(agentFile, { ...agent, model: modelId,
+    ...(shim ? { mcpServers: { ...section(agent.mcpServers), 'adp-tools': shim },
+      tools: [...new Set([...agent.tools, '@adp-tools'])],
+      allowedTools: [...new Set([...(Array.isArray(agent.allowedTools) ? agent.allowedTools : []), '@adp-tools'])] } : {}) });
   const result = JSON.parse(await readFile(configFile, 'utf8'));
   if (result.agent?.acp_backend !== 'claude' || result.agent?.member_acp_backend !== 'claude') {
     throw new Error('Kiro Crew Claude ACP backend unavailable');
@@ -109,7 +119,7 @@ export async function renderCrewConfig(home: string, modelId: string, modelPath 
 
 export async function startKiroCrew(
   home: string, modelId: string, signal?: AbortSignal,
-  options: { modelPath?: string; modelSha256?: string; defaultAgent?: string;
+  options: { modelPath?: string; modelSha256?: string; defaultAgent?: string; toolsRunId?: string;
     adapter?: { baseUrl: string; secret: string }; podIP?: string; dashboardOrigin?: string; authScratch?: string;
     checkProfile?: (env: NodeJS.ProcessEnv, key: string) => Promise<string>;
     launch?: (env: NodeJS.ProcessEnv) => ChildProcess;
@@ -121,7 +131,8 @@ export async function startKiroCrew(
       !/^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(options.podIP))) {
     throw new Error('Crew dashboard requires a private pod IP');
   }
-  await renderCrewConfig(home, modelId, options.modelPath, options.modelSha256, options.defaultAgent, options.dashboardOrigin);
+  await renderCrewConfig(home, modelId, options.modelPath, options.modelSha256, options.defaultAgent,
+    options.dashboardOrigin, options.toolsRunId ? crewToolsServer(options.adapter, options.toolsRunId) : undefined);
   signal?.throwIfAborted();
   if (options.dashboardOrigin) {
     const scratch = await mkdtemp(join(options.authScratch ?? '/tmp', 'crew-auth-'));

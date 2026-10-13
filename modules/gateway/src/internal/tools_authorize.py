@@ -18,6 +18,8 @@ from starlette.concurrency import run_in_threadpool
 from src.activity.service import ActivityService
 from src.agentauth.adapter import CREDENTIAL_HEADER
 from src.agentauth.bootstrap import BootstrapRefusedError
+from src.agentauth.chat_data_routes import contract_errors
+from src.agentauth.chat_tools import authenticate_crew
 from src.agentauth.execution import ExecutionStateError
 from src.agentauth.routes import get_agent_runtime, require_agent_transport
 from src.agentauth.run_credential import CredentialError
@@ -107,6 +109,7 @@ async def authenticate_human(request: Request, db: AsyncSession):
 
 
 @router.post("/tools/authorize")
+@contract_errors
 async def tools_authorize(
     body: ToolsAuthorizationBody,
     request: Request,
@@ -115,12 +118,26 @@ async def tools_authorize(
 ):
     require_facade(request)
     bearer = bool(request.headers.getlist("x-adp-user-authorization"))
+    crew = bool(request.headers.getlist("x-adp-chat-capability"))
+    run_id = workload_id = run_expires_at = None
+    if crew and bearer:
+        raise HTTPException(403, "ambiguous tool identity")
     if bearer:
         context, user, team_id = await authenticate_human(request, db)
         tenant_id, human_id = context.org_id, user.id
+    elif crew:
+        context = await authenticate_crew(request)
+        launch, identity = context
+        tenant_id, human_id = launch.tenant_id, launch.user_id
+        run_id, workload_id, run_expires_at = identity.run_id, launch.sandbox_uid, launch.expires_at
+        user = await db.scalar(select(User).where(User.id == human_id, User.org_id == tenant_id))
+        if user is None or user.user_kind != "human" or user.is_shadow or not user.team_id:
+            raise HTTPException(403, "tool authority refused")
+        team_id = user.team_id
     else:
         context = await authenticate_workload(request, runtime)
         caller, grant = context[1], context[3]
+        run_id, workload_id, run_expires_at = caller.invocation_id, context[0].uid, int(grant.expires_at.timestamp())
         tenant_id, human_id = caller.tenant_id, grant.authority.human_id
         user = await db.scalar(select(User).where(User.id == human_id, User.org_id == tenant_id))
         if user is None or user.user_kind != "human" or user.is_shadow:
@@ -131,16 +148,16 @@ async def tools_authorize(
             refreshed, owner, refreshed_team = await authenticate_human(request, db)
             if refreshed != context or owner.id != human_id or refreshed_team != team_id:
                 raise HTTPException(403, "tool authority refused")
-        elif await authenticate_workload(request, runtime) != context:
+        elif (await authenticate_crew(request) if crew else await authenticate_workload(request, runtime)) != context:
             raise HTTPException(404, "unknown_run")
         return {
             "schema_version": "1.0",
             "allowed": True,
             "receipt_id": str(uuid4()),
             "principal": {"user_id": human_id, "root_human_id": human_id, "tenant_id": tenant_id, "team_id": team_id},
-            "run_id": None if bearer else caller.invocation_id,
-            "workload_id": None if bearer else context[0].uid,
-            "run_expires_at": None if bearer else int(grant.expires_at.timestamp()),
+            "run_id": run_id,
+            "workload_id": workload_id,
+            "run_expires_at": run_expires_at,
         }
     policy = await run_in_threadpool(
         ToolsPolicyStore(table_name=runtime.store.table, client=runtime.store.client).get,
@@ -217,7 +234,7 @@ async def tools_authorize(
         refreshed, owner, refreshed_team = await authenticate_human(request, db)
         if refreshed != context or owner.id != human_id or refreshed_team != team_id:
             raise HTTPException(403, "tool authority refused")
-    elif await authenticate_workload(request, runtime) != context:
+    elif (await authenticate_crew(request) if crew else await authenticate_workload(request, runtime)) != context:
         raise HTTPException(404, "unknown_run")
     decision = {
         "schema_version": "1.0",
@@ -229,9 +246,9 @@ async def tools_authorize(
             "tenant_id": tenant_id,
             "team_id": team_id,
         },
-        "run_id": None if bearer else caller.invocation_id,
-        "workload_id": None if bearer else context[0].uid,
-        "run_expires_at": None if bearer else int(grant.expires_at.timestamp()),
+        "run_id": run_id,
+        "workload_id": workload_id,
+        "run_expires_at": run_expires_at,
     }
     if body.action == "list":
         decision["tools"] = listing
@@ -247,7 +264,7 @@ async def tools_authorize(
                 tenant_id=tenant_id,
                 tool=body.tool,
                 estimated_cost_usd=estimated_cost,
-                run_id=None if bearer else caller.invocation_id,
+                run_id=run_id,
             )
         except (ClientError, BotoCoreError):
             raise HTTPException(503, "tool activity unavailable") from None

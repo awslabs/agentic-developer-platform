@@ -108,7 +108,8 @@ class GatewayAuthorizer:
         url = os.environ["ADP_TOOLS_INTERNAL_AUTH_URL"]
         body = canonical(payload)
         proofs = {}
-        for name in ("x-adp-run-credential", "x-adp-workload-token"):
+        for name in ("x-adp-run-credential", "x-adp-workload-token", "x-adp-chat-capability",
+                     "x-adp-chat-run-id", "x-adp-chat-session-id", "x-agent-runid"):
             if headers.get(name):
                 proofs[name] = headers[name]
         if headers.get("authorization"):
@@ -269,6 +270,15 @@ def create_app(*, gateway=None, agentcore=None):
 
     def require_identity(request):
         bearer = request.headers.getlist("authorization")
+        crew = request.headers.getlist("x-adp-chat-capability")
+        if crew:
+            if bearer or request.headers.get("x-adp-run-credential") or any(
+                len(request.headers.getlist(name)) != 1 or not request.headers[name]
+                for name in ("x-adp-chat-capability", "x-adp-chat-run-id", "x-adp-chat-session-id",
+                             "x-adp-workload-token", "x-agent-runid")
+            ):
+                raise HTTPException(403, "ambiguous tool identity")
+            return
         bound = bool(request.headers.get("x-adp-run-credential") and request.headers.get("x-adp-workload-token"))
         if bearer:
             if (len(bearer) != 1 or request.headers.get("x-adp-run-credential")
@@ -344,7 +354,7 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(503, "tool authority unavailable") from exc
         if not decision.allowed or decision.principal.user_id != decision.principal.root_human_id:
             raise HTTPException(403, "tool authority refused")
-        if request.headers.get("x-adp-run-credential") and not (
+        if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")) and not (
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):
             raise HTTPException(503, "tool authority unavailable")
@@ -525,7 +535,7 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(503, "tool authority unavailable") from exc
         if not decision.allowed or decision.principal.user_id != decision.principal.root_human_id:
             raise HTTPException(403, "tool authority refused")
-        if request.headers.get("x-adp-run-credential") and not (
+        if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")) and not (
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):
             raise HTTPException(503, "tool authority unavailable")
@@ -544,7 +554,7 @@ def create_app(*, gateway=None, agentcore=None):
             raise HTTPException(503, "tool authority unavailable") from exc
         if not decision.allowed or decision.principal.user_id != decision.principal.root_human_id:
             raise HTTPException(403, "tool authority refused")
-        if request.headers.get("x-adp-run-credential") and not (
+        if (request.headers.get("x-adp-run-credential") or request.headers.get("x-adp-chat-capability")) and not (
             decision.run_id and decision.workload_id and decision.run_expires_at
         ):
             raise HTTPException(503, "tool authority unavailable")

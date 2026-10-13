@@ -45,6 +45,10 @@ COPY --from=builder --chown=agent:agent /app/dist/chat-sandbox-entrypoint.js ./d
 COPY --from=builder --chown=agent:agent /app/node_modules ./node_modules
 COPY --chown=agent:agent agent/chat-sandbox-entrypoint ./chat-sandbox-entrypoint
 COPY --chown=agent:agent agent/scripts/chat-sandbox-probe.sh ./chat-sandbox-probe
+COPY --from=adp-cli adp /opt/adp/adp
+COPY --from=adp-cli adp-mcp.py /opt/adp/adp-mcp.py
+COPY --from=adp-cli adp_common.py /opt/adp/adp_common.py
+RUN ln -s /opt/adp/adp /usr/local/bin/adp && chmod +x /opt/adp/adp
 RUN chmod +x ./chat-sandbox-entrypoint ./chat-sandbox-probe \
     && /usr/local/bin/node --version \
     && /opt/kirocrew/venv/bin/kirocrew --version \

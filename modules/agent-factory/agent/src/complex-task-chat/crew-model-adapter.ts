@@ -75,6 +75,22 @@ export async function startCrewModelAdapter(client: ChatDataClient, modelId: str
       response.end();
       return;
     }
+    if ((request.method === 'GET' || request.method === 'POST') && /^\/tools(?:[/?]|$)/.test(request.url ?? '')) {
+      const current = scope;
+      try {
+        current.signal?.throwIfAborted();
+        const body = request.method === 'POST' ? await readBody(request) : undefined;
+        if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+        const result = await current.client.requestTools(request.method, request.url!, body);
+        current.signal?.throwIfAborted();
+        if (current !== scope || scopeCancellation.signal.aborted) throw new ChatDataError('scope_mismatch');
+        response.writeHead(result.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        response.end(JSON.stringify(result.body));
+      } catch (error) {
+        respond(response, error instanceof ChatDataError ? 403 : 502, 'Crew tools unavailable');
+      }
+      return;
+    }
     if (request.method !== 'POST' || !['/v1/messages', '/v1/messages?beta=true'].includes(request.url ?? '') ||
       !request.headers['content-type']?.startsWith('application/json')) {
       respond(response, 400, 'Only JSON POST /v1/messages is supported');

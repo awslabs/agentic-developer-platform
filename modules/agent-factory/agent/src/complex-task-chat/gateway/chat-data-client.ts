@@ -248,6 +248,7 @@ export interface ChatDataClientConfig {
 }
 
 export class ChatDataClient {
+  get crewRunId() { return this.#crewRunId; }
   readonly #origin: string;
   readonly #workloadToken: () => Promise<string>;
   readonly #crewRunId?: string;
@@ -680,6 +681,20 @@ export class ChatDataClient {
     if (result.stopReason === 'tool_use' || result.content.some(block => block.type !== 'text')) throw new ChatDataError('invalid_response');
     return { text: result.content.map(block => block.type === 'text' ? block.text : '').join('\n'),
       stopReason: result.stopReason, usage: result.usage, modelId: result.modelId };
+  }
+
+  async requestTools(method: 'GET' | 'POST', path: string, body?: unknown) {
+    const binding = await this.#authorize();
+    if (binding.session_mode !== 'persistent' || !this.#crewRunId) throw new ChatDataError('scope_mismatch');
+    const payload = JSON.stringify({ run_id: binding.run_id, session_id: binding.session_id, method, path,
+      ...(body === undefined ? {} : { body }) });
+    if (Buffer.byteLength(payload) > 65_536) throw new ChatDataError('invalid_request');
+    const raw = await this.#request('tools', payload, {
+      Authorization: `Bearer ${binding.capability}`, 'x-agent-runid': this.#crewRunId,
+    });
+    const result = z.object({ status: z.number().int().min(200).max(599), body: z.unknown() }).strict().safeParse(raw);
+    if (!result.success) throw new ChatDataError('invalid_response');
+    return result.data;
   }
 
   async invokeModel(operationId: string, input: ChatModelRequest, onText?: ModelTextListener, deliverResponse = false) {

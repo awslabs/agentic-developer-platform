@@ -1,0 +1,477 @@
+{
+  "version": 2,
+  "issue": 7262,
+  "updated_at": "2026-10-13T20:29:09.062Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w3-workloads/tls-s11",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "crew-tools",
+      "title": "Make ADP tools available in every Crew session",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S11-AC01-c1",
+        "TLS-S11-AC01-c2",
+        "TLS-S11-AC01-c-wire",
+        "TLS-S11-AC01-t1",
+        "TLS-S11-AC01-t2",
+        "TLS-S11-AC01-t3",
+        "TLS-S11-AC01-t4",
+        "TLS-S11-AC01-t5"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "user-isolation",
+      "title": "Keep each user's tools and receipts separate",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S11-AC02-c1",
+        "TLS-S11-AC02-c-wire",
+        "TLS-S11-AC02-t1",
+        "TLS-S11-AC02-t2",
+        "TLS-S11-AC02-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "documentation",
+      "title": "Explain how Crew tools connect securely",
+      "status": "done",
+      "taskIds": [
+        "TLS-S11-AC03-c1",
+        "TLS-S11-AC03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve Crew behavior when integrating the current base",
+      "status": "done",
+      "taskIds": [
+        "TLS-S11-merge-conflict"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "tools-query-signing",
+      "title": "Keep tool discovery and recovery requests signature-valid",
+      "status": "done",
+      "taskIds": [
+        "TLS-S11-F2-signing",
+        "TLS-S11-F2-regression"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "required-lint",
+      "title": "Make the Crew repair pass required gateway lint",
+      "status": "done",
+      "taskIds": [
+        "TLS-S11-CI-ruff"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S11-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S11-AC01",
+      "title": "Package and register the ADP tool shim for Claude Code and Crew sessions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; registration code is unchanged by this formatting repair.",
+      "planStep": {
+        "id": "crew-tools",
+        "title": "Make ADP tools available in every Crew session"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; registration code is unchanged by this formatting repair."
+    },
+    {
+      "id": "TLS-S11-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S11-AC01",
+      "title": "Route Crew tool requests through the authorized gateway proxy",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved. The relay receives formatting-only changes; its syntax tree is unchanged and focused tests pass.",
+      "planStep": {
+        "id": "crew-tools",
+        "title": "Make ADP tools available in every Crew session"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved. The relay receives formatting-only changes; its syntax tree is unchanged and focused tests pass."
+    },
+    {
+      "id": "TLS-S11-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S11-AC01",
+      "title": "Connect the Crew pod configuration to gateway tool routing",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior production wiring completion preserved; no transport or authorization behavior changed.",
+      "planStep": {
+        "id": "crew-tools",
+        "title": "Make ADP tools available in every Crew session"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior production wiring completion preserved; no transport or authorization behavior changed."
+    },
+    {
+      "id": "TLS-S11-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S11-AC01",
+      "title": "Run Crew configuration and local gateway-routing fixture tests",
+      "status": "done",
+      "covers": [
+        "TLS-S11-AC01-c1",
+        "TLS-S11-AC01-c2",
+        "TLS-S11-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior configuration checks preserved. Gateway relay tests were rerun successfully in the 51-test focused run.",
+      "planStep": {
+        "id": "crew-tools",
+        "title": "Make ADP tools available in every Crew session"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior configuration checks preserved. Gateway relay tests were rerun successfully in the 51-test focused run."
+    },
+    {
+      "id": "TLS-S11-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S11-AC01",
+      "title": "Reject unavailable Crew tool routing in a negative-path fixture",
+      "status": "done",
+      "covers": [
+        "TLS-S11-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion preserved; relay rejection and ambiguous-response checks pass after formatting.",
+      "planStep": {
+        "id": "crew-tools",
+        "title": "Make ADP tools available in every Crew session"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; relay rejection and ambiguous-response checks pass after formatting."
+    },
+    {
+      "id": "TLS-S11-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S11-AC01",
+      "title": "Verify deployed Crew web-search receipt under the user at L3",
+      "status": "blocked",
+      "covers": [
+        "TLS-S11-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Not run. Remains with the post-deployment L3 evaluation owner; local tests do not establish live acceptance.",
+      "planStep": {
+        "id": "crew-tools",
+        "title": "Make ADP tools available in every Crew session"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Remains with the post-deployment L3 evaluation owner; local tests do not establish live acceptance."
+    },
+    {
+      "id": "TLS-S11-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S11-AC01",
+      "title": "Run bundled-shim packaging and Crew registration unit tests",
+      "status": "done",
+      "covers": [
+        "TLS-S11-AC01-c1"
+      ],
+      "files": [],
+      "note": "Prior passing checks preserved; unchanged packaging and registration were not retested in this formatting-only batch.",
+      "planStep": {
+        "id": "crew-tools",
+        "title": "Make ADP tools available in every Crew session"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing checks preserved; unchanged packaging and registration were not retested in this formatting-only batch."
+    },
+    {
+      "id": "TLS-S11-AC01-t5",
+      "kind": "test",
+      "criterion": "TLS-S11-AC01",
+      "title": "Run signed proxy tools-call and discovery fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S11-AC01-c2"
+      ],
+      "files": [],
+      "note": "Prior passing signed-proxy checks preserved; proxy code is unchanged.",
+      "planStep": {
+        "id": "crew-tools",
+        "title": "Make ADP tools available in every Crew session"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing signed-proxy checks preserved; proxy code is unchanged."
+    },
+    {
+      "id": "TLS-S11-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S11-AC02",
+      "title": "Preserve run-bound user identity and tenant tool-policy filtering",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; tools-authorization tests pass again without authorization-code changes.",
+      "planStep": {
+        "id": "user-isolation",
+        "title": "Keep each user's tools and receipts separate"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; tools-authorization tests pass again without authorization-code changes."
+    },
+    {
+      "id": "TLS-S11-AC02-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S11-AC02",
+      "title": "Carry the Crew session binding into tool authorization",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; Crew proof verification is unchanged and its focused tests pass.",
+      "planStep": {
+        "id": "user-isolation",
+        "title": "Keep each user's tools and receipts separate"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; Crew proof verification is unchanged and its focused tests pass."
+    },
+    {
+      "id": "TLS-S11-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S11-AC02",
+      "title": "Run local two-user binding and policy-filter fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S11-AC02-c1",
+        "TLS-S11-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Gateway user/tenant binding and policy-filter fixtures pass in the current focused run.",
+      "planStep": {
+        "id": "user-isolation",
+        "title": "Keep each user's tools and receipts separate"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Gateway user/tenant binding and policy-filter fixtures pass in the current focused run."
+    },
+    {
+      "id": "TLS-S11-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S11-AC02",
+      "title": "Reject cross-user receipts and credential reuse in negative-path fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S11-AC02-c1",
+        "TLS-S11-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior receipt and credential checks preserved. Altered/revoked Crew-proof rejection tests pass again; unchanged façade and credential suites were not rerun.",
+      "planStep": {
+        "id": "user-isolation",
+        "title": "Keep each user's tools and receipts separate"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior receipt and credential checks preserved. Altered/revoked Crew-proof rejection tests pass again; unchanged façade and credential suites were not rerun."
+    },
+    {
+      "id": "TLS-S11-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-S11-AC02",
+      "title": "Verify deployed second-user isolation at L3",
+      "status": "blocked",
+      "covers": [
+        "TLS-S11-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Not run. Remains owned by the post-deployment L3 evaluation owner.",
+      "planStep": {
+        "id": "user-isolation",
+        "title": "Keep each user's tools and receipts separate"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Remains owned by the post-deployment L3 evaluation owner."
+    },
+    {
+      "id": "TLS-S11-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S11-AC03",
+      "title": "Document Crew tool routing and user-facing setup accurately",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion preserved; no documentation changes in this batch.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain how Crew tools connect securely"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; no documentation changes in this batch."
+    },
+    {
+      "id": "TLS-S11-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S11-AC03",
+      "title": "Run public-documentation check and inspect the PR documentation diff",
+      "status": "done",
+      "covers": [
+        "TLS-S11-AC03-c1"
+      ],
+      "files": [],
+      "note": "Prior public-documentation validation preserved; not rerun because this repair changes no documentation.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain how Crew tools connect securely"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior public-documentation validation preserved; not rerun because this repair changes no documentation."
+    },
+    {
+      "id": "TLS-S11-merge-conflict",
+      "kind": "test",
+      "criterion": "Preserve PR and current base behavior while resolving the prepared merge",
+      "title": "Retain both Crew regression tests and verify the merged working tree",
+      "status": "done",
+      "covers": [
+        "TLS-S11-AC01-t4"
+      ],
+      "files": [],
+      "note": "Prior regression results preserved. Prepared base 118d8e9 has zero unmerged entries; incoming changes remain intact and both diff checks pass.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve Crew behavior when integrating the current base"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression results preserved. Prepared base 118d8e9 has zero unmerged entries; incoming changes remain intact and both diff checks pass."
+    },
+    {
+      "id": "TLS-S11-F2-signing",
+      "kind": "code",
+      "criterion": "F2",
+      "title": "Sign query-bearing tool requests correctly",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completed repair preserved; signing code is unchanged.",
+      "planStep": {
+        "id": "tools-query-signing",
+        "title": "Keep tool discovery and recovery requests signature-valid"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed repair preserved; signing code is unchanged."
+    },
+    {
+      "id": "TLS-S11-F2-regression",
+      "kind": "test",
+      "criterion": "F2",
+      "title": "Verify tool signatures against a TLS receiver",
+      "status": "done",
+      "covers": [
+        "TLS-S11-F2-signing"
+      ],
+      "files": [],
+      "note": "Prior passing signature-validation results preserved; not rerun for unrelated Python formatting.",
+      "planStep": {
+        "id": "tools-query-signing",
+        "title": "Keep tool discovery and recovery requests signature-valid"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing signature-validation results preserved; not rerun for unrelated Python formatting."
+    },
+    {
+      "id": "TLS-S11-CI-ruff",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Pass the gateway Ruff code and formatting checks",
+      "status": "done",
+      "covers": [
+        "TLS-S11-AC01-c-wire",
+        "TLS-S11-AC02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/agentauth/chat_tools.py",
+        "modules/gateway/tests/agentauth/test_chat_tools.py"
+      ],
+      "note": "Reproduced the formatter failure, applied its two-file mechanical correction, and passed both full workflow Ruff commands. All 1,926 files satisfy formatting; 51 focused tests pass and both edited syntax trees are unchanged. Remote CI confirmation remains controller-owned.",
+      "planStep": {
+        "id": "required-lint",
+        "title": "Make the Crew repair pass required gateway lint"
+      },
+      "started_at": "2026-10-13T20:29:09.062Z",
+      "finished_at": "2026-10-13T20:29:09.062Z",
+      "run_id": "0a39e398-3db6-51b2-b59b-d034fd11707c",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the formatter failure, applied its two-file mechanical correction, and passed both full workflow Ruff commands. All 1,926 files satisfy formatting; 51 focused tests pass and both edited syntax trees are unchanged. Remote CI confirmation remains controller-owned."
+    }
+  ]
+}
