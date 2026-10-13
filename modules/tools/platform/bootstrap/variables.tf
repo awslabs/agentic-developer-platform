@@ -214,3 +214,9 @@ variable "enable_interceptor" {
     error_message = "The managed interceptor needs the façade identity and cannot share external interceptor ownership."
   }
 }
+
+variable "shared_tools_function_name" {
+  description = "Name of the shared AgentCore tools Lambda (web search, code interpreter, browser) that the gateway exposes as Lambda targets; deployed by modules/tools/agentcore/infra as \"<name>-shared\"."
+  type        = string
+  default     = ""
+}

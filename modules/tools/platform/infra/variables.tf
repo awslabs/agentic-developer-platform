@@ -219,3 +219,9 @@ variable "assertion_signing_key_arn" {
     error_message = "Supply the bootstrapped assertion signing key ARN."
   }
 }
+
+variable "shared_tools_function_name" {
+  description = "Name of the shared AgentCore tools Lambda (web search, code interpreter, browser) that the gateway exposes as Lambda targets; deployed by modules/tools/agentcore/infra as \"<name>-shared\"."
+  type        = string
+  default     = ""
+}

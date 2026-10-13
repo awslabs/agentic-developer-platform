@@ -1,8 +1,8 @@
 mock_provider "aws" {
   mock_data "aws_lambda_function" {
     defaults = {
-      arn  = "arn:aws:lambda:us-east-1:123456789012:function:adp-cyber-tools-shared"
-      role = "arn:aws:iam::123456789012:role/adp-cyber-tools-shared-lambda"
+      arn  = "arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared"
+      role = "arn:aws:iam::123456789012:role/adp-dev-shared-tools-shared-lambda"
       environment = [{ variables = {
         ADP_TOOLS_ASSERTION_KEY_ARN = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
         ADP_TOOLS_FACADE_ROLE_ARN   = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"

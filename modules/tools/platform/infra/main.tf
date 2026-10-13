@@ -186,7 +186,7 @@ resource "aws_bedrockagentcore_gateway_target" "tools" {
       condition = !contains(keys(local.shared_tools_targets), each.key) || (
         try(data.aws_lambda_function.shared_tools[0].environment[0].variables["ADP_TOOLS_ASSERTION_KEY_ARN"], "") == var.assertion_signing_key_arn &&
         try(data.aws_lambda_function.shared_tools[0].environment[0].variables["ADP_TOOLS_FACADE_ROLE_ARN"], "") == var.tools_facade_role_arn &&
-        data.aws_lambda_function.shared_tools[0].role == "arn:aws:iam::${var.aws_account_id}:role/adp-cyber-tools-shared-lambda"
+        data.aws_lambda_function.shared_tools[0].role == local.shared_tools_role_arn
       )
       error_message = "Shared Lambda must verify this gateway signing key and facade role before exposing its tools."
     }

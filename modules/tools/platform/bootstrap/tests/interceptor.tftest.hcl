@@ -2,7 +2,7 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::123456789012:role/adp-tools-dev-interceptor" } }
   mock_resource "aws_kms_key" { defaults = { arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001" } }
   mock_resource "aws_cloudwatch_log_group" { defaults = { arn = "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/adp-tools-dev-interceptor" } }
-  mock_data "aws_lambda_function" { defaults = { role = "arn:aws:iam::123456789012:role/adp-cyber-tools-shared-lambda" } }
+  mock_data "aws_lambda_function" { defaults = { role = "arn:aws:iam::123456789012:role/adp-dev-shared-tools-shared-lambda" } }
 }
 
 variables {

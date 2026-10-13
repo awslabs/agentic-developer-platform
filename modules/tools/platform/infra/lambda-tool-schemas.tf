@@ -1,9 +1,11 @@
 data "aws_lambda_function" "shared_tools" {
   count         = var.interceptor_lambda_arn == "" ? 0 : 1
-  function_name = "adp-cyber-tools-shared"
+  function_name = local.shared_tools_function_name
 }
 
 locals {
+  shared_tools_function_name = var.shared_tools_function_name != "" ? var.shared_tools_function_name : "adp-${var.environment}-shared-tools-shared"
+  shared_tools_role_arn      = "arn:aws:iam::${var.aws_account_id}:role/${local.shared_tools_function_name}-lambda"
   shared_tools_targets = var.interceptor_lambda_arn == "" ? {} : {
     for name in keys(local.lambda_tool_specs) : name => {
       name             = name
