@@ -87,7 +87,8 @@ spec:
       message: Crew pod resources must stay within the reviewed budget
     - expression: >-
         (object.spec.containers[0].env.exists(e, e.name == 'ADP_EXECUTOR' && e.value == 'kirocrew') ?
-          (size(object.spec.containers[0].env) == 14 || size(object.spec.containers[0].env) == 15) :
+          (size(object.spec.containers[0].env) == 14 || size(object.spec.containers[0].env) == 15 ||
+           size(object.spec.containers[0].env) == 16) :
           size(object.spec.containers[0].env) == 12) &&
         object.spec.containers[0].env.all(e,
           (e.name == 'ADP_CREW_POD_IP' && has(e.valueFrom) && !has(e.value) &&
@@ -95,12 +96,14 @@ spec:
           (has(e.value) && !has(e.valueFrom) &&
           e.name in ['ADP_CHAT_MODEL_POLICY_ENABLED', 'ADP_CHAT_DATA_ENABLED',
             'ADP_CHAT_DATA_URL', 'CONTEXT_STRATEGY', 'MEMORY_STRATEGY',
-            'ARTIFACT_STRATEGY', 'ADP_WORKLOAD_TOKEN_FILE', 'CLAUDE_CONFIG_DIR', 'HOME', 'NODE_EXTRA_CA_CERTS', 'KIROCREW_HOME', 'ADP_RUN_ID', 'ADP_CREW_CUSTODY_PORT', 'ADP_CREW_DASHBOARD_ORIGIN'])) &&
+            'ARTIFACT_STRATEGY', 'ADP_WORKLOAD_TOKEN_FILE', 'CLAUDE_CONFIG_DIR', 'HOME', 'NODE_EXTRA_CA_CERTS', 'KIROCREW_HOME', 'ADP_RUN_ID', 'ADP_CREW_CUSTODY_PORT', 'ADP_CREW_DASHBOARD_ORIGIN', 'ADP_CREW_SCOPE'])) &&
         (!object.spec.containers[0].env.exists(e, e.name == 'ADP_EXECUTOR' && e.value == 'kirocrew') ||
           object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CREW_POD_IP' && has(e.valueFrom) &&
             e.valueFrom.fieldRef.fieldPath == 'status.podIP')) &&
         (!object.spec.containers[0].env.exists(e, e.name == 'ADP_EXECUTOR' && e.value == 'kirocrew') ||
           object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CREW_CUSTODY_PORT' && e.value == '5477')) &&
+        (!object.spec.containers[0].env.exists(e, e.name == 'ADP_CREW_SCOPE') ||
+          object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CREW_SCOPE' && e.value == 'user')) &&
         (!object.spec.containers[0].env.exists(e, e.name == 'ADP_CREW_DASHBOARD_ORIGIN') ||
           object.spec.containers[0].env.exists_one(e, e.name == 'ADP_CREW_DASHBOARD_ORIGIN' &&
             e.value.matches('^https://[a-z0-9.-]+$'))) &&

@@ -11,7 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -154,20 +154,12 @@ async def test_interceptor_context_producer_is_adopted_by_workflow_consumer(prov
     document = yaml.load((root / path).read_text(), Loader=yaml.BaseLoader)
     steps = document["jobs"]["deploy"]["steps"]
     upload = next(step for step in steps if step.get("name") == "Publish deployment workflow context")
-    # Deployment evidence is published to the signed S3 store, never to GitHub artifacts (#7624).
     assert "uses" not in upload and document["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
-    assert upload["run"].endswith(
-        'publish-deployment-evidence.py" context tools-interceptor-deploy.yml "$RUNNER_TEMP/adp-deployment-context/deployment-context.json"'
+    assert upload["run"] == (
+        'python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" '
+        'context tools-interceptor-deploy.yml "$RUNNER_TEMP/adp-deployment-context/deployment-context.json"'
     )
-    reference = "s3://adp-dev-deployment-evidence-123456789012/deployment-evidence/v1/17/42/1/context/tools-interceptor-deploy.yml.json?versionId=one"
-    reads = []
-
-    def read_evidence(**expected):
-        reads.append(expected)
-        payload = json.dumps(provider.document).encode()
-        return payload, hashlib.sha256(payload).hexdigest(), reference
-
-    provider.provider.evidence_store = SimpleNamespace(read=read_evidence)
+    assert upload["env"]["ADP_WORKFLOW_REVISION"] == "${{ github.workflow_sha }}"
     correlation = "c" * 64 if event == "workflow_dispatch" else ""
     revision = APPROVED if event == "workflow_dispatch" else SOURCE
     env = {
@@ -193,12 +185,17 @@ async def test_interceptor_context_producer_is_adopted_by_workflow_consumer(prov
 
     producer = runpy.run_path(str(root / "modules/tools/interceptor/deployment_context.py"))
     provider.document = producer["context"](env, read)
+    payload = json.dumps(provider.document).encode()
+    digest = hashlib.sha256(payload).hexdigest()
+    reference = "s3://example-deployment-evidence/deployment-evidence/v1/17/42/1/context/tools-interceptor-deploy.yml.json?versionId=one"
+    evidence_read = Mock(return_value=(payload, digest, reference))
+    provider.provider.evidence_store = SimpleNamespace(read=evidence_read)
     provider.workflow = WorkflowRef(path, APPROVED, {"environment": frozenset({"dev", "prod"})}, correlation_input="adp_correlation")
     provider.definition = replace(
         provider.definition,
         dispatch_revision=revision,
-        evidence_transport="s3-oidc-v1",
         defaults={name: value["default"] for name, value in document["on"]["workflow_dispatch"]["inputs"].items()},
+        evidence_transport=document["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"],
     )
     provider.target = SimpleNamespace(account_id="123456789012", region="us-east-1", resource_kind="lambda-function", resource_id=arn)
     provider.run.update(path=path, event=event, head_sha=revision, display_title="ADP deployment " + correlation)
@@ -214,8 +211,22 @@ async def test_interceptor_context_producer_is_adopted_by_workflow_consumer(prov
     assert not incomplete
     assert result is not None and result.run_id == 42 and result.conclusion == "success"
     assert result.context.source_revision == SOURCE and result.context.workflow_revision == revision
-    assert result.context.resource_id == arn and result.artifact_id is None and result.artifact_ref == reference
-    assert reads[0]["name"] == "tools-interceptor-deploy.yml" and reads[0]["kind"] == "context"
+    assert result.context.resource_id == arn and result.artifact_id is None
+    assert result.artifact_ref == reference and result.artifact_digest == digest
+    evidence_read.assert_called_once_with(
+        account="123456789012",
+        environment=environment,
+        region="us-east-1",
+        repository="org/repo",
+        repository_id=17,
+        run_id=42,
+        attempt=1,
+        kind="context",
+        name="tools-interceptor-deploy.yml",
+        workflow_path=path,
+        workflow_revision=revision,
+    )
+    assert not any("/artifacts" in request_path for _, request_path in provider.calls)
 
 
 @pytest.mark.parametrize("field,value", [("account_id", "999999999999"), ("source_revision", "c" * 40), ("run_id", 99), ("repository_id", 99)])

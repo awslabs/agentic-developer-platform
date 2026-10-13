@@ -2,17 +2,20 @@
 
 import asyncio
 import functools
+import hashlib
 import json
 import os
 import time
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache, partial
+from ipaddress import IPv4Address, IPv4Network
 from types import SimpleNamespace
 from typing import Annotated, Literal
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import httpx
 from anyio.to_thread import run_sync
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config
@@ -86,11 +89,13 @@ from src.agentauth.store import AuthorityStoreError
 from src.agentauth.work_routes import PROOF_HEADER, verify_producer
 from src.agentauth.workload import WORKLOAD_HEADER, KubernetesWorkloadVerifier, WorkloadRefusedError, WorkloadUnavailableError
 from src.auth.dependencies import get_current_user
+from src.crew.targets import CrewLease
 from src.orchestration import chat_history
 from src.orchestration.intake_wiring import _get_context_table
 from src.proxy.bedrock_principal import routing_user
 from src.shared.database import get_db, get_session_factory
 from src.shared.identity.workspaces import primary_team_for_workspace
+from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.organization import User
 from src.shared.schemas.auth import TokenContext
 
@@ -106,12 +111,23 @@ def enabled():
         raise HTTPException(503, detail={"error": "chat_data_disabled"}, headers={"Cache-Control": "no-store"})
 
 
+def crew_session_limit():
+    configured = os.environ.get("ADP_MAX_SESSIONS_PER_CREW", "20")
+    try:
+        limit = int(configured)
+    except ValueError:
+        limit = 0
+    if limit < 1 or limit > 20 or configured != str(limit):
+        raise HTTPException(503, detail={"error": "crew_capacity_unavailable"}, headers={"Cache-Control": "no-store"})
+    return limit
+
+
 @lru_cache(maxsize=1)
 def _runtime():
     table = _get_context_table()
     if table is None:
         raise ChatAuthorizationUnavailableError("chat context unconfigured")
-    authority = ChatRuntimeAuthority(root_store(), table, KubernetesWorkloadVerifier.in_cluster(chat_sandbox=True))
+    authority = ChatRuntimeAuthority(root_store(), table, KubernetesWorkloadVerifier.in_cluster(chat_sandbox=True), crew_workloads=crew_workloads)
     return authority, chat_capabilities(authority=authority, session_factory=get_session_factory())
 
 
@@ -341,7 +357,7 @@ def bound_bearer(request: Request, services=Depends(runtime)) -> str:
     token = bearer(request)
     authority, capabilities = services
     try:
-        pod = authority.workloads.verify(request.headers.get(WORKLOAD_HEADER, ""))
+        pod = authority.verify_workload(request.headers.get(WORKLOAD_HEADER, ""))
         capabilities.verify_pod(token, pod, now=clock())
     except (ChatCapabilityExpiredError, ChatCapabilityInvalidError) as error:
         code = "capability_expired" if isinstance(error, ChatCapabilityExpiredError) else "capability_invalid"
@@ -615,7 +631,7 @@ async def admit_session_turn(body: SessionNextRequest, request: Request, token: 
     authority, capabilities = services
     now = clock()
     launch = await run_in_threadpool(capabilities.verify, token, run_id=body.run_id, session_id=body.session_id, operation="turn.next", now=now)
-    pod = await run_in_threadpool(authority.workloads.verify, request.headers.get(WORKLOAD_HEADER, ""))
+    pod = await run_in_threadpool(authority.verify_workload, request.headers.get(WORKLOAD_HEADER, ""))
     following = await run_in_threadpool(activate_followup, authority, capabilities, launch, after=body.after, now=now)
     capability = await run_in_threadpool(capabilities.issue, following.run_id, pod, now=clock())
     return JSONResponse(
@@ -1091,12 +1107,25 @@ class CrewRunRequest(BaseModel):
     session_id: Identifier
     target_kind: Literal["eks-pod", "ec2-instance"]
     target_ref: Identifier
+    executor_scope: Literal["session", "user"] = "session"
     run_id: Identifier | None = None
     envelope_digest: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
 
 
+class CrewActivationRequest(AdmissionRequest):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    crew_run_id: Identifier
+    lease_generation: int = Field(ge=1)
+
+
 def crew_run_store():
     return current_crew_store()
+
+
+@lru_cache(maxsize=1)
+def crew_workloads():
+    return KubernetesWorkloadVerifier.in_cluster(chat_crew=True)
 
 
 @router.post("/internal/v1/agent/chat/crew-run", dependencies=[Depends(enabled)])
@@ -1111,7 +1140,7 @@ async def mint_crew_run(
     bindings = [binding for binding in root_bindings() if binding.source == "chat" and binding.chat_supervisor_role]
     role = await verify_producer(
         request.headers.get(PROOF_HEADER, ""),
-        envelope_digest(body.model_dump(exclude_none=True)),
+        envelope_digest(body.model_dump(exclude_none=True, exclude_unset=True)),
         allowed_roles={binding.chat_supervisor_role for binding in bindings},
     )
     context_table = _get_context_table()
@@ -1149,22 +1178,126 @@ async def mint_crew_run(
     ):
         raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
     generation = int(previous_generation) + 1
+    inventory = None
+    if body.executor_scope == "user":
+        inventory = await db.scalar(
+            select(CrewExecutor)
+            .where(CrewExecutor.tenant_id == tenant_id, CrewExecutor.user_id == user_id, CrewExecutor.state.in_(("ready", "provisioning")))
+            .with_for_update()
+        )
+        if (
+            inventory is None
+            or not isinstance(inventory.owner_key, str)
+            or len(inventory.owner_key) != 52
+            or any(character not in "0123456789abcdef" for character in inventory.owner_key)
+            or inventory.target_kind != body.target_kind
+        ):
+            raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+        if inventory.state == "provisioning":
+            if (
+                body.target_kind != "eks-pod"
+                or body.run_id is None
+                or inventory.generation != 1
+                or inventory.latest_verified_checkpoint_id is not None
+                or inventory.target_ref is not None
+                or inventory.lease_generation is not None
+                or inventory.lease_expires_at is not None
+            ):
+                raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+        elif (
+            (body.target_kind != "eks-pod" and inventory.target_ref != body.target_ref)
+            or inventory.lease_generation != inventory.generation
+            or inventory.lease_expires_at is None
+            or inventory.lease_expires_at <= now
+        ):
+            raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+        if inventory.state == "ready" and body.target_kind == "eks-pod":
+            owner_target_ref = body.target_ref
+            if body.run_id is not None:
+                owner = await run_in_threadpool(
+                    lambda: store.table.get_item(
+                        Key={"event_id": f"crew-owner#{tenant_id}#{user_id}", "arrived_at": "crew"},
+                        ConsistentRead=True,
+                    ).get("Item")
+                )
+                if (
+                    not owner
+                    or owner.get("generation") != inventory.generation
+                    or owner.get("executor_scope") != "user"
+                    or owner.get("target_kind") != "eks-pod"
+                    or owner.get("pod_uid") != inventory.target_ref
+                    or not isinstance(owner.get("target_ref"), str)
+                ):
+                    raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+                owner_target_ref = owner["target_ref"]
+            pod = await run_in_threadpool(
+                crew_workloads().verify_bound,
+                name=owner_target_ref,
+                uid=inventory.target_ref,
+            )
+            if pod.owner_key != inventory.owner_key or pod.name != owner_target_ref or pod.uid != inventory.target_ref:
+                raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+        generation = inventory.generation
+    owner_lease_check = None
+    owner_lease_expiry = None
+    if inventory is not None and inventory.state == "ready":
+        context_table = _get_context_table()
+        if context_table is None:
+            raise HTTPException(503, detail={"error": "chat_authority_unavailable"})
+        lease_row = await run_in_threadpool(
+            lambda: context_table.get_item(Key={"PK": f"crew#{tenant_id}#{user_id}", "SK": "executor"}, ConsistentRead=True).get("Item")
+        )
+        if not lease_row or lease_row.get("tenantId") != tenant_id or lease_row.get("ownerUserId") != user_id:
+            raise HTTPException(409, detail={"error": "crew_lease_changed"})
+        try:
+            lease = CrewLease.model_validate(lease_row.get("crewLease"))
+        except ValidationError:
+            raise HTTPException(409, detail={"error": "crew_lease_changed"}) from None
+        if (
+            lease.tenant_id != tenant_id
+            or lease.user_id != user_id
+            or lease.target_kind != inventory.target_kind
+            or lease.target_ref != inventory.target_ref
+            or lease.generation != generation
+            or lease.expires_at <= now
+            or lease_row.get("crewLeaseState", "ready") != "ready"
+        ):
+            raise HTTPException(409, detail={"error": "crew_lease_changed"})
+        owner_lease_expiry = lease.expires_at
+        owner_lease_check = {
+            "TableName": context_table.name,
+            "Key": {"PK": lease_row["PK"], "SK": "executor"},
+            "ConditionExpression": (
+                "tenantId = :tenant AND ownerUserId = :user AND #lease = :lease AND #lease.expires_at > :now "
+                "AND (attribute_not_exists(#state) OR #state = :ready)"
+            ),
+            "ExpressionAttributeNames": {"#lease": "crewLease", "#state": "crewLeaseState"},
+            "ExpressionAttributeValues": {
+                ":tenant": tenant_id,
+                ":user": user_id,
+                ":lease": lease_row["crewLease"],
+                ":now": now,
+                ":ready": "ready",
+            },
+        }
     if generation < 1:
         raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
     lease_expires_at = min(now + PERSISTENT_LEASE_SECONDS, int(header["ttl"]))
+    if inventory is not None and inventory.state == "ready":
+        lease_expires_at = min(lease_expires_at, inventory.lease_expires_at, owner_lease_expiry)
     creation_update = None
     if (body.run_id is None) != (body.envelope_digest is None):
         raise ChatAuthorizationRefusedError("crew creation identity required")
     if body.run_id is not None:
         authority, capabilities = services
         resumed = await run_in_threadpool(resume_supervisor_turn, authority, capabilities, body, role, bindings, now=now)
+        recovering_user = inventory is not None and resumed.get("crew_run_id")
         if (
             resumed.get("state") != "creation_reserved"
             or resumed.get("session_id") != body.session_id
             or resumed.get("pod_name") != body.target_ref
             or body.target_kind != "eks-pod"
-            or resumed.get("sandbox_uid")
-            or resumed.get("crew_run_id")
+            or (not recovering_user and (resumed.get("sandbox_uid") or resumed.get("crew_run_id")))
         ):
             raise ChatHistoryConflictError("crew creation already bound or changed")
         creation = await run_in_threadpool(authority.store._read, f"CHAT-LAUNCH#{body.run_id}", "CREATION")
@@ -1178,26 +1311,769 @@ async def mint_crew_run(
             )
         ):
             raise ChatAuthorizationRefusedError("crew creation owner changed")
+        if recovering_user:
+            existing_run = creation["crew_run_id"]["S"]
+            row = await run_in_threadpool(store.read_run, existing_run)
+            owner = await run_in_threadpool(
+                lambda: store.table.get_item(Key={"event_id": f"crew-owner#{tenant_id}#{user_id}", "arrived_at": "crew"}, ConsistentRead=True).get(
+                    "Item"
+                )
+            )
+            if (
+                not row
+                or row.get("kind") != "crew"
+                or row.get("executor_scope") != "user"
+                or row.get("status") not in {"provisioning", "active"}
+                or row.get("tenant_id") != tenant_id
+                or row.get("user_id") != user_id
+                or row.get("lease_generation") != generation
+                or row.get("lease_expires_at", 0) <= now
+                or creation.get("crew_lease_generation") != {"N": str(generation)}
+                or not owner
+                or owner.get("run_id") != existing_run
+                or owner.get("generation") != generation
+                or owner.get("executor_scope") != "user"
+                or owner.get("target_kind") != "eks-pod"
+                or owner.get("target_ref") != row.get("target_ref")
+                or owner.get("pod_uid") != row.get("pod_uid")
+                or owner.get("lease_expires_at", 0) <= now
+            ):
+                raise ChatHistoryConflictError("crew recovery binding changed")
+            receipt = {"run_id": existing_run, "lease_generation": generation, "owner_key": inventory.owner_key}
+            if inventory.state == "ready":
+                if row.get("status") != "active" or row.get("pod_uid") != pod.uid or row.get("target_ref") != pod.name:
+                    raise ChatHistoryConflictError("crew recovery pod changed")
+                receipt.update(pod_name=pod.name, pod_uid=pod.uid)
+            else:
+                if row.get("session_id") != body.session_id or row.get("target_ref") != body.target_ref:
+                    raise ChatHistoryConflictError("crew recovery owner changed")
+                if resumed.get("sandbox_uid"):
+                    recovered_pod = await run_in_threadpool(crew_workloads().verify_bound, name=body.target_ref, uid=resumed["sandbox_uid"])
+                    if recovered_pod.owner_key != inventory.owner_key:
+                        raise ChatHistoryConflictError("crew recovery pod changed")
+                if row.get("status") == "active":
+                    if not resumed.get("sandbox_uid") or row.get("pod_uid") != resumed["sandbox_uid"]:
+                        raise ChatHistoryConflictError("crew recovery activation changed")
+                    receipt["activated"] = True
+                receipt["state"] = "provisioning"
+            return JSONResponse(receipt, status_code=201, headers={"Cache-Control": "no-store"})
         creation_update = ChatTeardown(authority, capabilities.launches)._unchanged(creation)
         creation_update["ConditionExpression"] += " AND attribute_not_exists(crew_run_id)"
         for field in ("Key", "ExpressionAttributeValues"):
             creation_update[field] = TypeDeserializer().deserialize({"M": creation_update[field]})
     try:
-        run_id = await run_in_threadpool(
-            store.mint,
-            tenant_id=tenant_id,
-            user_id=user_id,
-            session_id=body.session_id,
-            lease_generation=generation,
-            lease_expires_at=lease_expires_at,
-            target_kind=body.target_kind,
-            target_ref=body.target_ref,
-            now=now,
-            creation_update=creation_update,
-        )
+        if inventory is not None and inventory.state == "ready":
+            run_id = await run_in_threadpool(
+                store.attach_session,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                session_id=body.session_id,
+                lease_generation=generation,
+                target_kind=body.target_kind,
+                target_ref=owner_target_ref if body.run_id is not None and body.target_kind == "eks-pod" else body.target_ref,
+                now=now,
+                creation_update=creation_update,
+                owner_lease_check=owner_lease_check,
+                pod_uid=pod.uid if body.target_kind == "eks-pod" else None,
+                max_sessions=crew_session_limit(),
+            )
+        else:
+            run_id = await run_in_threadpool(
+                store.mint,
+                tenant_id=tenant_id,
+                user_id=user_id,
+                session_id=body.session_id,
+                lease_generation=generation,
+                lease_expires_at=lease_expires_at,
+                target_kind=body.target_kind,
+                target_ref=body.target_ref,
+                executor_scope=body.executor_scope,
+                now=now,
+                creation_update=creation_update,
+                provisioning=inventory is not None and inventory.state == "provisioning",
+                owner_lease_check=owner_lease_check,
+            )
     except CrewRunConflictError:
         raise HTTPException(409, detail={"error": "crew_lease_already_bound"}) from None
-    return JSONResponse({"run_id": run_id, "lease_generation": generation}, status_code=201, headers={"Cache-Control": "no-store"})
+    receipt = {"run_id": run_id, "lease_generation": generation}
+    if inventory is not None:
+        receipt["owner_key"] = inventory.owner_key
+        if inventory.state == "provisioning":
+            receipt["state"] = "provisioning"
+        elif body.target_kind == "eks-pod":
+            receipt["pod_name"] = pod.name
+            receipt["pod_uid"] = pod.uid
+    return JSONResponse(receipt, status_code=201, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/internal/v1/agent/chat/crew-run/lease", dependencies=[Depends(enabled)])
+@contract_errors
+async def provision_crew_lease(
+    body: CrewActivationRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    store: CrewRunStore = Depends(crew_run_store),
+    services=Depends(runtime),
+):
+    bindings = [binding for binding in root_bindings() if binding.source == "chat" and binding.chat_supervisor_role]
+    role = await verify_producer(
+        request.headers.get(PROOF_HEADER, ""),
+        envelope_digest(body.model_dump()),
+        allowed_roles={binding.chat_supervisor_role for binding in bindings},
+    )
+    authority, _ = services
+    now = clock()
+    execution, grant, session_id = await run_in_threadpool(root_identity, authority, body.run_id, body.envelope_digest, now)
+    tenant_id, user_id = execution.tenant_id, grant.authority.human_id
+    metadata = await run_in_threadpool(authority.store._read, f"TENANT#{tenant_id}", f"EXEC#{body.run_id}") or {}
+    if not any(
+        binding.chat_supervisor_role == role and binding.tenant_id == tenant_id and metadata.get("persona", {}).get("S") in binding.personas
+        for binding in bindings
+    ):
+        raise ChatAuthorizationRefusedError("Crew supervisor scope refused")
+    header = await run_in_threadpool(
+        lambda: authority.context_table.get_item(Key={"PK": f"session#{session_id}", "SK": "header"}, ConsistentRead=True).get("Item")
+    )
+    if (
+        not header
+        or header.get("tenantId") != tenant_id
+        or header.get("ownerUserId") != user_id
+        or header.get("status") != "active"
+        or header.get("sessionMode") != "persistent"
+        or header.get("sessionState") in {"ending", "ended", "recovering"}
+        or header.get("sessionPendingMode")
+        or header.get("ttl", 0) <= now
+    ):
+        raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
+    user = await routing_user(db, user_id)
+    if (
+        user is None
+        or user.user_kind != "human"
+        or user.org_id != tenant_id
+        or not await current_chat_member(db, tenant_id, user_id, header.get("teamId", ""))
+    ):
+        raise ChatAuthorizationRefusedError("chat member unavailable")
+    inventory = await db.scalar(
+        select(CrewExecutor)
+        .where(
+            CrewExecutor.tenant_id == tenant_id,
+            CrewExecutor.user_id == user_id,
+            CrewExecutor.state == "provisioning",
+        )
+        .with_for_update()
+    )
+    if (
+        inventory is None
+        or inventory.target_kind != "eks-pod"
+        or inventory.generation != 1
+        or body.lease_generation != inventory.generation
+        or inventory.latest_verified_checkpoint_id is not None
+        or inventory.target_ref is not None
+        or inventory.lease_generation is not None
+        or inventory.lease_expires_at is not None
+        or not inventory.owner_key
+    ):
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+    pod = await run_in_threadpool(crew_workloads().verify_bound, name=body.pod_name, uid=body.pod_uid)
+    if (
+        pod.uid != body.pod_uid
+        or pod.name != body.pod_name
+        or pod.owner_key != inventory.owner_key
+        or pod.run_hash != hashlib.sha256(body.run_id.encode()).hexdigest()
+        or pod.session_hash != hashlib.sha256(session_id.encode()).hexdigest()
+    ):
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+    try:
+        pod_ip = IPv4Address(pod.ip)
+    except (TypeError, ValueError):
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"}) from None
+    if not any(pod_ip in IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+    prepared = await run_in_threadpool(store.read_run, body.crew_run_id)
+    creation = await run_in_threadpool(authority.store._read, f"CHAT-LAUNCH#{body.run_id}", "CREATION")
+    binding = creation.get("binding", {}).get("M", {}) if creation else {}
+    if (
+        not prepared
+        or prepared.get("status") != "provisioning"
+        or prepared.get("kind") != "crew"
+        or prepared.get("executor_scope") != "user"
+        or prepared.get("tenant_id") != tenant_id
+        or prepared.get("user_id") != user_id
+        or prepared.get("session_id") != session_id
+        or prepared.get("lease_generation") != inventory.generation
+        or prepared.get("target_kind") != "eks-pod"
+        or prepared.get("target_ref") != pod.name
+        or prepared.get("lease_expires_at", 0) <= now
+        or binding.get("tenant_id") != {"S": tenant_id}
+        or binding.get("user_id") != {"S": user_id}
+        or binding.get("session_id") != {"S": session_id}
+        or binding.get("pod_name") != {"S": pod.name}
+        or binding.get("image_digest") != {"S": pod.image_digest}
+        or creation.get("crew_run_id") != {"S": body.crew_run_id}
+        or creation.get("crew_lease_generation") != {"N": str(body.lease_generation)}
+    ):
+        raise HTTPException(409, detail={"error": "crew_creation_changed"})
+    expires_at = min(
+        int(prepared["lease_expires_at"]),
+        int(header["ttl"]),
+        int(grant.expires_at.timestamp()),
+        now + PERSISTENT_LEASE_SECONDS,
+    )
+    if expires_at <= now:
+        raise HTTPException(409, detail={"error": "crew_lease_changed"})
+    lease = CrewLease(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        target_kind="eks-pod",
+        target_ref=pod.uid,
+        generation=inventory.generation,
+        expires_at=expires_at,
+        endpoint=f"http://{pod_ip}:5476",
+    ).model_dump()
+    key = {"PK": f"crew#{tenant_id}#{user_id}", "SK": "executor"}
+    existing = await run_in_threadpool(lambda: authority.context_table.get_item(Key=key, ConsistentRead=True).get("Item"))
+    if existing is not None:
+        if (
+            existing.get("tenantId") != tenant_id
+            or existing.get("ownerUserId") != user_id
+            or existing.get("crewLeaseState") != "provisioning"
+            or existing.get("crewLease") != lease
+        ):
+            raise HTTPException(409, detail={"error": "crew_lease_changed"})
+    else:
+        creation_check = ChatTeardown(authority, None)._unchanged(creation)
+        for field in ("Key", "ExpressionAttributeValues"):
+            creation_check[field] = TypeDeserializer().deserialize({"M": creation_check[field]})
+        session_check = {
+            "TableName": authority.context_table.name,
+            "Key": {"PK": f"session#{session_id}", "SK": "header"},
+            "ConditionExpression": (
+                "tenantId = :tenant AND ownerUserId = :user AND #status = :active "
+                "AND sessionMode = :mode AND #ttl > :now AND attribute_not_exists(sessionPendingMode) "
+                + ("AND sessionState = :state" if "sessionState" in header else "AND attribute_not_exists(sessionState)")
+            ),
+            "ExpressionAttributeNames": {"#status": "status", "#ttl": "ttl"},
+            "ExpressionAttributeValues": {
+                ":tenant": tenant_id,
+                ":user": user_id,
+                ":active": "active",
+                ":mode": "persistent",
+                ":now": now,
+                **({":state": header["sessionState"]} if "sessionState" in header else {}),
+            },
+        }
+        try:
+            await run_in_threadpool(
+                store.table.meta.client.transact_write_items,
+                TransactItems=[
+                    {"ConditionCheck": creation_check},
+                    {"ConditionCheck": session_check},
+                    {
+                        "ConditionCheck": {
+                            "TableName": store.table.name,
+                            "Key": {"event_id": f"crew-owner#{tenant_id}#{user_id}", "arrived_at": "crew"},
+                            "ConditionExpression": "run_id = :run AND generation = :generation AND lease_expires_at > :now",
+                            "ExpressionAttributeValues": {
+                                ":run": body.crew_run_id,
+                                ":generation": body.lease_generation,
+                                ":now": now,
+                            },
+                        }
+                    },
+                    {
+                        "Put": {
+                            "TableName": authority.context_table.name,
+                            "Item": {**key, "tenantId": tenant_id, "ownerUserId": user_id, "crewLease": lease, "crewLeaseState": "provisioning"},
+                            "ConditionExpression": "attribute_not_exists(PK)",
+                        }
+                    },
+                ],
+            )
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                raise HTTPException(409, detail={"error": "crew_lease_changed"}) from None
+            raise
+    return JSONResponse(
+        {"run_id": body.crew_run_id, "lease_generation": body.lease_generation, "state": "provisioning"},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/internal/v1/agent/chat/crew-run/activate", dependencies=[Depends(enabled)])
+@contract_errors
+async def activate_crew_run(
+    body: CrewActivationRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    store: CrewRunStore = Depends(crew_run_store),
+    services=Depends(runtime),
+):
+    bindings = [binding for binding in root_bindings() if binding.source == "chat" and binding.chat_supervisor_role]
+    role = await verify_producer(
+        request.headers.get(PROOF_HEADER, ""),
+        envelope_digest(body.model_dump()),
+        allowed_roles={binding.chat_supervisor_role for binding in bindings},
+    )
+    authority, _ = services
+    now = clock()
+    execution, grant, session_id = await run_in_threadpool(root_identity, authority, body.run_id, body.envelope_digest, now)
+    tenant_id, user_id = execution.tenant_id, grant.authority.human_id
+    metadata = await run_in_threadpool(authority.store._read, f"TENANT#{tenant_id}", f"EXEC#{body.run_id}")
+    if not any(
+        binding.chat_supervisor_role == role and binding.tenant_id == tenant_id and metadata.get("persona", {}).get("S") in binding.personas
+        for binding in bindings
+    ):
+        raise ChatAuthorizationRefusedError("Crew supervisor scope refused")
+    header = await run_in_threadpool(
+        lambda: authority.context_table.get_item(Key={"PK": f"session#{session_id}", "SK": "header"}, ConsistentRead=True).get("Item")
+    )
+    if (
+        not header
+        or header.get("tenantId") != tenant_id
+        or header.get("ownerUserId") != user_id
+        or header.get("status") != "active"
+        or header.get("sessionMode") != "persistent"
+        or header.get("sessionState") in {"ending", "ended", "recovering"}
+        or header.get("ttl", 0) <= now
+    ):
+        raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
+    user = await routing_user(db, user_id)
+    if user is None or user.user_kind != "human" or user.org_id != tenant_id:
+        raise HTTPException(404, detail={"error": "chat_member_unavailable"})
+    inventory = await db.scalar(
+        select(CrewExecutor)
+        .where(
+            CrewExecutor.tenant_id == tenant_id,
+            CrewExecutor.user_id == user_id,
+            CrewExecutor.state.in_(("ready", "provisioning")),
+        )
+        .with_for_update()
+    )
+    if (
+        inventory is None
+        or inventory.target_kind != "eks-pod"
+        or inventory.generation != body.lease_generation
+        or not inventory.owner_key
+        or (
+            inventory.state == "ready"
+            and (
+                inventory.lease_generation != body.lease_generation
+                or inventory.lease_expires_at is None
+                or inventory.lease_expires_at <= now
+                or inventory.target_ref != body.pod_uid
+            )
+        )
+        or (
+            inventory.state == "provisioning"
+            and (
+                inventory.generation != 1
+                or inventory.latest_verified_checkpoint_id is not None
+                or inventory.target_ref is not None
+                or inventory.lease_generation is not None
+                or inventory.lease_expires_at is not None
+            )
+        )
+    ):
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+    pod = await run_in_threadpool(crew_workloads().verify_bound, name=body.pod_name, uid=body.pod_uid)
+    if pod.uid != body.pod_uid or pod.owner_key != inventory.owner_key or pod.name != body.pod_name:
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+    lease_row = await run_in_threadpool(
+        lambda: authority.context_table.get_item(Key={"PK": f"crew#{tenant_id}#{user_id}", "SK": "executor"}, ConsistentRead=True).get("Item")
+    )
+    if not lease_row or lease_row.get("tenantId") != tenant_id or lease_row.get("ownerUserId") != user_id:
+        raise HTTPException(409, detail={"error": "crew_lease_changed"})
+    try:
+        lease = CrewLease.model_validate(lease_row.get("crewLease"))
+    except ValidationError:
+        raise HTTPException(409, detail={"error": "crew_lease_changed"}) from None
+    lease_state = lease_row.get("crewLeaseState", "ready")
+    if lease_state not in ("ready", "provisioning") or (inventory.state == "ready" and lease_state != "ready"):
+        raise HTTPException(409, detail={"error": "crew_lease_changed"})
+    if (
+        lease.tenant_id != tenant_id
+        or lease.user_id != user_id
+        or lease.target_kind != "eks-pod"
+        or lease.target_ref != pod.uid
+        or lease.generation != body.lease_generation
+        or lease.expires_at <= now
+    ):
+        raise HTTPException(409, detail={"error": "crew_lease_changed"})
+    creation = await run_in_threadpool(authority.store._read, f"CHAT-LAUNCH#{body.run_id}", "CREATION")
+    binding = creation.get("binding", {}).get("M", {}) if creation else {}
+    if (
+        binding.get("tenant_id") != {"S": tenant_id}
+        or binding.get("user_id") != {"S": user_id}
+        or binding.get("session_id") != {"S": session_id}
+        or binding.get("pod_name") != {"S": pod.name}
+        or binding.get("image_digest") != {"S": pod.image_digest}
+        or creation.get("crew_run_id") != {"S": body.crew_run_id}
+        or creation.get("crew_lease_generation") != {"N": str(body.lease_generation)}
+    ):
+        raise HTTPException(409, detail={"error": "crew_creation_changed"})
+    if inventory.state == "provisioning" and lease_state == "ready":
+        inventory.state = "ready"
+        inventory.target_ref = pod.uid
+        inventory.lease_generation = lease.generation
+        inventory.lease_expires_at = lease.expires_at
+        inventory.last_started_at = datetime.fromtimestamp(now, UTC)
+        await db.commit()
+        inventory = await db.scalar(
+            select(CrewExecutor)
+            .where(
+                CrewExecutor.tenant_id == tenant_id,
+                CrewExecutor.user_id == user_id,
+                CrewExecutor.state == "ready",
+            )
+            .with_for_update()
+        )
+        if (
+            inventory is None
+            or inventory.target_kind != "eks-pod"
+            or inventory.owner_key != pod.owner_key
+            or inventory.target_ref != pod.uid
+            or inventory.generation != lease.generation
+            or inventory.lease_generation != lease.generation
+            or inventory.lease_expires_at is None
+            or inventory.lease_expires_at <= now
+        ):
+            raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+    creation_check = ChatTeardown(authority, None)._unchanged(creation)
+    for field in ("Key", "ExpressionAttributeValues"):
+        creation_check[field] = TypeDeserializer().deserialize({"M": creation_check[field]})
+    lease_check = {
+        "TableName": authority.context_table.name,
+        "Key": {"PK": lease_row["PK"], "SK": "executor"},
+        "ConditionExpression": (
+            "tenantId = :tenant AND ownerUserId = :user AND #lease = :lease AND #lease.expires_at > :now "
+            + ("AND #state = :state" if "crewLeaseState" in lease_row else "AND attribute_not_exists(#state)")
+        ),
+        "ExpressionAttributeNames": {"#lease": "crewLease", "#state": "crewLeaseState"},
+        "ExpressionAttributeValues": {
+            ":tenant": tenant_id,
+            ":user": user_id,
+            ":lease": lease_row["crewLease"],
+            ":now": now,
+            **({":state": lease_state} if "crewLeaseState" in lease_row else {}),
+        },
+    }
+    session_check = {
+        "TableName": authority.context_table.name,
+        "Key": {"PK": f"session#{session_id}", "SK": "header"},
+        "ConditionExpression": (
+            "tenantId = :tenant AND ownerUserId = :user AND #status = :active "
+            "AND sessionMode = :mode AND #ttl > :now AND " + ("#state = :state" if "sessionState" in header else "attribute_not_exists(#state)")
+        ),
+        "ExpressionAttributeNames": {"#status": "status", "#ttl": "ttl", "#state": "sessionState"},
+        "ExpressionAttributeValues": {
+            ":tenant": tenant_id,
+            ":user": user_id,
+            ":active": "active",
+            ":mode": "persistent",
+            ":now": now,
+            **({":state": header["sessionState"]} if "sessionState" in header else {}),
+        },
+    }
+    try:
+        await run_in_threadpool(
+            store.activate_for_pod,
+            run_id=body.crew_run_id,
+            tenant_id=tenant_id,
+            user_id=user_id,
+            session_id=session_id,
+            lease_generation=body.lease_generation,
+            target_ref=pod.name,
+            pod_uid=pod.uid,
+            now=now,
+            owner_lease_expires_at=lease.expires_at,
+            lease_check=lease_check,
+            creation_check=creation_check,
+            session_check=session_check,
+        )
+    except CrewRunConflictError:
+        raise HTTPException(409, detail={"error": "crew_lease_changed"}) from None
+    return JSONResponse({"run_id": body.crew_run_id, "lease_generation": body.lease_generation}, headers={"Cache-Control": "no-store"})
+
+
+async def crew_native_healthy(endpoint: str) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+            async with client.stream("GET", f"{endpoint}/api/health") as response:
+                if response.status_code != 200:
+                    return False
+                content = b""
+                async for chunk in response.aiter_bytes():
+                    content += chunk
+                    if len(content) > 1024:
+                        return False
+                status = json.loads(content)
+                return isinstance(status, dict) and status.get("ok") is True and status.get("app") == "kirocrew"
+    except (httpx.RequestError, ValueError):
+        return False
+
+
+@router.post("/internal/v1/agent/chat/crew-run/ready", dependencies=[Depends(enabled)])
+@contract_errors
+async def ready_crew_run(
+    body: CrewActivationRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    store: CrewRunStore = Depends(crew_run_store),
+    services=Depends(runtime),
+):
+    bindings = [binding for binding in root_bindings() if binding.source == "chat" and binding.chat_supervisor_role]
+    role = await verify_producer(
+        request.headers.get(PROOF_HEADER, ""),
+        envelope_digest(body.model_dump()),
+        allowed_roles={binding.chat_supervisor_role for binding in bindings},
+    )
+    authority, capabilities = services
+    now = clock()
+    execution, grant, session_id = await run_in_threadpool(root_identity, authority, body.run_id, body.envelope_digest, now)
+    tenant_id, user_id = execution.tenant_id, grant.authority.human_id
+    metadata = await run_in_threadpool(authority.store._read, f"TENANT#{tenant_id}", f"EXEC#{body.run_id}") or {}
+    if not any(
+        binding.chat_supervisor_role == role and binding.tenant_id == tenant_id and metadata.get("persona", {}).get("S") in binding.personas
+        for binding in bindings
+    ):
+        raise ChatAuthorizationRefusedError("Crew supervisor scope refused")
+    header = await run_in_threadpool(
+        lambda: authority.context_table.get_item(
+            Key={"PK": f"session#{session_id}", "SK": "header"},
+            ConsistentRead=True,
+        ).get("Item")
+    )
+    if (
+        not header
+        or header.get("tenantId") != tenant_id
+        or header.get("ownerUserId") != user_id
+        or header.get("status") != "active"
+        or header.get("sessionMode") != "persistent"
+        or header.get("sessionState") != "active"
+        or header.get("sessionPendingMode")
+        or header.get("ttl", 0) <= now
+    ):
+        raise HTTPException(409, detail={"error": "chat_lease_unavailable"})
+    user = await routing_user(db, user_id)
+    if (
+        user is None
+        or user.user_kind != "human"
+        or user.org_id != tenant_id
+        or not await current_chat_member(db, tenant_id, user_id, header.get("teamId", ""))
+    ):
+        raise ChatAuthorizationRefusedError("chat member unavailable")
+    inventory = await db.scalar(
+        select(CrewExecutor)
+        .where(
+            CrewExecutor.tenant_id == tenant_id,
+            CrewExecutor.user_id == user_id,
+            CrewExecutor.state.in_(("provisioning", "ready")),
+        )
+        .with_for_update()
+    )
+    if (
+        inventory is None
+        or inventory.target_kind != "eks-pod"
+        or inventory.generation != body.lease_generation
+        or (
+            inventory.state == "provisioning"
+            and (
+                inventory.generation != 1
+                or inventory.latest_verified_checkpoint_id is not None
+                or inventory.target_ref is not None
+                or inventory.lease_generation is not None
+                or inventory.lease_expires_at is not None
+            )
+        )
+        or (
+            inventory.state == "ready"
+            and (
+                inventory.target_ref != body.pod_uid
+                or inventory.lease_generation != body.lease_generation
+                or inventory.lease_expires_at is None
+                or inventory.lease_expires_at <= now
+            )
+        )
+    ):
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+    pod = await run_in_threadpool(crew_workloads().verify_bound, name=body.pod_name, uid=body.pod_uid)
+    if pod.uid != body.pod_uid or pod.name != body.pod_name or pod.owner_key != inventory.owner_key:
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+    try:
+        pod_ip = IPv4Address(pod.ip)
+    except (TypeError, ValueError):
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"}) from None
+    if not any(pod_ip in IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+        raise HTTPException(409, detail={"error": "crew_target_unavailable"})
+    lease_row = await run_in_threadpool(
+        lambda: authority.context_table.get_item(
+            Key={"PK": f"crew#{tenant_id}#{user_id}", "SK": "executor"},
+            ConsistentRead=True,
+        ).get("Item")
+    )
+    try:
+        lease = CrewLease.model_validate(lease_row["crewLease"])
+    except (TypeError, KeyError, ValidationError):
+        raise HTTPException(409, detail={"error": "crew_lease_changed"}) from None
+    if (
+        lease_row.get("tenantId") != tenant_id
+        or lease_row.get("ownerUserId") != user_id
+        or lease_row.get("crewLeaseState") not in {"provisioning", "ready"}
+        or lease.tenant_id != tenant_id
+        or lease.user_id != user_id
+        or lease.target_kind != "eks-pod"
+        or lease.target_ref != pod.uid
+        or lease.generation != body.lease_generation
+        or lease.endpoint != f"http://{pod_ip}:5476"
+        or lease.expires_at <= now
+        or (inventory.state == "ready" and lease_row.get("crewLeaseState") != "ready")
+    ):
+        raise HTTPException(409, detail={"error": "crew_lease_changed"})
+    row = await run_in_threadpool(store.read_run, body.crew_run_id)
+    owner = await run_in_threadpool(
+        lambda: store.table.get_item(
+            Key={"event_id": f"crew-owner#{tenant_id}#{user_id}", "arrived_at": "crew"},
+            ConsistentRead=True,
+        ).get("Item")
+    )
+    creation = await run_in_threadpool(authority.store._read, f"CHAT-LAUNCH#{body.run_id}", "CREATION") or {}
+    launch_row = await run_in_threadpool(authority.store._read, f"CHAT-LAUNCH#{body.run_id}", "LAUNCH")
+    launch = await run_in_threadpool(capabilities.launches.load, body.run_id)
+    if (
+        row is None
+        or row.get("status") != "active"
+        or row.get("executor_scope") != "user"
+        or row.get("tenant_id") != tenant_id
+        or row.get("user_id") != user_id
+        or row.get("session_id") != session_id
+        or row.get("lease_generation") != lease.generation
+        or row.get("pod_uid") != pod.uid
+        or row.get("target_ref") != pod.name
+        or row.get("lease_expires_at", 0) <= now
+        or owner is None
+        or owner.get("run_id") != body.crew_run_id
+        or owner.get("pod_uid") != pod.uid
+        or owner.get("generation") != lease.generation
+        or owner.get("lease_expires_at", 0) <= now
+        or creation.get("crew_run_id") != {"S": body.crew_run_id}
+        or creation.get("crew_lease_generation") != {"N": str(lease.generation)}
+        or creation.get("binding", {}).get("M", {}).get("pod_name") != {"S": pod.name}
+        or creation.get("binding", {}).get("M", {}).get("image_digest") != {"S": pod.image_digest}
+        or launch.sandbox_uid != pod.uid
+        or launch.tenant_id != tenant_id
+        or launch.user_id != user_id
+        or launch.session_id != session_id
+        or launch.image_digest != pod.image_digest
+        or not await run_in_threadpool(authority.current, launch, now)
+    ):
+        raise HTTPException(409, detail={"error": "crew_lease_changed"})
+    if not await crew_native_healthy(lease.endpoint):
+        raise HTTPException(425, detail={"error": "crew_not_ready"})
+    now = clock()
+    if lease.expires_at <= now:
+        raise HTTPException(409, detail={"error": "crew_lease_changed"})
+    creation_check = ChatTeardown(authority, None)._unchanged(creation)
+    launch_check = ChatTeardown(authority, None)._unchanged(launch_row)
+    for check in (creation_check, launch_check):
+        for field in ("Key", "ExpressionAttributeValues"):
+            check[field] = TypeDeserializer().deserialize({"M": check[field]})
+    try:
+        await run_in_threadpool(
+            store.table.meta.client.transact_write_items,
+            TransactItems=[
+                {"ConditionCheck": creation_check},
+                {"ConditionCheck": launch_check},
+                {
+                    "ConditionCheck": {
+                        "TableName": store.table.name,
+                        "Key": {"event_id": row["event_id"], "arrived_at": row["arrived_at"]},
+                        "ConditionExpression": (
+                            "#status = :active AND pod_uid = :pod AND lease_generation = :generation "
+                            "AND tenant_id = :tenant AND user_id = :user AND target_ref = :name AND lease_expires_at > :now"
+                        ),
+                        "ExpressionAttributeNames": {"#status": "status"},
+                        "ExpressionAttributeValues": {
+                            ":active": "active",
+                            ":pod": pod.uid,
+                            ":generation": lease.generation,
+                            ":tenant": tenant_id,
+                            ":user": user_id,
+                            ":name": pod.name,
+                            ":now": now,
+                        },
+                    }
+                },
+                {
+                    "ConditionCheck": {
+                        "TableName": store.table.name,
+                        "Key": {"event_id": owner["event_id"], "arrived_at": "crew"},
+                        "ConditionExpression": (
+                            "run_id = :run AND pod_uid = :pod AND generation = :generation AND executor_scope = :scope "
+                            "AND target_kind = :kind AND target_ref = :name AND lease_expires_at > :now"
+                        ),
+                        "ExpressionAttributeValues": {
+                            ":run": body.crew_run_id,
+                            ":pod": pod.uid,
+                            ":generation": lease.generation,
+                            ":scope": "user",
+                            ":kind": "eks-pod",
+                            ":name": pod.name,
+                            ":now": now,
+                        },
+                    }
+                },
+                {
+                    "ConditionCheck": {
+                        "TableName": authority.context_table.name,
+                        "Key": {"PK": f"session#{session_id}", "SK": "header"},
+                        "ConditionExpression": "tenantId = :tenant AND ownerUserId = :user AND #status = :active AND sessionState = :active "
+                        "AND sessionMode = :persistent AND #ttl > :now AND attribute_not_exists(sessionPendingMode) "
+                        "AND chatLease = :sessionLease AND chatLease.expires_at > :now",
+                        "ExpressionAttributeNames": {"#status": "status", "#ttl": "ttl"},
+                        "ExpressionAttributeValues": {
+                            ":tenant": tenant_id,
+                            ":user": user_id,
+                            ":active": "active",
+                            ":persistent": "persistent",
+                            ":sessionLease": header["chatLease"],
+                            ":now": now,
+                        },
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": authority.context_table.name,
+                        "Key": {"PK": lease_row["PK"], "SK": "executor"},
+                        "UpdateExpression": "SET crewLeaseState = :ready",
+                        "ConditionExpression": "tenantId = :tenant AND ownerUserId = :user AND crewLease = :lease AND crewLeaseState = :state "
+                        "AND crewLease.expires_at > :now",
+                        "ExpressionAttributeValues": {
+                            ":tenant": tenant_id,
+                            ":user": user_id,
+                            ":lease": lease_row["crewLease"],
+                            ":state": lease_row["crewLeaseState"],
+                            ":ready": "ready",
+                            ":now": now,
+                        },
+                    }
+                },
+            ],
+        )
+    except ClientError as error:
+        if error.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+            raise HTTPException(409, detail={"error": "crew_lease_changed"}) from None
+        raise
+    if inventory.state == "provisioning":
+        inventory.state = "ready"
+        inventory.target_ref = pod.uid
+        inventory.lease_generation = lease.generation
+        inventory.lease_expires_at = lease.expires_at
+        inventory.last_started_at = datetime.fromtimestamp(now, UTC)
+        await db.commit()
+    return JSONResponse(
+        {"run_id": body.crew_run_id, "lease_generation": lease.generation, "state": "ready"},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @router.delete("/internal/v1/agent/chat/crew-run/{run_id}", dependencies=[Depends(enabled)])
@@ -1253,8 +2129,51 @@ async def admit_chat(body: AdmissionRequest, request: Request, services=Depends(
     team_id = team.id if team else ""
     if not await current_chat_member(db, execution.tenant_id, user.id, team_id):
         raise ChatAuthorizationRefusedError("chat membership refused")
-    pod = await run_in_threadpool(authority.workloads.verify_bound, name=body.pod_name, uid=body.pod_uid)
-    launch = await run_in_threadpool(admit, authority, run_id=body.run_id, digest=body.envelope_digest, pod=pod, team_id=team_id, now=now)
+    verifier = await run_in_threadpool(authority.workloads_for_run, body.run_id)
+    pod = await run_in_threadpool(verifier.verify_bound, name=body.pod_name, uid=body.pod_uid)
+    creation = await run_in_threadpool(authority.store._read, f"CHAT-LAUNCH#{body.run_id}", "CREATION") or {}
+    bound_run = creation.get("crew_run_id", {}).get("S")
+    crew_owner_key = None
+    if bound_run:
+        row = await run_in_threadpool(crew_run_store().read_run, bound_run)
+        if row and row.get("executor_scope") == "user":
+            inventory = await db.scalar(
+                select(CrewExecutor)
+                .where(
+                    CrewExecutor.tenant_id == execution.tenant_id,
+                    CrewExecutor.user_id == user.id,
+                    CrewExecutor.state.in_(("provisioning", "ready")),
+                )
+                .with_for_update()
+            )
+            if (
+                inventory is None
+                or inventory.target_kind != "eks-pod"
+                or inventory.owner_key != pod.owner_key
+                or inventory.generation != row.get("lease_generation")
+                or (
+                    inventory.state == "ready"
+                    and (
+                        inventory.target_ref != pod.uid
+                        or inventory.lease_generation != inventory.generation
+                        or inventory.lease_expires_at is None
+                        or inventory.lease_expires_at <= now
+                    )
+                )
+            ):
+                raise ChatAuthorizationRefusedError("Crew owner inventory unavailable")
+            crew_owner_key = inventory.owner_key
+    launch = await run_in_threadpool(
+        admit,
+        authority,
+        run_id=body.run_id,
+        digest=body.envelope_digest,
+        pod=pod,
+        team_id=team_id,
+        now=now,
+        crew_store_factory=crew_run_store,
+        crew_owner_key=crew_owner_key,
+    )
     await run_in_threadpool(capabilities.issue, launch.run_id, pod, now=now)
     return JSONResponse(
         {"run_id": launch.run_id, "session_id": session_id, "lease_generation": launch.lease_generation}, headers={"Cache-Control": "no-store"}
@@ -1289,7 +2208,7 @@ async def finalize_chat(body: AdmissionRequest, request: Request, services=Depen
 
 @router.post("/internal/v1/agent/chat/data/resume", dependencies=[Depends(enabled)])
 @contract_errors
-async def resume_chat(body: ResumeRequest, request: Request, services=Depends(runtime)):
+async def resume_chat(body: ResumeRequest, request: Request, services=Depends(runtime), db: AsyncSession = Depends(get_db)):
     bindings = [binding for binding in root_bindings() if binding.source == "chat" and binding.chat_supervisor_role is not None]
     role = await verify_producer(
         request.headers.get(PROOF_HEADER, ""),
@@ -1298,6 +2217,33 @@ async def resume_chat(body: ResumeRequest, request: Request, services=Depends(ru
     )
     authority, capabilities = services
     receipt = await run_in_threadpool(resume_supervisor_turn, authority, capabilities, body, role, bindings, now=clock())
+    if "crew_readiness" in receipt:
+        launch = await run_in_threadpool(capabilities.launches.load, body.run_id)
+        inventory = await db.scalar(select(CrewExecutor).where(CrewExecutor.tenant_id == launch.tenant_id, CrewExecutor.user_id == launch.user_id))
+        lease_row = await run_in_threadpool(
+            lambda: authority.context_table.get_item(
+                Key={"PK": f"crew#{launch.tenant_id}#{launch.user_id}", "SK": "executor"}, ConsistentRead=True
+            ).get("Item", {})
+        )
+        lease = lease_row.get("crewLease", {})
+        generation = receipt["crew_readiness"]["lease_generation"]
+        ready = (
+            inventory is not None
+            and inventory.state == "ready"
+            and inventory.target_kind == "eks-pod"
+            and inventory.target_ref == launch.sandbox_uid
+            and inventory.generation == inventory.lease_generation == generation
+            and inventory.lease_expires_at is not None
+            and inventory.lease_expires_at > clock()
+            and lease_row.get("crewLeaseState") == "ready"
+            and lease.get("tenant_id") == launch.tenant_id
+            and lease.get("user_id") == launch.user_id
+            and lease.get("target_kind") == "eks-pod"
+            and lease.get("target_ref") == launch.sandbox_uid
+            and lease.get("generation") == generation
+            and lease.get("expires_at", 0) > clock()
+        )
+        receipt["crew_readiness"]["state"] = "ready" if ready else "provisioning"
     return JSONResponse(receipt, headers={"Cache-Control": "no-store"})
 
 
@@ -1365,7 +2311,7 @@ async def observe_teardown(body, request, services, *, removed):
 @contract_errors
 async def exchange_chat(body: ExchangeRequest, request: Request, services=Depends(runtime)):
     authority, capabilities = services
-    pod = await run_in_threadpool(authority.workloads.verify, request.headers.get(WORKLOAD_HEADER, ""))
+    pod = await run_in_threadpool(authority.verify_workload, request.headers.get(WORKLOAD_HEADER, ""))
     binding = await run_in_threadpool(authority.store._read, f"POD#{pod.uid}", "BINDING")
     if not binding:
         raise ChatAuthorizationRefusedError("chat workload not admitted")

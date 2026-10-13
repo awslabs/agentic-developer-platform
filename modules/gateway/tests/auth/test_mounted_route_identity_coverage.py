@@ -86,6 +86,9 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
         (frozenset({"POST"}), "/internal/v1/agent/chat/data/resume"),
         (frozenset({"POST"}), "/internal/v1/agent/chat/data/reserve"),
         (frozenset({"POST"}), "/internal/v1/agent/chat/crew-run"),
+        (frozenset({"POST"}), "/internal/v1/agent/chat/crew-run/lease"),
+        (frozenset({"POST"}), "/internal/v1/agent/chat/crew-run/activate"),
+        (frozenset({"POST"}), "/internal/v1/agent/chat/crew-run/ready"),
         (frozenset({"DELETE"}), "/internal/v1/agent/chat/crew-run/{run_id}"),
         # persona_model_selection.py: STS SigV4 proof via require_agent_transport
         (frozenset({"POST"}), "/internal/v1/agent/persona-model/resolve"),
@@ -241,9 +244,15 @@ class TestReviewedExceptionsAreStable:
         sealed result and owner delivery without removing the live pod. Crew-run
         creation verifies body-bound STS supervisor proof and the registered
         tenant against the active persistent session's human owner. Revocation
+        and activation use the same supervisor proof; activation additionally
+        requires a reserved creation, a verified pod, ready inventory, and the
+        current owner lease before its conditional transaction. Revocation
         binds the supervisor proof to the requested run ID, checks its tenant,
-        and conditionally revokes only the matching lease marker. Four checkpoint
-        helper routes bring the total to 29: upload-grant and complete require
+        and conditionally revokes only the matching lease marker. Lease publication
+        and readiness also verify the body-bound STS supervisor proof and registered
+        tenant/persona before checking the persistent human owner, pod and inventory
+        generation. These two routes bring the total to 32. The four checkpoint
+        helper routes remain reviewed: upload-grant and complete require
         helper_identity, while restore-grant and restore-release require the
         separate restore_identity. Both verify bearer credentials via Kubernetes
         TokenReview, bind the audience and service account to a live admitted pod,
@@ -259,8 +268,8 @@ class TestReviewedExceptionsAreStable:
         checkpoint route to its reviewed identity dependency.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 29, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 29. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 32, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 32. If a new exception was reviewed and added, update this count."
         )
 
     @pytest.mark.parametrize(

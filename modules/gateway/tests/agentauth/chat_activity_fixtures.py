@@ -27,4 +27,4 @@ def workload_runtime(capabilities):
             raise ChatAuthorizationRefusedError("test capability workload mismatch")
 
     capabilities.verify_pod.side_effect = verify_pod
-    return SimpleNamespace(workloads=SimpleNamespace(verify=verify_workload)), capabilities
+    return SimpleNamespace(verify_workload=verify_workload), capabilities

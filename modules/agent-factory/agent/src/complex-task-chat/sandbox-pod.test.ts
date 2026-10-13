@@ -343,3 +343,13 @@ test('only a Kiro Crew pod receives the dashboard ports, origin and downward pod
   expect(crew.spec.containers[0].env).toContainEqual({ name: 'ADP_CREW_DASHBOARD_ORIGIN', value: 'https://crew.example.test' });
   expect(() => buildSandboxPod({ ...assignment, dashboardOrigin: 'https://crew.example.test' }, gatewayBinding)).toThrow();
 });
+
+test('only a user-scoped Crew pod carries private listener intent', () => {
+  const owner = { ...assignment, sessionMode: 'persistent' as const, sessionId: 'session-a',
+    ownerKey: 'a'.repeat(52), runBindingId: '00000000-0000-4000-8000-000000000001', executor: 'kirocrew' as const };
+  const shared = buildSandboxPod({ ...owner, crewScope: 'user' }, gatewayBinding);
+  expect(shared.spec.containers[0].env).toContainEqual({ name: 'ADP_CREW_SCOPE', value: 'user' });
+  expect(buildSandboxPod(owner, gatewayBinding).spec.containers[0].env).not.toContainEqual({ name: 'ADP_CREW_SCOPE', value: 'user' });
+  expect(() => buildSandboxPod({ ...assignment, crewScope: 'user' }, gatewayBinding)).toThrow();
+  expect(() => buildSandboxPod({ ...owner, executor: 'claude-code', crewScope: 'user' }, gatewayBinding)).toThrow();
+});

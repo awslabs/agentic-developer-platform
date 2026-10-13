@@ -145,12 +145,14 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal, 
       }
       adapter = await (await import('./crew-model-adapter')).startCrewModelAdapter(
         client.withSignal(signal ?? new AbortController().signal), prepared.model.modelId, signal);
-      if (!env.ADP_CREW_POD_IP || env.ADP_CREW_CUSTODY_PORT !== '5477') {
+      if (!env.ADP_CREW_POD_IP || env.ADP_CREW_CUSTODY_PORT !== '5477' ||
+          (env.ADP_CREW_SCOPE !== undefined && env.ADP_CREW_SCOPE !== 'user')) {
         throw new ChatDataError('scope_mismatch');
       }
       crew = await (await import('./crew-kirocrew')).startKiroCrew(env.KIROCREW_HOME, prepared.model.modelId,
-        signal, { adapter, ...(env.ADP_CREW_DASHBOARD_ORIGIN ?
-          { podIP: env.ADP_CREW_POD_IP, dashboardOrigin: env.ADP_CREW_DASHBOARD_ORIGIN } : {}) });
+        signal, { adapter, ...(env.ADP_CREW_DASHBOARD_ORIGIN || env.ADP_CREW_SCOPE === 'user' ?
+          { podIP: env.ADP_CREW_POD_IP } : {}),
+          ...(env.ADP_CREW_DASHBOARD_ORIGIN ? { dashboardOrigin: env.ADP_CREW_DASHBOARD_ORIGIN } : {}) });
       if (env.ADP_CREW_DASHBOARD_ORIGIN) {
         custody = (await import('./crew-dashboard-custody')).createCrewDashboardCustody(
           client, env.ADP_RUN_ID, env.ADP_CREW_POD_IP, env.KIROCREW_HOME);

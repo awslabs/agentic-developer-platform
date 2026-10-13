@@ -9,7 +9,7 @@ import { sandboxCreationName, validateSandboxAssignment, type SandboxPodInput } 
 
 type Credentials = { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
 export type Admission = { run_id: string; session_id: string; lease_generation: number; session_mode?: 'ephemeral' | 'persistent' };
-export type Assignment = SandboxPodInput & { sessionId: string; envelopeDigest: string; sessionRunId?: string };
+export type Assignment = SandboxPodInput & { sessionId: string; envelopeDigest: string; sessionRunId?: string; verifiedCrewOwner?: SandboxPodIdentity };
 export type SupervisorIdentity = { roleArn: string; tokenFile: string; region: string; workerRoleArn?: string };
 export type RegisteredAssignment = Assignment & { taskId: string; sessionGeneration: number };
 export type SupervisorTiming = { now?: () => number; sleep?: (ms: number) => Promise<void> };
@@ -31,6 +31,9 @@ export type SandboxTerminalReceipt = {
 const STS_BODY = 'Action=GetCallerIdentity&Version=2011-06-15';
 const ADMIT_PATH = '/internal/v1/agent/chat/data/admit';
 const CREW_RUN_PATH = '/internal/v1/agent/chat/crew-run';
+const CREW_LEASE_PATH = '/internal/v1/agent/chat/crew-run/lease';
+const CREW_ACTIVATE_PATH = '/internal/v1/agent/chat/crew-run/activate';
+const CREW_READY_PATH = '/internal/v1/agent/chat/crew-run/ready';
 const EXIT_PATH = '/internal/v1/agent/chat/data/exit';
 const TEARDOWN_PATH = '/internal/v1/agent/chat/data/teardown';
 const FINALIZE_PATH = '/internal/v1/agent/chat/data/finalize';
@@ -80,25 +83,39 @@ export async function supervisorRequest(
   assignment: Assignment,
   pod: SandboxPodIdentity | null,
   identity: SupervisorIdentity,
-  path: typeof ADMIT_PATH | typeof EXIT_PATH | typeof TEARDOWN_PATH | typeof FINALIZE_PATH | typeof COMPLETE_PATH | typeof RESUME_PATH | typeof RESERVE_PATH | typeof SESSION_COMMIT_PATH | typeof CREW_RUN_PATH,
+  path: typeof ADMIT_PATH | typeof EXIT_PATH | typeof TEARDOWN_PATH | typeof FINALIZE_PATH | typeof COMPLETE_PATH | typeof RESUME_PATH | typeof RESERVE_PATH | typeof SESSION_COMMIT_PATH | typeof CREW_RUN_PATH | typeof CREW_LEASE_PATH | typeof CREW_ACTIVATE_PATH | typeof CREW_READY_PATH,
   send: typeof fetch,
   load: typeof fromTokenFile,
+  crewRun?: { run_id: string; lease_generation: number },
 ): Promise<unknown> {
   const url = new URL(assignment.gatewayUrl);
   if (validateBaseUrl(assignment.gatewayUrl) !== assignment.gatewayUrl || url.pathname !== '/' || url.search || url.hash ||
       !RUN.test(assignment.runId) || !RUN.test(assignment.sessionId) || !DIGEST.test(assignment.envelopeDigest) ||
       (pod === null ? path !== RESUME_PATH && path !== RESERVE_PATH && path !== CREW_RUN_PATH :
         !/^chat-turn-[0-9a-f]{12}-[a-z0-9]{1,20}$/.test(pod.name) ||
-        !pod.name.startsWith(`chat-turn-${createHash('sha256').update(assignment.sessionRunId ?? assignment.runId).digest('hex').slice(0, 12)}-`) || !/^[a-z0-9-]{8,128}$/.test(pod.uid)) ||
+        (assignment.verifiedCrewOwner !== undefined &&
+          (assignment.verifiedCrewOwner.name !== pod.name || assignment.verifiedCrewOwner.uid !== pod.uid)) ||
+        (!pod.name.startsWith(`chat-turn-${createHash('sha256').update(assignment.sessionRunId ?? assignment.runId).digest('hex').slice(0, 12)}-`) &&
+          !([ADMIT_PATH, SESSION_COMMIT_PATH, EXIT_PATH, TEARDOWN_PATH, FINALIZE_PATH, COMPLETE_PATH].includes(path) &&
+            assignment.sessionMode === 'persistent' && assignment.executor === 'kirocrew' && process.env.ADP_EXECUTOR_SCOPE === 'user' &&
+            assignment.verifiedCrewOwner?.name === pod.name && assignment.verifiedCrewOwner.uid === pod.uid)) ||
+        !/^[a-z0-9-]{8,128}$/.test(pod.uid)) ||
+      ((path === CREW_LEASE_PATH || path === CREW_ACTIVATE_PATH || path === CREW_READY_PATH) && (!pod || assignment.executor !== 'kirocrew' || assignment.sessionMode !== 'persistent' ||
+        process.env.ADP_EXECUTOR_SCOPE !== 'user' || !crewRun || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(crewRun.run_id) ||
+        !Number.isSafeInteger(crewRun.lease_generation) || crewRun.lease_generation < 1)) ||
       !ROLE.test(identity.roleArn) || identity.roleArn === identity.workerRoleArn ||
       !identity.tokenFile.startsWith('/var/run/secrets/') || !/^[/][A-Za-z0-9_./-]+$/.test(identity.tokenFile) || identity.tokenFile.split('/').includes('..') || !/^[a-z0-9-]+$/.test(identity.region)) {
     throw new Error('Chat supervisor assignment or dedicated identity unavailable');
   }
   const body = path === CREW_RUN_PATH ? { run_id: assignment.runId, envelope_digest: assignment.envelopeDigest,
     session_id: assignment.sessionId, target_kind: 'eks-pod',
+    executor_scope: assignment.executor === 'kirocrew' && process.env.ADP_EXECUTOR_SCOPE === 'user' ? 'user' : 'session',
     target_ref: assignment.podName ?? sandboxCreationName(assignment.runId) } : {
     run_id: assignment.runId,
     envelope_digest: assignment.envelopeDigest,
+    ...(path === CREW_LEASE_PATH || path === CREW_ACTIVATE_PATH || path === CREW_READY_PATH ? {
+      crew_run_id: crewRun!.run_id, lease_generation: crewRun!.lease_generation,
+    } : {}),
     ...(path === RESERVE_PATH ? { image_digest: assignment.image.split('@')[1] } : {}),
     ...(pod === null ? {} : { pod_name: pod.name, pod_uid: pod.uid }),
   };
@@ -149,16 +166,82 @@ export async function mintCrewRun(
   identity: SupervisorIdentity,
   send: typeof fetch = fetch,
   load: typeof fromTokenFile = fromTokenFile,
-): Promise<{ run_id: string; lease_generation: number }> {
-  if (assignment.sessionMode !== 'persistent' || !/^[a-f0-9]{52}$/.test(assignment.ownerKey ?? '')) {
+): Promise<{ run_id: string; lease_generation: number; owner_key?: string; state?: 'provisioning'; activated?: boolean; pod_name?: string; pod_uid?: string }> {
+  const userScope = assignment.executor === 'kirocrew' && process.env.ADP_EXECUTOR_SCOPE === 'user';
+  if (assignment.sessionMode !== 'persistent' || (!userScope && !/^[a-f0-9]{52}$/.test(assignment.ownerKey ?? ''))) {
     throw new Error('Persistent Crew requires a trusted owner-bound volume key');
   }
   const receipt = await supervisorRequest(assignment, null, identity, CREW_RUN_PATH, send, load) as Record<string, unknown> | null;
   if (!receipt || typeof receipt.run_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(receipt.run_id) ||
-      !Number.isSafeInteger(receipt.lease_generation) || (receipt.lease_generation as number) < 1) {
+      !Number.isSafeInteger(receipt.lease_generation) || (receipt.lease_generation as number) < 1 ||
+      (assignment.runBindingId !== undefined && receipt.run_id !== assignment.runBindingId) ||
+      (receipt.activated !== undefined && (receipt.activated !== true || receipt.state !== 'provisioning')) ||
+      (userScope && (typeof receipt.owner_key !== 'string' || !/^[a-f0-9]{52}$/.test(receipt.owner_key) ||
+        !(receipt.state === 'provisioning' && receipt.pod_name === undefined && receipt.pod_uid === undefined ||
+          receipt.state === undefined && typeof receipt.pod_name === 'string' &&
+          /^chat-turn-[0-9a-f]{12}-[a-z0-9]{1,20}$/.test(receipt.pod_name) &&
+          typeof receipt.pod_uid === 'string' && /^[a-z0-9-]{8,128}$/.test(receipt.pod_uid))))) {
     throw new Error('Crew run mint response invalid');
   }
-  return receipt as { run_id: string; lease_generation: number };
+  return receipt as { run_id: string; lease_generation: number; owner_key?: string; state?: 'provisioning'; activated?: boolean; pod_name?: string; pod_uid?: string };
+}
+
+export async function provisionCrewLease(
+  assignment: Assignment,
+  pod: SandboxPodIdentity,
+  crewRun: { run_id: string; lease_generation: number },
+  identity: SupervisorIdentity,
+  send: typeof fetch = fetch,
+  load: typeof fromTokenFile = fromTokenFile,
+): Promise<void> {
+  const receipt = await supervisorRequest(assignment, pod, identity, CREW_LEASE_PATH, send, load, crewRun) as
+    Partial<{ run_id: string; lease_generation: number; state: string }> | null;
+  if (!receipt || receipt.run_id !== crewRun.run_id || receipt.lease_generation !== crewRun.lease_generation ||
+      receipt.state !== 'provisioning') {
+    throw new Error('Crew provisional lease response invalid');
+  }
+}
+
+export async function activateCrewRun(
+  assignment: Assignment,
+  pod: SandboxPodIdentity,
+  crewRun: { run_id: string; lease_generation: number },
+  identity: SupervisorIdentity,
+  send: typeof fetch = fetch,
+  load: typeof fromTokenFile = fromTokenFile,
+): Promise<void> {
+  const receipt = await supervisorRequest(assignment, pod, identity, CREW_ACTIVATE_PATH, send, load, crewRun) as
+    Partial<{ run_id: string; lease_generation: number }> | null;
+  if (!receipt || receipt.run_id !== crewRun.run_id || receipt.lease_generation !== crewRun.lease_generation) {
+    throw new Error('Crew activation response invalid');
+  }
+}
+
+export async function waitForCrewReadiness(
+  assignment: Assignment,
+  pod: SandboxPodIdentity,
+  crewRun: { run_id: string; lease_generation: number },
+  identity: SupervisorIdentity,
+  send: typeof fetch = fetch,
+  load: typeof fromTokenFile = fromTokenFile,
+  timing: SupervisorTiming = {},
+): Promise<void> {
+  const now = timing.now ?? (() => performance.now());
+  const sleep = timing.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const deadline = now() + 60_000;
+  while (now() < deadline) {
+    try {
+      const receipt = await supervisorRequest(assignment, pod, identity, CREW_READY_PATH, send, load, crewRun) as
+        Partial<{ run_id: string; lease_generation: number; state: string }> | null;
+      if (!receipt || receipt.run_id !== crewRun.run_id || receipt.lease_generation !== crewRun.lease_generation ||
+          receipt.state !== 'ready') throw new Error('Crew readiness response invalid');
+      return;
+    } catch (error) {
+      if (!(error instanceof SupervisorResponseError) || error.status !== 425) throw error;
+    }
+    await sleep(Math.max(0, Math.min(500, deadline - now())));
+  }
+  throw new Error('Crew native readiness unverified before supervisor deadline');
 }
 
 export async function admitSandboxPod(
@@ -304,22 +387,45 @@ export async function withAdmittedSandboxPod<Result>(
   assignment: Assignment,
   api: SandboxPodApi,
   identity: SupervisorIdentity,
-  run: (pod: SandboxPodIdentity, admission: Admission) => Promise<Result>,
+  run: (pod: SandboxPodIdentity, admission: Admission, verifiedAssignment?: Assignment) => Promise<Result>,
   send: typeof fetch = fetch,
   load: typeof fromTokenFile = fromTokenFile,
   cleanupOnFailure = true,
+  reservedPod?: SandboxPodIdentity,
 ): Promise<Result> {
   let completed = false;
   const selectedExecutor = process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
   if (selectedExecutor !== undefined && !['sandbox-loop', 'claude-code', 'kirocrew'].includes(selectedExecutor)) {
     throw new Error('Unsupported persistent chat executor selection');
   }
+  if (process.env.ADP_EXECUTOR_SCOPE !== undefined && !['user', 'session'].includes(process.env.ADP_EXECUTOR_SCOPE)) {
+    throw new Error('Unsupported persistent chat executor scope');
+  }
+  const executor = (selectedExecutor ?? assignment.executor ?? 'sandbox-loop') as 'sandbox-loop' | 'claude-code' | 'kirocrew';
+  const userScope = assignment.sessionMode === 'persistent' && executor === 'kirocrew' && process.env.ADP_EXECUTOR_SCOPE === 'user';
+  const minted = assignment.sessionMode === 'persistent' && (!assignment.runBindingId || userScope) ?
+    await mintCrewRun({ ...assignment, executor }, identity, send, load) : undefined;
+  if (userScope && !minted?.owner_key) throw new Error('Crew owner binding unavailable');
+  if (userScope && minted?.pod_name && minted.pod_uid) {
+    const existingPod = { name: minted.pod_name, uid: minted.pod_uid };
+    const verifiedAssignment = { ...assignment, executor, verifiedCrewOwner: existingPod };
+    const admission = await admitSandboxPod(verifiedAssignment, existingPod, identity, send, load);
+    return run(existingPod, admission, verifiedAssignment);
+  }
   const podAssignment = assignment.sessionMode === 'persistent' ?
-    { ...assignment, executor: (selectedExecutor ?? assignment.executor ?? 'sandbox-loop') as 'sandbox-loop' | 'claude-code' | 'kirocrew',
-      runBindingId: assignment.runBindingId ?? (await mintCrewRun(assignment, identity, send, load)).run_id } : assignment;
-  return withSandboxPod(podAssignment, api, async pod => {
-    const result = await run(pod, await admitSandboxPod(assignment, pod, identity, send, load));
+    { ...assignment, executor, ownerKey: userScope ? minted!.owner_key : assignment.ownerKey,
+      runBindingId: assignment.runBindingId ?? minted!.run_id, crewScope: userScope ? 'user' as const : undefined } : assignment;
+  const admitPod = async (pod: SandboxPodIdentity) => {
+    if (userScope && !minted?.activated) {
+      await provisionCrewLease({ ...assignment, executor }, pod, minted!, identity, send, load);
+      await activateCrewRun({ ...assignment, executor }, pod, minted!, identity, send, load);
+    }
+    const admission = await admitSandboxPod(assignment, pod, identity, send, load);
+    if (userScope) await waitForCrewReadiness({ ...assignment, executor }, pod, minted!, identity, send, load);
+    const result = await run(pod, admission);
     completed = true;
     return result;
-  }, () => cleanupOnFailure || completed);
+  };
+  if (reservedPod) return admitPod(reservedPod);
+  return withSandboxPod(podAssignment, api, admitPod, () => completed ? !userScope : cleanupOnFailure);
 }

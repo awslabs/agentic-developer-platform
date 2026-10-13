@@ -112,8 +112,8 @@ async def _sandbox_launch(
     crew_run: bool = False,
 ):
     authority, capabilities = services
-    pod = await run_in_threadpool(authority.workloads.verify, request.headers.get(WORKLOAD_HEADER, ""))
-    if pod.namespace != "adp-gateway-agents" or pod.service_account != "adp-chat-sandbox":
+    pod = await run_in_threadpool(authority.verify_workload, request.headers.get(WORKLOAD_HEADER, ""))
+    if pod.namespace != "adp-gateway-agents" or pod.service_account not in {"adp-chat-sandbox", "adp-crew-pod"}:
         raise WorkloadRefusedError("chat sandbox identity refused")
     now = int(datetime.now(UTC).timestamp())
     launch = await run_in_threadpool(capabilities.verify, token, run_id=run_id, session_id=session_id, operation=operation, now=now)

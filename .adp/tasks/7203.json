@@ -1,0 +1,829 @@
+{
+  "version": 2,
+  "issue": 7203,
+  "updated_at": "2026-10-13T18:28:25.144Z",
+  "node_address": "cos-runtime-7197/epic-7197/kirocrew/per-user-lease",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Share one Crew safely across a user's persistent conversations",
+      "status": "done",
+      "taskIds": [
+        "COS-S09-AC01-c1",
+        "COS-S09-AC01-c-wire",
+        "COS-S09-AC01-t1",
+        "COS-S09-AC01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Deliver each conversation's turns and replies to the right session",
+      "status": "in_progress",
+      "taskIds": [
+        "COS-S09-AC02-c1",
+        "COS-S09-AC02-c-wire",
+        "COS-S09-AC02-t1",
+        "COS-S09-AC02-t2",
+        "COS-S09-AC02-t3"
+      ],
+      "completed": 2,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Recover one shared Crew without accepting stale writes",
+      "status": "open",
+      "taskIds": [
+        "COS-S09-AC03-c1",
+        "COS-S09-AC03-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Keep a busy conversation from blocking another",
+      "status": "open",
+      "taskIds": [
+        "COS-S09-AC04-c1",
+        "COS-S09-AC04-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "End shared work only when all conversations are idle",
+      "status": "open",
+      "taskIds": [
+        "COS-S09-AC05-c1",
+        "COS-S09-AC05-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "P6",
+      "title": "Keep existing modes compatible and document live acceptance",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S09-AC06-c1",
+        "COS-S09-AC06-t1",
+        "COS-S09-AC06-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "P7",
+      "title": "Switch Crew targets only after a safe checkpoint handoff",
+      "status": "open",
+      "taskIds": [
+        "COS-S09-AC07-c1",
+        "COS-S09-AC07-c-wire",
+        "COS-S09-AC07-t1",
+        "COS-S09-AC07-t2"
+      ],
+      "completed": 0,
+      "total": 4
+    },
+    {
+      "id": "P8",
+      "title": "Keep Crew authentication checks accurate after integration",
+      "status": "done",
+      "taskIds": [
+        "COS-S09-review-auth-inventory",
+        "COS-S09-review-activity-auth-fixture"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P9",
+      "title": "Complete Crew admission, reopening, and restart recovery",
+      "status": "in_progress",
+      "taskIds": [
+        "COS-S09-R1",
+        "COS-S09-R2",
+        "COS-S09-R3"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P10",
+      "title": "Finish Crew cleanup and interrupted readiness safely",
+      "status": "done",
+      "taskIds": [
+        "COS-S09-R4",
+        "COS-S09-R4-t1",
+        "COS-S09-R5",
+        "COS-S09-R5-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P11",
+      "title": "Keep deployment evidence tests compatible with the merged base",
+      "status": "done",
+      "taskIds": [
+        "COS-S09-review-deployment-evidence-fixture"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S09-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S09-AC01",
+      "title": "Lease Crew by tenant and user while retaining session-scoped executors",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged by this merge resolution.",
+      "planStep": {
+        "id": "P1",
+        "title": "Share one Crew safely across a user's persistent conversations"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this merge resolution."
+    },
+    {
+      "id": "COS-S09-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S09-AC01",
+      "title": "Wire user-scoped lease and generation through admission, run binding and inventory",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and inspection retained; no Crew production changes.",
+      "planStep": {
+        "id": "P1",
+        "title": "Share one Crew safely across a user's persistent conversations"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and inspection retained; no Crew production changes."
+    },
+    {
+      "id": "COS-S09-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S09-AC01",
+      "title": "Run emulator concurrent-open lease and inventory assertions",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC01-c1",
+        "COS-S09-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior emulator/mock-backed completion retained; not rerun for this deployment-test conflict. No live acceptance inferred.",
+      "planStep": {
+        "id": "P1",
+        "title": "Share one Crew safely across a user's persistent conversations"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior emulator/mock-backed completion retained; not rerun for this deployment-test conflict. No live acceptance inferred."
+    },
+    {
+      "id": "COS-S09-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S09-AC01",
+      "title": "Run emulator cross-tenant and tenant-less lease rejection assertions",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_crew_run.py"
+      ],
+      "note": "Prior regression completion retained; not rerun for this merge resolution.",
+      "planStep": {
+        "id": "P1",
+        "title": "Share one Crew safely across a user's persistent conversations"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression completion retained; not rerun for this merge resolution."
+    },
+    {
+      "id": "COS-S09-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S09-AC02",
+      "title": "Fan mailbox turns into one Crew while preserving each session's sequence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/agentauth/chat_session_mailbox.py"
+      ],
+      "note": "Historical status preserved. Implementation was reverted under the amended scope; it was not restored.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deliver each conversation's turns and replies to the right session"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Historical status preserved. Implementation was reverted under the amended scope; it was not restored."
+    },
+    {
+      "id": "COS-S09-AC02-c-wire",
+      "kind": "code",
+      "criterion": "COS-S09-AC02",
+      "title": "Wire session identity through the worker-to-Crew bridge and reply route",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Historical status preserved. Removed from accepted scope; not active work or a merge blocker.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deliver each conversation's turns and replies to the right session"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": null,
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Historical status preserved. Removed from accepted scope; not active work or a merge blocker."
+    },
+    {
+      "id": "COS-S09-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S09-AC02",
+      "title": "Run emulator interleaved-session FIFO and reply-routing assertions",
+      "status": "open",
+      "covers": [
+        "COS-S09-AC02-c1",
+        "COS-S09-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not required or executed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deliver each conversation's turns and replies to the right session"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not required or executed."
+    },
+    {
+      "id": "COS-S09-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S09-AC02",
+      "title": "Run emulator wrong-session delivery rejection assertions",
+      "status": "open",
+      "covers": [
+        "COS-S09-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not required or executed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deliver each conversation's turns and replies to the right session"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not required or executed."
+    },
+    {
+      "id": "COS-S09-AC02-t3",
+      "kind": "test",
+      "criterion": "COS-S09-AC02",
+      "title": "Run gateway Moto owner-index discovery and per-session FIFO assertions",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_session_mailbox.py"
+      ],
+      "note": "Historical completion preserved; does not establish removed multiplexing functionality.",
+      "planStep": {
+        "id": "P2",
+        "title": "Deliver each conversation's turns and replies to the right session"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Historical completion preserved; does not establish removed multiplexing functionality."
+    },
+    {
+      "id": "COS-S09-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S09-AC03",
+      "title": "Fence superseded Crew generations and resume outstanding sessions",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not remaining delivery work.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover one shared Crew without accepting stale writes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not remaining delivery work."
+    },
+    {
+      "id": "COS-S09-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S09-AC03",
+      "title": "Run emulator restart and stale-generation refusal assertions",
+      "status": "open",
+      "covers": [
+        "COS-S09-AC03-c1"
+      ],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; no completion inferred.",
+      "planStep": {
+        "id": "P3",
+        "title": "Recover one shared Crew without accepting stale writes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; no completion inferred."
+    },
+    {
+      "id": "COS-S09-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S09-AC04",
+      "title": "Allow independent sessions to progress during another long turn",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not remaining delivery work.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep a busy conversation from blocking another"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not remaining delivery work."
+    },
+    {
+      "id": "COS-S09-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S09-AC04",
+      "title": "Run bounded emulator long-turn/short-turn timing assertions",
+      "status": "open",
+      "covers": [
+        "COS-S09-AC04-c1"
+      ],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not required or executed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Keep a busy conversation from blocking another"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not required or executed."
+    },
+    {
+      "id": "COS-S09-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S09-AC05",
+      "title": "Retain shared Crew after one session ends and shut down after last-session idle",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not remaining delivery work.",
+      "planStep": {
+        "id": "P5",
+        "title": "End shared work only when all conversations are idle"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not remaining delivery work."
+    },
+    {
+      "id": "COS-S09-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S09-AC05",
+      "title": "Run emulator partial-end, idle-expiry and run-binding revocation assertions",
+      "status": "open",
+      "covers": [
+        "COS-S09-AC05-c1"
+      ],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; no completion inferred.",
+      "planStep": {
+        "id": "P5",
+        "title": "End shared work only when all conversations are idle"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; no completion inferred."
+    },
+    {
+      "id": "COS-S09-AC06-c1",
+      "kind": "code",
+      "criterion": "COS-S09-AC06",
+      "title": "Preserve ephemeral and per-session executor behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved. No executor behavior changed during this merge resolution.",
+      "planStep": {
+        "id": "P6",
+        "title": "Keep existing modes compatible and document live acceptance"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved. No executor behavior changed during this merge resolution."
+    },
+    {
+      "id": "COS-S09-AC06-t1",
+      "kind": "test",
+      "criterion": "COS-S09-AC06",
+      "title": "Run unchanged ephemeral and per-session regression locally",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_persistent_lease.py",
+        "modules/gateway/tests/agentauth/test_chat_persistent_completion.py",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-completion.test.ts"
+      ],
+      "note": "Prior per-session regression completion and prior 4,356-test shard verification retained. This turn separately verifies 117 deployment-evidence integration/security tests after conflict resolution. Final-head CI remains controller-owned.",
+      "planStep": {
+        "id": "P6",
+        "title": "Keep existing modes compatible and document live acceptance"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior per-session regression completion and prior 4,356-test shard verification retained. This turn separately verifies 117 deployment-evidence integration/security tests after conflict resolution. Final-head CI remains controller-owned."
+    },
+    {
+      "id": "COS-S09-AC06-t2",
+      "kind": "test",
+      "criterion": "COS-S09-AC06",
+      "title": "Collect operator-run live SES evidence after deployment",
+      "status": "blocked",
+      "covers": [
+        "COS-S09-AC06-c1"
+      ],
+      "files": [],
+      "note": "Historical status preserved. Requirement removed; no live evidence collected and no delivery block inferred.",
+      "planStep": {
+        "id": "P6",
+        "title": "Keep existing modes compatible and document live acceptance"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Requirement removed; no live evidence collected and no delivery block inferred."
+    },
+    {
+      "id": "COS-S09-AC07-c1",
+      "kind": "code",
+      "criterion": "COS-S09-AC07",
+      "title": "Preserve source ownership during failed final backup and restore exact verified versions",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not remaining delivery work.",
+      "planStep": {
+        "id": "P7",
+        "title": "Switch Crew targets only after a safe checkpoint handoff"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not remaining delivery work."
+    },
+    {
+      "id": "COS-S09-AC07-c-wire",
+      "kind": "code",
+      "criterion": "COS-S09-AC07",
+      "title": "Wire generation-matched target switch through shared host lifecycle service",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not remaining delivery work.",
+      "planStep": {
+        "id": "P7",
+        "title": "Switch Crew targets only after a safe checkpoint handoff"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not remaining delivery work."
+    },
+    {
+      "id": "COS-S09-AC07-t1",
+      "kind": "test",
+      "criterion": "COS-S09-AC07",
+      "title": "Run mounted lifecycle fixture with concurrent switch and injected backup failures",
+      "status": "open",
+      "covers": [
+        "COS-S09-AC07-c1",
+        "COS-S09-AC07-c-wire"
+      ],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not required or executed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Switch Crew targets only after a safe checkpoint handoff"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not required or executed."
+    },
+    {
+      "id": "COS-S09-AC07-t2",
+      "kind": "test",
+      "criterion": "COS-S09-AC07",
+      "title": "Run stale-helper completion and stale-publication denial fixture",
+      "status": "open",
+      "covers": [
+        "COS-S09-AC07-c1"
+      ],
+      "files": [],
+      "note": "Historical status preserved. Removed criterion; not required or executed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Switch Crew targets only after a safe checkpoint handoff"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Historical status preserved. Removed criterion; not required or executed."
+    },
+    {
+      "id": "COS-S09-review-auth-inventory",
+      "kind": "test",
+      "criterion": "COS-S09-AC01",
+      "title": "Repair Crew route authentication classification and verify rejected proofs cannot change state",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_mounted_route_identity_coverage.py",
+        "modules/gateway/tests/agentauth/test_chat_sandbox_creation.py"
+      ],
+      "note": "Prior repair and verification retained; untouched by this merge resolution.",
+      "planStep": {
+        "id": "P8",
+        "title": "Keep Crew authentication checks accurate after integration"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and verification retained; untouched by this merge resolution."
+    },
+    {
+      "id": "COS-S09-review-activity-auth-fixture",
+      "kind": "test",
+      "criterion": "COS-S09-AC06",
+      "title": "Align Activity-reader authentication fixtures with the trusted runtime interface",
+      "status": "done",
+      "covers": [
+        "COS-S09-R1",
+        "COS-S09-AC06-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/chat_activity_fixtures.py"
+      ],
+      "note": "Prior correction from 4189d51 and its verification retained; unchanged.",
+      "planStep": {
+        "id": "P8",
+        "title": "Keep Crew authentication checks accurate after integration"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior correction from 4189d51 and its verification retained; unchanged."
+    },
+    {
+      "id": "COS-S09-R1",
+      "kind": "code",
+      "criterion": "COS-S09-AC01",
+      "title": "Use trusted Crew bindings for admission and runtime workload verification",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC01-c-wire",
+        "COS-S09-AC01-t1"
+      ],
+      "files": [],
+      "note": "Prior production repair and verification retained; no Crew authorization changes.",
+      "planStep": {
+        "id": "P9",
+        "title": "Complete Crew admission, reopening, and restart recovery"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior production repair and verification retained; no Crew authorization changes."
+    },
+    {
+      "id": "COS-S09-R2",
+      "kind": "code",
+      "criterion": "COS-S09-AC01",
+      "title": "Preserve the verified owner pod through reopen reconciliation and resume",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC01-c-wire",
+        "COS-S09-AC01-t1"
+      ],
+      "files": [],
+      "note": "Prior repair and verification retained; not reopened for this merge resolution.",
+      "planStep": {
+        "id": "P9",
+        "title": "Complete Crew admission, reopening, and restart recovery"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and verification retained; not reopened for this merge resolution."
+    },
+    {
+      "id": "COS-S09-R3",
+      "kind": "code",
+      "criterion": "COS-S09-AC01",
+      "title": "Recover existing Crew ownership after lost responses without minting another lease",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC01-c-wire",
+        "COS-S09-AC01-t1"
+      ],
+      "files": [],
+      "note": "Prior repair and verification retained; not reopened for this merge resolution.",
+      "planStep": {
+        "id": "P9",
+        "title": "Complete Crew admission, reopening, and restart recovery"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and verification retained; not reopened for this merge resolution."
+    },
+    {
+      "id": "COS-S09-R4",
+      "kind": "code",
+      "criterion": "COS-S09-AC01",
+      "title": "Keep cleanup verification usable after Crew run revocation",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/agentauth/chat_teardown.py",
+        "modules/gateway/src/agentauth/chat_turn_finalization.py"
+      ],
+      "note": "Prior repair from cadd4a8 retained; no cleanup changes.",
+      "planStep": {
+        "id": "P10",
+        "title": "Finish Crew cleanup and interrupted readiness safely"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair from cadd4a8 retained; no cleanup changes."
+    },
+    {
+      "id": "COS-S09-R4-t1",
+      "kind": "test",
+      "criterion": "COS-S09-AC01",
+      "title": "Verify cleanup completion and replay after deleting the Crew run",
+      "status": "done",
+      "covers": [
+        "COS-S09-R4"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_sandbox_creation.py",
+        "modules/gateway/tests/agentauth/test_chat_sandbox_workload.py"
+      ],
+      "note": "Prior HTTP/emulator regression completion retained; not rerun for this merge resolution.",
+      "planStep": {
+        "id": "P10",
+        "title": "Finish Crew cleanup and interrupted readiness safely"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior HTTP/emulator regression completion retained; not rerun for this merge resolution."
+    },
+    {
+      "id": "COS-S09-R5",
+      "kind": "code",
+      "criterion": "COS-S09-AC01",
+      "title": "Resume readiness publication after admission succeeds",
+      "status": "done",
+      "covers": [
+        "COS-S09-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/src/agentauth/chat_supervisor_resume.py",
+        "modules/gateway/src/agentauth/chat_data_routes.py",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-completion.ts"
+      ],
+      "note": "Prior repair from cadd4a8 retained; no readiness changes.",
+      "planStep": {
+        "id": "P10",
+        "title": "Finish Crew cleanup and interrupted readiness safely"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair from cadd4a8 retained; no readiness changes."
+    },
+    {
+      "id": "COS-S09-R5-t1",
+      "kind": "test",
+      "criterion": "COS-S09-AC01",
+      "title": "Verify admitted restart and interrupted readiness recovery without duplicate ownership",
+      "status": "done",
+      "covers": [
+        "COS-S09-R5"
+      ],
+      "files": [
+        "modules/gateway/tests/agentauth/test_chat_sandbox_creation.py",
+        "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-admission.test.ts"
+      ],
+      "note": "Prior interruption, lost-response, attachment and invalid-receipt regression completion retained; not rerun for this merge resolution.",
+      "planStep": {
+        "id": "P10",
+        "title": "Finish Crew cleanup and interrupted readiness safely"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior interruption, lost-response, attachment and invalid-receipt regression completion retained; not rerun for this merge resolution."
+    },
+    {
+      "id": "COS-S09-review-deployment-evidence-fixture",
+      "kind": "test",
+      "criterion": "required-checks: Test shard 7",
+      "title": "Align deployment context integration tests with the merged S3 evidence transport",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_deployment_workflow_provider.py"
+      ],
+      "note": "Prior repair is committed in a7ae526, with prior 4,356-test shard verification retained. Resolved its overlap with base 639c37ac by preserving both branches’ assertions and removing duplicate setup/keyword arguments. Incoming store allowlist and tests are unchanged from base. All 117 focused deployment-evidence tests pass, including signature and identity rejection paths; lint, format and diff che",
+      "planStep": {
+        "id": "P11",
+        "title": "Keep deployment evidence tests compatible with the merged base"
+      },
+      "started_at": "2026-10-13T18:28:25.144Z",
+      "finished_at": "2026-10-13T18:28:25.144Z",
+      "run_id": "b9a43edf-16fc-5cc3-aade-ecae3eb113e9",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair is committed in a7ae526, with prior 4,356-test shard verification retained. Resolved its overlap with base 639c37ac by preserving both branches’ assertions and removing duplicate setup/keyword arguments. Incoming store allowlist and tests are unchanged from base. All 117 focused deployment-evidence tests pass, including signature and identity rejection paths; lint, format and diff che"
+    }
+  ]
+}

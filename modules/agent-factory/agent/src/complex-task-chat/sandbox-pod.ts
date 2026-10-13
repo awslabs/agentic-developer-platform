@@ -16,6 +16,7 @@ export interface SandboxPodInput {
   runBindingId?: string;
   executor?: 'sandbox-loop' | 'claude-code' | 'kirocrew';
   dashboardOrigin?: string;
+  crewScope?: 'user';
 }
 
 export function sandboxCreationName(runId: string): string {
@@ -28,7 +29,8 @@ export function validateSandboxAssignment(input: SandboxPodInput): void {
       (input.sessionMode !== undefined && !['ephemeral', 'persistent'].includes(input.sessionMode)) ||
       (input.executor !== undefined && !['sandbox-loop', 'claude-code', 'kirocrew'].includes(input.executor)) ||
       ((input.executor === 'claude-code' || input.executor === 'kirocrew') && input.sessionMode !== 'persistent') ||
-      (input.sessionMode === 'persistent' && (typeof input.sessionId !== 'string' || !RUN_ID.test(input.sessionId)))) {
+      (input.sessionMode === 'persistent' && (typeof input.sessionId !== 'string' || !RUN_ID.test(input.sessionId))) ||
+      (input.crewScope !== undefined && (input.crewScope !== 'user' || input.executor !== 'kirocrew' || input.sessionMode !== 'persistent'))) {
     throw new Error('Trusted chat sandbox assignment requires a run and pinned image');
   }
   const gateway = new URL(input.gatewayUrl);
@@ -126,7 +128,8 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
           ...(input.executor === 'kirocrew' ? [{ name: 'ADP_CREW_POD_IP', valueFrom: { fieldRef: { fieldPath: 'status.podIP' } } },
             { name: 'ADP_CREW_CUSTODY_PORT', value: '5477' },
             { name: 'ADP_CREW_SESSION_MAP', value: '/tmp/workspace/adp-crew-session-map' },
-            ...(input.dashboardOrigin ? [{ name: 'ADP_CREW_DASHBOARD_ORIGIN', value: input.dashboardOrigin }] : [])] : []),
+            ...(input.dashboardOrigin ? [{ name: 'ADP_CREW_DASHBOARD_ORIGIN', value: input.dashboardOrigin }] : []),
+            ...(input.crewScope === 'user' ? [{ name: 'ADP_CREW_SCOPE', value: 'user' }] : [])] : []),
         ],
         volumeMounts: [
           { name: 'sandbox-identity', mountPath: '/var/run/adp-model', readOnly: true },

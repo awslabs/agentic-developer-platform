@@ -136,7 +136,7 @@ export async function withSandboxPod<Result>(
 }
 
 const SANDBOX_ADMISSION_FINGERPRINT = '307a06b1d4401570bfced5fb7f0f6fd26575150028cf6edaad7aa5aa85641515';
-const CREW_ADMISSION_FINGERPRINT = 'b24097e2fa21d64be3fd5848276f4bc403b26fd8b92101184ef89b03e08e0413';
+const CREW_ADMISSION_FINGERPRINT = '5ab2e5f678e317b0fc20b004147a324d533bba5b2742976dc42d79c5b41a59de';
 
 export function sandboxAdmissionFingerprint(spec: KubernetesControl['spec']): string {
   const normalized = (expression?: string) => expression?.replace(/\s+/g, ' ').trim() ?? '';

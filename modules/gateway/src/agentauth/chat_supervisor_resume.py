@@ -143,6 +143,23 @@ def resume_supervisor_turn(authority, capabilities, body, role, bindings, *, now
         )
         if launch.session_run_id:
             response.update(session_mode="persistent", session_run_id=launch.session_run_id)
+            creation = store._read(f"CHAT-LAUNCH#{launch.session_run_id}", "CREATION") or {}
+            crew_run_id = creation.get("crew_run_id", {}).get("S")
+            row = current_crew_store().read_run(crew_run_id) if crew_run_id else None
+            if row and row.get("executor_scope") == "user":
+                if (
+                    row.get("kind") != "crew"
+                    or row.get("tenant_id") != launch.tenant_id
+                    or row.get("user_id") != launch.user_id
+                    or row.get("target_kind") != "eks-pod"
+                    or row.get("target_ref") != response["pod_name"]
+                    or row.get("pod_uid") != launch.sandbox_uid
+                    or creation.get("crew_lease_generation") != {"N": str(row.get("lease_generation"))}
+                ):
+                    raise ChatAuthorizationRefusedError("Crew recovery owner changed")
+                response["crew_owner_pod"] = True
+                if launch.run_id == launch.session_run_id and row.get("session_id") == launch.session_id:
+                    response["crew_readiness"] = {"run_id": crew_run_id, "lease_generation": int(row["lease_generation"])}
             if fence_expired_session(authority, capabilities, launch, now=now, crew_store=current_crew_store()):
                 response["recovery_required"] = True
                 execution = store._read(f"TENANT#{tenant}", f"EXEC#{body.run_id}")

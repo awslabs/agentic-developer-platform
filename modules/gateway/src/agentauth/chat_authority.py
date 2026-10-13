@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from src.agentauth.bootstrap import BootstrapRefusedError, BootstrapStore
 from src.agentauth.chat_capability import ChatCapabilityService, ChatLaunch, ChatLaunchStore, Identifier
+from src.agentauth.chat_crew_run import current_crew_store
 from src.agentauth.execution import ExecutionStateError, evaluate_execution_state
 from src.agentauth.workload import KubernetesWorkloadVerifier, WorkloadRefusedError, WorkloadUnavailableError
 from src.orchestration.chat_data_migration import _owns_context_row
@@ -68,10 +69,50 @@ async def current_chat_member(db, tenant_id: str, user_id: str, team_id: str) ->
 
 
 class ChatRuntimeAuthority:
-    def __init__(self, store: BootstrapStore, context_table, workloads: KubernetesWorkloadVerifier):
+    def __init__(self, store: BootstrapStore, context_table, workloads: KubernetesWorkloadVerifier, *, crew_workloads=None):
         self.store = store
         self.context_table = context_table
         self.workloads = workloads
+        self.crew_workloads = crew_workloads
+
+    def workloads_for_run(self, run_id: str) -> KubernetesWorkloadVerifier:
+        launch = self.store._read(f"CHAT-LAUNCH#{run_id}", "LAUNCH")
+        if launch:
+            run_id = ChatLaunchStore(self.store).load(run_id).session_run_id or run_id
+        creation = self.store._read(f"CHAT-LAUNCH#{run_id}", "CREATION") or {}
+        crew_run_id = creation.get("crew_run_id", {}).get("S")
+        if not crew_run_id:
+            return self.workloads
+        row = current_crew_store().read_run(crew_run_id)
+        if not row or row.get("kind") != "crew":
+            raise WorkloadRefusedError("Crew binding unavailable")
+        if row.get("executor_scope") == "session":
+            return self.workloads
+        binding = creation.get("binding", {}).get("M", {})
+        if (
+            row.get("executor_scope") != "user"
+            or row.get("target_kind") != "eks-pod"
+            or binding.get("tenant_id") != {"S": row.get("tenant_id")}
+            or binding.get("user_id") != {"S": row.get("user_id")}
+            or creation.get("crew_lease_generation") != {"N": str(row.get("lease_generation"))}
+            or self.crew_workloads is None
+        ):
+            raise WorkloadRefusedError("Crew binding unavailable")
+        return self.crew_workloads()
+
+    def verify_workload(self, token: str):
+        try:
+            return self.workloads.verify(token)
+        except WorkloadRefusedError:
+            if self.crew_workloads is None:
+                raise
+        verifier = self.crew_workloads()
+        pod = verifier.verify(token)
+        binding = self.store._read(f"POD#{pod.uid}", "BINDING") or {}
+        run_id = binding.get("invocation_id", {}).get("S", "")
+        if not run_id or self.workloads_for_run(run_id) is not verifier:
+            raise WorkloadRefusedError("Crew workload not admitted")
+        return pod
 
     def current(self, launch: ChatLaunch, now: int) -> bool:
         """Called in a worker thread; re-read every authority, without caching."""
@@ -116,7 +157,7 @@ class ChatRuntimeAuthority:
             ):
                 return False
             metadata = self.store._read(f"TENANT#{launch.tenant_id}", f"EXEC#{launch.run_id}") or {}
-            pod = self.workloads.verify_bound(name=metadata.get("pod_name", {}).get("S", ""), uid=launch.sandbox_uid)
+            pod = self.workloads_for_run(launch.run_id).verify_bound(name=metadata.get("pod_name", {}).get("S", ""), uid=launch.sandbox_uid)
             return pod.uid == launch.sandbox_uid and pod.image_digest == launch.image_digest
         except (BootstrapRefusedError, ExecutionStateError, ValidationError):
             return False

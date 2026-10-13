@@ -68,6 +68,16 @@ async def test_matching_lease_resolves_and_expired_lease_refuses(target):
         await resolver.resolve(owner, now=200)
 
 
+async def test_provisional_owner_lease_cannot_resolve(target):
+    resolver, owner, table, _ = target
+    for state in ("provisioning", "revoked", "unknown"):
+        table.item["crewLeaseState"] = state
+        with pytest.raises(CrewLeaseFencedError, match="lease_fenced"):
+            await resolver.resolve(owner, now=100)
+    table.item["crewLeaseState"] = "ready"
+    assert (await resolver.resolve(owner, now=100)).health == "ready"
+
+
 async def test_ready_row_tracks_current_pod_and_declines_stale_replacement(target):
     resolver, owner, table, factory = target
     async with factory() as session:

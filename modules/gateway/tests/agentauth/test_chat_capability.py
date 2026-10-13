@@ -291,7 +291,7 @@ async def scoped_gateway(setup, db_session_factory, monkeypatch):
         return POD
 
     app.dependency_overrides[chat_data_routes.runtime] = lambda: (
-        SimpleNamespace(context_table=table, workloads=SimpleNamespace(verify=verify_workload)),
+        SimpleNamespace(context_table=table, verify_workload=verify_workload),
         service,
     )
 

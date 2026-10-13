@@ -36,7 +36,9 @@ class ChatTurnFinalizer(ChatHistoryWriter):
             "attempt": launch.attempt,
             "credential_epoch": launch.credential_epoch,
             "lease_generation": launch.lease_generation,
-            "observation_scope": self.authority.workloads.observation_scope,
+            "observation_scope": (
+                self.authority.workloads.observation_scope if persistent else evidence.workloads_for_cleanup(launch.run_id).observation_scope
+            ),
         }
         if (
             dispatch.get("tenant_id") != {"S": launch.tenant_id}

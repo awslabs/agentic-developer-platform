@@ -208,7 +208,7 @@ describe('fixed-template sandbox executable', () => {
     expect(ChatDataClient.prototype.submitTurnResult).not.toHaveBeenCalled();
   });
 
-  it('routes an admitted Crew turn to the bridge without invoking a direct model', async () => {
+  it.each(['dashboard', 'shared'] as const)('routes an admitted %s Crew turn to the bridge without a direct model', async mode => {
     jest.spyOn(ChatDataClient.prototype, 'sessionMode').mockResolvedValue('persistent');
     jest.spyOn(ChatDataClient.prototype, 'renewSession').mockResolvedValue({ run_id: 'run-a', session_id: 'session-a', session_mode: 'persistent' });
     const stopOrder: string[] = [];
@@ -226,7 +226,7 @@ describe('fixed-template sandbox executable', () => {
     jest.spyOn(custodyModule, 'createCrewDashboardCustody').mockReturnValue({ listen: jest.fn(async () => undefined),
       close: custodyClose, address: jest.fn() });
     const kill = jest.fn(() => { stopOrder.push('gateway'); });
-    jest.spyOn(crewModule, 'startKiroCrew').mockResolvedValue({ kill } as unknown as Awaited<ReturnType<typeof crewModule.startKiroCrew>>);
+    const startCrew = jest.spyOn(crewModule, 'startKiroCrew').mockResolvedValue({ kill } as unknown as Awaited<ReturnType<typeof crewModule.startKiroCrew>>);
     const consolidate = jest.spyOn(crewModule, 'consolidateKiroCrew').mockImplementation(async () => {
       pendingMessages.splice(0);
       stopOrder.push('consolidation');
@@ -239,8 +239,12 @@ describe('fixed-template sandbox executable', () => {
 
     await expect(startSandboxTurn({ ...env, ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443',
       ADP_RUN_ID: '00000000-0000-4000-8000-000000000001', ADP_EXECUTOR: 'kirocrew', KIROCREW_HOME: '/tmp/workspace',
-      ADP_CREW_POD_IP: '10.1.2.3', ADP_CREW_CUSTODY_PORT: '5477', ADP_CREW_DASHBOARD_ORIGIN: 'https://crew.example.test',
+      ADP_CREW_POD_IP: '10.1.2.3', ADP_CREW_CUSTODY_PORT: '5477',
+      ...(mode === 'dashboard' ? { ADP_CREW_DASHBOARD_ORIGIN: 'https://crew.example.test' } : { ADP_CREW_SCOPE: 'user' }),
       ADP_CREW_SESSION_MAP: '/tmp/workspace/adp-crew-session-map' }, cancellation.signal)).resolves.toBeUndefined();
+    expect(startCrew).toHaveBeenCalledWith('/tmp/workspace', 'approved-model', expect.anything(),
+      expect.objectContaining({ podIP: '10.1.2.3' }));
+    expect(startCrew.mock.calls[0][3]?.dashboardOrigin).toBe(mode === 'dashboard' ? 'https://crew.example.test' : undefined);
     expect(execute).toHaveBeenCalledWith(expect.objectContaining({ turn: expect.objectContaining(accepted) }), '/tmp/workspace',
       '/tmp/workspace/adp-crew-session-map', undefined, expect.anything());
     expect(ChatDataClient.prototype.submitTurnResult).not.toHaveBeenCalled();
@@ -251,7 +255,7 @@ describe('fixed-template sandbox executable', () => {
     expect(pendingMessages).toHaveLength(0);
     expect(stopOrder).toEqual(['consolidation', 'adapter', 'unverified', 'gateway', 'adapter']);
     expect(close).toHaveBeenCalledTimes(2);
-    expect(custodyClose).toHaveBeenCalledTimes(1);
+    expect(custodyClose).toHaveBeenCalledTimes(mode === 'dashboard' ? 1 : 0);
   });
 
   it('delivers a withheld steer as a separate Crew turn after the previous receipt', async () => {

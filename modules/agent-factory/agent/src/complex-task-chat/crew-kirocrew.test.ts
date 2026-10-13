@@ -211,3 +211,12 @@ test('a replacement pod rotates its signing key without losing its retained prof
   expect(readFileSync(join(home, 'token_signing.key'))).not.toEqual(firstKey);
   expect(JSON.parse(readFileSync(join(home, 'config.json'), 'utf8')).agent.model).toBe('approved-model');
 });
+
+test('headless private Crew binds to its pod IP without enabling browser origin', async () => {
+  const launch = jest.fn((_env: NodeJS.ProcessEnv) => childProcess());
+  const request = jest.fn(async () => new Response(JSON.stringify({ ok: true, app: 'kirocrew' })));
+  await startKiroCrew(home, 'approved-model', undefined, { modelPath: model, modelSha256,
+    defaultAgent: defaults, adapter, checkProfile: nativeProfile, launch, request, podIP: '10.3.4.5' });
+  expect(launch.mock.calls[0][0]).toMatchObject({ KIROCREW_BIND: '0.0.0.0' });
+  expect(launch.mock.calls[0][0].KIROCREW_CORS_ORIGINS).toBeUndefined();
+});

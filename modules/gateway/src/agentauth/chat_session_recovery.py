@@ -73,20 +73,8 @@ def resume_persistent_creation(authority, capabilities, delivery, pointer, execu
     ):
         return None
     binding = creation["binding"]["M"]
-    if (
-        authority.workloads.find_exited_sandbox(
-            name=binding["pod_name"]["S"], run_hash=hashlib.sha256(delivery.run_id.encode()).hexdigest(), image_digest=binding["image_digest"]["S"]
-        )
-        is not None
-    ):
-        return None
-    pod = authority.workloads.find_reserved_sandbox(
-        name=binding["pod_name"]["S"],
-        run_hash=hashlib.sha256(delivery.run_id.encode()).hexdigest(),
-        image_digest=binding["image_digest"]["S"],
-        session_hash=hashlib.sha256(delivery.session_id.encode()).hexdigest(),
-    )
     crew_receipt = {}
+    shared = False
     if "crew_run_id" in creation:
         run_id = creation["crew_run_id"]["S"]
         row = current_crew_store().read_run(run_id)
@@ -94,18 +82,48 @@ def resume_persistent_creation(authority, capabilities, delivery, pointer, execu
         if (
             row is None
             or row.get("kind") != "crew"
-            or row.get("status") != "active"
+            or row.get("status") not in ({"active", "provisioning"} if row.get("executor_scope") == "user" else {"active"})
             or row.get("is_human_rooted") is not True
             or row.get("root_human_id") != delivery.user_id
-            or any(row.get(field) != getattr(delivery, field) for field in ("tenant_id", "user_id", "session_id"))
+            or any(row.get(field) != getattr(delivery, field) for field in ("tenant_id", "user_id"))
             or row.get("target_kind") != "eks-pod"
-            or row.get("target_ref") != binding["pod_name"]["S"]
+            or (row.get("session_id") == delivery.session_id and row.get("target_ref") != binding["pod_name"]["S"])
             or row.get("lease_generation") != generation
             or row.get("expires_at", 0) <= now
-            or generation != header.get("chatLease", {}).get("generation", 0) + 1
+            or (row.get("executor_scope") != "user" and generation != header.get("chatLease", {}).get("generation", 0) + 1)
         ):
             raise ChatHistoryConflictError("crew creation binding changed")
+        shared = row.get("session_id") != delivery.session_id
+        if shared:
+            marker = (
+                current_crew_store()
+                .table.get_item(
+                    Key={"event_id": f"crew-lease#{delivery.tenant_id}#{delivery.session_id}#{generation}", "arrived_at": "crew"},
+                    ConsistentRead=True,
+                )
+                .get("Item")
+            )
+            if row.get("executor_scope") != "user" or not marker or marker.get("run_id") != run_id or marker.get("status") != "active":
+                raise ChatHistoryConflictError("crew attachment changed")
         crew_receipt["crew_run_id"] = run_id
+    workloads = authority.workloads_for_run(delivery.run_id)
+    pod = None
+    if not shared:
+        if (
+            workloads.find_exited_sandbox(
+                name=binding["pod_name"]["S"],
+                run_hash=hashlib.sha256(delivery.run_id.encode()).hexdigest(),
+                image_digest=binding["image_digest"]["S"],
+            )
+            is not None
+        ):
+            return None
+        pod = workloads.find_reserved_sandbox(
+            name=binding["pod_name"]["S"],
+            run_hash=hashlib.sha256(delivery.run_id.encode()).hexdigest(),
+            image_digest=binding["image_digest"]["S"],
+            session_hash=hashlib.sha256(delivery.session_id.encode()).hexdigest(),
+        )
     store = authority.store
     _, grant, _ = root_identity(authority, delivery.run_id, pointer["envelope_digest"]["S"], now)
     evidence = ChatTeardown(authority, capabilities.launches)

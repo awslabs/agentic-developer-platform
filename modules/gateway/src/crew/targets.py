@@ -98,7 +98,12 @@ class EksPodTarget:
             ConsistentRead=True,
         )
         row = item.get("Item")
-        if not row or row.get("tenantId") != owner.tenant_id or row.get("ownerUserId") != owner.user_id:
+        if (
+            not row
+            or row.get("tenantId") != owner.tenant_id
+            or row.get("ownerUserId") != owner.user_id
+            or row.get("crewLeaseState", "ready") != "ready"
+        ):
             raise CrewLeaseFencedError("lease_fenced")
         try:
             lease = CrewLease.model_validate(row.get("crewLease"))

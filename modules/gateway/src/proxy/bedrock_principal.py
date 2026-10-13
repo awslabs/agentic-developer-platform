@@ -44,6 +44,8 @@ async def read_routing_run(run_id: str, *, expected_sandbox_uid: str | None = No
     row = await resolver.read_current(run_id)
     if row is None or row.get("kind") != "crew":
         return row
+    if row.get("status") != "active":
+        return None
     if row.get("target_kind") == "ec2-instance":
         return row
     table = _get_context_table()

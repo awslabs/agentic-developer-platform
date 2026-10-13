@@ -13,6 +13,19 @@ class ChatTeardown:
         self.launches = launches
         self.crew_store = crew_store
 
+    def workloads_for_cleanup(self, run_id):
+        previous = self.store._read(f"CHAT-LAUNCH#{run_id}", "TEARDOWN")
+        if previous is None:
+            return self.authority.workloads_for_run(run_id)
+        scope = previous.get("binding", {}).get("M", {}).get("observation_scope")
+        if scope == {"M": _encoded(self.authority.workloads.observation_scope)}:
+            return self.authority.workloads
+        if self.authority.crew_workloads is not None:
+            crew = self.authority.crew_workloads()
+            if scope == {"M": _encoded(crew.observation_scope)}:
+                return crew
+        raise ChatAuthorizationRefusedError("chat cleanup observation scope changed")
+
     def observe(self, body, role, bindings, *, removed, now):
         pointer = self.store._read(f"INVOCATION#{body.run_id}", "DISPATCH") or {}
         tenant = pointer.get("tenant_id", {}).get("S", "")
@@ -20,6 +33,7 @@ class ChatTeardown:
             raise ChatAuthorizationRefusedError("chat teardown root refused")
         metadata = self.store._read(f"TENANT#{tenant}", f"EXEC#{body.run_id}") or {}
         launch = self.launches.load(body.run_id)
+        workloads = self.workloads_for_cleanup(launch.run_id)
         if (
             not any(
                 binding.chat_supervisor_role == role and binding.tenant_id == tenant and metadata.get("persona", {}).get("S") in binding.personas
@@ -46,7 +60,7 @@ class ChatTeardown:
                 "attempt": launch.attempt,
                 "credential_epoch": launch.credential_epoch,
                 "lease_generation": launch.lease_generation,
-                "observation_scope": self.authority.workloads.observation_scope,
+                "observation_scope": workloads.observation_scope,
             }
         )
         key = _encoded({"pk": f"CHAT-LAUNCH#{launch.run_id}", "sk": "TEARDOWN"})
@@ -62,9 +76,9 @@ class ChatTeardown:
                 self._revoke_crew(launch)
             return True
         observed = (
-            self.authority.workloads.is_absent(name=body.pod_name)
+            workloads.is_absent(name=body.pod_name)
             if removed
-            else self.authority.workloads.has_exited(name=body.pod_name, uid=body.pod_uid, image_digest=launch.image_digest)
+            else workloads.has_exited(name=body.pod_name, uid=body.pod_uid, image_digest=launch.image_digest)
         )
         fenced_absence = False
         if (
@@ -74,7 +88,7 @@ class ChatTeardown:
             and metadata.get("chat_session_lost")
             == {"M": _encoded({"run_id": launch.run_id, "sandbox_uid": launch.sandbox_uid, "lease_generation": launch.lease_generation})}
         ):
-            fenced_absence = self.authority.workloads.is_absent(name=body.pod_name)
+            fenced_absence = workloads.is_absent(name=body.pod_name)
             observed = fenced_absence
         if not observed:
             return False
