@@ -233,4 +233,11 @@ async function main() {
     await tokenLifecycle.withGitHubTokenRenewal(executeSession);
   }
 }
-main().catch(() => { console.error('GitHub Codex persona did not complete with verified authority and output.'); process.exitCode = 1; });
+main().catch(error => {
+  // Name the failure class so an operator can tell a binding mismatch from a model
+  // or tool failure without a debugger. Only the error's own message is printed,
+  // bounded and single-line; provider bodies and tokens never reach this path.
+  const detail = String(error && error.message ? error.message : error).replace(/\s+/g, ' ').slice(0, 300);
+  console.error(`GitHub Codex persona did not complete with verified authority and output: ${detail}`);
+  process.exitCode = 1;
+});
