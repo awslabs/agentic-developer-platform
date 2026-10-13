@@ -690,7 +690,10 @@ class TestSpendAbsenceIsReadCorrectly:
         if failure == "missing":
             await client.delete(target.key())
         elif failure == "expired":
-            await client.hset(target.key(), "__initialized__", "0:1")
+            # An expired reservation whose outcome never settled is unknown usage.
+            # (The anchor's own deadline is bookkeeping, not an expiry — #7648.)
+            await client.hset(target.key(), "stale-call", "5:1")
+            await client.hset(target.key(), "pending:stale-call", "0:1")
         elif failure == "unbounded":
             await store.reserve("unknown-call", Decimal(5), [target])
             await store.mark_unknown("unknown-call", target)
