@@ -38,8 +38,10 @@ terraform {
     # 6.41.0 still fails with the message above; 6.42.0 decodes and exports.
     # Do not lower this floor below 6.42.0.
     aws = {
-      source  = "hashicorp/aws"
-      version = ">= 6.42.0, < 7.0.0"
+      source = "hashicorp/aws"
+      # Keep the full install on its qualified provider. 6.69.0 breaks inline
+      # Lambda uploads (hashicorp/terraform-provider-aws#50474).
+      version = "6.68.0"
     }
     kubernetes = {
       source  = "hashicorp/kubernetes"
