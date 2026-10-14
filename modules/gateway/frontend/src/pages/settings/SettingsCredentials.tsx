@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { listCredentials, deleteCredential, extractCredentialError, getToolsConsent, setCredentialAgentConsent, setToolsConsent, type CredentialItem, type ToolsConsent } from '@/services/credentials';
-import RegisterGitHubPat from '@/components/RegisterGitHubPat';
+import { startOAuthConnection } from '@/services/oauthConnections';
 import { AwsConnectionRow } from '@/components/aws/AwsConnectionRow';
 import { BedrockAccountSelector } from '@/components/aws/BedrockAccountSelector';
 
@@ -29,8 +29,7 @@ export default function SettingsCredentials() {
   const [toolsLoading, setToolsLoading] = useState(false);
   const [savingConsent, setSavingConsent] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [showPatForm, setShowPatForm] = useState(false);
-  const [patSuccess, setPatSuccess] = useState(false);
+  const [connectingGitHub, setConnectingGitHub] = useState(false);
 
   const loadCredentials = useCallback(async () => {
     setIsLoading(true);
@@ -123,18 +122,30 @@ export default function SettingsCredentials() {
     }
   };
 
-  const handlePatSuccess = () => {
-    setShowPatForm(false);
-    setPatSuccess(true);
-    loadCredentials();
-    // Clear success message after 5 seconds
-    setTimeout(() => setPatSuccess(false), 5000);
+  const handleGitHubConnection = async () => {
+    setConnectingGitHub(true);
+    setError(null);
+    try {
+      const result = await startOAuthConnection('github');
+      if (new URL(result.authorization_url).protocol !== 'https:' || !result.state || !result.session_uri) {
+        throw new Error('Invalid GitHub authorization response');
+      }
+      sessionStorage.setItem('oauth_connection_pending', JSON.stringify({ state: result.state, session_uri: result.session_uri, service: 'github' }));
+      window.open(result.authorization_url, '_self');
+    } catch (err: unknown) {
+      setError(extractCredentialError(err));
+    } finally {
+      setConnectingGitHub(false);
+    }
   };
 
   // Separate credentials by type
   const awsCredentials = credentials.filter((c) => c.service === 'aws');
   const githubPatCredential = credentials.find(
     (c) => c.service === 'github' && c.label === 'github-pat',
+  );
+  const githubConnected = credentials.some(
+    (c) => c.service === 'github' && c.credential_type === 'oauth_token',
   );
   const otherCredentials = credentials.filter(
     (c) => c.service !== 'aws' && !(c.service === 'github' && c.label === 'github-pat'),
@@ -154,12 +165,6 @@ export default function SettingsCredentials() {
       {error && (
         <div className="mb-4 bg-red-50 border border-red-200 rounded-md p-4">
           <p className="text-sm text-red-800">{error}</p>
-        </div>
-      )}
-
-      {patSuccess && (
-        <div className="mb-4 bg-green-50 border border-green-200 rounded-md p-4">
-          <p className="text-sm text-green-800">GitHub PAT registered successfully.</p>
         </div>
       )}
 
@@ -251,23 +256,19 @@ export default function SettingsCredentials() {
                   {deletingId === githubPatCredential.id ? 'Removing...' : 'Remove'}
                 </button>
               </div>
-            ) : showPatForm ? (
-              <RegisterGitHubPat
-                onSuccess={handlePatSuccess}
-                onCancel={() => setShowPatForm(false)}
-              />
             ) : (
-              <>
-                <p className="text-sm text-gray-500 mb-3">
-                  Register a fine-grained GitHub PAT so agents can create PRs and post comments as you.
-                </p>
-                <button
-                  onClick={() => setShowPatForm(true)}
-                  className="inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700"
-                >
-                  + Register GitHub PAT
-                </button>
-              </>
+              <p className="text-sm text-gray-500 mb-3">Connect GitHub to let agents act with your consent instead of a PAT.</p>
+            )}
+            {githubPatCredential && (
+              <p className="text-sm text-amber-800 my-3">PAT tool access ends after the migration grace period. Connect GitHub before removing your PAT.</p>
+            )}
+            {githubConnected ? (
+              <p className="text-sm text-green-700">GitHub connection is active. Remove your old PAT when ready.</p>
+            ) : (
+              <button type="button" onClick={handleGitHubConnection} disabled={connectingGitHub}
+                className="inline-flex items-center px-4 py-2 bg-blue-600 text-white text-sm rounded-md hover:bg-blue-700 disabled:opacity-50">
+                {connectingGitHub ? 'Connecting...' : githubPatCredential ? 'Migrate to GitHub connection' : 'Connect GitHub'}
+              </button>
             )}
           </section>
 
@@ -302,7 +303,7 @@ export default function SettingsCredentials() {
             </section>
           )}
 
-          {credentials.length === 0 && !showPatForm && (
+          {credentials.length === 0 && (
             <p className="text-gray-500">
               No credentials registered yet. Connect an AWS account to get started.
             </p>

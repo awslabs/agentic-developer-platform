@@ -111,21 +111,21 @@ async def test_pending_protected_fence_requires_exact_unstarted_authority(cycle,
             )
             await db.commit()
     if counterexample == "concurrent":
-        from threading import Barrier
-
         from botocore.exceptions import ClientError
 
-        gate = Barrier(2)
+        # The interleaving under test: a worker bootstrap lands AFTER the fence has
+        # read the pending assignment and BEFORE its conditional transaction
+        # commits. Real DynamoDB serializes the two conditional writes so exactly
+        # one wins; moto does not serialize concurrent callers from different
+        # threads, so a thread race here produced impossible states (both won, or
+        # the loser's write persisted) roughly one run in three (#7630). Injecting
+        # the bootstrap inside the fence's transaction call pins that interleaving
+        # deterministically; the fence-first interleaving is the default case above
+        # (fence cancels, late bootstrap is refused with ClientError).
         transact = cycle.store.client.transact_write_items
-
-        def racing_transaction(**kwargs):
-            gate.wait(timeout=5)
-            return transact(**kwargs)
-
-        cycle.store.client.transact_write_items = racing_transaction
+        outcome = {}
 
         def late_bootstrap():
-            gate.wait(timeout=5)
             try:
                 cycle.store.client.update_item(
                     TableName=cycle.store.table,
@@ -139,19 +139,23 @@ async def test_pending_protected_fence_requires_exact_unstarted_authority(cycle,
             except ClientError:
                 return False
 
+        def racing_transaction(**kwargs):
+            outcome["bound"] = late_bootstrap()
+            return transact(**kwargs)
+
+        cycle.store.client.transact_write_items = racing_transaction
         async with cycle.factory() as db:
-            receipt, bound = await asyncio.gather(
-                _fence_unacknowledged_assignment(db, candidate, store=cycle.store),
-                asyncio.to_thread(late_bootstrap),
-            )
+            receipt = await _fence_unacknowledged_assignment(db, candidate, store=cycle.store)
             await db.commit()
+        bound = outcome["bound"]
+        assert bound is True
         persisted = cycle.store._read(raw["pk"]["S"], raw["sk"]["S"])
         async with cycle.factory() as db:
             claim = await db.get(OrchestrationWorkClaim, cycle.claim.id)
-            assert bool(receipt) != bound
-            assert claim.state == ("held" if bound else "released")
-            assert persisted["status"] == {"S": "active" if bound else "cancelled"}
-            assert ("workload_binding" in persisted) == bound
+            assert receipt is None
+            assert claim.state == "held"
+            assert persisted["status"] == {"S": "active"}
+            assert persisted["workload_binding"] == {"S": "late-pod"}
         return
     async with cycle.factory() as db:
         receipt = await _fence_unacknowledged_assignment(db, candidate, store=cycle.store)

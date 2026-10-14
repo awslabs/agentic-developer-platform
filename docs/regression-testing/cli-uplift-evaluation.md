@@ -48,11 +48,16 @@ OIDC role. Use a dedicated CLI regression identity; store its password and TOTP
 seed in Secrets Manager. A login checkpoint validates the deployed CLI without
 upgrading the platform, and broader suites still require their own fixtures.
 
-Set `EVAL_ENVIRONMENT` and `EVAL_REVISION` from your private deployment record:
+Set `TARGET_ENVIRONMENT` and `EVAL_REVISION` from your private deployment record.
+`target_environment` selects protected GitHub configuration; the separate
+`environment=dev` input keeps the resource naming used by the coordinated pack.
+Review [platform targeting limits](platform-regression.md#platform-targeting-and-supported-environments)
+before using a different deployment:
 
 ```bash
 gh workflow run eval-cli-uplift.yml --repo aws-e/adp --ref main \
-  -f environment="$EVAL_ENVIRONMENT" -f expected_revision="$EVAL_REVISION" \
+  -f environment=dev -f target_environment="$TARGET_ENVIRONMENT" \
+  -f expected_revision="$EVAL_REVISION" \
   -f mode=start -f suites=login
 ```
 
@@ -745,11 +750,12 @@ privately by an operator, use the **existing** workflow (never a PR event):
 
 ```bash
 gh workflow run eval-cli-uplift.yml --repo aws-e/adp --ref main \
-  -f environment="$EVAL_ENVIRONMENT" -f expected_revision="$EVAL_REVISION" \
+  -f environment=dev -f target_environment="$TARGET_ENVIRONMENT" \
+  -f expected_revision="$EVAL_REVISION" \
   -f mode=start -f suites=assistant -f fixtures_json="$ASSISTANT_FIXTURES_JSON"
 ```
 
-`EVAL_ENVIRONMENT`, `EVAL_REVISION` and `ASSISTANT_FIXTURES_JSON` are private
+`TARGET_ENVIRONMENT`, `EVAL_REVISION` and `ASSISTANT_FIXTURES_JSON` are private
 operator inputs, not values to paste from this public document. A baseline run
 requires explicit live/model-spend authorization; expect the suite verdict to
 remain non-passing while E43–E49 are unimplemented. For an

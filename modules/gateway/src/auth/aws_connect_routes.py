@@ -733,20 +733,33 @@ def _import_response(cred, *, reused):
         role_arn=cred.scopes["role_arn"],
         reused=reused,
         external_id=cred.aws_external_id,
+        # Same shape as cfn_templates/aws_role_deploy_v1.yaml: `sts:ExternalId` is a
+        # condition key of AssumeRole only. Putting TagSession under the same
+        # ExternalId condition makes every tagged assume fail (the key is absent in
+        # the TagSession evaluation), so the owner-pinned tag is the only condition
+        # on the TagSession statement.
         trust_policy={
             "Version": "2012-10-17",
             "Statement": [
                 {
+                    "Sid": "TenantBoundAssume",
                     "Effect": "Allow",
                     "Principal": {"AWS": get_gateway_role_arn()},
-                    "Action": ["sts:AssumeRole", "sts:TagSession"],
+                    "Action": "sts:AssumeRole",
                     "Condition": {
                         "StringEquals": {
                             "sts:ExternalId": cred.aws_external_id,
                             "aws:RequestTag/adp:user_id": cred.user_id,
                         }
                     },
-                }
+                },
+                {
+                    "Sid": "AttributedSessions",
+                    "Effect": "Allow",
+                    "Principal": {"AWS": get_gateway_role_arn()},
+                    "Action": "sts:TagSession",
+                    "Condition": {"StringEquals": {"aws:RequestTag/adp:user_id": cred.user_id}},
+                },
             ],
         },
     )

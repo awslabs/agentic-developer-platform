@@ -333,6 +333,13 @@ data:
   BG_MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT: "0"
   BG_MODEL_PROBE_MODEL_ALLOWLIST: '["openai.gpt-6-astra","openai.gpt-6-sol","openai.gpt-6-luna"]'
   BG_PLATFORM_BEDROCK_ACCOUNT_ID: "__PLATFORM_BEDROCK_ACCOUNT_ID__"
+  # Exact platform-account role ARNs arranged by the platform administrator for
+  # engine operations whose deploy/verify target lives in the platform account
+  # (dev AgentCore tools gateway, #7457 TLS-X01). Registering one as a personal AWS
+  # connection still requires the role's trust policy to name the connection's
+  # ExternalId and owner tag; the list only lifts `platform_account_not_allowed`
+  # for these exact ARNs. Empty string disables the exception.
+  BG_PLATFORM_OPERATOR_ROLE_ARNS: "arn:aws:iam::__PLATFORM_BEDROCK_ACCOUNT_ID__:role/ADP-Agent-__ENVIRONMENT__-platform"
 
   # PMM-03 / D3: active organization/team model-access constraints.  JSON is
   # keyed by org ID or "org_id:team_id"; the team key wins.  Empty JSON means

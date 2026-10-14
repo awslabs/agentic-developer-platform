@@ -1,0 +1,298 @@
+{
+  "version": 2,
+  "issue": 7265,
+  "updated_at": "2026-10-14T10:19:02.932Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w4-connections/tls-s14",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "provider-status",
+      "title": "Show what third-party accounts agents can use",
+      "status": "done",
+      "taskIds": [
+        "TLS-S14-AC01-c1",
+        "TLS-S14-AC01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "connection-actions",
+      "title": "Connect accounts with consent and disconnect deliberately",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S14-AC01-c2",
+        "TLS-S14-AC01-c-wire",
+        "TLS-S14-AC01-t2",
+        "TLS-S14-AC01-t3",
+        "TLS-S14-AC01-t4"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "documentation",
+      "title": "Explain connection controls and consent to users",
+      "status": "done",
+      "taskIds": [
+        "TLS-S14-AC02-c1",
+        "TLS-S14-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "required-ci-repair",
+      "title": "Restore the required gateway lint check without changing behavior",
+      "status": "done",
+      "taskIds": [
+        "TLS-S14-CI-ruff"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S14-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S14-AC01",
+      "title": "Show provider status, granted scopes and last-used metadata from the user's connection pointers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/settings/Connections.tsx",
+        "modules/gateway/src/auth/vault_schemas.py"
+      ],
+      "note": "Prior verification preserved. Implementation unchanged by this formatting repair.",
+      "planStep": {
+        "id": "provider-status",
+        "title": "Show what third-party accounts agents can use"
+      },
+      "commits": [
+        "fafca22",
+        "b44a7ba",
+        "dd2d7da"
+      ],
+      "started_at": "2026-10-14T09:30:01.060Z",
+      "finished_at": "2026-10-14T09:32:54.026Z",
+      "run_id": "orch:2c7fcb42-1f44-59a1-86f4-c570de892392",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification preserved. Implementation unchanged by this formatting repair."
+    },
+    {
+      "id": "TLS-S14-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S14-AC01",
+      "title": "Run Vitest component tests with connected and disconnected pointer fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S14-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
+      ],
+      "note": "Previous prepared-merge validation: 38 focused frontend tests passed. Not rerun for this Python test formatting-only repair.",
+      "planStep": {
+        "id": "provider-status",
+        "title": "Show what third-party accounts agents can use"
+      },
+      "started_at": "2026-10-14T09:32:54.026Z",
+      "finished_at": "2026-10-14T09:32:54.026Z",
+      "run_id": "orch:2c7fcb42-1f44-59a1-86f4-c570de892392",
+      "attempt": 1,
+      "checkpoint_note": "Previous prepared-merge validation: 38 focused frontend tests passed. Not rerun for this Python test formatting-only repair."
+    },
+    {
+      "id": "TLS-S14-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S14-AC01",
+      "title": "Start consent, finish its return and require confirmation before disconnecting",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/settings/Connections.tsx"
+      ],
+      "note": "Prior verification preserved. Consent-return and disconnect implementation unchanged.",
+      "planStep": {
+        "id": "connection-actions",
+        "title": "Connect accounts with consent and disconnect deliberately"
+      },
+      "commits": [
+        "fb2adbb",
+        "d652244"
+      ],
+      "started_at": "2026-10-14T09:32:54.026Z",
+      "finished_at": "2026-10-14T09:41:39.022Z",
+      "run_id": "orch:2c7fcb42-1f44-59a1-86f4-c570de892392",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification preserved. Consent-return and disconnect implementation unchanged."
+    },
+    {
+      "id": "TLS-S14-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S14-AC01",
+      "title": "Connect browser consent completion to the existing authenticated OAuth routes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/oauthConnections.ts",
+        "modules/gateway/src/auth/connections_routes.py"
+      ],
+      "note": "Implementation unchanged. All seven OAuth route tests passed after formatting the test file.",
+      "planStep": {
+        "id": "connection-actions",
+        "title": "Connect accounts with consent and disconnect deliberately"
+      },
+      "started_at": "2026-10-14T09:41:39.022Z",
+      "finished_at": "2026-10-14T09:41:39.022Z",
+      "run_id": "orch:2c7fcb42-1f44-59a1-86f4-c570de892392",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged. All seven OAuth route tests passed after formatting the test file."
+    },
+    {
+      "id": "TLS-S14-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S14-AC01",
+      "title": "Run Vitest consent-return and disconnect tests with mocked OAuth responses",
+      "status": "done",
+      "covers": [
+        "TLS-S14-AC01-c2",
+        "TLS-S14-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/oauthConnections.test.ts",
+        "modules/gateway/tests/auth/test_connections_routes.py"
+      ],
+      "note": "Previous validation remains: 38 frontend tests, 87 backend tests and frontend build passed. This repair reran the affected OAuth route suite: seven passed.",
+      "planStep": {
+        "id": "connection-actions",
+        "title": "Connect accounts with consent and disconnect deliberately"
+      },
+      "started_at": "2026-10-14T09:41:39.022Z",
+      "finished_at": "2026-10-14T09:41:39.022Z",
+      "run_id": "orch:2c7fcb42-1f44-59a1-86f4-c570de892392",
+      "attempt": 1,
+      "checkpoint_note": "Previous validation remains: 38 frontend tests, 87 backend tests and frontend build passed. This repair reran the affected OAuth route suite: seven passed."
+    },
+    {
+      "id": "TLS-S14-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S14-AC01",
+      "title": "Run Vitest failure-path tests for rejected consent, start failure and cancelled disconnect",
+      "status": "done",
+      "covers": [
+        "TLS-S14-AC01-c2",
+        "TLS-S14-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
+      ],
+      "note": "Previous focused frontend failure-path results preserved; no frontend changes or rerun in this repair.",
+      "planStep": {
+        "id": "connection-actions",
+        "title": "Connect accounts with consent and disconnect deliberately"
+      },
+      "started_at": "2026-10-14T09:41:39.022Z",
+      "finished_at": "2026-10-14T09:41:39.022Z",
+      "run_id": "orch:2c7fcb42-1f44-59a1-86f4-c570de892392",
+      "attempt": 1,
+      "checkpoint_note": "Previous focused frontend failure-path results preserved; no frontend changes or rerun in this repair."
+    },
+    {
+      "id": "TLS-S14-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S14-AC01",
+      "title": "Observe released consent and connected status in L4 live-evaluation workflow",
+      "status": "blocked",
+      "covers": [
+        "TLS-S14-AC01-c2",
+        "TLS-S14-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred acceptance remains unverified, pending deployment and L4 evaluation. Not a repair or merge blocker.",
+      "planStep": {
+        "id": "connection-actions",
+        "title": "Connect accounts with consent and disconnect deliberately"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred acceptance remains unverified, pending deployment and L4 evaluation. Not a repair or merge blocker."
+    },
+    {
+      "id": "TLS-S14-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S14-AC02",
+      "title": "Document the user connection workflow and architecture without private deployment details",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Documentation unchanged; previous inspection preserved.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain connection controls and consent to users"
+      },
+      "commits": [
+        "a5469ba"
+      ],
+      "started_at": "2026-10-14T09:41:39.022Z",
+      "finished_at": "2026-10-14T09:56:46.834Z",
+      "run_id": "orch:2c7fcb42-1f44-59a1-86f4-c570de892392",
+      "attempt": 1,
+      "checkpoint_note": "Documentation unchanged; previous inspection preserved."
+    },
+    {
+      "id": "TLS-S14-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S14-AC02",
+      "title": "Run public-documentation check and review the documentation diff",
+      "status": "done",
+      "covers": [
+        "TLS-S14-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Previous check passed across 1,524 files with zero findings. No documentation changes or rerun; final merged-revision confirmation remains controller-owned.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain connection controls and consent to users"
+      },
+      "started_at": "2026-10-14T09:56:46.834Z",
+      "finished_at": "2026-10-14T09:56:46.834Z",
+      "run_id": "orch:2c7fcb42-1f44-59a1-86f4-c570de892392",
+      "attempt": 1,
+      "checkpoint_note": "Previous check passed across 1,524 files with zero findings. No documentation changes or rerun; final merged-revision confirmation remains controller-owned."
+    },
+    {
+      "id": "TLS-S14-CI-ruff",
+      "kind": "test",
+      "criterion": "Required gateway CI: Run Ruff",
+      "title": "Repair and verify the required Ruff formatting failure",
+      "status": "done",
+      "covers": [
+        "TLS-S14-AC01-t2"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_connections_routes.py"
+      ],
+      "note": "Reproduced the formatter failure, applied its two layout corrections, verified identical Python syntax trees, passed both full gateway Ruff commands and all seven affected tests. Patch remains local for controller publication.",
+      "planStep": {
+        "id": "required-ci-repair",
+        "title": "Restore the required gateway lint check without changing behavior"
+      },
+      "started_at": "2026-10-14T10:19:02.932Z",
+      "finished_at": "2026-10-14T10:19:02.932Z",
+      "run_id": "288392dd-9c4e-5ca0-a5ab-92d580faed00",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the formatter failure, applied its two layout corrections, verified identical Python syntax trees, passed both full gateway Ruff commands and all seven affected tests. Patch remains local for controller publication."
+    }
+  ]
+}

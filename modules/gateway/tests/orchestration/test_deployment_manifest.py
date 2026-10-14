@@ -966,7 +966,6 @@ class TestShippedManifest:
     @pytest.mark.parametrize(
         ("component", "workflow_path", "adapter"),
         [
-            ("tools-platform", ".github/workflows/tools-platform-deploy.yml", "agentcore-gateway-verification"),
             ("tools-facade", ".github/workflows/tools-facade-deploy.yml", "tools-facade-health-verification"),
             ("tools-interceptor", ".github/workflows/tools-interceptor-deploy.yml", "lambda-version-verification"),
             ("knowledge-door", ".github/workflows/agent-context-deploy.yml", "door-identity-verification"),
@@ -992,6 +991,29 @@ class TestShippedManifest:
             target_lookup=lambda _: None,
         )
         assert resolution.block.code is TargetBlockCode.TARGET_UNRESOLVED
+
+    def test_dev_tools_platform_entry_is_enabled_and_fully_pinned(self):
+        """The only enabled runtime entry: approves one workflow revision, one build and one target.
+
+        Enabling it is a permission grant (owner decision 2026-10-14), so the exact
+        values are pinned here rather than trusted to review.
+        """
+        manifest = load_packaged_manifest()
+        matches = [entry for entry in manifest.entries if entry.covers("tools-platform")]
+        assert len(matches) == 1
+        entry = matches[0]
+        assert entry.status is EntryStatus.ENABLED
+        assert entry.connection_id == "3cac43fc-f877-4cb0-9b36-9eb68244266c"
+        assert entry.resource_kind == "agentcore-gateway"
+        assert entry.resource_id == "arn:aws:bedrock-agentcore:us-east-1:879318057152:gateway/adp-tools-ftgob4rcuu"
+        assert entry.workflow.path == ".github/workflows/tools-platform-deploy.yml"
+        assert entry.workflow.definition_revision == entry.artifact_revision == "27aeb8b1d37f9c3a7f04ffe86538bd2efbdbf4b0"
+        assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
+        assert entry.workflow.allowed_inputs["customer_account_id"] == frozenset({"879318057152"})
+        assert entry.verification_adapter == "agentcore-gateway-verification"
+        # Every other runtime entry stays non-enabled: this grant must not widen.
+        others = [e for e in manifest.entries if e.entry_id != entry.entry_id and not e.docs_only]
+        assert all(e.status is not EntryStatus.ENABLED for e in others), [e.entry_id for e in others if e.status is EntryStatus.ENABLED]
 
     def test_unpinned_workflow_can_only_be_recorded_as_unresolved(self):
         pending = WorkflowRef(path=".github/workflows/tools-platform-deploy.yml", definition_revision=None)

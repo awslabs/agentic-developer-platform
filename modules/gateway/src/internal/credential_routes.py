@@ -54,6 +54,7 @@ from src.shared.models.organization import User
 from src.shared.models.vault import UserCredential
 from src.shared.services.canonical_user import resolve_canonical_user
 from src.shared.services.credential_resolver import CredentialNotFoundError, CredentialResolver
+from src.shared.services.github_pat_migration import github_pat_retired
 from src.shared.services.secrets_manager import SecretsManagerHelper
 
 logger = logging.getLogger(__name__)
@@ -591,6 +592,11 @@ async def proxy_request(
             await _audit_denial(exc, user=user)
         raise
 
+    if await github_pat_retired(db, cred, grace_days=settings.github_pat_grace_days):
+        denied = HTTPException(status_code=403, detail={"error": "github_pat_retired", "message": "Connect GitHub in Settings > Credentials."})
+        await _audit_denial(denied, user)
+        raise denied
+
     # Issue #4076: credential->host binding. Runs on the RESOLVED cred.service
     # (never body.service — caller input must not decide this) and BEFORE
     # _fetch_secret, so a rejected request never pulls the secret out of Secrets
@@ -917,6 +923,8 @@ async def credential_raw_read(
         team_id=user.team_id,
     )
     await verify_selected_user_credential(request, cred)
+    if await github_pat_retired(db, cred, grace_days=settings.github_pat_grace_days):
+        raise HTTPException(status_code=403, detail={"error": "github_pat_retired", "message": "Connect GitHub in Settings > Credentials."})
 
     secret_value = await _fetch_secret(cred.secret_arn, sm)
     await verify_selected_user_credential(request, cred, revalidate=True)

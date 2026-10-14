@@ -243,3 +243,135 @@ class TestCredentialListCanonicalResolution:
 
         assert resp.status_code == 200
         assert resp.json() == []
+
+
+@pytest.mark.asyncio
+async def test_github_pat_grace_persists_and_denial_is_audited(db):
+    from datetime import UTC, datetime, timedelta
+
+    from src.shared.services.github_pat_migration import github_pat_retired
+
+    credential = UserCredential(
+        org_id="org-canonical",
+        user_id="user-canonical",
+        service="github",
+        label="github-pat",
+        credential_type="bearer",
+        secret_arn="test-pat-secret",
+    )
+    db.add(credential)
+    await db.commit()
+    start = datetime(2026, 10, 14, tzinfo=UTC)
+    assert not await github_pat_retired(db, credential, grace_days=30, now=start)
+    assert not await github_pat_retired(db, credential, grace_days=30, now=start + timedelta(days=29))
+    assert await github_pat_retired(db, credential, grace_days=30, now=start + timedelta(days=30))
+    from src.shared.models.organization import Organization
+
+    org = await db.get(Organization, "org-canonical")
+    assert org.settings["github_pat_grace_started_at"] == start.isoformat()
+    events = (await db.execute(select(AuditLog).where(AuditLog.event_type == "github_pat_delivery_denied"))).scalars().all()
+    assert len(events) == 1
+    assert events[0].details["credential_id"] == credential.id
+    assert not await github_pat_retired(
+        db,
+        UserCredential(
+            org_id="org-canonical",
+            service="slack",
+            label="github-pat",
+            credential_type="bearer",
+        ),
+        grace_days=0,
+        now=start + timedelta(days=31),
+    )
+    other_org = Organization(
+        id="org-other",
+        name="Other Org",
+        aws_accounts=[],
+        role_mappings={},
+        settings={},
+        github_installation_ids=[],
+        cognito_client_ids=[],
+    )
+    db.add(other_org)
+    await db.commit()
+    assert not await github_pat_retired(
+        db,
+        UserCredential(
+            org_id="org-other",
+            service="github",
+            label="github-pat",
+            credential_type="bearer",
+        ),
+        grace_days=30,
+        now=start + timedelta(days=31),
+    )
+
+
+@pytest.mark.asyncio
+async def test_retired_github_pat_proxy_refuses_before_secret_fetch(db):
+    from unittest.mock import AsyncMock
+
+    credential = UserCredential(
+        org_id="org-canonical",
+        user_id="user-canonical",
+        service="github",
+        label="github-pat",
+        credential_type="bearer",
+        secret_arn="test-pat-secret",
+    )
+    db.add(credential)
+    await db.commit()
+    mock_sm = MagicMock()
+    client = _make_app(db, mock_sm)
+    settings = _settings_mock()
+    settings.github_pat_grace_days = 0
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=settings),
+        patch("src.internal.credential_routes._validate_proxy_url", return_value="https://api.github.com"),
+        patch("src.internal.credential_routes.verify_selected_user_credential", new_callable=AsyncMock),
+        patch("src.internal.credential_routes.require_credential_capability"),
+        patch("src.internal.credential_routes.resolve_broker_binding", return_value=MagicMock(resolved_user_id="user-canonical")),
+    ):
+        response = client.post(
+            "/internal/v1/proxy-request",
+            json={
+                "user_id": "user-canonical",
+                "agent_id": "tools-facade",
+                "task_id": "tool-call",
+                "service": "github",
+                "label": "github-pat",
+                "method": "GET",
+                "url": "https://api.github.com",
+            },
+        )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "github_pat_retired"
+    assert "Settings > Credentials" in response.json()["detail"]["message"]
+    mock_sm.get_secret.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_disconnected_github_connection_cannot_mint_new_token(db):
+    mock_identity = MagicMock()
+    client = _make_app(db, user="user-empty")
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=_settings_mock()),
+        patch("src.internal.credential_routes._validate_proxy_url", return_value="https://api.github.com"),
+        patch("src.internal.credential_routes.require_credential_capability"),
+        patch("src.internal.credential_routes.resolve_broker_binding", return_value=MagicMock(resolved_user_id="user-empty")),
+        patch("src.internal.credential_routes.get_identity_client", return_value=mock_identity),
+    ):
+        response = client.post(
+            "/internal/v1/proxy-request",
+            json={
+                "user_id": "user-empty",
+                "agent_id": "tools-facade",
+                "task_id": "tool-call",
+                "service": "github",
+                "method": "GET",
+                "url": "https://api.github.com",
+            },
+        )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "not_connected"
+    mock_identity.get_resource_oauth2_token.assert_not_called()

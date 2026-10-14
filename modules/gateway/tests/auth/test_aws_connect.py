@@ -841,6 +841,15 @@ class TestConnectImport:
         assert stored["external_id"] == body["external_id"]
         assert str(uuid.UUID(body["external_id"])) == body["external_id"]
         assert body["trust_policy"]["Statement"][0]["Condition"]["StringEquals"]["sts:ExternalId"] == body["external_id"]
+        # ExternalId is an AssumeRole-only condition key; a TagSession statement
+        # carrying it would deny every tagged assume (verified live 2026-10-14).
+        by_action = {statement["Action"]: statement for statement in body["trust_policy"]["Statement"]}
+        assert set(by_action) == {"sts:AssumeRole", "sts:TagSession"}
+        assert "sts:ExternalId" not in by_action["sts:TagSession"]["Condition"]["StringEquals"]
+        assert (
+            by_action["sts:TagSession"]["Condition"]["StringEquals"]["aws:RequestTag/adp:user_id"]
+            == by_action["sts:AssumeRole"]["Condition"]["StringEquals"]["aws:RequestTag/adp:user_id"]
+        )
         assert stored["account_id"] == "123456789012"
 
         # Owned by Alice and resolvable as a canonical connection: the setup read
@@ -1077,6 +1086,36 @@ def test_import_refuses_reserved_targets_before_secret_write(alice_client, mock_
     assert response.json()["detail"]["reason"] == reason
     assert hint in response.json()["detail"]["hint"]
     assert not mock_sm._secrets
+
+
+def test_import_accepts_only_the_exact_platform_operator_roles_the_administrator_listed(alice_client, mock_sm, monkeypatch):
+    operator = "arn:aws:iam::999999999999:role/ADP-Agent-dev-platform"
+    monkeypatch.setenv("BG_PLATFORM_OPERATOR_ROLE_ARNS", f" {operator} , not-an-arn")
+    accepted = alice_client.post(
+        "/auth/credentials/aws/import",
+        json={"nickname": "dev-platform", "account_id": "999999999999", "role_arn": operator},
+    )
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["role_arn"] == operator
+    # Any other role in the platform account, including a sibling in the same
+    # namespace, is still refused: the allow-list is exact ARNs, not a prefix.
+    sibling = alice_client.post(
+        "/auth/credentials/aws/import",
+        json={"nickname": "sibling", "account_id": "999999999999", "role_arn": operator + "-2"},
+    )
+    assert sibling.status_code == 422
+    assert sibling.json()["detail"]["reason"] == "platform_account_not_allowed"
+
+
+def test_platform_operator_role_list_ignores_malformed_entries():
+    from types import SimpleNamespace
+
+    from src.shared.aws_role_trust import platform_operator_role_arns
+
+    good = "arn:aws:iam::999999999999:role/ADP-Agent-dev-platform"
+    listed = platform_operator_role_arns(SimpleNamespace(platform_operator_role_arns=f"{good}, arn:aws:iam::999999999999:root ,, *"))
+    assert listed == frozenset({good})
+    assert platform_operator_role_arns(SimpleNamespace(platform_operator_role_arns="")) == frozenset()
 
 
 @pytest.mark.parametrize("endpoint", ["connect", "import"])

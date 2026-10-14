@@ -138,6 +138,17 @@ def test_merged_pr_passes_when_only_the_app_snapshot_requests_changes():
     assert not app_snapshot_withdrawn(evidence.__class__(**{**evidence.__dict__, "merged": False}), review)
 
 
+def test_own_approval_on_head_identifies_the_reviewer_harness_only_through_its_own_approval():
+    from src.orchestration.merge_evidence import own_approval_on_head
+
+    bot = "aws-e-adp-agent-pm"
+    assert own_approval_on_head(approved_on_head={bot}, bot_authors={bot}, app_actor="") is True
+    assert own_approval_on_head(approved_on_head={bot}, bot_authors=set(), app_actor=bot) is True
+    # A human approval, or a bot that approved another head, is not the harness's own approval.
+    assert own_approval_on_head(approved_on_head={"alice"}, bot_authors={bot}, app_actor="") is False
+    assert own_approval_on_head(approved_on_head=set(), bot_authors={bot}, app_actor=bot) is False
+
+
 def test_foreign_change_requests_recognises_the_reviewer_bot_by_its_own_approval_of_the_head():
     from src.orchestration.merge_evidence import foreign_change_requests
 

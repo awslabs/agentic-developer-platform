@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     aws_region: str = "us-east-1"
     oauth_workload_name: str = ""
     oauth_return_url: str = ""
+    github_pat_grace_days: int = Field(default=30, ge=0)
     # Tenant -> workspace -> AWS EC2 read-only validation profile. Empty grants
     # no validation capability; deployment supplies actual placement identifiers.
     credential_validation_profiles: str = "{}"
@@ -350,6 +351,17 @@ class Settings(BaseSettings):
     # capture this"; a fabricated account id reads as evidence and would mislead
     # exactly the audit this column exists to support.
     platform_bedrock_account_id: str = ""
+
+    # Exact IAM role ARNs inside the platform's own AWS accounts that the platform
+    # administrator has arranged for engine operations (deploy/verify targets that
+    # live in the platform account, e.g. the dev AgentCore tools gateway). A role
+    # listed here may be registered as a personal AWS connection even though its
+    # account is a platform account; every other platform-account role is still
+    # refused (`platform_account_not_allowed`). The connection is only usable once
+    # the role's trust policy names the connection's ExternalId and the owner's
+    # `adp:user_id` tag, exactly like a customer-account connection, so listing an
+    # ARN here grants nothing by itself. Comma-separated; empty means none.
+    platform_operator_role_arns: str = ""
 
     # Issue #4744: how long an assumed destination session is requested for, and
     # how early to refresh it. Same values and same reasoning as the pool's

@@ -7,6 +7,11 @@ Start with [platform regression](platform-regression.md) for the combined
 daily/weekly schedule, deployment checks, coverage, private configuration and
 failure semantics. The CLI workflows below are reusable lanes and diagnostics.
 
+Before choosing a deployment, review [platform targeting and supported environments](platform-regression.md#platform-targeting-and-supported-environments)
+and the [target record and operator preflight](platform-regression.md#target-record-and-operator-preflight).
+These explain account, region, endpoint, identity and fixture requirements for
+each lane, including the current `dev` resource and `us-east-1` constraints.
+
 For module IDs, scenario IDs and mapped test counts, use the [master register](master-test-coverage.md). To select tests by module and understand their stored tags, see [module selection](module-selection.md).
 
 The proposed [Engineering Insights capability](../engineering-insights/README.md) serves independent projects through shared publishing and query APIs, using S3 for retained evidence and S3 Tables for analytics. ADP regression is its first consumer. The design now specifies project onboarding, tenant isolation and external-project acceptance; the service and upload migration remain proposed.
@@ -41,13 +46,15 @@ not-run cases are reported separately. Cleanup and recovery must also succeed.
 ## Run against your deployment
 
 Follow [private target setup](cli-uplift-evaluation.md#private-target-configuration).
-Set `EVAL_ENVIRONMENT` to a supported, configured GitHub environment and
+Set `TARGET_ENVIRONMENT` to a supported, configured GitHub environment and
 `EVAL_REVISION` to the verified deployed commit. Keep the target's account,
 endpoint, resource IDs, and fixture references in protected environment secrets.
+The separate `environment=dev` input selects the AWS resource environment used
+by the coordinated pack; it is not the GitHub target label.
 
 ```bash
 gh workflow run eval-cli-uplift.yml --repo aws-e/adp --ref main \
-  -f environment="$EVAL_ENVIRONMENT" \
+  -f environment=dev -f target_environment="$TARGET_ENVIRONMENT" \
   -f expected_revision="$EVAL_REVISION" \
   -f mode=start -f suites=login
 ```

@@ -138,7 +138,19 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                 and timestamp(pr["merged_at"]) <= accepted_at <= self.clock()
                 and timestamp(reviewed_at) <= accepted_at
             )
-        require(review.review_approved or owner_accepted, "review_missing_or_stale")
+        # The reviewer App records the merge controller's CI snapshot as a later
+        # "changes requested" from its own identity, and GitHub refuses to dismiss
+        # a review once the PR is merged. The same rule the merge controller applies
+        # (merge_controller.app_snapshot_withdrawn, #7639): a merged head that the
+        # App itself formally approved, with no change request from anyone else, is
+        # approved; the required checks on that exact head are re-verified below.
+        own_snapshot_withdrawn = (
+            bool(getattr(review, "merged", False))
+            and getattr(review, "review_state", None) == "changes_requested"
+            and getattr(review, "foreign_changes_requested", None) is False
+            and getattr(review, "own_approval_on_head", None) is True
+        )
+        require(review.review_approved or owner_accepted or own_snapshot_withdrawn, "review_missing_or_stale")
         checks = await self.pages(binding, f"{prefix}/commits/{source['head_sha']}/check-runs", "check_runs", filter="latest")
         receipts = []
         for expected in source["required_checks"]:
@@ -159,7 +171,7 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             "merged_at": pr["merged_at"],
             "checks": receipts,
             "provider_review_state": getattr(review, "review_state", None),
-            "review_acceptance": "provider" if review.review_approved else "owner_acceptance",
+            "review_acceptance": "provider" if review.review_approved else "owner_acceptance" if owner_accepted else "own_snapshot_withdrawn",
         }
 
     async def definition_blob(self, binding, path, revision):

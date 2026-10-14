@@ -298,12 +298,10 @@ async def assume_bound_role(body, request, db, sm, *, binding, validate, audit_f
         )
 
     role_arn, external_id, _account = connection_material(role_config, cred.scopes or {}, cred)
-    session_duration = role_config.get("session_duration_seconds", 3600)
+    session_duration = min(role_config.get("session_duration_seconds", 900), 900)
     default_region = role_config.get("default_region", settings.aws_region)
     label_for_profile = body.label or cred.label or "default"
 
-    if getattr(request.state, "agent_tools_credential_authority", None) is not None:
-        session_duration = min(session_duration, 900)
     await _validate_selected(revalidate=True)
     await db.refresh(cred)
     if verified_connection_evidence(cred) != evidence or await asyncio.to_thread(sm.current_version_id, cred.secret_arn) != version:

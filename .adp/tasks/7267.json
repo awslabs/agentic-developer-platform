@@ -1,0 +1,413 @@
+{
+  "version": 2,
+  "issue": 7267,
+  "updated_at": "2026-10-14T10:43:55.337Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w4-connections/tls-s16",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "migration",
+      "title": "Move GitHub PAT holders to Connections without silently extending PAT access",
+      "status": "done",
+      "taskIds": [
+        "TLS-S16-AC01-c1",
+        "TLS-S16-AC01-c-wire",
+        "TLS-S16-AC01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "expiry",
+      "title": "Bound newly issued credentials so revocation takes effect within fifteen minutes",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S16-AC01-c2",
+        "TLS-S16-AC01-t2"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "migration-ui",
+      "title": "Give existing PAT owners a direct path to connect GitHub",
+      "status": "done",
+      "taskIds": [
+        "TLS-S16-AC01-c3",
+        "TLS-S16-AC01-t3"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "live",
+      "title": "Verify revocation against the released gateway after deployment",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S16-AC01-t4"
+      ],
+      "completed": 0,
+      "total": 1
+    },
+    {
+      "id": "guidance",
+      "title": "Explain the migration and credential lifetime accurately in public guidance",
+      "status": "done",
+      "taskIds": [
+        "TLS-S16-AC02-c1",
+        "TLS-S16-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required CI so gateway tests can run",
+      "status": "in_progress",
+      "taskIds": [
+        "TLS-S16-CI-format",
+        "TLS-S16-CI-credentials"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "base-integration",
+      "title": "Keep PAT migration working with the current Connections flow",
+      "status": "done",
+      "taskIds": [
+        "TLS-S16-MERGE-callback"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S16-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S16-AC01",
+      "title": "Enforce a configurable GitHub PAT transition and audit denials at credential delivery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/config.py",
+        "modules/gateway/src/shared/services/github_pat_migration.py",
+        "modules/gateway/src/auth/vault_delivery.py"
+      ],
+      "note": "Prior completion retained. Grace enforcement remains unchanged; credential-route and vault-delivery tests passed on the resolved merge.",
+      "planStep": {
+        "id": "migration",
+        "title": "Move GitHub PAT holders to Connections without silently extending PAT access"
+      },
+      "commits": [
+        "53a1d6f"
+      ],
+      "started_at": "2026-10-14T09:30:05.951Z",
+      "finished_at": "2026-10-14T09:34:54.939Z",
+      "run_id": "orch:c6ebf436-f3e7-5915-8beb-fb184ba248c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Grace enforcement remains unchanged; credential-route and vault-delivery tests passed on the resolved merge."
+    },
+    {
+      "id": "TLS-S16-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S16-AC01",
+      "title": "Wire PAT retirement into live broker and tool credential entry points",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/credential_routes.py",
+        "modules/gateway/src/auth/vault_delivery.py"
+      ],
+      "note": "Prior completion retained; delivery behavior remains unchanged and focused gateway tests passed.",
+      "planStep": {
+        "id": "migration",
+        "title": "Move GitHub PAT holders to Connections without silently extending PAT access"
+      },
+      "started_at": "2026-10-14T09:34:54.939Z",
+      "finished_at": "2026-10-14T09:34:54.939Z",
+      "run_id": "orch:c6ebf436-f3e7-5915-8beb-fb184ba248c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; delivery behavior remains unchanged and focused gateway tests passed."
+    },
+    {
+      "id": "TLS-S16-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S16-AC01",
+      "title": "Run gateway unit tests for PAT grace, denial, tenant isolation and audit",
+      "status": "done",
+      "covers": [
+        "TLS-S16-AC01-c1",
+        "TLS-S16-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_credential_routes.py"
+      ],
+      "note": "Credential-route tests passed again within the current gateway run: 97 passed, one optional contract comparison skipped.",
+      "planStep": {
+        "id": "migration",
+        "title": "Move GitHub PAT holders to Connections without silently extending PAT access"
+      },
+      "started_at": "2026-10-14T09:34:54.939Z",
+      "finished_at": "2026-10-14T09:34:54.939Z",
+      "run_id": "orch:c6ebf436-f3e7-5915-8beb-fb184ba248c5",
+      "attempt": 1,
+      "checkpoint_note": "Credential-route tests passed again within the current gateway run: 97 passed, one optional contract comparison skipped."
+    },
+    {
+      "id": "TLS-S16-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S16-AC01",
+      "title": "Cap issued provider tokens and AWS STS credentials at fifteen minutes",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/sts_client.py",
+        "modules/gateway/src/internal/assume_role_routes.py",
+        "modules/gateway/src/internal/sts_assume_service.py",
+        "modules/gateway/src/internal/task_credentials.py"
+      ],
+      "note": "Prior STS cap verification retained; implementation unchanged. Provider-token lifetime limitation remains unresolved.",
+      "planStep": {
+        "id": "expiry",
+        "title": "Bound newly issued credentials so revocation takes effect within fifteen minutes"
+      },
+      "commits": [
+        "dfd02d8"
+      ],
+      "started_at": "2026-10-14T09:34:54.939Z",
+      "finished_at": null,
+      "run_id": "orch:c6ebf436-f3e7-5915-8beb-fb184ba248c5",
+      "attempt": 1,
+      "checkpoint_note": "Prior STS cap verification retained; implementation unchanged. Provider-token lifetime limitation remains unresolved."
+    },
+    {
+      "id": "TLS-S16-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S16-AC01",
+      "title": "Run issuance unit tests for the fifteen-minute cap and revoked-connection rejection",
+      "status": "blocked",
+      "covers": [
+        "TLS-S16-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_sts_client.py",
+        "modules/gateway/tests/internal/test_assume_role_routes.py",
+        "modules/gateway/tests/internal/test_task_credentials.py",
+        "modules/gateway/tests/internal/test_credential_routes.py",
+        "modules/gateway/tests/orchestration/test_user_credential_authority.py"
+      ],
+      "note": "Prior STS results retained; disconnected-connection rejection passed again. Provider-token expiry remains unverified.",
+      "planStep": {
+        "id": "expiry",
+        "title": "Bound newly issued credentials so revocation takes effect within fifteen minutes"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior STS results retained; disconnected-connection rejection passed again. Provider-token expiry remains unverified."
+    },
+    {
+      "id": "TLS-S16-AC01-c3",
+      "kind": "code",
+      "criterion": "TLS-S16-AC01",
+      "title": "Provide a one-click GitHub PAT migration action in Settings",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/settings/SettingsCredentials.tsx",
+        "modules/gateway/frontend/src/services/oauthConnections.ts",
+        "modules/gateway/src/auth/connections_routes.py"
+      ],
+      "note": "Migration now uses the base’s shared OAuth service and pending-session format, completing in Connections without deleting the PAT. Removed obsolete migration-only callback helpers.",
+      "planStep": {
+        "id": "migration-ui",
+        "title": "Give existing PAT owners a direct path to connect GitHub"
+      },
+      "commits": [
+        "e22d224"
+      ],
+      "started_at": "2026-10-14T09:43:20.284Z",
+      "finished_at": "2026-10-14T09:48:33.012Z",
+      "run_id": "orch:c6ebf436-f3e7-5915-8beb-fb184ba248c5",
+      "attempt": 1,
+      "checkpoint_note": "Migration now uses the base’s shared OAuth service and pending-session format, completing in Connections without deleting the PAT. Removed obsolete migration-only callback helpers."
+    },
+    {
+      "id": "TLS-S16-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S16-AC01",
+      "title": "Run frontend component tests for PAT detection and migration navigation",
+      "status": "done",
+      "covers": [
+        "TLS-S16-AC01-c3",
+        "TLS-S16-MERGE-callback"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/settings/SettingsCredentials.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/oauthConnections.test.ts",
+        "modules/gateway/tests/auth/test_connections_routes.py"
+      ],
+      "note": "44 frontend tests passed, including cross-page migration success, cancellation and unsolicited-return rejection. Gateway callback tests, frontend build and targeted ESLint also passed.",
+      "planStep": {
+        "id": "migration-ui",
+        "title": "Give existing PAT owners a direct path to connect GitHub"
+      },
+      "started_at": "2026-10-14T09:48:33.012Z",
+      "finished_at": "2026-10-14T09:48:33.012Z",
+      "run_id": "orch:c6ebf436-f3e7-5915-8beb-fb184ba248c5",
+      "attempt": 1,
+      "checkpoint_note": "44 frontend tests passed, including cross-page migration success, cancellation and unsolicited-return rejection. Gateway callback tests, frontend build and targeted ESLint also passed."
+    },
+    {
+      "id": "TLS-S16-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S16-AC01",
+      "title": "Run L4 live evaluation against the deployed gateway for old-token expiry and new-mint 403",
+      "status": "blocked",
+      "covers": [
+        "TLS-S16-AC01-c2",
+        "TLS-S16-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Not run; remains with deployment and L4 evaluation owners after authorized deployment.",
+      "planStep": {
+        "id": "live",
+        "title": "Verify revocation against the released gateway after deployment"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run; remains with deployment and L4 evaluation owners after authorized deployment."
+    },
+    {
+      "id": "TLS-S16-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S16-AC02",
+      "title": "Document PAT migration, grace period and verified revocation limitations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Reconciled both stories’ guidance: migration starts in Credentials and completes in Connections. Grace-period and revocation limitations remain explicit.",
+      "planStep": {
+        "id": "guidance",
+        "title": "Explain the migration and credential lifetime accurately in public guidance"
+      },
+      "commits": [
+        "1bfb608"
+      ],
+      "started_at": "2026-10-14T09:48:33.012Z",
+      "finished_at": "2026-10-14T09:53:12.137Z",
+      "run_id": "orch:c6ebf436-f3e7-5915-8beb-fb184ba248c5",
+      "attempt": 1,
+      "checkpoint_note": "Reconciled both stories’ guidance: migration starts in Credentials and completes in Connections. Grace-period and revocation limitations remain explicit."
+    },
+    {
+      "id": "TLS-S16-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S16-AC02",
+      "title": "Check documentation sections, public-docs policy and PR diff",
+      "status": "done",
+      "covers": [
+        "TLS-S16-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Documentation privacy scan passed across 1,526 files with zero findings. Resolved documentation and staged diff checks passed.",
+      "planStep": {
+        "id": "guidance",
+        "title": "Explain the migration and credential lifetime accurately in public guidance"
+      },
+      "started_at": "2026-10-14T09:53:12.137Z",
+      "finished_at": "2026-10-14T09:53:12.137Z",
+      "run_id": "orch:c6ebf436-f3e7-5915-8beb-fb184ba248c5",
+      "attempt": 1,
+      "checkpoint_note": "Documentation privacy scan passed across 1,526 files with zero findings. Resolved documentation and staged diff checks passed."
+    },
+    {
+      "id": "TLS-S16-CI-format",
+      "kind": "code",
+      "criterion": "Required gateway CI: Run Ruff",
+      "title": "Restore required gateway formatting checks without changing credential behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/services/github_pat_migration.py",
+        "modules/gateway/tests/auth/test_connections_routes.py",
+        "modules/gateway/tests/internal/test_credential_routes.py"
+      ],
+      "note": "Prior repair preserved. Full gateway Ruff lint and formatting checks pass on the resolved merge.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI so gateway tests can run"
+      },
+      "started_at": "2026-10-14T10:09:08.378Z",
+      "finished_at": "2026-10-14T10:09:08.378Z",
+      "run_id": "5bbfb9d7-770a-53a3-ab3f-1f3e6bfda7ee",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. Full gateway Ruff lint and formatting checks pass on the resolved merge."
+    },
+    {
+      "id": "TLS-S16-CI-credentials",
+      "kind": "test",
+      "criterion": "Required gateway CI: Run credential-path tests",
+      "title": "Repair credential test fixtures and verify the fifteen-minute STS cap",
+      "status": "done",
+      "covers": [
+        "TLS-S16-AC01-c-wire",
+        "TLS-S16-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_vault_worker_compatibility.py",
+        "modules/gateway/tests/orchestration/test_user_credential_authority.py"
+      ],
+      "note": "Prior repair preserved unchanged. Supplied controller evidence confirms Gateway Credential Tests passed at 554e9bb7a1839576a32aafcbbb7ae3db41d49f7d; final merged-head CI remains pending.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI so gateway tests can run"
+      },
+      "started_at": "2026-10-14T10:22:38.881Z",
+      "finished_at": "2026-10-14T10:22:38.881Z",
+      "run_id": "5bbfb9d7-770a-53a3-ab3f-1f3e6bfda7ee",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved unchanged. Supplied controller evidence confirms Gateway Credential Tests passed at 554e9bb7a1839576a32aafcbbb7ae3db41d49f7d; final merged-head CI remains pending."
+    },
+    {
+      "id": "TLS-S16-MERGE-callback",
+      "kind": "code",
+      "criterion": "Current-head/base compatibility",
+      "title": "Preserve PAT migration when integrating the Connections callback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md",
+        "modules/gateway/src/auth/connections_routes.py",
+        "modules/gateway/tests/auth/test_connections_routes.py",
+        "modules/gateway/frontend/src/pages/settings/SettingsCredentials.tsx",
+        "modules/gateway/frontend/src/services/connections.ts",
+        "modules/gateway/frontend/src/__tests__/pages/settings/SettingsCredentials.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
+      ],
+      "note": "Resolved all three conflicts, preserved the base callback and shared consent flow, and verified migration handoff with regression tests. Resolutions are staged; no unresolved index entries remain. Controller publication and CI are pending.",
+      "planStep": {
+        "id": "base-integration",
+        "title": "Keep PAT migration working with the current Connections flow"
+      },
+      "started_at": "2026-10-14T10:43:55.337Z",
+      "finished_at": "2026-10-14T10:43:55.337Z",
+      "run_id": "5bbfb9d7-770a-53a3-ab3f-1f3e6bfda7ee",
+      "attempt": 1,
+      "checkpoint_note": "Resolved all three conflicts, preserved the base callback and shared consent flow, and verified migration handoff with regression tests. Resolutions are staged; no unresolved index entries remain. Controller publication and CI are pending."
+    }
+  ]
+}

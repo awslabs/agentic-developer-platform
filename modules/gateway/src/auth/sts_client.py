@@ -147,7 +147,7 @@ class STSClient:
         self,
         role_arn: str,
         role_session_name: str,
-        duration_seconds: int = 3600,
+        duration_seconds: int = 900,
         external_id: str | None = None,
         *,
         tags: list[dict[str, str]] | None = None,
@@ -158,7 +158,7 @@ class STSClient:
         Args:
             role_arn: ARN of the role to assume
             role_session_name: Session name for the assumed role
-            duration_seconds: Duration of the session in seconds (default: 1 hour)
+            duration_seconds: Duration of the session in seconds (capped at 15 minutes)
             external_id: Optional ExternalId for confused-deputy protection. When
                 supplied it is sent as the ``ExternalId`` parameter, which a role
                 whose trust policy carries an ``sts:ExternalId`` condition requires.
@@ -184,7 +184,7 @@ class STSClient:
         params: dict[str, Any] = {
             "RoleArn": role_arn,
             "RoleSessionName": role_session_name,
-            "DurationSeconds": duration_seconds,
+            "DurationSeconds": min(duration_seconds, 900),
         }
         if external_id:
             params["ExternalId"] = external_id
@@ -215,7 +215,7 @@ class STSClient:
         self,
         stored_account: Mapping[str, Any],
         role_session_name: str,
-        duration_seconds: int = 3600,
+        duration_seconds: int = 900,
         *,
         user_id: str,
         agent_id: str,

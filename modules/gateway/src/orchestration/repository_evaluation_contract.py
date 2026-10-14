@@ -180,7 +180,7 @@ class PullReceipt(Contract):
     accepted_merge_decision_id: str | None = Field(default=None, min_length=1, max_length=36)
     accepted_merge_at: datetime | None = None
     provider_review_state: Name | None = None
-    review_acceptance: Literal["provider", "owner_acceptance"] | None = None
+    review_acceptance: Literal["provider", "owner_acceptance", "own_snapshot_withdrawn"] | None = None
 
 
 class JobReceipt(Contract):

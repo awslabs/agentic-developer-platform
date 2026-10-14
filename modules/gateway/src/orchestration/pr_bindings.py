@@ -266,6 +266,11 @@ class MergeEvidence:
     # True when a current-head CHANGES_REQUESTED comes from anyone other than the
     # tenant's own reviewer App; None when the provider did not report reviews.
     foreign_changes_requested: bool | None = None
+    # True when the tenant's own reviewer identity formally approved this exact
+    # head; None when the provider did not report reviews. Together with
+    # `foreign_changes_requested is False` on a merged PR it identifies the App's
+    # standing CI snapshot that GitHub refuses to dismiss after merge (#7639).
+    own_approval_on_head: bool | None = None
 
     # Diagnostic observations only; completion still uses the verified fields above.
     checks_state: str | None = None
