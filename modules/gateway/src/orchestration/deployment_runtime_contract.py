@@ -111,6 +111,27 @@ class ReleaseArtifact(StrictEvidence):
     target_ids: list[Name] = Field(default_factory=list, max_length=32)
     target_sync_revision: Hash | None = None
     tools_list_sha256: Hash | None = None
+    # tools-platform releases (modules/tools/platform/scripts/deployment_evidence.py)
+    # carry the gateway's reviewed configuration alongside the identity fields:
+    # the interceptor version and code hash the release gate verified, the roles
+    # and keys the gateway was wired to, and the name→id target map that
+    # `target_ids` is derived from. They are bounded and cross-checked below so a
+    # richer receipt cannot smuggle a different gateway or interceptor past review.
+    gateway_arn: Name | None = None
+    targets: dict[Name, Name] = Field(default_factory=dict, max_length=32)
+    interceptor_lambda_arn: str | None = Field(
+        default=None, pattern=r"^arn:aws(?:-[a-z]+)*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)?$"
+    )
+    interceptor_version: str | None = Field(default=None, pattern=r"^[1-9][0-9]*$")
+    interceptor_code_sha256: str | None = Field(default=None, pattern=r"^[A-Za-z0-9+/]{43}=$")
+    kms_key_arn: str | None = Field(default=None, pattern=r"^arn:aws(?:-[a-z]+)*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$")
+    assertion_signing_key_arn: str | None = Field(default=None, pattern=r"^arn:aws(?:-[a-z]+)*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$")
+    target_role_arn: str | None = Field(default=None, pattern=r"^arn:aws(?:-[a-z]+)*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$")
+    caller_role_arn: str | None = Field(default=None, pattern=r"^arn:aws(?:-[a-z]+)*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]{1,512}$")
+    execution_table_name: Name | None = None
+    environment: Literal["dev", "staging", "prod"] | None = None
+    definition_revision: Sha | None = None
+    adp_correlation: str | None = Field(default=None, max_length=255)
     door_identity_sha256: Hash | None = None
     assets: dict[Name, Hash] = Field(default_factory=dict, max_length=256)
     produced_at: datetime
@@ -164,6 +185,14 @@ class ReleaseArtifact(StrictEvidence):
                 or not self.tools_list_sha256
             ):
                 raise ValueError("gateway release requires target sync and discovery evidence")
+            if self.gateway_arn is not None and (self.gateway_arn != self.resource_id or not self.gateway_arn.endswith("/" + self.gateway_id)):
+                raise ValueError("gateway release names a different gateway than its target")
+            if self.targets and sorted(self.targets.values()) != sorted(self.target_ids):
+                raise ValueError("gateway release target map and target ids differ")
+            if self.definition_revision is not None and self.definition_revision != self.workflow_revision:
+                raise ValueError("gateway release definition revision differs from the workflow revision")
+            if (self.interceptor_version is None) != (self.interceptor_code_sha256 is None):
+                raise ValueError("gateway release interceptor version and code hash must be recorded together")
         elif self.component == "knowledge-door":
             if self.image_digest is None or self.assets or not self.door_identity_sha256:
                 raise ValueError("Door release requires its image and identity-key digest")
@@ -176,6 +205,19 @@ class ReleaseArtifact(StrictEvidence):
                 raise ValueError("insights release requires bounded infrastructure hashes")
         elif self.image_digest is None or self.assets:
             raise ValueError("backend and migration releases require a container digest")
+        if self.component != "tools-platform" and (
+            self.gateway_arn
+            or self.targets
+            or self.interceptor_lambda_arn
+            or self.interceptor_version
+            or self.interceptor_code_sha256
+            or self.kms_key_arn
+            or self.assertion_signing_key_arn
+            or self.target_role_arn
+            or self.caller_role_arn
+            or self.execution_table_name
+        ):
+            raise ValueError("gateway configuration fields belong to tools-platform releases only")
         return self
 
 

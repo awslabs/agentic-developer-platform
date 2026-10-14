@@ -524,3 +524,64 @@ def test_facade_reader_dispatches_to_reviewed_deployment(monkeypatch):
     assert result is observed.return_value
     observed.assert_called_once_with(fixture.kube, fixture.artifact, "d" * 64, "release/artifact")
     fixture.kube.close.assert_called_once_with()
+
+
+REAL_TOOLS_PLATFORM_RELEASE = {
+    "account_id": "123456789012",
+    "adp_correlation": "orch:302e2a2b-8072-5b19-8c59-de7c3212165c",
+    "assertion_signing_key_arn": "arn:aws:kms:us-east-1:123456789012:key/5dd1027a-5e9a-4093-a56f-14577e5cef4a",
+    "caller_role_arn": "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade",
+    "component": "tools-platform",
+    "definition_revision": "37a41e5a37b977c664bf42960f7867ca9eb10d1d",
+    "environment": "dev",
+    "execution_table_name": "adp-tools-dev-executions",
+    "gateway_arn": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/adp-tools-ftgob4rcuu",
+    "gateway_id": "adp-tools-ftgob4rcuu",
+    "gateway_url": "https://adp-tools-ftgob4rcuu.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp",
+    "interceptor_code_sha256": "cpfiZlG+zu3X6nsZzjOUwsjeMMBM0tywCLXTn5BZPQY=",
+    "interceptor_lambda_arn": "arn:aws:lambda:us-east-1:123456789012:function:adp-tools-dev-interceptor:live",
+    "interceptor_version": "9",
+    "kms_key_arn": "arn:aws:kms:us-east-1:123456789012:key/acb1bd7d-1766-4e36-9983-357c8e33262e",
+    "produced_at": "2026-10-14T16:51:05.167900+00:00",
+    "region": "us-east-1",
+    "repository_id": 1,
+    "resource_id": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/adp-tools-ftgob4rcuu",
+    "run_attempt": 1,
+    "run_id": 42,
+    "schema_version": 1,
+    "source_revision": "353710ef94e5e2f56472cf752b8e88bf3774031a",
+    "target_ids": ["A3URHNPDYQ", "I0FDPPUI3K", "JOH1XLAW0K"],
+    "target_role_arn": "arn:aws:iam::123456789012:role/adp-tools-dev-gateway",
+    "target_sync_revision": "662dc7ffb5ed68c3e8c6a7d2c2c3d0b1a88b79e700a8bcb93978a50a51ab347b",
+    "targets": {"browser": "I0FDPPUI3K", "code-interpreter": "JOH1XLAW0K", "websearch": "A3URHNPDYQ"},
+    "tools_list_sha256": "8c66cc6d9bc140cd56fc8a7fa1abb15f84dd801a725fe0c5f8cd9b8ccc42e663",
+    "workflow_path": ".github/workflows/tools-platform-deploy.yml",
+    "workflow_revision": "37a41e5a37b977c664bf42960f7867ca9eb10d1d",
+}
+
+
+def test_release_artifact_accepts_the_tools_platform_receipt_shape():
+    """The tools-platform publisher (deployment_evidence.bind_release) carries the gateway's
+    reviewed configuration beside the identity fields; the strict contract rejected the
+    whole receipt (13 extra fields) so runtime verification never ran (2026-10-14)."""
+    release = ReleaseArtifact.model_validate(REAL_TOOLS_PLATFORM_RELEASE)
+    assert release.gateway_arn == release.resource_id
+    assert sorted(release.targets.values()) == release.target_ids
+    assert release.interceptor_version == "9" and release.tools_list_sha256
+
+
+@pytest.mark.parametrize("change", ["other_gateway", "target_map", "definition", "half_interceptor", "wrong_component"])
+def test_release_artifact_cross_checks_the_gateway_configuration_fields(change):
+    raw = dict(REAL_TOOLS_PLATFORM_RELEASE)
+    if change == "other_gateway":
+        raw["gateway_arn"] = raw["gateway_arn"][:-1] + "x"
+    elif change == "target_map":
+        raw["targets"] = {**raw["targets"], "extra": "ZZZZZZZZZZ"}
+    elif change == "definition":
+        raw["definition_revision"] = "d" * 40
+    elif change == "half_interceptor":
+        raw.pop("interceptor_code_sha256")
+    else:
+        raw = {**raw, "component": "tools-interceptor", "lambda_version": "9", "code_sha256": raw["interceptor_code_sha256"]}
+    with pytest.raises(ValueError):
+        ReleaseArtifact.model_validate(raw)
