@@ -215,6 +215,24 @@ class TeardownTests(unittest.TestCase):
         self.assertEqual(args[-1], '-var=account_id=123456789012')
         self.assertIn('ACCOUNT_ID', app.read_text())
 
+    def test_gateway_destroy_retains_the_recorded_image_without_a_default_tag(self):
+        digest = 'sha256:' + 'a' * 64
+        image = f'123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-gateway@{digest}'
+        data = {'mode': 'data', 'type': 'aws_ecr_image', 'name': 'orchestration_tick',
+                'instances': [{'attributes': {'image_uri': image}}]}
+        inputs = {'resources': [data], 'outputs': {'release_configuration': {'value': {}}}}
+        args = self.run.inputs('gateway', inputs)
+        self.assertIn('-var=orchestration_tick_image_digest=' + digest, args)
+        for invalid in (image.replace('123456789012', '999999999999'),
+                        image.replace('us-east-1', 'us-west-2'),
+                        image.replace('adp-gateway', 'other-image'),
+                        image.replace('@' + digest, ':latest'),
+                        image.replace(digest, 'sha256:invalid')):
+            with self.subTest(image=invalid):
+                data['instances'][0]['attributes']['image_uri'] = invalid
+                with self.assertRaisesRegex(t.TeardownError, 'Invalid recorded gateway image'):
+                    self.run.inputs('gateway', inputs)
+
     def test_superplane_recorded_inputs_cannot_override_confirmed_account(self):
         args = self.run.inputs('superplane', {'outputs': {'release_configuration': {
             'value': {'account_id': '999999999999'}}}})
@@ -688,6 +706,40 @@ class TeardownTests(unittest.TestCase):
             with self.assertRaisesRegex(t.TeardownError, 'changed since planning'):
                 self.run.runtime_parameters('gateway', delete=True)
             self.assertEqual(call.call_count, 1)
+
+    def test_teardown_removes_both_alb_caches_before_fresh_install(self):
+        names = {f'/adp/dev/gateway/{plane}-{suffix}'
+                 for plane in ('internal-alb', 'internal-plane-alb')
+                 for suffix in ('arn', 'dns', 'security-group-ids')}
+        neighbor = '/adp/dev/gateway/internal-plane-alb-other-owner'
+        parameters = {name: {'Version': 1, 'LastModifiedDate': 'original'}
+                      for name in names | {neighbor}}
+        def aws(*args, **kwargs):
+            self.assertEqual(args[0], 'ssm')
+            name = args[args.index('--name') + 1]
+            if args[1] == 'get-parameter':
+                return {'Parameter': parameters[name]} if name in parameters else None
+            self.assertEqual(args[1], 'delete-parameter')
+            parameters.pop(name, None)
+        with patch.object(t, 'aws', side_effect=aws):
+            self.run.runtime_parameters('gateway')
+            self.assertEqual(set(parameters), names | {neighbor})  # Preview is read-only.
+            self.run.runtime_parameters('gateway', delete=True)
+            self.assertEqual(set(parameters), {neighbor})
+            self.run.runtime_parameters('gateway', delete=True)  # Already absent is safe.
+            self.assertEqual(set(parameters), {neighbor})
+
+    def test_changed_internal_plane_cache_is_not_deleted(self):
+        name = '/adp/dev/gateway/internal-plane-alb-arn'
+        parameter = {'Version': 1, 'LastModifiedDate': 'original'}
+        def aws(*args, **kwargs):
+            self.assertEqual(args[:2], ('ssm', 'get-parameter'))
+            return {'Parameter': parameter} if args[args.index('--name') + 1] == name else None
+        with patch.object(t, 'aws', side_effect=aws):
+            self.run.runtime_parameters('gateway')
+            parameter['Version'] = 2
+            with self.assertRaisesRegex(t.TeardownError, 'changed since planning'):
+                self.run.runtime_parameters('gateway', delete=True)
 
 
 if __name__ == '__main__':

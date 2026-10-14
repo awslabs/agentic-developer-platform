@@ -394,6 +394,22 @@ class Run:
         args += ['-var=environment=' + self.environment, '-var=aws_region=' + self.region]
         if phase == 'superplane':
             args += ['-var=account_id=' + self.account]
+        if phase == 'gateway':
+            # Image selection is deliberately excluded from release_configuration.
+            # Destroy still evaluates the ECR data source, so retain its exact
+            # recorded image instead of looking for an unrelated default tag.
+            images = [item['attributes'].get('image_uri', '')
+                      for resource in state.get('resources', [])
+                      if resource.get('mode') == 'data' and not resource.get('module')
+                      and resource.get('type') == 'aws_ecr_image'
+                      and resource.get('name') == 'orchestration_tick'
+                      for item in resource.get('instances', [])]
+            if images:
+                prefix = f'{self.account}.dkr.ecr.{self.region}.amazonaws.com/adp-gateway@'
+                if len(images) != 1 or not images[0].startswith(prefix) or not re.fullmatch(
+                        r'sha256:[0-9a-f]{64}', images[0][len(prefix):]):
+                    raise TeardownError('Invalid recorded gateway image for the confirmed target')
+                args += ['-var=orchestration_tick_image_digest=' + images[0][len(prefix):]]
         if phase == 'webhook_ingress':
             image_file = self.directory / 'webhook-image.json'
             image = (json.loads(image_file.read_text()) if image_file.exists() else
@@ -850,8 +866,12 @@ class Run:
             return
         path = self.directory / f'{phase}-runtime-parameters.json'
         recorded = json.loads(path.read_text()) if path.exists() else {}
+        # Both ALB caches are consumed on a fresh install as well as upgrades.
+        # Leaving the internal-plane cache behind points the new VPC at deleted SGs.
         suffixes = (('frontend-bucket', 'cloudfront-id', 'cloudfront-domain', 'internal-alb-arn',
-                     'internal-alb-dns', 'internal-alb-security-group-ids') if phase == 'gateway' else
+                     'internal-alb-dns', 'internal-alb-security-group-ids',
+                     'internal-plane-alb-arn', 'internal-plane-alb-dns',
+                     'internal-plane-alb-security-group-ids') if phase == 'gateway' else
                     ('gateway-id', 'gateway-arn', 'gateway-url', 'kms-key-arn',
                      'caller-role-arn', 'targets', 'release', 'facade-url', 'agentcore-arn'))
         if not delete:
