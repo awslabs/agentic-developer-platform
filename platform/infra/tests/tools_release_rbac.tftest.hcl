@@ -25,6 +25,10 @@ run "release_group_only_edits_precreated_tools_objects" {
     error_message = "Only the selected tools release group is bound to the adp-gateway Role."
   }
   assert {
+    condition     = length(null_resource.tools_release_namespace) == 1
+    error_message = "A fresh install must ensure adp-gateway exists before the tools release Role is created."
+  }
+  assert {
     condition = (
       length(kubernetes_role_v1.tools_release[0].rule) == 4 &&
       anytrue([for rule in kubernetes_role_v1.tools_release[0].rule :
@@ -60,7 +64,7 @@ run "production_never_gets_direct_push_role" {
     values = { account_id = "123456789012", arn = "arn:aws:iam::123456789012:user/test-deployer" }
   }
   assert {
-    condition     = length(kubernetes_role_v1.tools_release) == 0 && length(kubernetes_role_binding_v1.tools_release) == 0
+    condition     = length(kubernetes_role_v1.tools_release) == 0 && length(kubernetes_role_binding_v1.tools_release) == 0 && length(null_resource.tools_release_namespace) == 0
     error_message = "Production remains dispatch-only; no direct tools RBAC is installed."
   }
 }

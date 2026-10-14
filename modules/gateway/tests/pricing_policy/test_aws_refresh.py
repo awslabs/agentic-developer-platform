@@ -215,6 +215,26 @@ def test_astra_multi_tier_card_keeps_standard_rates_separate(global_label):
         )
 
 
+def test_astra_card_accepts_30_minute_cache_write_heading():
+    content = (FIXTURES / "astra-multiple-tiers.md").read_bytes()
+    assert b"Input \xe2\x80\x94 30m cache write" in content
+    templates = tuple(template("openai.gpt-6-astra", g, c) for g in ("in_region", "geo_cris", "global_cris") for c in ("short", "long"))
+    renamed = content.replace(b"30m cache write", b"30-minute cache write")
+    rows = parse_model_card(renamed, "openai.gpt-6-astra", templates, source_url="https://aws.example", verified_at=VERIFIED)
+    baseline = parse_model_card(content, "openai.gpt-6-astra", templates, source_url="https://aws.example", verified_at=VERIFIED)
+    assert [(r.geography, r.context_tier, r.input_price_per_1k_tokens, r.cache_write_price_per_1k_tokens) for r in rows] == [
+        (r.geography, r.context_tier, r.input_price_per_1k_tokens, r.cache_write_price_per_1k_tokens) for r in baseline
+    ]
+    with pytest.raises(SourceValidationError, match="unrecognized pricing table columns"):
+        parse_model_card(
+            content.replace(b"30m cache write", b"5-minute cache write"),
+            "openai.gpt-6-astra",
+            templates,
+            source_url="https://aws.example",
+            verified_at=VERIFIED,
+        )
+
+
 def test_unknown_astra_ultrafast_geography_is_still_rejected():
     content = (FIXTURES / "astra-multiple-tiers.md").read_bytes().replace(b"Global CRIS (pricing reference)", b"Unreviewed region")
     with pytest.raises(SourceValidationError, match="unrecognized inference option"):

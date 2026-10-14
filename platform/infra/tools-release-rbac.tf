@@ -1,3 +1,29 @@
+# The gateway phase creates adp-gateway later in deploy-all.sh, so on a fresh
+# install the namespace does not exist yet when this Role is planned. Ensure it
+# here with the same idempotent check; the gateway phase still applies the Pod
+# Security labels from modules/gateway/k8s/namespace.yaml.
+resource "null_resource" "tools_release_namespace" {
+  count = var.environment == "dev" ? 1 : 0
+
+  triggers = {
+    cluster_name   = module.eks.cluster_name
+    cluster_region = var.aws_region
+  }
+
+  provisioner "local-exec" {
+    environment = {
+      KUBECONFIG = "/tmp/adp-deploy-kubeconfig"
+    }
+    command = <<-CMD
+      set -e
+      aws eks update-kubeconfig --name ${module.eks.cluster_name} --region ${var.aws_region} --kubeconfig /tmp/adp-deploy-kubeconfig >/dev/null
+      kubectl get namespace adp-gateway >/dev/null 2>&1 || kubectl create namespace adp-gateway
+    CMD
+  }
+
+  depends_on = [module.eks]
+}
+
 resource "kubernetes_role_v1" "tools_release" {
   count = var.environment == "dev" ? 1 : 0
 
@@ -34,7 +60,7 @@ resource "kubernetes_role_v1" "tools_release" {
     verbs          = ["get", "patch", "update"]
   }
 
-  depends_on = [module.eks]
+  depends_on = [module.eks, null_resource.tools_release_namespace]
 }
 
 resource "kubernetes_role_binding_v1" "tools_release" {
