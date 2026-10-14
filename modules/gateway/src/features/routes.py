@@ -133,5 +133,10 @@ async def get_features(_current_user=Depends(get_current_user)):
             # page (Issue #5422). PMM-09 enables it only after model evidence and
             # runtime enforcement are ready; absence must therefore remain off.
             "agent_models": _is_enabled_strict("FEATURE_AGENT_MODELS_ENABLED"),
+            **(
+                {"crew_dashboard_origin": os.environ["CREW_DASHBOARD_ORIGIN"]}
+                if _is_enabled_strict("CREW_PROXY_ENABLED") and os.environ.get("CREW_DASHBOARD_ORIGIN")
+                else {}
+            ),
         }
     }

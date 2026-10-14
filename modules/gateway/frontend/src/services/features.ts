@@ -8,6 +8,7 @@ import { apiClient } from './api';
 
 export interface FeatureFlags {
   chat: boolean;
+  crew_dashboard_origin?: string;
   assistant_ui: boolean;
   knowledge: boolean;
   indexing: boolean;

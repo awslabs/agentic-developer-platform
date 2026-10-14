@@ -61,6 +61,10 @@ class CrewOwner:
     user_id: str
 
 
+class CrewTargetMissingError(CrewLeaseFencedError):
+    """The signed-in owner has no active Crew lease."""
+
+
 @dataclass(frozen=True)
 class ResolvedCrewTarget:
     endpoint: str
@@ -98,12 +102,9 @@ class EksPodTarget:
             ConsistentRead=True,
         )
         row = item.get("Item")
-        if (
-            not row
-            or row.get("tenantId") != owner.tenant_id
-            or row.get("ownerUserId") != owner.user_id
-            or row.get("crewLeaseState", "ready") != "ready"
-        ):
+        if not row:
+            raise CrewTargetMissingError("crew_target_missing")
+        if row.get("tenantId") != owner.tenant_id or row.get("ownerUserId") != owner.user_id or row.get("crewLeaseState", "ready") != "ready":
             raise CrewLeaseFencedError("lease_fenced")
         try:
             lease = CrewLease.model_validate(row.get("crewLease"))

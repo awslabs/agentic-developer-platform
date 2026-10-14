@@ -377,3 +377,13 @@ class TestRouterPrefix:
 def test_legacy_links_flag(client, monkeypatch, value, expected):
     monkeypatch.setenv("FEATURE_TENANT_ORG_LINKS_ENABLED", value)
     assert client.get("/features").json()["features"]["tenant_org_links"] is expected
+
+
+def test_crew_dashboard_origin_is_advertised_only_with_enabled_proxy(client, monkeypatch):
+    monkeypatch.setenv("CREW_DASHBOARD_ORIGIN", "https://crew.example.test")
+    monkeypatch.delenv("CREW_PROXY_ENABLED", raising=False)
+    assert "crew_dashboard_origin" not in client.get("/features").json()["features"]
+    monkeypatch.setenv("CREW_PROXY_ENABLED", "true")
+    assert client.get("/features").json()["features"]["crew_dashboard_origin"] == "https://crew.example.test"
+    monkeypatch.delenv("CREW_DASHBOARD_ORIGIN")
+    assert "crew_dashboard_origin" not in client.get("/features").json()["features"]

@@ -504,3 +504,15 @@ describe('journey model — Issue #5080', () => {
     });
   });
 });
+
+
+describe('Crew dashboard handoff', () => {
+  it('uses the real host path only when chat and Crew are enabled', () => {
+    expect(useIds({ crew_dashboard_origin: 'https://crew.example.test', chat: false }, MEMBER)).not.toContain('crew-dashboard');
+    const entries = buildJourneys(features({ crew_dashboard_origin: 'https://crew.example.test' }), MEMBER)
+      .use.sections.flatMap(section => section.entries);
+    expect(entries.find(entry => entry.id === 'crew-dashboard')).toMatchObject({
+      to: 'https://crew.example.test/crew/handoff', external: true, currentUi: false,
+    });
+  });
+});

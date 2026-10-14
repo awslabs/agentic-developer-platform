@@ -559,4 +559,7 @@ def create_app() -> FastAPI:
         # to the gateway (src.knowledge.routes, src.knowledge.github_repos) and
         # registered via UNIT_MODULES above. No cross-module import needed.
 
+    from src.crew.dashboard import install_crew_dashboard
+
+    install_crew_dashboard(app)
     return app

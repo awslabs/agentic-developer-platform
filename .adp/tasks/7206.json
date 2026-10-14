@@ -1,0 +1,815 @@
+{
+  "version": 2,
+  "issue": 7206,
+  "updated_at": "2026-10-14T17:04:46.074Z",
+  "node_address": "cos-runtime-7197/epic-7197/dashboard/crew-proxy",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "handoff",
+      "title": "Open only the signed-in user's active Crew dashboard",
+      "status": "done",
+      "taskIds": [
+        "COS-S12-AC01-c1",
+        "COS-S12-AC01-c2",
+        "COS-S12-AC01-c-wire",
+        "COS-S12-AC01-t1",
+        "COS-S12-AC01-t2",
+        "COS-S12-AC01-t3",
+        "COS-S12-AC01-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "isolation",
+      "title": "Keep each user's requests on their own active Crew",
+      "status": "done",
+      "taskIds": [
+        "COS-S12-AC02-c1",
+        "COS-S12-AC02-c-wire",
+        "COS-S12-AC02-t1",
+        "COS-S12-AC02-t2",
+        "COS-S12-AC02-t3",
+        "COS-S12-AC02-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "fencing",
+      "title": "Stop forwarding when a Crew lease changes",
+      "status": "done",
+      "taskIds": [
+        "COS-S12-AC03-c1",
+        "COS-S12-AC03-c-wire",
+        "COS-S12-AC03-t1",
+        "COS-S12-AC03-t2",
+        "COS-S12-AC03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "path_safety",
+      "title": "Keep privileged Crew routes inaccessible through the proxy",
+      "status": "done",
+      "taskIds": [
+        "COS-S12-AC04-c1",
+        "COS-S12-AC04-t1",
+        "COS-S12-AC04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "streaming",
+      "title": "Preserve live dashboard updates through the gateway",
+      "status": "done",
+      "taskIds": [
+        "COS-S12-AC05-c1",
+        "COS-S12-AC05-c2",
+        "COS-S12-AC05-c-wire",
+        "COS-S12-AC05-t1",
+        "COS-S12-AC05-t2",
+        "COS-S12-AC05-t3",
+        "COS-S12-AC05-t4",
+        "COS-S12-AC05-t5"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "live",
+      "title": "Confirm two-user isolation on a deployed dashboard",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S12-AC06-c1",
+        "COS-S12-AC06-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S12-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S12-AC01",
+      "title": "Require ADP identity and bind the dashboard cookie to its owner and lease",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/dashboard.py"
+      ],
+      "note": "Identity gating retained. R4 repaired: verified cookie identity now populates structured and database logging state.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Open only the signed-in user's active Crew dashboard"
+      },
+      "commits": [
+        "5dcd824"
+      ],
+      "started_at": "2026-10-14T15:26:35.372Z",
+      "finished_at": "2026-10-14T15:29:56.176Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Identity gating retained. R4 repaired: verified cookie identity now populates structured and database logging state."
+    },
+    {
+      "id": "COS-S12-AC01-c2",
+      "kind": "code",
+      "criterion": "COS-S12-AC01",
+      "title": "Mint a single-use Crew link and audit the handoff",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing behavior preserved; handoff tests pass.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Open only the signed-in user's active Crew dashboard"
+      },
+      "commits": [
+        "75b2659"
+      ],
+      "started_at": "2026-10-14T15:29:56.176Z",
+      "finished_at": "2026-10-14T15:40:54.619Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 2,
+      "checkpoint_note": "Existing behavior preserved; handoff tests pass."
+    },
+    {
+      "id": "COS-S12-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S12-AC01",
+      "title": "Connect the handoff route to the gateway, target resolver, and dashboard host",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/dashboard.py",
+        "modules/gateway/src/features/routes.py",
+        "modules/gateway/frontend/src/services/crewDashboard.ts",
+        "modules/gateway/infra/crew-dashboard.tf"
+      ],
+      "note": "Integration retained; Crew and feature tests pass. Frontend and infrastructure behavior were not changed in this batch.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Open only the signed-in user's active Crew dashboard"
+      },
+      "commits": [
+        "30afffb"
+      ],
+      "started_at": "2026-10-14T15:40:54.619Z",
+      "finished_at": "2026-10-14T15:53:25.387Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 2,
+      "checkpoint_note": "Integration retained; Crew and feature tests pass. Frontend and infrastructure behavior were not changed in this batch."
+    },
+    {
+      "id": "COS-S12-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S12-AC01",
+      "title": "Run fake-pod handoff and owner-session emulator tests",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC01-c1",
+        "COS-S12-AC01-c2",
+        "COS-S12-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_dashboard.py"
+      ],
+      "note": "Passed within the final 380-test run, with no skips or deselections.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Open only the signed-in user's active Crew dashboard"
+      },
+      "commits": [
+        "ca6f665"
+      ],
+      "started_at": "2026-10-14T15:53:25.387Z",
+      "finished_at": "2026-10-14T16:07:42.605Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 2,
+      "checkpoint_note": "Passed within the final 380-test run, with no skips or deselections."
+    },
+    {
+      "id": "COS-S12-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S12-AC02",
+      "title": "Refuse requests without the matching ADP owner and active target",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing owner-routing behavior preserved.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep each user's requests on their own active Crew"
+      },
+      "commits": [
+        "b5df187"
+      ],
+      "started_at": "2026-10-14T13:55:07.543Z",
+      "finished_at": "2026-10-14T13:59:36.180Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Existing owner-routing behavior preserved."
+    },
+    {
+      "id": "COS-S12-AC02-c-wire",
+      "kind": "code",
+      "criterion": "COS-S12-AC02",
+      "title": "Apply the owner gate to every dashboard proxy entry point",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing owner gate retained across both transports.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep each user's requests on their own active Crew"
+      },
+      "commits": [
+        "53d1585"
+      ],
+      "started_at": "2026-10-14T13:59:36.180Z",
+      "finished_at": "2026-10-14T14:04:33.434Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Existing owner gate retained across both transports."
+    },
+    {
+      "id": "COS-S12-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S12-AC02",
+      "title": "Run fake-pod owner-routing and missing-target tests",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC02-c1",
+        "COS-S12-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Passed on the repaired tree.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep each user's requests on their own active Crew"
+      },
+      "commits": [
+        "b64c2cf"
+      ],
+      "started_at": "2026-10-14T14:04:33.434Z",
+      "finished_at": "2026-10-14T14:06:49.950Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the repaired tree."
+    },
+    {
+      "id": "COS-S12-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S12-AC02",
+      "title": "Prove user B cannot reach A's pod using A's Crew cookie",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC02-c1",
+        "COS-S12-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Fake-pod isolation tests pass; live verification remains separate.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep each user's requests on their own active Crew"
+      },
+      "commits": [
+        "4e514fb"
+      ],
+      "started_at": "2026-10-14T14:06:49.950Z",
+      "finished_at": "2026-10-14T14:08:25.129Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Fake-pod isolation tests pass; live verification remains separate."
+    },
+    {
+      "id": "COS-S12-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S12-AC03",
+      "title": "Reject stale lease generations and permit fresh handoff",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing generation-fencing behavior preserved.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop forwarding when a Crew lease changes"
+      },
+      "commits": [
+        "b538d78"
+      ],
+      "started_at": "2026-10-14T14:08:25.129Z",
+      "finished_at": "2026-10-14T14:11:10.895Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Existing generation-fencing behavior preserved."
+    },
+    {
+      "id": "COS-S12-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-S12-AC03",
+      "title": "Resolve and check the current Crew lease for proxied requests",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Existing target-resolution and fencing behavior preserved.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop forwarding when a Crew lease changes"
+      },
+      "commits": [
+        "32086f0"
+      ],
+      "started_at": "2026-10-14T14:11:10.895Z",
+      "finished_at": "2026-10-14T14:13:26.168Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Existing target-resolution and fencing behavior preserved."
+    },
+    {
+      "id": "COS-S12-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S12-AC03",
+      "title": "Run fake-pod lease-replacement and new-handoff tests",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC03-c1",
+        "COS-S12-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Passed on the repaired tree.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop forwarding when a Crew lease changes"
+      },
+      "commits": [
+        "72b81a9"
+      ],
+      "started_at": "2026-10-14T14:13:26.168Z",
+      "finished_at": "2026-10-14T14:29:06.422Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the repaired tree."
+    },
+    {
+      "id": "COS-S12-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S12-AC03",
+      "title": "Prove fenced leases cannot forward to the replaced pod",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC03-c1",
+        "COS-S12-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Passed on the repaired tree.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop forwarding when a Crew lease changes"
+      },
+      "started_at": "2026-10-14T14:13:26.168Z",
+      "finished_at": "2026-10-14T14:13:26.168Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the repaired tree."
+    },
+    {
+      "id": "COS-S12-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S12-AC04",
+      "title": "Deny privileged Crew token, instance, and mobile-link paths",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/path_policy.py",
+        "modules/gateway/src/crew/dashboard.py"
+      ],
+      "note": "R1 repaired: reject encoded query/fragment delimiters, preserve raw path bytes, and validate the effective upstream path.",
+      "planStep": {
+        "id": "path_safety",
+        "title": "Keep privileged Crew routes inaccessible through the proxy"
+      },
+      "commits": [
+        "50a58ad"
+      ],
+      "started_at": "2026-10-14T14:29:06.422Z",
+      "finished_at": "2026-10-14T14:37:39.750Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "R1 repaired: reject encoded query/fragment delimiters, preserve raw path bytes, and validate the effective upstream path."
+    },
+    {
+      "id": "COS-S12-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S12-AC04",
+      "title": "Run fake-pod denied-route and allowed-dashboard tests",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_dashboard.py"
+      ],
+      "note": "Allowed and denied routes pass, including byte-preservation checks for escaped paths and queries.",
+      "planStep": {
+        "id": "path_safety",
+        "title": "Keep privileged Crew routes inaccessible through the proxy"
+      },
+      "started_at": "2026-10-14T14:37:39.750Z",
+      "finished_at": "2026-10-14T14:37:39.750Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Allowed and denied routes pass, including byte-preservation checks for escaped paths and queries."
+    },
+    {
+      "id": "COS-S12-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S12-AC04",
+      "title": "Prove privileged route variants never reach the fake pod",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_dashboard.py"
+      ],
+      "note": "New encoded-delimiter regressions pass with 403 and no target lookup or upstream traffic for HTTP and WebSocket variants.",
+      "planStep": {
+        "id": "path_safety",
+        "title": "Keep privileged Crew routes inaccessible through the proxy"
+      },
+      "started_at": "2026-10-14T14:37:39.750Z",
+      "finished_at": "2026-10-14T14:37:39.750Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "New encoded-delimiter regressions pass with 403 and no target lookup or upstream traffic for HTTP and WebSocket variants."
+    },
+    {
+      "id": "COS-S12-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S12-AC05",
+      "title": "Stream HTTP and SSE responses with safe forwarded headers and cookies",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/dashboard.py"
+      ],
+      "note": "R1/R3 repaired: safe URL construction and upstream cleanup on cancellation; existing streaming and header behavior retained.",
+      "planStep": {
+        "id": "streaming",
+        "title": "Preserve live dashboard updates through the gateway"
+      },
+      "commits": [
+        "d9a28dd"
+      ],
+      "started_at": "2026-10-14T14:37:39.750Z",
+      "finished_at": "2026-10-14T14:43:12.274Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "R1/R3 repaired: safe URL construction and upstream cleanup on cancellation; existing streaming and header behavior retained."
+    },
+    {
+      "id": "COS-S12-AC05-c2",
+      "kind": "code",
+      "criterion": "COS-S12-AC05",
+      "title": "Relay WebSocket frames with per-user connection limits",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/websocket.py"
+      ],
+      "note": "R2 repaired: reject untrusted origins before connecting; preserve trusted or absent Origin rather than substituting one.",
+      "planStep": {
+        "id": "streaming",
+        "title": "Preserve live dashboard updates through the gateway"
+      },
+      "commits": [
+        "bf6e21d"
+      ],
+      "started_at": "2026-10-14T14:43:12.274Z",
+      "finished_at": "2026-10-14T14:54:03.504Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "R2 repaired: reject untrusted origins before connecting; preserve trusted or absent Origin rather than substituting one."
+    },
+    {
+      "id": "COS-S12-AC05-c-wire",
+      "kind": "code",
+      "criterion": "COS-S12-AC05",
+      "title": "Mount HTTP and WebSocket proxy routes on the Crew host path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/dashboard.py"
+      ],
+      "note": "R3 repaired: leased response lifecycle now covers upstream setup, response-header waiting, and body delivery.",
+      "planStep": {
+        "id": "streaming",
+        "title": "Preserve live dashboard updates through the gateway"
+      },
+      "commits": [
+        "fba4df0"
+      ],
+      "started_at": "2026-10-14T14:54:03.504Z",
+      "finished_at": "2026-10-14T15:08:31.942Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "R3 repaired: leased response lifecycle now covers upstream setup, response-header waiting, and body delivery."
+    },
+    {
+      "id": "COS-S12-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S12-AC05",
+      "title": "Run fake-pod SSE and 240-second WebSocket timing tests",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC05-c1",
+        "COS-S12-AC05-c2",
+        "COS-S12-AC05-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_dashboard.py"
+      ],
+      "note": "Passed on the final repaired tree, including the real 240-second WebSocket test.",
+      "planStep": {
+        "id": "streaming",
+        "title": "Preserve live dashboard updates through the gateway"
+      },
+      "commits": [
+        "a0ad528"
+      ],
+      "started_at": "2026-10-14T15:08:31.942Z",
+      "finished_at": "2026-10-14T15:18:46.205Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the final repaired tree, including the real 240-second WebSocket test."
+    },
+    {
+      "id": "COS-S12-AC05-t2",
+      "kind": "test",
+      "criterion": "COS-S12-AC05",
+      "title": "Prove streams are neither buffered nor cut prematurely",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC05-c1",
+        "COS-S12-AC05-c2"
+      ],
+      "files": [],
+      "note": "Existing streaming tests pass on the final repaired tree.",
+      "planStep": {
+        "id": "streaming",
+        "title": "Preserve live dashboard updates through the gateway"
+      },
+      "commits": [
+        "f862ea7"
+      ],
+      "started_at": "2026-10-14T15:18:46.205Z",
+      "finished_at": "2026-10-14T15:26:35.372Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Existing streaming tests pass on the final repaired tree."
+    },
+    {
+      "id": "COS-S12-AC06-c1",
+      "kind": "code",
+      "criterion": "COS-S12-AC06",
+      "title": "Confirm deployed dashboard routing preserves two-user isolation",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Operator owns authorized deployment and the live two-user exercise. Not attempted in this repair batch.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm two-user isolation on a deployed dashboard"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator owns authorized deployment and the live two-user exercise. Not attempted in this repair batch."
+    },
+    {
+      "id": "COS-S12-AC06-t1",
+      "kind": "test",
+      "criterion": "COS-S12-AC06",
+      "title": "Record live two-user screenshots and gateway-log evidence",
+      "status": "blocked",
+      "covers": [
+        "COS-S12-AC06-c1"
+      ],
+      "files": [],
+      "note": "Operator collects private evidence after authorized deployment. Local emulator results do not establish live acceptance.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm two-user isolation on a deployed dashboard"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator collects private evidence after authorized deployment. Local emulator results do not establish live acceptance."
+    },
+    {
+      "id": "COS-S12-AC02-t3",
+      "kind": "test",
+      "criterion": "COS-S12-AC02",
+      "title": "Test authenticated owner-scoped target lookup with fake leases",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC02-c1"
+      ],
+      "files": [],
+      "note": "Passed on the repaired tree.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep each user's requests on their own active Crew"
+      },
+      "started_at": "2026-10-14T13:59:36.180Z",
+      "finished_at": "2026-10-14T13:59:36.180Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the repaired tree."
+    },
+    {
+      "id": "COS-S12-AC02-t4",
+      "kind": "test",
+      "criterion": "COS-S12-AC02",
+      "title": "Test host-scoped HTTP and WebSocket admission with fake targets",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Passed on the repaired tree.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Keep each user's requests on their own active Crew"
+      },
+      "started_at": "2026-10-14T14:04:33.434Z",
+      "finished_at": "2026-10-14T14:04:33.434Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the repaired tree."
+    },
+    {
+      "id": "COS-S12-AC03-t3",
+      "kind": "test",
+      "criterion": "COS-S12-AC03",
+      "title": "Test signed generation binding across a fake lease replacement",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC03-c1"
+      ],
+      "files": [],
+      "note": "Passed on the repaired tree.",
+      "planStep": {
+        "id": "fencing",
+        "title": "Stop forwarding when a Crew lease changes"
+      },
+      "started_at": "2026-10-14T14:11:10.895Z",
+      "finished_at": "2026-10-14T14:11:10.895Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Passed on the repaired tree."
+    },
+    {
+      "id": "COS-S12-AC05-t3",
+      "kind": "test",
+      "criterion": "COS-S12-AC05",
+      "title": "Test HTTP writes, safe cookies and redirects, and first-frame SSE delivery with a fake pod",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_dashboard.py"
+      ],
+      "note": "Passed, including new escaped-path/query preservation and upstream cancellation cleanup tests.",
+      "planStep": {
+        "id": "streaming",
+        "title": "Preserve live dashboard updates through the gateway"
+      },
+      "started_at": "2026-10-14T14:43:12.274Z",
+      "finished_at": "2026-10-14T14:43:12.274Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including new escaped-path/query preservation and upstream cancellation cleanup tests."
+    },
+    {
+      "id": "COS-S12-AC05-t4",
+      "kind": "test",
+      "criterion": "COS-S12-AC05",
+      "title": "Test WebSocket relay, failure paths and cross-gateway owner limits with fake pods and Redis",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC05-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_dashboard.py"
+      ],
+      "note": "Passed, including sibling-origin rejection without an upstream connection and trusted/absent Origin forwarding.",
+      "planStep": {
+        "id": "streaming",
+        "title": "Preserve live dashboard updates through the gateway"
+      },
+      "started_at": "2026-10-14T14:54:03.504Z",
+      "finished_at": "2026-10-14T14:54:03.504Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Passed, including sibling-origin rejection without an upstream connection and trusted/absent Origin forwarding."
+    },
+    {
+      "id": "COS-S12-AC05-t5",
+      "kind": "test",
+      "criterion": "COS-S12-AC05",
+      "title": "Test mounted host rate admission and shared HTTP/WebSocket capacity with fake pods and Redis",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC05-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_dashboard.py"
+      ],
+      "note": "Delayed-header regression spans a one-second Redis lease and proves a second request remains denied. Renewal-failure and cancellation cleanup tests also pass.",
+      "planStep": {
+        "id": "streaming",
+        "title": "Preserve live dashboard updates through the gateway"
+      },
+      "started_at": "2026-10-14T15:08:31.942Z",
+      "finished_at": "2026-10-14T15:08:31.942Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Delayed-header regression spans a one-second Redis lease and proves a second request remains denied. Renewal-failure and cancellation cleanup tests also pass."
+    },
+    {
+      "id": "COS-S12-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S12-AC01",
+      "title": "Test Bearer-only handoff and signed browser identity on fake HTTP and WebSocket pods",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_dashboard.py"
+      ],
+      "note": "Identity tests pass, including the new cookie-owner logging integration regression.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Open only the signed-in user's active Crew dashboard"
+      },
+      "started_at": "2026-10-14T15:29:56.176Z",
+      "finished_at": "2026-10-14T15:29:56.176Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Identity tests pass, including the new cookie-owner logging integration regression."
+    },
+    {
+      "id": "COS-S12-AC01-t3",
+      "kind": "test",
+      "criterion": "COS-S12-AC01",
+      "title": "Test committed handoff audit rows and fail-closed audit failure with fake custody",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC01-c2"
+      ],
+      "files": [],
+      "note": "Relevant Crew tests pass on the repaired tree.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Open only the signed-in user's active Crew dashboard"
+      },
+      "started_at": "2026-10-14T15:40:54.619Z",
+      "finished_at": "2026-10-14T15:40:54.619Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Relevant Crew tests pass on the repaired tree."
+    },
+    {
+      "id": "COS-S12-AC01-t4",
+      "kind": "test",
+      "criterion": "COS-S12-AC01",
+      "title": "Test JSON host handoff, gated SPA navigation, and same-site ingress requirement",
+      "status": "done",
+      "covers": [
+        "COS-S12-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Backend coverage reran successfully. Prior frontend and infrastructure results are retained; those suites were not rerun in this repair batch.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Open only the signed-in user's active Crew dashboard"
+      },
+      "started_at": "2026-10-14T15:53:25.387Z",
+      "finished_at": "2026-10-14T15:53:25.387Z",
+      "run_id": "orch:107316af-34c0-5aa0-b7cc-3cf4d763e53d",
+      "attempt": 1,
+      "checkpoint_note": "Backend coverage reran successfully. Prior frontend and infrastructure results are retained; those suites were not rerun in this repair batch."
+    }
+  ]
+}

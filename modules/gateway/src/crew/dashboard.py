@@ -1,0 +1,369 @@
+"""Host-scoped entry points for the Crew dashboard."""
+
+import asyncio
+import os
+import time
+from datetime import UTC, datetime
+from typing import Annotated
+from urllib.parse import quote, urlsplit
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, WebSocket
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
+from starlette.requests import HTTPConnection, Request
+from starlette.routing import Host
+
+from src.auth.dependencies import get_current_user
+from src.crew.admission import admit_crew_rate, crew_rate_service
+from src.crew.connections import (
+    RENEW_SECONDS,
+    CrewConnectionLimitError,
+    CrewConnectionUnavailableError,
+    crew_connection_registry,
+)
+from src.crew.handoff import mint_crew_link
+from src.crew.path_policy import require_dashboard_path
+from src.crew.proxy import active_crew_target, current_crew_owner, get_target_resolver
+from src.crew.targets import CrewOwner, CrewTargetResolver, ResolvedCrewTarget
+from src.crew.tickets import CREW_TICKET_LIFETIME_SECONDS, mint_crew_ticket, verify_crew_ticket
+from src.crew.websocket import forward_crew_websocket
+from src.ratelimit.service import RateLimitService
+from src.shared.database import get_db
+from src.shared.models.audit import AuditLog
+from src.shared.schemas.auth import TokenContext
+
+
+def crew_proxy_enabled() -> None:
+    if os.environ.get("CREW_PROXY_ENABLED", "false").lower() != "true":
+        raise HTTPException(404, detail={"error": "not_found"})
+
+
+async def crew_identity(connection: HTTPConnection) -> TokenContext:
+    request_scope = connection.scope if connection.scope["type"] == "http" else {**connection.scope, "type": "http"}
+    authorization = connection.headers.get("authorization")
+    if authorization or connection.url.path == "/crew/handoff":
+        return await get_current_user(Request(request_scope), authorization=authorization)
+    ticket = connection.cookies.get("adp_crew")
+    if not ticket:
+        return await get_current_user(Request(request_scope), authorization=None)
+    try:
+        claims = verify_crew_ticket(ticket)
+    except ValueError:
+        raise HTTPException(401, detail={"error": "crew_session_refused"}, headers={"Cache-Control": "no-store"}) from None
+    if not claims["tenant"] or not claims["user"] or claims["expires"] <= int(time.time()):
+        raise HTTPException(401, detail={"error": "crew_session_refused"}, headers={"Cache-Control": "no-store"})
+    identity = TokenContext(
+        user_id=claims["user"],
+        org_id=claims["tenant"],
+        team_id="",
+        department_id="",
+        account_type="human",
+        auth_source="crew_cookie",
+        expires_at=datetime.fromtimestamp(claims["expires"], UTC),
+    )
+    connection.state.token_context = identity
+    connection.state.user_id = identity.user_id
+    connection.state.org_id = identity.org_id
+    connection.state.team_id = identity.team_id
+    connection.state.department_id = identity.department_id
+    return identity
+
+
+async def crew_access(
+    connection: HTTPConnection,
+    enabled: Annotated[None, Depends(crew_proxy_enabled)],
+    identity: Annotated[TokenContext, Depends(crew_identity)],
+    db: Annotated[object, Depends(get_db)],
+    resolver: Annotated[CrewTargetResolver, Depends(get_target_resolver)],
+) -> ResolvedCrewTarget:
+    owner: CrewOwner = await current_crew_owner(identity, db)
+    require_dashboard_path(connection.scope)
+    target = await active_crew_target(owner, resolver)
+    cookie = connection.cookies.get("adp_crew")
+    if not cookie:
+        raise HTTPException(409, detail={"error": "crew_handoff_required"}, headers={"Cache-Control": "no-store"})
+    try:
+        claims = verify_crew_ticket(cookie)
+    except ValueError:
+        raise HTTPException(404, detail={"error": "crew_session_refused"}, headers={"Cache-Control": "no-store"}) from None
+    if claims["tenant"] != owner.tenant_id or claims["user"] != owner.user_id:
+        raise HTTPException(404, detail={"error": "crew_session_refused"}, headers={"Cache-Control": "no-store"})
+    if claims["expires"] <= int(time.time()) or claims["generation"] != target.lease.generation:
+        raise HTTPException(409, detail={"error": "crew_handoff_required"}, headers={"Cache-Control": "no-store"})
+    return target
+
+
+def crew_http_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(30, read=None))
+
+
+_HOP_HEADERS = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+}
+
+
+def _hop_headers(headers: httpx.Headers) -> set[str]:
+    return _HOP_HEADERS | {part.strip().lower() for part in headers.get("connection", "").split(",")}
+
+
+def _safe_location(location: str, target: ResolvedCrewTarget) -> str | None:
+    if location.startswith("//") or "\\" in location:
+        return None
+    try:
+        parsed = urlsplit(location)
+        if parsed.scheme not in ("", "http", "https"):
+            return None
+        if parsed.scheme:
+            upstream = urlsplit(target.endpoint)
+            dashboard = urlsplit(os.environ["CREW_DASHBOARD_ORIGIN"])
+            if (parsed.scheme, parsed.netloc) == (dashboard.scheme, dashboard.netloc):
+                return location
+            if (parsed.scheme, parsed.netloc) != (upstream.scheme, upstream.netloc):
+                return None
+            return (
+                f"{dashboard.scheme}://{dashboard.netloc}{parsed.path or '/'}"
+                + (f"?{parsed.query}" if parsed.query else "")
+                + (f"#{parsed.fragment}" if parsed.fragment else "")
+            )
+        return location
+    except ValueError:
+        return None
+
+
+async def forward_crew_http(request: Request, target: ResolvedCrewTarget) -> Response:
+    upstream_url = (
+        httpx.URL(target.endpoint)
+        .copy_with(
+            raw_path=request.scope.get("raw_path", quote(request.url.path, safe="/").encode("ascii")),
+        )
+        .copy_with(query=request.scope.get("query_string") or None)
+    )
+    require_dashboard_path({"path": upstream_url.path, "raw_path": upstream_url.raw_path.split(b"?", 1)[0]})
+    excluded = _hop_headers(request.headers) | {"authorization", "host", "content-length"}
+    headers = {name: value for name, value in request.headers.items() if name.lower() not in excluded and not name.lower().startswith("x-forwarded-")}
+    cookies = [part.strip() for part in request.headers.get("cookie", "").split(";") if part.strip() and part.partition("=")[0].strip() != "adp_crew"]
+    if cookies:
+        headers["cookie"] = "; ".join(cookies)
+    else:
+        headers.pop("cookie", None)
+    headers.update(
+        {
+            "host": request.headers["host"],
+            "x-forwarded-host": request.headers["host"],
+            "x-forwarded-proto": "https",
+            "x-forwarded-for": request.client.host if request.client else "",
+        }
+    )
+    client = crew_http_client()
+    upstream = None
+
+    async def close_upstream() -> None:
+        if upstream is not None:
+            await upstream.aclose()
+        await client.aclose()
+
+    try:
+        upstream_request = client.build_request(
+            request.method,
+            upstream_url,
+            headers=headers,
+            content=request.stream() if request.method not in {"GET", "HEAD"} else None,
+        )
+        upstream = await client.send(upstream_request, stream=True, follow_redirects=False)
+    except httpx.HTTPError:
+        await close_upstream()
+        return JSONResponse({"error": "crew_target_unavailable"}, status_code=502)
+    except BaseException:
+        await close_upstream()
+        raise
+    location = upstream.headers.get("location")
+    safe_location = _safe_location(location, target) if location is not None else None
+    if location is not None and safe_location is None:
+        await close_upstream()
+        return JSONResponse({"error": "crew_target_unavailable"}, status_code=502)
+
+    excluded_response = _hop_headers(upstream.headers) | {"content-length", "location"}
+    response_headers = [
+        (name, value) for name, value in upstream.headers.raw if name.decode("ascii").lower() not in excluded_response | {"set-cookie"}
+    ]
+    if safe_location is not None:
+        response_headers.append((b"location", safe_location.encode("latin-1")))
+    for cookie in upstream.headers.get_list("set-cookie"):
+        if cookie.partition("=")[0].strip().lower() == "adp_crew":
+            continue
+        if "secure" not in {part.strip().lower() for part in cookie.split(";")[1:]}:
+            cookie += "; Secure"
+        response_headers.append((b"set-cookie", cookie.encode("latin-1")))
+
+    async def stream_body():
+        try:
+            if upstream.is_stream_consumed:
+                yield upstream.content
+            else:
+                async for chunk in upstream.aiter_raw():
+                    yield chunk
+        finally:
+            await close_upstream()
+
+    response = StreamingResponse(stream_body(), status_code=upstream.status_code, background=BackgroundTask(close_upstream))
+    response.raw_headers = response_headers
+    return response
+
+
+class CrewLeasedResponse(Response):
+    def __init__(self, request: Request, target: ResolvedCrewTarget, lease, service: RateLimitService, identity: TokenContext):
+        super().__init__()
+        self.request = request
+        self.target = target
+        self.inner = None
+        self.lease = lease
+        self.service = service
+        self.identity = identity
+
+    async def __call__(self, scope, receive, send) -> None:
+        response_started = False
+
+        async def send_response(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        async def deliver():
+            self.inner = await forward_crew_http(self.request, self.target)
+            await self.inner(scope, receive, send_response)
+
+        async def maintain_lease():
+            while True:
+                await asyncio.sleep(min(RENEW_SECONDS, self.lease.remaining()))
+                if not await self.lease.renew():
+                    return
+
+        delivery = asyncio.create_task(deliver())
+        heartbeat = asyncio.create_task(maintain_lease())
+        try:
+            done, _ = await asyncio.wait({delivery, heartbeat}, return_when=asyncio.FIRST_COMPLETED)
+            if heartbeat in done and not delivery.done():
+                delivery.cancel()
+                await asyncio.gather(delivery, return_exceptions=True)
+                if not response_started:
+                    await JSONResponse({"error": "crew_admission_unavailable"}, status_code=503)(scope, receive, send)
+            else:
+                await delivery
+        finally:
+            delivery.cancel()
+            heartbeat.cancel()
+            await asyncio.gather(delivery, heartbeat, return_exceptions=True)
+            try:
+                if isinstance(self.inner, StreamingResponse) and self.inner.background is not None:
+                    await self.inner.background()
+            finally:
+                try:
+                    await self.lease.release()
+                finally:
+                    await self.service.release_concurrent(self.identity)
+
+
+async def crew_rate_and_connection(request: Request, target: ResolvedCrewTarget, identity: TokenContext) -> Response:
+    service = crew_rate_service(request)
+    await admit_crew_rate(service, identity)
+    try:
+        registry = crew_connection_registry()
+        lease = await registry.acquire(target.lease.tenant_id, target.lease.user_id)
+    except (CrewConnectionLimitError, CrewConnectionUnavailableError) as exc:
+        await service.release_concurrent(identity)
+        status = 429 if isinstance(exc, CrewConnectionLimitError) else 503
+        return JSONResponse({"error": "crew_connection_limit" if status == 429 else "crew_admission_unavailable"}, status_code=status)
+    return CrewLeasedResponse(request, target, lease, service, identity)
+
+
+def create_crew_dashboard() -> FastAPI:
+    dashboard = FastAPI()
+
+    @dashboard.get("/crew/handoff")
+    async def crew_handoff(
+        request: Request,
+        enabled: Annotated[None, Depends(crew_proxy_enabled)],
+        identity: Annotated[TokenContext, Depends(crew_identity)],
+        db: Annotated[AsyncSession, Depends(get_db)],
+        resolver: Annotated[CrewTargetResolver, Depends(get_target_resolver)],
+    ):
+        owner = await current_crew_owner(identity, db)
+        target = await active_crew_target(owner, resolver)
+        now = int(time.time())
+        link = await mint_crew_link(owner, target, now=now)
+        try:
+            db.add(
+                AuditLog(
+                    org_id=owner.tenant_id,
+                    actor_id=owner.user_id,
+                    event_type="crew_dashboard_handoff",
+                    details={"target_ref": target.lease.target_ref, "lease_generation": target.lease.generation},
+                )
+            )
+            await db.commit()
+        except SQLAlchemyError:
+            await db.rollback()
+            raise HTTPException(503, detail={"error": "crew_handoff_unavailable"}) from None
+        destination = f"{os.environ['CREW_DASHBOARD_ORIGIN'].rstrip('/')}/?token={quote(link, safe='')}"
+        if "application/json" in request.headers.get("accept", "").lower():
+            response = JSONResponse({"redirect_url": destination}, headers={"Cache-Control": "no-store"})
+        else:
+            response = RedirectResponse(destination, status_code=302, headers={"Cache-Control": "no-store"})
+        response.set_cookie(
+            "adp_crew",
+            mint_crew_ticket(owner, target, now=now),
+            max_age=CREW_TICKET_LIFETIME_SECONDS,
+            secure=True,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return response
+
+    @dashboard.get("/health")
+    async def health():
+        return {"status": "healthy"}
+
+    @dashboard.api_route("/", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
+    @dashboard.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
+    async def crew_http(
+        request: Request,
+        target: Annotated[ResolvedCrewTarget, Depends(crew_access)],
+        identity: Annotated[TokenContext, Depends(crew_identity)],
+    ):
+        return await crew_rate_and_connection(request, target, identity)
+
+    @dashboard.websocket("/")
+    @dashboard.websocket("/{path:path}")
+    async def crew_websocket(
+        websocket: WebSocket,
+        target: Annotated[ResolvedCrewTarget, Depends(crew_access)],
+        identity: Annotated[TokenContext, Depends(crew_identity)],
+    ):
+        service = crew_rate_service(websocket)
+        await admit_crew_rate(service, identity)
+        try:
+            await forward_crew_websocket(websocket, target)
+        finally:
+            await service.release_concurrent(identity)
+
+    return dashboard
+
+
+def install_crew_dashboard(app: FastAPI) -> None:
+    origin = urlsplit(os.environ.get("CREW_DASHBOARD_ORIGIN", ""))
+    if origin.scheme == "https" and origin.hostname and origin.port is None and origin.path in ("", "/") and not origin.query and not origin.fragment:
+        dashboard = create_crew_dashboard()
+        dashboard.state.ratelimit_service = getattr(app.state, "ratelimit_service", None)
+        app.router.routes.insert(0, Host(origin.hostname, app=dashboard, name="crew-dashboard"))

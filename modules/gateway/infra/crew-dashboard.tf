@@ -21,6 +21,10 @@ resource "aws_acm_certificate" "crew_dashboard" {
       condition     = endswith(lower(var.crew_dashboard_hostname), ".${trimsuffix(lower(data.aws_route53_zone.crew_dashboard[0].name), ".")}")
       error_message = "The Crew hostname must be a subdomain of the selected Route 53 zone."
     }
+    precondition {
+      condition     = var.frontend_domain_name != "" && (lower(var.frontend_domain_name) == trimsuffix(lower(data.aws_route53_zone.crew_dashboard[0].name), ".") || endswith(lower(var.frontend_domain_name), ".${trimsuffix(lower(data.aws_route53_zone.crew_dashboard[0].name), ".")}"))
+      error_message = "Crew hosting requires a frontend custom domain in the same zone so SameSite=Lax dashboard cookies work."
+    }
   }
 }
 

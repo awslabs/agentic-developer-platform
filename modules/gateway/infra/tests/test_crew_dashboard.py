@@ -25,6 +25,12 @@ class CrewDashboardRoutingTests(unittest.TestCase):
         self.assertIn('value = "https://${var.crew_dashboard_hostname}"', self.crew)
         self.assertIn('depends_on = [aws_route53_record.crew_dashboard]', self.crew)
 
+    def test_crew_requires_same_site_frontend_custom_domain(self):
+        self.assertIn('var.frontend_domain_name != ""', self.crew)
+        self.assertIn('lower(var.frontend_domain_name) == trimsuffix(lower(data.aws_route53_zone.crew_dashboard[0].name), ".")', self.crew)
+        self.assertIn('endswith(lower(var.frontend_domain_name), ".${trimsuffix(lower(data.aws_route53_zone.crew_dashboard[0].name), ".")}")', self.crew)
+        self.assertIn('SameSite=Lax dashboard cookies work', self.crew)
+
     def test_crew_host_cannot_fall_through_to_frontend(self):
         self.assertNotIn('module.cloudfront', self.crew)
         self.assertNotIn('module.s3_frontend', self.crew)

@@ -1,5 +1,6 @@
 """DynamoDB lease and SQL inventory must agree before returning an endpoint."""
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
@@ -9,10 +10,14 @@ from pydantic import ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from src.auth.dependencies import get_current_user
+from src.crew import proxy as crew_proxy
 from src.crew.inventory import CrewExecutorInventory
 from src.crew.proxy import current_crew_owner, get_target_resolver, router
-from src.crew.targets import CrewLeaseFencedError, CrewOwner, CrewTargetPolicy, EksPodTarget
+from src.crew.targets import CrewLeaseFencedError, CrewOwner, CrewTargetPolicy, EksPodTarget, ResolvedCrewTarget
+from src.shared.database import get_db
 from src.shared.models.crew_executor import CrewExecutor
+from src.shared.schemas.auth import TokenContext
 
 
 class LeaseTable:
@@ -151,3 +156,86 @@ async def test_end_fences_current_generation_and_not_replacement(target):
         assert row.state == "ending" and row.lease_generation is None and row.lease_expires_at is None
     with pytest.raises(CrewLeaseFencedError):
         await resolver.resolve(owner, now=100)
+
+
+async def test_proxy_target_requires_adp_identity_membership_and_own_active_lease(target, monkeypatch):
+    resolver, _, table, _ = target
+    monkeypatch.setattr(crew_proxy.time, "time", lambda: 100)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_target_resolver] = lambda: resolver
+    app.dependency_overrides[get_db] = lambda: object()
+    allowed = True
+
+    async def check_member(db, tenant_id, user_id, team_id):
+        return allowed and tenant_id == "tenant-a" and user_id == "user-a"
+
+    monkeypatch.setattr(crew_proxy, "current_chat_member", check_member)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        unauthenticated = await client.get("/crew/target", headers={"Cookie": "mc_token_5476=someone-elses-session"})
+        assert unauthenticated.status_code == 401
+        app.dependency_overrides[get_current_user] = lambda: TokenContext(
+            user_id="user-b",
+            org_id="tenant-a",
+            team_id="",
+            department_id="",
+            account_type="human",
+            expires_at=datetime.now(UTC),
+        )
+        reads_before = len(table.reads)
+        other_user = await client.get("/crew/target", headers={"Cookie": "mc_token_5476=owner-session"})
+        assert other_user.status_code == 404
+        assert len(table.reads) == reads_before
+        app.dependency_overrides[get_current_user] = lambda: TokenContext(
+            user_id="user-a",
+            org_id="tenant-a",
+            team_id="",
+            department_id="",
+            account_type="human",
+            expires_at=datetime.now(UTC),
+        )
+        active = await client.get("/crew/target")
+        assert active.status_code == 200
+        assert active.json()["endpoint"] == "http://crew-pod.example.test"
+        allowed = False
+        reads_before = len(table.reads)
+        revoked = await client.get("/crew/target")
+        assert len(table.reads) == reads_before
+        assert revoked.status_code == 404
+        allowed = True
+        table.item = None
+        missing = await client.get("/crew/target")
+        assert missing.status_code == 404
+        assert missing.headers["cache-control"] == "no-store"
+        assert all("endpoint" not in response.text for response in (unauthenticated, other_user, revoked, missing))
+
+
+async def test_proxy_target_rejects_resolver_result_for_different_owner(target, monkeypatch):
+    resolver, _, _, _ = target
+    found = await resolver.resolve(CrewOwner("tenant-a", "user-a"), now=100)
+    monkeypatch.setattr(crew_proxy.time, "time", lambda: 100)
+
+    class OtherOwnerResolver:
+        async def resolve(self, owner, *, now):
+            return ResolvedCrewTarget(found.endpoint, found.lease.model_copy(update={"user_id": "user-b"}), "ready")
+
+    async def check_member(db, tenant_id, user_id, team_id):
+        return True
+
+    monkeypatch.setattr(crew_proxy, "current_chat_member", check_member)
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_target_resolver] = lambda: OtherOwnerResolver()
+    app.dependency_overrides[get_db] = lambda: object()
+    app.dependency_overrides[get_current_user] = lambda: TokenContext(
+        user_id="user-a",
+        org_id="tenant-a",
+        team_id="",
+        department_id="",
+        account_type="human",
+        expires_at=datetime.now(UTC),
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/crew/target")
+    assert response.status_code == 404
+    assert "endpoint" not in response.text

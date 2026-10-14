@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.agentauth.chat_authority import current_chat_member
 from src.auth.dependencies import get_current_user
 from src.crew.inventory import CrewExecutorInventory
-from src.crew.targets import CrewLeaseFencedError, CrewOwner, CrewTargetResolver, EksPodTarget, ResolvedCrewTarget
+from src.crew.targets import CrewLeaseFencedError, CrewOwner, CrewTargetMissingError, CrewTargetResolver, EksPodTarget, ResolvedCrewTarget
 from src.orchestration.intake_wiring import _get_context_table
 from src.shared.database import get_db, get_session_factory
 from src.shared.schemas.auth import TokenContext
@@ -33,12 +33,24 @@ async def current_crew_owner(
     return CrewOwner(current_user.org_id, current_user.user_id)
 
 
-@router.get("/crew/target", response_model=ResolvedCrewTarget)
-async def resolve_crew_target(
+async def active_crew_target(
     owner: Annotated[CrewOwner, Depends(current_crew_owner)],
     resolver: Annotated[CrewTargetResolver, Depends(get_target_resolver)],
 ) -> ResolvedCrewTarget:
+    now = int(time.time())
     try:
-        return await resolver.resolve(owner, now=int(time.time()))
+        target = await resolver.resolve(owner, now=now)
+    except CrewTargetMissingError:
+        raise HTTPException(404, detail={"error": "crew_target_missing"}, headers={"Cache-Control": "no-store"}) from None
     except CrewLeaseFencedError:
         raise HTTPException(409, detail={"error": "lease_fenced"}, headers={"Cache-Control": "no-store"}) from None
+    if target.lease.tenant_id != owner.tenant_id or target.lease.user_id != owner.user_id:
+        raise HTTPException(404, detail={"error": "crew_target_missing"}, headers={"Cache-Control": "no-store"})
+    if target.health != "ready" or target.lease.expires_at <= now:
+        raise HTTPException(409, detail={"error": "lease_fenced"}, headers={"Cache-Control": "no-store"})
+    return target
+
+
+@router.get("/crew/target", response_model=ResolvedCrewTarget)
+async def resolve_crew_target(target: Annotated[ResolvedCrewTarget, Depends(active_crew_target)]) -> ResolvedCrewTarget:
+    return target
