@@ -835,7 +835,7 @@ resource "null_resource" "test_user_permanent_password" {
   }
 
   provisioner "local-exec" {
-    command     = "aws cognito-idp admin-set-user-password --user-pool-id \"$POOL_ID\" --username \"$USERNAME\" --password \"$PASSWORD\" --permanent --region \"$REGION\""
+    command     = "aws cognito-idp admin-set-user-password --user-pool-id \"$POOL_ID\" --username \"$USERNAME\" --password=\"$PASSWORD\" --permanent --region \"$REGION\""
     interpreter = ["/bin/sh", "-c"]
 
     environment = {
@@ -859,7 +859,7 @@ resource "null_resource" "test_admin_permanent_password" {
   }
 
   provisioner "local-exec" {
-    command     = "aws cognito-idp admin-set-user-password --user-pool-id \"$POOL_ID\" --username \"$USERNAME\" --password \"$PASSWORD\" --permanent --region \"$REGION\""
+    command     = "aws cognito-idp admin-set-user-password --user-pool-id \"$POOL_ID\" --username \"$USERNAME\" --password=\"$PASSWORD\" --permanent --region \"$REGION\""
     interpreter = ["/bin/sh", "-c"]
 
     environment = {
