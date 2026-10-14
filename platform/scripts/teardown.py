@@ -637,7 +637,8 @@ class Run:
 
     def ingress(self, phase, namespace):
         checkpoint = self.directory / f'{phase}-ingress.json'
-        listing = json.loads(self.kube('get', 'ingress', '-n', namespace, '-o', 'json', '--ignore-not-found'))
+        raw = self.kube('get', 'ingress', '-n', namespace, '-o', 'json', '--ignore-not-found')
+        listing = json.loads(raw) if raw.strip() else {}
         ingresses = listing.get('items', [])
         tracked = json.loads(checkpoint.read_text()) if checkpoint.exists() else []
         hosts = {item['hostname'] for ingress in ingresses
