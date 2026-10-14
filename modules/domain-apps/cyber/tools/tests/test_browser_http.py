@@ -158,6 +158,7 @@ def test_http_browser_through_task_host_with_artifacts_and_cleanup(setup, monkey
 
     current, calls, _consumer, consume, invoke = setup
     host = object.__new__(TaskRunClient)
+    host._tools_via = "task"
     host._tool_routes = {
         "cyber." + name: "https://tools.example/dev/tools/browser"
         for name in (
@@ -605,6 +606,7 @@ def test_host_polls_owned_cleanup_after_task_deadline_and_cancellation(
 
     current, calls, consumer, consume, invoke = setup
     host = object.__new__(TaskRunClient)
+    host._tools_via = "task"
     host._tool_routes = {
         "cyber.browser_cleanup": "https://tools.example/dev/tools/browser"
     }
