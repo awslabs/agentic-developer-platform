@@ -72,7 +72,7 @@ jobs:
           CLEAN_INSTALL_DRY_RUN: ${{ inputs.dry_run }}
           CLEAN_INSTALL_ALLOW_CLAUDE_GAP: ${{ inputs.allow_known_claude_gap }}
         run: |
-          for tool in aws terraform kubectl helm jq zip unzip curl git python3 node npm gh; do
+          for tool in 'aws' 'terraform' 'kubectl' 'helm' 'jq' 'zip' 'unzip' 'curl' 'git' 'python3' 'node' 'npm' 'gh'; do
             command -v "$tool" >/dev/null || { echo "Missing deployment tool: $tool"; exit 1; }
           done
           python platform/scripts/integration-clean-install.py
