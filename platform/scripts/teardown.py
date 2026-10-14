@@ -391,6 +391,8 @@ class Run:
             args = ['-var-file=' + str(path)]
         # Target binding is always last. Never inherit another environment from checked-in examples.
         args += ['-var=environment=' + self.environment, '-var=aws_region=' + self.region]
+        if phase == 'superplane':
+            args += ['-var=account_id=' + self.account]
         if phase == 'webhook_ingress':
             image_file = self.directory / 'webhook-image.json'
             image = (json.loads(image_file.read_text()) if image_file.exists() else
