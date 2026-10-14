@@ -398,6 +398,16 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                 if row is None:
                     row = await protected_failure_for_assignment(node=node, dispatch=dispatch)
                     authenticated_assignment = row is not None
+                    if row is None and node.kind == NodeKind.STORY.value:
+                        # The work claim is gateway-owned authority, not an activity
+                        # hint. When the exiting worker released it as failed, or the
+                        # engine released it as abandoned once the pod was proven gone,
+                        # the run it still names as its last owner can never produce a
+                        # terminal receipt. Without this evidence the durable handler
+                        # refuses the execution (claim_not_held) while this pass keeps
+                        # waiting for that receipt, and the story runs forever (#7727).
+                        row = await released_claim_failure_for_assignment(session, node=node, dispatch=dispatch)
+                        authenticated_assignment = row is not None
                 elif (
                     row.get("status") == "in_progress"
                     and row.get("worker_started")
@@ -549,6 +559,11 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         detail = (
                             f"Worker could not start under the current authority ({row.get('failure_reason')}); "
                             "resume after the cause is fixed to retry within the accepted limits."
+                        )
+                    elif row.get("status_source") == "claim_released":
+                        detail = (
+                            f"Worker's claim was released as {row.get('claim_release_reason')} without a terminal report "
+                            "(claim_released); developer recovery or resume retries within the accepted limits."
                         )
                     else:
                         detail = f"Worker reported {status}; inspect the run before retrying."
@@ -858,6 +873,45 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
             )
             await session.flush()
     return report
+
+
+async def released_claim_failure_for_assignment(session: AsyncSession, *, node: OrchestrationNode, dispatch: dict[str, Any]) -> dict[str, Any] | None:
+    """Settle a run whose work claim was released as failed or abandoned.
+
+    `release_work` is gateway-owned authority: the exiting worker releases its
+    claim as `failed` through its authenticated claim credentials, and the engine
+    releases it as `abandoned` only once the pod was proven gone. Either release
+    leaves the claim naming this run as its last owner (`claim_event_id`) with no
+    active run, so no terminal receipt can ever follow. Only the current identity's
+    claim for this exact node attempt and flow qualifies; a held claim, a transferred
+    claim or a different generation keeps the normal receipt requirement.
+    """
+    identity = await current_identity(session, org_id=node.org_id, node_id=node.id)
+    if identity is None or identity.cycle != node.attempts or identity.claim_id is None:
+        return None
+    claim = await session.get(OrchestrationWorkClaim, identity.claim_id)
+    if (
+        claim is None
+        or claim.org_id != node.org_id
+        or claim.owner_kind != "engine_flow"
+        or claim.owner_ref != node.flow_id
+        or claim.generation != identity.claim_generation
+        or claim.state != "released"
+        or claim.release_reason not in {"failed", "abandoned"}
+        or claim.active_run_id is not None
+        or claim.claim_event_id != dispatch.get("run_id")
+    ):
+        return None
+    return {
+        "tenant_id": node.org_id,
+        "engine_node_id": node.id,
+        "engine_attempt": node.attempts,
+        "status": "failed",
+        "status_source": "claim_released",
+        "terminal_outcome": "failed",
+        "failure_reason": f"worker_claim_{claim.release_reason}",
+        "claim_release_reason": claim.release_reason,
+    }
 
 
 async def protected_failure_for_assignment(*, node, dispatch, store=None):

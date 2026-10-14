@@ -443,6 +443,17 @@ async def _load_due(
             outcome = await load_execution(session, identity=identity)
             if outcome is not None and outcome.kind is OutcomeKind.APPLIED and outcome.record is not None:
                 records.append(outcome.record)
+            else:
+                # A due execution the runner cannot act on is otherwise invisible: it is
+                # neither examined nor blocked, and its wake-up never moves. Name it so a
+                # stalled flow can be diagnosed from the tick log (#7727).
+                logger.warning(
+                    "execution runner skipped due execution node=%s cycle=%s status=%s reason=%s",
+                    row.node_id,
+                    row.cycle,
+                    row.status,
+                    getattr(outcome, "reason", None) if outcome is not None else "not_found",
+                )
         await session.commit()
         return records
 
