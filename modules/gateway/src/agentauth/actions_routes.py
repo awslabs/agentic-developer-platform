@@ -513,6 +513,13 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
                 "operations_runtime_authority_changed",
             }
             result["runtime_hold_reason"] = exc.reason if exc.reason in accepted_reasons else "runtime_verification_unavailable"
+            # The worker only sees the hold reason inside a tool result; without this
+            # line an operator diagnosing "exited without verified runtime evidence"
+            # has no server-side trace of why runtime verification refused.
+            logger.warning(
+                "Operations runtime verification held",
+                extra={"reason": exc.reason, "run_id": raw.get("id"), "node_id": issued.node_id, "workflow_evidence_id": receipt_id},
+            )
     return result
 
 
