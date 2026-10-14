@@ -202,6 +202,7 @@ class Run:
         self.directory.chmod(0o700)
         self.states = {}
         self.prepared = {}
+        self.lambda_cleaned = set()
         self.sequence = time.time_ns()
 
     def active(self, state):
@@ -629,9 +630,11 @@ class Run:
             for resource in rows:
                 before = resource['change']['before'] or {}
                 if (resource['type'].startswith('aws_eks_')
-                        or resource['type'] == 'aws_iam_role' and before.get('arn') in roles
-                        or resource['type'] in ('aws_iam_role_policy', 'aws_iam_role_policy_attachment')
-                        and before.get('role') in role_names):
+                        or resource['type'] == 'aws_lambda_function'
+                        or phase not in self.lambda_cleaned and (
+                            resource['type'] == 'aws_iam_role' and before.get('arn') in roles
+                            or resource['type'] in ('aws_iam_role_policy', 'aws_iam_role_policy_attachment')
+                            and before.get('role') in role_names)):
                     raise TeardownError(f'{label} unexpectedly includes execution/access dependencies')
             self.apply(phase, plan)
 
@@ -760,6 +763,7 @@ class Run:
                 raise TeardownError('Lambda ENIs remain; execution roles and permissions retained for retry')
             print(f'{phase}: waiting for AWS to release {len(interfaces)} Lambda ENIs; keeping IAM permissions', flush=True)
             time.sleep(15)
+        self.lambda_cleaned.add(phase)
 
     def runtime_logs(self, phase, delete=False):
         path = self.directory / f'{phase}-runtime-log-groups.json'
@@ -929,12 +933,15 @@ class Run:
         if phase == 'agent_context':
             self.ingress(phase, 'agent-context')
         if phase == 'gateway':
+            # Edge targets can expand to Lambda roles; settle function/ENI
+            # cleanup before permitting those dependent deletions.
+            self.lambda_cleanup(phase)
             # A VPC origin keeps CloudFront ENIs attached to the ingress ALB.
             # Remove the Terraform-owned edge before asking EKS to delete it.
             self.stage(phase, 'cloudfront', lambda k: k in ('aws_cloudfront_distribution', 'aws_cloudfront_vpc_origin'))
             self.ingress(phase, 'adp-gateway')
-        # Lambdas stop writing first, without removing their ENI cleanup roles.
-        self.lambda_cleanup(phase)
+        if phase != 'gateway':
+            self.lambda_cleanup(phase)
         self.stop_keda(phase)
         # K8s objects must be gone while access entries, KEDA and EKS still exist.
         # Keep Helm until the CR stage completes (webhook owns KEDA).

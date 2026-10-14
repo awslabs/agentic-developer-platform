@@ -303,6 +303,27 @@ class TeardownTests(unittest.TestCase):
                 self.run.lambda_cleanup('gateway')
             self.assertEqual(plan.call_count, 1)
             self.assertEqual(json.loads((self.run.directory / 'gateway-lambda-enis.json').read_text()), ['eni-1'])
+            self.assertNotIn('gateway', self.run.lambda_cleaned)
+
+    def test_edge_role_deletion_requires_completed_lambda_cleanup(self):
+        data = state(('aws_cloudfront_distribution', 'frontend', {'id': 'distribution'}),
+                     ('aws_lambda_function', 'broker', {'role': 'arn:role/broker'}))
+        self.run.states['gateway'] = data
+        rows = [change('aws_iam_role', 'broker', {'arn': 'arn:role/broker'})]
+        with patch.object(self.run, 'tf', return_value=json.dumps(data)), \
+             patch.object(self.run, 'plan', return_value=('plan', rows)), \
+             patch.object(self.run, 'apply') as apply:
+            with self.assertRaisesRegex(t.TeardownError, 'execution/access'):
+                self.run.stage('gateway', 'cloudfront', lambda k: k == 'aws_cloudfront_distribution')
+            apply.assert_not_called()
+            self.run.lambda_cleaned.add('gateway')
+            self.run.stage('gateway', 'cloudfront', lambda k: k == 'aws_cloudfront_distribution')
+            apply.assert_called_once_with('gateway', 'plan')
+            for kind in ('aws_lambda_function', 'aws_eks_access_entry'):
+                rows[:] = [change(kind, 'unexpected')]
+                with self.assertRaisesRegex(t.TeardownError, 'execution/access'):
+                    self.run.stage('gateway', 'cloudfront', lambda k: k == 'aws_cloudfront_distribution')
+            self.assertEqual(apply.call_count, 1)
 
     def test_failed_lambda_stage_never_reaches_storage_or_final_apply(self):
         self.run.prepared['gateway'] = []
@@ -453,10 +474,11 @@ class TeardownTests(unittest.TestCase):
             order.append('ingress')
             raise t.TeardownError('stop after ordering check')
         with patch.object(self.run, 'runtime_logs'), patch.object(self.run, 'stage', side_effect=stage), \
+             patch.object(self.run, 'lambda_cleanup', side_effect=lambda phase: order.append('lambda-cleanup')), \
              patch.object(self.run, 'ingress', side_effect=ingress):
             with self.assertRaisesRegex(t.TeardownError, 'ordering check'):
                 self.run.execute('gateway')
-        self.assertEqual(order, ['cloudfront', 'ingress'])
+        self.assertEqual(order, ['lambda-cleanup', 'cloudfront', 'ingress'])
 
     def test_ingress_absence_is_empty_output_or_an_empty_list(self):
         for output in ('', '\n', '{"items": []}'):
