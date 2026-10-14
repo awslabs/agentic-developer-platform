@@ -1079,6 +1079,36 @@ def test_import_refuses_reserved_targets_before_secret_write(alice_client, mock_
     assert not mock_sm._secrets
 
 
+def test_import_accepts_only_the_exact_platform_operator_roles_the_administrator_listed(alice_client, mock_sm, monkeypatch):
+    operator = "arn:aws:iam::999999999999:role/ADP-Agent-dev-platform"
+    monkeypatch.setenv("BG_PLATFORM_OPERATOR_ROLE_ARNS", f" {operator} , not-an-arn")
+    accepted = alice_client.post(
+        "/auth/credentials/aws/import",
+        json={"nickname": "dev-platform", "account_id": "999999999999", "role_arn": operator},
+    )
+    assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["role_arn"] == operator
+    # Any other role in the platform account, including a sibling in the same
+    # namespace, is still refused: the allow-list is exact ARNs, not a prefix.
+    sibling = alice_client.post(
+        "/auth/credentials/aws/import",
+        json={"nickname": "sibling", "account_id": "999999999999", "role_arn": operator + "-2"},
+    )
+    assert sibling.status_code == 422
+    assert sibling.json()["detail"]["reason"] == "platform_account_not_allowed"
+
+
+def test_platform_operator_role_list_ignores_malformed_entries():
+    from types import SimpleNamespace
+
+    from src.shared.aws_role_trust import platform_operator_role_arns
+
+    good = "arn:aws:iam::999999999999:role/ADP-Agent-dev-platform"
+    listed = platform_operator_role_arns(SimpleNamespace(platform_operator_role_arns=f"{good}, arn:aws:iam::999999999999:root ,, *"))
+    assert listed == frozenset({good})
+    assert platform_operator_role_arns(SimpleNamespace(platform_operator_role_arns="")) == frozenset()
+
+
 @pytest.mark.parametrize("endpoint", ["connect", "import"])
 @pytest.mark.parametrize("platform_configured", [True, False])
 def test_connection_rejection_explains_who_can_resolve_it(alice_client, mock_sm, monkeypatch, endpoint, platform_configured):
