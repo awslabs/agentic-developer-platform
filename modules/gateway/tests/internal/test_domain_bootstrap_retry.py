@@ -778,6 +778,7 @@ def registrar_row(previous):
     [
         "sha256:973f97e714f49acd37a9ad00aa761845fd12a17a9d26fd01282c7a60797c0008",
         "sha256:9b77966b012974cd2610d1dc45ed1faaf2ebb33b2e68a7ba09d7c1c8883b4827",
+        "sha256:042f6e3dbb6e7ac7336b0bab10e9b6992ae2e7b343add2d2984a71a1e0916adc",
     ],
 )
 async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernetes_intent(denied_bootstrap, monkeypatch, fault, source_image):
@@ -786,7 +787,7 @@ async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernet
     from src.internal.domain_operation_store import binding_for, harness
     from src.shared.domain_bootstrap_boundary import QUALIFIED_SOURCES
     from src.shared.domain_bootstrap_recovery import record_id, validate
-    from src.shared.domain_bootstrap_revoked import KIND
+    from src.shared.domain_bootstrap_revoked import KIND, NAMESPACE_KIND
 
     paid, body, evidence, old = denied_bootstrap
     response = await paid.post("/recover-unstarted-bootstrap", body, role="producer")
@@ -795,6 +796,17 @@ async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernet
     monkeypatch.setattr(bootstrap, "operation_connect", paid.connect)
     operation = await paid_operation(binding, body["operation_id"])
     row = registrar_row(old)
+    kind = KIND
+    namespace_retained = QUALIFIED_SOURCES[source_image].get("namespace_prefix") is True
+    if namespace_retained:
+        plan = json.loads(row["plan_json"])
+        plan["grants"][2].update(actor="registrar", lifetime="resource")
+        plan["grants"][2]["body"].update(apiVersion="v1", metadata={"name": "superplane-system"})
+        row["plan_json"] = json.dumps(plan)
+        progress = json.loads(row["progress_json"])
+        progress["workspace-namespace"] = {"phase": "grant_intent"}
+        row["progress_json"] = json.dumps(progress)
+        kind = NAMESPACE_KIND
     async with paid.connect() as c:
         prior = dict(await c.fetchrow("SELECT * FROM harness_provider_retries"))
         await c.execute(
@@ -805,13 +817,13 @@ async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernet
             ],
         )
     key, fence = prior["replacement_key"], prior["source_fence"] + 2
-    snapshot = await bootstrap.registrar_snapshot(binding, operation, key, fence)
+    snapshot = await bootstrap.registrar_snapshot(binding, operation, key, fence, retained_namespace=namespace_retained)
     assert len(snapshot["revoked_bootstrap"]["journals"]) == 2
     source = QUALIFIED_SOURCES[source_image]
     assert source["registrar_prefix"] is True
     current = {
         **evidence,
-        "evidence_kind": KIND,
+        "evidence_kind": kind,
         "source_key": key,
         "source_fence": fence,
         "source_image": "qualified@" + source_image,
@@ -858,13 +870,13 @@ async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernet
         validate(current)
         assert await bootstrap.untouched(binding, operation, request, current)
         proof = {
-            "evidence_kind": KIND,
+            "evidence_kind": kind,
             "owner_evidence": current,
             "revoked_bootstrap": current["revoked_bootstrap"],
             "bootstrap_mutations_started": True,
             "bootstrap_grants_created": True,
             "bootstrap_journal_revoked": True,
-            "bootstrap_components_started": False,
+            "bootstrap_components_started": namespace_retained,
         }
         harness("provider_retry").bootstrap_revoked_predecessor(proof, prior)
     async with paid.connect() as c:

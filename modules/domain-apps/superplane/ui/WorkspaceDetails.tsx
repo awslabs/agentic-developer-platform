@@ -9,6 +9,7 @@ import type { ReceiptScope } from './operations';
 import { freshnessOf } from './readiness';
 import { ApproverAccessControl } from './ApproverAccessControl';
 import { DispatchRecoveryPanel } from './DispatchRecoveryPanel';
+import { WorkspaceDeploymentProgress } from './ProvisioningProgress';
 
 type DetailsState =
   | { phase: 'loading' }
@@ -95,6 +96,7 @@ export function WorkspaceDetails({ workspaceId, scope, guard, sessionToken, now,
       {state.phase === 'failed' && <Alert variant="error" title="Workspace details unavailable">{state.detail}</Alert>}
       {state.phase === 'loaded' && (
         <>
+          {state.workspace.provisioning_operation_id && <WorkspaceDeploymentProgress key={`${workspaceId}:${sessionToken}`} workspaceId={workspaceId} />}
           <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
             <div><dt>Workspace ID</dt><dd className="break-all">{state.workspace.id}</dd></div>
             <div><dt>Isolation</dt><dd>{state.workspace.isolation_mode || 'Unknown'}</dd></div>

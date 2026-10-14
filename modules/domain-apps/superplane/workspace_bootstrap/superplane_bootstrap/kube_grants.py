@@ -22,11 +22,23 @@ def _payload(value):
 
 
 def _fields(body):
-    return {
+    fields = {
         k: v
         for k, v in body.items()
         if k not in {"apiVersion", "kind", "metadata", "status"}
     }
+    if body.get("kind") == "Namespace" and isinstance(fields.get("spec", {}), dict):
+        # The API adds this finalizer when creating a Namespace. Canonicalize
+        # only that built-in default; retain custom finalizers and other fields
+        # so unexpected changes still fail the pinned-object check.
+        spec = dict(fields.get("spec", {}))
+        if spec.get("finalizers") == ["kubernetes"]:
+            spec.pop("finalizers")
+        if spec:
+            fields["spec"] = spec
+        else:
+            fields.pop("spec", None)
+    return fields
 
 
 def _digest(body):

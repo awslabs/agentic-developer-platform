@@ -171,3 +171,22 @@ Read-only `/authority` and `/provider-preflight` calls retry a transient HTTP
 502, 503 or 504 once, refreshing and signing the workload identity again after a
 bounded delay within the existing total deadline. Authorization refusals,
 credential issuance and mutation requests remain non-retrying.
+
+
+## A retained namespace after temporary authority was revoked
+
+`bootstrap-retained-namespace-v1` accounts for a durable namespace creation intent
+whose acknowledgement failed validation. It is distinct from the pre-namespace
+boundary. The exact source image must be qualified through the namespace grant;
+all earlier temporary registrar grants must be positively revoked and all later
+grant/component progress must be absent. The resource-lifetime namespace intent,
+full plan hash and full progress hash remain in the immutable recovery receipt.
+
+The collector uses `collect_revoked(..., retained_namespace=True)` and Gateway
+independently reconstructs the same snapshot. Harness records that bootstrap
+components started. The original artifact, operation, approval, attempt count and
+fences are preserved. No namespace is deleted or relabeled. On retry the normal
+bootstrap acquisition reads any existing namespace and verifies its workspace and
+admission labels before adopting it; retained resources are never claimed to be
+absent. A mismatched namespace refuses the bootstrap. This path does not cover
+later RBAC grants, CRDs, workloads or registration.

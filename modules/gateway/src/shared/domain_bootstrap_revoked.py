@@ -5,6 +5,8 @@ import json
 import re
 
 KIND = "bootstrap-pre-namespace-revoked-v1"
+NAMESPACE_KIND = "bootstrap-retained-namespace-v1"
+KINDS = {KIND, NAMESPACE_KIND}
 KEYS = {"registrar-entry", "registrar-policy"}
 
 
@@ -17,8 +19,17 @@ def require(value):
         raise ValueError("pre-namespace bootstrap revocation is unproven")
 
 
-def journal_identity(row, *, complete):
+def journal_identity(row, *, complete, retained_namespace=False):
     plan, progress = json.loads(row["plan_json"]), json.loads(row["progress_json"])
+    original_progress = progress
+    namespace_status = None
+    if retained_namespace:
+        require(complete)
+        namespace_status = progress.get("workspace-namespace")
+        # The resource outlives temporary authority. Preserve its intent honestly;
+        # retry re-observes and validates it through normal namespace adoption.
+        require(namespace_status == {"phase": "grant_intent"})
+        progress = {k: v for k, v in progress.items() if k != "workspace-namespace"}
     require(row["revoked"] is complete)
     require(progress.get("phase") == ("revoked" if complete else "revoking"))
     require(set(progress) == KEYS | {"phase"} | ({"complete"} if complete else set()))
@@ -46,6 +57,8 @@ def journal_identity(row, *, complete):
         and namespace.get("kind") == "kubernetes"
         and namespace.get("body", {}).get("kind") == "Namespace"
     )
+    if retained_namespace:
+        require(namespace.get("lifetime") == "resource" and namespace.get("actor") == "registrar")
     require(len({g.get("key") for g in grants}) == len(grants))
     require(all(g.get("generation") == row["generation"] and g.get("cluster_arn") == row["cluster_arn"] for g in grants))
     stem = "sp-bootstrap-" + row["generation"][:24]
@@ -85,7 +98,8 @@ def journal_identity(row, *, complete):
         **{k: row[k] for k in ("operation_id", "org_id", "workspace_id", "cluster_arn", "generation", "claim")},
         "plan_sha256": digest(plan),
         "prefix": [entry, policy],
-        **({"revoked_progress_sha256": digest(progress)} if complete else {}),
+        **({"revoked_progress_sha256": digest(original_progress)} if complete else {}),
+        **({"retained_namespace": {"grant": namespace, "progress": namespace_status}} if retained_namespace else {}),
     }
 
 
@@ -94,12 +108,12 @@ def retained_identity(row):
 
     progress = json.loads(row["progress_json"])
     if "registrar-policy" in progress:
-        return journal_identity(row, complete=True)
+        return journal_identity(row, complete=True, retained_namespace="workspace-namespace" in progress)
     return denied_identity(row, complete=True)
 
 
 def validate_revoked(value):
-    require(value.get("evidence_kind") == KIND)
+    require(value.get("evidence_kind") in KINDS)
     require(not {"denied_grant", "retained_revocation", "denial_source_hashes", "attempt_extension"}.intersection(value))
     revoked = value.get("revoked_bootstrap", {})
     require(set(revoked) == {"journals", "current_generation", "predecessor"})
@@ -112,6 +126,22 @@ def validate_revoked(value):
         require(all(journal.get(k) == value[k] for k in ("operation_id", "org_id", "workspace_id")))
         require(all(re.fullmatch(r"[a-f0-9]{64}", journal.get(k, "")) for k in ("generation", "claim", "plan_sha256")))
         require(journal.get("cluster_arn"))
+    namespaces = [j for j in journals if "retained_namespace" in j]
+    require(bool(namespaces) is (value["evidence_kind"] == NAMESPACE_KIND))
+    for journal in namespaces:
+        retained = journal["retained_namespace"]
+        require(set(retained) == {"grant", "progress"} and retained["progress"] == {"phase": "grant_intent"})
+        grant = retained["grant"]
+        require(
+            grant.get("key") == "workspace-namespace"
+            and grant.get("kind") == "kubernetes"
+            and grant.get("lifetime") == "resource"
+            and grant.get("actor") == "registrar"
+            and grant.get("generation") == journal["generation"]
+            and grant.get("cluster_arn") == journal["cluster_arn"]
+            and grant.get("body", {}).get("kind") == "Namespace"
+            and grant["body"].get("apiVersion") == "v1"
+        )
     if revoked["current_generation"] is not None:
         current = next(j for j in journals if j["generation"] == revoked["current_generation"])
         require(re.fullmatch(r"[a-f0-9]{64}", current.get("revoked_progress_sha256", "")))

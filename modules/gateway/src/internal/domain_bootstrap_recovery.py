@@ -16,9 +16,9 @@ from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import journal_identity, match_revoked
 from src.shared.domain_bootstrap_recovery import IDENTITY, record_id, validate
 from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
-from src.shared.domain_bootstrap_revoked import KIND as REVOKED_KIND
+from src.shared.domain_bootstrap_revoked import KINDS as REVOKED_KINDS
+from src.shared.domain_bootstrap_revoked import NAMESPACE_KIND, retained_identity
 from src.shared.domain_bootstrap_revoked import journal_identity as registrar_identity
-from src.shared.domain_bootstrap_revoked import retained_identity
 from src.shared.domain_provider_contract import digest, reserved
 from src.shared.models.audit import AuditLog
 
@@ -142,7 +142,7 @@ def read_evidence(identity):
     return value
 
 
-async def registrar_snapshot(binding, operation, source_key, source_fence, *, complete=True):
+async def registrar_snapshot(binding, operation, source_key, source_fence, *, complete=True, retained_namespace=False):
     """Account for every retained journal and at most one new registrar prefix."""
     request = harness("identity").decode_payload(operation["request_payload"])
     async with operation_connect(binding) as connection:
@@ -199,7 +199,7 @@ async def registrar_snapshot(binding, operation, source_key, source_fence, *, co
                     identity = retained_identity(row)
                     require(identity == old[row["generation"]])
                 else:
-                    identity = registrar_identity(row, complete=complete)
+                    identity = registrar_identity(row, complete=complete, retained_namespace=retained_namespace)
                 actual.append(identity)
             require({r["generation"] for r in rows}.issuperset(old))
             require(
@@ -286,9 +286,11 @@ async def untouched(binding, operation, request, evidence=None):
         # positively revoked journal independently qualified by the owner.
         denied = evidence is not None and evidence["evidence_kind"] == DENIED_KIND
         retained = evidence is not None and evidence["evidence_kind"] == RETAINED_KIND
-        registrar = evidence is not None and evidence["evidence_kind"] == REVOKED_KIND
+        registrar = evidence is not None and evidence["evidence_kind"] in REVOKED_KINDS
         if registrar:
-            snapshot = await registrar_snapshot(binding, operation, evidence["source_key"], evidence["source_fence"])
+            snapshot = await registrar_snapshot(
+                binding, operation, evidence["source_key"], evidence["source_fence"], retained_namespace=evidence["evidence_kind"] == NAMESPACE_KIND
+            )
             require(snapshot["revoked_bootstrap"] == evidence["revoked_bootstrap"])
         elif denied or retained:
             rows = await connection.fetch("SELECT * FROM workspace_bootstrap_authority WHERE workspace_id::text=$1", operation["workspace_id"])
@@ -419,7 +421,7 @@ async def prove(db, store, binding, operation, lease, call):
     require(await run_in_threadpool(read_authority, credential[0]) == authority)
     require(await untouched(binding, operation, request, evidence) == artifact_digest)
     denied = evidence["evidence_kind"] == DENIED_KIND
-    registrar = evidence["evidence_kind"] == REVOKED_KIND
+    registrar = evidence["evidence_kind"] in REVOKED_KINDS
     created = registrar and evidence["revoked_bootstrap"]["current_generation"] is not None
     return {
         "evidence_kind": evidence["evidence_kind"],
@@ -432,7 +434,7 @@ async def prove(db, store, binding, operation, lease, call):
                 "revoked_bootstrap": evidence["revoked_bootstrap"],
                 "bootstrap_grants_created": created,
                 "bootstrap_journal_revoked": True,
-                "bootstrap_components_started": False,
+                "bootstrap_components_started": evidence["evidence_kind"] == NAMESPACE_KIND,
             }
             if registrar
             else {}

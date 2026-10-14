@@ -128,6 +128,21 @@ QUALIFIED_SOURCES["sha256:9b77966b012974cd2610d1dc45ed1faaf2ebb33b2e68a7ba09d7c1
 }
 
 
+# Attempt 8 durably recorded namespace intent, then rejected Kubernetes' built-in
+# namespace finalizer. Exact stopped-image files were checked offline against
+# e0bfee9c. No grant after the namespace can run until its identity is verified.
+QUALIFIED_SOURCES["sha256:042f6e3dbb6e7ac7336b0bab10e9b6992ae2e7b343add2d2984a71a1e0916adc"] = {
+    "revision": "e0bfee9ca6577a8db2ab51124f91d71f50254c50",
+    "registrar_prefix": True,
+    "namespace_prefix": True,
+    "hashes": {
+        **QUALIFIED_SOURCES["sha256:9b77966b012974cd2610d1dc45ed1faaf2ebb33b2e68a7ba09d7c1c8883b4827"]["hashes"],
+        "workspace_provisioning/cluster_clients.py": "bfa0964c8e07e83347aa2e643965080e3945a136bf8234ed8b0a3cfed76b75bd",
+        "workspace_bootstrap/superplane_bootstrap/kube_grants.py": "45618489bc598c53304016c4599310cfb923119b0ed1760342009059b25aed6a",
+    },
+}
+
+
 def qualified_source(image):
     return QUALIFIED_SOURCES.get(image.rsplit("@", 1)[-1])
 

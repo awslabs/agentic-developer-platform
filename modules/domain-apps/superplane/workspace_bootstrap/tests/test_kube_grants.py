@@ -222,3 +222,42 @@ def test_other_cluster_grant_refuses_before_provider_io(grants):
     with pytest.raises(BootstrapRefused, match="different cluster"):
         backend.create({**spec, "cluster_arn": "arn:other"})
     assert api.body is None
+
+
+def test_namespace_server_defaults_preserve_pinned_identity(grants):
+    backend, api, spec = grants
+    spec = deepcopy(spec)
+    spec["body"] = {
+        "apiVersion": "v1",
+        "kind": "Namespace",
+        "metadata": spec["body"]["metadata"],
+    }
+    backend.client.resources.get = lambda **kwargs: api
+    create = api.create
+
+    def defaulted_create(body):
+        create(body)
+        api.body["spec"] = {"finalizers": ["kubernetes"]}
+        api.body["status"] = {"phase": "Active"}
+        return deepcopy(api.body)
+
+    api.create = defaulted_create
+    identity = backend.create(spec)
+    assert backend.observe(spec) == identity
+    backend.verify(spec, identity)
+    assert "spec" not in spec["body"]
+
+    api.body["spec"]["finalizers"].append("example.com/custom")
+    with pytest.raises(BootstrapRefused, match="different ownership or permissions"):
+        backend.verify(spec, backend.observe(spec))
+
+
+def test_namespace_empty_and_default_spec_have_same_digest():
+    from superplane_bootstrap.kube_grants import _digest
+
+    body = {"apiVersion": "v1", "kind": "Namespace", "metadata": {}}
+    assert _digest(body) == _digest({**body, "spec": {}})
+    assert _digest(body) == _digest(
+        {**body, "spec": {"finalizers": ["kubernetes"]}}
+    )
+    assert _digest(body) != _digest({**body, "spec": {"unexpected": True}})

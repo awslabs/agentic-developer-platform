@@ -42,6 +42,7 @@ def collect_revoked(
     *,
     read_snapshot,
     read_expiry,
+    retained_namespace=False,
     **source_options,
 ):
     before, expiry = read_snapshot(), read_expiry()
@@ -55,7 +56,8 @@ def collect_revoked(
     )
     schema = revoked_contract()
     evidence.update(
-        evidence_kind=schema.KIND, revoked_bootstrap=before["revoked_bootstrap"]
+        evidence_kind=schema.NAMESPACE_KIND if retained_namespace else schema.KIND,
+        revoked_bootstrap=before["revoked_bootstrap"],
     )
     schema.validate_revoked(evidence)
     rows = before["journals"]

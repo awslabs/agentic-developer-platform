@@ -8,8 +8,8 @@ from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import validate_denial
 from src.shared.domain_bootstrap_retained import KIND as RETAINED_KIND
 from src.shared.domain_bootstrap_retained import validate_retained
-from src.shared.domain_bootstrap_revoked import KIND as REVOKED_KIND
-from src.shared.domain_bootstrap_revoked import validate_revoked
+from src.shared.domain_bootstrap_revoked import KINDS as REVOKED_KINDS
+from src.shared.domain_bootstrap_revoked import NAMESPACE_KIND, validate_revoked
 from src.shared.domain_provider_contract import digest
 
 IDENTITY = ("org_id", "workspace_id", "operation_id", "plan_digest", "source_key", "source_fence")
@@ -25,7 +25,7 @@ def validate(value):
     expiry = datetime.fromisoformat(value["expires_at"])
     if (
         value.get("version") != 1
-        or value.get("evidence_kind") not in {"bootstrap-journal-barrier-v1", DENIED_KIND, RETAINED_KIND, REVOKED_KIND}
+        or value.get("evidence_kind") not in {"bootstrap-journal-barrier-v1", DENIED_KIND, RETAINED_KIND, *REVOKED_KINDS}
         or value.get("record_id") != record_id(value)
         or checked.tzinfo is None
         or expiry.tzinfo is None
@@ -56,9 +56,11 @@ def validate(value):
         )
     ):
         raise ValueError("bootstrap source boundary is unavailable or expired")
-    if value["evidence_kind"] == REVOKED_KIND:
+    if value["evidence_kind"] in REVOKED_KINDS:
         if source.get("registrar_prefix") is not True:
             raise ValueError("source lacks registrar prefix qualification")
+        if value["evidence_kind"] == NAMESPACE_KIND and source.get("namespace_prefix") is not True:
+            raise ValueError("source lacks retained namespace qualification")
         validate_revoked(value)
     elif "revoked_bootstrap" in value:
         raise ValueError("revoked bootstrap grants require their distinct boundary")

@@ -179,7 +179,10 @@ async def active_call_rows(connection, operation_id, rows):
 
 def bootstrap_no_effects(proof):
     """The denied boundary records a mutation attempt honestly, never as unstarted."""
-    if proof.get("evidence_kind") == "bootstrap-pre-namespace-revoked-v1":
+    if proof.get("evidence_kind") in {
+        "bootstrap-pre-namespace-revoked-v1",
+        "bootstrap-retained-namespace-v1",
+    }:
         owner = proof.get("owner_evidence", {})
         revoked = proof.get("revoked_bootstrap", {})
         if not isinstance(owner, dict) or not isinstance(revoked, dict):
@@ -195,7 +198,10 @@ def bootstrap_no_effects(proof):
             and proof.get("bootstrap_mutations_started") is (generation is not None)
             and proof.get("bootstrap_grants_created") is (generation is not None)
             and proof.get("bootstrap_journal_revoked") is True
-            and proof.get("bootstrap_components_started") is False
+            and proof.get("bootstrap_components_started")
+            is (proof["evidence_kind"] == "bootstrap-retained-namespace-v1")
+            and any("retained_namespace" in j for j in journals)
+            is (proof["evidence_kind"] == "bootstrap-retained-namespace-v1")
             and not {
                 "denied_grant",
                 "retained_revocation",
@@ -314,13 +320,19 @@ def bootstrap_journals(proof):
         ]
     if kind == "bootstrap-retained-revocation-barrier-v1":
         return [proof["retained_revocation"]["journal"]]
-    if kind == "bootstrap-pre-namespace-revoked-v1":
+    if kind in {
+        "bootstrap-pre-namespace-revoked-v1",
+        "bootstrap-retained-namespace-v1",
+    }:
         return proof["revoked_bootstrap"]["journals"]
     raise OperationRefused("bootstrap journal history is unavailable")
 
 
 def bootstrap_revoked_predecessor(proof, prior):
-    if proof.get("evidence_kind") != "bootstrap-pre-namespace-revoked-v1":
+    if proof.get("evidence_kind") not in {
+        "bootstrap-pre-namespace-revoked-v1",
+        "bootstrap-retained-namespace-v1",
+    }:
         return
     if not bootstrap_no_effects(proof):
         raise OperationRefused("bootstrap registrar revocation is unproven")
@@ -877,7 +889,12 @@ async def recover_uncredentialed(
                 idempotency_key=call["idempotency_key"],
                 outcome=CallOutcome.FAILED,
                 detail=(
-                    "Protected owner verified native revocation before any "
+                    "Protected owner verified revoked temporary authority and retained "
+                    "namespace intent; normal bootstrap must observe and validate the "
+                    "namespace before continuing; all history is retained"
+                    if recovery_scope == "unstarted-bootstrap"
+                    and proof.get("evidence_kind") == "bootstrap-retained-namespace-v1"
+                    else "Protected owner verified native revocation before any "
                     "namespace intent; all bootstrap journals and created-grant "
                     "history are retained"
                     if recovery_scope == "unstarted-bootstrap"

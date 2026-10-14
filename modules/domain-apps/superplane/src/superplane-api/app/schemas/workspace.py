@@ -3,6 +3,7 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -80,6 +81,21 @@ class CreateWorkspaceRequest(BaseModel):
         return self
 
 
+class ProvisioningStep(BaseModel):
+    id: str
+    label: str
+    state: Literal["pending", "running", "waiting", "completed", "failed", "paused", "unknown"]
+
+
+class ProvisioningProgress(BaseModel):
+    steps: list[ProvisioningStep]
+    completed: int
+    total: int
+    current_step: str | None
+    message: str
+    observed_at: datetime
+
+
 class WorkspaceResponse(BaseModel):
     """Single workspace representation."""
 
@@ -97,6 +113,7 @@ class WorkspaceResponse(BaseModel):
     cloud_provider: str | None = None
     provisioning_operation_id: str | None = None
     operation_state: str | None = None
+    provisioning_progress: ProvisioningProgress | None = None
     is_default: bool = Field(
         default=False, description="Platform default workspace (not deletable via CLI)"
     )

@@ -527,6 +527,7 @@ async def get_workspace(
     workspace_id: uuid.UUID,
     org_id: uuid.UUID = Depends(get_current_org),
     db: AsyncSession = Depends(get_session),
+    request: Request = None,
 ) -> WorkspaceResponse:
     """Get workspace details including cluster health from last heartbeat."""
     result = await db.execute(
@@ -554,7 +555,19 @@ async def get_workspace(
     account = await db.scalar(select(CloudAccount).where(
         CloudAccount.id == workspace.aws_account_id, CloudAccount.org_id == org_id
     )) if workspace.aws_account_id else None
-    return _workspace_to_response(workspace, cluster, account)
+    response = _workspace_to_response(workspace, cluster, account)
+    composition = getattr(request.app.state, "trust_composition", None) if request else None
+    if composition is not None and workspace.provisioning_operation_id:
+        from app.services.provisioning_progress import read_progress
+        from app.schemas.workspace import ProvisioningProgress
+
+        try:
+            response.provisioning_progress = ProvisioningProgress.model_validate(
+                await read_progress(composition, workspace)
+            )
+        except Exception:
+            logger.exception("Workspace provisioning progress unavailable for %s", workspace.id)
+    return response
 
 
 @router.get("/{workspace_id}/provider-authority")

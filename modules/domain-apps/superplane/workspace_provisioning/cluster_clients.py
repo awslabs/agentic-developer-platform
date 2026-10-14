@@ -1,7 +1,8 @@
 """Explicit EKS-derived Kubernetes transport; no ambient kubeconfig or proxy state."""
 
 import base64
-import json
+from datetime import UTC, datetime, timedelta
+from threading import Lock
 
 from .artifacts import canonical
 from .credentials import assume_session
@@ -82,27 +83,52 @@ def kubernetes_client(process, outputs, *, name):
     configuration.verify_ssl = True
     configuration.proxy = None
     configuration.api_key_prefix["authorization"] = "Bearer"
+    configuration.api_key_prefix["BearerToken"] = "Bearer"
+    token_lock = Lock()
+    cached_token = None
+    refresh_at = datetime.min.replace(tzinfo=UTC)
 
     def refresh(selected):
+        nonlocal cached_token, refresh_at
+        # Every request still checks its current operation authority. Signing a
+        # token uses the already scoped SDK session, without an AWS CLI process
+        # and its separate credential bridge for every discovery request.
         process.verify()
-        result = json.loads(
-            process.checked(
-                [
-                    "aws",
-                    "eks",
-                    "get-token",
-                    "--region",
-                    outputs["aws_region"],
-                    "--cluster-name",
-                    outputs["cluster_name"],
-                ]
-            )
-        )
-        token = result["status"]["token"]
-        if not isinstance(token, str) or not token.startswith("k8s-aws-v1."):
-            raise LifecycleRefused("EKS did not supply a scoped Kubernetes token")
-        selected.api_key["authorization"] = token
-        process.verify()
+        with token_lock:
+            now = datetime.now(UTC)
+            if cached_token is None or now >= refresh_at:
+                from botocore.signers import RequestSigner
+
+                credentials = process.session.get_credentials()
+                if credentials is None:
+                    raise LifecycleRefused("scoped Kubernetes credentials are unavailable")
+                # Trigger the session's normal refresh before checking its expiry.
+                credentials.get_frozen_credentials()
+                expiry = getattr(credentials, "_expiry_time", None)
+                if expiry is None or expiry.tzinfo is None or expiry <= now:
+                    raise LifecycleRefused("expiring Kubernetes credentials are required")
+                sts = process.session.client(
+                    "sts", region_name=outputs["aws_region"],
+                    endpoint_url=f"https://sts.{outputs['aws_region']}.amazonaws.com",
+                )
+                signer = RequestSigner(
+                    sts.meta.service_model.service_id,
+                    outputs["aws_region"], "sts", "v4", credentials, sts.meta.events,
+                )
+                url = signer.generate_presigned_url(
+                    {
+                        "method": "GET",
+                        "url": sts.meta.endpoint_url.rstrip("/") + "/?Action=GetCallerIdentity&Version=2011-06-15",
+                        "body": {},
+                        "headers": {"x-k8s-aws-id": outputs["cluster_name"]},
+                        "context": {},
+                    },
+                    region_name=outputs["aws_region"], expires_in=60, operation_name="",
+                )
+                process.verify()
+                cached_token = "k8s-aws-v1." + base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
+                refresh_at = min(now + timedelta(minutes=14), expiry) - timedelta(seconds=60)
+            selected.api_key["authorization"] = cached_token
 
     configuration.refresh_api_key_hook = refresh
 

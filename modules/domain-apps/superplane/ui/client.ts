@@ -315,6 +315,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * than left `undefined`, so a caller cannot accidentally distinguish "absent"
  * from "not provided by this server version" when the distinction is meaningless.
  */
+function parseProvisioningProgress(raw: unknown): WorkspaceSummary['provisioning_progress'] {
+  if (!isRecord(raw) || !Array.isArray(raw.steps) || raw.steps.length === 0 || raw.steps.length > 20 ||
+      typeof raw.message !== 'string' || typeof raw.observed_at !== 'string' ||
+      !Number.isFinite(Date.parse(raw.observed_at)) ||
+      !(raw.current_step === null || typeof raw.current_step === 'string')) return null;
+  const states = ['pending', 'running', 'waiting', 'completed', 'failed', 'paused', 'unknown'];
+  if (!raw.steps.every((step) => isRecord(step) && typeof step.id === 'string' &&
+      typeof step.label === 'string' && states.includes(step.state as string))) return null;
+  const steps = raw.steps as NonNullable<WorkspaceSummary['provisioning_progress']>['steps'];
+  if (new Set(steps.map((step) => step.id)).size !== steps.length ||
+      raw.total !== steps.length || raw.completed !== steps.filter((step) => step.state === 'completed').length ||
+      (raw.current_step !== null && !steps.some((step) => step.id === raw.current_step))) return null;
+  return { steps, completed: raw.completed as number, total: raw.total as number,
+    current_step: raw.current_step as string | null, message: raw.message, observed_at: raw.observed_at };
+}
+
 export function parseWorkspace(raw: unknown): WorkspaceSummary | null {
   if (!isRecord(raw)) return null;
   const id = raw.id;
@@ -325,6 +341,7 @@ export function parseWorkspace(raw: unknown): WorkspaceSummary | null {
   }
   return {
     id,
+    provisioning_progress: parseProvisioningProgress(raw.provisioning_progress),
     org_id: typeof raw.org_id === 'string' ? raw.org_id : '',
     name,
     display_name: typeof raw.display_name === 'string' ? raw.display_name : name,

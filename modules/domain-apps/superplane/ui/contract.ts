@@ -308,7 +308,17 @@ export function resolvePath(
  * at all. `last_heartbeat` is the observation *time*, kept so the UI can say how
  * stale a reading is instead of presenting it as current.
  */
+export interface ProvisioningProgress {
+  steps: { id: string; label: string; state: 'pending' | 'running' | 'waiting' | 'completed' | 'failed' | 'paused' | 'unknown' }[];
+  completed: number;
+  total: number;
+  current_step: string | null;
+  message: string;
+  observed_at: string;
+}
+
 export interface WorkspaceSummary {
+  provisioning_progress?: ProvisioningProgress | null;
   account_id?: string | null;
   requested_region?: string | null;
   cluster_name?: string | null;
