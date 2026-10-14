@@ -30,6 +30,15 @@ from .review_evidence import ReviewEvidence
 async def _app_review_opinion(
     client: httpx.AsyncClient, *, token: str, repo: str, pr_number: int, app_id: int, head: str
 ) -> tuple[bool | None, str | None, str | None]:
+    approval, state, updated_at, _login = await _app_review_opinion_with_login(
+        client, token=token, repo=repo, pr_number=pr_number, app_id=app_id, head=head
+    )
+    return approval, state, updated_at
+
+
+async def _app_review_opinion_with_login(
+    client: httpx.AsyncClient, *, token: str, repo: str, pr_number: int, app_id: int, head: str
+) -> tuple[bool | None, str | None, str | None, str | None]:
     """Latest Codex verdict published by the tenant's App, including a shared author.
 
     GitHub disallows formal self-approval. Authenticate the existing reviewer
@@ -39,6 +48,7 @@ async def _app_review_opinion(
     """
     latest = None
     latest_state = None
+    latest_login = None
     latest_key = ("", 0)
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
     for page in range(1, 11):
@@ -66,6 +76,7 @@ async def _app_review_opinion(
             if key <= latest_key:
                 continue
             latest_key = key
+            latest_login = (comment.get("user") or {}).get("login")
             match = re.match(
                 r"\A## agent-codex-reviewer — (APPROVE|FIXES PUSHED AND APPROVED)\n\n"
                 r"\*\*Reviewed head:\*\* `([0-9a-f]{40})`\n\*\*Blockers:\*\* 0\n\*\*Engine:\*\* [^\n]+\n",
@@ -82,7 +93,7 @@ async def _app_review_opinion(
                 else "unverified"
             )
         if "next" not in response.links:
-            return latest, latest_state, latest_key[0] or None
+            return latest, latest_state, latest_key[0] or None, latest_login
     raise RuntimeError("GitHub reviewer comment pagination exceeded the evidence bound")
 
 
@@ -163,8 +174,9 @@ class GitHubEvidenceSource:
                 app_approval = None
                 app_review_state = None
                 app_review_updated_at = None
+                app_login = None
                 if record and not payload.get("errors"):
-                    app_approval, app_review_state, app_review_updated_at = await _app_review_opinion(
+                    app_approval, app_review_state, app_review_updated_at, app_login = await _app_review_opinion_with_login(
                         client, token=token, repo=repo, pr_number=pr_number, app_id=app_id, head=record.get("headRefOid") or ""
                     )
             if payload.get("errors"):
@@ -191,6 +203,15 @@ class GitHubEvidenceSource:
                     # A later contrary opinion withdraws an earlier approval,
                     # including when the later review describes another head.
                     latest[author] = state if ((review.get("commit") or {}).get("oid") or "") == head else "STALE"
+            # Which current-head change requests come from someone other than the
+            # tenant's own reviewer App. GitHub refuses to dismiss a review on a
+            # merged PR, so the App's standing CI snapshot would otherwise outlive the
+            # engine's recorded approval of the exact merged head forever (#7639).
+            app_actor = (app_login or "").lower().removesuffix("[bot]")
+            app_requested_changes = bool(app_actor) and latest.get(app_actor) == "CHANGES_REQUESTED"
+            foreign_changes_requested = any(
+                state == "CHANGES_REQUESTED" and not (app_actor and author == app_actor) for author, state in latest.items()
+            ) or (record.get("reviewDecision") == "CHANGES_REQUESTED" and not app_requested_changes)
             review_approved = (
                 not (reviews.get("pageInfo") or {}).get("hasPreviousPage", False)
                 and (app_approval is True or "APPROVED" in latest.values())
@@ -228,6 +249,7 @@ class GitHubEvidenceSource:
                 provider_pr_node_id=record.get("id"),
                 checks_state=rollup.get("state") or "MISSING",
                 review_state=review_state,
+                foreign_changes_requested=foreign_changes_requested,
                 review_updated_at=(
                     max(review_times, default=None)
                     if review_times_complete and not (reviews.get("pageInfo") or {}).get("hasPreviousPage", False)

@@ -77,7 +77,7 @@ class DeploymentEvidenceTests(unittest.TestCase):
                 "region": "us-east-1",
                 "resource_kind": "agentcore-gateway",
                 "resource_id": GATEWAY_ARN,
-                "inputs": {"environment": "dev", "mode": "release"},
+                "inputs": {"environment": "dev", "mode": "release", "manual_source_revision": ""},
                 "correlation": "",
             },
         )

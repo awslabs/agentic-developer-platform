@@ -117,3 +117,65 @@ class WorkerRolloutTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+
+class ConflictingFake(Fake):
+    """The first patch loses the optimistic lock, as a reconciling DaemonSet does."""
+
+    def __init__(self, failures):
+        super().__init__()
+        self.failures = failures
+        self.gets = 0
+        self.worker['spec']['jobTargetRef']['template']['spec']['containers'][0]['name'] = 'agent-worker'
+
+    def get(self, namespace, kind, name):
+        self.gets += 1
+        return super().get(namespace, kind, name)
+
+    def patch(self, namespace, kind, obj, changes):
+        if self.failures:
+            self.failures -= 1
+            raise m.subprocess.CalledProcessError(1, ['kubectl', 'patch'])
+        super().patch(namespace, kind, obj, changes)
+
+
+class PatchConflictTests(unittest.TestCase):
+    def test_lost_optimistic_lock_is_retried_with_a_fresh_read(self):
+        rollout = ConflictingFake(failures=2)
+        with patch.object(m.time, 'sleep'):
+            rollout.image('scaledjob', 'agent-scaledjob', 'agent-worker', REGISTRY + '@' + NEW)
+        self.assertEqual(rollout.gets, 3)
+        self.assertEqual([e for e in rollout.events if e[0] == 'patch'][0][1], 'scaledjob')
+
+    def test_persistent_conflict_still_fails(self):
+        rollout = ConflictingFake(failures=99)
+        with patch.object(m.time, 'sleep'):
+            with self.assertRaises(m.subprocess.CalledProcessError):
+                rollout.image('scaledjob', 'agent-scaledjob', 'agent-worker', REGISTRY + '@' + NEW)
+        self.assertEqual(rollout.gets, m.Rollout.PATCH_ATTEMPTS)
+
+
+class TrustBoundTests(unittest.TestCase):
+    def test_trust_keeps_new_live_and_recent_digests_only(self):
+        rollout = Fake()
+        stale = ['sha256:' + format(i, '064x') for i in range(1, 150)]
+        recent = 'sha256:' + 'd' * 64
+        now = m.datetime.now(m.timezone.utc)
+
+        def aws(*args):
+            if args[:2] == ('ecr', 'describe-images') and '--image-ids' not in args:
+                return {'imageDetails': [
+                    {'imageDigest': recent, 'imagePushedAt': now.isoformat()},
+                    {'imageDigest': stale[0], 'imagePushedAt': (now - m.timedelta(days=400)).isoformat()},
+                ]}
+            return Fake.aws(rollout, *args)
+
+        rollout.aws = aws
+        trust = rollout.bounded_trust(set(stale) | {recent, OLD, NEW}, NEW, REGISTRY + '@' + OLD)
+        self.assertIn(NEW, trust)
+        self.assertIn(OLD, trust)  # still running on the ScaledJob
+        self.assertIn(recent, trust)
+        self.assertNotIn(stale[0], trust)  # pushed outside the retention window
+        self.assertLessEqual(len(trust), m.Rollout.TRUST_MAX_ENTRIES)
+        self.assertLess(len(','.join(sorted(trust))), 8192)

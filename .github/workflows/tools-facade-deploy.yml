@@ -1,5 +1,5 @@
 name: Deploy tools façade
-run-name: ADP tools façade ${{ inputs.adp_correlation || github.sha }}
+run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || '' }}
 
 on:
   push:

@@ -125,20 +125,33 @@ for i = 1, #KEYS do
         if string.sub(fields[j], 1, 10) == 'unbounded:' then return {-2, i} end
     end
     if ARGV[3 + (i * 3)] == '1' then
+        -- The anchor marks an initialized meter; its deadline is bookkeeping,
+        -- not an expiry (the hash TTL governs the meter's lifetime).
         local anchor = redis.call('HGET', KEYS[i], '__initialized__')
         if not anchor then return {-1, i} end
         local sep = string.find(anchor, ':')
-        if not sep or tonumber(string.sub(anchor, 1, sep - 1)) ~= 0 or tonumber(string.sub(anchor, sep + 1)) <= now then
+        if not sep or tonumber(string.sub(anchor, 1, sep - 1)) ~= 0 then
             return {-1, i}
         end
         local entries = redis.call('HGETALL', KEYS[i])
+        local unsettled = {}
+        for j = 1, #entries, 2 do
+            local field = entries[j]
+            if string.sub(field, 1, 8) == 'pending:' then
+                pending_requests[string.sub(field, 9)] = true
+                unsettled[string.sub(field, 9)] = true
+            end
+        end
         for j = 1, #entries, 2 do
             local field, value = entries[j], entries[j + 1]
             local split = string.find(value, ':')
-            -- Expired/unknown usage is unavailable, never a retryable cap wait.
-            if tonumber(string.sub(value, split + 1)) <= now then return {-1, i} end
-            if string.sub(field, 1, 8) == 'pending:' then
-                pending_requests[string.sub(field, 9)] = true
+            if field ~= '__initialized__' and tonumber(string.sub(value, split + 1)) <= now then
+                -- An expired pending marker, or an expired reservation whose
+                -- outcome is still pending, is unknown usage: unavailable, never
+                -- a retryable cap wait. A retained failed bound is a known upper
+                -- bound (counted while live), so like a settled reservation it is
+                -- pruned on the next write and ignored once it ages out.
+                if string.sub(field, 1, 8) == 'pending:' or unsettled[field] then return {-1, i} end
             end
         end
     end
@@ -189,7 +202,8 @@ for i = 1, #KEYS do
     for j = 1, #entries, 2 do
         local value = entries[j + 1]
         local sep = string.find(value, ':')
-        if tonumber(string.sub(value, sep + 1)) <= now then
+        -- The anchor is never pruned: its deadline is bookkeeping, not an expiry.
+        if entries[j] ~= '__initialized__' and tonumber(string.sub(value, sep + 1)) <= now then
             redis.call('HDEL', KEYS[i], entries[j])
         end
     end
@@ -483,16 +497,28 @@ class ReservationStore:
             anchor = entries.get("__initialized__")
             if anchor is None:
                 return None
-            amount, deadline = anchor.split(":")
-            if Decimal(amount) != 0 or float(deadline) <= now:
+            amount, _deadline = anchor.split(":")
+            if Decimal(amount) != 0:
+                # The anchor's deadline is bookkeeping, not an expiry: the hash TTL
+                # governs the meter's lifetime (mirrors the Lua gate).
                 return None
+            unsettled = {field.split(":", 1)[1] for field in entries if field.startswith("pending:")}
             total = Decimal(0)
             pending = False
             for field, value in entries.items():
+                if field == "__initialized__":
+                    continue
                 amount, deadline = value.split(":")
                 cost = Decimal(amount)
-                if not cost.is_finite() or cost < 0 or float(deadline) <= now:
+                if not cost.is_finite() or cost < 0:
                     return None
+                if float(deadline) <= now:
+                    # Unknown usage stays unavailable; a settled reservation or a
+                    # retained failed bound (a known upper bound) that aged past its
+                    # TTL window is ignored (pruned on the next write).
+                    if field.startswith(("pending:", "unbounded:")) or field in unsettled:
+                        return None
+                    continue
                 total += cost
                 pending |= field.startswith("pending:")
             return ReservationSnapshot(total, pending)
@@ -516,7 +542,7 @@ class ReservationStore:
         local entry = redis.call('HGET', key, id)
         if not anchor or not entry or redis.call('HEXISTS', key, 'unbounded:' .. id) == 1 then return 0 end
         local a, d = string.match(anchor, '^([^:]+):([^:]+)$')
-        if tonumber(a) ~= 0 or not tonumber(d) or tonumber(d) <= now then return 0 end
+        if tonumber(a) ~= 0 or not tonumber(d) then return 0 end
         local amount, deadline = string.match(entry, '^([^:]+):([^:]+)$')
         if not tonumber(amount) or tonumber(amount) < 0 or not tonumber(deadline) or tonumber(deadline) <= now then return 0 end
         -- A trusted receipt that won the race must never become estimated again.
@@ -551,7 +577,7 @@ class ReservationStore:
         if not anchor or not value or redis.call('HEXISTS', key, 'unbounded:' .. id) == 1 then return 0 end
         local a, d = string.match(anchor, '^([^:]+):([^:]+)$')
         local amount, deadline = string.match(value, '^([^:]+):([^:]+)$')
-        if tonumber(a) ~= 0 or not tonumber(d) or tonumber(d) <= now
+        if tonumber(a) ~= 0 or not tonumber(d)
           or not tonumber(amount) or tonumber(amount) < 0 or not tonumber(deadline) or tonumber(deadline) <= now then return 0 end
         if redis.call('HEXISTS', key, 'pending:' .. id) == 0 and redis.call('HEXISTS', key, 'bounded:' .. id) == 0 then return 0 end
         redis.call('HSET', key, id, ARGV[2] .. ':' .. deadline)
@@ -608,7 +634,7 @@ class ReservationStore:
         local marker = redis.call('HGET', key, 'pending:' .. id)
         if not anchor or not entry or not marker or redis.call('HEXISTS', key, 'unbounded:' .. id) == 1 then return 0 end
         local a, d = string.match(anchor, '^([^:]+):([^:]+)$')
-        if tonumber(a) ~= 0 or not tonumber(d) or tonumber(d) <= now then return 0 end
+        if tonumber(a) ~= 0 or not tonumber(d) then return 0 end
         local amount, deadline = string.match(entry, '^([^:]+):([^:]+)$')
         if not tonumber(amount) or tonumber(amount) < 0 or not tonumber(deadline) or tonumber(deadline) <= now then return 0 end
         local _, marker_deadline = string.match(marker, '^([^:]+):([^:]+)$')

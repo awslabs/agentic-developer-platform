@@ -78,9 +78,11 @@ resource "aws_bedrockagentcore_gateway" "tools" {
   protocol_configuration {
     mcp {
       search_type = "SEMANTIC"
-      session_configuration {
-        session_timeout_in_seconds = 900
-      }
+      # No MCP session configuration: the façade signs every request with a
+      # per-call assertion and the interceptor binds it to exactly that
+      # tools/list or tools/call. A stateful gateway would demand an
+      # `initialize` handshake and an Mcp-Session-Id header on every call,
+      # which neither the façade nor the interceptor contract models.
       streaming_configuration {
         enable_response_streaming = true
       }

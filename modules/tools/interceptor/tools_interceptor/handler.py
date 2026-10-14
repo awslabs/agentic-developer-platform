@@ -125,6 +125,14 @@ def handler(event, context):
             return _deny(request, reason)
         if response:
             gateway_response = mcp["gatewayResponse"]
+            if gateway_response.get("isStreamingResponse") is True and gateway_response.get("body") is None:
+                # Streaming: the first response event carries only the HTTP
+                # envelope (statusCode, headers); every JSON-RPC frame follows in
+                # later invocations, each bound and stamped below. Pass the
+                # envelope through unchanged — there is no payload to inspect.
+                LOGGER.info("Tool interceptor response envelope allowed: receipt=%s method=%s", claims["receipt_id"], claims.get("method"))
+                transformed = {field: gateway_response[field] for field in ("statusCode", "headers") if field in gateway_response}
+                return {"interceptorOutputVersion": "1.0", "mcp": {"transformedGatewayResponse": transformed}}
             body = gateway_response["body"]
             if (gateway_response.get("statusCode") == 403
                     and claims["tool"].startswith("knowledge___")
@@ -176,5 +184,16 @@ def handler(event, context):
             "transformedGatewayRequest": {"body": body}
         }}
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError, RuntimeError, BotoCoreError, ClientError) as exc:
-        LOGGER.info("Tool interceptor refused %s phase: %s", "response" if "gatewayResponse" in mcp else "request", type(exc).__name__)
+        gateway_response = mcp.get("gatewayResponse")
+        if isinstance(gateway_response, dict):
+            # Shape only — never the payload: lets an operator see which response
+            # contract the gateway used when a refusal is unexpected.
+            body = gateway_response.get("body")
+            LOGGER.info(
+                "Tool interceptor refused response phase: %s status=%s streaming=%s response_keys=%s body=%s",
+                type(exc).__name__, gateway_response.get("statusCode"), gateway_response.get("isStreamingResponse"),
+                sorted(gateway_response.keys()), sorted(body.keys()) if isinstance(body, dict) else type(body).__name__,
+            )
+        else:
+            LOGGER.info("Tool interceptor refused request phase: %s", type(exc).__name__)
         return _deny(request, "untrusted_assertion")

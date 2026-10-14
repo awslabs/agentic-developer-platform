@@ -353,3 +353,22 @@ def test_request_phase_with_null_gateway_response_is_forwarded(kms, monkeypatch)
     event["mcp"]["gatewayResponse"] = None
     result = handler(event, None)["mcp"]
     assert result == {"transformedGatewayRequest": {"body": event["mcp"]["gatewayRequest"]["body"]}}
+
+
+def test_streaming_envelope_without_body_passes_through(kms, monkeypatch):
+    # Live gateways with response streaming deliver a first RESPONSE event that
+    # has statusCode/headers but no body; the frames follow in later events.
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("response.json")
+    event["mcp"]["gatewayResponse"] = {
+        "statusCode": 200, "headers": {"Mcp-Session-Id": "s-1"}, "isStreamingResponse": True,
+        "httpMethod": "POST", "path": "/mcp",
+    }
+    response = handler(event, None)["mcp"]["transformedGatewayResponse"]
+    assert response == {"statusCode": 200, "headers": {"Mcp-Session-Id": "s-1"}}
+    event["mcp"]["gatewayResponse"] = {"isStreamingResponse": True, "body": {
+        "jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "found"}]},
+    }}
+    frame = handler(event, None)["mcp"]["transformedGatewayResponse"]
+    assert set(frame) == {"body"}
+    assert frame["body"]["result"]["_meta"]["adp_receipt_id"] == "receipt-1"

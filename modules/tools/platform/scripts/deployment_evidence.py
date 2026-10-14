@@ -56,8 +56,13 @@ def _release(env):
 def context(env, read):
     source, revision, correlation, identity = _identity(env)
     environment, mode = env["INPUT_ENVIRONMENT"], env["INPUT_MODE"]
+    # The engine compares these inputs with every workflow_dispatch input's default
+    # (adp_* excluded); an input the document omits makes the run unbindable.
+    manual_source = env.get("INPUT_MANUAL_SOURCE_REVISION", "")
     if environment not in {"dev", "staging", "prod"} or mode not in {"release", "drift"}:
         raise ValueError("invalid effective deployment inputs")
+    if manual_source and not re.fullmatch(r"[0-9a-f]{40}", manual_source):
+        raise ValueError("invalid manual source revision input")
     account = read(["sts", "get-caller-identity"])["Account"]
     if not re.fullmatch(r"[0-9]{12}", account) or account != env["ACCOUNT_ID"]:
         raise ValueError("deployment credential account differs from configuration")
@@ -72,7 +77,7 @@ def context(env, read):
         "region": env["AWS_REGION"],
         "resource_kind": "agentcore-gateway",
         "resource_id": release["gateway_arn"],
-        "inputs": {"environment": environment, "mode": mode},
+        "inputs": {"environment": environment, "mode": mode, "manual_source_revision": manual_source},
         "correlation": correlation,
     }
 

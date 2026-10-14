@@ -4962,3 +4962,23 @@ class TestOperationsFailureDetails:
         failure = entrypoint.operations_failure_details(MagicMock(returncode=0, stdout="", stderr=""), aborted=True)
         self._check_shape(failure)
         assert failure["category"] == "cancelled"
+
+
+def test_failed_story_report_is_recorded_before_the_terminal_failure():
+    from types import SimpleNamespace
+
+    from entrypoint import record_failed_operations_report
+
+    recorded = []
+
+    class RunReportError(Exception):
+        code = "deferred"
+
+    run_report = SimpleNamespace(operations_report=lambda text: recorded.append(text), RunReportError=RunReportError)
+    body = json.dumps({"report": "Operations story ended without a success result (error_max_turns). Last assistant text: dispatching"})
+    assert record_failed_operations_report(run_report, body, persona="operations", run_id="run-1") is True
+    assert recorded == [json.loads(body)["report"]]
+    assert record_failed_operations_report(run_report, None, persona="operations", run_id="run-1") is False
+    assert record_failed_operations_report(run_report, "not json", persona="operations", run_id="run-1") is False
+    assert record_failed_operations_report(run_report, json.dumps({"report": "x" * 12001}), persona="operations", run_id="run-1") is False
+    assert recorded == [json.loads(body)["report"]]

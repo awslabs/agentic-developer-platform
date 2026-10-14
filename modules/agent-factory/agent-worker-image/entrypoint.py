@@ -106,6 +106,26 @@ def engine_operations_story(envelope: dict, environ: dict | None = None) -> bool
         and graph.get("executor_role") == "operate"
     )
 
+def record_failed_operations_report(run_report, raw: str | None, *, persona: str, run_id: str) -> bool:
+    """Attach a failed story's bounded report to its run before the terminal failure.
+
+    Returns True when a valid report was recorded. Invalid or missing reports are
+    skipped silently; the terminal failure is recorded by the caller either way.
+    """
+    if not raw:
+        return False
+    try:
+        validated = validated_operations_report(raw, persona=persona, run_id=run_id)
+        run_report.operations_report(validated)
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return False
+    except run_report.RunReportError as exc:
+        logger.warning("Failed-story operations report deferred: %s", exc.code)
+        return False
+    logger.info("Operations report recorded for the failed attempt")
+    return True
+
+
 def operations_failure_details(result, *, aborted: bool) -> dict:
     """Terminal failure body for an operations story, in the gateway's accepted shape.
 
@@ -3176,6 +3196,11 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
     if operations_story:
         try:
             if result.returncode != 0 or abort_outcome is not None:
+                # The runtime now leaves a bounded report even when it fails (turn
+                # cap, SDK error, missing final text). Record it so the engine's
+                # retry and the operator see what the story attempted instead of
+                # an empty "unknown" failure.
+                record_failed_operations_report(run_report, operations_report, persona=persona, run_id=message_id)
                 raise ValueError("operations worker did not complete")
             validated = validated_operations_report(operations_report or "", persona=persona, run_id=message_id)
             run_report.operations_report(validated)

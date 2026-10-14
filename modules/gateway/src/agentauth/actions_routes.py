@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import re
 from types import SimpleNamespace
 from urllib.parse import quote
 
@@ -89,10 +90,18 @@ async def _authority(request: Request, runtime: AgentRuntime, *, mutate: bool):
     return issued, binding, execution
 
 
-async def _definition(provider, binding, *, workflow: str, revision: str, branch: str, token: str, observing_push: bool = False):
+async def _definition(
+    provider, binding, *, workflow: str, revision: str, branch: str, token: str, observing_push: bool = False, head: str | None = None
+):
+    """Dispatch defaults of the pinned workflow definition, verified byte-identical at a second ref.
+
+    The second ref is the dispatch branch tip before a dispatch, or the observed
+    run's own head when a completed run is being bound as evidence (#7662): main
+    moves between pin and run, so the comparison must be against what ran.
+    """
     path = f"/repos/{binding.repo}/contents/.github/workflows/{quote(workflow)}"
     contents = []
-    for ref in (revision, branch):
+    for ref in (revision, head or branch):
         response = await provider.request(binding, "GET", path, token=token, max_bytes=96_000, params={"ref": ref})
         entry = response.json()
         if (
@@ -249,6 +258,89 @@ def _project_run(run: dict, *, repository_id: int) -> dict:
     }
 
 
+async def _head_contains_pin(provider, binding, *, pin: str, head: str, token: str) -> bool:
+    """True when the run's head is the pinned revision or a descendant of it.
+
+    GitHub only dispatches a workflow on a branch, so the run's head is whatever the
+    default branch was at dispatch time. The pin stays the approved minimum; the
+    workflow definition is separately required to be byte-identical at the head.
+    """
+    if head == pin:
+        return True
+    if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
+        return False
+    response = await provider.request(binding, "GET", f"/repos/{binding.repo}/compare/{pin}...{head}", token=token, max_bytes=512 * 1024)
+    compared = response.json()
+    return isinstance(compared, dict) and compared.get("status") == "ahead" and (compared.get("merge_base_commit") or {}).get("sha") == pin
+
+
+async def _evidence_transport(provider, binding, *, workflow: str, revision: str, token: str) -> str:
+    """How the pinned workflow definition publishes its deployment evidence.
+
+    Mirrors WorkflowProvider.definition(): `env.ADP_DEPLOYMENT_EVIDENCE_STORE`
+    selects `s3-oidc-v1` (private bucket, OIDC-signed objects) or the legacy
+    GitHub Actions artifact. The operations observer must read the same place
+    the workflow writes, or a green deployment can never become evidence.
+    """
+    path = f"/repos/{binding.repo}/contents/.github/workflows/{quote(workflow)}"
+    response = await provider.request(binding, "GET", path, token=token, max_bytes=96_000, params={"ref": revision})
+    entry = response.json()
+    content = entry.get("content") if isinstance(entry, dict) and entry.get("encoding") == "base64" else None
+    if not isinstance(content, str):
+        raise OperationRefusedError("workflow definition is unavailable")
+    try:
+        raw = base64.b64decode(content.encode("ascii").translate(None, b" \t\r\n\v\f"), validate=True)
+        document = yaml.safe_load(raw)
+    except (binascii.Error, UnicodeEncodeError, yaml.YAMLError, UnicodeDecodeError):
+        raise OperationRefusedError("workflow definition is invalid") from None
+    env = document.get("env", {}) if isinstance(document, dict) else {}
+    transport = env.get("ADP_DEPLOYMENT_EVIDENCE_STORE", "github-artifact") if isinstance(env, dict) else "github-artifact"
+    if transport not in {"github-artifact", "s3-oidc-v1"}:
+        raise OperationRefusedError("deployment evidence transport is unknown")
+    return transport
+
+
+_EVIDENCE_ACCOUNT: dict[str, str] = {}
+
+
+def _evidence_account() -> str:
+    """The platform account that owns the deployment-evidence bucket (this gateway's account)."""
+    if "id" not in _EVIDENCE_ACCOUNT:
+        import boto3
+
+        from src.shared.config import get_settings
+
+        account = boto3.client("sts", region_name=get_settings().aws_region).get_caller_identity()["Account"]
+        if not isinstance(account, str) or len(account) != 12 or not account.isdigit():
+            raise OperationRefusedError("evidence account is unavailable")
+        _EVIDENCE_ACCOUNT["id"] = account
+    return _EVIDENCE_ACCOUNT["id"]
+
+
+async def _s3_context(provider, binding, raw, *, workflow: str, revision: str, environment: str):
+    """Read and bind the context document the workflow published to S3 for this exact run."""
+    from src.orchestration.deployment_workflow_provider import WorkflowContext
+    from src.shared.config import get_settings
+
+    result = await provider.s3_evidence(
+        account=_evidence_account(),
+        environment=environment,
+        region=get_settings().aws_region,
+        repository=binding.repo,
+        repository_id=binding.provider_repository_id,
+        run_id=int(raw["id"]),
+        attempt=int(raw["run_attempt"]),
+        kind="context",
+        name=workflow,
+        workflow_path=raw["path"],
+        workflow_revision=revision,
+    )
+    if result is None:
+        return None
+    payload, digest, reference = result
+    return WorkflowContext.model_validate_json(payload), digest, reference
+
+
 async def _capture_correlated_run(request, runtime, *, execution, binding, raw, provider):
     if (
         execution.get("persona", {}).get("S") not in {"operations", "agent-codex-operations"}
@@ -268,11 +360,12 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or raw.get("head_branch") != pins["default_branch"]
         or (raw.get("event") == "workflow_dispatch" and raw.get("display_title") != "ADP deployment " + execution["invocation_id"]["S"])
         or (raw.get("repository") or {}).get("id") != binding.provider_repository_id
-        or raw.get("head_sha") != pins["definition_revision"]
+        or not isinstance(raw.get("head_sha"), str)
         or type(raw.get("run_attempt")) is not int
         or raw["run_attempt"] < 1
     ):
         return
+    head = raw["head_sha"]
     if raw["event"] == "push" and pins["source_revision"] == pins["definition_revision"]:
         from src.orchestration.operations_workflow_evidence import current_push_head
 
@@ -284,6 +377,12 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         repository=binding.repo,
         permissions={"actions": "read", "contents": "read", "metadata": "read"},
     )
+    # The run executed at the branch head of its moment. It counts for the pinned
+    # definition when that head contains the pin and the workflow file is
+    # byte-identical at both (#7662) — the same rule the deployment controller and
+    # the dispatch guard already apply.
+    if not await _head_contains_pin(provider, binding, pin=pins["definition_revision"], head=head, token=token):
+        return
     defaults = await _definition(
         provider,
         binding,
@@ -292,13 +391,23 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         branch=pins["default_branch"],
         token=token,
         observing_push=raw.get("event") == "push",
+        head=head,
     )
-    observed = await provider.context(binding, raw, raw["path"])
-    if observed is None:
-        return
-    context, artifact_id, digest = observed
+    transport = await _evidence_transport(provider, binding, workflow=workflow, revision=pins["definition_revision"], token=token)
+    reference = None
+    if transport == "s3-oidc-v1":
+        observed = await _s3_context(provider, binding, raw, workflow=workflow, revision=head, environment=defaults.get("environment", "dev"))
+        if observed is None:
+            return
+        context, digest, reference = observed
+        artifact_id = None
+    else:
+        observed = await provider.context(binding, raw, raw["path"])
+        if observed is None:
+            return
+        context, artifact_id, digest = observed
     if (
-        artifact_id is None
+        (artifact_id is None and not reference)
         or context.repository_id != binding.provider_repository_id
         or context.workflow_path != raw["path"]
         or context.run_id != raw["id"]
@@ -306,7 +415,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or (raw.get("event") == "workflow_dispatch" and context.correlation != execution["invocation_id"]["S"])
         or (raw.get("event") == "push" and (context.correlation == execution["invocation_id"]["S"] or context.inputs.get("adp_correlation")))
         or context.source_revision != pins["source_revision"]
-        or context.workflow_revision != pins["definition_revision"]
+        or context.workflow_revision != head
         or {
             name: value for name, value in context.inputs.items() if name not in {"adp_correlation", "adp_source_revision", "adp_definition_revision"}
         }
@@ -320,7 +429,15 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         raise OperationRefusedError("operations authority changed")
     async with get_session_factory()() as session:
         receipt_id = await record_correlated_workflow(
-            session, execution=execution, binding=binding, issued=issued, raw_run=raw, context=context, artifact_id=artifact_id, digest=digest
+            session,
+            execution=execution,
+            binding=binding,
+            issued=issued,
+            raw_run=raw,
+            context=context,
+            artifact_id=artifact_id,
+            digest=digest,
+            reference=reference,
         )
         await session.commit()
     result = {"workflow_evidence_id": receipt_id}
