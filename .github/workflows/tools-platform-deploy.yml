@@ -1,4 +1,8 @@
 name: Deploy tools platform
+# The engine recognises an engine-dispatched run only by this exact title
+# ("ADP deployment <correlation>"); without it a green release is never
+# bound as runtime evidence for the operate story.
+run-name: ${{ inputs.adp_correlation && format('ADP deployment {0}', inputs.adp_correlation) || '' }}
 on:
   schedule:
     - cron: '17 6 * * *'
