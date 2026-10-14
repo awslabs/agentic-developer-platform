@@ -458,6 +458,15 @@ class TeardownTests(unittest.TestCase):
                 self.run.execute('gateway')
         self.assertEqual(order, ['cloudfront', 'ingress'])
 
+    def test_ingress_absence_is_empty_output_or_an_empty_list(self):
+        for output in ('', '\n', '{"items": []}'):
+            with self.subTest(output=output), patch.object(self.run, 'kube', return_value=output) as kube, \
+                 patch.object(t, 'aws') as aws:
+                self.run.ingress('superplane', 'superplane')
+                kube.assert_called_once_with('get', 'ingress', '-n', 'superplane', '-o', 'json', '--ignore-not-found')
+                aws.assert_not_called()
+        self.assertEqual(json.loads((self.run.directory / 'superplane-ingress.json').read_text()), [])
+
     def test_s3_incomplete_multipart_uploads_are_aborted(self):
         call = Mock(side_effect=[{}, {}, {}, {'Uploads': [{'Key': 'unfinished', 'UploadId': 'upload'}]},
                                 {}, {}, {}, {}])
