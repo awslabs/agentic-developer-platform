@@ -112,8 +112,20 @@ organization-permitted tools you want. New and existing credentials default
 off; if there is no permitted tool to select, ask an administrator to check
 policy. Enabling a switch cannot create an entitlement. Turning it off blocks
 new authorized calls subject to the released gateway's enforcement, but does
-not prove an already-started provider session has stopped. Third-party tools
-also need their own connection consent and approved scopes after release.
+not prove an already-started provider session has stopped. Third-party tools also need their own connection consent and approved scopes after release.
+In Settings → Connections, the **Third-party accounts for agents** section lists GitHub, Atlassian
+(Jira) and Slack user OAuth status, configured scopes, agent access and last-used time separately
+from GitHub App installations. Select Connect to visit the provider's consent page; after you return to the same
+signed-in browser tab, ADP shows Connected only once the user-owned pointer appears. If consent is
+cancelled, expires or the connection cannot be verified, the page reports an error instead of success.
+The provider must first be enabled by an operator, and a connected account alone does not bypass
+organization tool policy or enable an undeployed connector.
+
+Select Disconnect and confirm to remove ADP's connection pointer and block new authorized calls
+through that pointer. **This does not yet remove the provider token from AgentCore Identity or
+terminate a call already in progress.** The confirmation warns that provider consent may remain
+active; if you need to revoke it at the vendor, use that vendor's authorized account controls.
+No released provider consent flow or revocation has been verified by this local implementation.
 Never paste stored keys into tool arguments.
 
 A call has a stable `request_id` and, when accepted, an `execution_id` and

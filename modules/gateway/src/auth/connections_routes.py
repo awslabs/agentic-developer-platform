@@ -8,7 +8,8 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 
 import boto3
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,7 +42,7 @@ def _identity_config():
         or parsed.password
         or parsed.query
         or parsed.fragment
-        or parsed.path != "/auth/connections/oauth/return"
+        or parsed.path not in ("/auth/connections/oauth/return", "/api/auth/connections/oauth/return")
     ):
         raise HTTPException(status_code=503, detail={"error": "oauth_unavailable"})
     return settings.oauth_workload_name, settings.oauth_return_url
@@ -113,12 +114,13 @@ async def start_connection(
         )
     )
     await db.commit()
-    return {"authorization_url": response["authorizationUrl"], "state": state}
+    return {"authorization_url": response["authorizationUrl"], "state": state, "session_uri": response["sessionUri"]}
 
 
 @router.get("/return")
-async def consent_return():
-    return {"message": "Return to your signed-in ADP session to complete the connection."}
+async def consent_return(request: Request):
+    status = "error" if request.query_params.get("error") else "returned"
+    return RedirectResponse(url=f"/settings/connections?oauth_consent={status}", status_code=303)
 
 
 @router.post("/return", status_code=201)

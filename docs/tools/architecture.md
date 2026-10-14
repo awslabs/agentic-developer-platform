@@ -567,17 +567,26 @@ operator must register the vendor apps, supply private Secrets Manager entries (
 callback URLs with the vendors. Terraform reads client IDs ephemerally with a write-only field and refers
 Identity to the external client secret; it does not put the client secret in a public document or state.
 The configured return URL must match the gateway's `BG_OAUTH_RETURN_URL`, a browser-accessible HTTPS
-`/auth/connections/oauth/return` endpoint. The gateway workload name comes from `BG_OAUTH_WORKLOAD_NAME`.
+`/api/auth/connections/oauth/return` endpoint behind the CloudFront `/api/*` proxy (the gateway also
+accepts the direct `/auth/connections/oauth/return` path). The gateway workload name comes from
+`BG_OAUTH_WORKLOAD_NAME`.
 
-An authenticated human calls `POST /auth/connections/oauth/{github|atlassian|slack}/start`. ADP requests a
-user-bound Identity workload token and `GetResourceOauth2Token(USER_FEDERATION)`, then returns the
-provider's `authorization_url` and an opaque single-use `state`. The browser client retains the state
-until Identity returns; the GET return route alone **does not** grant access. The signed-in client sends
-`POST /auth/connections/oauth/return` with `state` and Identity's `session_uri`. ADP checks the caller,
-tenant, session and ten-minute expiry before `CompleteResourceTokenAuth`. Only then does it write a
-user-owned vault pointer (`credential_type=oauth_token`, `provider=agentcore-identity`) and audit event;
-no provider access token or workload token is stored in ADP. The repository contains these API routes but
-not the Settings → Connections UI [TLS-S14] or provider-specific connector targets [TLS-S15].
+**Repository checkpoint [TLS-S14; not deployed or live-verified]:** Settings → Connections lists user
+OAuth pointers for GitHub, Atlassian (Jira) and Slack separately from GitHub App installations and
+pasted tokens. It displays connection status, agent-access consent, configured OAuth scopes and last-used metadata
+from the signed-in user's credential list; an unavailable list is an error, not evidence of disconnection.
+An authenticated human selects Connect, which calls `POST /auth/connections/oauth/{provider}/start`.
+ADP requests a user-bound Identity workload token and `GetResourceOauth2Token(USER_FEDERATION)`, then
+returns the provider's `authorization_url` and opaque `state` and `session_uri`. The browser retains
+these in tab-scoped session storage only until the provider returns; it never places the session URI
+in a redirect query string. The unauthenticated GET return route redirects the browser to Settings,
+but **does not** grant access. The signed-in page calls `POST /auth/connections/oauth/return` with
+`state` and `session_uri`. ADP checks the caller, tenant, session and ten-minute expiry before
+`CompleteResourceTokenAuth`. Only then does it write a user-owned vault pointer
+(`credential_type=oauth_token`, `provider=agentcore-identity`) and audit event; the page reports
+Connected only after the pointer appears in a refreshed credential list. A failed or cancelled return
+never reports success. No provider access token or workload token is stored in ADP. Provider-specific
+connector targets remain outside this UI story [TLS-S15].
 
 The existing `credentials___proxy_request` broker verifies the authenticated run, selected credential,
 tool consent and allowed destination before asking Identity for a fresh user token on **every call**.

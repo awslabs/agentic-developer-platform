@@ -6,6 +6,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { StrictMode } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -27,7 +28,11 @@ vi.mock('@/services/connections', () => ({
 }));
 
 vi.mock('@/services/workspaces', () => ({ switchWorkspace: vi.fn() }));
+vi.mock('@/services/credentials', async (importOriginal) => ({ ...await importOriginal<typeof import('@/services/credentials')>(), listCredentials: vi.fn() }));
+vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn() }));
 import { switchWorkspace } from '@/services/workspaces';
+import { listCredentials } from '@/services/credentials';
+import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection } from '@/services/oauthConnections';
 
 // Connections calls useAuth() to read the current user (free-tier banner gating)
 // and hasRole for platform_admin check. Mock both.
@@ -68,6 +73,10 @@ describe('Connections Page', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockListConnections.mockResolvedValue({ connections: [] });
+    vi.mocked(listCredentials).mockResolvedValue([]);
+    window.sessionStorage.clear();
+    vi.mocked(completeOAuthConnection).mockResolvedValue(undefined);
+    vi.mocked(disconnectOAuthConnection).mockResolvedValue(undefined);
     // Default: app is registered so Install button is visible (existing test expectations)
     mockGetGitHubAppStatus.mockResolvedValue({
       registered: true,
@@ -89,16 +98,54 @@ describe('Connections Page', () => {
       });
     });
 
-    it('shows Coming soon tiles for Slack and Google', async () => {
+    it('shows disconnected provider rows separately from the GitHub App tile', async () => {
       renderConnections();
 
       await waitFor(() => {
-        expect(screen.getByText('Slack')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Slack' })).toBeInTheDocument();
         expect(screen.getByText('Google')).toBeInTheDocument();
       });
-      // Both tiles should have "Coming soon" badge
-      const badges = screen.getAllByText('Coming soon');
-      expect(badges).toHaveLength(2);
+      expect(screen.getAllByText('Not connected')).toHaveLength(3);
+      expect(screen.getAllByText('Coming soon')).toHaveLength(1);
+    });
+
+    it('renders user-owned OAuth pointer scopes and last-used metadata without confusing PATs or App installs', async () => {
+      vi.mocked(listCredentials).mockResolvedValue([
+        {
+          id: 'pointer', scope: 'user', service: 'jira', credential_type: 'oauth_token',
+          label: 'AgentCore OAuth', provider: 'agentcore-identity', agent_consent: true, scopes: { oauth_scopes: ['read:jira-work'] },
+          last_used_at: '2026-10-12T12:00:00Z',
+        },
+        { id: 'pat', scope: 'user', service: 'github', credential_type: 'bearer', label: 'PAT' },
+        { id: 'fake', scope: 'user', service: 'github', credential_type: 'oauth_token', provider: 'custom', label: 'AgentCore OAuth' },
+      ] as never);
+      renderConnections();
+
+      const accounts = await screen.findByRole('region', { name: 'Third-party accounts' });
+      expect(accounts).toHaveTextContent('Atlassian (Jira)Connected');
+      expect(accounts).toHaveTextContent('read:jira-work');
+      expect(accounts).toHaveTextContent('Agent access: Enabled');
+      expect(accounts).toHaveTextContent(new Date('2026-10-12T12:00:00Z').toLocaleString());
+      expect(accounts).toHaveTextContent('GitHubNot connected');
+      expect(accounts).toHaveTextContent('SlackNot connected');
+    });
+
+    it('distinguishes a connected pointer with agent access disabled', async () => {
+      vi.mocked(listCredentials).mockResolvedValue([{
+        id: 'pointer', scope: 'user', service: 'slack', credential_type: 'oauth_token',
+        provider: 'agentcore-identity', agent_consent: false, scopes: { oauth_scopes: ['users:read'] },
+      }] as never);
+      renderConnections();
+      const accounts = await screen.findByRole('region', { name: 'Third-party accounts' });
+      expect(accounts).toHaveTextContent('SlackConnected');
+      expect(accounts).toHaveTextContent('Agent access: Disabled');
+    });
+
+    it('does not present a failed pointer lookup as disconnected', async () => {
+      vi.mocked(listCredentials).mockRejectedValue(new Error('Offline'));
+      renderConnections();
+      expect(await screen.findByRole('alert')).toHaveTextContent('Could not load third-party connections');
+      expect(screen.queryByText('Not connected')).not.toBeInTheDocument();
     });
 
     it('shows no installation cards when connections list is empty', async () => {
@@ -108,6 +155,115 @@ describe('Connections Page', () => {
         expect(screen.getByText('Install on GitHub')).toBeInTheDocument();
       });
       expect(screen.queryByText('Disconnect')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('OAuth consent and account actions', () => {
+    const pointer = {
+      id: 'pointer', scope: 'user', service: 'jira', credential_type: 'oauth_token',
+      label: 'AgentCore OAuth', provider: 'agentcore-identity', agent_consent: true, scopes: { oauth_scopes: ['read:jira-work'] }, last_used_at: null,
+    };
+
+    it('starts provider consent and keeps the opaque session in this browser tab', async () => {
+      const locationSpy = vi.spyOn(window, 'location', 'get');
+      const location = { ...window.location, href: '' };
+      locationSpy.mockReturnValue(location as Location);
+      vi.mocked(startOAuthConnection).mockResolvedValue({
+        authorization_url: 'https://jira.example.com/authorize', state: 'nonce', session_uri: 'opaque',
+      });
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Connect Atlassian (Jira)' }));
+      expect(startOAuthConnection).toHaveBeenCalledWith('atlassian');
+      expect(location.href).toBe('https://jira.example.com/authorize');
+      expect(JSON.parse(window.sessionStorage.getItem('oauth_connection_pending')!)).toEqual({
+        state: 'nonce', session_uri: 'opaque', service: 'jira',
+      });
+      locationSpy.mockRestore();
+    });
+
+    it('finishes returned consent and reports connected only after the pointer is visible', async () => {
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: 'nonce', session_uri: 'opaque', service: 'jira',
+      }));
+      vi.mocked(listCredentials).mockResolvedValue([pointer] as never);
+      renderConnections(['/settings/connections?oauth_consent=returned']);
+      await waitFor(() => expect(completeOAuthConnection).toHaveBeenCalledWith('nonce', 'opaque'));
+      expect(await screen.findByRole('button', { name: 'Disconnect Atlassian (Jira)' })).toBeInTheDocument();
+      expect(await screen.findByText('Third-party account connected.')).toBeInTheDocument();
+      expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
+    });
+
+    it('completes a return only once when React replays mount effects', async () => {
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: 'nonce', session_uri: 'opaque', service: 'jira',
+      }));
+      vi.mocked(listCredentials).mockResolvedValue([pointer] as never);
+      render(
+        <StrictMode>
+          <MemoryRouter initialEntries={['/settings/connections?oauth_consent=returned']}>
+            <ToastProvider><Connections /></ToastProvider>
+          </MemoryRouter>
+        </StrictMode>,
+      );
+      expect(await screen.findByText('Third-party account connected.')).toBeInTheDocument();
+      expect(completeOAuthConnection).toHaveBeenCalledTimes(1);
+    });
+
+    it('confirms disconnect and refreshes the pointer list', async () => {
+      vi.mocked(listCredentials).mockResolvedValueOnce([pointer] as never).mockResolvedValueOnce([]);
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Disconnect Atlassian (Jira)' }));
+      expect(disconnectOAuthConnection).toHaveBeenCalledWith('atlassian');
+      expect(await screen.findByRole('button', { name: 'Connect Atlassian (Jira)' })).toBeInTheDocument();
+      confirm.mockRestore();
+    });
+
+    it('keeps a cancelled disconnect connected and does not call the API', async () => {
+      vi.mocked(listCredentials).mockResolvedValue([pointer] as never);
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Disconnect Atlassian (Jira)' }));
+      expect(disconnectOAuthConnection).not.toHaveBeenCalled();
+      confirm.mockRestore();
+    });
+
+    it('does not report a cancelled or failed consent as connected', async () => {
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: 'nonce', session_uri: 'opaque', service: 'jira',
+      }));
+      renderConnections(['/settings/connections?oauth_consent=error']);
+      expect(await screen.findByText(/Consent was cancelled or expired/)).toBeInTheDocument();
+      expect(completeOAuthConnection).not.toHaveBeenCalled();
+      expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
+    });
+
+    it('does not report success when completion fails or no pointer is returned', async () => {
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: 'nonce', session_uri: 'opaque', service: 'jira',
+      }));
+      vi.mocked(completeOAuthConnection).mockRejectedValue(new Error('Consent rejected'));
+      renderConnections(['/settings/connections?oauth_consent=returned']);
+      expect(await screen.findByText('Consent rejected')).toBeInTheDocument();
+      expect(screen.queryByText('Third-party account connected.')).not.toBeInTheDocument();
+    });
+
+    it('keeps a failed return disconnected when completion produces no pointer', async () => {
+      window.sessionStorage.setItem('oauth_connection_pending', JSON.stringify({
+        state: 'nonce', session_uri: 'opaque', service: 'jira',
+      }));
+      renderConnections(['/settings/connections?oauth_consent=returned']);
+      expect(await screen.findByText(/Connection not found after consent/)).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Connect Atlassian (Jira)' })).toBeInTheDocument();
+      expect(screen.queryByText('Third-party account connected.')).not.toBeInTheDocument();
+    });
+
+    it('does not redirect when consent start fails', async () => {
+      vi.mocked(startOAuthConnection).mockRejectedValue(new Error('Provider unavailable'));
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Connect Atlassian (Jira)' }));
+      expect(await screen.findByText('Provider unavailable')).toBeInTheDocument();
+      expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
     });
   });
 

@@ -83,6 +83,7 @@ class CredentialResponse(BaseModel):
     service: str
     label: str
     credential_type: str
+    provider: str | None = None
     scope: str  # "user" | "team" | "org" | "domain_app"
     scopes: dict | None
     expires_at: datetime | None
@@ -100,6 +101,7 @@ class CredentialResponse(BaseModel):
             service=cred.service,
             label=cred.label,
             credential_type=cred.credential_type,
+            provider=cred.provider,
             scope=cred.owner_scope,
             scopes=cred.scopes,
             expires_at=cred.expires_at,

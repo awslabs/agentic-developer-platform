@@ -35,6 +35,7 @@ export interface CredentialItem {
   service: string;
   label: string;
   credential_type: string;
+  provider?: string | null;
   scope: string;
   scopes: Record<string, string> | null;
   expires_at: string | null;

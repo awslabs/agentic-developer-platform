@@ -14,7 +14,7 @@ import { deploymentSetting } from '@/config/runtime';
  */
 
 import { switchWorkspace } from "@/services/workspaces";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useToast } from "@/contexts/ToastContext";
 import { FreeTierBanner } from "@/components/FreeTierBanner";
@@ -37,18 +37,32 @@ import {
   type RegisterManualResponse,
 } from "@/services/connections";
 import { GitHubTile } from "./components/GitHubTile";
+import { listCredentials, type CredentialItem } from "@/services/credentials";
+import { extractCredentialError } from "@/services/credentials";
+import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection } from "@/services/oauthConnections";
 
 /** Well-known org ID for the adp-default free-tier workspace. */
 const ADP_DEFAULT_ORG_ID = "00000000-0000-4000-a000-000000000001";
+const OAUTH_PROVIDERS = [
+  { service: "github", provider: "github", name: "GitHub" },
+  { service: "jira", provider: "atlassian", name: "Atlassian (Jira)" },
+  { service: "slack", provider: "slack", name: "Slack" },
+];
 
 export default function Connections() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const initialOAuthReturn = useRef(searchParams.has("oauth_consent")).current;
+  const handledOAuthReturn = useRef(false);
   const toast = useToast();
   const { user, hasRole } = useAuth();
 
   const isPlatformAdmin = hasRole(AdminRole.PLATFORM_ADMIN);
 
   const [connections, setConnections] = useState<GitHubConnectionItem[]>([]);
+  const [oauthCredentials, setOauthCredentials] = useState<CredentialItem[]>([]);
+  const [oauthLoading, setOauthLoading] = useState(true);
+  const [oauthError, setOauthError] = useState(false);
+  const [oauthBusy, setOauthBusy] = useState<string | null>(null);
   // Issue #4016: deployment-wide onboarding checks. The API omits this for
   // callers who cannot manage connections, so null means "not shown to me"
   // rather than "everything is fine".
@@ -106,6 +120,98 @@ export default function Connections() {
     loadConnections();
     loadAppStatus();
   }, [loadConnections, loadAppStatus]);
+
+  const loadOauthCredentials = useCallback(async () => {
+    setOauthLoading(true);
+    try {
+      const credentials = await listCredentials();
+      const pointers = credentials.filter((credential) =>
+        credential.scope === "user" &&
+        credential.credential_type === "oauth_token" &&
+        credential.provider === "agentcore-identity",
+      );
+      setOauthCredentials(pointers);
+      setOauthError(false);
+      return pointers;
+    } catch {
+      setOauthError(true);
+      throw new Error("Could not load third-party connections");
+    } finally {
+      setOauthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!initialOAuthReturn) loadOauthCredentials().catch(() => {});
+  }, [initialOAuthReturn, loadOauthCredentials]);
+
+  useEffect(() => {
+    const consent = searchParams.get("oauth_consent");
+    if (!consent || handledOAuthReturn.current) return;
+    handledOAuthReturn.current = true;
+    const pending = window.sessionStorage.getItem("oauth_connection_pending");
+    window.sessionStorage.removeItem("oauth_connection_pending");
+    setSearchParams({}, { replace: true });
+    if (consent !== "returned" || !pending) {
+      loadOauthCredentials().catch(() => {});
+      toast.error("Consent was cancelled or expired. The account was not connected.");
+      return;
+    }
+    let attempt: { state: string; session_uri: string; service: string };
+    try {
+      attempt = JSON.parse(pending);
+      if (!attempt.state || !attempt.session_uri || !attempt.service) throw new Error("Invalid session");
+    } catch {
+      loadOauthCredentials().catch(() => {});
+      toast.error("Consent session was lost. Please connect again.");
+      return;
+    }
+    setOauthBusy(attempt.service);
+    completeOAuthConnection(attempt.state, attempt.session_uri)
+      .then(loadOauthCredentials)
+      .then((pointers) => {
+        if (!pointers.some((credential) => credential.service === attempt.service)) {
+          throw new Error("Connection not found after consent. Please refresh and try again.");
+        }
+        toast.success("Third-party account connected.");
+      })
+      .catch((error: unknown) => {
+        toast.error(extractCredentialError(error));
+        loadOauthCredentials().catch(() => {});
+      })
+      .finally(() => setOauthBusy(null));
+  }, [loadOauthCredentials, searchParams, setSearchParams, toast]);
+
+  const handleOAuthConnect = async (provider: string, service: string) => {
+    setOauthBusy(service);
+    try {
+      const started = await startOAuthConnection(provider);
+      if (!started.authorization_url.startsWith("https://") || !started.state || !started.session_uri) {
+        throw new Error("Consent could not be started. Please try again.");
+      }
+      window.sessionStorage.setItem("oauth_connection_pending", JSON.stringify({
+        state: started.state, session_uri: started.session_uri, service,
+      }));
+      window.location.href = started.authorization_url;
+    } catch (error: unknown) {
+      toast.error(extractCredentialError(error));
+      setOauthBusy(null);
+    }
+  };
+
+  const handleOAuthDisconnect = async (provider: string, service: string) => {
+    if (!window.confirm(`Disconnect ${service} from agents? New authorized calls will be blocked; provider consent may remain active.`)) return;
+    setOauthBusy(service);
+    try {
+      await disconnectOAuthConnection(provider);
+      await loadOauthCredentials();
+      toast.success("Third-party account disconnected from ADP. Provider consent may remain active.");
+    } catch (error: unknown) {
+      toast.error(extractCredentialError(error));
+    } finally {
+      setOauthBusy(null);
+    }
+  };
 
   // -------------------------------------------------------------------------
   // Handle redirect back from GitHub (success or error or app registered)
@@ -479,8 +585,39 @@ export default function Connections() {
           onRevalidateApp={isPlatformAdmin ? handleRevalidateApp : undefined}
         />
 
-        {/* Future integrations — placeholder tiles */}
-        <ComingSoonTile name="Slack" icon="&#128172;" />
+        <section aria-label="Third-party accounts" className="space-y-3">
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">Third-party accounts for agents</h2>
+          {oauthError && <p role="alert">Could not load third-party connections. Refresh to try again.</p>}
+          {oauthLoading && <p role="status">Loading third-party connections…</p>}
+          {!oauthLoading && !oauthError && OAUTH_PROVIDERS.map(({ service, provider, name }) => {
+            const credential = oauthCredentials.find((item) => item.service === service);
+            const scopes = (credential?.scopes as Record<string, unknown> | null)?.oauth_scopes;
+            return (
+              <div key={service} className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-700 dark:bg-gray-900">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-semibold text-gray-900 dark:text-gray-100">{name}</h3>
+                  <span>{credential ? "Connected" : "Not connected"}</span>
+                </div>
+                <button type="button" disabled={oauthBusy !== null} onClick={() => credential
+                  ? handleOAuthDisconnect(provider, name)
+                  : handleOAuthConnect(provider, service)}
+                  className="mt-2 rounded border px-3 py-1 text-sm disabled:opacity-50"
+                >
+                  {oauthBusy === service ? "Working…" : credential ? `Disconnect ${name}` : `Connect ${name}`}
+                </button>
+                {credential && <p className="mt-2 text-sm text-gray-600 dark:text-gray-300">
+                  Agent access: {credential.agent_consent ? "Enabled" : "Disabled"}
+                </p>}
+                <p className="text-sm text-gray-600 dark:text-gray-300">
+                  Scopes: {credential && Array.isArray(scopes) ? scopes.join(", ") : "None granted"}
+                </p>
+                <p className="text-sm text-gray-600 dark:text-gray-300">
+                  Last used: {credential?.last_used_at ? new Date(credential.last_used_at).toLocaleString() : "Never"}
+                </p>
+              </div>
+            );
+          })}
+        </section>
         <ComingSoonTile name="Google" icon="&#128309;" />
       </div>
     </div>
