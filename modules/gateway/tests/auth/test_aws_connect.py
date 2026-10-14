@@ -841,6 +841,15 @@ class TestConnectImport:
         assert stored["external_id"] == body["external_id"]
         assert str(uuid.UUID(body["external_id"])) == body["external_id"]
         assert body["trust_policy"]["Statement"][0]["Condition"]["StringEquals"]["sts:ExternalId"] == body["external_id"]
+        # ExternalId is an AssumeRole-only condition key; a TagSession statement
+        # carrying it would deny every tagged assume (verified live 2026-10-14).
+        by_action = {statement["Action"]: statement for statement in body["trust_policy"]["Statement"]}
+        assert set(by_action) == {"sts:AssumeRole", "sts:TagSession"}
+        assert "sts:ExternalId" not in by_action["sts:TagSession"]["Condition"]["StringEquals"]
+        assert (
+            by_action["sts:TagSession"]["Condition"]["StringEquals"]["aws:RequestTag/adp:user_id"]
+            == by_action["sts:AssumeRole"]["Condition"]["StringEquals"]["aws:RequestTag/adp:user_id"]
+        )
         assert stored["account_id"] == "123456789012"
 
         # Owned by Alice and resolvable as a canonical connection: the setup read
