@@ -850,8 +850,12 @@ class Run:
             return
         path = self.directory / f'{phase}-runtime-parameters.json'
         recorded = json.loads(path.read_text()) if path.exists() else {}
+        # Both ALB caches are consumed on a fresh install as well as upgrades.
+        # Leaving the internal-plane cache behind points the new VPC at deleted SGs.
         suffixes = (('frontend-bucket', 'cloudfront-id', 'cloudfront-domain', 'internal-alb-arn',
-                     'internal-alb-dns', 'internal-alb-security-group-ids') if phase == 'gateway' else
+                     'internal-alb-dns', 'internal-alb-security-group-ids',
+                     'internal-plane-alb-arn', 'internal-plane-alb-dns',
+                     'internal-plane-alb-security-group-ids') if phase == 'gateway' else
                     ('gateway-id', 'gateway-arn', 'gateway-url', 'kms-key-arn',
                      'caller-role-arn', 'targets', 'release', 'facade-url', 'agentcore-arn'))
         if not delete:

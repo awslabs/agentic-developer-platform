@@ -689,6 +689,40 @@ class TeardownTests(unittest.TestCase):
                 self.run.runtime_parameters('gateway', delete=True)
             self.assertEqual(call.call_count, 1)
 
+    def test_teardown_removes_both_alb_caches_before_fresh_install(self):
+        names = {f'/adp/dev/gateway/{plane}-{suffix}'
+                 for plane in ('internal-alb', 'internal-plane-alb')
+                 for suffix in ('arn', 'dns', 'security-group-ids')}
+        neighbor = '/adp/dev/gateway/internal-plane-alb-other-owner'
+        parameters = {name: {'Version': 1, 'LastModifiedDate': 'original'}
+                      for name in names | {neighbor}}
+        def aws(*args, **kwargs):
+            self.assertEqual(args[0], 'ssm')
+            name = args[args.index('--name') + 1]
+            if args[1] == 'get-parameter':
+                return {'Parameter': parameters[name]} if name in parameters else None
+            self.assertEqual(args[1], 'delete-parameter')
+            parameters.pop(name, None)
+        with patch.object(t, 'aws', side_effect=aws):
+            self.run.runtime_parameters('gateway')
+            self.assertEqual(set(parameters), names | {neighbor})  # Preview is read-only.
+            self.run.runtime_parameters('gateway', delete=True)
+            self.assertEqual(set(parameters), {neighbor})
+            self.run.runtime_parameters('gateway', delete=True)  # Already absent is safe.
+            self.assertEqual(set(parameters), {neighbor})
+
+    def test_changed_internal_plane_cache_is_not_deleted(self):
+        name = '/adp/dev/gateway/internal-plane-alb-arn'
+        parameter = {'Version': 1, 'LastModifiedDate': 'original'}
+        def aws(*args, **kwargs):
+            self.assertEqual(args[:2], ('ssm', 'get-parameter'))
+            return {'Parameter': parameter} if args[args.index('--name') + 1] == name else None
+        with patch.object(t, 'aws', side_effect=aws):
+            self.run.runtime_parameters('gateway')
+            parameter['Version'] = 2
+            with self.assertRaisesRegex(t.TeardownError, 'changed since planning'):
+                self.run.runtime_parameters('gateway', delete=True)
+
 
 if __name__ == '__main__':
     unittest.main()
