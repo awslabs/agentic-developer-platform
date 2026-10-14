@@ -214,3 +214,22 @@ variable "oauth_return_url" {
     error_message = "OAuth return URL must be a browser-accessible HTTPS gateway return route without query or fragment."
   }
 }
+
+variable "gateway_verifier_role_arns" {
+  description = <<-EOT
+    Additional IAM role ARNs in the target account permitted to invoke this gateway
+    for read-only runtime verification (tools/list) — the environment connection
+    roles the orchestration engine assumes when it verifies an operations
+    deployment. The environment's operator connection role
+    (arn:aws:iam::<account>:role/ADP-Agent-<environment>-platform, see
+    BG_PLATFORM_OPERATOR_ROLE_ARNS) is always admitted. Tool invocation remains
+    reserved to the façade: the interceptor refuses any request without a façade
+    assertion, so admission here grants discovery, not execution.
+  EOT
+  type        = list(string)
+  default     = []
+  validation {
+    condition     = alltrue([for arn in var.gateway_verifier_role_arns : can(regex("^arn:aws(-[a-z]+)*:iam::${var.aws_account_id}:role/[A-Za-z0-9+=,.@_/-]{1,512}$", arn))])
+    error_message = "gateway_verifier_role_arns must be IAM role ARNs in the target account."
+  }
+}

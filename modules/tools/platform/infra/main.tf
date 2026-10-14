@@ -141,6 +141,16 @@ resource "aws_bedrockagentcore_gateway" "tools" {
 }
 
 locals {
+  # Callers admitted to InvokeGateway: the façade (tool execution) and the
+  # engine's verification roles (tools/list only — the interceptor refuses any
+  # call that lacks a façade assertion, so these roles can discover, not invoke).
+  # The operator connection role for this environment is always admitted so an
+  # operations deployment can be runtime-verified without a per-environment tfvar.
+  gateway_verifier_role_arns = distinct(concat(
+    ["arn:aws:iam::${var.aws_account_id}:role/ADP-Agent-${var.environment}-platform"],
+    var.gateway_verifier_role_arns,
+  ))
+  gateway_invokers = concat([var.tools_facade_role_arn], local.gateway_verifier_role_arns)
   invocation_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
@@ -152,12 +162,19 @@ locals {
         Resource  = aws_bedrockagentcore_gateway.tools.gateway_arn
       },
       {
+        Sid       = "AllowRuntimeVerifiers"
+        Effect    = "Allow"
+        Principal = { AWS = local.gateway_verifier_role_arns }
+        Action    = "bedrock-agentcore:InvokeGateway"
+        Resource  = aws_bedrockagentcore_gateway.tools.gateway_arn
+      },
+      {
         Sid       = "DenyOtherCallers"
         Effect    = "Deny"
         Principal = "*"
         Action    = "bedrock-agentcore:InvokeGateway"
         Resource  = aws_bedrockagentcore_gateway.tools.gateway_arn
-        Condition = { ArnNotEquals = { "aws:PrincipalArn" = var.tools_facade_role_arn } }
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = local.gateway_invokers } }
       }
     ]
   })

@@ -58,9 +58,11 @@ run "gateway_uses_bootstrapped_authority" {
   assert {
     condition = (
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[0].Principal.AWS == var.tools_facade_role_arn &&
-      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] == var.tools_facade_role_arn
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Principal.AWS == ["arn:aws:iam::123456789012:role/ADP-Agent-dev-platform"] &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[2].Effect == "Deny" &&
+      jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[2].Condition.ArnNotEquals["aws:PrincipalArn"] == [var.tools_facade_role_arn, "arn:aws:iam::123456789012:role/ADP-Agent-dev-platform"]
     )
-    error_message = "Gateway policy must explicitly reject callers other than the façade."
+    error_message = "Gateway policy must admit only the façade and the environment's runtime-verification role, and reject every other caller."
   }
   assert {
     condition = (

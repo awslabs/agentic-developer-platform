@@ -61,8 +61,15 @@ def test_only_dedicated_irsa_can_invoke_tools_gateway():
     assert '"${local.oidc_issuer}:sub" = "system:serviceaccount:adp-gateway:tools-facade"' in eks
     policy = eks.split('resource "aws_iam_role_policy" "tools_facade_invoke"', 1)[1].split("resource ", 1)[0]
     assert 'Action   = ["bedrock-agentcore:InvokeGateway"]' in policy
-    assert 'Resource = var.tools_agentcore_gateway_arn' in policy
+    assert "Resource = var.tools_agentcore_gateway_arn" in policy
     assert 'count = var.tools_agentcore_gateway_arn != "" ? 1 : 0' in policy
-    assert 'Principal = { AWS = var.tools_facade_role_arn }' in tools
-    assert '"aws:PrincipalArn" = var.tools_facade_role_arn' in tools
+    assert "Principal = { AWS = var.tools_facade_role_arn }" in tools
+    # The façade executes tools; the engine's runtime-verification roles (the
+    # environment's operator connection role plus reviewed extras) may only
+    # discover them — the interceptor refuses calls without a façade assertion.
+    # Everyone else is denied explicitly.
+    assert "gateway_invokers = concat([var.tools_facade_role_arn], local.gateway_verifier_role_arns)" in tools
+    assert '["arn:aws:iam::${var.aws_account_id}:role/ADP-Agent-${var.environment}-platform"]' in tools
+    assert "Principal = { AWS = local.gateway_verifier_role_arns }" in tools
+    assert 'Condition = { ArnNotEquals = { "aws:PrincipalArn" = local.gateway_invokers } }' in tools
     assert "var.adp_gateway_role_arn" not in tools
