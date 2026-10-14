@@ -65,6 +65,9 @@ class ReleaseTests(unittest.TestCase):
             (scripts / 'deploy-all.sh').write_text(
                 '# --update)\nset -eu\n'
                 'printf modified > modules/package.py\n'
+                'cp modules/package.py modules/packaged-handler.py\n'
+                'mkdir modules/build-output\n'
+                'printf dependency > modules/build-output/dependency.py\n'
                 'STATE_BUCKET=example-state bash platform/scripts/codebuild-run.sh example-build\n')
             for name in ('modules', 'environments', 'libs'):
                 (origin / name).mkdir()
@@ -114,8 +117,15 @@ else:
                         previous = os.umask(0o077)
                         try:
                             self.assertEqual(release.upgrade(self.args(update=update)), 0)
+                            self.assertEqual(os.umask(0o077), 0o077)
                         finally:
                             os.umask(previous)
+                    for path in ('modules/package.py', 'modules/packaged-handler.py',
+                                 'modules/build-output/dependency.py'):
+                        self.assertEqual((work / 'source' / path).stat().st_mode & 0o777, 0o644)
+                    self.assertEqual((work / 'source/modules/build-output').stat().st_mode & 0o777, 0o755)
+                    self.assertEqual((work / 'source/environments/generated.tfvars').stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(work.stat().st_mode & 0o777, 0o700)
                     with zipfile.ZipFile(archive) as bundle:
                         self.assertEqual(bundle.read('modules/package.py'), b'COMMITTED = True\n')
                         self.assertNotIn('environments/generated.tfvars', bundle.namelist())
