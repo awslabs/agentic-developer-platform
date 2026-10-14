@@ -183,6 +183,8 @@ continue. There is no evidence-purge option. Keep the private directory and
 backend state for recovery and audit. To reinstall credentials, rerun the normal
 setup command with `--apply`; it reuses the retained bucket and key.
 
+For commissioning a new environment after setup, use the [new environment E2E smoke pack](new-environment-smoke.md). It groups existing tests and accepts explicit target, resource environment, region and gateway release inputs.
+
 ## Verify and complete regression prerequisites
 
 After merging the setup/harness changes, dispatch a snapshot and the CLI `login`

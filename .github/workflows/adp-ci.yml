@@ -8,6 +8,7 @@ name: ADP CI
     paths:
       - .github/workflows/adp-*.yml
       - .github/workflows/_regression-*.yml
+      - .github/workflows/_environment-smoke-snapshot.yml
       - .github/workflows/nightly-cli-regression.yml
       - .github/workflows/gateway-live-tests.yml
       - .github/workflows/e2e-*-playwright.yml
@@ -15,6 +16,7 @@ name: ADP CI
       - .github/scripts/regression_*.py
       - .github/regression-profiles.json
       - tests/unit/test_regression_catalog.py
+      - tests/unit/test_environment_smoke.py
       - tests/regression/**
       - tests/unit/test_regression_stack.py
 permissions:
@@ -195,8 +197,8 @@ jobs:
           python-version: '3.12'
       - run: pip install pytest pytest-timeout pytest-socket pyyaml boto3 httpx ruff==0.9.6
       - run: |-
-          ruff check .github/scripts/regression_*.py tests/regression tests/unit/test_regression_catalog.py tests/unit/test_regression_stack.py
-          python -m pytest tests/unit/test_regression_catalog.py tests/unit/test_regression_stack.py tests/unit/test_cli_regression.py -q --disable-socket --timeout=60
+          ruff check .github/scripts/regression_*.py tests/regression tests/unit/test_regression_catalog.py tests/unit/test_regression_stack.py tests/unit/test_environment_smoke.py
+          python -m pytest tests/unit/test_regression_catalog.py tests/unit/test_regression_stack.py tests/unit/test_cli_regression.py tests/unit/test_environment_smoke.py -q --disable-socket --timeout=60
   summary:
     if: ${{ always() }}
     needs:

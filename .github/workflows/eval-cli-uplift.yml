@@ -47,6 +47,10 @@ on:
         description: 'Engine accepted workflow revision'
         type: string
         default: ''
+      region:
+        description: AWS region for evaluator and recovery credentials
+        type: string
+        default: us-east-1
       target_environment:
         description: 'Protected GitHub target; leave unset for legacy environment selection'
         required: false
@@ -98,10 +102,18 @@ on:
         description: 'The exact deployed revision pinned immediately before EC2 evaluation'
         value: ${{ jobs.evaluate.outputs.revision }}
     inputs:
+      region:
+        description: AWS region for evaluator and recovery credentials
+        type: string
+        default: us-east-1
       target_environment:
         description: Protected regression target; resource environment remains unchanged
         type: string
         required: false
+        default: ''
+      smoke_target_digest:
+        description: Require the new-environment smoke target contract in evaluation and recovery
+        type: string
         default: ''
       resolve_revision:
         description: 'Resolve the current deployment when this child starts (nightly only)'
@@ -302,7 +314,7 @@ jobs:
       evaluation_id: ${{ steps.run.outputs.evaluation_id }}
       revision: ${{ steps.revision.outputs.revision || inputs.expected_revision }}
     env:
-      AWS_REGION: us-east-1
+      AWS_REGION: ${{ inputs.region || 'us-east-1' }}
       ENVIRONMENT: ${{ inputs.environment || 'dev' }}
       EVAL_STATE_DIR: /tmp/cli-uplift-eval/state
       EVAL_RUN_CONFIG: /tmp/cli-uplift-eval/run-config.json
@@ -343,9 +355,12 @@ jobs:
       # Public binding files contain fictional examples. Protected environment
       # secrets supply reviewed live identities; individual variable overrides
       # retain their existing precedence for operator configuration.
-      CLI_UPLIFT_EVAL_BINDINGS: tests/e2e/cli_uplift/bindings.${{ inputs.environment || 'dev' }}.json
+      CLI_UPLIFT_EVAL_BINDINGS: ${{ inputs.smoke_target_digest == '' && format('tests/e2e/cli_uplift/bindings.{0}.json', inputs.environment || 'dev') || '' }}
       CLI_UPLIFT_EVAL_BINDINGS_JSON: ${{ secrets.CLI_UPLIFT_EVAL_BINDINGS_JSON }}
       CLI_UPLIFT_EVAL_GATEWAY_CATALOG: ${{ secrets.CLI_UPLIFT_EVAL_GATEWAY_CATALOG }}
+      ENVIRONMENT_SMOKE_TARGET_JSON: ${{ secrets.ENVIRONMENT_SMOKE_TARGET_JSON }}
+      SMOKE_TARGET_DIGEST: ${{ inputs.smoke_target_digest }}
+      SMOKE_TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
 
     steps:
       - name: Refuse an untrusted ref
@@ -430,7 +445,7 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_CLI_UPLIFT_EVAL_ROLE_ARN || secrets.AWS_E2E_ROLE_ARN }}
-          aws-region: us-east-1
+          aws-region: ${{ inputs.region || 'us-east-1' }}
           unset-current-credentials: true
           force-skip-oidc: false
           role-chaining: false
@@ -438,6 +453,10 @@ jobs:
           role-skip-session-tagging: true
           role-duration-seconds: 10800
           role-session-name: cli-uplift-eval-${{ github.run_id }}
+
+      - name: Verify new-environment smoke target
+        if: inputs.smoke_target_digest != ''
+        run: python -m tests.regression.environment_smoke cli-guard
 
       - name: Pin the deployment for this EC2 suite
         id: revision
@@ -675,6 +694,8 @@ jobs:
       # The evaluation ID this run created resources under, when `evaluate` got
       # far enough to emit it. Empty means fall back to age alone.
       RUN_EVALUATION_ID: ${{ needs.evaluate.outputs.evaluation_id }}
+      AWS_REGION: ${{ inputs.region || 'us-east-1' }}
+      ENVIRONMENT: ${{ inputs.environment || 'dev' }}
       EVAL_STATE_DIR: /tmp/cli-uplift-recover/state
       EVAL_RUN_CONFIG: /tmp/cli-uplift-recover/run-config.json
       # R5: the SAME overlay the evaluate job declares. Without it this job could
@@ -715,9 +736,12 @@ jobs:
       # Public binding files contain fictional examples. Protected environment
       # secrets supply reviewed live identities; individual variable overrides
       # retain their existing precedence for operator configuration.
-      CLI_UPLIFT_EVAL_BINDINGS: tests/e2e/cli_uplift/bindings.${{ inputs.environment || 'dev' }}.json
+      CLI_UPLIFT_EVAL_BINDINGS: ${{ inputs.smoke_target_digest == '' && format('tests/e2e/cli_uplift/bindings.{0}.json', inputs.environment || 'dev') || '' }}
       CLI_UPLIFT_EVAL_BINDINGS_JSON: ${{ secrets.CLI_UPLIFT_EVAL_BINDINGS_JSON }}
       CLI_UPLIFT_EVAL_GATEWAY_CATALOG: ${{ secrets.CLI_UPLIFT_EVAL_GATEWAY_CATALOG }}
+      ENVIRONMENT_SMOKE_TARGET_JSON: ${{ secrets.ENVIRONMENT_SMOKE_TARGET_JSON }}
+      SMOKE_TARGET_DIGEST: ${{ inputs.smoke_target_digest }}
+      SMOKE_TARGET_ENVIRONMENT: ${{ inputs.target_environment }}
     steps:
       - name: Refuse an untrusted ref
         # Identical to the evaluate job's gate, and deliberately BEFORE checkout:
@@ -781,13 +805,17 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ secrets.AWS_CLI_UPLIFT_EVAL_ROLE_ARN || secrets.AWS_E2E_ROLE_ARN }}
-          aws-region: us-east-1
+          aws-region: ${{ inputs.region || 'us-east-1' }}
           unset-current-credentials: true
           force-skip-oidc: false
           role-chaining: false
           # OIDC identifies the run directly; no shared-runner role assumption.
           role-skip-session-tagging: true
           role-session-name: cli-uplift-recover-${{ github.run_id }}
+
+      - name: Verify new-environment smoke target
+        if: inputs.smoke_target_digest != ''
+        run: python -m tests.regression.environment_smoke cli-guard
 
       - name: Assert the role resolved to the approved platform account
         # Same guard as evaluate, for the same reason: this job terminates

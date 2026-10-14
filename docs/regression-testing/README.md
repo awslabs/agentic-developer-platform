@@ -3,6 +3,8 @@
 Public examples and historical evidence have sanitized deployment identities.
 See [publishing documentation](../PUBLISHING.md); obtain real targets from private configuration.
 
+For a newly provisioned environment, use the [new environment E2E smoke pack](new-environment-smoke.md): a configurable manual/reusable workflow grouping existing CLI and browser tests.
+
 Start with [platform regression](platform-regression.md) for the combined
 daily/weekly schedule, deployment checks, coverage, private configuration and
 failure semantics. The CLI workflows below are reusable lanes and diagnostics.

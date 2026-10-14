@@ -9751,14 +9751,15 @@ def test_ci_fails_closed_when_oidc_secret_is_missing():
 
 
 def test_ci_points_both_jobs_at_the_same_reviewed_bindings_file():
-    """Divergence here is what made the recovery sweep report clean falsely."""
+    """Evaluation/recovery share legacy files or explicit private smoke bindings."""
     document, _ = workflow()
     paths = {
         document["jobs"][job]["env"]["CLI_UPLIFT_EVAL_BINDINGS"]
         for job in ("evaluate", "recover")
     }
     assert paths == {
-        "tests/e2e/cli_uplift/bindings.${{ inputs.environment || 'dev' }}.json"
+        "${{ inputs.smoke_target_digest == '' && "
+        "format('tests/e2e/cli_uplift/bindings.{0}.json', inputs.environment || 'dev') || '' }}"
     }
     for environment in ("dev", "pre-production"):
         assert pathlib.Path(

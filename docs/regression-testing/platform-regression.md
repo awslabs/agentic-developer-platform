@@ -45,6 +45,8 @@ qualification workflows. This coordinator does not remove their existing
 authorization, implementation or recovery prerequisites, and source scanning is
 not evidence of deployed-image vulnerability coverage.
 
+For acceptance after provisioning a new environment, use the separate [new environment E2E smoke workflow](new-environment-smoke.md). Its explicit target contract and curated tests are independent of the nightly coordinator described below.
+
 ## Platform targeting and supported environments
 
 The coordinated live pack currently targets ADP deployed on AWS with EKS gateway
@@ -71,8 +73,8 @@ These constraints are implemented in the
 For example, [live API tests](../../.github/workflows/gateway-live-tests.yml) set
 `ENVIRONMENT: dev` and `AWS_REGION: us-east-1`, while
 [credential adversarial tests](../../.github/workflows/credential-binding-adversarial-e2e.yml)
-also use `/adp/dev/...` paths. Snapshot/CLI and browser credential steps use
-`us-east-1`. Do not treat a different target label or one region variable as
+also use `/adp/dev/...` paths. The nightly snapshot and browser credential steps use `us-east-1`; CLI
+credential steps default to it unless a caller supplies `region`. Do not treat a different target label or one region variable as
 support for an arbitrary resource environment or region: review every selected
 lane against the intended deployment first.
 
