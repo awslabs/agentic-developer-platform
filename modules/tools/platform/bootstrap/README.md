@@ -53,3 +53,37 @@ resources have not been verified by this source change.
    state plans, RBAC and protected environment may the release workflow use the
    release state. Preserve snapshots and prior receipts for rollback; do not
    destroy keys, state or other workloads to recover.
+
+## Outbound OAuth permissions
+
+Vendor targets require a separate bootstrap IAM update; the routine AgentCore
+release role must not attach IAM policies. Before first enabling GitHub, Jira
+and Slack targets, the platform state owner supplies `gateway_oauth` through
+protected bootstrap configuration:
+
+- `workload_identity_arn`: the release root's `gateway_workload_identity_arn`
+  output, available on the existing gateway even with OAuth targets disabled.
+  This is the gateway-generated workload, not the ADP `-oauth-user` workload.
+- `providers`: entries keyed by `github`, `atlassian` and `slack`, each containing
+  `provider_arn` and `secret_id`. Use the exact reviewed provider ARN under
+  `token-vault/default/oauth2credentialprovider/adp-tools-<environment>-<vendor>-user`
+  in the target account and region, and the same external secret ID used by the
+  release root's `oauth_provider_secret_ids`. The provider names are fixed by
+  the release configuration, so these grants can precede provider creation.
+
+Review and apply that bootstrap plan before releasing the enabled targets.
+After release, its `gateway_oauth` output provides the complete reference object
+for comparison and subsequent bootstrap updates. Keep it in protected
+configuration, not public evidence. Changing or replacing the gateway workload,
+providers, secrets or secret encryption keys requires another reviewed bootstrap
+update before the affected targets are used.
+
+Bootstrap resolves only secret metadata (`DescribeSecret`) and, when present,
+encryption-key metadata (`DescribeKey`); it never reads secret values into state.
+The gateway role receives `GetWorkloadAccessToken` for its exact workload and
+directory, `GetResourceOauth2Token` for the three exact providers, and
+`GetSecretValue` for their external client secrets. Customer-key `kms:Decrypt`
+is restricted to those secrets through Secrets Manager; the key policy must also
+permit IAM-authorized use. `gateway_oauth = null` grants none of these permissions
+and performs no secret lookup. Mock-provider tests cover this policy contract,
+not live OAuth credential retrieval.

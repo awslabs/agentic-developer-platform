@@ -99,7 +99,8 @@ target is deployed, enabled or granted to you:
 | `adp___operations_list`, `adp___operation_status`, `adp___operation_retry`, `adp___artifact_read`, `adp___execution_close` | Recover a saved operation or close an execution | Local shim helpers; gateway reads require the original owner. |
 | `knowledge___*` | Search private knowledge | **Not available** on the shared gateway until private target identity forwarding is verified. Existing engine-worker knowledge access is separate. |
 | `credentials___*` | List permitted metadata or use a consented credential through a broker | Optional target, **not live-verified**. There is no raw-read gateway tool. |
-| `github___*`, `jira___*`, `slack___*` | Use third-party connections | Later-wave targets; require a released connector, approved scopes and consent. |
+| `github___get_user`, `jira___get_issue`, `slack___get_user` | Read user details or a Jira issue through a connected account | Optional OAuth targets; require a released connector, approved tool consent, **Available to agents** enabled on the connection, and the user's `read:user`, `read:jira-work`, or `users:read` scope respectively. |
+| `slack___post_message` | Post a message as the connected Slack user | Defined in source but currently denied: the available connection grants `users:read`, not the required `chat:write`. |
 
 See [the tools architecture](architecture.md#6-tools) for the complete design;
 the live list in your client determines what you can actually request.
@@ -157,6 +158,7 @@ Ask your administrator for your actual policy and prices.
 | `adp-tools` absent | Re-run `adp claude setup` or `adp codex setup`, then check `claude mcp list` or `codex mcp list`. |
 | Registered server, but empty or unreachable tools | Check the selected gateway has a released tools façade, your account and tenant are correct, and policy and consent permit tools. Registration alone does not deploy a service. |
 | HTTP 403 or `not_consented` | Check organization permission, user consent and any connection scopes; do not bypass the gateway with a provider URL. |
+| `scope_not_granted` on a vendor tool | The authenticated user's connected account lacks the tool's required OAuth scope or has no active connection. Slack posting requires `chat:write`, which current connection consent does not request; selecting the tool cannot add it. |
 | HTTP 429, `Retry-After` or budget cap | Wait the reported delay; ask an administrator about limits instead of sending a new paid request. |
 | Timeout, `unknown` result or uncertain close | Use `adp mcp operations` and the saved reference to read the receipt; do not repeat paid work with a new ID. |
 
@@ -232,6 +234,19 @@ App installation on Settings → Connections is separate from this personal
 OAuth connection. Provider apps and the Identity return URL still require
 private operator configuration. A callback landing alone never grants access,
 and the source tests do not establish a working deployed provider round-trip.
+
+**Connector targets (GitHub, Jira, Slack), also a repository checkpoint.** The gateway now has
+user-authenticated start and completion APIs for GitHub, Atlassian (Jira) and
+Slack OAuth; an administrator still needs to configure the provider apps and
+Identity return URL privately. Start returns an authorization URL and one-time
+state. After provider consent, the signed-in browser client must forward the
+Identity return session and that state to ADP's authenticated completion API;
+the callback landing alone does not connect the account. The Settings →
+Connections UI is separate work. Optional vendor OpenAPI targets are implemented in source but have not
+been live-verified. A Jira read accepts `cloudId` and `issueIdOrKey` arguments and, when
+permitted, returns issue JSON with a receipt. The gateway checks the user-owned connection's
+scope on every vendor call before forwarding. Source tests simulate this path; an enabled-provider
+Terraform plan and deployed target-level OAuth behavior have not been verified.
 Do not paste vendor tokens into a client or agent prompt. The broker resolves a
 user token through Identity only after ADP's current ownership, tool consent
 and destination checks; connecting does not grant a tool permission that policy

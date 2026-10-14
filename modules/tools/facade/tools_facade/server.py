@@ -75,6 +75,7 @@ class Decision(BaseModel):
     allowed: bool
     principal: Principal
     receipt_id: str = Field(min_length=1)
+    connection_scopes: list[str] = Field(default_factory=list)
     run_id: str | None = None
     workload_id: str | None = None
     run_expires_at: int | None = None
@@ -118,6 +119,12 @@ class GatewayAuthorizer:
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=10) as client:
             response = await client.post(url, content=body, headers=signed)
         if response.status_code in (401, 403, 404):
+            if response.status_code == 403:
+                try:
+                    if response.json().get("detail") == "scope_not_granted":
+                        raise HTTPException(403, "scope_not_granted")
+                except (ValueError, AttributeError):
+                    pass
             raise HTTPException(403, "tool authority refused")
         if response.status_code == 429:
             try:
@@ -219,6 +226,7 @@ class AgentCoreClient:
             "root_human_id": decision.principal.root_human_id,
             "run_id": decision.run_id, "workload_id": decision.workload_id, "run_expires_at": decision.run_expires_at,
             "receipt_id": decision.receipt_id,
+            "connection_scopes": decision.connection_scopes,
             "method": method, "tool": gateway_tool,
             "arguments_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
             "issued_at": now, "expires_at": now + 30,

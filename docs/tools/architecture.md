@@ -428,7 +428,7 @@ and evidence references for accounting reconciliation; an absent response does n
 | `browser___*` | Lambda → SQS → EKS consumer | existing #6636 path | unchanged backend [TLS-S05] |
 | `knowledge___*` | MCP server | Door (`modules/agent-context/door`) | optional private target; identity propagation is not yet implemented, so this tool family is not ready for use [TLS-S06] |
 | `credentials___*` | OpenAPI | vault broker routes | §7 [TLS-S07] |
-| `github___*`, `jira___*`, `slack___*` | connector / OpenAPI | vendor APIs | outbound OAuth per target via AgentCore Identity [TLS-S15] |
+| `github___get_user`, `jira___get_issue`, `slack___get_user`, `slack___post_message` | OpenAPI | vendor APIs | optional OAuth targets; the signed decision and interceptor enforce each tool's connection scope [TLS-S15] |
 | `x_amz_bedrock_agentcore_search` | built-in | gateway | semantic tool discovery; keeps prompts small as the catalogue grows |
 
 Search/interpreter/browser targets also expose the shared recovery operations in §5.3. They propagate the
@@ -588,6 +588,41 @@ but **does not** grant access. The signed-in page calls `POST /auth/connections/
 Connected only after the pointer appears in a refreshed credential list. A failed or cancelled return
 never reports success. No provider access token or workload token is stored in ADP. Provider-specific
 connector targets remain outside this UI story [TLS-S15].
+
+**TLS-S15 source checkpoint; not deployed or live-verified.** When all three OAuth provider apps are
+configured, Terraform also registers `github`, `jira` and `slack` OpenAPI targets on the existing
+AWS_IAM tools gateway. Each uses its corresponding AgentCore Identity OAuth credential provider at
+the target level with an authorization-code grant; target IDs enter the existing release synchronization
+path. The exposed operations are `github___get_user` (`read:user`), `jira___get_issue`
+(`read:jira-work`, with a Jira Cloud `cloudId` and `issueIdOrKey`), `slack___get_user`
+(`users:read`) and `slack___post_message` (`chat:write`). No target is created when OAuth apps
+are unset, and a reviewed interceptor is required when they are set. The broker remains a separate
+way to use consented vault credentials; these targets do not grant a model direct token access.
+
+The custom gateway role also requires outbound Identity and secret-read permissions.
+The platform state owner prepares the bootstrap `gateway_oauth` input using the
+gateway-generated workload identity and exact provider and external secret references,
+then applies the reviewed policy before enabling vendor targets. The release root exposes
+`gateway_workload_identity_arn` even without OAuth targets and the full `gateway_oauth`
+reference object once configured. Bootstrap grants only that workload's token, the three
+providers' OAuth tokens and the configured secrets; customer-key decryption is limited to
+those secrets through Secrets Manager. With no OAuth configuration it grants nothing.
+The [bootstrap handoff](../../modules/tools/platform/bootstrap/README.md#outbound-oauth-permissions)
+preserves IAM ownership outside the routine release role.
+
+For vendor calls, the ADP decision service first checks tool policy and consent, then reads only
+the authenticated human's user-owned, tenant-bound Identity connection pointer. That credential
+must currently have **Available to agents** enabled (`agent_consent=true`); otherwise the call
+returns `scope_not_granted` before budget reservation or provider dispatch. The façade signs
+that connection's recorded scopes into the assertion bound to the requested tool and arguments.
+The interceptor rejects missing scopes and unknown vendor operations with `scope_not_granted`
+before forwarding; it cannot accept an unsigned scope in arguments or headers. Current connection
+consent requests only `users:read` for Slack, so `slack___post_message` is advertised by its
+schema but **cannot be forwarded** until a separately granted `chat:write` connection scope is
+supported. Synthetic Jira forwarding/receipt and Slack denial tests do not prove that target-level
+OAuth uses the same user's live Identity session; the L4 workflow must establish that on the
+deployed release. The enabled-provider Terraform path cannot be mocked locally because Terraform
+does not mock ephemeral secret resources.
 
 The existing `credentials___proxy_request` broker verifies the authenticated run, selected credential,
 tool consent and allowed destination before asking Identity for a fresh user token on **every call**.
@@ -852,7 +887,7 @@ the D3 adapters.
 
 | Component | Paths → component (`components_for_paths`) | Deploy workflow | D3 adapter | Story |
 |---|---|---|---|---|
-| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS and targets; optional Identity providers in TLS-S13, not live-verified) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (authorized discovery/search smoke before publication) | `agentcore-gateway-verification` (registered; release evidence pending) | TLS-C01, C02, C05, C04 |
+| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS and targets; optional Identity providers [TLS-S13] and vendor OpenAPI targets [TLS-S15], neither live-verified) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (authorized discovery/search smoke before publication) | `agentcore-gateway-verification` (registered; release evidence pending) | TLS-C01, C02, C05, C04 |
 | `tools-facade` (service: image → ECR, Deployment `tools-facade`, own IRSA) | `modules/tools/facade/**` | `tools-facade-deploy.yml` → `deploy.sh --facade` (build, test, push, roll; D3 health) | `tools-facade-health-verification` | TLS-C07, C04, S10 |
 | `tools-interceptor` (Lambda) | `modules/tools/interceptor/**` | `tools-interceptor-deploy.yml` → `deploy.sh --interceptor` (publish version, promote `live` alias; rollback = alias flip) | `lambda-version-verification` | TLS-C03, C04 |
 | tool Lambdas | `modules/tools/agentcore/**` | `shared-agentcore-tools-deploy.yml` (extended from plan-only) | `lambda-version-verification` | TLS-S05 |

@@ -301,6 +301,86 @@ def test_response_interception_keeps_signed_mismatch_denial(kms, monkeypatch):
     assert_denied(event, "tenant_mismatch")
 
 
+def test_connected_jira_issue_is_forwarded_and_receipted(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", claims_update={"connection_scopes": ["read:jira-work"]},
+                         body_update={"method": "tools/call", "params": {
+                             "name": "jira___get_issue", "arguments": {
+                                 "cloudId": "example-cloud", "issueIdOrKey": "TEST-123",
+                             },
+                         }})
+    request_result = handler(event, None)["mcp"]
+    assert "transformedGatewayResponse" not in request_result
+    forwarded = request_result["transformedGatewayRequest"]["body"]
+    assert forwarded["params"] == event["mcp"]["gatewayRequest"]["body"]["params"]
+    assert "adp_assertion" not in forwarded["params"]["arguments"]
+
+    event["mcp"]["gatewayResponse"] = {"statusCode": 200, "body": {
+        "jsonrpc": "2.0", "id": 1, "result": {"issue": {"key": "TEST-123"}},
+    }}
+    response = handler(event, None)["mcp"]["transformedGatewayResponse"]
+    assert response["statusCode"] == 200
+    assert response["body"]["result"]["issue"] == {"key": "TEST-123"}
+    assert response["body"]["result"]["_meta"]["adp_receipt_id"] == "receipt-1"
+
+
+@pytest.mark.parametrize("tool,scopes,expected", [
+    ("jira___get_issue", ["read:jira-work"], True),
+    ("jira___get_issue", [], False),
+    ("jira___get_issue", ["users:read"], False),
+    ("slack___get_user", ["users:read"], True),
+    ("slack___post_message", ["users:read"], False),
+    ("slack___post_message", [], False),
+    ("slack___post_message", ["chat:write"], True),
+    ("slack___unlisted", ["chat:write"], False),
+])
+def test_vendor_scope_is_checked_before_forwarding(kms, monkeypatch, tool, scopes, expected):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", claims_update={"connection_scopes": scopes},
+                         body_update={"method": "tools/call", "params": {"name": tool, "arguments": {}}})
+    result = handler(event, None)["mcp"]
+    if expected:
+        assert "transformedGatewayRequest" in result
+    else:
+        assert result["transformedGatewayResponse"]["body"]["error"]["message"] == "scope_not_granted"
+        assert "transformedGatewayRequest" not in result
+
+
+def test_forged_vendor_scopes_never_forward(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", claims_update={"connection_scopes": ["users:read"]},
+                         body_update={"method": "tools/call", "params": {
+                             "name": "slack___post_message", "arguments": {"channel": "C1", "text": "hi"},
+                         }})
+    headers = event["mcp"]["gatewayRequest"]["headers"]
+    envelope = json.loads(base64.urlsafe_b64decode(headers["x-adp-assertion"] + "=="))
+    envelope["claims"]["connection_scopes"] = ["chat:write"]
+    headers["x-adp-assertion"] = _b64(_encoded(envelope))
+    assert_denied(event, "untrusted_assertion")
+
+
+def test_unscoped_slack_post_never_invokes_gateway_provider(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", claims_update={"connection_scopes": ["users:read"]},
+                         body_update={"method": "tools/call", "params": {
+                             "name": "slack___post_message", "arguments": {"channel": "C123", "text": "hello"},
+                         }})
+    provider_calls = []
+
+    def invoke_provider(forwarded_request):
+        provider_calls.append(forwarded_request)
+        return {"jsonrpc": "2.0", "id": 1, "result": {"ok": True}}
+
+    request_result = handler(event, None)["mcp"]
+    if "transformedGatewayRequest" in request_result:
+        invoke_provider(request_result["transformedGatewayRequest"]["body"])
+    assert provider_calls == []
+    response = request_result["transformedGatewayResponse"]
+    assert response["statusCode"] == 403
+    assert response["body"]["error"]["message"] == "scope_not_granted"
+    assert response["body"]["id"] == 1
+
+
 @pytest.mark.parametrize("tenant,forwarded", [("tenant-1", True), ("other-tenant", False)])
 def test_local_gateway_emulator_only_invokes_provider_after_request_allow(kms, monkeypatch, tenant, forwarded):
     monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)

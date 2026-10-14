@@ -34,11 +34,19 @@ from src.internal.tools_policy import ToolsPolicyStore
 from src.ratelimit.routes import get_rate_limit_service
 from src.shared.config import get_settings
 from src.shared.database import get_db
+from src.shared.identity.oauth_providers import PROVIDER_SCOPES
 from src.shared.models.organization import User
+from src.shared.models.vault import UserCredential
 from src.shared.schemas.auth import TokenContext
 from src.shared.schemas.budget import DenyReason
 
 router = APIRouter(dependencies=[Depends(require_agent_transport)])
+VENDOR_TOOL_SCOPES = {
+    "github___get_user": "read:user",
+    "jira___get_issue": "read:jira-work",
+    "slack___get_user": "users:read",
+    "slack___post_message": "chat:write",
+}
 
 
 class ToolsAuthorizationBody(BaseModel):
@@ -228,6 +236,45 @@ async def tools_authorize(
             raise HTTPException(503, "tool budget unavailable", headers={"Retry-After": "5"})
         return ceiling if budget.allowed else None
 
+    connection_scopes = []
+    if (
+        body.action == "call"
+        and body.tool.split("___", 1)[0] in {"github", "jira", "slack"}
+        and body.tool.replace("___", ".", 1) in allowed_tools
+        and body.tool.replace("___", ".", 1) in consented_tools
+    ):
+        required_scope = VENDOR_TOOL_SCOPES.get(body.tool)
+        if required_scope is None:
+            raise HTTPException(403, "scope_not_granted")
+        provider = "atlassian" if body.tool.startswith("jira___") else body.tool.split("___", 1)[0]
+        service, expected_scopes = PROVIDER_SCOPES[provider]
+        credential = await db.scalar(
+            select(UserCredential).where(
+                UserCredential.org_id == tenant_id,
+                UserCredential.user_id == human_id,
+                UserCredential.team_id.is_(None),
+                UserCredential.domain_app_id.is_(None),
+                UserCredential.service == service,
+                UserCredential.provider == "agentcore-identity",
+                UserCredential.credential_type == "oauth_token",
+            )
+        )
+        workload_name = get_settings().oauth_workload_name
+        if (
+            credential is not None
+            and credential.org_id == tenant_id
+            and credential.user_id == human_id
+            and credential.team_id is None
+            and credential.domain_app_id is None
+            and credential.agent_consent is True
+            and workload_name.endswith("-oauth-user")
+            and credential.secret_arn == f"agentcore-identity:{workload_name}:{provider}"
+            and credential.scopes == {"oauth_scopes": expected_scopes}
+            and (credential.expires_at is None or credential.expires_at.replace(tzinfo=UTC) > datetime.now(UTC))
+        ):
+            connection_scopes = expected_scopes
+        if required_scope not in connection_scopes:
+            raise HTTPException(403, "scope_not_granted")
     if body.action == "list":
         catalog = policy.get("catalog", [])
         if not isinstance(catalog, list) or len(catalog) > 64:
@@ -260,6 +307,7 @@ async def tools_authorize(
         "run_id": run_id,
         "workload_id": workload_id,
         "run_expires_at": run_expires_at,
+        "connection_scopes": connection_scopes,
     }
     if body.action == "list":
         decision["tools"] = listing

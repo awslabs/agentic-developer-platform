@@ -281,6 +281,20 @@ def test_real_facade_authorizer_refuses_gateway_cross_tenant_decision(monkeypatc
     assert len(calls) == 1 and provider.calls == []
 
 
+def test_real_facade_surfaces_ungranted_vendor_scope_before_provider(monkeypatch):
+    calls = internal_plane(monkeypatch, status=403, decision={"detail": "scope_not_granted"})
+    provider = FakeAgentCore()
+    response = TestClient(create_app(agentcore=provider)).post(
+        "/agent/tools/call", json={**CALL, "tool": "slack___post_message", "arguments": {
+            "channel": "C123", "text": "hello",
+        }}, headers=BEARER,
+    )
+    assert response.status_code == 403
+    assert response.json() == {"detail": "scope_not_granted"}
+    assert len(calls) == 1
+    assert provider.calls == []
+
+
 def test_interpreter_public_name_maps_to_gateway_name_in_signed_request(monkeypatch):
     monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
     monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
@@ -316,6 +330,48 @@ def test_interpreter_public_name_maps_to_gateway_name_in_signed_request(monkeypa
     assert result["result"] == {}
     assert calls == [("code-interpreter___execute", "code-interpreter___execute", "gateway-receipt")]
     assert server.gateway_tool_name("websearch___search") == "websearch___search"
+
+
+def test_vendor_decision_scopes_are_in_signed_tool_claims(monkeypatch):
+    monkeypatch.setenv("ADP_TOOLS_AGENTCORE_URL", "https://tools.gateway.bedrock-agentcore.us-east-1.amazonaws.com/mcp")
+    monkeypatch.setenv("ADP_TOOLS_FACADE_ROLE_ARN", "arn:aws:iam::123456789012:role/example-facade")
+    monkeypatch.setenv("ADP_TOOLS_ASSERTION_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/example")
+    monkeypatch.setenv("AWS_REGION", "us-east-1")
+    signed = []
+
+    def sign(**kwargs):
+        signed.append(json.loads(kwargs["Message"]))
+        return {"Signature": b"synthetic-signature"}
+
+    monkeypatch.setattr(server.boto3, "client", lambda service, region_name: SimpleNamespace(sign=sign))
+    monkeypatch.setattr(server, "signed_headers", lambda *args: {})
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, content, headers):
+            packet = json.loads(content)
+            return httpx.Response(
+                200,
+                json={"jsonrpc": "2.0", "id": packet["id"], "result": {"issue": {"key": "TEST-123"}}},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(server.httpx, "AsyncClient", Client)
+    decision = FakeGateway().decision({"authorization": BEARER["Authorization"]})
+    decision["connection_scopes"] = ["read:jira-work"]
+    result = asyncio.run(server.AgentCoreClient().invoke("jira___get_issue", {"issueIdOrKey": "TEST-123"},
+                                                         server.Decision.model_validate(decision)))
+    assert result["result"]["issue"]["key"] == "TEST-123"
+    assert signed[0]["tool"] == "jira___get_issue"
+    assert signed[0]["connection_scopes"] == ["read:jira-work"]
 
 
 @pytest.mark.parametrize("tool", [

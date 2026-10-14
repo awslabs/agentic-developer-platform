@@ -31,5 +31,34 @@ class OAuthProviderTests(unittest.TestCase):
         self.assertIn('allowed_resource_oauth2_return_urls = [var.oauth_return_url]', workload)
 
 
+    def test_vendor_targets_are_optional_and_use_identity_oauth(self):
+        target = (INFRA / "main.tf").read_text().split('resource "aws_bedrockagentcore_gateway_target" "user_connections" {', 1)[1].split('\nresource ', 1)[0]
+        self.assertIn('for_each           = var.oauth_provider_secret_ids', target)
+        self.assertIn('credential_provider_arn', target)
+        self.assertIn('grant_type         = "AUTHORIZATION_CODE"', target)
+        self.assertIn('scopes             = local.oauth_target_scopes[each.key]', target)
+        self.assertIn('var.interceptor_lambda_arn != ""', target)
+        self.assertIn('var.assertion_signing_key_arn != ""', target)
+        self.assertIn('open_api_schema {', target)
+        self.assertIn('aws_bedrockagentcore_gateway_target.user_connections', (INFRA / "outputs.tf").read_text())
+        for name, operations in (("github", {"get_user"}), ("jira", {"get_issue"}), ("slack", {"get_user", "post_message"})):
+            schema = (INFRA.parent / "schemas" / f"{name}.yaml").read_text()
+            self.assertIn("openapi: 3.0.3", schema)
+            self.assertRegex(schema, r"url: https://[a-z.]+")
+            self.assertEqual(set(re.findall(r"operationId: ([a-z_]+)", schema)), operations)
+
+    def test_gateway_oauth_policy_references_cross_the_bootstrap_boundary(self):
+        outputs = (INFRA / "outputs.tf").read_text().split('output "gateway_oauth" {', 1)[1]
+        self.assertIn('length(var.oauth_provider_secret_ids) == 0 ? null', outputs)
+        self.assertIn('aws_bedrockagentcore_gateway.tools.workload_identity_details[0].workload_identity_arn', outputs)
+        self.assertIn('aws_bedrockagentcore_oauth2_credential_provider.user_connection', outputs)
+        self.assertIn('provider.credential_provider_arn', outputs)
+        self.assertIn('var.oauth_provider_secret_ids[vendor]', outputs)
+        bootstrap = (INFRA.parent / "bootstrap" / "oauth.tf").read_text()
+        self.assertIn('variable "gateway_oauth"', bootstrap)
+        self.assertIn('data "aws_secretsmanager_secret" "gateway_oauth"', bootstrap)
+        self.assertNotIn('secret_version', bootstrap)
+        self.assertNotIn('secret_string', outputs + bootstrap)
+
 if __name__ == "__main__":
     unittest.main()

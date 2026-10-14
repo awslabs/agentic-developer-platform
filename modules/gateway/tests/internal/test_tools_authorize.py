@@ -79,6 +79,79 @@ def decision_api(monkeypatch):
     return TestClient(app), runtime, read, policy, budget, db
 
 
+@pytest.mark.parametrize("agent_consent", [True, False, None])
+@pytest.mark.parametrize(
+    "tool,provider,scopes,expected",
+    [
+        ("github___get_user", "github", ["read:user"], ["read:user"]),
+        ("jira___get_issue", "atlassian", ["read:jira-work"], ["read:jira-work"]),
+        ("slack___get_user", "slack", ["users:read"], ["users:read"]),
+        ("slack___post_message", "slack", ["users:read"], None),
+        ("slack___post_message", "slack", ["chat:write"], None),
+    ],
+)
+def test_decision_uses_only_owned_connection_scopes(decision_api, monkeypatch, tool, provider, scopes, expected, agent_consent):
+    client, _, _, policy, budget, db = decision_api
+    permission = tool.replace("___", ".", 1)
+    policy["allowed_tools"].append(permission)
+    policy["consented_tools"].append(permission)
+    policy["tool_max_cost_usd"][permission] = "0.05"
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    user = db.scalar.return_value
+    credential = SimpleNamespace(
+        org_id="tenant-one",
+        user_id=HUMAN,
+        team_id=None,
+        domain_app_id=None,
+        secret_arn=f"agentcore-identity:adp-tools-dev-oauth-user:{provider}",
+        scopes={"oauth_scopes": scopes},
+        expires_at=None,
+        agent_consent=agent_consent,
+    )
+    db.scalar.side_effect = [user, credential]
+    reply = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": tool}, headers=HEADERS)
+    allowed_scopes = expected if agent_consent is True else None
+    assert reply.status_code == (200 if allowed_scopes else 403)
+    if allowed_scopes:
+        assert reply.json()["connection_scopes"] == expected
+        budget.assert_awaited_once()
+        assert budget.call_args.kwargs["reserve"] is True
+    else:
+        assert reply.json()["detail"] == "scope_not_granted"
+        budget.assert_not_awaited()
+        client.app.state.tool_activity_recorder.assert_not_called()
+    assert db.scalar.await_count == 2
+
+
+def test_disconnected_or_other_user_connection_never_grants_scope(decision_api, monkeypatch):
+    client, _, _, policy, budget, db = decision_api
+    tool = "slack___post_message"
+    permission = "slack.post_message"
+    policy["allowed_tools"].append(permission)
+    policy["consented_tools"].append(permission)
+    policy["tool_max_cost_usd"][permission] = "0.05"
+    monkeypatch.setattr(routes, "get_settings", lambda: SimpleNamespace(oauth_workload_name="adp-tools-dev-oauth-user"))
+    user = db.scalar.return_value
+    for credential in (
+        None,
+        SimpleNamespace(
+            org_id="tenant-one",
+            user_id="other-user",
+            team_id=None,
+            domain_app_id=None,
+            secret_arn="agentcore-identity:adp-tools-dev-oauth-user:slack",
+            scopes={"oauth_scopes": ["users:read"]},
+            expires_at=None,
+        ),
+    ):
+        db.scalar.reset_mock(side_effect=True)
+        db.scalar.side_effect = [user, credential]
+        reply = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "tool": tool}, headers=HEADERS)
+        assert reply.status_code == 403
+        assert reply.json()["detail"] == "scope_not_granted"
+        budget.assert_not_awaited()
+
+
 def test_verified_run_receives_only_server_resolved_principal(decision_api):
     client, runtime, policy_read, _, budget, db = decision_api
     reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)

@@ -14,6 +14,9 @@ mock_provider "aws" {
       gateway_arn = "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/adp-tools-example"
       gateway_id  = "adp-tools-example"
       gateway_url = "https://tools.example.invalid/mcp"
+      workload_identity_details = [{
+        workload_identity_arn = "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/adp-tools-example"
+      }]
     }
   }
 }
@@ -47,7 +50,8 @@ run "gateway_uses_bootstrapped_authority" {
       aws_bedrockagentcore_gateway.tools.protocol_configuration[0].mcp[0].streaming_configuration[0].enable_response_streaming == true &&
       length(aws_bedrockagentcore_gateway.tools.interceptor_configuration) == 0 &&
       length(aws_bedrockagentcore_gateway_target.tools) == 0 &&
-      output.caller_role_arn == var.tools_facade_role_arn
+      output.caller_role_arn == var.tools_facade_role_arn &&
+      output.gateway_workload_identity_arn == "arn:aws:bedrock-agentcore:us-east-1:123456789012:workload-identity-directory/default/workload-identity/adp-tools-example"
     )
     error_message = "Release may configure AgentCore using only reviewed bootstrap role and key references."
   }
@@ -62,7 +66,8 @@ run "gateway_uses_bootstrapped_authority" {
     condition = (
       length(aws_bedrockagentcore_oauth2_credential_provider.user_connection) == 0 &&
       length(aws_bedrockagentcore_workload_identity.oauth_user) == 0 &&
-      output.oauth_workload_name == ""
+      output.oauth_workload_name == "" &&
+      output.gateway_oauth == null
     )
     error_message = "Gateway releases without OAuth apps must not provision Identity providers or a workload."
   }

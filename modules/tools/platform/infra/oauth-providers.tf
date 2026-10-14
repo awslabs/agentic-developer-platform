@@ -4,6 +4,16 @@ locals {
     atlassian = "AtlassianOauth2"
     slack     = "SlackOauth2"
   }
+  oauth_target_names = {
+    github    = "github"
+    atlassian = "jira"
+    slack     = "slack"
+  }
+  oauth_target_scopes = {
+    github    = ["read:user"]
+    atlassian = ["read:jira-work"]
+    slack     = ["users:read"]
+  }
 }
 
 ephemeral "aws_secretsmanager_secret_version" "oauth_client" {

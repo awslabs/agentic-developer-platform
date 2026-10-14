@@ -14,6 +14,12 @@ LOGGER = logging.getLogger(__name__)
 # operational trace of the interceptor and never include payloads or assertions.
 LOGGER.setLevel(logging.INFO)
 MAX_ASSERTION_SECONDS = 60
+VENDOR_TOOL_SCOPES = {
+    "github___get_user": "read:user",
+    "jira___get_issue": "read:jira-work",
+    "slack___get_user": "users:read",
+    "slack___post_message": "chat:write",
+}
 
 
 def _encoded(value):
@@ -123,6 +129,14 @@ def handler(event, context):
         reason = _check_binding(claims, request, headers)
         if reason:
             return _deny(request, reason)
+        if claims["method"] == "tools/call":
+            tool = claims["tool"]
+            if tool.split("___", 1)[0] in {"github", "jira", "slack"}:
+                scopes = claims.get("connection_scopes")
+                if (tool not in VENDOR_TOOL_SCOPES or not isinstance(scopes, list)
+                        or any(not isinstance(scope, str) for scope in scopes)
+                        or VENDOR_TOOL_SCOPES[tool] not in scopes):
+                    return _deny(request, "scope_not_granted")
         if response:
             gateway_response = mcp["gatewayResponse"]
             if gateway_response.get("isStreamingResponse") is True and gateway_response.get("body") is None:

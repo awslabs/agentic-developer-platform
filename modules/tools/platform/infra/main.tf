@@ -1,3 +1,33 @@
+resource "aws_bedrockagentcore_gateway_target" "user_connections" {
+  for_each           = var.oauth_provider_secret_ids
+  name               = local.oauth_target_names[each.key]
+  gateway_identifier = aws_bedrockagentcore_gateway.tools.gateway_id
+  credential_provider_configuration {
+    oauth {
+      provider_arn       = aws_bedrockagentcore_oauth2_credential_provider.user_connection[each.key].credential_provider_arn
+      grant_type         = "AUTHORIZATION_CODE"
+      default_return_url = var.oauth_return_url
+      scopes             = local.oauth_target_scopes[each.key]
+    }
+  }
+  target_configuration {
+    mcp {
+      open_api_schema {
+        inline_payload {
+          payload = file("${path.module}/../schemas/${local.oauth_target_names[each.key]}.yaml")
+        }
+      }
+    }
+  }
+  lifecycle {
+    precondition {
+      condition     = var.interceptor_lambda_arn != "" && var.assertion_signing_key_arn != ""
+      error_message = "User connection targets require the verified signed-assertion interceptor."
+    }
+  }
+  depends_on = [aws_bedrockagentcore_resource_policy.gateway]
+}
+
 resource "aws_bedrockagentcore_gateway_target" "credentials" {
   count              = var.credential_target_url == "" ? 0 : 1
   name               = "credentials"

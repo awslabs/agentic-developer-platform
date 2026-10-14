@@ -1,0 +1,525 @@
+{
+  "version": 2,
+  "issue": 7266,
+  "updated_at": "2026-10-14T13:45:22.576Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w4-connections/tls-s15",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "vendor-tools",
+      "title": "Make connected vendor tools available through the existing gateway",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S15-AC01-c1",
+        "TLS-S15-AC01-c-wire",
+        "TLS-S15-AC01-t1",
+        "TLS-S15-AC01-t2",
+        "TLS-S15-AC01-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "scope-safety",
+      "title": "Refuse vendor calls when their required connection scope was not granted",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S15-AC02-c1",
+        "TLS-S15-AC02-c-wire",
+        "TLS-S15-AC02-t1",
+        "TLS-S15-AC02-t2",
+        "TLS-S15-AC02-t3",
+        "TLS-S15-AC02-c2",
+        "TLS-S15-AC02-t4"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "explain",
+      "title": "Explain the new connector behavior and its release limits",
+      "status": "done",
+      "taskIds": [
+        "TLS-S15-AC03-c1",
+        "TLS-S15-AC03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore the required gateway lint gate while preserving scope enforcement",
+      "status": "done",
+      "taskIds": [
+        "TLS-S15-CI-c1",
+        "TLS-S15-CI-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "facade-ci-repair",
+      "title": "Restore required façade verification while preserving signed-scope coverage",
+      "status": "done",
+      "taskIds": [
+        "TLS-S15-CI-t2"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "credential-consent-repair",
+      "title": "Make credential consent revocation stop new vendor calls",
+      "status": "done",
+      "taskIds": [
+        "TLS-S15-F1-c1",
+        "TLS-S15-F1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "oauth-role-repair",
+      "title": "Give configured vendor targets the permissions needed to retrieve OAuth credentials",
+      "status": "done",
+      "taskIds": [
+        "TLS-S15-F2-c1",
+        "TLS-S15-F2-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S15-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S15-AC01",
+      "title": "Register GitHub, Jira, and Slack gateway targets with outbound user OAuth",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; confirmed connector implementation is unchanged by the prepared merge.",
+      "planStep": {
+        "id": "vendor-tools",
+        "title": "Make connected vendor tools available through the existing gateway"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; confirmed connector implementation is unchanged by the prepared merge."
+    },
+    {
+      "id": "TLS-S15-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S15-AC01",
+      "title": "Connect vendor targets to the existing Identity providers and release path",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; provider and release wiring is unchanged.",
+      "planStep": {
+        "id": "vendor-tools",
+        "title": "Make connected vendor tools available through the existing gateway"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; provider and release wiring is unchanged."
+    },
+    {
+      "id": "TLS-S15-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S15-AC01",
+      "title": "Run Terraform mock-provider and local connector-contract tests for vendor targets",
+      "status": "done",
+      "covers": [
+        "TLS-S15-AC01-c1",
+        "TLS-S15-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Platform Python suite passed within the combined 121-test run. Prior Terraform evidence retained; Terraform tests were not rerun for this teardown-only base delta.",
+      "planStep": {
+        "id": "vendor-tools",
+        "title": "Make connected vendor tools available through the existing gateway"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Platform Python suite passed within the combined 121-test run. Prior Terraform evidence retained; Terraform tests were not rerun for this teardown-only base delta."
+    },
+    {
+      "id": "TLS-S15-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S15-AC01",
+      "title": "Test connected Jira issue reads are forwarded rather than skipped in a local fixture",
+      "status": "done",
+      "covers": [
+        "TLS-S15-AC01-c1",
+        "TLS-S15-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Synthetic Jira forwarding and receipt coverage passed in the 13 focused interceptor/façade tests.",
+      "planStep": {
+        "id": "vendor-tools",
+        "title": "Make connected vendor tools available through the existing gateway"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic Jira forwarding and receipt coverage passed in the 13 focused interceptor/façade tests."
+    },
+    {
+      "id": "TLS-S15-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S15-AC01",
+      "title": "Evaluate connected Jira issue JSON and receipt on the deployed gateway",
+      "status": "blocked",
+      "covers": [
+        "TLS-S15-AC01-c1",
+        "TLS-S15-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Not run; retained for authorized deployment and L4 evaluation owners. Outside this merge repair.",
+      "planStep": {
+        "id": "vendor-tools",
+        "title": "Make connected vendor tools available through the existing gateway"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run; retained for authorized deployment and L4 evaluation owners. Outside this merge repair."
+    },
+    {
+      "id": "TLS-S15-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S15-AC02",
+      "title": "Require each vendor tool's granted connection scope before forwarding",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; unchanged enforcement passed focused scope regressions.",
+      "planStep": {
+        "id": "scope-safety",
+        "title": "Refuse vendor calls when their required connection scope was not granted"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged enforcement passed focused scope regressions."
+    },
+    {
+      "id": "TLS-S15-AC02-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S15-AC02",
+      "title": "Carry trusted connection scope evidence into gateway enforcement",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; signed-scope coverage passed and implementation is unchanged.",
+      "planStep": {
+        "id": "scope-safety",
+        "title": "Refuse vendor calls when their required connection scope was not granted"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; signed-scope coverage passed and implementation is unchanged."
+    },
+    {
+      "id": "TLS-S15-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S15-AC02",
+      "title": "Run interceptor unit tests for scoped allowance and missing-scope refusal",
+      "status": "done",
+      "covers": [
+        "TLS-S15-AC02-c1",
+        "TLS-S15-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Focused interceptor/façade selection passed: 13 tests, including scope allowance, refusal, and forged-scope rejection. Full suites were not rerun.",
+      "planStep": {
+        "id": "scope-safety",
+        "title": "Refuse vendor calls when their required connection scope was not granted"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Focused interceptor/façade selection passed: 13 tests, including scope allowance, refusal, and forged-scope rejection. Full suites were not rerun."
+    },
+    {
+      "id": "TLS-S15-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S15-AC02",
+      "title": "Test unscoped Slack posting cannot reach the target in a local fixture",
+      "status": "done",
+      "covers": [
+        "TLS-S15-AC02-c1",
+        "TLS-S15-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Synthetic Slack denial with no provider invocation passed in the focused tests.",
+      "planStep": {
+        "id": "scope-safety",
+        "title": "Refuse vendor calls when their required connection scope was not granted"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Synthetic Slack denial with no provider invocation passed in the focused tests."
+    },
+    {
+      "id": "TLS-S15-AC02-t3",
+      "kind": "test",
+      "criterion": "TLS-S15-AC02",
+      "title": "Evaluate scope_not_granted for Slack posting on the deployed gateway",
+      "status": "blocked",
+      "covers": [
+        "TLS-S15-AC02-c1",
+        "TLS-S15-AC02-c-wire",
+        "TLS-S15-AC02-c2"
+      ],
+      "files": [],
+      "note": "Not run; retained for authorized deployment and L4 evaluation owners. Outside this merge repair.",
+      "planStep": {
+        "id": "scope-safety",
+        "title": "Refuse vendor calls when their required connection scope was not granted"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run; retained for authorized deployment and L4 evaluation owners. Outside this merge repair."
+    },
+    {
+      "id": "TLS-S15-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S15-AC03",
+      "title": "Document vendor target behavior and the connection-scope boundary",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; story documentation is unchanged by the prepared merge.",
+      "planStep": {
+        "id": "explain",
+        "title": "Explain the new connector behavior and its release limits"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; story documentation is unchanged by the prepared merge."
+    },
+    {
+      "id": "TLS-S15-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S15-AC03",
+      "title": "Run the public-documentation checker and review the PR documentation diff",
+      "status": "done",
+      "covers": [
+        "TLS-S15-AC03-c1"
+      ],
+      "files": [],
+      "note": "Reviewed the incoming base documentation delta. Public-documentation checker passed across 1,524 files with zero findings; whitespace checks passed.",
+      "planStep": {
+        "id": "explain",
+        "title": "Explain the new connector behavior and its release limits"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Reviewed the incoming base documentation delta. Public-documentation checker passed across 1,524 files with zero findings; whitespace checks passed."
+    },
+    {
+      "id": "TLS-S15-AC02-c2",
+      "kind": "code",
+      "criterion": "TLS-S15-AC02",
+      "title": "Return missing-scope denial to the client before dispatch or budget work",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation is unchanged.",
+      "planStep": {
+        "id": "scope-safety",
+        "title": "Refuse vendor calls when their required connection scope was not granted"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation is unchanged."
+    },
+    {
+      "id": "TLS-S15-AC02-t4",
+      "kind": "test",
+      "criterion": "TLS-S15-AC02",
+      "title": "Test client-visible Slack denial before provider and budget work",
+      "status": "done",
+      "covers": [
+        "TLS-S15-AC02-c2"
+      ],
+      "files": [],
+      "note": "Façade client-visible denial with zero provider calls passed. Prior gateway denial-before-budget evidence retained; gateway suite not rerun.",
+      "planStep": {
+        "id": "scope-safety",
+        "title": "Refuse vendor calls when their required connection scope was not granted"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Façade client-visible denial with zero provider calls passed. Prior gateway denial-before-budget evidence retained; gateway suite not rerun."
+    },
+    {
+      "id": "TLS-S15-CI-c1",
+      "kind": "code",
+      "criterion": "Required CI: Gateway Lint",
+      "title": "Correct the gateway lint violations without changing authorization behavior",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior repair retained; gateway files are unchanged.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway lint gate while preserving scope enforcement"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; gateway files are unchanged."
+    },
+    {
+      "id": "TLS-S15-CI-t1",
+      "kind": "test",
+      "criterion": "Required CI: Gateway Lint",
+      "title": "Verify the exact lint commands and affected authorization tests",
+      "status": "done",
+      "covers": [
+        "TLS-S15-CI-c1"
+      ],
+      "files": [],
+      "note": "Prior local evidence retained; lint and gateway authorization tests were not rerun. Required current-head CI remains controller-owned.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore the required gateway lint gate while preserving scope enforcement"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior local evidence retained; lint and gateway authorization tests were not rerun. Required current-head CI remains controller-owned."
+    },
+    {
+      "id": "TLS-S15-CI-t2",
+      "kind": "test",
+      "criterion": "Required CI: Verify façade package",
+      "title": "Restore façade package verification without changing test behavior",
+      "status": "done",
+      "covers": [
+        "TLS-S15-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior repair retained. Focused scope tests passed; full package verification and remote image build were not rerun.",
+      "planStep": {
+        "id": "facade-ci-repair",
+        "title": "Restore required façade verification while preserving signed-scope coverage"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Focused scope tests passed; full package verification and remote image build were not rerun."
+    },
+    {
+      "id": "TLS-S15-F1-c1",
+      "kind": "code",
+      "criterion": "F1",
+      "title": "Honor current credential-level agent consent before granting vendor scopes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior consent repair retained; implementation is unchanged.",
+      "planStep": {
+        "id": "credential-consent-repair",
+        "title": "Make credential consent revocation stop new vendor calls"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior consent repair retained; implementation is unchanged."
+    },
+    {
+      "id": "TLS-S15-F1-t1",
+      "kind": "test",
+      "criterion": "F1",
+      "title": "Verify consented vendor reads succeed and revoked consent fails before budget work",
+      "status": "done",
+      "covers": [
+        "TLS-S15-F1-c1"
+      ],
+      "files": [],
+      "note": "Prior regression evidence retained; consent cases were not rerun for this teardown-only base delta.",
+      "planStep": {
+        "id": "credential-consent-repair",
+        "title": "Make credential consent revocation stop new vendor calls"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression evidence retained; consent cases were not rerun for this teardown-only base delta."
+    },
+    {
+      "id": "TLS-S15-F2-c1",
+      "kind": "infra",
+      "criterion": "F2",
+      "title": "Grant the custom gateway role narrowly scoped outbound OAuth access",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior OAuth permission repair retained; infrastructure files are unchanged. No live IAM operations performed.",
+      "planStep": {
+        "id": "oauth-role-repair",
+        "title": "Give configured vendor targets the permissions needed to retrieve OAuth credentials"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "Prior OAuth permission repair retained; infrastructure files are unchanged. No live IAM operations performed."
+    },
+    {
+      "id": "TLS-S15-F2-t1",
+      "kind": "test",
+      "criterion": "F2",
+      "title": "Verify enabled OAuth policy resources and disabled-path isolation",
+      "status": "done",
+      "covers": [
+        "TLS-S15-F2-c1"
+      ],
+      "files": [],
+      "note": "OAuth source-contract tests passed in the platform suite. Prior Terraform mock-provider evidence retained; Terraform tests were not rerun.",
+      "planStep": {
+        "id": "oauth-role-repair",
+        "title": "Give configured vendor targets the permissions needed to retrieve OAuth credentials"
+      },
+      "started_at": "2026-10-14T13:45:22.576Z",
+      "finished_at": "2026-10-14T13:45:22.576Z",
+      "run_id": "d0abb497-8f99-5b18-9e7c-2cc759bf1e85",
+      "attempt": 1,
+      "checkpoint_note": "OAuth source-contract tests passed in the platform suite. Prior Terraform mock-provider evidence retained; Terraform tests were not rerun."
+    }
+  ]
+}
