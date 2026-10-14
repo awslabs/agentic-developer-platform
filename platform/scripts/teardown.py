@@ -394,6 +394,22 @@ class Run:
         args += ['-var=environment=' + self.environment, '-var=aws_region=' + self.region]
         if phase == 'superplane':
             args += ['-var=account_id=' + self.account]
+        if phase == 'gateway':
+            # Image selection is deliberately excluded from release_configuration.
+            # Destroy still evaluates the ECR data source, so retain its exact
+            # recorded image instead of looking for an unrelated default tag.
+            images = [item['attributes'].get('image_uri', '')
+                      for resource in state.get('resources', [])
+                      if resource.get('mode') == 'data' and not resource.get('module')
+                      and resource.get('type') == 'aws_ecr_image'
+                      and resource.get('name') == 'orchestration_tick'
+                      for item in resource.get('instances', [])]
+            if images:
+                prefix = f'{self.account}.dkr.ecr.{self.region}.amazonaws.com/adp-gateway@'
+                if len(images) != 1 or not images[0].startswith(prefix) or not re.fullmatch(
+                        r'sha256:[0-9a-f]{64}', images[0][len(prefix):]):
+                    raise TeardownError('Invalid recorded gateway image for the confirmed target')
+                args += ['-var=orchestration_tick_image_digest=' + images[0][len(prefix):]]
         if phase == 'webhook_ingress':
             image_file = self.directory / 'webhook-image.json'
             image = (json.loads(image_file.read_text()) if image_file.exists() else
