@@ -208,10 +208,17 @@ class TeardownTests(unittest.TestCase):
     def test_superplane_inputs_use_only_the_app_environment(self):
         app = self.run.root / 'modules/domain-apps/superplane/environments/dev/superplane.tfvars'
         app.parent.mkdir(parents=True)
-        app.write_text('environment = "dev"\n')
+        app.write_text('environment = "dev"\naccount_id = "ACCOUNT_ID"\n')
         args = self.run.inputs('superplane', {})
         self.assertEqual(args[0], '-var-file=' + str(app))
         self.assertIn('-var=environment=dev', args)
+        self.assertEqual(args[-1], '-var=account_id=123456789012')
+        self.assertIn('ACCOUNT_ID', app.read_text())
+
+    def test_superplane_recorded_inputs_cannot_override_confirmed_account(self):
+        args = self.run.inputs('superplane', {'outputs': {'release_configuration': {
+            'value': {'account_id': '999999999999'}}}})
+        self.assertEqual(args[-1], '-var=account_id=123456789012')
 
     def test_superplane_does_not_fall_back_to_a_stale_shared_input(self):
         legacy = self.run.root / 'environments/dev/modules/superplane.tfvars'
