@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -42,6 +43,91 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(release.upgrade(self.args(dry_run=True, update=False)), 0)
             directory.assert_not_called()
             deploy.assert_not_called()
+
+    def test_restrictive_umask_release_build_uses_committed_source_permissions(self):
+        # Exercise the real release checkout and CodeBuild packager. Only AWS
+        # and remote Git are doubled; the uploaded zip is the independent oracle.
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            origin = directory / 'origin'
+            scripts = origin / 'platform/scripts'
+            scripts.mkdir(parents=True)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=origin, text=True).strip()
+            git('init', '--quiet')
+            git('config', 'user.email', 'test@example.com')
+            git('config', 'user.name', 'Test')
+            for name in ('codebuild-run.sh', 'zip-source.sh'):
+                (scripts / name).write_text((ROOT / 'platform/scripts' / name).read_text())
+            (scripts / 'prepare-release-config.py').write_text(
+                'from pathlib import Path\nPath("environments/generated.tfvars").write_text("private override")\n')
+            (scripts / 'bootstrap.sh').write_text('exit 0\n')
+            (scripts / 'deploy-all.sh').write_text(
+                '# --update)\nset -eu\n'
+                'printf modified > modules/package.py\n'
+                'STATE_BUCKET=example-state bash platform/scripts/codebuild-run.sh example-build\n')
+            for name in ('modules', 'environments', 'libs'):
+                (origin / name).mkdir()
+            (origin / 'modules/package.py').write_text('COMMITTED = True\n')
+            executable = origin / 'modules/entrypoint.sh'
+            executable.write_text('#!/bin/sh\nexit 0\n')
+            executable.chmod(0o755)
+            (origin / 'environments/.keep').touch()
+            (origin / 'libs/.keep').touch()
+            git('add', '.')
+            git('commit', '--quiet', '-m', 'release fixture')
+            git('tag', 'v1.2.0')
+            sha = git('rev-parse', 'HEAD')
+            binaries = directory / 'bin'
+            binaries.mkdir()
+            aws = binaries / 'aws'
+            aws.write_text('''#!/usr/bin/env python3
+import json, os, shutil, sys
+args = sys.argv[1:]
+if args[:2] == ['s3', 'cp']:
+    shutil.copyfile(args[2], os.environ['UPLOADED_ARCHIVE'])
+elif args[:2] == ['codebuild', 'start-build']:
+    print('example-build:fixture')
+elif args[:2] == ['codebuild', 'batch-get-builds']:
+    print(json.dumps({'s': 'SUCCEEDED', 'p': 'COMPLETED'}))
+else:
+    sys.exit('Unexpected AWS command')
+''')
+            aws.chmod(0o755)
+            original_run = release.run
+            def fake_services(command, **kwargs):
+                if command[0] == 'aws':
+                    return json.dumps({'Account': '123', 'Arn': 'caller'})
+                if 'fetch' in command:
+                    command = ['git', 'fetch', '--no-tags', str(origin), 'refs/tags/v1.2.0']
+                return original_run(command, **kwargs)
+            for update in (False, True):
+                with self.subTest(update=update):
+                    work = directory / ('upgrade' if update else 'install')
+                    work.mkdir(mode=0o700)
+                    archive = work / 'uploaded.zip'
+                    with patch.object(release, 'resolve', return_value=({'id': 1}, sha)), \
+                         patch.object(release, 'run', side_effect=fake_services), \
+                         patch.object(release.tempfile, 'mkdtemp', return_value=str(work)), \
+                         patch.dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ['PATH'],
+                                    UPLOADED_ARCHIVE=str(archive), ADP_RELEASE_BUILD='false'):
+                        previous = os.umask(0o077)
+                        try:
+                            self.assertEqual(release.upgrade(self.args(update=update)), 0)
+                        finally:
+                            os.umask(previous)
+                    with zipfile.ZipFile(archive) as bundle:
+                        self.assertEqual(bundle.read('modules/package.py'), b'COMMITTED = True\n')
+                        self.assertNotIn('environments/generated.tfvars', bundle.namelist())
+                    # Git encodes regular files using zip's portable default,
+                    # so check the real extracted modes, not only Unix attrs.
+                    extracted = work / 'codebuild-source'
+                    subprocess.run(['unzip', '-q', str(archive), '-d', str(extracted)],
+                                   check=True, umask=0o022)
+                    self.assertEqual((extracted / 'modules/package.py').stat().st_mode & 0o777, 0o644)
+                    self.assertEqual((extracted / 'modules/entrypoint.sh').stat().st_mode & 0o777, 0o755)
+                    mode = 'upgrade' if update else 'install'
+                    self.assertEqual((work / f'release-{mode}.json').stat().st_mode & 0o777, 0o600)
 
     def test_real_checkout_success_failure_and_moved_tag(self):
         # Use real git and a harmless deployment stand-in, including an annotated tag.
