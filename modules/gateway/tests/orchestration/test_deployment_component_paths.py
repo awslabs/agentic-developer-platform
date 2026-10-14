@@ -50,7 +50,19 @@ def test_unsupported_tools_path_is_not_skipped_among_supported_paths():
 )
 def test_changed_path_reaches_exactly_one_packaged_workflow(path, entry_id, workflow_path):
     components = components_for_paths([path])
-    entries = select_deployment_entries(load_packaged_manifest(), components, frozenset())
+    manifest = load_packaged_manifest()
+    enabled = {entry.entry_id: entry for entry in manifest.entries if entry.status is EntryStatus.ENABLED}
+    if entry_id in enabled:
+        # An enabled entry is selectable only for a policy that permits its connection
+        # (the dev tools-platform grant, 2026-10-14); a policy without it sees no
+        # approved manifest rather than silently falling back to another entry.
+        with pytest.raises(CycleBlockedError, match="deployment_component_has_no_approved_manifest"):
+            select_deployment_entries(manifest, components, frozenset())
+        entries = select_deployment_entries(manifest, components, frozenset({enabled[entry_id].connection_id}))
+        assert tuple(entries) == (entry_id,)
+        assert entries[entry_id].workflow.path == workflow_path
+        return
+    entries = select_deployment_entries(manifest, components, frozenset())
     assert tuple(entries) == (entry_id,)
     assert entries[entry_id].workflow.path == workflow_path
     assert entries[entry_id].status is EntryStatus.UNRESOLVED
