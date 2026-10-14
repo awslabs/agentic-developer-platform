@@ -1007,7 +1007,7 @@ class TestShippedManifest:
         assert entry.resource_kind == "agentcore-gateway"
         assert entry.resource_id == "arn:aws:bedrock-agentcore:us-east-1:879318057152:gateway/adp-tools-ftgob4rcuu"
         assert entry.workflow.path == ".github/workflows/tools-platform-deploy.yml"
-        assert entry.workflow.definition_revision == entry.artifact_revision == "27aeb8b1d37f9c3a7f04ffe86538bd2efbdbf4b0"
+        assert entry.workflow.definition_revision == entry.artifact_revision == "353710ef94e5e2f56472cf752b8e88bf3774031a"
         assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
         assert entry.workflow.allowed_inputs["customer_account_id"] == frozenset({"879318057152"})
         assert entry.verification_adapter == "agentcore-gateway-verification"

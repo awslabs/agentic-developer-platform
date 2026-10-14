@@ -319,8 +319,10 @@ entries:
     # Enabled 2026-10-14 (owner decision, #7457 TLS-X01): dev connection
     # 3cac43fc… verified by real AssumeRole into the platform account via the
     # administrator-listed operator role (BG_PLATFORM_OPERATOR_ROLE_ARNS, #7682);
-    # target = the live dev AgentCore tools gateway; workflow and release pinned to
-    # the merged main revision the accepted plan carries for TLS-X01.
+    # target = the live dev AgentCore tools gateway. Re-pinned 2026-10-14 15:30Z to
+    # main 353710ef: the previous pin (27aeb8b1) predates the TLS-S15 interceptor
+    # change, and deploy.sh refuses a platform release whose interceptor source
+    # does not match the live interceptor version (built from 3af54073).
     status: enabled
     connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
     component_selectors:
@@ -329,7 +331,7 @@ entries:
     resource_id: arn:aws:bedrock-agentcore:us-east-1:879318057152:gateway/adp-tools-ftgob4rcuu
     workflow:
       path: .github/workflows/tools-platform-deploy.yml
-      definition_revision: 27aeb8b1d37f9c3a7f04ffe86538bd2efbdbf4b0
+      definition_revision: 353710ef94e5e2f56472cf752b8e88bf3774031a
       allowed_inputs:
         environment:
           - dev
@@ -339,7 +341,7 @@ entries:
           - 1fb07e6f-8108-41a2-964d-5f76d63895fe
         customer_aws_label:
           - dev-platform
-    artifact_revision: 27aeb8b1d37f9c3a7f04ffe86538bd2efbdbf4b0
+    artifact_revision: 353710ef94e5e2f56472cf752b8e88bf3774031a
     verification_adapter: agentcore-gateway-verification
     rollback_adapter: ~
     docs_only: false
