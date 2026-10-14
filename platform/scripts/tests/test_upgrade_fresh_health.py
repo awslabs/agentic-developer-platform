@@ -15,6 +15,9 @@ class FreshHealthGateTests(unittest.TestCase):
         shell = r'''set -euo pipefail
 deploy_phase_begin() { return 0; }
 deploy_phase_complete() { echo VERIFIED; }
+step() { :; }
+kubectl() { :; }
+wait_for_gateway_rollout() { return 0; }
 aws() { echo example.cloudfront.net; }
 curl() { printf '%s' "$RESPONSE"; return "$HTTP_EXIT"; }
 '''
@@ -26,7 +29,7 @@ curl() { printf '%s' "$RESPONSE"; return "$HTTP_EXIT"; }
         ):
             with self.subTest(body=body, http_exit=http_exit):
                 env = dict(os.environ, UPDATE_MODE='false', DEPLOY_GATEWAY='true',
-                           CI_MODE='true', ENVIRONMENT='dev', RESPONSE=body, HTTP_EXIT=http_exit)
+                           CI_MODE='true', ROOT_DIR=str(ROOT), ENVIRONMENT='dev', RESPONSE=body, HTTP_EXIT=http_exit)
                 result = subprocess.run(['/bin/bash', '-c', shell + block], env=env,
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode == 0, success, result.stderr)

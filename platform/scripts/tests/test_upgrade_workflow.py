@@ -15,6 +15,71 @@ spec.loader.exec_module(network)
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_gateway_initial_manifests_defer_autoscaling_only_on_fresh_install(self):
+        source = (ROOT / 'platform/scripts/deploy-all.sh').read_text()
+        start = source.index('  for f in k8s/*.yaml; do')
+        block = source[start:source.index('\n  done', start)] + '\n  done\n'
+        prefix = '''set -euo pipefail
+kubectl() {
+  if [ "$1" = create ]; then
+    case "$*" in *namespace.yaml*) echo Namespace ;; *) echo Service ;; esac
+  else
+    echo "$*"
+  fi
+}
+'''
+        for update in (False, True):
+            with self.subTest(update=update), tempfile.TemporaryDirectory() as tmp:
+                k8s = Path(tmp) / 'k8s'
+                k8s.mkdir()
+                for name in ('hpa', 'namespace', 'service', 'configmap', 'deployment',
+                             'serviceaccount', 'targetgroupbinding'):
+                    (k8s / f'{name}.yaml').touch()
+                result = subprocess.run(['bash', '-c', prefix + block], cwd=tmp,
+                                        env=dict(os.environ, UPDATE_MODE=str(update).lower()),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = ['apply -f k8s/service.yaml -n adp-gateway']
+                if update:
+                    expected.insert(0, 'apply -f k8s/hpa.yaml -n adp-gateway')
+                self.assertEqual(result.stdout.splitlines(), expected)
+
+    def test_fresh_gateway_verification_enables_autoscaling_and_requires_readiness(self):
+        source = (ROOT / 'platform/scripts/deploy-all.sh').read_text()
+        start = source.index('if [ "$DEPLOY_GATEWAY" = true ]; then',
+                             source.index('if deploy_phase_begin verify; then'))
+        block = source[start:source.index('\nif [ "$CI_MODE"', start)]
+        prefix = '''set -euo pipefail
+step() { :; }
+fail() { echo "$*" >&2; exit 1; }
+kubectl() { echo "kubectl $*" >> "$CALLS"; return "$APPLY_EXIT"; }
+wait_for_gateway_rollout() { echo ready >> "$CALLS"; return "$READY_EXIT"; }
+aws() { echo example.test; }
+curl() { echo health >> "$CALLS"; echo '{"status":"healthy"}'; }
+'''
+        for update, gateway, apply_exit, ready_exit in (
+                (False, True, 0, 0), (True, True, 0, 0), (False, False, 0, 0),
+                (False, True, 1, 0), (False, True, 0, 1)):
+            with self.subTest(update=update, gateway=gateway, apply_exit=apply_exit,
+                              ready_exit=ready_exit), tempfile.TemporaryDirectory() as tmp:
+                calls = Path(tmp) / 'calls'
+                calls.touch()
+                env = dict(os.environ, ROOT_DIR=str(ROOT), ENVIRONMENT='dev', CALLS=str(calls),
+                           UPDATE_MODE=str(update).lower(), DEPLOY_GATEWAY=str(gateway).lower(),
+                           APPLY_EXIT=str(apply_exit), READY_EXIT=str(ready_exit))
+                result = subprocess.run(['bash', '-c', prefix + block], env=env,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, not (apply_exit or ready_exit), result.stderr)
+                expected = []
+                if gateway:
+                    if not update:
+                        expected.append(f'kubectl apply -f {ROOT}/modules/gateway/k8s/hpa.yaml -n adp-gateway')
+                        if not apply_exit:
+                            expected.append('ready')
+                    if not (apply_exit or ready_exit):
+                        expected.append('health')
+                self.assertEqual(calls.read_text().splitlines(), expected)
+
     def test_initial_gateway_plan_preserves_engine_and_refuses_failed_discovery(self):
         source = (ROOT / 'platform/scripts/deploy-all.sh').read_text()
         start = source.index('if deploy_phase_begin gateway-infra; then')
