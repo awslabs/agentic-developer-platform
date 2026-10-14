@@ -47,13 +47,25 @@ def ci_observation_only(detail: dict) -> bool:
     for finding in findings:
         if not isinstance(finding, dict) or finding.get("finding_id") != "delivery-blocked":
             return False
-        try:
-            observation = json.loads(finding.get("summary") or "")
-        except (TypeError, ValueError):
-            return False
-        if not isinstance(observation, dict) or observation.get("source") != "required-checks":
+        if not _required_checks_summary(finding.get("summary")):
             return False
     return True
+
+
+_REQUIRED_CHECKS_PREFIX = re.compile(r'^\s*\{\s*"source"\s*:\s*"required-checks"\s*,')
+
+
+def _required_checks_summary(summary) -> bool:
+    """Recognise the harness's required-checks observation even when the stored
+    summary was truncated by the evidence row's length bound (the live rows cut
+    at about 1 000 characters, which leaves unterminated JSON)."""
+    if not isinstance(summary, str):
+        return False
+    try:
+        observation = json.loads(summary)
+    except ValueError:
+        return bool(_REQUIRED_CHECKS_PREFIX.match(summary))
+    return isinstance(observation, dict) and observation.get("source") == "required-checks"
 
 
 def read_review_document(reference, *, org_id, reviewer_run_id, attempt, storage=None):

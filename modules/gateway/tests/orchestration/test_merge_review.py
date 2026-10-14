@@ -45,6 +45,13 @@ def test_ci_observation_only_recognises_the_harness_snapshot_shape():
     defect = {"finding_id": "null-deref", "severity": "blocking", "disposition": "open", "summary": "crash"}
     assert not merge_review.ci_observation_only(_row(3, complete=False, findings=[_ci_finding(), defect]).detail)
     assert not merge_review.ci_observation_only({"cycle_input": "not json"})
+    # Live rows store the finding summary cut at ~1000 characters, leaving
+    # unterminated JSON; the shape is still recognisable from its prefix.
+    truncated = _ci_finding()
+    truncated["summary"] = truncated["summary"][:60]
+    assert merge_review.ci_observation_only(_row(4, complete=False, findings=[truncated]).detail)
+    other = dict(truncated, summary='{"source":"reviewer-judgement","summary":"cut off')
+    assert not merge_review.ci_observation_only(_row(5, complete=False, findings=[other]).detail)
 
 
 @dataclass
