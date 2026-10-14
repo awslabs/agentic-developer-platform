@@ -152,14 +152,21 @@ class AgentRegistryService:
                 self._iam = boto3.client(
                     "iam",
                     region_name=get_settings().aws_region,
-                    config=Config(connect_timeout=3, read_timeout=5, retries={"total_max_attempts": 1}),
+                    # GetRole is read-only. One transient connection/service
+                    # failure must not immediately terminate a paid worker.
+                    # Keep the retry inside its ten-second heartbeat timeout;
+                    # every successful response still checks the immutable ID.
+                    config=Config(connect_timeout=2, read_timeout=2, retries={"mode": "standard", "total_max_attempts": 2}),
                 )
             observed = self._iam.get_role(RoleName=entry["role_arn"].rsplit("/", 1)[-1])["Role"]
             return observed["Arn"] == entry["role_arn"] and observed["RoleId"] == expected
-        except Exception:
+        except Exception as error:
             # Missing/recreated role, denied lookup and unknown provider outcome
             # all refuse protected authority; never log SDK response contents.
-            logger.warning("Protected domain IAM role identity could not be verified")
+            # Types/codes distinguish availability failures from real refusal
+            # without logging credentials, request headers or SDK messages.
+            code = error.response.get("Error", {}).get("Code", "") if isinstance(error, ClientError) else ""
+            logger.warning("Protected domain IAM role identity could not be verified (type=%s, code=%s)", type(error).__name__, code)
             return False
 
     def get_agent_by_role_arn(self, role_arn: str) -> AgentRegistryEntry | None:
