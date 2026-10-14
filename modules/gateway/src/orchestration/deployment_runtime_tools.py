@@ -50,8 +50,27 @@ def verify_lambda_version(scoped, artifact, artifact_hash, evidence_ref):
     )
 
 
+def _target_timestamp(target):
+    """The timestamp that stands for a gateway target's served tool schema.
+
+    MCP-server and OpenAPI targets carry a synchronization timestamp. Lambda
+    targets are never synchronized by AgentCore, so their last update is the
+    revision of the schema the gateway serves — the same rule the tools release
+    publisher applies (modules/tools/platform/scripts/smoke.py, #7642). Anything
+    else has no revision and cannot verify.
+    """
+    synchronized = target.get("lastSynchronizedAt")
+    if synchronized is not None:
+        return synchronized
+    if (target.get("targetConfiguration") or {}).get("mcp", {}).get("lambda") and target.get("updatedAt") is not None:
+        return target["updatedAt"]
+    return None
+
+
 def _revision(targets):
-    values = sorted((target["targetId"], target["lastSynchronizedAt"].isoformat()) for target in targets)
+    stamps = [(target.get("targetId"), _target_timestamp(target)) for target in targets]
+    require(all(isinstance(target_id, str) and stamp is not None for target_id, stamp in stamps), "deployment_runtime_mismatch")
+    values = sorted((target_id, stamp.isoformat()) for target_id, stamp in stamps)
     return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -130,7 +149,7 @@ def verify_agentcore_gateway(scoped, artifact, artifact_hash, evidence_ref, *, c
             item.get("gatewayArn") == artifact.resource_id
             and item.get("status") == "READY"
             and item.get("targetId") in artifact.target_ids
-            and item.get("lastSynchronizedAt") is not None
+            and _target_timestamp(item) is not None
             for item in details
         ),
         "deployment_runtime_mismatch",

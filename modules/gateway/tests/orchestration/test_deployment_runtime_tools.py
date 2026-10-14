@@ -585,3 +585,24 @@ def test_release_artifact_cross_checks_the_gateway_configuration_fields(change):
         raw = {**raw, "component": "tools-interceptor", "lambda_version": "9", "code_sha256": raw["interceptor_code_sha256"]}
     with pytest.raises(ValueError):
         ReleaseArtifact.model_validate(raw)
+
+
+def test_gateway_revision_uses_updated_at_for_unsynchronized_lambda_targets():
+    """AgentCore never synchronizes Lambda targets (#7642); the live dev gateway's three
+    targets carry no lastSynchronizedAt, so the old digest raised KeyError and runtime
+    verification held every tools-platform deployment with deployment_runtime_mismatch."""
+    import hashlib
+    from datetime import timedelta
+
+    from src.orchestration.deployment_runtime_tools import _revision, _target_timestamp
+
+    when = datetime.now(UTC) - timedelta(minutes=2)
+    lambda_target = {"targetId": "L1", "status": "READY", "updatedAt": when, "targetConfiguration": {"mcp": {"lambda": {"lambdaArn": "arn"}}}}
+    synced_target = {"targetId": "S1", "status": "READY", "lastSynchronizedAt": when, "updatedAt": when - timedelta(hours=1)}
+    assert _target_timestamp(lambda_target) == when and _target_timestamp(synced_target) == when
+    # Same digest the publisher computes: sorted (id, isoformat) pairs.
+    expected = hashlib.sha256(json.dumps(sorted([("L1", when.isoformat()), ("S1", when.isoformat())]), separators=(",", ":")).encode()).hexdigest()
+    assert _revision([synced_target, lambda_target]) == expected
+    # A non-Lambda target without a synchronization timestamp has no revision.
+    with pytest.raises(CycleBlockedError, match="deployment_runtime_mismatch"):
+        _revision([{"targetId": "O1", "status": "READY", "updatedAt": when, "targetConfiguration": {"mcp": {"openApiSchema": {}}}}])
