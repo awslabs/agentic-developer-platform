@@ -108,3 +108,52 @@ def canonical_role_identity(session, source, role_arn, *, verify):
             "bootstrap actor does not hold the exact approved IAM role"
         )
     return ProviderIdentity(account_id=identity["Account"], principal_arn=role_arn)
+
+
+def canonical_role_identity_snapshot(sessions, source, roles, *, verify):
+    """Fresh independent actor reads, bracketed once by live operation checks.
+
+    Construct SDK clients on the owning thread. The returned reader uses only
+    thread-safe client calls; it caches no identity or authorization result.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from superplane_bootstrap.target import ProviderIdentity
+
+    if set(sessions) != set(roles):
+        raise LifecycleRefused("bootstrap actor sessions are incomplete")
+    sts = {actor: session.client("sts") for actor, session in sessions.items()}
+    iam = source.client("iam")
+
+    def read():
+        verify()
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            identities = {
+                actor: executor.submit(client.get_caller_identity)
+                for actor, client in sts.items()
+            }
+            observed = {
+                actor: executor.submit(iam.get_role, RoleName=arn.rsplit("/", 1)[1])
+                for actor, arn in roles.items()
+            }
+            values = {
+                actor: (identities[actor].result(), observed[actor].result()["Role"])
+                for actor in roles
+            }
+        verify()
+        result = {}
+        for actor, (identity, role) in values.items():
+            arn = roles[actor]
+            if (
+                role.get("Arn") != arn
+                or identity.get("Account") != arn.split(":")[4]
+                or identity.get("UserId", "").split(":", 1)[0] != role.get("RoleId")
+            ):
+                raise LifecycleRefused(
+                    "bootstrap actor does not hold the exact approved IAM role"
+                )
+            result[actor] = ProviderIdentity(
+                account_id=identity["Account"], principal_arn=arn
+            )
+        return result
+
+    return read

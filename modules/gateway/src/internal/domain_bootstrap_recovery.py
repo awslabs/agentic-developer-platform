@@ -11,6 +11,8 @@ from src.internal.domain_provider_authority import read as read_authority
 from src.internal.domain_provider_authority import tables
 from src.internal.domain_provider_recovery import expired_execution_proof, require
 from src.internal.domain_provider_session import sealed_target
+from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
+from src.shared.domain_bootstrap_acquisition import journal_identity as acquisition_identity
 from src.shared.domain_bootstrap_boundary import validate_attempt_extension
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import journal_identity, match_revoked
@@ -142,7 +144,7 @@ def read_evidence(identity):
     return value
 
 
-async def registrar_snapshot(binding, operation, source_key, source_fence, *, complete=True, retained_namespace=False):
+async def registrar_snapshot(binding, operation, source_key, source_fence, *, complete=True, retained_namespace=False, acquisition=False):
     """Account for every retained journal and at most one new registrar prefix."""
     request = harness("identity").decode_payload(operation["request_payload"])
     async with operation_connect(binding) as connection:
@@ -199,7 +201,11 @@ async def registrar_snapshot(binding, operation, source_key, source_fence, *, co
                     identity = retained_identity(row)
                     require(identity == old[row["generation"]])
                 else:
-                    identity = registrar_identity(row, complete=complete, retained_namespace=retained_namespace)
+                    identity = (
+                        acquisition_identity(row, complete=complete)
+                        if acquisition
+                        else registrar_identity(row, complete=complete, retained_namespace=retained_namespace)
+                    )
                 actual.append(identity)
             require({r["generation"] for r in rows}.issuperset(old))
             require(
@@ -289,7 +295,12 @@ async def untouched(binding, operation, request, evidence=None):
         registrar = evidence is not None and evidence["evidence_kind"] in REVOKED_KINDS
         if registrar:
             snapshot = await registrar_snapshot(
-                binding, operation, evidence["source_key"], evidence["source_fence"], retained_namespace=evidence["evidence_kind"] == NAMESPACE_KIND
+                binding,
+                operation,
+                evidence["source_key"],
+                evidence["source_fence"],
+                retained_namespace=evidence["evidence_kind"] == NAMESPACE_KIND,
+                acquisition=evidence["evidence_kind"] == ACQUISITION_KIND,
             )
             require(snapshot["revoked_bootstrap"] == evidence["revoked_bootstrap"])
         elif denied or retained:
@@ -434,7 +445,7 @@ async def prove(db, store, binding, operation, lease, call):
                 "revoked_bootstrap": evidence["revoked_bootstrap"],
                 "bootstrap_grants_created": created,
                 "bootstrap_journal_revoked": True,
-                "bootstrap_components_started": evidence["evidence_kind"] == NAMESPACE_KIND,
+                "bootstrap_components_started": evidence["evidence_kind"] in {NAMESPACE_KIND, ACQUISITION_KIND},
             }
             if registrar
             else {}

@@ -6,7 +6,8 @@ import re
 
 KIND = "bootstrap-pre-namespace-revoked-v1"
 NAMESPACE_KIND = "bootstrap-retained-namespace-v1"
-KINDS = {KIND, NAMESPACE_KIND}
+ACQUISITION_KIND = "bootstrap-acquisition-revoked-v1"
+KINDS = {KIND, NAMESPACE_KIND, ACQUISITION_KIND}
 KEYS = {"registrar-entry", "registrar-policy"}
 
 
@@ -107,6 +108,10 @@ def retained_identity(row):
     from src.shared.domain_bootstrap_denial import journal_identity as denied_identity
 
     progress = json.loads(row["progress_json"])
+    if "supervisor-entry" in progress:
+        from src.shared.domain_bootstrap_acquisition import journal_identity as acquisition_identity
+
+        return acquisition_identity(row, complete=True)
     if "registrar-policy" in progress:
         return journal_identity(row, complete=True, retained_namespace="workspace-namespace" in progress)
     return denied_identity(row, complete=True)
@@ -127,10 +132,17 @@ def validate_revoked(value):
         require(all(re.fullmatch(r"[a-f0-9]{64}", journal.get(k, "")) for k in ("generation", "claim", "plan_sha256")))
         require(journal.get("cluster_arn"))
     namespaces = [j for j in journals if "retained_namespace" in j]
-    require(bool(namespaces) is (value["evidence_kind"] == NAMESPACE_KIND))
+    require(bool(namespaces) is (value["evidence_kind"] in {NAMESPACE_KIND, ACQUISITION_KIND}))
+    acquisitions = [j for j in journals if "acquisition_prefix" in j]
+    require(bool(acquisitions) is (value["evidence_kind"] == ACQUISITION_KIND))
     for journal in namespaces:
         retained = journal["retained_namespace"]
-        require(set(retained) == {"grant", "progress"} and retained["progress"] == {"phase": "grant_intent"})
+        require(set(retained) == {"grant", "progress"})
+        if "acquisition_prefix" in journal:
+            require(retained["progress"].get("phase") in {"adopted", "granted"} and retained["progress"].get("identity", {}).get("uid"))
+            require(len(journal["acquisition_prefix"]) >= 4 and retained["grant"] == journal["acquisition_prefix"][2])
+        else:
+            require(retained["progress"] == {"phase": "grant_intent"})
         grant = retained["grant"]
         require(
             grant.get("key") == "workspace-namespace"

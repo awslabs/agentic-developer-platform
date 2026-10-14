@@ -756,6 +756,58 @@ def registrar_row(previous):
     }
 
 
+def acquisition_row(row):
+    """Synthetic native grant prefix with a positively revoked lost acknowledgement."""
+    import hashlib
+
+    from src.shared.domain_bootstrap_acquisition import PREFIX
+
+    plan, progress = json.loads(row["plan_json"]), json.loads(row["progress_json"])
+    generation = row["generation"]
+    stem = "sp-bootstrap-" + generation[:24]
+    namespace = plan["grants"][2]
+    namespace["body"]["metadata"]["labels"] = {"superplane.aws-e/bootstrap-owner": row["workspace_id"]}
+    progress["workspace-namespace"] = {
+        "phase": "adopted",
+        "identity": {"uid": "retained-namespace", "generation": "a" * 64, "digest": "b" * 64, "labels": namespace["body"]["metadata"]["labels"]},
+    }
+    for key in PREFIX[3:]:
+        actor = key.split("-")[0]
+        lifetime = "workspace" if actor == "supervisor" else "temporary"
+        if key.endswith("-entry"):
+            spec = {
+                **plan["grants"][0],
+                "key": key,
+                "actor": actor,
+                "lifetime": lifetime,
+                "principal_arn": "arn:aws:iam::123456789012:role/" + actor,
+                "groups": [stem + ":" + actor],
+                "username": stem + ":" + actor + ":{{SessionName}}",
+                "client_token": hashlib.sha256((generation + ":" + actor).encode()).hexdigest(),
+            }
+            identity = {k: spec[k] for k in ("generation", "groups", "username")}
+            identity["arn"] = row["cluster_arn"].replace(":cluster/", ":access-entry/") + "/role/123456789012/" + actor + "/immutable"
+        else:
+            spec = {
+                "key": key,
+                "kind": "kubernetes",
+                "actor": actor,
+                "lifetime": lifetime,
+                "generation": generation,
+                "cluster_arn": row["cluster_arn"],
+                "body": {
+                    "apiVersion": "rbac.authorization.k8s.io/v1",
+                    "kind": ("ClusterRole" if "-cluster-" in key else "Role") + ("Binding" if key.endswith("binding") else ""),
+                    "metadata": {"name": stem + "-" + key},
+                },
+            }
+            identity = {"uid": key + "-uid", "generation": generation, "digest": "e" * 64}
+        plan["grants"].append(spec)
+        if len(plan["grants"]) <= 14:
+            progress[key] = {"phase": "revoked", "identity": None if key == "installer-namespace-role" else identity}
+    return {**row, "plan_json": json.dumps(plan), "progress_json": json.dumps(progress)}
+
+
 @pytest.mark.parametrize(
     "fault",
     [
@@ -779,6 +831,7 @@ def registrar_row(previous):
         "sha256:973f97e714f49acd37a9ad00aa761845fd12a17a9d26fd01282c7a60797c0008",
         "sha256:9b77966b012974cd2610d1dc45ed1faaf2ebb33b2e68a7ba09d7c1c8883b4827",
         "sha256:042f6e3dbb6e7ac7336b0bab10e9b6992ae2e7b343add2d2984a71a1e0916adc",
+        "sha256:5d2a7e122882b6590fce923bda9134ab1343271d5fe556e82e35cb56f5ad21ca",
     ],
 )
 async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernetes_intent(denied_bootstrap, monkeypatch, fault, source_image):
@@ -787,7 +840,7 @@ async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernet
     from src.internal.domain_operation_store import binding_for, harness
     from src.shared.domain_bootstrap_boundary import QUALIFIED_SOURCES
     from src.shared.domain_bootstrap_recovery import record_id, validate
-    from src.shared.domain_bootstrap_revoked import KIND, NAMESPACE_KIND
+    from src.shared.domain_bootstrap_revoked import ACQUISITION_KIND, KIND, NAMESPACE_KIND
 
     paid, body, evidence, old = denied_bootstrap
     response = await paid.post("/recover-unstarted-bootstrap", body, role="producer")
@@ -807,6 +860,10 @@ async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernet
         progress["workspace-namespace"] = {"phase": "grant_intent"}
         row["progress_json"] = json.dumps(progress)
         kind = NAMESPACE_KIND
+    acquisition = QUALIFIED_SOURCES[source_image].get("acquisition_prefix") is True
+    if acquisition:
+        row = acquisition_row(row)
+        kind = ACQUISITION_KIND
     async with paid.connect() as c:
         prior = dict(await c.fetchrow("SELECT * FROM harness_provider_retries"))
         await c.execute(
@@ -817,7 +874,7 @@ async def test_registrar_retry_preserves_all_prior_journals_and_refuses_kubernet
             ],
         )
     key, fence = prior["replacement_key"], prior["source_fence"] + 2
-    snapshot = await bootstrap.registrar_snapshot(binding, operation, key, fence, retained_namespace=namespace_retained)
+    snapshot = await bootstrap.registrar_snapshot(binding, operation, key, fence, retained_namespace=namespace_retained, acquisition=acquisition)
     assert len(snapshot["revoked_bootstrap"]["journals"]) == 2
     source = QUALIFIED_SOURCES[source_image]
     assert source["registrar_prefix"] is True

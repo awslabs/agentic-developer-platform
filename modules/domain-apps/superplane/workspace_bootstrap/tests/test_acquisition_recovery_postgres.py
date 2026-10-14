@@ -1,0 +1,246 @@
+"""A stopped RBAC acquisition revokes only its own grants under real SQL locks."""
+
+import copy
+import json
+
+import pytest
+
+from installation.bootstrap_revoked import acquisition_contract
+from superplane_bootstrap.acquisition_recovery import KIND, recover_acquisition
+from superplane_bootstrap.errors import BootstrapRefused
+from superplane_bootstrap.grant_plan import BootstrapRelease, compile_grants
+from superplane_bootstrap.kube_grants import _digest
+
+from .test_authority_journal_postgres import authority  # noqa: F401
+from .test_registry_postgres import database, loop, schema_ddl, server  # noqa: F401
+
+
+@pytest.fixture
+def acquisition(authority):  # noqa: F811
+    journal, registry, _ = authority
+    plan = compile_grants(
+        journal,
+        BootstrapRelease(
+            "workspace", "worker", "controller", "v1.35", ("jobs.example.com",)
+        ),
+        {
+            a: f"arn:aws:iam::{journal.target.account_id}:role/{a}"
+            for a in ("registrar", "installer", "supervisor")
+        },
+    )
+    progress = {"phase": "acquiring"}
+    resources = {}
+    for spec in plan["grants"][:14]:
+        key = spec["key"]
+        if spec["kind"].startswith("eks-"):
+            identity = {
+                "generation": journal.generation,
+                "groups": spec["groups"],
+                "username": spec["username"],
+                "arn": journal.target.cluster_arn.replace(":cluster/", ":access-entry/")
+                + "/role/"
+                + journal.target.account_id
+                + "/"
+                + spec["actor"]
+                + "/immutable",
+            }
+            if spec["kind"] == "eks-policy":
+                identity.update(
+                    policy_arn=spec["policy_arn"],
+                    scope=spec["scope"],
+                    associated_at="2026-10-14T10:00:00Z",
+                )
+        else:
+            identity = {
+                "generation": journal.generation,
+                "uid": key + "-uid",
+                "digest": _digest(spec["body"]),
+            }
+        phase = "granted"
+        if key == "workspace-namespace":
+            identity.update(
+                generation="a" * 64, labels=spec["body"]["metadata"]["labels"]
+            )
+            phase = "adopted"
+        resources[key] = identity
+        progress[key] = {"phase": phase, "identity": copy.deepcopy(identity)}
+    # The final create's acknowledgement was lost. Its real identity must be
+    # observed and generation-verified before it can be deleted.
+    progress["installer-namespace-role"] = {"phase": "grant_intent"}
+    journal.begin(plan)
+    with journal.fenced():
+        journal.write_locked(progress)
+    row = {
+        **{
+            k: getattr(journal.target, k)
+            for k in ("org_id", "workspace_id", "cluster_arn")
+        },
+        "operation_id": journal.binding.operation_id,
+        "generation": journal.generation,
+        "claim": journal.claim,
+        "revoked": False,
+        "plan_json": json.dumps(plan),
+        "progress_json": json.dumps(progress),
+    }
+    evidence = {
+        **acquisition_contract().journal_identity(row, complete=False),
+        "evidence_kind": KIND,
+        "original_authority_expired": True,
+        "issued_sessions_expired": True,
+    }
+
+    class Backend:
+        def __init__(self):
+            self.deleted = []
+            self.residual = False
+
+        def observe(self, spec):
+            return copy.deepcopy(resources.get(spec["key"]))
+
+        def verify(self, spec, identity):
+            if identity.get("generation") != spec["generation"]:
+                raise BootstrapRefused("foreign grant")
+
+        def delete(self, spec, identity):
+            assert resources[spec["key"]] == identity
+            self.deleted.append(spec["key"])
+            if not self.residual:
+                del resources[spec["key"]]
+
+    return journal, registry, Backend(), resources, evidence, row
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "changed-uid",
+        "lost-ack-foreign",
+        "changed-namespace",
+        "residual",
+        "live",
+        "resolver",
+        "component",
+        "plan",
+        "late-grant",
+    ],
+)
+def test_native_acquisition_recovery_retains_namespace_and_history(acquisition, fault):
+    journal, registry, backend, resources, evidence, row = acquisition
+    if fault == "changed-uid":
+        resources["supervisor-cluster-role"]["uid"] = "replacement"
+    elif fault == "lost-ack-foreign":
+        resources["installer-namespace-role"]["generation"] = "foreign"
+    elif fault == "changed-namespace":
+        resources["workspace-namespace"]["uid"] = "replacement"
+    elif fault == "residual":
+        backend.residual = True
+    elif fault == "live":
+        evidence["issued_sessions_expired"] = False
+    elif fault in {"component", "late-grant", "plan"}:
+        with journal.fenced():
+            _, progress = journal.read_locked()
+            progress[
+                "components" if fault == "component" else "retirement-fence-policy"
+            ] = {"phase": "grant_intent"}
+            journal.write_locked(progress)
+        if fault == "plan":
+            evidence["plan_sha256"] = "b" * 64
+    reads = 0
+
+    def revalidate():
+        nonlocal reads
+        reads += 1
+        value = copy.deepcopy(evidence)
+        if fault == "resolver" and reads > 1:
+            value["claim"] = "changed"
+        return value
+
+    def run():
+        return recover_acquisition(
+            journal,
+            registry,
+            backend,
+            backend,
+            revalidate=revalidate,
+            verify_absence=lambda _: set(resources) == {"workspace-namespace"},
+        )
+
+    if fault:
+        with pytest.raises(BootstrapRefused):
+            run()
+        assert journal.store.execute(
+            "SELECT * FROM workspace_bootstrap_reservations WHERE workspace_id=:workspace_id",
+            journal.key,
+        )
+        assert not journal.store.execute(
+            "SELECT * FROM workspace_bootstrap_authority WHERE workspace_id=:workspace_id AND revoked=true",
+            journal.key,
+        )
+    else:
+        assert run()["namespace_retained"] is True
+        assert backend.deleted == [
+            g["key"]
+            for g in reversed(evidence["acquisition_prefix"])
+            if g["key"] != "workspace-namespace"
+        ]
+        rows = journal.store.execute(
+            "SELECT * FROM workspace_bootstrap_authority WHERE workspace_id=:workspace_id",
+            journal.key,
+        )
+        assert len(rows) == 1 and rows[0]["plan_json"] == json.dumps(
+            json.loads(row["plan_json"]), sort_keys=True, separators=(",", ":")
+        )
+        identity = acquisition_contract().journal_identity(dict(rows[0]), complete=True)
+        assert identity["retained_namespace"] == evidence["retained_namespace"]
+        assert not journal.store.execute(
+            "SELECT * FROM workspace_bootstrap_reservations WHERE workspace_id=:workspace_id",
+            journal.key,
+        )
+        with pytest.raises(BootstrapRefused, match="stale"):
+            run()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "active",
+        "components",
+        "later-intent",
+        "hole",
+        "adopted-rbac",
+        "foreign-namespace",
+        "foreign-plan",
+        "foreign-identity",
+        "retain-workspace",
+    ],
+)
+def test_source_boundary_rejects_unqualified_progress(acquisition, fault):
+    *_, row = acquisition
+    row = copy.deepcopy(row)
+    plan, progress = json.loads(row["plan_json"]), json.loads(row["progress_json"])
+    if fault == "active":
+        progress["phase"] = "active"
+    elif fault in {"components", "later-intent", "retain-workspace"}:
+        progress[
+            {
+                "components": "components",
+                "later-intent": "retirement-fence-policy",
+                "retain-workspace": "retain_workspace",
+            }[fault]
+        ] = True
+    elif fault == "hole":
+        del progress["supervisor-cluster-role"]
+    elif fault == "adopted-rbac":
+        progress["installer-cluster-role"]["phase"] = "adopted"
+    elif fault == "foreign-namespace":
+        progress["workspace-namespace"]["identity"]["labels"][
+            "superplane.aws-e/bootstrap-owner"
+        ] = "foreign"
+    elif fault == "foreign-plan":
+        plan["grants"][4]["cluster_arn"] = "foreign"
+    elif fault == "foreign-identity":
+        progress["installer-cluster-role"]["identity"]["generation"] = "foreign"
+    row.update(plan_json=json.dumps(plan), progress_json=json.dumps(progress))
+    with pytest.raises(ValueError):
+        acquisition_contract().journal_identity(row, complete=False)

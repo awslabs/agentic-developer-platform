@@ -3,6 +3,7 @@
 import re
 from datetime import UTC, datetime, timedelta
 
+from src.shared.domain_bootstrap_acquisition import KIND as ACQUISITION_KIND
 from src.shared.domain_bootstrap_boundary import qualified_source, validate_attempt_extension
 from src.shared.domain_bootstrap_denial import KIND as DENIED_KIND
 from src.shared.domain_bootstrap_denial import validate_denial
@@ -61,6 +62,8 @@ def validate(value):
             raise ValueError("source lacks registrar prefix qualification")
         if value["evidence_kind"] == NAMESPACE_KIND and source.get("namespace_prefix") is not True:
             raise ValueError("source lacks retained namespace qualification")
+        if value["evidence_kind"] == ACQUISITION_KIND and source.get("acquisition_prefix") is not True:
+            raise ValueError("source lacks grant acquisition qualification")
         validate_revoked(value)
     elif "revoked_bootstrap" in value:
         raise ValueError("revoked bootstrap grants require their distinct boundary")

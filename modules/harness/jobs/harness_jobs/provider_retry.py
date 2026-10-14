@@ -182,6 +182,7 @@ def bootstrap_no_effects(proof):
     if proof.get("evidence_kind") in {
         "bootstrap-pre-namespace-revoked-v1",
         "bootstrap-retained-namespace-v1",
+        "bootstrap-acquisition-revoked-v1",
     }:
         owner = proof.get("owner_evidence", {})
         revoked = proof.get("revoked_bootstrap", {})
@@ -199,9 +200,21 @@ def bootstrap_no_effects(proof):
             and proof.get("bootstrap_grants_created") is (generation is not None)
             and proof.get("bootstrap_journal_revoked") is True
             and proof.get("bootstrap_components_started")
-            is (proof["evidence_kind"] == "bootstrap-retained-namespace-v1")
+            is (
+                proof["evidence_kind"]
+                in {
+                    "bootstrap-retained-namespace-v1",
+                    "bootstrap-acquisition-revoked-v1",
+                }
+            )
             and any("retained_namespace" in j for j in journals)
-            is (proof["evidence_kind"] == "bootstrap-retained-namespace-v1")
+            is (
+                proof["evidence_kind"]
+                in {
+                    "bootstrap-retained-namespace-v1",
+                    "bootstrap-acquisition-revoked-v1",
+                }
+            )
             and not {
                 "denied_grant",
                 "retained_revocation",
@@ -323,6 +336,7 @@ def bootstrap_journals(proof):
     if kind in {
         "bootstrap-pre-namespace-revoked-v1",
         "bootstrap-retained-namespace-v1",
+        "bootstrap-acquisition-revoked-v1",
     }:
         return proof["revoked_bootstrap"]["journals"]
     raise OperationRefused("bootstrap journal history is unavailable")
@@ -332,6 +346,7 @@ def bootstrap_revoked_predecessor(proof, prior):
     if proof.get("evidence_kind") not in {
         "bootstrap-pre-namespace-revoked-v1",
         "bootstrap-retained-namespace-v1",
+        "bootstrap-acquisition-revoked-v1",
     }:
         return
     if not bootstrap_no_effects(proof):
@@ -893,7 +908,11 @@ async def recover_uncredentialed(
                     "namespace intent; normal bootstrap must observe and validate the "
                     "namespace before continuing; all history is retained"
                     if recovery_scope == "unstarted-bootstrap"
-                    and proof.get("evidence_kind") == "bootstrap-retained-namespace-v1"
+                    and proof.get("evidence_kind")
+                    in {
+                        "bootstrap-retained-namespace-v1",
+                        "bootstrap-acquisition-revoked-v1",
+                    }
                     else "Protected owner verified native revocation before any "
                     "namespace intent; all bootstrap journals and created-grant "
                     "history are retained"

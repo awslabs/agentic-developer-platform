@@ -101,33 +101,49 @@ def kubernetes_client(process, outputs, *, name):
 
                 credentials = process.session.get_credentials()
                 if credentials is None:
-                    raise LifecycleRefused("scoped Kubernetes credentials are unavailable")
+                    raise LifecycleRefused(
+                        "scoped Kubernetes credentials are unavailable"
+                    )
                 # Trigger the session's normal refresh before checking its expiry.
                 credentials.get_frozen_credentials()
                 expiry = getattr(credentials, "_expiry_time", None)
                 if expiry is None or expiry.tzinfo is None or expiry <= now:
-                    raise LifecycleRefused("expiring Kubernetes credentials are required")
+                    raise LifecycleRefused(
+                        "expiring Kubernetes credentials are required"
+                    )
                 sts = process.session.client(
-                    "sts", region_name=outputs["aws_region"],
+                    "sts",
+                    region_name=outputs["aws_region"],
                     endpoint_url=f"https://sts.{outputs['aws_region']}.amazonaws.com",
                 )
                 signer = RequestSigner(
                     sts.meta.service_model.service_id,
-                    outputs["aws_region"], "sts", "v4", credentials, sts.meta.events,
+                    outputs["aws_region"],
+                    "sts",
+                    "v4",
+                    credentials,
+                    sts.meta.events,
                 )
                 url = signer.generate_presigned_url(
                     {
                         "method": "GET",
-                        "url": sts.meta.endpoint_url.rstrip("/") + "/?Action=GetCallerIdentity&Version=2011-06-15",
+                        "url": sts.meta.endpoint_url.rstrip("/")
+                        + "/?Action=GetCallerIdentity&Version=2011-06-15",
                         "body": {},
                         "headers": {"x-k8s-aws-id": outputs["cluster_name"]},
                         "context": {},
                     },
-                    region_name=outputs["aws_region"], expires_in=60, operation_name="",
+                    region_name=outputs["aws_region"],
+                    expires_in=60,
+                    operation_name="",
                 )
                 process.verify()
-                cached_token = "k8s-aws-v1." + base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
-                refresh_at = min(now + timedelta(minutes=14), expiry) - timedelta(seconds=60)
+                cached_token = "k8s-aws-v1." + base64.urlsafe_b64encode(
+                    url.encode()
+                ).decode().rstrip("=")
+                refresh_at = min(now + timedelta(minutes=14), expiry) - timedelta(
+                    seconds=60
+                )
             selected.api_key["authorization"] = cached_token
 
     configuration.refresh_api_key_hook = refresh

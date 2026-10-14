@@ -143,6 +143,35 @@ QUALIFIED_SOURCES["sha256:042f6e3dbb6e7ac7336b0bab10e9b6992ae2e7b343add2d2984a71
 }
 
 
+# The exact stopped image was read with networking disabled. Its acquisition
+# loop persists every intent and cannot install components before becoming active.
+QUALIFIED_SOURCES["sha256:5d2a7e122882b6590fce923bda9134ab1343271d5fe556e82e35cb56f5ad21ca"] = {
+    "revision": "9744e518a3016aef685c501846fea0c3c74f20e2",
+    "registrar_prefix": True,
+    "namespace_prefix": True,
+    "acquisition_prefix": True,
+    "hashes": {
+        "workspace_provisioning/runtime.py": "04ae9dceaecbf10fbfc7508969823ce7db88a31d18844b981b6b991a44fbfd05",
+        "workspace_provisioning/bootstrap_runtime.py": "784527077429b0041d50e802bdcee12fe008bfc087a930bd4988dc870c308c96",
+        "workspace_provisioning/network.py": "84d124c105b5c3564f3b9c647bc646889a7b69b3ecd3212bc8ffc09387d70433",
+        "workspace_provisioning/credentials.py": "14d0c70d973645873299f7ab3fb2ddacb1bdc82efef80ee4d7f26e9a7761cfd6",
+        "workspace_provisioning/cluster_clients.py": "f9050aee4d11e94de08a789a69252ba84b78be7aa65f4887dffd2315451614b6",
+        "workspace_provisioning/process.py": "c95be08f81b1faf384adb55f3bf30bcbd935c7046fd56e2d492e048c12e795d2",
+        "workspace_bootstrap/superplane_bootstrap/workspace.py": "2f6ca486ad84c7c8a1e7c61130e25fa6281f4435f17307957a9399eeabbf7348",
+        "workspace_bootstrap/superplane_bootstrap/authority_runtime.py": "9538408f2d93dfdececd7773ea86920f6d01a81eb7bf9b641b12af04bd7e4fac",
+        "workspace_bootstrap/superplane_bootstrap/temporary_authority.py": "e8d0d9778e92c595a821cee0c311ddd5908d35b2b122b7a8b0c53a32379634e6",
+        "workspace_bootstrap/superplane_bootstrap/authority_journal.py": "b9e822b50da2787ad85b24c9fba9f30fbd4fde6c457a7ea6c4d3e9b5d6b590a1",
+        "workspace_bootstrap/superplane_bootstrap/authority_backend.py": "8e2dc3cc77e6eaa57aeac9df80b0908ac4e0d6cab2353d38c41d87009ab87c94",
+        "workspace_bootstrap/superplane_bootstrap/adapters.py": "a815944003c545b49781b9f89a8e2efb5d937ac092a725c0b0c5cd125d34f06c",
+        "workspace_bootstrap/superplane_bootstrap/registry.py": "d0accd4bf212c41bcaf4d8a95adbe767c9b49ab17babc29833acc14285a110b5",
+        "workspace_provisioning/bootstrap_retry.py": "5d99f743c892ca63c73efca6af436ec3930def811bb057216e8bb8ef6d00ac31",
+        "workspace_bootstrap/superplane_bootstrap/grant_plan.py": "74cf8985a01f66622e29bbb48cc8d1f4b397f111775653743d9f974e781e8e4d",
+        "workspace_bootstrap/superplane_bootstrap/eks_grants.py": "5eb39df58972494892c1d2fe03e5b9790b1c7fb2671efc70b9d46f57792de0d7",
+        "workspace_bootstrap/superplane_bootstrap/kube_grants.py": "f9224c3687980b690ca948c3fb0a048128c0c43c3187636050975d7cb540b456",
+    },
+}
+
+
 def qualified_source(image):
     return QUALIFIED_SOURCES.get(image.rsplit("@", 1)[-1])
 

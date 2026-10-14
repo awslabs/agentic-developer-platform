@@ -190,3 +190,46 @@ bootstrap acquisition reads any existing namespace and verifies its workspace an
 admission labels before adopting it; retained resources are never claimed to be
 absent. A mismatched namespace refuses the bootstrap. This path does not cover
 later RBAC grants, CRDs, workloads or registration.
+
+## Interrupted temporary grant acquisition
+
+`bootstrap-acquisition-revoked-v1` covers a qualified worker that stopped while
+acquiring the initial registrar, supervisor and installer grants, before any
+component installation. It requires a contiguous, generation-bound grant prefix,
+a verified retained namespace, no later grant intent, no component progress, and
+the original exclusive registration claim. An active installation is outside this
+boundary. The stopped image's barrier files are independently qualified offline.
+
+The owner uses `qualify_cleanup(..., acquisition=True)` with fresh protected
+snapshot and expiry readers. Under the Installer and native registration locks,
+`recover_acquisition` calls `TemporaryAuthority.revoke`; it has no create method.
+Kubernetes cleanup verifies generation, UID and pinned permissions, then deletes
+with UID/resource-version preconditions. EKS cleanup uses credentials restricted
+to each immutable access-entry ARN. A lost acknowledgement requires a positive
+observation of the exact grant or its absence. Any changed identity, uncertainty,
+new progress or resolver change retains the claim and fails recovery.
+
+Native revocation preserves the namespace and every journal. Once the matching
+claim is released, `collect_revoked(..., acquisition=True)` independently verifies
+actor absence and publishes fresh owner evidence. Gateway reconstructs the full
+protected journal set and original apply artifact; Harness verifies the consumed
+predecessor again. The ordinary recovery decision and next existing attempt are
+still required. Neither the attempt ceiling nor infrastructure history changes.
+
+For owner Kubernetes access, the separately planned
+`infra/bootstrap-acquisition-cleanup` root creates a disposable role and an EKS
+admin entry on this one cluster. Its trust accepts only the existing installer,
+an exact session name and a deadline within one hour. A separate installer policy
+permits deletion of the three original immutable EKS entries. This root never
+changes original actor trust or workspace infrastructure. Review the four-resource
+saved plan before applying it under the Installer lock; remove the four temporary
+resources after native revocation, including on failure. Publication independently
+requires the cleanup role and its access entry to be positively absent. The
+successor uses different actor principals, so cleanup sessions cannot authenticate
+through its new entries.
+
+During ordinary bootstrap, independent IAM and STS actor-identity reads run in
+parallel and share fresh operation checks before and after the read batch. No
+identity or authorization result is cached. Immutable role IDs are still compared
+for all three actors, and the operation binding is checked again after EKS target
+verification. This reduces repeated authority round trips within each grant.

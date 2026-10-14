@@ -99,6 +99,7 @@ def vault_credential_body() -> dict:
         "service": "aws",
         "label": "prod-account",
         "credential_type": "aws_access_key",
+        "provider": None,
         "scope": "user",
         "scopes": None,
         "expires_at": None,

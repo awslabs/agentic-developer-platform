@@ -579,6 +579,41 @@ def test_wrong_credential_identity_refuses_before_any_grant(runtime):
     assert runtime.cloud.events == []
 
 
+def test_identity_snapshot_cannot_hide_a_recreated_actor(runtime):
+    from dataclasses import replace
+    from superplane_bootstrap.errors import BootstrapRefused
+
+    snapshot = {a: read() for a, read in runtime.clients.identity_readers.items()}
+    snapshot["installer"] = ProviderIdentity(
+        ACCOUNT_ID, "arn:aws:iam::000000000000:role/recreated"
+    )
+    clients = replace(runtime.clients, identity_snapshot=lambda: snapshot)
+    with pytest.raises(BootstrapRefused, match="different role"):
+        clients.verify()
+    assert runtime.cloud.events == []
+
+
+def test_identity_verification_rechecks_the_live_binding(runtime):
+    from dataclasses import replace
+    from superplane_bootstrap.errors import BootstrapRefused
+
+    current = runtime.clients.binding
+    resolutions = []
+
+    def resolve(*args, **kwargs):
+        resolutions.append(True)
+        return (
+            current
+            if len(resolutions) == 1
+            else replace(current, operation_id="withdrawn")
+        )
+
+    clients = replace(runtime.clients, binding_resolver=resolve)
+    with pytest.raises(BootstrapRefused, match="changed during"):
+        clients.verify()
+    assert len(resolutions) == 2 and runtime.cloud.events == []
+
+
 @pytest.mark.parametrize(
     "changed",
     ["region", "endpoint", "arn", "ca", "status", "legacy-auth", "unknown-auth"],

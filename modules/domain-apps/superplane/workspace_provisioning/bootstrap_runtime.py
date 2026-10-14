@@ -6,7 +6,11 @@ from pathlib import Path
 import time
 
 from .cluster_clients import kubernetes_client, scoped_entry_client, write_kubeconfig
-from .credentials import assume_session, canonical_role_identity
+from .credentials import (
+    assume_session,
+    canonical_role_identity,
+    canonical_role_identity_snapshot,
+)
 from .network import OwnedNetworkObservations
 from .process import AsyncBridgeStore, WorkerProcesses
 from .runtime_config import LifecycleRefused
@@ -215,6 +219,9 @@ def bootstrap(
         )
         for actor in roles
     }
+    identity_snapshot = canonical_role_identity_snapshot(
+        sessions, session, roles, verify=verify
+    )
     manifests = {name: crds for name in WORKSPACE_CRDS}
 
     def access(actor):
@@ -250,6 +257,7 @@ def bootstrap(
             principals=roles,
             binding_resolver=binding_resolver,
             identity_readers=identities,
+            identity_snapshot=identity_snapshot,
             eks=session.client("eks", region_name=request.region),
             entry_client=scoped_entry_client(
                 session._superplane_source_session,

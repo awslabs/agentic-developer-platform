@@ -25,7 +25,6 @@ from harness_jobs import (
 )
 from harness_jobs.execution_rpc import ExecutionGrant
 from harness_jobs.leases import lock_lease
-from superplane_bootstrap.access import ProviderIdentity
 from superplane_bootstrap.adapters import (
     AwsObserver,
     IamNodeRoleFacts,
@@ -289,7 +288,24 @@ def test_production_bootstrap_composer_registers_with_retained_sts_and_revoked_g
                 self._superplane_external_id = None
 
             def client(self, service, **kwargs):
-                assert service in ({"eks", "ec2", "sts"} if public_api else {"eks"})
+                if service == "sts":
+                    return SimpleNamespace(
+                        get_caller_identity=lambda: {
+                            "Account": identities.ACCOUNT_ID,
+                            "UserId": "immutable-" + self.actor + ":session",
+                        }
+                    )
+                if service == "iam":
+                    assert self.actor == "provider"
+                    return SimpleNamespace(
+                        get_role=lambda RoleName: {
+                            "Role": {
+                                "Arn": f"arn:aws:iam::{identities.ACCOUNT_ID}:role/{RoleName}",
+                                "RoleId": "immutable-" + RoleName,
+                            }
+                        }
+                    )
+                assert service in ({"eks", "ec2"} if public_api else {"eks"})
                 region = kwargs.get("region_name", identities.REGION)
 
                 class RegionalClient:
@@ -321,11 +337,6 @@ def test_production_bootstrap_composer_registers_with_retained_sts_and_revoked_g
             verify()
             actors.append(actor)
             return Session(actor)
-
-        def identity(session, source, role_arn, *, verify):
-            assert source is provider and role_arn.endswith("/" + session.actor)
-            verify()
-            return ProviderIdentity(identities.ACCOUNT_ID, role_arn)
 
         class Process:
             def __init__(self, *, binaries, directory, session, region, verify):
@@ -390,7 +401,6 @@ def test_production_bootstrap_composer_registers_with_retained_sts_and_revoked_g
                 )
 
         monkeypatch.setattr(bootstrap_runtime, "assume_session", assume)
-        monkeypatch.setattr(bootstrap_runtime, "canonical_role_identity", identity)
         monkeypatch.setattr(bootstrap_runtime, "WorkerProcesses", Process)
         monkeypatch.setattr(bootstrap_runtime, "kubernetes_client", dynamic)
         monkeypatch.setattr(bootstrap_runtime, "scoped_entry_client", scoped)

@@ -257,7 +257,5 @@ def test_namespace_empty_and_default_spec_have_same_digest():
 
     body = {"apiVersion": "v1", "kind": "Namespace", "metadata": {}}
     assert _digest(body) == _digest({**body, "spec": {}})
-    assert _digest(body) == _digest(
-        {**body, "spec": {"finalizers": ["kubernetes"]}}
-    )
+    assert _digest(body) == _digest({**body, "spec": {"finalizers": ["kubernetes"]}})
     assert _digest(body) != _digest({**body, "spec": {"unexpected": True}})

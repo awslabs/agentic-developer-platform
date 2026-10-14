@@ -35,6 +35,7 @@ class BootstrapClients:
     supervisor_kubernetes: object
     installer_access: object
     supervisor_access: object
+    identity_snapshot: object = None
 
     def verify(self, *, recovery=False):
         from superplane_contracts.provisioning import OperationBinding
@@ -63,8 +64,14 @@ class BootstrapClients:
             raise BootstrapRefused(
                 "bootstrap actor credential identities are incomplete"
             )
-        for actor, reader in self.identity_readers.items():
-            identity = reader()
+        identities = (
+            self.identity_snapshot()
+            if self.identity_snapshot is not None
+            else {actor: reader() for actor, reader in self.identity_readers.items()}
+        )
+        if not isinstance(identities, dict) or set(identities) != set(self.principals):
+            raise BootstrapRefused("bootstrap actor identity snapshot is incomplete")
+        for actor, identity in identities.items():
             if (identity.account_id, identity.principal_arn) != (
                 self.target.account_id,
                 self.principals[actor],
@@ -101,6 +108,15 @@ class BootstrapClients:
             raise BootstrapRefused(
                 "bootstrap requires EKS API authentication; legacy aws-auth mappings are not covered by the tenant inventory"
             )
+        # Read-only identity and cluster queries cannot extend permission. The
+        # original operation must still be current when this check returns.
+        latest = self.binding_resolver(self.binding.operation_id, recovery=recovery)
+        if latest != current:
+            raise BootstrapRefused(
+                "bootstrap credential operation binding changed during verification"
+            )
+        if not recovery:
+            _binding_identity(latest)
 
 
 class BootstrapGrantBackend:

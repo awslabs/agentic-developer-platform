@@ -21,6 +21,44 @@ def revoked_contract():
     return module
 
 
+def acquisition_contract():
+    path = (
+        Path(__file__).resolve().parents[4]
+        / "modules/gateway/src/shared/domain_bootstrap_acquisition.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "bootstrap_acquisition_contract", path
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def verify_cleanup_absence(session, row):
+    """The disposable cleanup principal must never survive into a new attempt."""
+    from botocore.exceptions import ClientError
+
+    name = "sp-acquisition-cleanup-" + row["generation"][:24]
+    arn = "arn:aws:iam::" + row["cluster_arn"].split(":")[4] + ":role/" + name
+    checks = (
+        (session.client("iam").get_role, {"RoleName": name}, "NoSuchEntity"),
+        (
+            session.client(
+                "eks", region_name=row["cluster_arn"].split(":")[3]
+            ).describe_access_entry,
+            {"clusterName": row["cluster_arn"].split("/")[-1], "principalArn": arn},
+            "ResourceNotFoundException",
+        ),
+    )
+    for call, arguments, code in checks:
+        try:
+            call(**arguments)
+        except ClientError as error:
+            require(error.response.get("Error", {}).get("Code") == code)
+        else:
+            require(False)
+
+
 def expired(descriptor, value):
     require(
         value.get("original_authority_expired") is True
@@ -43,6 +81,7 @@ def collect_revoked(
     read_snapshot,
     read_expiry,
     retained_namespace=False,
+    acquisition=False,
     **source_options,
 ):
     before, expiry = read_snapshot(), read_expiry()
@@ -55,8 +94,19 @@ def collect_revoked(
         is True
     )
     schema = revoked_contract()
+    if acquisition:
+        require(
+            source_contract()
+            .qualified_source(evidence["source_image"])
+            .get("acquisition_prefix")
+            is True
+        )
     evidence.update(
-        evidence_kind=schema.NAMESPACE_KIND if retained_namespace else schema.KIND,
+        evidence_kind=schema.ACQUISITION_KIND
+        if acquisition
+        else schema.NAMESPACE_KIND
+        if retained_namespace
+        else schema.KIND,
         revoked_bootstrap=before["revoked_bootstrap"],
     )
     schema.validate_revoked(evidence)
@@ -73,6 +123,8 @@ def collect_revoked(
             json.loads(row["plan_json"]),
             cluster_name=row["cluster_arn"].split("/")[-1],
         )
+        if acquisition:
+            verify_cleanup_absence(session, row)
     require(before == read_snapshot() and expiry == read_expiry())
     return evidence
 
@@ -85,6 +137,7 @@ def qualify_cleanup(
     *,
     read_snapshot,
     read_expiry,
+    acquisition=False,
     **source_options,
 ):
     """Read-only source qualification before a native cleanup composition starts.
@@ -102,7 +155,15 @@ def qualify_cleanup(
         is True
     )
     row = before["journal"]
-    identity = revoked_contract().journal_identity(row, complete=False)
+    schema = acquisition_contract() if acquisition else revoked_contract()
+    if acquisition:
+        require(
+            source_contract()
+            .qualified_source(evidence["source_image"])
+            .get("acquisition_prefix")
+            is True
+        )
+    identity = schema.journal_identity(row, complete=False)
     require(
         all(
             identity[k] == descriptor[k]
@@ -112,7 +173,7 @@ def qualify_cleanup(
     require(before == read_snapshot() and expiry == read_expiry())
     return {
         **identity,
-        "evidence_kind": revoked_contract().KIND,
+        "evidence_kind": schema.KIND,
         "original_authority_expired": True,
         "issued_sessions_expired": True,
     }

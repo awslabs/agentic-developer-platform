@@ -28,11 +28,16 @@ OUTPUTS = {
 
 def process(directory):
     session = botocore.session.get_session()
-    session._credentials = Credentials("offline-key", "offline-secret", "offline-session")
+    session._credentials = Credentials(
+        "offline-key", "offline-secret", "offline-session"
+    )
     session._credentials._expiry_time = datetime.now(UTC) + timedelta(hours=1)
-    return SimpleNamespace(directory=Path(directory), verify=Mock(),
-                           checked=Mock(side_effect=AssertionError("AWS CLI must not run")),
-                           session=boto3.Session(botocore_session=session))
+    return SimpleNamespace(
+        directory=Path(directory),
+        verify=Mock(),
+        checked=Mock(side_effect=AssertionError("AWS CLI must not run")),
+        session=boto3.Session(botocore_session=session),
+    )
 
 
 class KubernetesDiscoveryAuthenticationTests(unittest.TestCase):
@@ -43,7 +48,9 @@ class KubernetesDiscoveryAuthenticationTests(unittest.TestCase):
             token = headers.get("authorization", "")
             self.assertTrue(token.startswith("Bearer k8s-aws-v1."))
             encoded = token.split("k8s-aws-v1.")[1]
-            signed = urlparse(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode())
+            signed = urlparse(
+                base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
+            )
             query = parse_qs(signed.query)
             self.assertEqual(signed.hostname, "sts.us-west-2.amazonaws.com")
             self.assertEqual(query["Action"], ["GetCallerIdentity"])
@@ -56,9 +63,18 @@ class KubernetesDiscoveryAuthenticationTests(unittest.TestCase):
             elif url.endswith("/apis"):
                 body = {"kind": "APIGroupList", "groups": []}
             elif url.endswith("/api/v1"):
-                body = {"kind": "APIResourceList", "groupVersion": "v1", "resources": [
-                    {"name": "namespaces", "kind": "Namespace", "namespaced": False, "verbs": ["get", "list"]}
-                ]}
+                body = {
+                    "kind": "APIResourceList",
+                    "groupVersion": "v1",
+                    "resources": [
+                        {
+                            "name": "namespaces",
+                            "kind": "Namespace",
+                            "namespaced": False,
+                            "verbs": ["get", "list"],
+                        }
+                    ],
+                }
             elif url.endswith("/api"):
                 body = {"kind": "APIVersions", "versions": ["v1"]}
             else:
@@ -70,7 +86,9 @@ class KubernetesDiscoveryAuthenticationTests(unittest.TestCase):
             dynamic = kubernetes_client(runner, OUTPUTS, name="workspace")
             try:
                 with patch.object(RESTClientObject, "GET", get):
-                    namespace = dynamic.resources.get(api_version="v1", kind="Namespace")
+                    namespace = dynamic.resources.get(
+                        api_version="v1", kind="Namespace"
+                    )
                     self.assertEqual(namespace.kind, "Namespace")
                 self.assertTrue(observed[0][0].endswith("/version"))
                 self.assertGreater(len(observed), 1)
@@ -79,14 +97,18 @@ class KubernetesDiscoveryAuthenticationTests(unittest.TestCase):
                 runner.checked.assert_not_called()
                 runner.verify.side_effect = RuntimeError("authority revoked")
                 with self.assertRaisesRegex(RuntimeError, "authority revoked"):
-                    dynamic.client.configuration.get_api_key_with_prefix("authorization")
+                    dynamic.client.configuration.get_api_key_with_prefix(
+                        "authorization"
+                    )
             finally:
                 dynamic.client.close()
 
     def test_missing_credentials_stop_before_discovery(self):
         with TemporaryDirectory() as directory:
             runner = process(directory)
-            runner.session.get_credentials = Mock(side_effect=RuntimeError("token unavailable"))
+            runner.session.get_credentials = Mock(
+                side_effect=RuntimeError("token unavailable")
+            )
             dynamic = kubernetes_client(runner, OUTPUTS, name="workspace")
             try:
                 with patch.object(RESTClientObject, "GET") as get:
@@ -104,8 +126,12 @@ class KubernetesDiscoveryAuthenticationTests(unittest.TestCase):
             dynamic = kubernetes_client(runner, OUTPUTS, name="workspace")
             try:
                 config = dynamic.client.configuration
-                with patch.object(runner.session, "client", wraps=runner.session.client) as clients:
-                    with patch("workspace_provisioning.cluster_clients.datetime") as clock:
+                with patch.object(
+                    runner.session, "client", wraps=runner.session.client
+                ) as clients:
+                    with patch(
+                        "workspace_provisioning.cluster_clients.datetime"
+                    ) as clock:
                         clock.now.return_value = now
                         config.refresh_api_key_hook(config)
                         config.refresh_api_key_hook(config)
