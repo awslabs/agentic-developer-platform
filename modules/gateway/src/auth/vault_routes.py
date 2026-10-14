@@ -63,6 +63,7 @@ from .vault_service import (
     CredentialNotFoundError,
     CredentialRevisionConflictError,
     DuplicateCredentialError,
+    IdentityManagedCredentialError,
     IdentityNotFoundError,
     InsufficientPrivilegesError,
     InvalidScopeConfigError,
@@ -421,6 +422,8 @@ async def delete_credential_endpoint(
         await delete_credential(credential_id, db, token_context, sm)
     except CredentialNotFoundError:
         raise HTTPException(status_code=404, detail={"error": "not_found", "message": "Credential not found"})
+    except IdentityManagedCredentialError:
+        raise HTTPException(status_code=409, detail={"error": "use_oauth_disconnect"})
     except InsufficientPrivilegesError as exc:
         # Issue #3989: see the PATCH handler — required so the shared-scope gate
         # returns 403 rather than a 500 from the catch-all below.

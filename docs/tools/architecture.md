@@ -524,7 +524,8 @@ this target nor the interceptor changes that authorization policy.
 
 **Current.** `UserCredential` rows (api_key, oauth_token, basic_auth, bearer, ssh_key, certificate,
 config_file, aws_role) with one owner scope (user/team/org/domain_app), secret values in Secrets Manager,
-resolution user→team→org, audit on every access. Broker routes for runs: `proxy-request` (gateway injects the
+resolution user→team→org, audit on every access. Legacy credential values remain in Secrets Manager;
+Identity-managed OAuth rows are pointers, as described in §8. Broker routes for runs: `proxy-request` (gateway injects the
 secret and performs the call — the agent never sees it), `credential-assume-role` (STS, ExternalId, session tags),
 `credential-materialize` (300 s URL), gated `raw-read`.
 
@@ -557,14 +558,46 @@ agent ─► credentials___proxy_request(service, label?, request) ─► broker
 
 ## 8. Third-party connections — AgentCore Identity behind the vault
 
-Customers want agents to act in GitHub, Jira and Slack as the user. Pasted tokens have no consent flow and no
-refresh. **Target** [TLS-S13–S16]: register OAuth2 credential providers in **AgentCore Identity**; ADP runs the
-consent flow (Settings → Connections) and stores a **vault pointer row** (`credential_type=oauth_token`,
-`provider=agentcore-identity`) so ownership, consent, audit and policy stay in ADP; the broker obtains tokens
-with `GetResourceOauth2Token(USER_FEDERATION)`; connector targets use the provider for outbound auth at the
-target level (3LO). Disconnect deletes the pointer and the Identity token → immediate 403; issued tokens are
-capped at 15 min. GitHub PAT users are migrated with a grace period. AWS roles, API keys, SSH keys stay in the
-vault — Identity is the OAuth engine, not a second store.
+Customers want agents to act in GitHub, Jira and Slack as the user. Pasted tokens have no consent flow or
+provider-managed refresh. **Repository checkpoint [TLS-S13; not deployed or live-verified]:** the optional
+`tools-platform` Terraform resources register GitHub, Atlassian and Slack OAuth2 credential providers in
+AgentCore Identity and a user-scoped workload identity. All three providers are disabled by default; an
+operator must register the vendor apps, supply private Secrets Manager entries (JSON keys `client_id` and
+`client_secret`), configure `oauth_provider_secret_ids` and `oauth_return_url`, and register the Identity
+callback URLs with the vendors. Terraform reads client IDs ephemerally with a write-only field and refers
+Identity to the external client secret; it does not put the client secret in a public document or state.
+The configured return URL must match the gateway's `BG_OAUTH_RETURN_URL`, a browser-accessible HTTPS
+`/auth/connections/oauth/return` endpoint. The gateway workload name comes from `BG_OAUTH_WORKLOAD_NAME`.
+
+An authenticated human calls `POST /auth/connections/oauth/{github|atlassian|slack}/start`. ADP requests a
+user-bound Identity workload token and `GetResourceOauth2Token(USER_FEDERATION)`, then returns the
+provider's `authorization_url` and an opaque single-use `state`. The browser client retains the state
+until Identity returns; the GET return route alone **does not** grant access. The signed-in client sends
+`POST /auth/connections/oauth/return` with `state` and Identity's `session_uri`. ADP checks the caller,
+tenant, session and ten-minute expiry before `CompleteResourceTokenAuth`. Only then does it write a
+user-owned vault pointer (`credential_type=oauth_token`, `provider=agentcore-identity`) and audit event;
+no provider access token or workload token is stored in ADP. The repository contains these API routes but
+not the Settings → Connections UI [TLS-S14] or provider-specific connector targets [TLS-S15].
+
+The existing `credentials___proxy_request` broker verifies the authenticated run, selected credential,
+tool consent and allowed destination before asking Identity for a fresh user token on **every call**.
+Identity owns refresh; ADP keeps no access-token cache. The broker injects the token server-side, strips
+caller-supplied Authorization, redacts a directly echoed token in the response, and never returns a token
+field to the agent. The service role, not an agent role, has narrowly scoped Identity API permissions.
+The proxy route continues to support PAT credentials in Secrets Manager until the migration [TLS-S16];
+AWS roles, API keys and SSH keys remain on their existing vault paths. Mocked tests establish broker
+behavior but do not prove that deployed Identity refreshes a vendor token or that a released connector works.
+
+**Incomplete revocation [TLS-S13-AC02]:** `DELETE /auth/connections/oauth/{provider}` deletes the ADP
+pointer and outstanding consent attempts. Subsequent broker calls without an alternative credential return
+`403 not_connected`; existing PAT credentials can still be used explicitly. The response reports
+`identity_token_revoked: false`, and the audit entry records this limitation. The installed AgentCore API
+models expose no per-user OAuth token deletion; deleting the shared OAuth credential provider is **not** a
+safe substitute. The token remains in Identity until a supported per-user deletion path is identified and
+implemented, so reconnecting might reuse an existing token rather than obtain fresh consent. Neither
+per-user Identity token deletion nor a 15-minute provider-token lifetime has been demonstrated. Do not
+interpret the pointer-only disconnect as completed token revocation or deployed L4 acceptance. The issue
+owner must resolve this gap before this PR is merged as a complete TLS-S13 implementation.
 
 ## 9. Budgets, limits, receipts, lineage
 
@@ -790,7 +823,7 @@ the D3 adapters.
 
 | Component | Paths → component (`components_for_paths`) | Deploy workflow | D3 adapter | Story |
 |---|---|---|---|---|
-| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS and targets; Identity providers later) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (authorized discovery/search smoke before publication) | `agentcore-gateway-verification` (registered; release evidence pending) | TLS-C01, C02, C05, C04 |
+| `tools-platform` (Terraform: the `adp-tools` AgentCore gateway, IAM resource policy, KMS and targets; optional Identity providers in TLS-S13, not live-verified) | `modules/tools/platform/**` | `tools-platform-deploy.yml` → `deploy.sh --infra --targets` (authorized discovery/search smoke before publication) | `agentcore-gateway-verification` (registered; release evidence pending) | TLS-C01, C02, C05, C04 |
 | `tools-facade` (service: image → ECR, Deployment `tools-facade`, own IRSA) | `modules/tools/facade/**` | `tools-facade-deploy.yml` → `deploy.sh --facade` (build, test, push, roll; D3 health) | `tools-facade-health-verification` | TLS-C07, C04, S10 |
 | `tools-interceptor` (Lambda) | `modules/tools/interceptor/**` | `tools-interceptor-deploy.yml` → `deploy.sh --interceptor` (publish version, promote `live` alias; rollback = alias flip) | `lambda-version-verification` | TLS-C03, C04 |
 | tool Lambdas | `modules/tools/agentcore/**` | `shared-agentcore-tools-deploy.yml` (extended from plan-only) | `lambda-version-verification` | TLS-S05 |

@@ -1,0 +1,490 @@
+{
+  "version": 2,
+  "issue": 7264,
+  "updated_at": "2026-10-14T09:05:00.455Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w4-connections/tls-s13",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "connect",
+      "title": "Connect third-party accounts through ADP-owned consent",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S13-AC01-c1",
+        "TLS-S13-AC01-c2",
+        "TLS-S13-AC01-c-wire",
+        "TLS-S13-AC01-t1",
+        "TLS-S13-AC01-t2",
+        "TLS-S13-AC01-t0",
+        "TLS-S13-AC01-t3"
+      ],
+      "completed": 6,
+      "total": 7
+    },
+    {
+      "id": "disconnect",
+      "title": "Stop access immediately when a connection is removed",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S13-AC02-c1",
+        "TLS-S13-AC02-t1",
+        "TLS-S13-AC02-t2"
+      ],
+      "completed": 1,
+      "total": 3
+    },
+    {
+      "id": "refresh",
+      "title": "Keep connected accounts usable when tokens expire",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S13-AC03-c1",
+        "TLS-S13-AC03-t1",
+        "TLS-S13-AC03-t2"
+      ],
+      "completed": 2,
+      "total": 3
+    },
+    {
+      "id": "document",
+      "title": "Explain how OAuth connections work and are verified",
+      "status": "done",
+      "taskIds": [
+        "TLS-S13-AC04-c1",
+        "TLS-S13-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required lint and infrastructure checks",
+      "status": "done",
+      "taskIds": [
+        "TLS-S13-CI-lint",
+        "TLS-S13-CI-terraform"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S13-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S13-AC01",
+      "title": "Configure GitHub, Atlassian and Slack Identity providers without embedding client secrets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/platform/infra/oauth-providers.tf",
+        "modules/tools/platform/infra/variables.tf",
+        "modules/tools/platform/infra/versions.tf"
+      ],
+      "note": "Provider behavior preserved. Ephemeral secret reads now use a dedicated alias with unchanged production region/account restrictions; Terraform validation and mock tests pass.",
+      "planStep": {
+        "id": "connect",
+        "title": "Connect third-party accounts through ADP-owned consent"
+      },
+      "commits": [
+        "6caa089"
+      ],
+      "started_at": "2026-10-14T07:39:30.384Z",
+      "finished_at": "2026-10-14T07:59:32.277Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Provider behavior preserved. Ephemeral secret reads now use a dedicated alias with unchanged production region/account restrictions; Terraform validation and mock tests pass."
+    },
+    {
+      "id": "TLS-S13-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S13-AC01",
+      "title": "Start and complete user consent while storing only an owned vault pointer",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/connections_routes.py",
+        "modules/gateway/src/shared/models/vault.py",
+        "modules/gateway/alembic/versions/097_oauth_connection_pointer.py",
+        "modules/gateway/src/app.py",
+        "modules/gateway/k8s/configmap.yaml",
+        "modules/tools/platform/infra/oauth-providers.tf"
+      ],
+      "note": "Consent implementation unchanged; its test module passed in the current 82-test gateway check.",
+      "planStep": {
+        "id": "connect",
+        "title": "Connect third-party accounts through ADP-owned consent"
+      },
+      "commits": [
+        "b41ad3a"
+      ],
+      "started_at": "2026-10-14T07:59:32.277Z",
+      "finished_at": "2026-10-14T08:17:23.599Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Consent implementation unchanged; its test module passed in the current 82-test gateway check."
+    },
+    {
+      "id": "TLS-S13-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S13-AC01",
+      "title": "Route connected-user credentials into the existing broker proxy without revealing tokens",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/credential_routes.py",
+        "modules/gateway/src/shared/identity/oauth_providers.py",
+        "modules/gateway/infra/oauth-identity-policy.tf"
+      ],
+      "note": "Implementation unchanged; broker credential and Identity policy tests passed in this repair batch.",
+      "planStep": {
+        "id": "connect",
+        "title": "Connect third-party accounts through ADP-owned consent"
+      },
+      "commits": [
+        "91333b8"
+      ],
+      "started_at": "2026-10-14T08:17:23.599Z",
+      "finished_at": "2026-10-14T08:21:49.830Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; broker credential and Identity policy tests passed in this repair batch."
+    },
+    {
+      "id": "TLS-S13-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S13-AC01",
+      "title": "Run gateway unit tests for consent, pointer ownership and broker proxy injection with mocked Identity",
+      "status": "done",
+      "covers": [
+        "TLS-S13-AC01-c1",
+        "TLS-S13-AC01-c2",
+        "TLS-S13-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_internal_credential_routes.py",
+        "modules/gateway/tests/auth/test_connections_routes.py",
+        "modules/gateway/tests/auth/test_identity_oauth_policy.py"
+      ],
+      "note": "All three modules passed: 82 tests. Mocked evidence only; not live acceptance.",
+      "planStep": {
+        "id": "connect",
+        "title": "Connect third-party accounts through ADP-owned consent"
+      },
+      "started_at": "2026-10-14T08:21:49.830Z",
+      "finished_at": "2026-10-14T08:21:49.830Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "All three modules passed: 82 tests. Mocked evidence only; not live acceptance."
+    },
+    {
+      "id": "TLS-S13-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S13-AC01",
+      "title": "Evaluate connected Jira API success through the deployed proxy and confirm no token reaches the agent",
+      "status": "blocked",
+      "covers": [
+        "TLS-S13-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: deferred to the L4 evaluation owner after authorized deployment; not run locally.",
+      "planStep": {
+        "id": "connect",
+        "title": "Connect third-party accounts through ADP-owned consent"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: deferred to the L4 evaluation owner after authorized deployment; not run locally."
+    },
+    {
+      "id": "TLS-S13-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S13-AC02",
+      "title": "Delete the owned pointer and Identity token on disconnect so subsequent requests are denied",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/connections_routes.py",
+        "modules/gateway/src/auth/vault_service.py",
+        "modules/gateway/src/internal/credential_routes.py"
+      ],
+      "note": "Existing limitation unchanged: pointer deletion and retry denial are implemented, but Identity token deletion remains unresolved. This CI repair does not establish a supported revocation mechanism.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop access immediately when a connection is removed"
+      },
+      "commits": [
+        "a440d2b"
+      ],
+      "started_at": "2026-10-14T08:21:49.830Z",
+      "finished_at": null,
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Existing limitation unchanged: pointer deletion and retry denial are implemented, but Identity token deletion remains unresolved. This CI repair does not establish a supported revocation mechanism."
+    },
+    {
+      "id": "TLS-S13-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S13-AC02",
+      "title": "Run gateway unit tests for disconnect and not_connected denial with mocked Identity",
+      "status": "done",
+      "covers": [
+        "TLS-S13-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_connections_routes.py",
+        "modules/gateway/tests/auth/test_internal_credential_routes.py"
+      ],
+      "note": "Both test modules passed in this batch; this does not establish Identity token deletion.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop access immediately when a connection is removed"
+      },
+      "started_at": "2026-10-14T08:25:23.299Z",
+      "finished_at": "2026-10-14T08:25:23.299Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Both test modules passed in this batch; this does not establish Identity token deletion."
+    },
+    {
+      "id": "TLS-S13-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S13-AC02",
+      "title": "Evaluate deployed proxy retry after disconnect returns 403 not_connected",
+      "status": "blocked",
+      "covers": [
+        "TLS-S13-AC02-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: deferred to the L4 evaluation owner after authorized deployment; not run locally.",
+      "planStep": {
+        "id": "disconnect",
+        "title": "Stop access immediately when a connection is removed"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: deferred to the L4 evaluation owner after authorized deployment; not run locally."
+    },
+    {
+      "id": "TLS-S13-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S13-AC03",
+      "title": "Resolve proxy tokens through Identity on every request so expired tokens refresh automatically",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/credential_routes.py"
+      ],
+      "note": "Implementation unchanged; mocked retrieval tests passed. Actual vendor renewal remains a live check.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep connected accounts usable when tokens expire"
+      },
+      "started_at": "2026-10-14T08:25:23.299Z",
+      "finished_at": "2026-10-14T08:32:14.108Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Implementation unchanged; mocked retrieval tests passed. Actual vendor renewal remains a live check."
+    },
+    {
+      "id": "TLS-S13-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S13-AC03",
+      "title": "Run gateway unit tests for expired-token renewal through mocked Identity",
+      "status": "done",
+      "covers": [
+        "TLS-S13-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_internal_credential_routes.py"
+      ],
+      "note": "Credential-route tests, including successive mocked tokens and fail-closed behavior, passed in this batch.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep connected accounts usable when tokens expire"
+      },
+      "commits": [
+        "a1104b2"
+      ],
+      "started_at": "2026-10-14T08:32:14.108Z",
+      "finished_at": "2026-10-14T08:32:14.108Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Credential-route tests, including successive mocked tokens and fail-closed behavior, passed in this batch."
+    },
+    {
+      "id": "TLS-S13-AC03-t2",
+      "kind": "test",
+      "criterion": "TLS-S13-AC03",
+      "title": "Evaluate expired-token renewal on the deployed target without user action",
+      "status": "blocked",
+      "covers": [
+        "TLS-S13-AC03-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: deferred to the L4 evaluation owner after authorized deployment; not run locally.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Keep connected accounts usable when tokens expire"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: deferred to the L4 evaluation owner after authorized deployment; not run locally."
+    },
+    {
+      "id": "TLS-S13-AC04-c1",
+      "kind": "code",
+      "criterion": "TLS-S13-AC04",
+      "title": "Document the new connection lifecycle and preserve PAT compatibility",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior completion retained; documentation is unchanged by this CI repair.",
+      "planStep": {
+        "id": "document",
+        "title": "Explain how OAuth connections work and are verified"
+      },
+      "commits": [
+        "b28fc6b"
+      ],
+      "started_at": "2026-10-14T08:32:14.108Z",
+      "finished_at": "2026-10-14T08:40:39.199Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; documentation is unchanged by this CI repair."
+    },
+    {
+      "id": "TLS-S13-AC04-t1",
+      "kind": "test",
+      "criterion": "TLS-S13-AC04",
+      "title": "Check public documentation and review its connection sections in the PR diff",
+      "status": "done",
+      "covers": [
+        "TLS-S13-AC04-c1"
+      ],
+      "files": [
+        "scripts/check-public-docs.py",
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior completion retained, not newly verified. No documentation changed; the public-docs check was not rerun.",
+      "planStep": {
+        "id": "document",
+        "title": "Explain how OAuth connections work and are verified"
+      },
+      "started_at": "2026-10-14T08:40:39.199Z",
+      "finished_at": "2026-10-14T08:40:39.199Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, not newly verified. No documentation changed; the public-docs check was not rerun."
+    },
+    {
+      "id": "TLS-S13-AC01-t0",
+      "kind": "test",
+      "criterion": "TLS-S13-AC01",
+      "title": "Run tools-platform provider and state-ownership unit tests and validate Terraform without a backend",
+      "status": "done",
+      "covers": [
+        "TLS-S13-AC01-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_oauth_providers.py",
+        "modules/tools/platform/tests/test_state_ownership.py",
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Verified this batch: all 60 tools-platform Python tests passed using the gateway environment's pinned PyYAML; Terraform 1.14.6 backend-disabled initialization, validation, formatting and all seven infrastructure scenarios passed.",
+      "planStep": {
+        "id": "connect",
+        "title": "Connect third-party accounts through ADP-owned consent"
+      },
+      "started_at": "2026-10-14T07:59:32.277Z",
+      "finished_at": "2026-10-14T07:59:32.277Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Verified this batch: all 60 tools-platform Python tests passed using the gateway environment's pinned PyYAML; Terraform 1.14.6 backend-disabled initialization, validation, formatting and all seven infrastructure scenarios passed."
+    },
+    {
+      "id": "TLS-S13-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S13-AC01",
+      "title": "Run gateway mocked-Identity consent and vault regression tests",
+      "status": "done",
+      "covers": [
+        "TLS-S13-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_connections_routes.py",
+        "modules/gateway/tests/auth/test_vault_routes.py",
+        "modules/gateway/tests/vault/test_models.py"
+      ],
+      "note": "Prior 330-test verification retained. Consent tests reran successfully in this batch; unchanged vault suites were not rerun.",
+      "planStep": {
+        "id": "connect",
+        "title": "Connect third-party accounts through ADP-owned consent"
+      },
+      "started_at": "2026-10-14T08:17:23.599Z",
+      "finished_at": "2026-10-14T08:17:23.599Z",
+      "run_id": "orch:43ae4d57-c235-57e2-b892-db894bc9664a",
+      "attempt": 1,
+      "checkpoint_note": "Prior 330-test verification retained. Consent tests reran successfully in this batch; unchanged vault suites were not rerun."
+    },
+    {
+      "id": "TLS-S13-CI-lint",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Restore gateway lint without changing policy assertions",
+      "status": "done",
+      "covers": [
+        "TLS-S13-AC01-t1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_identity_oauth_policy.py"
+      ],
+      "note": "Reproduced the import-spacing and quote-format failures, corrected them, and passed the exact CI Ruff lint/format commands across all four gateway directories plus the policy test.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required lint and infrastructure checks"
+      },
+      "started_at": "2026-10-14T09:05:00.455Z",
+      "finished_at": "2026-10-14T09:05:00.455Z",
+      "run_id": "f47b59dd-ec71-597e-ae8a-7972bbe9332e",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the import-spacing and quote-format failures, corrected them, and passed the exact CI Ruff lint/format commands across all four gateway directories plus the policy test."
+    },
+    {
+      "id": "TLS-S13-CI-terraform",
+      "kind": "infra",
+      "criterion": "Required CI: plan",
+      "title": "Make Terraform mock tests compatible with ephemeral secret reads",
+      "status": "done",
+      "covers": [
+        "TLS-S13-AC01-c1",
+        "TLS-S13-AC01-t0"
+      ],
+      "files": [
+        "modules/tools/platform/infra/oauth-providers.tf",
+        "modules/tools/platform/infra/versions.tf",
+        "modules/tools/platform/infra/tests/gateway.tftest.hcl"
+      ],
+      "note": "Reproduced Terraform's unsupported ephemeral-resource mock failure. Added a dedicated secret-read provider alias, offline test configuration and an OAuth-disabled assertion. All seven existing scenarios pass, including a run with AWS endpoints redirected to loopback; production account restrictions and ephemeral secret handling remain intact.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required lint and infrastructure checks"
+      },
+      "started_at": "2026-10-14T09:05:00.455Z",
+      "finished_at": "2026-10-14T09:05:00.455Z",
+      "run_id": "f47b59dd-ec71-597e-ae8a-7972bbe9332e",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced Terraform's unsupported ephemeral-resource mock failure. Added a dedicated secret-read provider alias, offline test configuration and an OAuth-disabled assertion. All seven existing scenarios pass, including a run with AWS endpoints redirected to loopback; production account restrictions and ephemeral secret handling remain intact."
+    }
+  ]
+}

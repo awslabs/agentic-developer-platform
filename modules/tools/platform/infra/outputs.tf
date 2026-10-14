@@ -39,3 +39,8 @@ output "assertion_signing_key_arn" {
   description = "Asymmetric key for gateway-signed principal assertions; empty until the interceptor is configured."
   value       = var.assertion_signing_key_arn
 }
+
+output "oauth_workload_name" {
+  description = "User-scoped Identity workload for ADP-managed third-party OAuth connections."
+  value       = length(aws_bedrockagentcore_workload_identity.oauth_user) == 0 ? "" : aws_bedrockagentcore_workload_identity.oauth_user[0].name
+}

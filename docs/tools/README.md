@@ -210,20 +210,29 @@ checks the deployed routes and user-attributed receipts separately.
 
 ## Third-party connections
 
-**Wave 4 is planned, not live-verified.** After its release, an owner connects a
-supported provider in ADP Settings → Connections, reviews the provider's
-requested permissions (OAuth scopes), and approves only the access they intend
-to grant. Connection consent does not override organization policy or tool
-consent; a tool call must satisfy all three. Provider tokens stay behind ADP's
-vault and identity service; do not paste them into a client or agent prompt.
+**Repository checkpoint, not a released connection feature.** The gateway now has
+user-authenticated start and completion APIs for GitHub, Atlassian (Jira) and
+Slack OAuth; an administrator still needs to configure the provider apps and
+Identity return URL privately. Start returns an authorization URL and one-time
+state. After provider consent, the signed-in browser client must forward the
+Identity return session and that state to ADP's authenticated completion API;
+the callback landing alone does not connect the account. The Settings →
+Connections UI and provider-specific connectors are separate, later work.
+Do not paste vendor tokens into a client or agent prompt. The broker resolves a
+user token through Identity only after ADP's current ownership, tool consent
+and destination checks. Existing PAT credentials continue to work; OAuth
+connection consent does not grant a tool permission that policy denied.
 
-To remove access, disconnect the provider in ADP Settings → Connections. The
-planned behavior is to remove the connection and its stored provider token so
-subsequent ADP calls using it return HTTP 403. Already-issued provider tokens
-are capped at 15 minutes; disconnecting alone does not prove an active provider
-session has stopped. The L4 live-evaluation owner must verify consent, permitted
-calls and denial after disconnect against the released connector. See the
-[connection design](architecture.md#8-third-party-connections--agentcore-identity-behind-the-vault).
+**Disconnect is incomplete as token revocation.** The API removes ADP's
+connection pointer and cancels pending consent, so requests that depended on
+that pointer return `403 not_connected` (an explicitly selected PAT is still
+usable). The response states `identity_token_revoked: false`: the token remains
+in Identity because the available API lacks a per-user delete operation.
+Do not treat disconnect as vendor token destruction, assume an issued token
+expires within 15 minutes, or use this PR as evidence of live availability.
+The L4 evaluation owner must check consent, permitted Jira calls, expiry and
+denial on the *deployed* release, after the per-user revocation requirement is
+resolved. See the [connection design](architecture.md#8-third-party-connections--agentcore-identity-behind-the-vault).
 
 ## Platform deployment smoke
 

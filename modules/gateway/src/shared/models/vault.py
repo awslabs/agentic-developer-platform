@@ -172,6 +172,7 @@ class UserCredential(Base, TenantMixin):
     credential_type: Mapped[str] = mapped_column(String(20), nullable=False)
     label: Mapped[str] = mapped_column(String(255), nullable=False)
     secret_arn: Mapped[str] = mapped_column(String(512), nullable=False)
+    provider: Mapped[str | None] = mapped_column(String(32))
     operation_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # Written only by the AWS connect endpoints, never by generic vault input.
     aws_external_id: Mapped[str | None] = mapped_column(String(36))
@@ -463,3 +464,16 @@ class CredentialValidationEvidence(Base, TenantMixin):
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=utcnow)
+
+
+class OAuthConnectionAttempt(Base, TenantMixin):
+    """Short-lived, single-use binding between user consent and its Identity session."""
+
+    __tablename__ = "oauth_connection_attempts"
+
+    state_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)
+    session_uri: Mapped[str] = mapped_column(String(2048), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -1773,3 +1773,209 @@ async def test_pinned_transport_preserves_tls_identity_without_resolving_again(a
         assert stream.start_tls.call_args.kwargs["server_hostname"] == "api.github.com"
         assert b"Host: api.github.com:8443" in stream.write.call_args_list[0].args[0]
         dns.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_identity_pointer_proxies_jira_as_user_without_exposing_token(db):
+    credential = await _seed_credential(
+        db,
+        cred_id="jira-oauth",
+        service="jira",
+        label="AgentCore OAuth",
+        credential_type="oauth_token",
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:atlassian",
+    )
+    credential.provider = "agentcore-identity"
+    credential.scopes = {"oauth_scopes": ["read:jira-work"]}
+    credential.agent_consent = True
+    await db.commit()
+    identity = MagicMock()
+    identity.get_workload_access_token_for_user_id.return_value = {"workloadAccessToken": "private-workload"}
+    identity.get_resource_oauth2_token.return_value = {"accessToken": "private-jira-token"}
+    response = MagicMock(status_code=200, headers={"x-upstream": "private-jira-token"}, text='{"user":"alice","echo":"private-jira-token"}')
+    sm = MagicMock()
+    client = _make_app(db, sm)
+    settings = _settings_mock()
+    settings.oauth_workload_name = "adp-tools-dev-oauth-user"
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=settings),
+        patch("src.internal.credential_routes.get_identity_client", return_value=identity),
+        patch("src.internal.credential_routes.socket.getaddrinfo", _fake_getaddrinfo_public),
+        patch("httpx.AsyncClient") as http_client,
+    ):
+        upstream = AsyncMock()
+        upstream.__aenter__ = AsyncMock(return_value=upstream)
+        upstream.__aexit__ = AsyncMock(return_value=None)
+        upstream.request = AsyncMock(return_value=response)
+        http_client.return_value = upstream
+        result = client.post(
+            "/internal/v1/proxy-request",
+            json={
+                "user_id": "user-alice",
+                "invocation_id": "delivery-run",
+                "agent_id": "agent-001",
+                "task_id": "task-001",
+                "service": "jira",
+                "method": "GET",
+                "url": "https://team.atlassian.net/rest/api/3/myself",
+                "headers": {"authorization": "Bearer attacker"},
+            },
+            headers={"X-Internal-Api-Key": _VALID_KEY},
+        )
+    assert result.status_code == 200, result.text
+    assert result.json()["status"] == 200
+    assert "private-jira-token" not in result.text
+    forwarded = upstream.request.call_args.kwargs
+    assert forwarded["headers"]["Authorization"] == "Bearer private-jira-token"
+    assert "authorization" not in forwarded["headers"]
+    assert forwarded["headers"]["Host"] == "team.atlassian.net"
+    assert forwarded["extensions"] == {"sni_hostname": "team.atlassian.net"}
+    assert identity.get_resource_oauth2_token.call_args.kwargs["oauth2Flow"] == "USER_FEDERATION"
+    assert identity.get_resource_oauth2_token.call_args.kwargs["scopes"] == ["read:jira-work"]
+    sm.get_secret.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_identity_pointer_cannot_fetch_token_before_egress_or_owner_checks(db):
+    credential = await _seed_credential(
+        db,
+        cred_id="untrusted-oauth",
+        service="slack",
+        credential_type="oauth_token",
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:slack",
+    )
+    credential.provider = "agentcore-identity"
+    credential.scopes = {"oauth_scopes": ["users:read"]}
+    await db.commit()
+    identity = MagicMock()
+    sm = MagicMock()
+    client = _make_app(db, sm)
+    settings = _settings_mock(enforce_host_binding=True)
+    settings.oauth_workload_name = "adp-tools-dev-oauth-user"
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=settings),
+        patch("src.internal.credential_routes.get_identity_client", return_value=identity),
+        patch("src.internal.credential_routes.socket.getaddrinfo", _fake_getaddrinfo_public),
+    ):
+        payload = {
+            "user_id": "user-alice",
+            "invocation_id": "delivery-run",
+            "agent_id": "agent-001",
+            "task_id": "task-001",
+            "service": "slack",
+            "method": "GET",
+            "url": "https://api.github.com/user",
+        }
+        denied = client.post("/internal/v1/proxy-request", json=payload, headers={"X-Internal-Api-Key": _VALID_KEY})
+        assert denied.status_code == 403
+        payload["url"] = "https://slack.com/api/users.info"
+        credential.user_id = "user-bob"
+        await db.commit()
+        denied_owner = client.post("/internal/v1/proxy-request", json=payload, headers={"X-Internal-Api-Key": _VALID_KEY})
+        assert denied_owner.status_code in {403, 404}
+    identity.get_resource_oauth2_token.assert_not_called()
+    sm.get_secret.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_jira_proxy_after_pointer_deletion_returns_not_connected(db):
+    pointer = await _seed_credential(
+        db,
+        cred_id="oauth-disconnected",
+        service="jira",
+        label="AgentCore OAuth",
+        credential_type="oauth_token",
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:atlassian",
+    )
+    pointer.provider = "agentcore-identity"
+    await db.commit()
+    await db.delete(pointer)
+    await db.commit()
+    sm = MagicMock()
+    client = _make_app(db, sm)
+    settings = _settings_mock()
+    settings.oauth_workload_name = "adp-tools-dev-oauth-user"
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=settings),
+        patch("src.internal.credential_routes.get_identity_client") as identity,
+        patch("src.internal.credential_routes.socket.getaddrinfo", _fake_getaddrinfo_public),
+    ):
+        response = client.post(
+            "/internal/v1/proxy-request",
+            json={
+                "user_id": "user-alice",
+                "invocation_id": "delivery-run",
+                "agent_id": "agent-001",
+                "task_id": "task-001",
+                "service": "jira",
+                "label": "AgentCore OAuth",
+                "method": "GET",
+                "url": "https://team.atlassian.net/rest/api/3/myself",
+            },
+            headers={"X-Internal-Api-Key": _VALID_KEY},
+        )
+    assert response.status_code == 403 and response.json()["detail"]["error"] == "not_connected"
+    identity.assert_not_called()
+    sm.get_secret.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_expired_identity_token_refreshes_without_user_action_or_cached_fallback(db):
+    pointer = await _seed_credential(
+        db,
+        cred_id="jira-refresh",
+        service="jira",
+        label="AgentCore OAuth",
+        credential_type="oauth_token",
+        secret_arn="agentcore-identity:adp-tools-dev-oauth-user:atlassian",
+    )
+    pointer.provider = "agentcore-identity"
+    pointer.scopes = {"oauth_scopes": ["read:jira-work"]}
+    pointer.agent_consent = True
+    await db.commit()
+    sm = MagicMock()
+    identity = MagicMock()
+    identity.get_workload_access_token_for_user_id.return_value = {"workloadAccessToken": "user-bound-workload"}
+    identity.get_resource_oauth2_token.side_effect = [
+        {"accessToken": "before-expiry"},
+        {"accessToken": "identity-refreshed"},
+        {"authorizationUrl": "https://identity.example.com/consent", "sessionStatus": "IN_PROGRESS"},
+    ]
+    upstream = AsyncMock()
+    upstream.__aenter__ = AsyncMock(return_value=upstream)
+    upstream.__aexit__ = AsyncMock(return_value=None)
+    upstream.request = AsyncMock(return_value=MagicMock(status_code=200, headers={}, text='{"ok":true}'))
+    settings = _settings_mock()
+    settings.oauth_workload_name = "adp-tools-dev-oauth-user"
+    client = _make_app(db, sm)
+    payload = {
+        "user_id": "user-alice",
+        "invocation_id": "delivery-run",
+        "agent_id": "agent-001",
+        "task_id": "task-001",
+        "service": "jira",
+        "label": "AgentCore OAuth",
+        "method": "GET",
+        "url": "https://team.atlassian.net/rest/api/3/myself",
+    }
+    with (
+        patch("src.internal.credential_routes.get_settings", return_value=settings),
+        patch("src.internal.credential_routes.get_identity_client", return_value=identity),
+        patch("src.internal.credential_routes.socket.getaddrinfo", _fake_getaddrinfo_public),
+        patch("httpx.AsyncClient", return_value=upstream),
+    ):
+        first = client.post("/internal/v1/proxy-request", json=payload, headers={"X-Internal-Api-Key": _VALID_KEY})
+        first_header = upstream.request.call_args.kwargs["headers"]["Authorization"]
+        second = client.post("/internal/v1/proxy-request", json=payload, headers={"X-Internal-Api-Key": _VALID_KEY})
+        second_header = upstream.request.call_args.kwargs["headers"]["Authorization"]
+        third = client.post("/internal/v1/proxy-request", json=payload, headers={"X-Internal-Api-Key": _VALID_KEY})
+    assert first.status_code == 200 and second.status_code == 200
+    assert first_header == "Bearer before-expiry"
+    assert second_header == "Bearer identity-refreshed"
+    assert "before-expiry" not in first.text and "identity-refreshed" not in second.text
+    assert third.status_code == 403 and third.json()["detail"]["error"] == "not_connected"
+    assert "consent" not in third.text
+    assert upstream.request.await_count == 2
+    assert identity.get_workload_access_token_for_user_id.call_count == 3
+    assert identity.get_resource_oauth2_token.call_count == 3
+    sm.get_secret.assert_not_called()

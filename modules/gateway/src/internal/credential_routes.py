@@ -48,6 +48,7 @@ from src.internal.credential_egress import allowed_hosts_for, host_matches, is_b
 from src.internal.credential_injector import FILE_CREDENTIAL_TYPES, inject_credential
 from src.shared.config import Settings, get_settings
 from src.shared.database import get_db
+from src.shared.identity.oauth_providers import PROVIDER_SCOPES
 from src.shared.models.audit import AuditLog
 from src.shared.models.organization import User
 from src.shared.models.vault import UserCredential
@@ -61,6 +62,12 @@ router = APIRouter(prefix="/internal/v1", tags=["internal-credentials"])
 
 # Module-level SM helper; replaced in tests via dependency injection.
 _sm_helper = SecretsManagerHelper()
+
+
+def get_identity_client():
+    import boto3
+
+    return boto3.client("bedrock-agentcore", region_name=get_settings().aws_region)
 
 
 def get_secrets_manager() -> SecretsManagerHelper:
@@ -201,6 +208,44 @@ async def _resolve_credential(
             status_code=404,
             detail={"error": "credential_not_found", "message": str(exc)},
         ) from exc
+
+
+async def _identity_access_token(cred: UserCredential, user: User, client) -> str:
+    """Exchange the owned pointer for a user token after broker authority and egress checks."""
+    provider = cred.secret_arn.rsplit(":", 1)[-1]
+    expected = PROVIDER_SCOPES.get(provider)
+    settings = get_settings()
+    workload_name = settings.oauth_workload_name
+    if (
+        expected is None
+        or cred.user_id != user.id
+        or cred.org_id != user.org_id
+        or cred.service != expected[0]
+        or cred.credential_type != "oauth_token"
+        or cred.scopes != {"oauth_scopes": expected[1]}
+        or not workload_name.endswith("-oauth-user")
+        or cred.secret_arn != f"agentcore-identity:{workload_name}:{provider}"
+    ):
+        raise HTTPException(status_code=403, detail={"error": "not_connected"})
+    try:
+        workload = await asyncio.to_thread(
+            client.get_workload_access_token_for_user_id,
+            workloadName=workload_name,
+            userId=user.id,
+        )
+        result = await asyncio.to_thread(
+            client.get_resource_oauth2_token,
+            workloadIdentityToken=workload["workloadAccessToken"],
+            resourceCredentialProviderName=f"{workload_name.removesuffix('-oauth-user')}-{provider}-user",
+            scopes=expected[1],
+            oauth2Flow="USER_FEDERATION",
+        )
+    except Exception:
+        raise HTTPException(status_code=502, detail={"error": "identity_unavailable"}) from None
+    token = result.get("accessToken")
+    if not token:
+        raise HTTPException(status_code=403, detail={"error": "not_connected"})
+    return token
 
 
 async def _fetch_secret(secret_arn: str, sm: SecretsManagerHelper) -> str:
@@ -520,14 +565,25 @@ async def proxy_request(
 
     user = await _get_user_context(effective_user_id, db, calling_endpoint="proxy-request", expected_org=worker_tenant(request))
     # Issue #700: use canonical user's id and org_id for credential resolution.
-    cred = await _resolve_credential(
-        db=db,
-        org_id=user.org_id,
-        service=body.service,
-        label=body.label,
-        user_id=user.id,
-        team_id=user.team_id,
-    )
+    try:
+        cred = await _resolve_credential(
+            db=db,
+            org_id=user.org_id,
+            service=body.service,
+            label=body.label,
+            user_id=user.id,
+            team_id=user.team_id,
+        )
+    except HTTPException as exc:
+        if (
+            exc.status_code == 404
+            and body.service in {service for service, _ in PROVIDER_SCOPES.values()}
+            and body.label in (None, "AgentCore OAuth")
+        ):
+            denied = HTTPException(status_code=403, detail={"error": "not_connected"})
+            await _audit_denial(denied, user)
+            raise denied from exc
+        raise
     try:
         await verify_selected_user_credential(request, cred)
     except HTTPException as exc:
@@ -545,18 +601,37 @@ async def proxy_request(
         await _audit_denial(exc, user=user)
         raise
 
-    # Fetch secret and inject.
-    secret_value = await _fetch_secret(cred.secret_arn, sm)
+    # Resolve only a validated user-owned Identity pointer; legacy PATs still use SM.
+    if cred.provider == "agentcore-identity":
+        secret_value = await _identity_access_token(cred, user, get_identity_client())
+    elif cred.secret_arn.startswith("agentcore-identity:"):
+        raise HTTPException(status_code=403, detail={"error": "not_connected"})
+    else:
+        secret_value = await _fetch_secret(cred.secret_arn, sm)
     try:
         await verify_selected_user_credential(request, cred, revalidate=True)
     except HTTPException as exc:
         if isinstance(exc.detail, dict) and exc.detail.get("error") == "not_consented":
             await _audit_denial(exc, user=user)
         raise
+    if cred.provider == "agentcore-identity":
+        still_connected = await db.scalar(
+            select(UserCredential.id).where(
+                UserCredential.id == cred.id,
+                UserCredential.org_id == user.org_id,
+                UserCredential.user_id == user.id,
+                UserCredential.provider == "agentcore-identity",
+            )
+        )
+        if not still_connected:
+            raise HTTPException(status_code=403, detail={"error": "not_connected"})
+    proxy_headers = body.headers or {}
+    if cred.provider == "agentcore-identity":
+        proxy_headers = {key: value for key, value in proxy_headers.items() if key.lower() != "authorization"}
     request_headers = inject_credential(
         cred.credential_type,
         secret_value,
-        body.headers or {},
+        proxy_headers,
     )
 
     # Preserve the authorized virtual host and TLS identity when connecting to
@@ -625,10 +700,17 @@ async def proxy_request(
         body.url,
         response.status_code,
     )
+    response_headers = dict(response.headers)
+    response_body = response.text
+    if cred.provider == "agentcore-identity":
+        response_headers = {
+            key: value.replace(secret_value, "[redacted]") for key, value in response_headers.items() if key.lower() != "content-length"
+        }
+        response_body = response_body.replace(secret_value, "[redacted]")
     return ProxyResponse(
         status=response.status_code,
-        headers=dict(response.headers),
-        body=response.text,
+        headers=response_headers,
+        body=response_body,
         provenance_id=provenance_id,
     )
 

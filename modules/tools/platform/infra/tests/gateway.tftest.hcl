@@ -18,11 +18,22 @@ mock_provider "aws" {
   }
 }
 
+provider "aws" {
+  alias                       = "oauth_secrets"
+  region                      = "us-east-1"
+  access_key                  = "test"
+  secret_key                  = "test"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
 variables {
-  aws_account_id        = "123456789012"
-  tools_facade_role_arn = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
-  gateway_role_arn      = "arn:aws:iam::123456789012:role/adp-tools-dev-gateway"
-  gateway_kms_key_arn   = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+  aws_account_id            = "123456789012"
+  tools_facade_role_arn     = "arn:aws:iam::123456789012:role/adp-dev-role-tools-facade"
+  gateway_role_arn          = "arn:aws:iam::123456789012:role/adp-tools-dev-gateway"
+  gateway_kms_key_arn       = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+  oauth_provider_secret_ids = {}
 }
 
 run "gateway_uses_bootstrapped_authority" {
@@ -46,6 +57,14 @@ run "gateway_uses_bootstrapped_authority" {
       jsondecode(aws_bedrockagentcore_resource_policy.gateway.policy).Statement[1].Condition.ArnNotEquals["aws:PrincipalArn"] == var.tools_facade_role_arn
     )
     error_message = "Gateway policy must explicitly reject callers other than the façade."
+  }
+  assert {
+    condition = (
+      length(aws_bedrockagentcore_oauth2_credential_provider.user_connection) == 0 &&
+      length(aws_bedrockagentcore_workload_identity.oauth_user) == 0 &&
+      output.oauth_workload_name == ""
+    )
+    error_message = "Gateway releases without OAuth apps must not provision Identity providers or a workload."
   }
 }
 

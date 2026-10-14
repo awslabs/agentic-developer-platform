@@ -180,3 +180,37 @@ variable "shared_tools_function_name" {
   type        = string
   default     = ""
 }
+
+variable "oauth_provider_secret_ids" {
+  description = "Secrets Manager IDs containing client_id and client_secret JSON keys for GitHub, Atlassian, and Slack OAuth applications. Empty until the operator registers all three apps."
+  type        = map(string)
+  default     = {}
+  validation {
+    condition     = length(var.oauth_provider_secret_ids) == 0 || toset(keys(var.oauth_provider_secret_ids)) == toset(["github", "atlassian", "slack"])
+    error_message = "Configure all three OAuth provider secret IDs together, or leave them all unset."
+  }
+  validation {
+    condition     = alltrue([for secret_id in values(var.oauth_provider_secret_ids) : length(trimspace(secret_id)) > 0])
+    error_message = "OAuth provider secret IDs must not be empty."
+  }
+}
+
+variable "oauth_provider_credentials_version" {
+  description = "Increase when OAuth client credentials rotate so write-only values are resubmitted to AgentCore Identity."
+  type        = number
+  default     = 1
+  validation {
+    condition     = var.oauth_provider_credentials_version >= 1 && floor(var.oauth_provider_credentials_version) == var.oauth_provider_credentials_version
+    error_message = "OAuth provider credentials version must be a positive integer."
+  }
+}
+
+variable "oauth_return_url" {
+  description = "Browser-accessible HTTPS gateway return route registered on the OAuth workload identity. Required when provider secrets are configured."
+  type        = string
+  default     = ""
+  validation {
+    condition     = var.oauth_return_url == "" || can(regex("^https://[A-Za-z0-9.-]+/auth/connections/oauth/return$", var.oauth_return_url))
+    error_message = "OAuth return URL must be a browser-accessible HTTPS gateway return route without query or fragment."
+  }
+}
