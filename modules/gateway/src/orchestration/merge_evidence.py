@@ -97,6 +97,27 @@ async def _app_review_opinion_with_login(
     raise RuntimeError("GitHub reviewer comment pagination exceeded the evidence bound")
 
 
+def foreign_change_requests(latest, *, approved_on_head, bot_authors, app_actor, review_decision, app_review_state) -> bool:
+    """Whether anyone other than the engine's own reviewer requested changes on the head.
+
+    The reviewer harness publishes its verdicts as Bot reviews and, when a required
+    check is red at that instant, records the merge controller's CI snapshot as a
+    later "changes requested" from the same identity. That identity is recognised
+    either through the App's verdict comments (``app_actor``) or, when it only
+    reviews, as a Bot author that also approved this exact head. A change request
+    from anyone else, or a provider decision no own request explains, is foreign.
+    """
+    own = {author for author in bot_authors if author in approved_on_head}
+    if app_actor:
+        own.add(app_actor)
+    own_requested = any(state == "CHANGES_REQUESTED" and author in own for author, state in latest.items()) or (
+        app_review_state == "changes_requested"
+    )
+    if any(state == "CHANGES_REQUESTED" and author not in own for author, state in latest.items()):
+        return True
+    return review_decision == "CHANGES_REQUESTED" and not own_requested
+
+
 class GitHubEvidenceSource:
     async def merge_eligibility(
         self,
@@ -158,7 +179,7 @@ class GitHubEvidenceSource:
                 id url merged mergedAt headRefOid reviewDecision isDraft mergeable mergeStateStatus mergeCommit { oid }
                 author { login }
                 commits(last:1) { nodes { commit { statusCheckRollup { state } } } }
-                reviews(last:100) { pageInfo { hasPreviousPage } nodes { state submittedAt commit { oid } author { login } } }
+                reviews(last:100) { pageInfo { hasPreviousPage } nodes { state submittedAt commit { oid } author { login __typename } } }
               } }
             }"""
             async with AsyncExitStack() as stack:
@@ -190,11 +211,17 @@ class GitHubEvidenceSource:
             pr_author = ((record.get("author") or {}).get("login") or "").lower()
             reviews = record.get("reviews") or {}
             latest: dict[str, str] = {}
+            approved_on_head: set[str] = set()
+            bot_authors: set[str] = set()
             review_times = [app_review_updated_at] if app_review_updated_at else []
             review_times_complete = True
             for review in sorted(reviews.get("nodes", []), key=lambda item: item.get("submittedAt") or ""):
                 author = ((review.get("author") or {}).get("login") or "").lower()
                 state = review.get("state")
+                if author and (review.get("author") or {}).get("__typename") == "Bot":
+                    bot_authors.add(author)
+                if author and state == "APPROVED" and ((review.get("commit") or {}).get("oid") or "") == head:
+                    approved_on_head.add(author)
                 if author not in {"", pr_author} and state in {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}:
                     if review.get("submittedAt"):
                         review_times.append(review["submittedAt"])
@@ -208,10 +235,14 @@ class GitHubEvidenceSource:
             # merged PR, so the App's standing CI snapshot would otherwise outlive the
             # engine's recorded approval of the exact merged head forever (#7639).
             app_actor = (app_login or "").lower().removesuffix("[bot]")
-            app_requested_changes = bool(app_actor) and latest.get(app_actor) == "CHANGES_REQUESTED"
-            foreign_changes_requested = any(
-                state == "CHANGES_REQUESTED" and not (app_actor and author == app_actor) for author, state in latest.items()
-            ) or (record.get("reviewDecision") == "CHANGES_REQUESTED" and not app_requested_changes)
+            foreign_changes_requested = foreign_change_requests(
+                latest,
+                approved_on_head=approved_on_head,
+                bot_authors=bot_authors,
+                app_actor=app_actor,
+                review_decision=record.get("reviewDecision"),
+                app_review_state=app_review_state,
+            )
             review_approved = (
                 not (reviews.get("pageInfo") or {}).get("hasPreviousPage", False)
                 and (app_approval is True or "APPROVED" in latest.values())

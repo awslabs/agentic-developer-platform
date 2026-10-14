@@ -136,3 +136,60 @@ def test_merged_pr_passes_when_only_the_app_snapshot_requests_changes():
     assert not app_snapshot_withdrawn(evidence, SimpleNamespace(is_complete_review=False, publication_blockers=(), reviewed_head_sha=HEAD))
     assert not app_snapshot_withdrawn(evidence, SimpleNamespace(is_complete_review=True, publication_blockers=(), reviewed_head_sha="0" * 40))
     assert not app_snapshot_withdrawn(evidence.__class__(**{**evidence.__dict__, "merged": False}), review)
+
+
+def test_foreign_change_requests_recognises_the_reviewer_bot_by_its_own_approval_of_the_head():
+    from src.orchestration.merge_evidence import foreign_change_requests
+
+    bot = "aws-e-adp-agent-pm"
+    # The harness approved the head, then recorded its CI snapshot as a change request.
+    assert (
+        foreign_change_requests(
+            {bot: "CHANGES_REQUESTED"},
+            approved_on_head={bot},
+            bot_authors={bot},
+            app_actor="",
+            review_decision="CHANGES_REQUESTED",
+            app_review_state=None,
+        )
+        is False
+    )
+    # A human requesting changes is foreign even when the bot also did.
+    assert (
+        foreign_change_requests(
+            {bot: "CHANGES_REQUESTED", "alice": "CHANGES_REQUESTED"},
+            approved_on_head={bot},
+            bot_authors={bot},
+            app_actor="",
+            review_decision="CHANGES_REQUESTED",
+            app_review_state=None,
+        )
+        is True
+    )
+    # A bot that never approved this head is not the engine's snapshot.
+    assert (
+        foreign_change_requests(
+            {bot: "CHANGES_REQUESTED"},
+            approved_on_head=set(),
+            bot_authors={bot},
+            app_actor="",
+            review_decision="CHANGES_REQUESTED",
+            app_review_state=None,
+        )
+        is True
+    )
+    # A provider decision nobody visible explains stays foreign.
+    assert (
+        foreign_change_requests(
+            {}, approved_on_head=set(), bot_authors=set(), app_actor="", review_decision="CHANGES_REQUESTED", app_review_state=None
+        )
+        is True
+    )
+    # The App identified through its verdict comments, or its own comment state, also counts as own.
+    assert (
+        foreign_change_requests(
+            {}, approved_on_head=set(), bot_authors=set(), app_actor=bot, review_decision="CHANGES_REQUESTED", app_review_state="changes_requested"
+        )
+        is False
+    )
+    assert foreign_change_requests({}, approved_on_head=set(), bot_authors=set(), app_actor="", review_decision=None, app_review_state=None) is False
