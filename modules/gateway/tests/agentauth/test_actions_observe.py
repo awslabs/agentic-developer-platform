@@ -492,3 +492,40 @@ async def test_descendant_head_with_identical_workflow_binds_against_the_pin(mon
     contains.return_value = False
     assert await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider) is None
     assert recorded.await_count == 1
+
+
+async def test_head_contains_pin_walks_bounded_history_pages_instead_of_compare():
+    """The compare endpoint carries every file patch and overran the provider read limit
+    once main had moved ~30 commits past the pin (545 KB on 2026-10-14); the ancestry
+    check must read bounded commit pages and stop at the pin."""
+    pin, head = "a" * 40, "b" * 40
+    pages = {1: [{"sha": f"{index:040x}"} for index in range(100)], 2: [{"sha": "c" * 40}, {"sha": pin}, {"sha": "d" * 40}]}
+    calls = []
+
+    class Provider:
+        async def request(self, binding, method, path, *, token=None, max_bytes=None, params=None, **_kwargs):
+            calls.append((method, path, params, max_bytes))
+            assert method == "GET" and path == "/repos/o/r/commits" and params["sha"] == head
+            assert params["per_page"] == actions_routes.PIN_ANCESTRY_PAGE_SIZE
+            return SimpleNamespace(json=lambda: pages.get(params["page"], []))
+
+    binding = SimpleNamespace(repo="o/r")
+    assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head=head, token="t") is True
+    assert [call[2]["page"] for call in calls] == [1, 2]
+    assert all(call[3] == 512 * 1024 for call in calls)
+    # A pin absent from a short (final) page is not an ancestor; no further pages are read.
+    calls.clear()
+    pages[2] = [{"sha": "c" * 40}]
+    assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head=head, token="t") is False
+    assert [call[2]["page"] for call in calls] == [1, 2]
+    # The walk is bounded: a pin deeper than PIN_ANCESTRY_MAX_PAGES full pages is refused.
+    calls.clear()
+    for page in range(1, actions_routes.PIN_ANCESTRY_MAX_PAGES + 2):
+        pages[page] = [{"sha": f"{page:02x}{index:038x}"} for index in range(100)]
+    assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head=head, token="t") is False
+    assert len(calls) == actions_routes.PIN_ANCESTRY_MAX_PAGES
+    # Identity and malformed heads never touch the provider.
+    calls.clear()
+    assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head=pin, token="t") is True
+    assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head="main", token="t") is False
+    assert calls == []

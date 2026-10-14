@@ -258,6 +258,13 @@ def _project_run(run: dict, *, repository_id: int) -> dict:
     }
 
 
+# `_head_contains_pin` reads the head's history in pages of this size and gives up
+# after this many pages (1000 commits): a pin further back than that is stale
+# enough that re-pinning is the right answer, not a larger read.
+PIN_ANCESTRY_PAGE_SIZE = 100
+PIN_ANCESTRY_MAX_PAGES = 10
+
+
 async def _head_contains_pin(provider, binding, *, pin: str, head: str, token: str) -> bool:
     """True when the run's head is the pinned revision or a descendant of it.
 
@@ -269,9 +276,32 @@ async def _head_contains_pin(provider, binding, *, pin: str, head: str, token: s
         return True
     if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
         return False
-    response = await provider.request(binding, "GET", f"/repos/{binding.repo}/compare/{pin}...{head}", token=token, max_bytes=512 * 1024)
-    compared = response.json()
-    return isinstance(compared, dict) and compared.get("status") == "ahead" and (compared.get("merge_base_commit") or {}).get("sha") == pin
+    # Walk the head's history in bounded pages instead of `compare/{pin}...{head}`:
+    # the compare payload carries every changed file's patch and exceeded the
+    # provider read limit once main had moved ~30 commits past the pin
+    # (545 KB for 85 files on 2026-10-14), which made every observation of a
+    # correlated run fail with deployment_provider_response_limit. Each commits
+    # page is bounded (100 entries, no patches); the search stops at the pin or
+    # after PIN_ANCESTRY_MAX_PAGES pages, in which case the pin is not treated
+    # as an ancestor.
+    for page in range(1, PIN_ANCESTRY_MAX_PAGES + 1):
+        response = await provider.request(
+            binding,
+            "GET",
+            f"/repos/{binding.repo}/commits",
+            token=token,
+            max_bytes=512 * 1024,
+            params={"sha": head, "per_page": PIN_ANCESTRY_PAGE_SIZE, "page": page},
+        )
+        commits = response.json()
+        if not isinstance(commits, list) or not commits:
+            return False
+        shas = [item.get("sha") for item in commits if isinstance(item, dict)]
+        if pin in shas:
+            return True
+        if len(commits) < PIN_ANCESTRY_PAGE_SIZE:
+            return False
+    return False
 
 
 async def _evidence_transport(provider, binding, *, workflow: str, revision: str, token: str) -> str:
