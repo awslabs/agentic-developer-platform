@@ -46,6 +46,7 @@ export enum Permission {
   // references it, because drafts are registered by an authoring agent, not a
   // dashboard user.
   PLAN_DRAFT = 'plan:draft',
+  TOOLS_MANAGE = 'tools:manage',
 }
 
 // Period types for budgets

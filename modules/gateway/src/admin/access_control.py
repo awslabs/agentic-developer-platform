@@ -60,6 +60,7 @@ _ORG_SCOPED_PERMISSIONS: frozenset[Permission] = frozenset(
         # has; omitting it would let a principal with an empty `org_id` skip the
         # membership-deny below and short-circuit the `target_org_id` check, and
         # register plan rows with no tenant at all.
+        Permission.TOOLS_MANAGE,
         Permission.PLAN_DRAFT,
     }
 )

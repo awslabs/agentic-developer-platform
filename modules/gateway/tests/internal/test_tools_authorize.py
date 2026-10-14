@@ -8,6 +8,9 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
@@ -16,8 +19,11 @@ from src.budget import enforcement_service
 from src.budget.config import BudgetConfig
 from src.budget.reservations import ReservationOutcome
 from src.internal import tools_authorize as routes
+from src.internal.tool_entitlements import effective_entitlement as real_effective_entitlement
 from src.shared.database import get_db
 from src.shared.models.budget import BudgetUsage
+from src.shared.models.organization import User
+from src.shared.models.tool_entitlement import ToolEntitlement
 from src.shared.schemas.auth import TokenContext
 from src.shared.schemas.budget import DenyReason
 
@@ -59,6 +65,7 @@ def decision_api(monkeypatch):
     }
     read = Mock(return_value=policy)
     monkeypatch.setattr(routes, "ToolsPolicyStore", lambda **kwargs: SimpleNamespace(get=read))
+    monkeypatch.setattr(routes, "effective_entitlement", AsyncMock(return_value=(True, None)))
     budget = AsyncMock(return_value=SimpleNamespace(allowed=True))
     monkeypatch.setattr(routes, "BudgetEnforcementService", lambda: SimpleNamespace(check_budget_hierarchy=budget))
     rate = AsyncMock(return_value=SimpleNamespace(allowed=True))
@@ -635,3 +642,85 @@ def test_bearer_recheck_still_refuses_a_changed_identity(decision_api, monkeypat
     reply = client.post("/internal/v1/tools/authorize", json=BODY, headers={"x-adp-user-authorization": "Bearer signed-login"})
     assert reply.status_code == 403
     assert reply.json()["detail"] == "tool authority refused"
+
+
+@pytest.mark.asyncio
+async def test_production_route_denies_team_x_and_allows_other_team(decision_api, monkeypatch):
+    client, _, _, policy, budget, _ = decision_api
+    monkeypatch.setattr(routes, "effective_entitlement", real_effective_entitlement)
+    policy.update(
+        {
+            "allowed_tools": ["browser.start"],
+            "consented_tools": ["browser.start"],
+            "tool_max_cost_usd": {"browser.start": "0.05"},
+            "catalog": [{"name": "browser___start", "description": "Open browser", "inputSchema": {"type": "object"}}],
+        }
+    )
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as connection:
+        await connection.run_sync(User.__table__.create)
+        await connection.run_sync(ToolEntitlement.__table__.create)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def database():
+        async with sessions() as db:
+            yield db
+
+    client.app.dependency_overrides[get_db] = database
+    try:
+        async with sessions() as db:
+            db.add(User(id=HUMAN, org_id="tenant-one", team_id="team-x", email="owner@example.invalid"))
+            db.add_all(
+                [
+                    ToolEntitlement(org_id="tenant-one", team_id="", tool_name="browser.start", enabled=True, max_cost_usd=Decimal("0.20")),
+                    ToolEntitlement(org_id="tenant-one", team_id="team-x", tool_name="browser.start", enabled=False),
+                    ToolEntitlement(org_id="tenant-one", team_id="team-y", tool_name="browser.start", enabled=True, max_cost_usd=Decimal("0.03")),
+                ]
+            )
+            await db.commit()
+        async with AsyncClient(transport=ASGITransport(app=client.app), base_url="http://test") as transport:
+            body = {"schema_version": "1.0", "tool": "browser___start", "arguments": {}}
+            listing = {"schema_version": "1.0", "action": "list"}
+            denied = await transport.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)
+            assert denied.status_code == 403
+            hidden = await transport.post("/internal/v1/tools/authorize", json=listing, headers=HEADERS)
+            assert hidden.status_code == 200 and hidden.json()["tools"] == []
+            budget.assert_not_awaited()
+            async with sessions() as db:
+                owner = await db.get(User, HUMAN)
+                owner.team_id = "team-y"
+                await db.commit()
+            permitted = await transport.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)
+            assert permitted.status_code == 200
+            assert budget.call_args.args[1] == Decimal("0.03")
+            visible = await transport.post("/internal/v1/tools/authorize", json=listing, headers=HEADERS)
+            assert visible.status_code == 200 and visible.json()["tools"] == policy["catalog"]
+            async with sessions() as db:
+                owner = await db.get(User, HUMAN)
+                owner.team_id = "team-z"
+                await db.commit()
+            inherited = await transport.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)
+            assert inherited.status_code == 200
+            assert budget.call_args.args[1] == Decimal("0.05")
+            billed = budget.await_count
+            async with sessions() as db:
+                tenant = await db.get(ToolEntitlement, ("tenant-one", "", "browser.start"))
+                tenant.enabled = False
+                await db.commit()
+            assert (await transport.post("/internal/v1/tools/authorize", json=body, headers=HEADERS)).status_code == 403
+            assert (await transport.post("/internal/v1/tools/authorize", json=listing, headers=HEADERS)).json()["tools"] == []
+            assert budget.await_count == billed
+    finally:
+        await engine.dispose()
+
+
+def test_tool_entitlement_database_failure_refuses_without_billing(decision_api, monkeypatch):
+    client, _, _, policy, budget, _ = decision_api
+    policy["catalog"] = [{"name": "websearch___search", "description": "Search", "inputSchema": {"type": "object"}}]
+    monkeypatch.setattr(routes, "effective_entitlement", AsyncMock(side_effect=SQLAlchemyError("database unavailable")))
+    response = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert response.status_code == 503
+    assert response.json()["detail"] == "tool entitlement unavailable"
+    listing = client.post("/internal/v1/tools/authorize", json={"schema_version": "1.0", "action": "list"}, headers=HEADERS)
+    assert listing.status_code == 503 and listing.json()["detail"] == "tool entitlement unavailable"
+    budget.assert_not_awaited()

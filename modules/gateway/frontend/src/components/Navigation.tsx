@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import { usePermissions } from '@/hooks/usePermissions';
+import { Permission } from '@/types';
 import { useFeatures } from '@/hooks/useFeatures';
 import { GITLAB_PATH, handleGitlabSsoClick } from '@/services/gitlabSso';
 import { handleCrewDashboardClick } from '@/services/crewDashboard';
@@ -55,6 +56,7 @@ export function Navigation() {
     canViewPool,
     canViewBudgets,
     canViewRateLimits,
+    hasPermission,
   } = usePermissions();
   const features = useFeatures();
 
@@ -211,6 +213,10 @@ export function Navigation() {
   // Indexing Status page for platform admins (Issue #1424)
   if (features.indexing && isPlatformAdmin()) {
     navItems.push({ to: '/admin/indexing', label: 'Indexing Status', icon: '🔍' });
+  }
+
+  if (hasPermission(Permission.TOOLS_MANAGE)) {
+    navItems.push({ to: '/admin/tools', label: 'Tool access', icon: '⚙️' });
   }
 
   // Legacy Tenant Org Links menu, controlled per deployment.

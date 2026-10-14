@@ -508,6 +508,7 @@ class TestAC17OrgScopedPermissionRegistration:
                 # — it is the only promotion-adjacent permission AdminRole.MEMBER
                 # holds, so an unscoped holder is the realistic case rather than the
                 # theoretical one.
+                Permission.TOOLS_MANAGE,
                 Permission.PLAN_DRAFT,
             }
         )

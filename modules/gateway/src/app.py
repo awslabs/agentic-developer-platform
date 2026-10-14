@@ -113,6 +113,7 @@ UNIT_MODULES = [
     "src.agentauth.service_authority",  # Human-only standing service delegation; never on the internal plane.
     "src.proxy.routes",
     "src.admin.routes",
+    "src.admin.tool_routes",
     "src.admin.identity.router",
     "src.admin.identity.github_enrollment_routes",
     "src.admin.identity.recovery_routes",  # Native Cognito recovery: no legacy /api prefix.

@@ -627,6 +627,7 @@ class TestGatewayPrincipalBinding:
             patch("src.agentauth.routes.get_agent_runtime", return_value=SimpleNamespace(store=SimpleNamespace(table="test-authority", client=None))),
             patch("src.internal.tools_credential_auth.ToolsPolicyStore.get", return_value=policy),
             patch("src.internal.tools_credential_auth.get_session_factory", return_value=lambda: Session(rows)),
+            patch("src.internal.tools_credential_auth.effective_entitlement", new_callable=AsyncMock, return_value=(True, None)),
             patch("src.internal.assume_role_routes.get_settings", return_value=_settings_mock()),
             patch("src.internal.sts_assume_service.boto3") as sts,
         ):

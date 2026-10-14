@@ -637,6 +637,7 @@ class TestAC17OrgScopedPermissionRegistration:
                 # so — it is the only promotion-adjacent permission AdminRole.MEMBER
                 # holds, so it is the one where an empty-org bypass would actually be
                 # reachable by an ordinary principal.
+                Permission.TOOLS_MANAGE,
                 Permission.PLAN_DRAFT,
             }
         )

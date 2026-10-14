@@ -11,8 +11,9 @@ acceptance criterion updates this file in its implementation PR.
 Terraform and release workflow [TLS-S02, TLS-C02], interceptor packaging and release workflow
 [TLS-C03], and façade CI/release *workflow definitions* [TLS-C07] are present. This story adds
 the independently packaged façade, internal gateway authorization route, IAM-scoped routing
-and signed-assertion verification. Unit tests use synthetic policy and identity; there is no
-production tools-policy/catalog writer, deployed façade release or live L1 acceptance evidence.
+and signed-assertion verification. Unit tests use synthetic policy and identity; the W1
+checkpoint had no tenant catalogue or entitlement writer. TLS-S17 adds these in source (§4),
+but does not add a general user-policy writer or establish a deployed façade release or live L1 evidence.
 The `adp mcp` stdio shim and client registration are implemented in the CLI source [TLS-S04],
 with local install and fake-gateway tests; a published installer, installed Claude Code discovery
 and a deployed end-to-end tool call are not yet verified. The façade source now records owner-bound
@@ -177,11 +178,45 @@ establish deployment or a successful live tool call.
 `POST /internal/v1/tools/authorize` for both bearer and workload callers. The gateway resolves
 the canonical human and tenant server-side, checks current membership or run authority, then
 intersects configured entitlement, consent, tool cost ceiling and budget. Missing policy denies;
-malformed catalogs deny discovery, and no production entitlement-policy creator is available yet. Ended runs return `unknown_run`
+malformed catalogs deny discovery. The tenant entitlement editor below is implemented in source,
+not a general writer for each user's protected tool policy. Ended runs return `unknown_run`
 before a decision (including at the final recheck). Positive responses carry the human-rooted
 principal and a generated receipt ID; approved calls persist an authorization activity row.
 Fully linked denial and provider outcome accounting remains the target lifecycle below. Existing Task-based
 authority is unchanged.
+
+### Tenant and team tool access [TLS-S17, repository implementation]
+
+An administrator with `tools:manage` opens **Tool access** at `/admin/tools`; organization
+administrators can edit their own tenant and platform administrators can select a tenant. The
+page loads `GET /admin/tools/catalog` and `GET /admin/tools/entitlements` for the selected
+tenant and optional team, then writes a tool's enabled flag and optional positive per-call USD
+ceiling with `PUT /admin/tools/entitlements`. The API checks the authenticated human's tenant
+permission and that a selected team belongs to that tenant. Writes require the last-seen
+revision; a concurrent change returns 409 so the editor reloads instead of overwriting it.
+The mutation uses the durable admin-operation audit path. The user-facing rate-limit page
+remains separate; this page does not add per-user limit controls.
+
+The catalogue reads the configured `adp-tools` AgentCore gateway's READY target schemas,
+including connector names, descriptions and credential-provider kinds. Dynamic MCP connectors
+can appear without a static operation list; they cannot be granted by guessing tool names.
+Catalogue lookup fails closed when that gateway is unavailable or ambiguous. These metadata
+are not themselves credential access: owner consent, connected-account scopes and the
+credential broker still control use.
+
+A missing or disabled **tenant** tool grant denies calls and omits that tool from discovery.
+A team's optional override inherits an enabled tenant grant when absent; an explicit team
+disable narrows it, but a team enable never broadens a disabled tenant grant. A team's cost
+ceiling cannot loosen the tenant ceiling: authorization uses the lowest applicable tenant,
+team and existing per-user policy ceilings, alongside existing budget and rate checks. The
+gateway checks current SQL grants on each new authorize request before signing a decision;
+the credential broker checks again before exposing credential metadata. The AgentCore
+interceptor verifies the gateway-approved signed assertion rather than reading SQL itself.
+Changing an entitlement affects new decisions, not already dispatched provider work. Source
+and local SQLite tests cover team X denied `browser` while a separately allowed team Y can
+call it; L5 must repeat this against the deployed release. The SQL migration, gateway and
+frontend releases must be applied through their normal pipelines before operators can use
+the editor; none has been verified as deployed here.
 
 ### User consent controls [TLS-S08]
 

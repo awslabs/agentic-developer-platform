@@ -13,10 +13,12 @@ import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException, Request
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.auth.agent_registry import parse_assumed_role_arn
 from src.auth.caller_provenance import verified_caller_identity
 from src.internal.credential_binding import GatewayCredentialAuthority
+from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_policy import ToolsPolicyStore
 from src.shared.database import get_session_factory
 from src.shared.models.vault import UserCredential
@@ -113,6 +115,12 @@ async def verify_tools_credential_request(request: Request) -> None:
     ):
         raise HTTPException(403, {"error": "not_consented"})
     async with get_session_factory()() as session:
+        try:
+            entitled, _ = await effective_entitlement(session, tenant_id=principal["tenant_id"], team_id=principal["team_id"], tool_name=permission)
+        except SQLAlchemyError:
+            raise HTTPException(503, "tool entitlement unavailable") from None
+        if not entitled:
+            raise HTTPException(403, {"error": "not_entitled"})
         rows = await session.scalars(
             select(UserCredential).where(
                 UserCredential.org_id == principal["tenant_id"],

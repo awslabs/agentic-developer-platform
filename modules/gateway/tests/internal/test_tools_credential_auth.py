@@ -4,10 +4,12 @@ import base64
 import hashlib
 import time
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import Depends, FastAPI, Request
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 
 from src.internal import auth_deps, tools_credential_auth
 from src.internal.credential_routes import get_secrets_manager
@@ -71,6 +73,7 @@ def client(monkeypatch):
     monkeypatch.setattr("src.agentauth.routes.get_agent_runtime", lambda: SimpleNamespace(store=SimpleNamespace(table="test", client=None)))
     policy = {"status": "active", "allowed_tools": ["credentials.assume_role"], "consented_tools": ["credentials.assume_role"]}
     monkeypatch.setattr(tools_credential_auth.ToolsPolicyStore, "get", lambda self, **kwargs: policy)
+    monkeypatch.setattr(tools_credential_auth, "effective_entitlement", AsyncMock(return_value=(True, None)))
     rows = [SimpleNamespace(id="cred-1", agent_consent=True)]
     monkeypatch.setattr(tools_credential_auth, "get_session_factory", lambda: lambda: Session(rows))
 
@@ -142,3 +145,17 @@ def test_gateway_raw_read_returns_404_with_or_without_tool_assertion(client, mon
     )
     assert unsigned.status_code == 404
     assert unsigned.json()["detail"] == "not found"
+
+
+def test_broker_second_fence_rechecks_current_team_entitlement(client, monkeypatch):
+    transport, policy, _, _ = client
+    assert send(transport).status_code == 200
+    grant = AsyncMock(return_value=(False, None))
+    monkeypatch.setattr(tools_credential_auth, "effective_entitlement", grant)
+    denied = send(transport)
+    assert denied.status_code == 403
+    assert denied.json()["detail"]["error"] == "not_entitled"
+    grant.assert_awaited_with(grant.call_args.args[0], tenant_id="org-test", team_id="team-eng", tool_name="credentials.assume_role")
+    assert policy["consented_tools"] == ["credentials.assume_role"]
+    grant.side_effect = SQLAlchemyError("database unavailable")
+    assert send(transport).status_code == 503

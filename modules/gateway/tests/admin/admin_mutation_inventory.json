@@ -567,6 +567,13 @@
     "classification": "durable-operation"
   },
   {
+    "method": "PUT",
+    "path": "/admin/tools/entitlements",
+    "module": "src.admin.tool_routes",
+    "endpoint": "put_entitlement",
+    "classification": "durable-operation"
+  },
+  {
     "method": "POST",
     "path": "/api/admin/identity/organizations",
     "module": "src.admin.identity.router",

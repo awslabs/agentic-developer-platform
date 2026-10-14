@@ -1,0 +1,380 @@
+{
+  "version": 2,
+  "issue": 7268,
+  "updated_at": "2026-10-14T22:58:49.909Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w5-governance/tls-s17",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "S17-1",
+      "title": "Keep tool grants separate for each tenant and team",
+      "status": "done",
+      "taskIds": [
+        "TLS-S17-AC01-c1",
+        "TLS-S17-AC01-t4"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "S17-2",
+      "title": "Let tenant administrators view and change tool access",
+      "status": "done",
+      "taskIds": [
+        "TLS-S17-AC01-c2",
+        "TLS-S17-AC01-c3",
+        "TLS-S17-AC01-t5",
+        "TLS-S17-AC01-t6"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "S17-3",
+      "title": "Apply changed grants to real tool calls",
+      "status": "done",
+      "taskIds": [
+        "TLS-S17-AC01-c-wire",
+        "TLS-S17-AC01-t1",
+        "TLS-S17-AC01-t2",
+        "TLS-S17-AC01-t7"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "S17-4",
+      "title": "Confirm deployment behavior at the live gate",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S17-AC01-t3"
+      ],
+      "completed": 0,
+      "total": 1
+    },
+    {
+      "id": "S17-5",
+      "title": "Explain tool controls in public documentation",
+      "status": "done",
+      "taskIds": [
+        "TLS-S17-AC02-c1",
+        "TLS-S17-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S17-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S17-AC01",
+      "title": "Persist tenant and team tool entitlements with deny-by-default semantics",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway"
+      ],
+      "note": "Existing implementation preserved. Focused entitlement tests passed on the prepared merge.",
+      "planStep": {
+        "id": "S17-1",
+        "title": "Keep tool grants separate for each tenant and team"
+      },
+      "commits": [
+        "ce52e40"
+      ],
+      "started_at": "2026-10-14T14:36:42.441Z",
+      "finished_at": "2026-10-14T14:40:07.747Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved. Focused entitlement tests passed on the prepared merge."
+    },
+    {
+      "id": "TLS-S17-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S17-AC01",
+      "title": "Expose admin catalogue and scoped entitlement endpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway"
+      ],
+      "note": "Existing implementation preserved. Route tests passed; full-app smoke check confirmed registration and anonymous-request rejection alongside the incoming Crew host.",
+      "planStep": {
+        "id": "S17-2",
+        "title": "Let tenant administrators view and change tool access"
+      },
+      "commits": [
+        "9a87965"
+      ],
+      "started_at": "2026-10-14T14:40:07.747Z",
+      "finished_at": "2026-10-14T14:50:21.726Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved. Route tests passed; full-app smoke check confirmed registration and anonymous-request rejection alongside the incoming Crew host."
+    },
+    {
+      "id": "TLS-S17-AC01-c3",
+      "kind": "code",
+      "criterion": "TLS-S17-AC01",
+      "title": "Add the administration page and connect it to the endpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src"
+      ],
+      "note": "Existing page and navigation preserved. Focused frontend tests and production build passed on the prepared merge.",
+      "planStep": {
+        "id": "S17-2",
+        "title": "Let tenant administrators view and change tool access"
+      },
+      "commits": [
+        "1b89e00"
+      ],
+      "started_at": "2026-10-14T14:50:21.726Z",
+      "finished_at": "2026-10-14T14:59:34.445Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Existing page and navigation preserved. Focused frontend tests and production build passed on the prepared merge."
+    },
+    {
+      "id": "TLS-S17-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S17-AC01",
+      "title": "Enforce team grants in the real tool authorization path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway"
+      ],
+      "note": "Existing enforcement preserved. Authorization and credential-authorization tests passed on the prepared merge.",
+      "planStep": {
+        "id": "S17-3",
+        "title": "Apply changed grants to real tool calls"
+      },
+      "commits": [
+        "8ddd1ad"
+      ],
+      "started_at": "2026-10-14T14:59:34.445Z",
+      "finished_at": "2026-10-14T15:09:32.539Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Existing enforcement preserved. Authorization and credential-authorization tests passed on the prepared merge."
+    },
+    {
+      "id": "TLS-S17-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S17-AC01",
+      "title": "Run gateway unit and frontend component tests for catalogue, grants and admin editing",
+      "status": "done",
+      "covers": [
+        "TLS-S17-AC01-c1",
+        "TLS-S17-AC01-c2",
+        "TLS-S17-AC01-c3",
+        "TLS-S17-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal",
+        "modules/gateway/tests/admin",
+        "modules/gateway/frontend/src"
+      ],
+      "note": "Prior full-suite completion retained; full suites were not repeated. This batch passed 151 focused backend tests, 177 frontend tests and the production build. Backend command from modules/gateway: AWS_EC2_METADATA_DISABLED=true AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=[REDACTED] AWS_DEFAULT_REGION=us-east-1 uv run --locked --extra dev pytest tests/internal/test_tool_entitlements.py tests/inter",
+      "planStep": {
+        "id": "S17-3",
+        "title": "Apply changed grants to real tool calls"
+      },
+      "commits": [
+        "a563939"
+      ],
+      "started_at": "2026-10-14T15:09:32.539Z",
+      "finished_at": "2026-10-14T15:54:48.500Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Prior full-suite completion retained; full suites were not repeated. This batch passed 151 focused backend tests, 177 frontend tests and the production build. Backend command from modules/gateway: AWS_EC2_METADATA_DISABLED=true AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=[REDACTED] AWS_DEFAULT_REGION=us-east-1 uv run --locked --extra dev pytest tests/internal/test_tool_entitlements.py tests/inter"
+    },
+    {
+      "id": "TLS-S17-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S17-AC01",
+      "title": "Prove browser denial for team X while another authorized team remains allowed",
+      "status": "done",
+      "covers": [
+        "TLS-S17-AC01-c1",
+        "TLS-S17-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/internal"
+      ],
+      "note": "SQLite-backed production-route test passed in this batch's backend run. This is local evidence, not deployed acceptance.",
+      "planStep": {
+        "id": "S17-3",
+        "title": "Apply changed grants to real tool calls"
+      },
+      "started_at": "2026-10-14T15:09:32.539Z",
+      "finished_at": "2026-10-14T15:09:32.539Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "SQLite-backed production-route test passed in this batch's backend run. This is local evidence, not deployed acceptance."
+    },
+    {
+      "id": "TLS-S17-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S17-AC01",
+      "title": "Evaluate team-specific browser access against the deployed release",
+      "status": "blocked",
+      "covers": [
+        "TLS-S17-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Unchanged: engine deployment, protected-environment release and the L5 tools live-evaluation owner must provide after-deploy evidence. Not run here and outside the merge decision.",
+      "planStep": {
+        "id": "S17-4",
+        "title": "Confirm deployment behavior at the live gate"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: engine deployment, protected-environment release and the L5 tools live-evaluation owner must provide after-deploy evidence. Not run here and outside the merge decision."
+    },
+    {
+      "id": "TLS-S17-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S17-AC02",
+      "title": "Document tool catalogue and entitlement behavior for operators and users",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Existing documentation delta preserved; no documentation edits were needed for the prepared merge.",
+      "planStep": {
+        "id": "S17-5",
+        "title": "Explain tool controls in public documentation"
+      },
+      "commits": [
+        "5cd76b9"
+      ],
+      "started_at": "2026-10-14T15:54:48.500Z",
+      "finished_at": "2026-10-14T15:59:09.579Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Existing documentation delta preserved; no documentation edits were needed for the prepared merge."
+    },
+    {
+      "id": "TLS-S17-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S17-AC02",
+      "title": "Check public documentation and review the architecture diff",
+      "status": "done",
+      "covers": [
+        "TLS-S17-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior documentation review retained. Re-ran python3 scripts/check-public-docs.py on the prepared merge: 1,525 files, zero findings. Staged diff whitespace check also passed.",
+      "planStep": {
+        "id": "S17-5",
+        "title": "Explain tool controls in public documentation"
+      },
+      "started_at": "2026-10-14T15:59:09.579Z",
+      "finished_at": "2026-10-14T15:59:09.579Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Prior documentation review retained. Re-ran python3 scripts/check-public-docs.py on the prepared merge: 1,525 files, zero findings. Staged diff whitespace check also passed."
+    },
+    {
+      "id": "TLS-S17-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S17-AC01",
+      "title": "Test missing grants, team overrides, tenant isolation and cost ceilings in SQLite",
+      "status": "done",
+      "covers": [
+        "TLS-S17-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tool_entitlements.py"
+      ],
+      "note": "Passed in this batch's 151-test backend run against the prepared merge.",
+      "planStep": {
+        "id": "S17-1",
+        "title": "Keep tool grants separate for each tenant and team"
+      },
+      "started_at": "2026-10-14T14:40:07.747Z",
+      "finished_at": "2026-10-14T14:40:07.747Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Passed in this batch's 151-test backend run against the prepared merge."
+    },
+    {
+      "id": "TLS-S17-AC01-t5",
+      "kind": "test",
+      "criterion": "TLS-S17-AC01",
+      "title": "Test admin catalogue discovery, tenant authorization and stale entitlement writes",
+      "status": "done",
+      "covers": [
+        "TLS-S17-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/admin/test_tool_routes.py"
+      ],
+      "note": "Passed in this batch's 151-test backend run.",
+      "planStep": {
+        "id": "S17-2",
+        "title": "Let tenant administrators view and change tool access"
+      },
+      "started_at": "2026-10-14T14:50:21.726Z",
+      "finished_at": "2026-10-14T14:50:21.726Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Passed in this batch's 151-test backend run."
+    },
+    {
+      "id": "TLS-S17-AC01-t6",
+      "kind": "test",
+      "criterion": "TLS-S17-AC01",
+      "title": "Test page team isolation, revisioned writes, cost limits and navigation permissions",
+      "status": "done",
+      "covers": [
+        "TLS-S17-AC01-c3"
+      ],
+      "files": [
+        "modules/gateway/frontend/src"
+      ],
+      "note": "Passed in this batch's focused frontend run: 177 tests across 11 files, including tool page/service, navigation, routing, layouts and incoming Crew controls.",
+      "planStep": {
+        "id": "S17-2",
+        "title": "Let tenant administrators view and change tool access"
+      },
+      "started_at": "2026-10-14T14:59:34.445Z",
+      "finished_at": "2026-10-14T14:59:34.445Z",
+      "run_id": "orch:957c00b3-da67-58d0-a977-4c1ef257d707",
+      "attempt": 1,
+      "checkpoint_note": "Passed in this batch's focused frontend run: 177 tests across 11 files, including tool page/service, navigation, routing, layouts and incoming Crew controls."
+    },
+    {
+      "id": "TLS-S17-AC01-t7",
+      "kind": "test",
+      "criterion": "TLS-S17-AC01",
+      "title": "Diagnose gateway CI shard 8 failure and verify PR checks",
+      "status": "done",
+      "covers": [
+        "TLS-S17-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained from the supplied board; historical CI was not reconstructed. Required CI for the prepared merge remains controller-owned and was not checked in this batch.",
+      "planStep": {
+        "id": "S17-3",
+        "title": "Apply changed grants to real tool calls"
+      },
+      "started_at": "2026-10-14T20:26:17.579Z",
+      "finished_at": "2026-10-14T20:41:20.775Z",
+      "run_id": "orch:37376e9d-3632-5914-a671-2fd6281ab992",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained from the supplied board; historical CI was not reconstructed. Required CI for the prepared merge remains controller-owned and was not checked in this batch."
+    }
+  ]
+}

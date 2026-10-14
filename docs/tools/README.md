@@ -105,6 +105,28 @@ target is deployed, enabled or granted to you:
 See [the tools architecture](architecture.md#6-tools) for the complete design;
 the live list in your client determines what you can actually request.
 
+## Administrator tool access (repository implementation)
+
+After the gateway and frontend release, organization administrators can open **Tool access**
+under Admin to see the selected tenant's deployed gateway catalogue; platform administrators
+can select a tenant. Select **Entire tenant** to enable each tool explicitly. New tenants have
+no grants and therefore cannot use tools until an administrator enables them. Choose a team
+to inherit that tenant grant or disable the tool for just that team; a team cannot re-enable
+a tool that the tenant has disabled. Set an optional positive per-call USD ceiling for the
+tenant or team. When both exist, the tighter ceiling applies. A saved edit changes new tool
+listings and calls; it cannot undo an already dispatched provider action. If another
+administrator changes the same grant first, the edit is refused and the page reloads the
+latest setting. Individual consent, connected-account scopes, personal cost policy and
+[rate limits](architecture.md#9-budgets-limits-receipts-lineage) remain additional checks;
+per-user limits are not edited on this page.
+
+The admin catalogue displays connector names and credential kinds reported by READY gateway
+targets, but these are informational, not separate switches that release credentials or
+undeployed operations. Dynamic connectors may not list individual tools until discovery.
+The page and API are implemented and locally tested, **not yet confirmed in a deployed
+release**. Live L5 evaluation must deny `browser` for a disabled team while an authorized
+team retains access; a local mock or test database does not prove that outcome in production.
+
 ## Consent, receipts and costs
 
 In ADP Settings → Credentials, switch **Available to agents** on only for

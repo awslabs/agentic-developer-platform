@@ -53,6 +53,7 @@ const ROLE_PERMISSIONS: Record<AdminRole, Permission[]> = {
     Permission.METRICS_READ,
     // Issue #4200: mirrors ROLE_PERMISSIONS[PLATFORM_ADMIN] in src/admin/config.py.
     Permission.PLAN_APPROVE,
+    Permission.TOOLS_MANAGE,
   ],
   [AdminRole.ORG_ADMIN]: [
     Permission.ORG_READ,
@@ -68,6 +69,7 @@ const ROLE_PERMISSIONS: Record<AdminRole, Permission[]> = {
     Permission.USER_MANAGE,
     // Issue #4200: mirrors ROLE_PERMISSIONS[ORG_ADMIN] in src/admin/config.py.
     Permission.PLAN_APPROVE,
+    Permission.TOOLS_MANAGE,
   ],
   [AdminRole.DEPT_ADMIN]: [
     Permission.BUDGET_READ,

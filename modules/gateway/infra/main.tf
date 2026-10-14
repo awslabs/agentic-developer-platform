@@ -1898,3 +1898,33 @@ resource "aws_iam_role_policy" "gateway_ingestion_sqs_publish" {
     ]
   })
 }
+
+# Admin catalogue reads the deployed tool gateway's target schemas; invocation
+# remains exclusively authorized for the separate tools façade role.
+resource "aws_iam_policy" "gateway_tools_catalogue_read" {
+  name = "${local.name_prefix}-gateway-tools-catalogue-read"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["bedrock-agentcore:ListGateways"]
+        Resource = "*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "bedrock-agentcore:GetGateway",
+          "bedrock-agentcore:ListGatewayTargets",
+          "bedrock-agentcore:GetGatewayTarget"
+        ]
+        Resource = "arn:aws:bedrock-agentcore:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:gateway/*"
+      }
+    ]
+  })
+}
+
+resource "aws_iam_role_policy_attachment" "gateway_tools_catalogue_read" {
+  role       = local.gateway_service_irsa_role_name
+  policy_arn = aws_iam_policy.gateway_tools_catalogue_read.arn
+}

@@ -12,6 +12,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -30,6 +31,7 @@ from src.auth.caller_provenance import verified_caller_identity
 from src.auth.middleware import validate_cognito_jwt
 from src.auth.tenant_context import membership
 from src.budget.enforcement_service import BudgetEnforcementService
+from src.internal.tool_entitlements import effective_entitlement
 from src.internal.tools_policy import ToolsPolicyStore
 from src.ratelimit.routes import get_rate_limit_service
 from src.shared.config import get_settings
@@ -165,7 +167,7 @@ async def tools_authorize(
             story_id = f"{repo}#{issue}"
         tenant_id, human_id = caller.tenant_id, grant.authority.human_id
         user = await db.scalar(select(User).where(User.id == human_id, User.org_id == tenant_id))
-        if user is None or user.user_kind != "human" or user.is_shadow:
+        if user is None or user.user_kind != "human" or user.is_shadow or not user.team_id:
             raise HTTPException(403, "tool authority refused")
         team_id = user.team_id
     if body.action in ("recover", "close"):
@@ -198,6 +200,21 @@ async def tools_authorize(
         or not all(isinstance(name, str) for name in allowed_tools + consented_tools)
     ):
         raise HTTPException(503, "tool policy unavailable")
+    entitlements = {}
+
+    async def entitlement(permission):
+        if permission not in entitlements:
+            try:
+                entitlements[permission] = await effective_entitlement(db, tenant_id=tenant_id, team_id=team_id, tool_name=permission)
+            except SQLAlchemyError:
+                raise HTTPException(503, "tool entitlement unavailable") from None
+        return entitlements[permission]
+
+    if body.action == "call":
+        permission = body.tool.replace("___", ".", 1)
+        if permission not in allowed_tools or permission not in consented_tools or not (await entitlement(permission))[0]:
+            raise HTTPException(403, "tool authority refused")
+
     receipt_id = str(uuid4())
     budget_context = TokenContext(
         user_id=human_id,
@@ -212,12 +229,17 @@ async def tools_authorize(
         permission = tool.replace("___", ".", 1)
         if permission not in allowed_tools or permission not in consented_tools:
             return False
+        granted, grant_ceiling = await entitlement(permission)
+        if not granted:
+            return False
         try:
             ceiling = Decimal(str(policy.get("tool_max_cost_usd", {}).get(permission)))
         except (AttributeError, InvalidOperation):
             raise HTTPException(403, "tool cost ceiling unavailable") from None
         if not ceiling.is_finite() or ceiling <= 0:
             raise HTTPException(403, "tool cost ceiling unavailable")
+        if grant_ceiling is not None:
+            ceiling = min(ceiling, grant_ceiling)
         if body.action == "call":
             try:
                 rate = await get_rate_limit_service(request).consume_tool_rate_limit(budget_context, tool)

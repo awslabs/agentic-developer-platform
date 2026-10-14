@@ -60,6 +60,7 @@ const ORG_ADMIN: Partial<JourneyPermissions> = {
   canViewOrganizations: true,
   canViewBudgets: true,
   canViewRateLimits: true,
+  canManageTools: true,
   orgId: 'org-1',
 };
 
@@ -69,6 +70,7 @@ const PLATFORM_ADMIN: Partial<JourneyPermissions> = {
   canViewOrganizations: true,
   canViewBudgets: true,
   canViewRateLimits: true,
+  canManageTools: true,
   canViewLogs: true,
   canViewPool: true,
   canViewMetrics: true,
@@ -246,6 +248,12 @@ describe('journey model — Issue #5080', () => {
   describe('administration gating mirrors the current sidebar exactly', () => {
     it('hides Budgets from an admin lacking BUDGET_READ', () => {
       expect(adminIds({}, { ...ORG_ADMIN, canViewBudgets: false })).not.toContain('budgets');
+    });
+
+    it('shows tool access only when its dedicated permission is present', () => {
+      expect(adminIds({}, { ...ORG_ADMIN, canManageTools: false })).not.toContain('tool-entitlements');
+      expect(adminIds({}, ORG_ADMIN)).toContain('tool-entitlements');
+      expect(adminIds({}, MEMBER)).not.toContain('tool-entitlements');
     });
 
     it('hides Rate limits from an admin lacking RATELIMIT_READ', () => {

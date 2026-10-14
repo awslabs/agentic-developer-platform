@@ -49,6 +49,7 @@ const AccessRequests = lazy(() => import('./pages/admin/AccessRequests')); // Is
 const IndexingStatus = lazy(() => import('./pages/admin/IndexingStatus')); // Issue #1424
 const TenantOrgLinks = lazy(() => import('./pages/admin/TenantOrgLinks')); // Issue #2954
 const AdminOrganizations = lazy(() => import('./pages/admin/Organizations')); // Issue #4841
+const ToolEntitlements = lazy(() => import('./pages/admin/ToolEntitlements'));
 const AgentActivity = lazy(() => import('./pages/AgentActivity')); // Issue #1457
 const AgentRunDashboard = lazy(() => import('./pages/AgentRunDashboard')); // Issue #3633
 const BudgetSpend = lazy(() => import('./pages/BudgetSpend')); // Issue #4402
@@ -139,6 +140,7 @@ function App() {
                   ORG_UPDATE scoped to target_org_id). The page itself hides the create-org
                   button, whose route is platform-admin-only. */}
               <Route path="/admin/organizations" element={<AdminOrganizations />} />
+              <Route path="/admin/tools" element={<ToolEntitlements />} />
               <Route path="/activity" element={<AgentActivity />} /> {/* Issue #1457 */}
               <Route path="/runs" element={<AgentRunDashboard />} /> {/* Issue #3633 */}
               {/* Issue #4402. Reachable by a MEMBER: no permission guard, because the

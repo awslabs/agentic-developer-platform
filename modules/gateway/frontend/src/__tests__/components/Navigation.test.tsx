@@ -11,6 +11,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { Navigation } from '@/components/Navigation';
+import { Permission } from '@/types';
 
 // Mock auth service — getAccessToken returns null by default (no SSO redirect)
 vi.mock('@/services/auth', () => ({
@@ -36,6 +37,7 @@ function permissions(overrides: Record<string, unknown> = {}) {
     canViewPool: () => false,
     canViewBudgets: () => false,
     canViewRateLimits: () => false,
+    hasPermission: () => false,
     ...overrides,
   };
 }
@@ -70,6 +72,14 @@ describe('Navigation', () => {
       gitlab: false,
       agent_models: false,
     });
+  });
+
+  it('shows tool access only to a principal with the dedicated permission', () => {
+    renderNavigation();
+    expect(screen.queryByText('Tool access')).not.toBeInTheDocument();
+    mockUsePermissions.mockReturnValue(permissions({ hasPermission: (permission: Permission) => permission === Permission.TOOLS_MANAGE }));
+    renderNavigation();
+    expect(screen.getByText('Tool access').closest('a')).toHaveAttribute('href', '/admin/tools');
   });
 
   describe('Agent Models link (feature-gated, Issue #5422)', () => {

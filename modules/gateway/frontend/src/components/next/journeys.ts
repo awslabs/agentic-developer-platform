@@ -144,6 +144,7 @@ export interface JourneyPermissions {
   canViewOrganizations: boolean;
   canViewBudgets: boolean;
   canViewRateLimits: boolean;
+  canManageTools: boolean;
   canViewLogs: boolean;
   canViewPool: boolean;
   canViewMetrics: boolean;
@@ -161,6 +162,7 @@ const NO_PERMISSIONS: JourneyPermissions = {
   canViewOrganizations: false,
   canViewBudgets: false,
   canViewRateLimits: false,
+  canManageTools: false,
   canViewLogs: false,
   canViewPool: false,
   canViewMetrics: false,
@@ -453,6 +455,10 @@ function buildAdministration(
       currentUi: true,
     });
   }
+  if (perms.canManageTools) {
+    limits.push({ id: 'tool-entitlements', to: '/admin/tools', label: 'Tool access', description: 'Tenant and team tool grants and cost ceilings.', currentUi: true });
+  }
+
   // Routing configuration stays platform-admin-only on its own Model access page.
   if (perms.isPlatformAdmin && perms.canViewBudgets) {
     limits.push({
