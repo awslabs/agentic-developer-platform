@@ -85,6 +85,11 @@ async def recover_developer(session, node, *, now):
     except (TypeError, ValueError):
         return "failure_requires_operator"
     stall = event.kind == "node_stalled"
+    # The results pass settled the attempt on its released work claim (#7727): the
+    # worker released it as failed through its own claim credentials, or the engine
+    # released it as abandoned once the pod was proven gone. No terminal receipt
+    # exists or can arrive; the claim row re-verified below is the exit evidence.
+    released = event.kind == "result_observed" and failure.get("status_source") == "claim_released"
     if stall and failure.get("fence") != "unacknowledged_stall":
         return "failure_requires_operator"
     runtime_unverified = failure.get("operations_retry") is True and failure.get("hold_reason") == "evidence_missing"
@@ -158,7 +163,7 @@ async def recover_developer(session, node, *, now):
         claim is None
         or claim.generation != execution.claim_generation
         or claim.state != "released"
-        or claim.release_reason != "failed"
+        or claim.release_reason not in ({"failed", "abandoned"} if released else {"failed"})
         or claim.active_run_id is not None
         or claim.claim_event_id != run_id
         or claim.owner_kind != "engine_flow"
@@ -217,7 +222,14 @@ async def recover_developer(session, node, *, now):
     if stall and (operations or (assignment is not None and (assignment.worker_receipt or assignment.terminal_receipt))):
         return "worker_exit_unverified"
     details = {}
-    if assignment is not None:
+    if released:
+        if operations or (assignment is not None and assignment.persona not in DEVELOPER_PERSONAS):
+            return "not_a_failed_developer"
+        persona = assignment.persona if assignment is not None else await dispatched_persona(session, node, run_id)
+        if persona not in DEVELOPER_PERSONAS:
+            return "not_a_failed_developer"
+        terminal = {"status": "failed", "terminal_outcome": "failed", "persona": persona}
+    elif assignment is not None:
         if assignment.persona not in (OPERATIONS_PERSONAS if operations else DEVELOPER_PERSONAS):
             return "not_a_failed_developer"
         details = (assignment.terminal_receipt or {}).get("failure") or {}
@@ -228,7 +240,9 @@ async def recover_developer(session, node, *, now):
         ):
             return "failure_requires_operator"
         terminal = await run_result_for_assignment(session, node=node, dispatch={"run_id": run_id, "attempt": node.attempts})
-    if stall:
+    if released:
+        pass
+    elif stall:
         from src.agentauth.engine import get_engine_authority_writer
 
         try:
@@ -347,7 +361,9 @@ async def recover_developer(session, node, *, now):
         "plan_version": inputs.plan_version,
         "retry_at": retry_at.isoformat(),
         "reason": (
-            "stall_retry"
+            "claim_released_retry"
+            if released
+            else "stall_retry"
             if stall
             else "operations_runtime_unverified"
             if runtime_unverified
@@ -379,6 +395,28 @@ async def recover_developer(session, node, *, now):
     node.updated_at = now
     await session.flush()
     return "scheduled"
+
+
+async def dispatched_persona(session, node, run_id):
+    """The persona the engine dispatched for this exact run, from its durable dispatch decision."""
+    row = await session.scalar(
+        select(OrchestrationDecision)
+        .where(
+            OrchestrationDecision.org_id == node.org_id,
+            OrchestrationDecision.node_id == node.id,
+            OrchestrationDecision.kind == "node_dispatched",
+        )
+        .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+        .limit(1)
+    )
+    try:
+        dispatch = json.loads(row.reason or "{}") if row is not None else {}
+    except (TypeError, ValueError):
+        return None
+    if dispatch.get("run_id") != run_id or dispatch.get("attempt") != node.attempts:
+        return None
+    persona = (dispatch.get("dispatch_envelope") or {}).get("persona") or dispatch.get("persona")
+    return persona if isinstance(persona, str) else None
 
 
 async def recover_failed_developers(session):

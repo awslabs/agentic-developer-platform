@@ -761,6 +761,11 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         observation.pop("merge_receipt", None)
                         observation["binding"] = binding_snapshot(current) if current else None
                 payload = {"attempt": dispatch["attempt"], "run_id": dispatch["run_id"], "evidence": detail, **observation}
+                if row.get("status_source") == "claim_released":
+                    # Developer recovery reads the settlement kind from this durable
+                    # payload: a released claim leaves no terminal receipt to re-read.
+                    payload["status_source"] = "claim_released"
+                    payload["claim_release_reason"] = row.get("claim_release_reason")
                 if target.value == node.state:
                     previous = (
                         await session.execute(
