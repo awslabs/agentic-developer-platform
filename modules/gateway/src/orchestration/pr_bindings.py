@@ -263,6 +263,9 @@ class MergeEvidence:
     url: str | None = None
     provider_repository_id: int | None = None
     provider_pr_node_id: str | None = None
+    # True when a current-head CHANGES_REQUESTED comes from anyone other than the
+    # tenant's own reviewer App; None when the provider did not report reviews.
+    foreign_changes_requested: bool | None = None
 
     # Diagnostic observations only; completion still uses the verified fields above.
     checks_state: str | None = None

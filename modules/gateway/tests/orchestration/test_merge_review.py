@@ -117,3 +117,22 @@ async def test_a_reviewer_defect_still_blocks_even_with_an_older_approval(monkey
     with pytest.raises(CycleBlockedError) as blocked:
         await _load([_row("defect", complete=False, findings=[defect]), _row("approve", complete=True, findings=[])])
     assert blocked.value.reason == "review_incomplete"
+
+
+def test_merged_pr_passes_when_only_the_app_snapshot_requests_changes():
+    from src.orchestration.merge_controller import app_snapshot_withdrawn
+    from src.orchestration.pr_bindings import MergeEvidence
+
+    review = SimpleNamespace(is_complete_review=True, publication_blockers=(), reviewed_head_sha=HEAD)
+    evidence = MergeEvidence(
+        merged=True, head_sha=HEAD, checks_successful=True, review_approved=False, review_state="changes_requested", foreign_changes_requested=False
+    )
+    assert app_snapshot_withdrawn(evidence, review)
+    # A human (or any other reviewer) still requesting changes blocks.
+    assert not app_snapshot_withdrawn(evidence.__class__(**{**evidence.__dict__, "foreign_changes_requested": True}), review)
+    # Provider did not report who requested changes: fail closed.
+    assert not app_snapshot_withdrawn(evidence.__class__(**{**evidence.__dict__, "foreign_changes_requested": None}), review)
+    # Without the engine's own complete review of the exact merged head: fail closed.
+    assert not app_snapshot_withdrawn(evidence, SimpleNamespace(is_complete_review=False, publication_blockers=(), reviewed_head_sha=HEAD))
+    assert not app_snapshot_withdrawn(evidence, SimpleNamespace(is_complete_review=True, publication_blockers=(), reviewed_head_sha="0" * 40))
+    assert not app_snapshot_withdrawn(evidence.__class__(**{**evidence.__dict__, "merged": False}), review)

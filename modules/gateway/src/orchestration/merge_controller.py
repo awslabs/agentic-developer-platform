@@ -335,7 +335,7 @@ class MergeServices:
                     "Merged; waiting for the merged head's required checks to finish before recording delivery: " + ", ".join(running)[:500]
                 )
             raise CycleBlockedError("merged_pr_checks_not_successful")
-        if not evidence.review_approved:
+        if not evidence.review_approved and not app_snapshot_withdrawn(evidence, review):
             raise CycleBlockedError("merged_pr_review_not_approved")
         _, current, current_run = await self.state(session, context)
         if before != (current.id, current.revision, current.head_sha, current_run):
@@ -574,6 +574,27 @@ class MergeServices:
             return EffectResult(EffectOutcome.FAILED, detail=exc.reason)
         except (ProviderUnavailableError, TimeoutError):
             return EffectResult(EffectOutcome.UNCERTAIN, detail="Merge outcome unknown; reconcile before retry.")
+
+
+def app_snapshot_withdrawn(evidence, review) -> bool:
+    """A merged PR whose only standing change request is the engine's own CI snapshot.
+
+    The reviewer App records the merge controller's canonical CI observation as a
+    GitHub "changes requested" review when a required check is red at that instant.
+    GitHub refuses to dismiss a review once the PR is merged, so that snapshot
+    would outlive the App's own complete approval of the exact merged head and the
+    live re-verification of the merged head's checks performed just before this
+    call. Accept when no other reviewer requested changes and the engine's recorded
+    review for this head is complete (#7639).
+    """
+    return (
+        evidence.merged
+        and evidence.review_state == "changes_requested"
+        and evidence.foreign_changes_requested is False
+        and bool(getattr(review, "is_complete_review", False))
+        and not getattr(review, "publication_blockers", None)
+        and getattr(review, "reviewed_head_sha", None) == evidence.head_sha
+    )
 
 
 class MergeController:
