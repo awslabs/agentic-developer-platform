@@ -5,6 +5,12 @@ using an infrastructure operator identity. This installs the base identity neede
 by deployment snapshots and the CLI login checkpoint. It uses GitHub OIDC, with
 no long-lived AWS keys in GitHub.
 
+Before setup, review [platform targeting and supported environments](platform-regression.md#platform-targeting-and-supported-environments)
+and prepare the [private target record and operator preflight](platform-regression.md#target-record-and-operator-preflight).
+The GitHub target label selects protected configuration; it does not override
+every lane's AWS resource environment or region. This script prepares the
+snapshot/CLI evaluator, not all live regression lanes.
+
 The script prepares private files by default. With `--apply`, it provisions a
 separate Terraform state, applies named gateway-observer RBAC, and configures
 three secrets in the selected GitHub environment:
@@ -188,7 +194,7 @@ gh workflow run eval-cli-uplift.yml --repo "$GITHUB_REPOSITORY" --ref main \
   -f environment=dev -f target_environment="$TARGET_ENVIRONMENT" \
   -f expected_revision="$DEPLOYED_REVISION" -f mode=start -f suites=login
 ```
- A successful setup command confirms installation, **not** successful
+A successful setup command confirms installation, **not** successful
 OIDC assumption, network connectivity, login, cleanup or release acceptance.
 Review the checkpoint's results and cleanup evidence.
 
