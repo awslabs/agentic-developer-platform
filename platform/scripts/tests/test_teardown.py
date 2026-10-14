@@ -300,6 +300,7 @@ class TeardownTests(unittest.TestCase):
     def test_failed_lambda_stage_never_reaches_storage_or_final_apply(self):
         self.run.prepared['gateway'] = []
         with patch.object(self.run, 'ingress'), \
+             patch.object(self.run, 'stage'), \
              patch.object(self.run, 'lambda_cleanup', side_effect=t.TeardownError('ENI timeout')), \
              patch.object(self.run, 'plan') as plan, patch.object(self.run, 'apply') as apply:
             with self.assertRaisesRegex(t.TeardownError, 'ENI timeout'):
@@ -393,6 +394,62 @@ class TeardownTests(unittest.TestCase):
                 {'GroupId': 'sg-controller', 'GroupName': 'k8s-alb',
                  'Tags': [{'Key': 'elbv2.k8s.aws/cluster', 'Value': 'adp-dev-eks-cluster'}]}]}):
             self.run.check_network()
+
+    def test_auto_mode_group_requires_cluster_and_managed_resource_tags(self):
+        cluster = 'adp-dev-eks-cluster'
+        for prefix in ('ingress.eks.amazonaws.com', 'service.eks.amazonaws.com'):
+            for resource in ('ManagedLBSecurityGroup', 'ManagedBackendSecurityGroup'):
+                tags = {'eks:eks-cluster-name': cluster, prefix + '/resource': resource}
+                self.assertTrue(t.Run.controller_group(tags, cluster))
+                self.assertFalse(t.Run.controller_group(tags, 'another-cluster'))
+        self.assertFalse(t.Run.controller_group({'eks:eks-cluster-name': cluster}, cluster))
+
+    def test_cloudfront_service_group_requires_every_origin_in_vpc_to_be_owned(self):
+        arn = f'arn:aws:elasticloadbalancing:us-east-1:{self.run.account}:loadbalancer/app/gateway/123'
+        self.run.states['platform'] = state(('aws_vpc', 'main', {'id': 'vpc-1'}))
+        self.run.states['gateway'] = state(('aws_cloudfront_vpc_origin', 'api', {
+            'id': 'vo-owned', 'vpc_origin_endpoint_config': [{'arn': arn}]}))
+        group = {'GroupId': 'sg-cloudfront', 'GroupName': 'CloudFront-VPCOrigins-Service-SG',
+                 'Tags': [{'Key': 'aws.cloudfront.vpcorigin', 'Value': 'enabled'}]}
+        for extra in (False, True):
+            origins = [{'Id': 'vo-owned', 'OriginEndpointArn': arn}]
+            if extra:
+                origins.append({'Id': 'vo-independent', 'OriginEndpointArn': arn})
+            def call(service, operation, *args, **kwargs):
+                if operation == 'describe-security-groups':
+                    return {'SecurityGroups': [group]}
+                if operation == 'list-vpc-origins':
+                    return {'VpcOriginList': {'Items': origins}}
+                if operation == 'describe-load-balancers':
+                    return {'LoadBalancers': [{'VpcId': 'vpc-1'}]}
+                self.fail((service, operation))
+            with self.subTest(extra=extra), patch.object(t, 'aws', side_effect=call):
+                if extra:
+                    with self.assertRaisesRegex(t.TeardownError, 'outside ADP state'):
+                        self.run.check_network()
+                else:
+                    self.run.check_network()
+        self.run.states['gateway'] = {}
+        with patch.object(t, 'aws', return_value={'SecurityGroups': [group]}):
+            with self.assertRaisesRegex(t.TeardownError, 'outside ADP state'):
+                self.run.check_network()
+
+    def test_gateway_removes_cloudfront_before_ingress(self):
+        self.run.prepared['gateway'] = []
+        order = []
+        def stage(phase, label, kinds):
+            order.append(label)
+            self.assertTrue(kinds('aws_cloudfront_distribution'))
+            self.assertTrue(kinds('aws_cloudfront_vpc_origin'))
+            self.assertFalse(kinds('aws_lb'))
+        def ingress(*args):
+            order.append('ingress')
+            raise t.TeardownError('stop after ordering check')
+        with patch.object(self.run, 'runtime_logs'), patch.object(self.run, 'stage', side_effect=stage), \
+             patch.object(self.run, 'ingress', side_effect=ingress):
+            with self.assertRaisesRegex(t.TeardownError, 'ordering check'):
+                self.run.execute('gateway')
+        self.assertEqual(order, ['cloudfront', 'ingress'])
 
     def test_s3_incomplete_multipart_uploads_are_aborted(self):
         call = Mock(side_effect=[{}, {}, {}, {'Uploads': [{'Key': 'unfinished', 'UploadId': 'upload'}]},

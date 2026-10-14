@@ -292,12 +292,44 @@ class Run:
             unknown = []
             for group in groups['SecurityGroups']:
                 tags = {t['Key']: t['Value'] for t in group.get('Tags', [])}
-                controller = tags.get('elbv2.k8s.aws/cluster') == cluster
-                if group['GroupId'] not in owned and group['GroupName'] != 'default' and not controller:
+                controller = self.controller_group(tags, cluster)
+                cloudfront = (group['GroupName'] == 'CloudFront-VPCOrigins-Service-SG'
+                              and tags.get('aws.cloudfront.vpcorigin') == 'enabled'
+                              and self.owns_vpc_origins(attrs['id']))
+                if group['GroupId'] not in owned and group['GroupName'] != 'default' and not controller and not cloudfront:
                     unknown.append(group['GroupId'])
             if unknown and not self.retain_vpc:
                 raise TeardownError('VPC has security groups outside ADP state: ' + ', '.join(unknown)
                                     + '. Resolve ownership or use --retain-vpc; no groups were deleted.')
+
+    @staticmethod
+    def controller_group(tags, cluster):
+        return (tags.get('elbv2.k8s.aws/cluster') == cluster
+                or tags.get('eks:eks-cluster-name') == cluster
+                and any(tags.get(prefix + '/resource') in ('ManagedLBSecurityGroup', 'ManagedBackendSecurityGroup')
+                        for prefix in ('ingress.eks.amazonaws.com', 'service.eks.amazonaws.com')))
+
+    def owns_vpc_origins(self, vpc):
+        # CloudFront shares one service SG across VPC origins. Its service tag
+        # alone is not ownership: every live origin in this VPC must be tracked.
+        owned = {a['id']: {e['arn'] for e in a.get('vpc_origin_endpoint_config', [])}
+                 for state in self.states.values() for _, kind, a in instances(state)
+                 if kind == 'aws_cloudfront_vpc_origin'}
+        if not owned:
+            return False
+        found = False
+        origins = aws('cloudfront', 'list-vpc-origins').get('VpcOriginList', {}).get('Items', [])
+        for origin in origins:
+            endpoint = origin['OriginEndpointArn']
+            if not endpoint.startswith(f'arn:aws:elasticloadbalancing:{self.region}:{self.account}:loadbalancer/'):
+                # Non-ALB origins cannot establish ownership for this teardown.
+                return False
+            response = aws('elbv2', 'describe-load-balancers', '--load-balancer-arns', endpoint)
+            if any(lb['VpcId'] == vpc for lb in response['LoadBalancers']):
+                if endpoint not in owned.get(origin['Id'], set()):
+                    return False
+                found = True
+        return found
 
     def check_account_logging(self):
         for _, kind, attrs in instances(self.states['platform']):
@@ -631,7 +663,7 @@ class Run:
                     if target is None:
                         continue
                     tags = {t['Key']: t['Value'] for t in target['SecurityGroups'][0].get('Tags', [])}
-                    if tags.get('elbv2.k8s.aws/cluster') != cluster:
+                    if not self.controller_group(tags, cluster):
                         continue
                     for permission in live['SecurityGroups'][0].get('IpPermissionsEgress', []):
                         if (str(permission['IpProtocol']) == str(rule['protocol'])
@@ -894,6 +926,9 @@ class Run:
         if phase == 'agent_context':
             self.ingress(phase, 'agent-context')
         if phase == 'gateway':
+            # A VPC origin keeps CloudFront ENIs attached to the ingress ALB.
+            # Remove the Terraform-owned edge before asking EKS to delete it.
+            self.stage(phase, 'cloudfront', lambda k: k in ('aws_cloudfront_distribution', 'aws_cloudfront_vpc_origin'))
             self.ingress(phase, 'adp-gateway')
         # Lambdas stop writing first, without removing their ENI cleanup roles.
         self.lambda_cleanup(phase)
