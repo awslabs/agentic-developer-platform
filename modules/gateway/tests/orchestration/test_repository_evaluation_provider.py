@@ -218,6 +218,26 @@ async def test_merged_predecessor_passes_when_only_the_engine_snapshot_requests_
     assert len(pull["checks"]) == 1
 
 
+def test_receipt_schema_records_the_engine_snapshot_withdrawal_provenance():
+    # The receipt is what the engine persists; a provenance value the provider can
+    # emit but the receipt refuses would fail every such evaluation at write time.
+    from src.orchestration.repository_evaluation_contract import PullReceipt
+
+    pull = dict(
+        pr_number=2,
+        head_sha="a" * 40,
+        merge_sha="b" * 40,
+        provider_pr_node_id="PR_2",
+        merged_at=datetime.now(UTC).isoformat(),
+        checks=[dict(name="Tests", app_id=15368, check_run_id=7, head_sha="a" * 40)],
+        provider_review_state="changes_requested",
+        review_acceptance="own_snapshot_withdrawn",
+    )
+    assert PullReceipt.model_validate(pull).review_acceptance == "own_snapshot_withdrawn"
+    with pytest.raises(ValueError):
+        PullReceipt.model_validate({**pull, "review_acceptance": "unreviewed"})
+
+
 @pytest.mark.parametrize("case", ["foreign", "unknown_origin", "no_own_approval", "not_merged", "stale", "checks"])
 async def test_engine_snapshot_withdrawal_never_hides_other_reviewers_or_red_checks(evidence, case):
     evidence.review = SimpleNamespace(
