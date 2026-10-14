@@ -81,6 +81,7 @@ async def vault(db_session, monkeypatch):
         enforce_credential_binding=False,
         webhook_events_table="events",
         vault_raw_read_enabled=True,
+        github_pat_grace_days=30,
         vault_materialization_bucket="vault-fixture",
         aws_region="us-east-1",
         vault_proxy_require_https=True,

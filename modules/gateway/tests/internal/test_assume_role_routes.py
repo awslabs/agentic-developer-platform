@@ -280,7 +280,7 @@ class TestAssumeRoleHappyPath:
         call = mock_boto3.client.return_value.assume_role.call_args.kwargs
         assert call["RoleArn"] == "arn:aws:iam::123456789012:role/ADPDeployAgent"
         assert call["ExternalId"] == "adp-dev-hosted-agent"
-        assert call["DurationSeconds"] == 1800
+        assert call["DurationSeconds"] == 900
         assert {tag["Key"]: tag["Value"] for tag in call["Tags"]}["adp:user_id"] == "user-alice"
         assert "Policy" not in call and "PolicyArns" not in call
         runtime.validate_flow.assert_awaited_once()
@@ -428,7 +428,7 @@ class TestAssumeRoleHappyPath:
             )
 
             call_kwargs = mock_sts_client.assume_role.call_args[1]
-            assert call_kwargs["DurationSeconds"] == 1800
+            assert call_kwargs["DurationSeconds"] == 900
 
     @pytest.mark.asyncio
     async def test_audit_row_written_on_success(self, db):
@@ -1028,7 +1028,7 @@ class TestWorkspaceBrokerIntegration:
         call = client_factory.return_value.assume_role.call_args.kwargs
         assert call["RoleArn"] == stored["role_arn"]
         assert call["ExternalId"] == external_id
-        assert call["DurationSeconds"] == 1800
+        assert call["DurationSeconds"] == 900
         assert {tag["Key"]: tag["Value"] for tag in call["Tags"]} == {
             "adp:user_id": "user-alice",
             "adp:agent_id": "developer",

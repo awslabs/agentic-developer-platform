@@ -543,8 +543,9 @@ gateway-role request for `credential-raw-read` returns 404; raw-read is neither 
 nor in the target's IAM permissions.
 
 Gateway `assume_role` returns temporary STS credentials with a maximum 900-second duration,
-tagged with the verified user and agent; the existing worker duration is unchanged. `proxy_request`
-injects the stored key only server-side and returns the upstream response. `materialize` returns
+tagged with the verified user and agent. Workspace and task STS issuance are also capped at 900 seconds,
+including when a stored role asks for longer. This limits newly issued sessions, not sessions already issued.
+`proxy_request` injects the stored key only server-side and returns the upstream response. `materialize` returns
 a short-lived URL for an approved file credential, not the stored value inline. A positive live
 consent decision awaits the persisted per-credential consent model and UI [TLS-S08], private
 deployment configuration, and L2 evaluation; tests use synthetic consent rows, not live AWS evidence.
@@ -579,7 +580,7 @@ An authenticated human selects Connect, which calls `POST /auth/connections/oaut
 ADP requests a user-bound Identity workload token and `GetResourceOauth2Token(USER_FEDERATION)`, then
 returns the provider's `authorization_url` and opaque `state` and `session_uri`. The browser retains
 these in tab-scoped session storage only until the provider returns; it never places the session URI
-in a redirect query string. The unauthenticated GET return route redirects the browser to Settings,
+in a redirect query string. The unauthenticated GET return route redirects the browser to Settings → Connections,
 but **does not** grant access. The signed-in page calls `POST /auth/connections/oauth/return` with
 `state` and `session_uri`. ADP checks the caller, tenant, session and ten-minute expiry before
 `CompleteResourceTokenAuth`. Only then does it write a user-owned vault pointer
@@ -593,20 +594,39 @@ tool consent and allowed destination before asking Identity for a fresh user tok
 Identity owns refresh; ADP keeps no access-token cache. The broker injects the token server-side, strips
 caller-supplied Authorization, redacts a directly echoed token in the response, and never returns a token
 field to the agent. The service role, not an agent role, has narrowly scoped Identity API permissions.
-The proxy route continues to support PAT credentials in Secrets Manager until the migration [TLS-S16];
-AWS roles, API keys and SSH keys remain on their existing vault paths. Mocked tests establish broker
+The proxy route can use a legacy `github/github-pat` bearer credential in Secrets Manager only
+during its tenant's migration grace period; AWS roles, API keys and SSH keys remain on their
+existing vault paths. Mocked tests establish broker
 behavior but do not prove that deployed Identity refreshes a vendor token or that a released connector works.
+
+**GitHub PAT migration [TLS-S16, source only].** A user with a stored GitHub PAT sees
+“Migrate to GitHub connection” in Settings → Credentials. The action starts user-bound OAuth and
+retains the same tab-scoped pending session used by Settings → Connections. That page completes
+the provider return using the signed-in user's session; the old PAT remains until the user removes it. New PAT registration
+is no longer offered on this page, but the general vault registration API is unchanged. The
+first GitHub PAT tool delivery for a tenant persists `github_pat_grace_started_at` in that tenant's
+organization settings. `BG_GITHUB_PAT_GRACE_DAYS` defaults to 30; setting it to zero denies that
+first and subsequent deliveries. The persisted start prevents a gateway restart from extending
+the window. After the deadline, proxy, gated raw-read and operation-bound delivery deny that PAT
+before secret delivery, audit the denial and direct the caller to Settings → Credentials. These controls
+stop new *ADP* PAT delivery, not a PAT previously copied out or used directly at GitHub; revoke
+such a PAT at GitHub. Neither source tests nor a local build prove the deployed transition.
 
 **Incomplete revocation [TLS-S13-AC02]:** `DELETE /auth/connections/oauth/{provider}` deletes the ADP
 pointer and outstanding consent attempts. Subsequent broker calls without an alternative credential return
-`403 not_connected`; existing PAT credentials can still be used explicitly. The response reports
+`403 not_connected` when no other credential is selected; explicit legacy PAT delivery is
+permitted only before its tenant grace deadline. The response reports
 `identity_token_revoked: false`, and the audit entry records this limitation. The installed AgentCore API
 models expose no per-user OAuth token deletion; deleting the shared OAuth credential provider is **not** a
 safe substitute. The token remains in Identity until a supported per-user deletion path is identified and
-implemented, so reconnecting might reuse an existing token rather than obtain fresh consent. Neither
-per-user Identity token deletion nor a 15-minute provider-token lifetime has been demonstrated. Do not
-interpret the pointer-only disconnect as completed token revocation or deployed L4 acceptance. The issue
-owner must resolve this gap before this PR is merged as a complete TLS-S13 implementation.
+implemented, so reconnecting might reuse an existing token rather than obtain fresh consent.
+The installed Identity `GetResourceOauth2Token` API provides neither a requested provider-token
+lifetime nor an expiry in its response, and the provider configuration offers no issuer TTL setting.
+Therefore a 15-minute *provider*-token lifetime is not implemented or demonstrated, even though
+new STS sessions are capped at 900 seconds. Do not interpret the pointer-only disconnect as completed
+token revocation or deployed L4 acceptance. The issue owner must resolve this gap before claiming
+TLS-S16 revocation acceptance; L4 needs
+a released gateway and provider-backed token expiry and new-mint-denial evidence.
 
 ## 9. Budgets, limits, receipts, lineage
 

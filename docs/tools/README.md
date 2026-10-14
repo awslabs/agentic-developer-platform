@@ -222,26 +222,39 @@ checks the deployed routes and user-attributed receipts separately.
 
 ## Third-party connections
 
-**Repository checkpoint, not a released connection feature.** The gateway now has
-user-authenticated start and completion APIs for GitHub, Atlassian (Jira) and
-Slack OAuth; an administrator still needs to configure the provider apps and
-Identity return URL privately. Start returns an authorization URL and one-time
-state. After provider consent, the signed-in browser client must forward the
-Identity return session and that state to ADP's authenticated completion API;
-the callback landing alone does not connect the account. The Settings →
-Connections UI and provider-specific connectors are separate, later work.
+**Repository checkpoint, not a released connection feature.** In Settings →
+Credentials, a saved GitHub PAT displays **Migrate to GitHub connection**. This
+starts user-bound consent; the browser keeps the one-time state and Identity
+session handle in session storage until the GitHub return redirects to Settings → Connections,
+where the signed-in client completes the connection and refreshes its status. The old PAT stays in the
+vault until you remove it; this does not copy its value into OAuth. The GitHub
+App installation on Settings → Connections is separate from this personal
+OAuth connection. Provider apps and the Identity return URL still require
+private operator configuration. A callback landing alone never grants access,
+and the source tests do not establish a working deployed provider round-trip.
 Do not paste vendor tokens into a client or agent prompt. The broker resolves a
 user token through Identity only after ADP's current ownership, tool consent
-and destination checks. Existing PAT credentials continue to work; OAuth
-connection consent does not grant a tool permission that policy denied.
+and destination checks; connecting does not grant a tool permission that policy
+denied. Other providers and their connectors have separate readiness checks.
+
+The first GitHub PAT tool request per tenant starts a persisted grace window,
+`BG_GITHUB_PAT_GRACE_DAYS` (default 30). After that window, ADP refuses new
+`github/github-pat` bearer delivery through proxy, gated raw-read and operation-
+bound paths and audits the denial with a pointer to Settings → Credentials. Settings no
+longer offers new PAT registration, but the general vault registration API has
+not changed. Already copied PATs are **not** revoked at GitHub: revoke them
+there. Setting the grace duration to zero denies delivery on first use.
 
 **Disconnect is incomplete as token revocation.** The API removes ADP's
 connection pointer and cancels pending consent, so requests that depended on
-that pointer return `403 not_connected` (an explicitly selected PAT is still
-usable). The response states `identity_token_revoked: false`: the token remains
-in Identity because the available API lacks a per-user delete operation.
-Do not treat disconnect as vendor token destruction, assume an issued token
-expires within 15 minutes, or use this PR as evidence of live availability.
+that pointer return `403 not_connected` without another selected credential;
+an explicitly selected legacy PAT works only during its tenant grace window.
+The response states `identity_token_revoked: false`: the token remains in
+Identity because the available API lacks a per-user delete operation. New STS
+credentials are capped at 900 seconds, but the installed Identity OAuth API
+cannot request or report a provider-token lifetime. Do not treat disconnect as
+vendor token destruction, assume an issued provider token expires within 15
+minutes, or use this PR as evidence of live availability.
 The L4 evaluation owner must check consent, permitted Jira calls, expiry and
 denial on the *deployed* release, after the per-user revocation requirement is
 resolved. See the [connection design](architecture.md#8-third-party-connections--agentcore-identity-behind-the-vault).

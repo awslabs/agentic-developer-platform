@@ -210,9 +210,12 @@ async def test_generic_vault_delete_does_not_treat_identity_pointer_as_secret(ap
     assert (await session.execute(select(UserCredential).where(UserCredential.id == "oauth-alice"))).scalar_one_or_none()
 
 
-def test_browser_return_redirects_to_settings_without_completing_consent(api):
+@pytest.mark.parametrize("state", [None, "unknown", "active"])
+def test_browser_return_redirects_to_settings_without_completing_consent(api, state):
     client, _, identity = api
-    response = client.get("/auth/connections/oauth/return", follow_redirects=False)
+    if state == "active":
+        state = client.post("/auth/connections/oauth/github/start").json()["state"]
+    response = client.get("/auth/connections/oauth/return", params={"state": state} if state else {}, follow_redirects=False)
     assert response.status_code == 303
     assert response.headers["location"] == "/settings/connections?oauth_consent=returned"
     assert "opaque-session" not in response.headers["location"]

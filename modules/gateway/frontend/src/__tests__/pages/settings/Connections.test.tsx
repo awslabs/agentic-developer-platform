@@ -11,6 +11,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import Connections from '@/pages/settings/Connections';
+import SettingsCredentials from '@/pages/settings/SettingsCredentials';
 import { ToastProvider } from '@/contexts/ToastContext';
 
 vi.mock('@/hooks/useFeatures', () => ({ useRevalidatingFeaturesQuery: () => ({ data: { assistant_ui: false } }) }));
@@ -28,10 +29,11 @@ vi.mock('@/services/connections', () => ({
 }));
 
 vi.mock('@/services/workspaces', () => ({ switchWorkspace: vi.fn() }));
-vi.mock('@/services/credentials', async (importOriginal) => ({ ...await importOriginal<typeof import('@/services/credentials')>(), listCredentials: vi.fn() }));
+vi.mock('@/components/aws/BedrockAccountSelector', () => ({ BedrockAccountSelector: () => null }));
+vi.mock('@/services/credentials', async (importOriginal) => ({ ...await importOriginal<typeof import('@/services/credentials')>(), listCredentials: vi.fn(), deleteCredential: vi.fn() }));
 vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn() }));
 import { switchWorkspace } from '@/services/workspaces';
-import { listCredentials } from '@/services/credentials';
+import { deleteCredential, listCredentials } from '@/services/credentials';
 import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection } from '@/services/oauthConnections';
 
 // Connections calls useAuth() to read the current user (free-tier banner gating)
@@ -164,6 +166,39 @@ describe('Connections Page', () => {
       label: 'AgentCore OAuth', provider: 'agentcore-identity', agent_consent: true, scopes: { oauth_scopes: ['read:jira-work'] }, last_used_at: null,
     };
 
+    it.each(['returned', 'error'])('handles a PAT migration return through Connections (%s) without deleting the PAT', async (consent) => {
+      const pat = { id: 'legacy-pat', service: 'github', scope: 'user', label: 'github-pat', credential_type: 'bearer', agent_consent: false };
+      vi.mocked(listCredentials).mockResolvedValue([pat] as never);
+      vi.mocked(startOAuthConnection).mockResolvedValue({
+        authorization_url: 'https://github.example.test/authorize', state: 'migration-state', session_uri: 'migration-session',
+      });
+      const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+      const credentialsPage = render(<MemoryRouter><SettingsCredentials /></MemoryRouter>);
+      await userEvent.click(await screen.findByRole('button', { name: 'Migrate to GitHub connection' }));
+      await waitFor(() => expect(open).toHaveBeenCalledWith('https://github.example.test/authorize', '_self'));
+      expect(startOAuthConnection).toHaveBeenCalledWith('github');
+      expect(completeOAuthConnection).not.toHaveBeenCalled();
+      expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
+      credentialsPage.unmount();
+
+      if (consent === 'returned') {
+        vi.mocked(listCredentials).mockResolvedValue([pat, { ...pointer, service: 'github' }] as never);
+      }
+      renderConnections([`/settings/connections?oauth_consent=${consent}`]);
+      if (consent === 'returned') {
+        expect(await screen.findByText('Third-party account connected.')).toBeInTheDocument();
+        expect(completeOAuthConnection).toHaveBeenCalledExactlyOnceWith('migration-state', 'migration-session');
+        expect(await screen.findByRole('button', { name: 'Disconnect GitHub' })).toBeInTheDocument();
+      } else {
+        expect(await screen.findByText(/Consent was cancelled or expired/)).toBeInTheDocument();
+        expect(completeOAuthConnection).not.toHaveBeenCalled();
+        expect(screen.queryByText('Third-party account connected.')).not.toBeInTheDocument();
+      }
+      expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
+      expect(deleteCredential).not.toHaveBeenCalled();
+      open.mockRestore();
+    });
+
     it('starts provider consent and keeps the opaque session in this browser tab', async () => {
       const locationSpy = vi.spyOn(window, 'location', 'get');
       const location = { ...window.location, href: '' };
@@ -191,6 +226,13 @@ describe('Connections Page', () => {
       expect(await screen.findByRole('button', { name: 'Disconnect Atlassian (Jira)' })).toBeInTheDocument();
       expect(await screen.findByText('Third-party account connected.')).toBeInTheDocument();
       expect(window.sessionStorage.getItem('oauth_connection_pending')).toBeNull();
+    });
+
+    it('does not complete an unsolicited provider return', async () => {
+      renderConnections(['/settings/connections?oauth_consent=returned']);
+      expect(await screen.findByText(/Consent was cancelled or expired/)).toBeInTheDocument();
+      expect(completeOAuthConnection).not.toHaveBeenCalled();
+      expect(screen.queryByText('Third-party account connected.')).not.toBeInTheDocument();
     });
 
     it('completes a return only once when React replays mount effects', async () => {

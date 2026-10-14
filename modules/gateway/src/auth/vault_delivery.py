@@ -67,7 +67,9 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.shared.config import get_settings
 from src.shared.models.vault import CredentialValidationEvidence, CredentialWorkspaceDelegation, UserCredential
+from src.shared.services.github_pat_migration import github_pat_retired
 from src.shared.services.secrets_manager import SecretsManagerHelper
 
 from .operation_contract import identity_contract
@@ -390,6 +392,8 @@ async def authorize_delivery(
 
     if _expired(credential, moment):
         raise DeliveryRefusedError(_REVOKED)
+    if await github_pat_retired(session, credential, grace_days=get_settings().github_pat_grace_days, now=moment):
+        raise DeliveryRefusedError("GitHub PAT retired; connect GitHub in Settings > Credentials")
 
     return credential
 

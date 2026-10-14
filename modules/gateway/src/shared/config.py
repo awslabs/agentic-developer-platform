@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     aws_region: str = "us-east-1"
     oauth_workload_name: str = ""
     oauth_return_url: str = ""
+    github_pat_grace_days: int = Field(default=30, ge=0)
     # Tenant -> workspace -> AWS EC2 read-only validation profile. Empty grants
     # no validation capability; deployment supplies actual placement identifiers.
     credential_validation_profiles: str = "{}"

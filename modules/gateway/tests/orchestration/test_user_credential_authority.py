@@ -113,6 +113,7 @@ async def broker(session, assignment, monkeypatch):
         enforce_credential_binding=False,
         webhook_events_table="events",
         vault_raw_read_enabled=True,
+        github_pat_grace_days=30,
         vault_materialization_bucket="fixture-files",
         aws_region="us-east-1",
         vault_proxy_require_https=True,
@@ -294,17 +295,23 @@ async def test_file_materialization_retains_provider_value(broker):
         assert aws.return_value.generate_presigned_url.call_args.kwargs["ExpiresIn"] == 300
 
 
-async def test_saved_role_preserves_permissions_external_id_duration_tags_and_region(broker):
+@pytest.mark.parametrize("session_duration_seconds", [900, 1800, 3600])
+async def test_saved_role_caps_duration_and_preserves_permissions_external_id_tags_and_region(broker, session_duration_seconds):
     broker.cred.credential_type = "aws_role"
     await broker.db.commit()
     broker.sm.get_secret.return_value = json.dumps(
-        {"role_arn": ROLE, "external_id": "customer-external-id", "session_duration_seconds": 1800, "default_region": "eu-west-1"}
+        {
+            "role_arn": ROLE,
+            "external_id": "customer-external-id",
+            "session_duration_seconds": session_duration_seconds,
+            "default_region": "eu-west-1",
+        }
     )
     from tests.internal.aws_ownership_fixture import verified_role_material
 
     await verified_role_material(broker.db, broker.sm, broker.sm.get_secret.return_value)
 
-    expiry = datetime.now(UTC) + timedelta(minutes=30)
+    expiry = datetime.now(UTC) + timedelta(minutes=15)
     with patch("src.internal.sts_assume_service.boto3.client") as aws:
         aws.return_value.assume_role.return_value = {
             "Credentials": {
@@ -318,7 +325,7 @@ async def test_saved_role_preserves_permissions_external_id_duration_tags_and_re
         assert response.status_code == 200, response.text
         call = aws.return_value.assume_role.call_args.kwargs
         assert call["RoleArn"] == ROLE and call["ExternalId"] == "customer-external-id"
-        assert call["DurationSeconds"] == 1800 and call["Tags"]
+        assert call["DurationSeconds"] == 900 and call["Tags"]
         assert "Policy" not in call and "PolicyArns" not in call
         assert response.json()["region"] == "eu-west-1"
 

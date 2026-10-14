@@ -437,7 +437,7 @@ class TestAssumeRoleExternalIdRegression:
         assert params == {
             "RoleArn": "arn:aws:iam::123456789012:role/legacy",
             "RoleSessionName": "legacy-session",
-            "DurationSeconds": 3600,
+            "DurationSeconds": 900,
         }
 
     @pytest.mark.asyncio
