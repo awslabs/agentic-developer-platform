@@ -263,10 +263,51 @@ test('disconnect during a budget wait cancels its timer and does not retry', asy
 });
 
 test.each([
+  ['spend_unknown'],
+  ['budget_unavailable'],
+  ['budget_enforcement_unavailable'],
+])('a transient 503 execution_policy_refused/%s waits for the meter and forwards only the admitted response (#7711)', async (reason) => {
+  const arrivals: number[] = [];
+  const f = await fixture((req, res) => {
+    arrivals.push(Date.now());
+    req.resume();
+    req.on('end', () => {
+      if (arrivals.length === 1) {
+        res.writeHead(503, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'execution_policy_refused', reason, scope: 'flow' }));
+      } else {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"ok":true}');
+      }
+    });
+  }, { ADP_AGENT_AUTHORITY_ENABLED: 'true', ADP_BUDGET_WAIT_MAX_SECONDS: '5' });
+  try {
+    const result = await new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const request = http.request({ ...f.options, method: 'POST', headers: { 'content-type': 'application/json' } }, res => {
+        const chunks: Buffer[] = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode!, body: Buffer.concat(chunks).toString() }));
+        res.on('error', reject);
+      });
+      request.on('error', reject);
+      request.end('{"input":"test"}');
+    });
+    expect(result).toEqual({ status: 200, body: '{"ok":true}' });
+    expect(arrivals).toHaveLength(2);
+    expect(arrivals[1] - arrivals[0]).toBeGreaterThanOrEqual(900);
+    expect(f.signed).toEqual(['credential-1', 'credential-2']);
+    expect(f.logger.log).toHaveBeenCalledWith(expect.stringContaining(`waiting for budget holds (${reason}`));
+    expect(f.timers.size).toBe(0);
+  } finally { await f.close(); }
+});
+
+test.each([
   [429, 'rate_limit_exceeded', 'application/json'],
   [402, 'budget_exceeded', 'application/json'],
   [503, 'service_unavailable', 'application/json'],
   [429, 'budget_reservations_pending', 'text/plain'],
+  [503, 'execution_policy_refused', 'application/json'], // no reason: not a classified unavailability
+  [403, 'execution_policy_refused', 'application/json'],
 ])('unrecognized gateway response %i/%s/%s passes through without retry', async (status, error, contentType) => {
   let calls = 0;
   const payload = JSON.stringify({ error });
@@ -286,6 +327,24 @@ test.each([
   } finally { await f.close(); }
 });
 
+
+test.each([['policy_expired'], ['budget_exceeded'], ['membership_revoked']])(
+  'a 503 execution_policy_refused with a denied reason %s passes through without retry', async (reason) => {
+  let calls = 0;
+  const payload = JSON.stringify({ error: 'execution_policy_refused', reason, scope: 'flow' });
+  const f = await fixture((_req, res) => {
+    calls += 1;
+    res.writeHead(503, { 'content-type': 'application/json' });
+    res.end(payload);
+  }, { ADP_BUDGET_WAIT_MAX_SECONDS: '1' });
+  try {
+    const response = await responseFor(f.options);
+    expect(response.status).toBe(503);
+    expect(response.body).toBe(payload);
+    expect(calls).toBe(1);
+    expect(f.timers.size).toBe(0);
+  } finally { await f.close(); }
+});
 
 test('oversized JSON budget denial is passed through unchanged without replay', async () => {
   let calls = 0;

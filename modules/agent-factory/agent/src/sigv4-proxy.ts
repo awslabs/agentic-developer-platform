@@ -93,6 +93,10 @@ const toolsSigner = toolsTargetUrl ? new SignatureV4({
   region: gatewaySigningRegion(toolsTargetUrl.href), service: 'execute-api', sha256: Hash.bind(null, 'sha256'),
 }) : null;
 
+// 503 execution_policy_refused reasons the gateway itself classifies as unavailable
+// rather than denied (gateway model_identity.py): the meter heals within minutes.
+const RETRYABLE_POLICY_REASONS = new Set(['spend_unknown', 'budget_unavailable', 'budget_enforcement_unavailable']);
+
 const reportBudgetWait = async (remaining: number, downstream: http.ServerResponse): Promise<void> => {
   if (!progressPath || downstream.destroyed) return;
   const body = JSON.stringify({
@@ -271,7 +275,7 @@ const server = http.createServer(async (req, res) => {
       if (res.destroyed) { proxyRes.destroy(); return; }
       console.log(`[proxy] ← ${proxyRes.statusCode}`);
 
-      if (!toolsRoute && (proxyRes.statusCode === 429 || proxyRes.statusCode === 502) &&
+      if (!toolsRoute && (proxyRes.statusCode === 429 || proxyRes.statusCode === 502 || proxyRes.statusCode === 503) &&
           /\bapplication\/json\b/i.test(String(proxyRes.headers['content-type'] || ''))) {
         const chunks: Buffer[] = [];
         let length = 0;
@@ -313,7 +317,16 @@ const server = http.createServer(async (req, res) => {
             res.end(Buffer.concat(chunks));
             return;
           }
-          if (proxyRes.statusCode !== 429 || error !== 'budget_reservations_pending') {
+          // The gateway answers 503 execution_policy_refused when the flow's spend is
+          // momentarily unreadable (an in-flight pending marker during a gateway
+          // rollout) or the budget meter is unavailable. It classifies those reasons as
+          // retryable (#7711); the worker must wait for the meter to heal like it waits
+          // for pending reservations, not end the run and burn the attempt.
+          const policyReason = typeof payload?.reason === 'string' ? payload.reason : undefined;
+          const unavailablePolicy = proxyRes.statusCode === 503 && error === 'execution_policy_refused' &&
+            policyReason !== undefined && RETRYABLE_POLICY_REASONS.has(policyReason);
+          const pendingHold = proxyRes.statusCode === 429 && error === 'budget_reservations_pending';
+          if (!pendingHold && !unavailablePolicy) {
             forward(); res.end(); return;
           }
           attempt += 1;
@@ -321,7 +334,7 @@ const server = http.createServer(async (req, res) => {
           if (remaining <= 0) { exhausted(); return; }
           const backoff = Math.min(30_000, 1000 * 2 ** Math.min(attempt - 1, 5));
           const wait = Math.max(retryAfterMs(proxyRes.headers['retry-after']), backoff + Math.random() * backoff * 0.2);
-          console.log(`[proxy] waiting for budget holds (attempt ${attempt}, up to ${Math.ceil(remaining / 1000)}s remaining)`);
+          console.log(`[proxy] waiting for budget holds (${unavailablePolicy ? policyReason : 'budget_reservations_pending'}, attempt ${attempt}, up to ${Math.ceil(remaining / 1000)}s remaining)`);
           if (Date.now() >= nextProgressAt) {
             nextProgressAt = Date.now() + 60_000;
             void reportBudgetWait(remaining, res).catch(() => {
