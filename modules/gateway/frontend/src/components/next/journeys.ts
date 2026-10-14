@@ -270,6 +270,15 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     },
   ];
 
+  if (features.assistant_ui && features.crew_dashboard) {
+    setup.push({
+      id: 'runtime',
+      to: '/settings/runtime',
+      label: 'Runtime',
+      description: 'Choose between ADP assistant and permitted Crew runtimes.',
+      currentUi: true,
+    });
+  }
   if (features.connections) {
     setup.push({
       id: 'connections',

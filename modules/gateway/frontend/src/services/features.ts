@@ -9,6 +9,7 @@ import { apiClient } from './api';
 export interface FeatureFlags {
   chat: boolean;
   crew_dashboard_origin?: string;
+  crew_dashboard?: boolean;
   assistant_ui: boolean;
   knowledge: boolean;
   indexing: boolean;
@@ -48,6 +49,7 @@ export const ALL_FEATURES_ENABLED: FeatureFlags = {
   knowledge: true,
   indexing: true,
   assistant_ui: false,
+  crew_dashboard: false,
   tenant_org_links: false,
   connections: true,
   credentials: true,

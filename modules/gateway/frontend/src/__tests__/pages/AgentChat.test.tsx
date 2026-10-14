@@ -36,6 +36,14 @@ vi.mock('@/services/chatSession', async () => {
 
 vi.mock('@/services/chatMode', () => ({ readChatMode: vi.fn(), selectChatMode: vi.fn(), endChatSession: vi.fn() }));
 
+let crewEnabled = false;
+vi.mock('@/components/chat/CrewRuntimeAction', () => ({ default: () => <button>Open my Crew</button> }));
+
+vi.mock('@/hooks/useFeatures', () => ({
+  useFeatures: () => ({ assistant_ui: crewEnabled, crew_dashboard: crewEnabled,
+    crew_dashboard_origin: crewEnabled ? 'https://crew.example.test' : undefined }),
+}));
+
 /**
  * The chat socket is stubbed out. These tests are about the CREATION handoff,
  * and `useAgUiEvents` has its own suite for the streaming/refusal behaviour.
@@ -82,6 +90,16 @@ const mockEndChatSession = vi.mocked(endChatSession);
 const STORAGE_KEY = 'adp_chat_conversations';
 const ISSUED_ID = 'sess-4f2c8a1e9b7d3056fa1c2e4d6b8a0f93';
 const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+
+it('keeps Open my Crew behind the assistant and Crew feature gates', () => {
+  const page = renderPage();
+  expect(screen.queryByRole('button', { name: 'Open my Crew' })).not.toBeInTheDocument();
+  page.unmount();
+  crewEnabled = true;
+  renderPage();
+  expect(screen.getByRole('button', { name: 'Open my Crew' })).toBeInTheDocument();
+  crewEnabled = false;
+});
 
 function renderPage(activityId?: string, installationId?: string) {
   return render(

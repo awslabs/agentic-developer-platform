@@ -15,6 +15,8 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { useLocalStorage } from '@/hooks/useLocalStorage';
+import { useFeatures } from '@/hooks/useFeatures';
+import CrewRuntimeAction from '@/components/chat/CrewRuntimeAction';
 import { useAgUiEvents } from '@/hooks/useAgUiEvents';
 import { requestServerSessionId } from '@/services/chatSession';
 import { readChatMode, selectChatMode, endChatSession, type ChatSessionMode, type ChatSessionState } from '@/services/chatMode';
@@ -88,6 +90,7 @@ function createConversation(sessionId: string, title?: string): Conversation {
 // ---------------------------------------------------------------------------
 
 export default function AgentChat({ activityId, installationId }: { activityId?: string; installationId?: string }) {
+  const features = useFeatures();
   const contextPrefix = activityId ? `Regarding my activity ${activityId}: ` : installationId ? `Regarding installation ${installationId}: ` : '';
   // Persisted conversations
   const [conversations, setConversations] = useLocalStorage<Conversation[]>(STORAGE_KEY, []);
@@ -440,6 +443,8 @@ export default function AgentChat({ activityId, installationId }: { activityId?:
           <h1 className="text-sm font-medium text-gray-700 dark:text-gray-300 truncate flex-1">
             {activeConversation?.title || 'Agent Chat'}
           </h1>
+          {features.assistant_ui && features.crew_dashboard && features.crew_dashboard_origin &&
+            <CrewRuntimeAction handoffUrl={`${features.crew_dashboard_origin}/crew/handoff`} />}
 
           {activeConvId && (
             <div className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">

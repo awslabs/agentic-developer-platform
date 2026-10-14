@@ -1,0 +1,512 @@
+{
+  "version": 2,
+  "issue": 7207,
+  "updated_at": "2026-10-14T18:23:15.352Z",
+  "node_address": "cos-runtime-7197/epic-7197/dashboard/open-my-crew",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "wake",
+      "title": "Start or find the user's Crew from one click",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S13-AC01-c1",
+        "COS-S13-AC01-c-wire",
+        "COS-S13-AC01-t1"
+      ],
+      "completed": 0,
+      "total": 3
+    },
+    {
+      "id": "experience",
+      "title": "Show progress and safely open the native dashboard",
+      "status": "done",
+      "taskIds": [
+        "COS-S13-AC01-c2",
+        "COS-S13-AC01-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "restore",
+      "title": "Wait for verified state restoration before handoff",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S13-AC02-c1",
+        "COS-S13-AC02-c2",
+        "COS-S13-AC02-t1",
+        "COS-S13-AC02-t2"
+      ],
+      "completed": 0,
+      "total": 4
+    },
+    {
+      "id": "idempotency",
+      "title": "Prevent duplicate Crew executors and costly wake races",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S13-AC03-c1",
+        "COS-S13-AC03-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "policy",
+      "title": "Hide and reject disabled Crew runtime choices",
+      "status": "done",
+      "taskIds": [
+        "COS-S13-AC04-c1",
+        "COS-S13-AC04-c2",
+        "COS-S13-AC04-t1",
+        "COS-S13-AC04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "live",
+      "title": "Verify the idle-out journey after deployment",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S13-AC05-c1",
+        "COS-S13-AC05-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Clear the lint failure so required test jobs can run",
+      "status": "done",
+      "taskIds": [
+        "COS-S13-CI-ruff"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "ci-navigation",
+      "title": "Keep Runtime settings reachable in both navigation layouts",
+      "status": "in_progress",
+      "taskIds": [
+        "COS-S13-CI-navigation"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S13-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S13-AC01",
+      "title": "Admit a Crew wake without a chat turn through the existing supervisor path",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/chat-supervisor.ts",
+        "modules/gateway/src/agentauth/chat_data_routes.py"
+      ],
+      "note": "Existing blocked status preserved; no-turn admission was not changed.",
+      "planStep": {
+        "id": "wake",
+        "title": "Start or find the user's Crew from one click"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing blocked status preserved; no-turn admission was not changed."
+    },
+    {
+      "id": "COS-S13-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S13-AC01",
+      "title": "Connect authenticated ensure and status endpoints to wake and target resolution",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/proxy.py"
+      ],
+      "note": "Existing blocked status preserved. Permitted ensure still deliberately returns 503; gateway behavior was not changed.",
+      "planStep": {
+        "id": "wake",
+        "title": "Start or find the user's Crew from one click"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing blocked status preserved. Permitted ensure still deliberately returns 503; gateway behavior was not changed."
+    },
+    {
+      "id": "COS-S13-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S13-AC01",
+      "title": "Run gateway emulator tests for no-pod wake and dashboard handoff",
+      "status": "blocked",
+      "covers": [
+        "COS-S13-AC01-c1",
+        "COS-S13-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "No emulator journey or pod wake was executed.",
+      "planStep": {
+        "id": "wake",
+        "title": "Start or find the user's Crew from one click"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "No emulator journey or pod wake was executed."
+    },
+    {
+      "id": "COS-S13-AC01-c2",
+      "kind": "code",
+      "criterion": "COS-S13-AC01",
+      "title": "Open a reserved tab after polling reports the Crew ready",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/chat/OpenMyCrew.tsx",
+        "modules/gateway/frontend/src/pages/AgentChat.tsx",
+        "modules/gateway/frontend/src/services/crewDashboard.ts"
+      ],
+      "note": "Existing implementation preserved; associated mocked frontend tests passed in the full suite.",
+      "planStep": {
+        "id": "experience",
+        "title": "Show progress and safely open the native dashboard"
+      },
+      "started_at": "2026-10-14T18:23:15.352Z",
+      "finished_at": "2026-10-14T18:23:15.352Z",
+      "run_id": "821da61d-dbb3-5912-8140-64d87a9ca758",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved; associated mocked frontend tests passed in the full suite."
+    },
+    {
+      "id": "COS-S13-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S13-AC01",
+      "title": "Run frontend Vitest for startup, polling and reserved-tab navigation",
+      "status": "done",
+      "covers": [
+        "COS-S13-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/OpenMyCrew.test.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/AgentChat.test.tsx"
+      ],
+      "note": "Revalidated within 3,237 passing frontend tests on Node 22. Readiness remains mocked, not live.",
+      "planStep": {
+        "id": "experience",
+        "title": "Show progress and safely open the native dashboard"
+      },
+      "started_at": "2026-10-14T18:23:15.352Z",
+      "finished_at": "2026-10-14T18:23:15.352Z",
+      "run_id": "821da61d-dbb3-5912-8140-64d87a9ca758",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 3,237 passing frontend tests on Node 22. Readiness remains mocked, not live."
+    },
+    {
+      "id": "COS-S13-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S13-AC02",
+      "title": "Withhold ready status until checkpoint restoration is verified",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Existing blocked status preserved; generation-bound verified restoration remains unfinished.",
+      "planStep": {
+        "id": "restore",
+        "title": "Wait for verified state restoration before handoff"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing blocked status preserved; generation-bound verified restoration remains unfinished."
+    },
+    {
+      "id": "COS-S13-AC02-c2",
+      "kind": "code",
+      "criterion": "COS-S13-AC02",
+      "title": "Show restoration and sanitized synchronization failures without confusing recall health",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Existing blocked status preserved; restore/synchronization integration was not changed.",
+      "planStep": {
+        "id": "restore",
+        "title": "Wait for verified state restoration before handoff"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing blocked status preserved; restore/synchronization integration was not changed."
+    },
+    {
+      "id": "COS-S13-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S13-AC02",
+      "title": "Run emulator tests for recovering versus verified checkpoint readiness",
+      "status": "blocked",
+      "covers": [
+        "COS-S13-AC02-c1"
+      ],
+      "files": [],
+      "note": "Not run; existing blocked status preserved.",
+      "planStep": {
+        "id": "restore",
+        "title": "Wait for verified state restoration before handoff"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run; existing blocked status preserved."
+    },
+    {
+      "id": "COS-S13-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S13-AC02",
+      "title": "Run Vitest for restoration and sync failure display without early handoff",
+      "status": "blocked",
+      "covers": [
+        "COS-S13-AC02-c2"
+      ],
+      "files": [],
+      "note": "The passing full suite does not establish the unfinished synchronization-specific coverage.",
+      "planStep": {
+        "id": "restore",
+        "title": "Wait for verified state restoration before handoff"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "The passing full suite does not establish the unfinished synchronization-specific coverage."
+    },
+    {
+      "id": "COS-S13-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S13-AC03",
+      "title": "Serialize concurrent wakes and reuse the same executor generation",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Existing blocked status preserved; concurrent wake dispatch was not changed.",
+      "planStep": {
+        "id": "idempotency",
+        "title": "Prevent duplicate Crew executors and costly wake races"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Existing blocked status preserved; concurrent wake dispatch was not changed."
+    },
+    {
+      "id": "COS-S13-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S13-AC03",
+      "title": "Run gateway concurrency tests asserting one pod and identical generation",
+      "status": "blocked",
+      "covers": [
+        "COS-S13-AC03-c1"
+      ],
+      "files": [],
+      "note": "Not run; no claim of one-pod wake or generation convergence.",
+      "planStep": {
+        "id": "idempotency",
+        "title": "Prevent duplicate Crew executors and costly wake races"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run; no claim of one-pod wake or generation convergence."
+    },
+    {
+      "id": "COS-S13-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S13-AC04",
+      "title": "Reject ensure when feature or tenant target policy forbids Crew",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/crew/proxy.py"
+      ],
+      "note": "Prior verified completion preserved; gateway implementation is unchanged.",
+      "planStep": {
+        "id": "policy",
+        "title": "Hide and reject disabled Crew runtime choices"
+      },
+      "started_at": "2026-10-14T18:23:15.352Z",
+      "finished_at": "2026-10-14T18:23:15.352Z",
+      "run_id": "821da61d-dbb3-5912-8140-64d87a9ca758",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion preserved; gateway implementation is unchanged."
+    },
+    {
+      "id": "COS-S13-AC04-c2",
+      "kind": "code",
+      "criterion": "COS-S13-AC04",
+      "title": "Expose permitted runtime choices in settings and hide the action otherwise",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/features/routes.py",
+        "modules/gateway/frontend/src/pages/SettingsRuntime.tsx",
+        "modules/gateway/frontend/src/components/chat/CrewRuntimeAction.tsx",
+        "modules/gateway/frontend/src/hooks/useCrewRuntime.ts",
+        "modules/gateway/frontend/src/components/next/journeys.ts"
+      ],
+      "note": "Repaired the missing preview-navigation link using the existing assistant_ui and crew_dashboard gates. Full frontend suite passed.",
+      "planStep": {
+        "id": "policy",
+        "title": "Hide and reject disabled Crew runtime choices"
+      },
+      "started_at": "2026-10-14T18:23:15.352Z",
+      "finished_at": "2026-10-14T18:23:15.352Z",
+      "run_id": "821da61d-dbb3-5912-8140-64d87a9ca758",
+      "attempt": 1,
+      "checkpoint_note": "Repaired the missing preview-navigation link using the existing assistant_ui and crew_dashboard gates. Full frontend suite passed."
+    },
+    {
+      "id": "COS-S13-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S13-AC04",
+      "title": "Run gateway denial tests for disabled flag and disallowed runtime",
+      "status": "done",
+      "covers": [
+        "COS-S13-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_ensure.py",
+        "modules/gateway/tests/features/test_crew_dashboard_flag.py"
+      ],
+      "note": "Prior 39-test gateway result preserved; unchanged gateway code was not retested in this frontend repair.",
+      "planStep": {
+        "id": "policy",
+        "title": "Hide and reject disabled Crew runtime choices"
+      },
+      "started_at": "2026-10-14T18:23:15.352Z",
+      "finished_at": "2026-10-14T18:23:15.352Z",
+      "run_id": "821da61d-dbb3-5912-8140-64d87a9ca758",
+      "attempt": 1,
+      "checkpoint_note": "Prior 39-test gateway result preserved; unchanged gateway code was not retested in this frontend repair."
+    },
+    {
+      "id": "COS-S13-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S13-AC04",
+      "title": "Run Vitest for disabled feature, policy and runtime settings",
+      "status": "done",
+      "covers": [
+        "COS-S13-AC04-c2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/components/CrewRuntimeAction.test.tsx",
+        "modules/gateway/frontend/src/__tests__/hooks/useCrewRuntime.test.tsx",
+        "modules/gateway/frontend/src/__tests__/components/next/journeys.test.tsx"
+      ],
+      "note": "Added five navigation-gate regression cases. All 3,237 frontend tests, TypeScript, and lint passed; existing lint warnings remain.",
+      "planStep": {
+        "id": "policy",
+        "title": "Hide and reject disabled Crew runtime choices"
+      },
+      "started_at": "2026-10-14T18:23:15.352Z",
+      "finished_at": "2026-10-14T18:23:15.352Z",
+      "run_id": "821da61d-dbb3-5912-8140-64d87a9ca758",
+      "attempt": 1,
+      "checkpoint_note": "Added five navigation-gate regression cases. All 3,237 frontend tests, TypeScript, and lint passed; existing lint warnings remain."
+    },
+    {
+      "id": "COS-S13-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S13-AC05",
+      "title": "Make the merged implementation available for operator deployment",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "No merge or deployment claimed. Controller owns publication and merge; operator owns deployment.",
+      "planStep": {
+        "id": "live",
+        "title": "Verify the idle-out journey after deployment"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "No merge or deployment claimed. Controller owns publication and merge; operator owns deployment."
+    },
+    {
+      "id": "COS-S13-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S13-AC05",
+      "title": "Operator records live 20-minute idle-out restart, memory restore and dashboard timing",
+      "status": "blocked",
+      "covers": [
+        "COS-S13-AC05-c1"
+      ],
+      "files": [],
+      "note": "Operator-owned post-deployment validation remains pending; no live acceptance was performed.",
+      "planStep": {
+        "id": "live",
+        "title": "Verify the idle-out journey after deployment"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Operator-owned post-deployment validation remains pending; no live acceptance was performed."
+    },
+    {
+      "id": "COS-S13-CI-ruff",
+      "kind": "test",
+      "criterion": "Required CI: Lint",
+      "title": "Restore required gateway lint without changing test behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/features/test_crew_dashboard_flag.py"
+      ],
+      "note": "Prior repair preserved. Supplied controller evidence confirms Lint succeeded at 48e3a67133a6d36ce742e07419abcfe34d704c27.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Clear the lint failure so required test jobs can run"
+      },
+      "started_at": "2026-10-14T18:23:15.352Z",
+      "finished_at": "2026-10-14T18:23:15.352Z",
+      "run_id": "821da61d-dbb3-5912-8140-64d87a9ca758",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. Supplied controller evidence confirms Lint succeeded at 48e3a67133a6d36ce742e07419abcfe34d704c27."
+    },
+    {
+      "id": "COS-S13-CI-navigation",
+      "kind": "code",
+      "criterion": "Required CI: Frontend Unit Tests",
+      "title": "Restore gated Runtime navigation and verify frontend CI commands",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/components/next/journeys.ts",
+        "modules/gateway/frontend/src/__tests__/components/next/journeys.test.tsx"
+      ],
+      "note": "Reproduced the missing-destination failure and a new enabled-gate regression before fixing the model. Mechanical repair preserves existing route and gates. Node 22 validation: 3,237 tests passed, TypeScript passed, lint passed with existing warnings. Publication and remote CI remain controller-owned.",
+      "planStep": {
+        "id": "ci-navigation",
+        "title": "Keep Runtime settings reachable in both navigation layouts"
+      },
+      "started_at": "2026-10-14T18:23:15.352Z",
+      "finished_at": "2026-10-14T18:23:15.352Z",
+      "run_id": "821da61d-dbb3-5912-8140-64d87a9ca758",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the missing-destination failure and a new enabled-gate regression before fixing the model. Mechanical repair preserves existing route and gates. Node 22 validation: 3,237 tests passed, TypeScript passed, lint passed with existing warnings. Publication and remote CI remain controller-owned."
+    }
+  ]
+}

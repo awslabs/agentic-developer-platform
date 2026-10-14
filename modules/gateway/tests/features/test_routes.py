@@ -43,6 +43,9 @@ class TestFeaturesDefaults:
         for var in [
             "FEATURE_CHAT_ENABLED",
             "FEATURE_ASSISTANT_UI_ENABLED",
+            "FEATURE_CREW_DASHBOARD",
+            "CREW_PROXY_ENABLED",
+            "CREW_DASHBOARD_ORIGIN",
             "FEATURE_KNOWLEDGE_ENABLED",
             "FEATURE_INDEXING_ENABLED",
             "FEATURE_TENANT_ORG_LINKS_ENABLED",
@@ -69,6 +72,7 @@ class TestFeaturesDefaults:
             "features": {
                 "chat": True,
                 "assistant_ui": False,
+                "crew_dashboard": False,
                 "knowledge": True,
                 "indexing": True,
                 "tenant_org_links": False,

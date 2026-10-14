@@ -170,6 +170,10 @@ export function Navigation() {
   // (Issue #4159). Route is unchanged.
   navItems.push({ to: '/setup', label: 'CLI Setup', icon: '⚙️' });
 
+  if (features.assistant_ui && features.crew_dashboard) {
+    navItems.push({ to: '/settings/runtime', label: 'Runtime', icon: '⚙️' });
+  }
+
   // Connections page — link external services (Issue #465)
   if (features.connections) {
     navItems.push({ to: '/settings/connections', label: 'Connections', icon: '🔗' });

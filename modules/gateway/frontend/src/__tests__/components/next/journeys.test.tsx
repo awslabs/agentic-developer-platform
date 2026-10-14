@@ -175,6 +175,26 @@ describe('journey model — Issue #5080', () => {
       });
     });
 
+    it.each([
+      [false, false],
+      [true, false],
+      [false, true],
+      [true, undefined],
+      [true, true],
+    ] as const)('gates Runtime with assistant_ui=%s and crew_dashboard=%s', (assistant_ui, crew_dashboard) => {
+      const entry = journeyEntries(buildJourneys(features({ assistant_ui, crew_dashboard }), MEMBER).use)
+        .find((candidate) => candidate.id === 'runtime');
+      if (assistant_ui && crew_dashboard) {
+        expect(entry).toMatchObject({
+          to: '/settings/runtime',
+          label: 'Runtime',
+          currentUi: true,
+        });
+      } else {
+        expect(entry).toBeUndefined();
+      }
+    });
+
     it('marks the server-owned GitLab path as external, and nothing else', () => {
       // #5123: /gitlab/ is served by the backend and has no react-router route, so
       // it must be flagged for the renderers to emit a real anchor. Asserting the

@@ -67,6 +67,13 @@ async def get_features(_current_user=Depends(get_current_user)):
         "features": {
             "chat": _is_enabled("FEATURE_CHAT_ENABLED"),
             "assistant_ui": _is_enabled_strict("FEATURE_ASSISTANT_UI_ENABLED") and _is_enabled("FEATURE_CHAT_ENABLED"),
+            "crew_dashboard": (
+                _is_enabled_strict("FEATURE_CREW_DASHBOARD")
+                and _is_enabled_strict("FEATURE_ASSISTANT_UI_ENABLED")
+                and _is_enabled("FEATURE_CHAT_ENABLED")
+                and _is_enabled_strict("CREW_PROXY_ENABLED")
+                and bool(os.environ.get("CREW_DASHBOARD_ORIGIN"))
+            ),
             "knowledge": _is_enabled("FEATURE_KNOWLEDGE_ENABLED", "AGENT_CONTEXT_ENABLED"),
             "indexing": _is_enabled("FEATURE_INDEXING_ENABLED", "AGENT_CONTEXT_ENABLED"),
             "tenant_org_links": _is_enabled_strict("FEATURE_TENANT_ORG_LINKS_ENABLED"),
