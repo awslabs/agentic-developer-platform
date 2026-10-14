@@ -112,6 +112,16 @@ resource "aws_ssm_parameter" "worker_runtime_wiring" {
   })
 }
 
+variable "operations_max_turns" {
+  description = "Maximum Claude Code turns for one operations story run (ADP_OPERATIONS_MAX_TURNS on the worker). Bounded 1-999 by operations-story-entry.ts; the run still ends earlier on a verified report or a budget stop."
+  type        = number
+  default     = 150
+  validation {
+    condition     = var.operations_max_turns >= 1 && var.operations_max_turns <= 999 && floor(var.operations_max_turns) == var.operations_max_turns
+    error_message = "operations_max_turns must be an integer between 1 and 999."
+  }
+}
+
 variable "engine_operations_executor_enabled" {
   description = "Enable operations executors on the gateway, scheduled engine and new workers. Accepted node policy, release pins and deployment gates remain required."
   type        = bool
