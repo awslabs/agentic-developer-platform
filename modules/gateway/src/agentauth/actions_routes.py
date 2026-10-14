@@ -249,6 +249,73 @@ def _project_run(run: dict, *, repository_id: int) -> dict:
     }
 
 
+async def _evidence_transport(provider, binding, *, workflow: str, revision: str, token: str) -> str:
+    """How the pinned workflow definition publishes its deployment evidence.
+
+    Mirrors WorkflowProvider.definition(): `env.ADP_DEPLOYMENT_EVIDENCE_STORE`
+    selects `s3-oidc-v1` (private bucket, OIDC-signed objects) or the legacy
+    GitHub Actions artifact. The operations observer must read the same place
+    the workflow writes, or a green deployment can never become evidence.
+    """
+    path = f"/repos/{binding.repo}/contents/.github/workflows/{quote(workflow)}"
+    response = await provider.request(binding, "GET", path, token=token, max_bytes=96_000, params={"ref": revision})
+    entry = response.json()
+    content = entry.get("content") if isinstance(entry, dict) and entry.get("encoding") == "base64" else None
+    if not isinstance(content, str):
+        raise OperationRefusedError("workflow definition is unavailable")
+    try:
+        raw = base64.b64decode(content.encode("ascii").translate(None, b" \t\r\n\v\f"), validate=True)
+        document = yaml.safe_load(raw)
+    except (binascii.Error, UnicodeEncodeError, yaml.YAMLError, UnicodeDecodeError):
+        raise OperationRefusedError("workflow definition is invalid") from None
+    env = document.get("env", {}) if isinstance(document, dict) else {}
+    transport = env.get("ADP_DEPLOYMENT_EVIDENCE_STORE", "github-artifact") if isinstance(env, dict) else "github-artifact"
+    if transport not in {"github-artifact", "s3-oidc-v1"}:
+        raise OperationRefusedError("deployment evidence transport is unknown")
+    return transport
+
+
+_EVIDENCE_ACCOUNT: dict[str, str] = {}
+
+
+def _evidence_account() -> str:
+    """The platform account that owns the deployment-evidence bucket (this gateway's account)."""
+    if "id" not in _EVIDENCE_ACCOUNT:
+        import boto3
+
+        from src.shared.config import get_settings
+
+        account = boto3.client("sts", region_name=get_settings().aws_region).get_caller_identity()["Account"]
+        if not isinstance(account, str) or len(account) != 12 or not account.isdigit():
+            raise OperationRefusedError("evidence account is unavailable")
+        _EVIDENCE_ACCOUNT["id"] = account
+    return _EVIDENCE_ACCOUNT["id"]
+
+
+async def _s3_context(provider, binding, raw, *, workflow: str, revision: str, environment: str):
+    """Read and bind the context document the workflow published to S3 for this exact run."""
+    from src.orchestration.deployment_workflow_provider import WorkflowContext
+    from src.shared.config import get_settings
+
+    result = await provider.s3_evidence(
+        account=_evidence_account(),
+        environment=environment,
+        region=get_settings().aws_region,
+        repository=binding.repo,
+        repository_id=binding.provider_repository_id,
+        run_id=int(raw["id"]),
+        attempt=int(raw["run_attempt"]),
+        kind="context",
+        name=workflow,
+        workflow_path=raw["path"],
+        workflow_revision=revision,
+    )
+    if result is None:
+        return None
+    payload, digest, reference = result
+    return WorkflowContext.model_validate_json(payload), digest, reference
+
+
 async def _capture_correlated_run(request, runtime, *, execution, binding, raw, provider):
     if (
         execution.get("persona", {}).get("S") not in {"operations", "agent-codex-operations"}
@@ -293,12 +360,23 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         token=token,
         observing_push=raw.get("event") == "push",
     )
-    observed = await provider.context(binding, raw, raw["path"])
-    if observed is None:
-        return
-    context, artifact_id, digest = observed
+    transport = await _evidence_transport(provider, binding, workflow=workflow, revision=pins["definition_revision"], token=token)
+    reference = None
+    if transport == "s3-oidc-v1":
+        observed = await _s3_context(
+            provider, binding, raw, workflow=workflow, revision=pins["definition_revision"], environment=defaults.get("environment", "dev")
+        )
+        if observed is None:
+            return
+        context, digest, reference = observed
+        artifact_id = None
+    else:
+        observed = await provider.context(binding, raw, raw["path"])
+        if observed is None:
+            return
+        context, artifact_id, digest = observed
     if (
-        artifact_id is None
+        (artifact_id is None and not reference)
         or context.repository_id != binding.provider_repository_id
         or context.workflow_path != raw["path"]
         or context.run_id != raw["id"]
@@ -320,7 +398,15 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         raise OperationRefusedError("operations authority changed")
     async with get_session_factory()() as session:
         receipt_id = await record_correlated_workflow(
-            session, execution=execution, binding=binding, issued=issued, raw_run=raw, context=context, artifact_id=artifact_id, digest=digest
+            session,
+            execution=execution,
+            binding=binding,
+            issued=issued,
+            raw_run=raw,
+            context=context,
+            artifact_id=artifact_id,
+            digest=digest,
+            reference=reference,
         )
         await session.commit()
     result = {"workflow_evidence_id": receipt_id}

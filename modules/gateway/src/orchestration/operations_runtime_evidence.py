@@ -21,7 +21,7 @@ from .execution_policy import Action, CredentialScope, ResourceRef, authorize_ac
 from .execution_state import ExecutionIdentity
 from .models import OrchestrationAction, OrchestrationExecution, OrchestrationFlow, OrchestrationNode
 from .operations_repair import repair_revisions
-from .operations_workflow_evidence import CorrelatedWorkflowReceipt, current_push_head
+from .operations_workflow_evidence import CorrelatedWorkflowReceipt, context_receipt_ref, current_push_head
 from .policy_admission import load_in_force_policy
 from .review_cycle_dispatch import ReviewCycleServices
 
@@ -106,7 +106,8 @@ async def verify_operations_runtime(
             or context_receipt.claim_generation != row.claim_generation
             or context_receipt.source_revision != pins["source_revision"]
             or context_receipt.definition_revision != pins["definition_revision"]
-            or context_action.receipt_ref != f"github/actions/runs/{raw_run['id']}/artifacts/{context_receipt.context_artifact_id}"
+            or context_action.receipt_ref
+            != context_receipt_ref(raw_run["id"], context_receipt.context_artifact_id, context_receipt.context_reference)
         ):
             return None
         identity = ExecutionIdentity(binding.org_id, node.id, node.attempts, issued.plan_version, row.claim_id, row.claim_generation)
@@ -185,7 +186,7 @@ async def verify_operations_runtime(
             and run.status == "completed"
             and run.conclusion == "success"
             and run.run_attempt == raw_run["run_attempt"]
-            and run.artifact_id == context_receipt.context_artifact_id
+            and (run.artifact_id, getattr(run, "artifact_ref", None)) == (context_receipt.context_artifact_id, context_receipt.context_reference)
             and run.artifact_digest == context_receipt.context_digest
             and run.context.source_revision == pins["source_revision"]
             and run.context.workflow_revision == pins["definition_revision"]

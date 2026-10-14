@@ -830,3 +830,14 @@ async def test_no_pr_runtime_producer_reaches_evidence_conclusion(session, sessi
             runtime=SimpleNamespace(inspect=lambda *_args, **_kwargs: runtime_component),
             manifest_loader=lambda: SimpleNamespace(entries=[entry]),
         )
+
+
+def test_context_receipt_ref_names_artifact_or_s3_object():
+    from src.orchestration.operations_workflow_evidence import CorrelatedWorkflowReceipt, context_receipt_ref
+
+    assert context_receipt_ref(42, 99, None) == "github/actions/runs/42/artifacts/99"
+    assert context_receipt_ref(42, None, "s3://bucket/key?versionId=v1") == "s3://bucket/key?versionId=v1"
+    with pytest.raises(ValueError):
+        context_receipt_ref(42, None, None)
+    fields = CorrelatedWorkflowReceipt.model_fields
+    assert fields["context_artifact_id"].default is None and fields["context_reference"].default is None

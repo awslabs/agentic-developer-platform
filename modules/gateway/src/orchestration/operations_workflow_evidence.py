@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 from urllib.parse import quote
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from .accepted_node import accepted_node_contract, operational_revision_inputs
@@ -33,10 +33,29 @@ class CorrelatedWorkflowReceipt(BaseModel):
     event: Literal["push", "workflow_dispatch"] = "workflow_dispatch"
     source_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
     definition_revision: str = Field(pattern=r"^[0-9a-f]{40}$")
-    context_artifact_id: int = Field(gt=0)
+    # Exactly one of these names the verified context document: the GitHub
+    # Actions artifact id (github-artifact transport) or the immutable S3 object
+    # reference (s3-oidc-v1 transport, bucket/key/versionId).
+    context_artifact_id: int | None = Field(default=None, gt=0)
+    context_reference: str | None = Field(default=None, min_length=1, max_length=1024)
     context_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     observed_at: datetime
     valid_until: datetime
+
+    @model_validator(mode="after")
+    def _one_context_locator(self):
+        if (self.context_artifact_id is None) == (self.context_reference is None):
+            raise ValueError("exactly one of context_artifact_id or context_reference is required")
+        return self
+
+
+def context_receipt_ref(run_id, artifact_id, reference):
+    """The receipt_ref an observation action carries for its verified context document."""
+    if artifact_id is not None:
+        return f"github/actions/runs/{run_id}/artifacts/{artifact_id}"
+    if not reference:
+        raise ValueError("context reference required")
+    return reference
 
 
 async def current_push_head(provider, binding, branch):
@@ -50,7 +69,7 @@ async def current_push_head(provider, binding, branch):
     return head
 
 
-async def record_correlated_workflow(session, *, execution, binding, issued, raw_run, context, artifact_id, digest):
+async def record_correlated_workflow(session, *, execution, binding, issued, raw_run, context, artifact_id, digest, reference=None):
     invocation = execution["invocation_id"]["S"]
     workflow = raw_run["path"].removeprefix(".github/workflows/")
     pins = {name: execution.get(name, {}).get("S") for name in ("source_revision", "definition_revision", "default_branch")}
@@ -154,6 +173,7 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         source_revision=pins["source_revision"],
         definition_revision=pins["definition_revision"],
         context_artifact_id=artifact_id,
+        context_reference=reference,
         context_digest=digest,
         observed_at=now,
         valid_until=now + timedelta(hours=1),
@@ -180,6 +200,7 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
             "source_revision",
             "definition_revision",
             "context_artifact_id",
+            "context_reference",
             "context_digest",
         )
         if previous.status == "succeeded" and all(
@@ -195,7 +216,7 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         status="succeeded",
         attempt=1,
         detail=detail,
-        receipt_ref=f"github/actions/runs/{raw_run['id']}/artifacts/{artifact_id}",
+        receipt_ref=context_receipt_ref(raw_run["id"], artifact_id, reference),
     )
     session.add(action)
     await session.flush()
