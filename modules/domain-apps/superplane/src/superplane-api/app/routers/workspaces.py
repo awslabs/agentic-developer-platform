@@ -575,6 +575,7 @@ async def workspace_provider_authority(
     workspace_id: uuid.UUID,
     org_id: uuid.UUID = Depends(get_current_org),
     db: AsyncSession = Depends(get_session),
+    request: Request = None,
 ):
     """Workspace-authorized metadata; Gateway resolves live provider evidence."""
     workspace = await db.scalar(select(Workspace).where(
@@ -586,6 +587,15 @@ async def workspace_provider_authority(
         CloudAccount.id == workspace.aws_account_id, CloudAccount.org_id == org_id
     )) if workspace.aws_account_id else None
     handles = json.loads(account.adp_credential_ids_json or "[]") if account else []
+    if workspace.provisioning_operation_id:
+        from app.services.workspace_provider_reading import provisioning_credential
+
+        composition = getattr(request.app.state, "trust_composition", None) if request else None
+        if composition is None:
+            raise HTTPException(503, "Workspace provider observation is unavailable")
+        # Multiple workspaces can share one account, but their installation-owned
+        # provider credentials are bound to individual provisioning requests.
+        handles = [await provisioning_credential(composition, workspace)]
     managed = [h for h in handles if h.startswith("spda1:")]
     if managed and (len(managed) != 1 or len(handles) != 1):
         raise HTTPException(409, "Workspace provider authority is ambiguous")
