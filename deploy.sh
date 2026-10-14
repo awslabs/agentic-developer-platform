@@ -233,17 +233,8 @@ else
   echo "[dry-run] Would rewrite environments/**/*.tfvars with region=$AWS_REGION account=$ACCOUNT_ID"
 fi
 
-# Create the IAM placeholder role terraform expects (adp-dev-agent-runner-role)
-if ! aws iam get-role --role-name "adp-${ENVIRONMENT}-agent-runner-role" >/dev/null 2>&1; then
-  if [ "$DRY_RUN" = false ]; then
-    aws iam create-role --role-name "adp-${ENVIRONMENT}-agent-runner-role" \
-      --assume-role-policy-document '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"codebuild.amazonaws.com"},"Action":"sts:AssumeRole"}]}' \
-      --description "ADP CI runner role placeholder" >/dev/null 2>&1
-    ok "Created placeholder IAM role: adp-${ENVIRONMENT}-agent-runner-role"
-  fi
-else
-  ok "IAM role adp-${ENVIRONMENT}-agent-runner-role already exists"
-fi
+# No adp-<env>-agent-runner-role placeholder is created here: agent-factory's
+# runner-iam owns that name, and the platform phase tolerates its absence (#2563).
 
 # =============================================================================
 # Deploy all requested components through the checkpointed orchestrator.

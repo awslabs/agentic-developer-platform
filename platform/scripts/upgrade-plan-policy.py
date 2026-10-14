@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 import sys
 
@@ -478,6 +479,73 @@ def retained_operator_version(resource, plan, module, account):
                     for field in set(old) | set(new) if field not in permitted_metadata))
 
 
+def evals_namespace_forget(resource):
+    """Only #7651's state-only removal of the duplicate namespace owner."""
+    change = resource["change"]
+    before = change.get("before") or {}
+    metadata = before.get("metadata") or []
+    return (resource.get("address") == "kubernetes_namespace.gateway_evals"
+            and resource.get("mode") == "managed"
+            and resource.get("type") == "kubernetes_namespace"
+            and resource.get("deposed") is None
+            and change["actions"] == ["forget"] and change.get("after") is None
+            and before.get("id") == "adp-gateway-evals"
+            and len(metadata) == 1 and metadata[0].get("name") == "adp-gateway-evals"
+            and isinstance(metadata[0].get("uid"), str) and bool(metadata[0]["uid"]))
+
+
+def namespace_target(plan, account):
+    values = plan.get("variables", {})
+    environment = values.get("environment", {}).get("value")
+    region = values.get("aws_region", {}).get("value")
+    if (environment not in ("dev", "staging", "prod")
+            or not re.fullmatch(r"[0-9]{12}", account or "")
+            or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", region or "")):
+        raise ValueError("Invalid namespace migration target")
+    return environment, region
+
+
+def read_namespace_owner(plan, account):
+    """Read the platform state after its apply, without exposing its contents."""
+    environment, region = namespace_target(plan, account)
+    result = subprocess.run([
+        "aws", "s3", "cp",
+        f"s3://adp-terraform-state-{account}/{environment}/platform/terraform.tfstate",
+        "-", "--region", region, "--only-show-errors",
+    ], capture_output=True, text=True, timeout=60)
+    if result.returncode:
+        raise ValueError("Cannot read platform namespace ownership")
+    return json.loads(result.stdout)
+
+
+def platform_owns_evals_namespace(resource, plan, account, state):
+    if not evals_namespace_forget(resource) or not isinstance(state, dict):
+        return False
+    environment, region = namespace_target(plan, account)
+
+    def owned(kind, name):
+        matches = [r for r in state.get("resources", [])
+                   if r.get("mode") == "managed" and r.get("module") == "module.eks"
+                   and r.get("type") == kind and r.get("name") == name]
+        if len(matches) != 1:
+            return {}
+        instances = matches[0].get("instances", [])
+        if len(instances) != 1 or instances[0].get("deposed") is not None:
+            return {}
+        return instances[0].get("attributes") or {}
+
+    cluster = owned("aws_eks_cluster", "main")
+    namespace = owned("kubernetes_namespace", "gateway_evals")
+    metadata = namespace.get("metadata") or []
+    return (cluster.get("name") == f"adp-{environment}-eks-cluster"
+            and bool(re.fullmatch(
+                rf"arn:aws(?:-[a-z]+)*:eks:{region}:{account}:cluster/adp-{environment}-eks-cluster",
+                cluster.get("arn", "")))
+            and namespace.get("id") == "adp-gateway-evals"
+            and len(metadata) == 1 and metadata[0].get("name") == "adp-gateway-evals"
+            and metadata[0].get("uid") == resource["change"]["before"]["metadata"][0]["uid"])
+
+
 def protected_change(resource):
     change = resource["change"]
     before, after = change.get("before"), change.get("after")
@@ -541,7 +609,7 @@ def migration_rollout(resource, authorized):
             and bool(re.fullmatch('[0-9a-f]{64}', after.get('configuration', ''))))
 
 
-def evaluate(plan, module, account, migration=None, chat_retirement=None):
+def evaluate(plan, module, account, migration=None, chat_retirement=None, platform_state=None):
     actions.deletions(plan)
     allowed, blocked, protected = [], [], []
     cutover = worker_migration_plan(plan, module, account, migration)
@@ -564,6 +632,7 @@ def evaluate(plan, module, account, migration=None, chat_retirement=None):
             protected.append(resource["address"])
         if set(resource["change"]["actions"]) & {"delete", "forget"}:
             (allowed if retained_version or migration_rollout(resource, cutover)
+             or (module == "agent-factory" and platform_owns_evals_namespace(resource, plan, account, platform_state))
              or (module == 'agent-factory' and chat.permitted_deletion(resource, plan, account, chat_retirement))
              or routine(resource, module, account, plan) else blocked).append(resource["address"])
     return {"routine": allowed, "blocked": blocked, "protected": protected}
@@ -577,11 +646,16 @@ if __name__ == "__main__":
             chat_retirement = json.loads((Path(os.environ['ADP_CHAT_RETIREMENT_DIR']) / 'chat-retirement.json').read_text())
         if os.environ.get('ADP_WORKER_MIGRATION_EVIDENCE') and os.environ.get('UPGRADE_RUN_DIR'):
             migration = json.loads((Path(os.environ['UPGRADE_RUN_DIR']) / 'worker-migration.json').read_text())
-        result = evaluate(json.loads(Path(sys.argv[1]).read_text()), sys.argv[2], sys.argv[3], migration, chat_retirement)
+        plan = json.loads(Path(sys.argv[1]).read_text())
+        actions.deletions(plan)
+        platform_state = None
+        if sys.argv[2] == "agent-factory" and any(evals_namespace_forget(r) for r in plan["resource_changes"]):
+            platform_state = read_namespace_owner(plan, sys.argv[3])
+        result = evaluate(plan, sys.argv[2], sys.argv[3], migration, chat_retirement, platform_state)
         if result["protected"]:
             sys.exit("Upgrade would change protected infrastructure, account settings, credentials, worker admission or installation mappings: " + ", ".join(result["protected"]))
         for address in result["routine"]:
             print("Routine deployment replacement: " + address, file=sys.stderr)
         print("\n".join(result["blocked"]))
-    except (ValueError, KeyError, TypeError, OSError, IndexError):
+    except (ValueError, KeyError, TypeError, OSError, IndexError, subprocess.TimeoutExpired):
         sys.exit("Cannot validate Terraform upgrade plan")
