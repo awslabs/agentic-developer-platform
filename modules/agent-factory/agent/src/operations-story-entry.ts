@@ -54,8 +54,14 @@ export async function main(): Promise<void> {
     console.error(`Operations story result subtype: ${outcome || 'none'}`);
     throw new Error('Operations story did not complete');
   }
-  if (!report || Buffer.byteLength(report) > REPORT_LIMIT_BYTES) throw new Error('Operations report missing or too large');
-  writeFileSync(process.env.ADP_OPERATIONS_REPORT_FILE, JSON.stringify({ report }), { mode: 0o600 });
+  if (!report) {
+    // A success result with no final text still happened: say so instead of
+    // discarding the whole run as "unknown".
+    report = `Operations story ended with a success result but no final text. Last assistant text: ${lastAssistantText}`;
+  }
+  const size = Buffer.byteLength(report);
+  if (size > REPORT_LIMIT_BYTES) console.error(`Operations report truncated from ${size} to ${REPORT_LIMIT_BYTES} bytes`);
+  writeFileSync(process.env.ADP_OPERATIONS_REPORT_FILE, JSON.stringify({ report: bounded(report) }), { mode: 0o600 });
 }
 
 const REPORT_LIMIT_BYTES = 12000;
@@ -84,7 +90,10 @@ function extractAssistantText(message: { message?: { content?: unknown } }): str
     .join('\n');
 }
 
-if (require.main === module) main().catch(() => {
-  console.error('Operations story did not complete with verified tools and a bounded report.');
+if (require.main === module) main().catch((error: unknown) => {
+  // Name the cause: a fixed line hid whether the SDK threw, the result was not a
+  // success, or the report could not be written.
+  const reason = error instanceof Error ? error.message : String(error);
+  console.error(`Operations story did not complete with verified tools and a bounded report: ${reason.slice(0, 500)}`);
   process.exitCode = 1;
 });

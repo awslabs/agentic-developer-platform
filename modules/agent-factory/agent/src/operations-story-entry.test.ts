@@ -125,3 +125,35 @@ it('sizes the turn budget for the persona loop and rejects nonsense overrides', 
   expect(() => operationsMaxTurns('0')).toThrow('Invalid ADP_OPERATIONS_MAX_TURNS');
   expect(() => operationsMaxTurns('abc')).toThrow('Invalid ADP_OPERATIONS_MAX_TURNS');
 });
+
+
+it('keeps an oversized success report by truncating it instead of failing the run', async () => {
+  const previousEnv = process.env;
+  const directory = mkdtempSync(join(tmpdir(), 'operations-story-'));
+  const reportPath = join(directory, 'report.json');
+  const mockQuery = query as jest.Mock;
+  const long = 'evidence '.repeat(3000); // ~27 KB, far beyond the 12 KB receipt bound
+  mockQuery.mockImplementation(async function* () {
+    yield { type: 'result', subtype: 'success', result: long };
+  });
+  process.env = {
+    ...previousEnv,
+    ADP_ENGINE_OPERATIONS_STORY: 'true',
+    AGENT_TYPE: 'operations',
+    ADP_RULES_DIR: join(__dirname, '..', '..', 'rules'),
+    ADP_OPERATIONS_STORY_CONTEXT: JSON.stringify({ title: 'Run the approved wave', workflows: ['deploy.yml'] }),
+    ISSUE_NUMBER: '12',
+    ADP_OPERATIONS_REPORT_FILE: reportPath,
+    WORK_DIR: directory,
+  };
+  try {
+    await main();
+    const { report } = JSON.parse(readFileSync(reportPath, 'utf8'));
+    expect(Buffer.byteLength(report)).toBeLessThanOrEqual(12000);
+    expect(report.endsWith('...')).toBe(true);
+    expect(report.startsWith('evidence evidence')).toBe(true);
+  } finally {
+    process.env = previousEnv;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
