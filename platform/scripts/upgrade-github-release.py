@@ -13,8 +13,8 @@ from urllib.parse import quote
 REPOSITORY = 'aws-e/adp'
 
 
-def run(command, *, cwd=None):
-    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True)
+def run(command, *, cwd=None, umask=-1):
+    result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, umask=umask)
     if result.returncode:
         raise RuntimeError(f'{command[0]} failed while resolving/preparing the release. '
                            'Check GitHub authentication (gh auth status), repository access and the release tag.')
@@ -72,7 +72,10 @@ def upgrade(args):
     fetched = run(['git', 'rev-parse', 'FETCH_HEAD^{commit}'], cwd=source)
     if fetched != sha:
         raise ValueError('Release tag changed during download; refusing to deploy. Retry after reviewing the release.')
-    run(['git', 'checkout', '--quiet', '--detach', sha], cwd=source)
+    # The enclosing mkdtemp directory stays private (0700). Public source and
+    # build artifacts need standard modes for non-root containers and Lambda;
+    # do not inherit an operator's 0077 mask into their deployment packages.
+    run(['git', 'checkout', '--quiet', '--detach', sha], cwd=source, umask=0o022)
     script = source / 'platform/scripts/deploy-all.sh'
     if not script.is_file():
         raise ValueError('This release does not contain deploy-all.sh')
@@ -117,7 +120,7 @@ def upgrade(args):
                 receipt['failed_stage'] = 'bootstrap'
                 receipt['exit_code'] = result.returncode
                 return result.returncode if result.returncode >= 0 else 128 - result.returncode
-        result = subprocess.run(['bash', str(script), *flags], cwd=source, env=child_env)
+        result = subprocess.run(['bash', str(script), *flags], cwd=source, env=child_env, umask=0o022)
         receipt['status'] = 'complete' if result.returncode == 0 else 'failed'
         receipt['exit_code'] = result.returncode
         return result.returncode if result.returncode >= 0 else 128 - result.returncode
