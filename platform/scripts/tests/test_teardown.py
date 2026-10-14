@@ -293,6 +293,21 @@ class TeardownTests(unittest.TestCase):
                 self.run.stage('gateway', 'lambda-functions', lambda k: k == 'aws_lambda_function')
             apply.assert_not_called()
 
+    def test_platform_kubernetes_stage_allows_nodegroups_but_keeps_cluster_access(self):
+        data = state(('kubernetes_config_map', 'cni', {'id': 'kube-system/cni'}))
+        self.run.states['platform'] = data
+        rows = [change('aws_eks_node_group', 'gvisor')]
+        with patch.object(self.run, 'tf', return_value=json.dumps(data)), \
+             patch.object(self.run, 'plan', return_value=('plan', rows)), \
+             patch.object(self.run, 'apply') as apply:
+            self.run.stage('platform', 'kubernetes', lambda k: k.startswith('kubernetes_'))
+            apply.assert_called_once_with('platform', 'plan')
+            for kind in ('aws_eks_cluster', 'aws_eks_access_entry', 'aws_eks_access_policy_association', 'aws_eks_addon'):
+                rows[:] = [change(kind, 'protected')]
+                with self.assertRaisesRegex(t.TeardownError, 'execution/access'):
+                    self.run.stage('platform', 'kubernetes', lambda k: k.startswith('kubernetes_'))
+            self.assertEqual(apply.call_count, 1)
+
     def test_pending_lambda_eni_keeps_roles_and_checkpoint_for_retry(self):
         self.run.states['gateway'] = state(('aws_lambda_function', 'tick', {
             'role': 'arn:role/tick', 'vpc_config': [{'security_group_ids': ['sg-1'], 'subnet_ids': ['subnet-1']}]}))

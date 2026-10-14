@@ -638,7 +638,12 @@ class Run:
                             or aws('lambda', 'get-function-configuration', '--function-name', before['arn'],
                                    absent=('ResourceNotFoundException',)) is not None):
                         raise TeardownError(f'{label} unexpectedly includes execution/access dependencies')
+                # A managed node group may depend on module-owned Kubernetes
+                # objects (the gVisor group depends on the EKS module). It can
+                # be removed with those objects after consumer teardown; keep
+                # the control plane, addons and operator access until later.
                 if (resource['type'].startswith('aws_eks_')
+                        and not (phase == 'platform' and resource['type'] == 'aws_eks_node_group')
                         or phase not in self.lambda_cleaned and (
                             resource['type'] == 'aws_iam_role' and before.get('arn') in roles
                             or resource['type'] in ('aws_iam_role_policy', 'aws_iam_role_policy_attachment')
