@@ -1,0 +1,112 @@
+"""A CI-only required-checks snapshot must not veto the reviewer's complete verdict for the same head (#7639)."""
+
+import json
+from dataclasses import dataclass
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from src.orchestration import merge_review
+from src.orchestration.review_cycle import CycleBlockedError
+
+HEAD = "2c3fbe446e51a1c2ec0f99a57be28c903c8f40f6"
+REVIEWER = "b9a43edf-16fc-5cc3-aade-ecae3eb113e9"
+AUTHOR = "orch:b3029f03-46cd-5bd8-947f-5148062c492e"
+
+
+def _row(row_id, *, complete, findings, artifact="s3://bucket/review.json#sha256=" + "a" * 64):
+    cycle = {"author_run_id": AUTHOR, "reviewer_run_id": REVIEWER, "findings": findings}
+    return SimpleNamespace(
+        id=row_id,
+        artifact_ref=artifact,
+        detail={
+            "cycle_input": json.dumps(cycle),
+            "reviewed_head_sha": HEAD,
+            "complete_review": "true" if complete else "false",
+            "publication_outstanding": "false",
+            "verdict": "approve" if complete else "request-changes",
+        },
+    )
+
+
+def _ci_finding(state="failed"):
+    summary = {
+        "source": "required-checks",
+        "summary": "Canonical CI observation",
+        "evidence": {"state": state, "checks": [{"name": "Agent control tests", "state": "failure"}]},
+    }
+    return {"finding_id": "delivery-blocked", "severity": "blocking", "disposition": "open", "stage": "functional", "summary": json.dumps(summary)}
+
+
+def test_ci_observation_only_recognises_the_harness_snapshot_shape():
+    assert merge_review.ci_observation_only(_row(1, complete=False, findings=[_ci_finding()]).detail)
+    assert not merge_review.ci_observation_only(_row(2, complete=False, findings=[]).detail)
+    defect = {"finding_id": "null-deref", "severity": "blocking", "disposition": "open", "summary": "crash"}
+    assert not merge_review.ci_observation_only(_row(3, complete=False, findings=[_ci_finding(), defect]).detail)
+    assert not merge_review.ci_observation_only({"cycle_input": "not json"})
+
+
+@dataclass
+class Evidence:
+    is_complete_review: bool = True
+    publication_blockers: tuple = ()
+    artifact_ref: str | None = None
+
+
+class Session:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def scalars(self, _query):
+        return SimpleNamespace(all=lambda: list(self.rows))
+
+
+def _context():
+    return SimpleNamespace(execution=SimpleNamespace(id="exec-1"), identity=SimpleNamespace())
+
+
+def _patch(monkeypatch):
+    monkeypatch.setattr(merge_review, "read_review_document", lambda *a, **k: {"document": True})
+    monkeypatch.setattr(merge_review, "parse_review_result", lambda document: SimpleNamespace())
+    monkeypatch.setattr(merge_review, "_head_bound_refs", lambda result: [])
+    monkeypatch.setattr(merge_review, "current_author_run", AsyncMock(return_value=AUTHOR))
+    monkeypatch.setattr(merge_review, "validate_review_result", lambda document, **kwargs: Evidence())
+    monkeypatch.setattr(merge_review, "require_verified_state", lambda evidence: None)
+
+
+async def _load(rows):
+    return await merge_review.load_merge_review(
+        Session(rows),
+        context=_context(),
+        node=SimpleNamespace(org_id="org", flow_id="flow"),
+        binding=SimpleNamespace(run_id=AUTHOR),
+        reviewer_run_id=REVIEWER,
+        raw_execution={"current_attempt": {"N": "1"}},
+        head_sha=HEAD,
+    )
+
+
+@pytest.mark.asyncio
+async def test_newer_ci_snapshot_does_not_hide_the_complete_review_of_the_same_head(monkeypatch):
+    _patch(monkeypatch)
+    rows = [_row("ci", complete=False, findings=[_ci_finding()]), _row("approve", complete=True, findings=[])]
+    evidence = await _load(rows)
+    assert evidence.artifact_ref == rows[1].artifact_ref
+
+
+@pytest.mark.asyncio
+async def test_ci_snapshot_without_any_complete_review_still_reads_incomplete(monkeypatch):
+    _patch(monkeypatch)
+    with pytest.raises(CycleBlockedError) as blocked:
+        await _load([_row("ci", complete=False, findings=[_ci_finding()])])
+    assert blocked.value.reason == "review_incomplete"
+
+
+@pytest.mark.asyncio
+async def test_a_reviewer_defect_still_blocks_even_with_an_older_approval(monkeypatch):
+    _patch(monkeypatch)
+    defect = {"finding_id": "null-deref", "severity": "blocking", "disposition": "open", "summary": "crash"}
+    with pytest.raises(CycleBlockedError) as blocked:
+        await _load([_row("defect", complete=False, findings=[defect]), _row("approve", complete=True, findings=[])])
+    assert blocked.value.reason == "review_incomplete"

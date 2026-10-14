@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 from dataclasses import replace
@@ -23,6 +24,36 @@ from .review_cycle_dispatch import current_author_run
 from .review_evidence import _head_bound_refs, parse_review_result, require_verified_state, validate_review_result
 
 MAX_REVIEW_BYTES = 8 * 1024 * 1024
+logger = logging.getLogger(__name__)
+
+
+def ci_observation_only(detail: dict) -> bool:
+    """True when a review row's findings are only the harness's required-checks snapshot.
+
+    The reviewer harness records the merge controller's canonical CI observation of
+    the inspected head as one blocking finding (`finding_id` `delivery-blocked`,
+    `source` `required-checks`). That is CI state at an instant, not a reviewer
+    judgement: the merge controller re-observes the same head's checks live before
+    any merge or delivery record. Such a row must therefore not veto an earlier
+    complete review of the exact same head once the check has gone green (#7639).
+    """
+    try:
+        cycle = json.loads(detail.get("cycle_input", "{}"))
+    except (TypeError, ValueError):
+        return False
+    findings = cycle.get("findings") if isinstance(cycle, dict) else None
+    if not isinstance(findings, list) or not findings:
+        return False
+    for finding in findings:
+        if not isinstance(finding, dict) or finding.get("finding_id") != "delivery-blocked":
+            return False
+        try:
+            observation = json.loads(finding.get("summary") or "")
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(observation, dict) or observation.get("source") != "required-checks":
+            return False
+    return True
 
 
 def read_review_document(reference, *, org_id, reviewer_run_id, attempt, storage=None):
@@ -73,12 +104,19 @@ async def load_merge_review(session, *, context, node, binding, reviewer_run_id,
     )
     if len(rows) > 100:
         raise CycleBlockedError("review_history_limit")
+    ci_snapshot_skipped = False
     for row in rows:
         detail = row.detail or {}
         cycle = json.loads(detail.get("cycle_input", "{}"))
         if cycle.get("reviewer_run_id") != reviewer_run_id or detail.get("reviewed_head_sha") != head_sha:
             continue
         if detail.get("complete_review") != "true" or detail.get("publication_outstanding") == "true" or not row.artifact_ref:
+            if ci_observation_only(detail):
+                # Look past a CI-only snapshot to the reviewer's own verdict for this
+                # head; the controller still requires the live checks to be green.
+                logger.info("merge review: skipping required-checks snapshot for head %s (row %s)", head_sha, row.id)
+                ci_snapshot_skipped = True
+                continue
             raise CycleBlockedError("review_incomplete")
         document = await asyncio.to_thread(
             read_review_document,
@@ -107,4 +145,6 @@ async def load_merge_review(session, *, context, node, binding, reviewer_run_id,
         if not evidence.is_complete_review or evidence.publication_blockers:
             raise CycleBlockedError("review_incomplete")
         return replace(evidence, artifact_ref=row.artifact_ref)
+    if ci_snapshot_skipped:
+        raise CycleBlockedError("review_incomplete")
     raise CycleBlockedError("fresh_verified_review_missing")
