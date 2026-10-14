@@ -337,3 +337,19 @@ async def test_aged_unsettled_reservation_still_reads_as_unknown(ledger):
     ledger.clock[0] += 86401
     assert await ledger.store.snapshot(ledger.flow) is None
     assert await ledger.store.reserve("second", Decimal(2), [ledger.flow]) is None  # unavailable, not a cap wait
+
+
+async def test_aged_retained_failed_bound_no_longer_blocks_the_meter(ledger):
+    # A retained failed bound is a known upper bound: counted while live, ignored
+    # once it ages out. Gateway rollouts interrupt model streams and leave these
+    # markers behind; three of them froze the tools flow with budget_unavailable
+    # after their TTL passed (2026-10-14).
+    assert (await request(ledger, request_id="first")).status == 200
+    await ledger.store.mark_unknown("first", ledger.flow)
+    assert await ledger.store.retain_failed_bound("first", ledger.flow)
+    assert (await ledger.store.snapshot(ledger.flow)).total_usd == QUOTE
+    ledger.clock[0] += 86401
+    snapshot_after = await ledger.store.snapshot(ledger.flow)
+    assert snapshot_after is not None and snapshot_after.total_usd == Decimal(0)
+    assert (await ledger.store.reserve("second", Decimal(2), [ledger.flow])).admitted
+    assert "bounded:first" not in await ledger.client.hgetall(ledger.flow.key())

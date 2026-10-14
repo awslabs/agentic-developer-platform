@@ -140,20 +140,18 @@ for i = 1, #KEYS do
             if string.sub(field, 1, 8) == 'pending:' then
                 pending_requests[string.sub(field, 9)] = true
                 unsettled[string.sub(field, 9)] = true
-            elseif string.sub(field, 1, 8) == 'bounded:' then
-                unsettled[string.sub(field, 9)] = true
             end
         end
         for j = 1, #entries, 2 do
             local field, value = entries[j], entries[j + 1]
             local split = string.find(value, ':')
             if field ~= '__initialized__' and tonumber(string.sub(value, split + 1)) <= now then
-                -- An expired marker, or an expired reservation whose outcome is
-                -- still unsettled, is unknown usage: unavailable, never a
-                -- retryable cap wait. A settled reservation that merely aged
-                -- past its TTL window is pruned on the next write and ignored.
-                local prefix = string.sub(field, 1, 8)
-                if prefix == 'pending:' or prefix == 'bounded:' or unsettled[field] then return {-1, i} end
+                -- An expired pending marker, or an expired reservation whose
+                -- outcome is still pending, is unknown usage: unavailable, never
+                -- a retryable cap wait. A retained failed bound is a known upper
+                -- bound (counted while live), so like a settled reservation it is
+                -- pruned on the next write and ignored once it ages out.
+                if string.sub(field, 1, 8) == 'pending:' or unsettled[field] then return {-1, i} end
             end
         end
     end
@@ -504,7 +502,7 @@ class ReservationStore:
                 # The anchor's deadline is bookkeeping, not an expiry: the hash TTL
                 # governs the meter's lifetime (mirrors the Lua gate).
                 return None
-            unsettled = {field.split(":", 1)[1] for field in entries if field.startswith(("pending:", "bounded:"))}
+            unsettled = {field.split(":", 1)[1] for field in entries if field.startswith("pending:")}
             total = Decimal(0)
             pending = False
             for field, value in entries.items():
@@ -515,9 +513,10 @@ class ReservationStore:
                 if not cost.is_finite() or cost < 0:
                     return None
                 if float(deadline) <= now:
-                    # Unknown usage stays unavailable; a settled reservation that
-                    # aged past its TTL window is ignored (pruned on the next write).
-                    if field.startswith(("pending:", "bounded:", "unbounded:")) or field in unsettled:
+                    # Unknown usage stays unavailable; a settled reservation or a
+                    # retained failed bound (a known upper bound) that aged past its
+                    # TTL window is ignored (pruned on the next write).
+                    if field.startswith(("pending:", "unbounded:")) or field in unsettled:
                         return None
                     continue
                 total += cost
