@@ -22,11 +22,13 @@ Phase 6 additions (issue #1461):
 """
 
 import base64
+import csv
+import io
 import json
 import logging
 import os
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import boto3
@@ -115,7 +117,19 @@ class ActivityService:
         self._dynamodb = dynamodb_resource or boto3.resource("dynamodb", region_name=os.environ.get("AWS_REGION", "us-east-1"))
         self._table = self._dynamodb.Table(self._table_name)
 
-    def record_tool_call(self, *, receipt_id: str, user_id: str, tenant_id: str, tool: str, estimated_cost_usd: Decimal, run_id: str | None) -> None:
+    def record_tool_call(
+        self,
+        *,
+        receipt_id: str,
+        user_id: str,
+        tenant_id: str,
+        tool: str,
+        estimated_cost_usd: Decimal,
+        run_id: str | None,
+        task_id: str | None = None,
+        story_id: str | None = None,
+        team_id: str | None = None,
+    ) -> None:
         item = {
             "event_id": f"tool#{receipt_id}",
             "arrived_at": datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
@@ -126,11 +140,85 @@ class ActivityService:
             "topic": tool.replace("___", ".", 1),
             "tool_name": tool,
             "receipt_id": receipt_id,
+            "call_id": receipt_id,
             "estimated_cost_usd": estimated_cost_usd,
         }
         if run_id:
             item["run_id"] = run_id
+        if team_id:
+            item["team_id"] = team_id
+        if task_id:
+            item["task_id"] = task_id
+        if story_id:
+            item["story_id"] = story_id
         self._table.put_item(Item=item, ConditionExpression="attribute_not_exists(event_id)")
+
+    def export_tool_calls(self, *, tenant_id: str, since: date, until: date, format: str) -> bytes:
+        if until < since:
+            raise ValueError("end date precedes start date")
+        if format not in {"csv", "parquet"}:
+            raise ValueError("unsupported export format")
+        fields = (
+            "call_id",
+            "task_id",
+            "story_id",
+            "tenant_id",
+            "user_id",
+            "team_id",
+            "tool",
+            "estimated_cost_usd",
+            "receipt_id",
+            "run_id",
+            "occurred_at",
+            "decision",
+        )
+        rows = []
+        query = {
+            "IndexName": "tenant-index",
+            "KeyConditionExpression": Key("tenant_id").eq(tenant_id)
+            & Key("arrived_at").between(
+                f"{since.isoformat()}T00:00:00.000Z",
+                f"{until.isoformat()}T23:59:59.999Z",
+            ),
+            "FilterExpression": Attr("channel").eq("tool") & Attr("status").eq("tool_authorized"),
+        }
+        while True:
+            page = self._table.query(**query)
+            for item in page.get("Items", []):
+                rows.append(
+                    {
+                        "call_id": item.get("call_id") or item.get("receipt_id"),
+                        "task_id": item.get("task_id"),
+                        "story_id": item.get("story_id"),
+                        "tenant_id": item["tenant_id"],
+                        "user_id": item["user_id"],
+                        "team_id": item.get("team_id"),
+                        "tool": item["tool_name"],
+                        "estimated_cost_usd": item.get("estimated_cost_usd"),
+                        "receipt_id": item["receipt_id"],
+                        "run_id": item.get("run_id"),
+                        "occurred_at": item["arrived_at"],
+                        "decision": "allow",
+                    }
+                )
+            if "LastEvaluatedKey" not in page:
+                break
+            query["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+
+        if format == "csv":
+            stream = io.StringIO(newline="")
+            writer = csv.DictWriter(stream, fieldnames=fields)
+            writer.writeheader()
+            writer.writerows(rows)
+            return stream.getvalue().encode("utf-8")
+
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        schema = pa.schema([pa.field(name, pa.decimal128(20, 10) if name == "estimated_cost_usd" else pa.string()) for name in fields])
+        stream = io.BytesIO()
+        pq.write_table(pa.Table.from_pylist(rows, schema=schema), stream)
+        return stream.getvalue()
 
     def query_by_user(
         self,

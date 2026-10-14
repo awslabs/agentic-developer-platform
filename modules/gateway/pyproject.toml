@@ -46,6 +46,7 @@ dependencies = [
     # modules (issue #5039) also import it; a runtime dep covers them too.
     "pyyaml>=6.0",
     "websockets==17.1",
+    "pyarrow==23.0.1",
 ]
 
 [project.optional-dependencies]

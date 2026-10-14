@@ -138,7 +138,7 @@ async def tools_authorize(
     require_facade(request)
     bearer = bool(request.headers.getlist("x-adp-user-authorization"))
     crew = bool(request.headers.getlist("x-adp-chat-capability"))
-    run_id = workload_id = run_expires_at = None
+    run_id = workload_id = run_expires_at = task_id = story_id = None
     if crew and bearer:
         raise HTTPException(403, "ambiguous tool identity")
     if bearer:
@@ -156,7 +156,13 @@ async def tools_authorize(
     else:
         context = await authenticate_workload(request, runtime)
         caller, grant = context[1], context[3]
+        execution = context[2]
         run_id, workload_id, run_expires_at = caller.invocation_id, context[0].uid, int(grant.expires_at.timestamp())
+        task_id = execution.get("task_id", {}).get("S")
+        repo = execution.get("repo", {}).get("S")
+        issue = execution.get("issue_number", {}).get("N")
+        if repo and issue:
+            story_id = f"{repo}#{issue}"
         tenant_id, human_id = caller.tenant_id, grant.authority.human_id
         user = await db.scalar(select(User).where(User.id == human_id, User.org_id == tenant_id))
         if user is None or user.user_kind != "human" or user.is_shadow:
@@ -321,9 +327,12 @@ async def tools_authorize(
                 receipt_id=receipt_id,
                 user_id=human_id,
                 tenant_id=tenant_id,
+                team_id=team_id,
                 tool=body.tool,
                 estimated_cost_usd=estimated_cost,
                 run_id=run_id,
+                task_id=task_id,
+                story_id=story_id,
             )
         except (ClientError, BotoCoreError):
             raise HTTPException(503, "tool activity unavailable") from None

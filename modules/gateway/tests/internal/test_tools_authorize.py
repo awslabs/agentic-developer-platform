@@ -38,7 +38,7 @@ def decision_api(monkeypatch):
     caller = SimpleNamespace(tenant_id="tenant-one", invocation_id="run-one")
     grant = SimpleNamespace(authority=SimpleNamespace(org_id="tenant-one", human_id=HUMAN), expires_at=datetime.now(UTC) + timedelta(minutes=5))
     runtime = SimpleNamespace(
-        authenticate=Mock(return_value=(SimpleNamespace(uid="pod-one"), caller, object(), grant)),
+        authenticate=Mock(return_value=(SimpleNamespace(uid="pod-one"), caller, {}, grant)),
         validate_flow=AsyncMock(),
         store=SimpleNamespace(table="authority", client=object()),
     )
@@ -174,10 +174,37 @@ def test_verified_run_receives_only_server_resolved_principal(decision_api):
         receipt_id=reply.json()["receipt_id"],
         user_id=HUMAN,
         tenant_id="tenant-one",
+        team_id="team-one",
         tool=BODY["tool"],
         estimated_cost_usd=Decimal("0.05"),
         run_id="run-one",
+        task_id=None,
+        story_id=None,
     )
+
+
+def test_verified_execution_binds_only_its_own_task_and_story(decision_api):
+    client, runtime, _, _, _, _ = decision_api
+    pod, caller, _, grant = runtime.authenticate.return_value
+    runtime.authenticate.return_value = (
+        pod,
+        caller,
+        {"task_id": {"S": "tsk-verified"}, "repo": {"S": "example/project"}, "issue_number": {"N": "123"}},
+        grant,
+    )
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers=HEADERS)
+    assert reply.status_code == 200
+    assert client.app.state.tool_activity_recorder.call_args.kwargs["task_id"] == "tsk-verified"
+    assert client.app.state.tool_activity_recorder.call_args.kwargs["story_id"] == "example/project#123"
+
+
+def test_laptop_call_does_not_invent_a_task_or_story(decision_api, monkeypatch):
+    client, _, _, _, _, _ = decision_api
+    bearer_identity(monkeypatch)
+    reply = client.post("/internal/v1/tools/authorize", json=BODY, headers={"x-adp-user-authorization": "Bearer signed-login"})
+    assert reply.status_code == 200
+    assert client.app.state.tool_activity_recorder.call_args.kwargs["task_id"] is None
+    assert client.app.state.tool_activity_recorder.call_args.kwargs["story_id"] is None
 
 
 def test_tool_rate_limit_rejects_before_budget_reservation(decision_api, monkeypatch):

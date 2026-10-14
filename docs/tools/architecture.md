@@ -684,11 +684,30 @@ settled provider charge are stored in that row. Denials do not write these appro
 neither admission nor its receipt proves provider completion. These are source-level behaviors;
 deployment and visible L2 activity require the protected release and tools live evaluation.
 
-**Target [TLS-S10, TLS-S18].** Link authorization, durable denial and provider operation receipts
-and export lineage (`call_id`, `task_id`, `story_id` where known) per
+**Current repository export [TLS-S18; deployment not yet verified].** The gateway assigns each
+approved tool authorization a `call_id` equal to its authorization `receipt_id`, retaining the
+verified user, tenant and team and the configured tool cost ceiling as `estimated_cost_usd`.
+Only a task ID present in the gateway-verified execution is retained; where that execution has
+both a repository and issue number, `story_id` is `repository#issue`. An unbound laptop call
+has no fabricated Task or Story. The tenant-index export projects these authorized-call rows
+as CSV or Parquet using the call and task identifiers in
 [`docs/engineering-insights/lineage-schema.md`](../engineering-insights/lineage-schema.md) §3.4–3.5.
-AgentCore Gateway pricing is negligible against provider and model spend
-($0.005 / 1,000 invocations, $0.025 / 1,000 searches).
+
+`GET /admin/tool-calls/export` requires inclusive UTC `since` and `until` dates (`YYYY-MM-DD`),
+accepts `format=csv` (default) or `format=parquet`, and optionally accepts `tenant_id` only
+within the caller's `activity:read_all` scope. An org admin is limited to their organization;
+a platform admin may select another authorized tenant. The returned columns are `call_id`,
+`task_id`, `story_id`, `tenant_id`, `user_id`, `team_id`, `tool`, `estimated_cost_usd`,
+`receipt_id`, `run_id`, `occurred_at` and `decision` (`allow`). Unknown bindings are blank
+in CSV or null in Parquet. Empty days return a valid header/schema. A reversed date range
+returns 400, invalid dates or formats return 422, and unreadable activity storage returns 503
+instead of an empty success. Export values are authorization estimates, **not** measured tool
+usage, reconciled provider cost, or proof a provider operation completed. AgentCore Gateway
+rates are $0.005 per 1,000 invocations and $0.025 per 1,000 searches, plus provider charges;
+these separate rates are not included in `estimated_cost_usd`.
+
+**Target [TLS-S10].** Link authorization, durable denial and provider operation receipts
+so the export can eventually distinguish completed operations and reconciled cost from estimates.
 
 Authorization audit receipts and execution/operation receipts have different purposes. The former records
 the gateway's decision; the latter records durable dispatch, outcome, artifact and cleanup state (§5).

@@ -1,0 +1,391 @@
+{
+  "version": 2,
+  "issue": 7269,
+  "updated_at": "2026-10-14T22:38:33.151Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w5-governance/tls-s18",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "lineage",
+      "title": "Record attributable tool calls without inventing execution or billing facts",
+      "status": "done",
+      "taskIds": [
+        "TLS-S18-AC01-c1",
+        "TLS-S18-AC01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "export",
+      "title": "Let authorized users export a day of tool usage in lineage form",
+      "status": "done",
+      "taskIds": [
+        "TLS-S18-AC01-c2",
+        "TLS-S18-AC01-t2",
+        "TLS-S18-AC01-c-wire",
+        "TLS-S18-AC01-t3",
+        "TLS-S18-AC01-t4"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "live",
+      "title": "Confirm the released gateway exports real tool-call rows",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S18-AC01-t5"
+      ],
+      "completed": 0,
+      "total": 1
+    },
+    {
+      "id": "docs",
+      "title": "Explain the export and its cost semantics to operators",
+      "status": "done",
+      "taskIds": [
+        "TLS-S18-AC02-c1",
+        "TLS-S18-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "utc-boundary",
+      "title": "Include every tool call within the requested UTC days",
+      "status": "done",
+      "taskIds": [
+        "TLS-S18-AC01-c-boundary",
+        "TLS-S18-AC01-t-boundary"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "required-lint",
+      "title": "Make the gateway pass its required lint and formatting checks",
+      "status": "in_progress",
+      "taskIds": [
+        "TLS-S18-ci-ruff"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S18-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S18-AC01",
+      "title": "Retain tool-call identity and real task/story attribution with estimated cost in gateway records",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/gateway/src/activity/service.py"
+      ],
+      "note": "Existing implementation preserved. Formatting-only repair; authorization tests passed again.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record attributable tool calls without inventing execution or billing facts"
+      },
+      "commits": [
+        "9a21895"
+      ],
+      "started_at": "2026-10-14T14:46:38.326Z",
+      "finished_at": "2026-10-14T14:51:21.647Z",
+      "run_id": "orch:4effac3b-cec4-5093-85ee-ad61096cb11e",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved. Formatting-only repair; authorization tests passed again."
+    },
+    {
+      "id": "TLS-S18-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S18-AC01",
+      "title": "Run gateway authorization unit tests for persisted tool-call identity and cost",
+      "status": "done",
+      "covers": [
+        "TLS-S18-AC01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_tools_authorize.py",
+        "modules/gateway/tests/activity/test_service.py"
+      ],
+      "note": "Reverified within 1,129 passing activity/authorization tests after the formatting repair.",
+      "planStep": {
+        "id": "lineage",
+        "title": "Record attributable tool calls without inventing execution or billing facts"
+      },
+      "started_at": "2026-10-14T14:51:21.647Z",
+      "finished_at": "2026-10-14T14:51:21.647Z",
+      "run_id": "orch:4effac3b-cec4-5093-85ee-ad61096cb11e",
+      "attempt": 1,
+      "checkpoint_note": "Reverified within 1,129 passing activity/authorization tests after the formatting repair."
+    },
+    {
+      "id": "TLS-S18-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S18-AC01",
+      "title": "Produce tenant- and date-filtered CSV and Parquet lineage rows from tool calls",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/activity/service.py",
+        "modules/gateway/src/internal/tools_authorize.py",
+        "modules/gateway/pyproject.toml",
+        "modules/gateway/uv.lock"
+      ],
+      "note": "Export behavior and corrected UTC boundary preserved; formatting-only changes verified by syntax-tree comparison.",
+      "planStep": {
+        "id": "export",
+        "title": "Let authorized users export a day of tool usage in lineage form"
+      },
+      "commits": [
+        "8549411"
+      ],
+      "started_at": "2026-10-14T14:51:21.647Z",
+      "finished_at": "2026-10-14T14:59:57.682Z",
+      "run_id": "orch:4effac3b-cec4-5093-85ee-ad61096cb11e",
+      "attempt": 1,
+      "checkpoint_note": "Export behavior and corrected UTC boundary preserved; formatting-only changes verified by syntax-tree comparison."
+    },
+    {
+      "id": "TLS-S18-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S18-AC01",
+      "title": "Run gateway export unit tests with populated-day and empty-day fixtures for both formats",
+      "status": "done",
+      "covers": [
+        "TLS-S18-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/activity/test_tool_export.py"
+      ],
+      "note": "All eight export tests passed within the 1,129-test run after formatting.",
+      "planStep": {
+        "id": "export",
+        "title": "Let authorized users export a day of tool usage in lineage form"
+      },
+      "started_at": "2026-10-14T14:59:57.682Z",
+      "finished_at": "2026-10-14T14:59:57.682Z",
+      "run_id": "orch:4effac3b-cec4-5093-85ee-ad61096cb11e",
+      "attempt": 1,
+      "checkpoint_note": "All eight export tests passed within the 1,129-test run after formatting."
+    },
+    {
+      "id": "TLS-S18-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S18-AC01",
+      "title": "Connect the export to a tenant-authorized gateway route",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/activity/routes.py"
+      ],
+      "note": "Route behavior and tenant authorization unchanged; covering tests passed.",
+      "planStep": {
+        "id": "export",
+        "title": "Let authorized users export a day of tool usage in lineage form"
+      },
+      "commits": [
+        "4f9741d"
+      ],
+      "started_at": "2026-10-14T14:59:57.682Z",
+      "finished_at": "2026-10-14T15:04:03.402Z",
+      "run_id": "orch:4effac3b-cec4-5093-85ee-ad61096cb11e",
+      "attempt": 1,
+      "checkpoint_note": "Route behavior and tenant authorization unchanged; covering tests passed."
+    },
+    {
+      "id": "TLS-S18-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S18-AC01",
+      "title": "Run gateway route tests with same-tenant and cross-tenant request fixtures",
+      "status": "done",
+      "covers": [
+        "TLS-S18-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/activity/test_routes.py"
+      ],
+      "note": "Reverified within 1,129 passing activity/authorization tests after formatting.",
+      "planStep": {
+        "id": "export",
+        "title": "Let authorized users export a day of tool usage in lineage form"
+      },
+      "started_at": "2026-10-14T15:04:03.402Z",
+      "finished_at": "2026-10-14T15:04:03.402Z",
+      "run_id": "orch:4effac3b-cec4-5093-85ee-ad61096cb11e",
+      "attempt": 1,
+      "checkpoint_note": "Reverified within 1,129 passing activity/authorization tests after formatting."
+    },
+    {
+      "id": "TLS-S18-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S18-AC01",
+      "title": "Run regression test proving a populated export cannot fail or silently skip tool calls",
+      "status": "done",
+      "covers": [
+        "TLS-S18-AC01-c2",
+        "TLS-S18-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/activity/test_tool_export.py"
+      ],
+      "note": "Populated HTTP export, pagination, storage-failure handling, and UTC-boundary regressions passed again.",
+      "planStep": {
+        "id": "export",
+        "title": "Let authorized users export a day of tool usage in lineage form"
+      },
+      "started_at": "2026-10-14T15:04:03.402Z",
+      "finished_at": "2026-10-14T15:04:03.402Z",
+      "run_id": "orch:4effac3b-cec4-5093-85ee-ad61096cb11e",
+      "attempt": 1,
+      "checkpoint_note": "Populated HTTP export, pagination, storage-failure handling, and UTC-boundary regressions passed again."
+    },
+    {
+      "id": "TLS-S18-AC01-t5",
+      "kind": "test",
+      "criterion": "TLS-S18-AC01",
+      "title": "Verify deployed export using the L5 tools live-evaluation workflow",
+      "status": "blocked",
+      "covers": [
+        "TLS-S18-AC01-c1",
+        "TLS-S18-AC01-c2",
+        "TLS-S18-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Not run. Deferred to the L5 evaluation owner after merge and protected gateway release; not a code-review blocker.",
+      "planStep": {
+        "id": "live",
+        "title": "Confirm the released gateway exports real tool-call rows"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Not run. Deferred to the L5 evaluation owner after merge and protected gateway release; not a code-review blocker."
+    },
+    {
+      "id": "TLS-S18-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S18-AC02",
+      "title": "Document tool-call lineage export behavior and estimate limitations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior inspection retained. Documentation was not changed by this repair.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain the export and its cost semantics to operators"
+      },
+      "commits": [
+        "78c9d88"
+      ],
+      "started_at": "2026-10-14T15:04:03.402Z",
+      "finished_at": "2026-10-14T15:06:32.998Z",
+      "run_id": "orch:4effac3b-cec4-5093-85ee-ad61096cb11e",
+      "attempt": 1,
+      "checkpoint_note": "Prior inspection retained. Documentation was not changed by this repair."
+    },
+    {
+      "id": "TLS-S18-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S18-AC02",
+      "title": "Run public-docs check and inspect the documentation PR diff",
+      "status": "done",
+      "covers": [
+        "TLS-S18-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Prior evidence retained: 1,525 public documentation files checked with zero findings. Not rerun for this Python-formatting-only repair.",
+      "planStep": {
+        "id": "docs",
+        "title": "Explain the export and its cost semantics to operators"
+      },
+      "started_at": "2026-10-14T15:06:32.998Z",
+      "finished_at": "2026-10-14T15:06:32.998Z",
+      "run_id": "orch:4effac3b-cec4-5093-85ee-ad61096cb11e",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained: 1,525 public documentation files checked with zero findings. Not rerun for this Python-formatting-only repair."
+    },
+    {
+      "id": "TLS-S18-AC01-c-boundary",
+      "kind": "code",
+      "criterion": "TLS-S18-AC01",
+      "title": "Correct the export start boundary so midnight calls are included",
+      "status": "done",
+      "covers": [
+        "TLS-S18-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/src/activity/service.py"
+      ],
+      "note": "The 00:00:00.000Z lower-bound repair is present in head 34f7c9b and unchanged by formatting.",
+      "planStep": {
+        "id": "utc-boundary",
+        "title": "Include every tool call within the requested UTC days"
+      },
+      "started_at": "2026-10-14T22:34:02.034Z",
+      "finished_at": "2026-10-14T22:34:02.034Z",
+      "run_id": "86a6ebe6-8983-585d-8f34-25e0c7b996c9",
+      "attempt": 1,
+      "checkpoint_note": "The 00:00:00.000Z lower-bound repair is present in head 34f7c9b and unchanged by formatting."
+    },
+    {
+      "id": "TLS-S18-AC01-t-boundary",
+      "kind": "test",
+      "criterion": "TLS-S18-AC01",
+      "title": "Verify inclusive UTC boundaries and exclusion of adjacent days in both formats",
+      "status": "done",
+      "covers": [
+        "TLS-S18-AC01-c-boundary"
+      ],
+      "files": [
+        "modules/gateway/tests/activity/test_tool_export.py"
+      ],
+      "note": "CSV and Parquet boundary regressions passed again after formatting; prior fail-before/pass-after evidence retained.",
+      "planStep": {
+        "id": "utc-boundary",
+        "title": "Include every tool call within the requested UTC days"
+      },
+      "started_at": "2026-10-14T22:34:02.034Z",
+      "finished_at": "2026-10-14T22:34:02.034Z",
+      "run_id": "86a6ebe6-8983-585d-8f34-25e0c7b996c9",
+      "attempt": 1,
+      "checkpoint_note": "CSV and Parquet boundary regressions passed again after formatting; prior fail-before/pass-after evidence retained."
+    },
+    {
+      "id": "TLS-S18-ci-ruff",
+      "kind": "code",
+      "criterion": "Required CI: Lint",
+      "title": "Repair the required Ruff formatting failure without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/activity/routes.py",
+        "modules/gateway/src/activity/service.py",
+        "modules/gateway/tests/activity/test_routes.py",
+        "modules/gateway/tests/activity/test_tool_export.py",
+        "modules/gateway/tests/internal/test_tools_authorize.py"
+      ],
+      "note": "Reproduced the formatting failure in five PR files. Applied Ruff 0.9.6 formatting through apply_patch. Full CI Ruff lint and format commands now pass; all five syntax trees match HEAD; 1,129 affected tests and whitespace checks pass. Publication remains with the controller.",
+      "planStep": {
+        "id": "required-lint",
+        "title": "Make the gateway pass its required lint and formatting checks"
+      },
+      "started_at": "2026-10-14T22:38:33.151Z",
+      "finished_at": "2026-10-14T22:38:33.151Z",
+      "run_id": "86a6ebe6-8983-585d-8f34-25e0c7b996c9",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the formatting failure in five PR files. Applied Ruff 0.9.6 formatting through apply_patch. Full CI Ruff lint and format commands now pass; all five syntax trees match HEAD; 1,129 affected tests and whitespace checks pass. Publication remains with the controller."
+    }
+  ]
+}

@@ -12,14 +12,16 @@ Endpoints:
 import logging
 import os
 import re
+from datetime import date
 from typing import Annotated, Literal
 
 import boto3
 import httpx
-from botocore.exceptions import ClientError
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from botocore.exceptions import BotoCoreError, ClientError
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from src.activity.control_schemas import (
     ControlCommandResponse,
@@ -428,6 +430,40 @@ async def get_my_invocations(
 # ---------------------------------------------------------------------------
 # GET /admin/agent-invocations — tenant-scoped, admin only
 # ---------------------------------------------------------------------------
+
+
+@router.get("/admin/tool-calls/export")
+async def export_tool_calls(
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    service: Annotated[ActivityService, Depends(get_activity_service)],
+    since: Annotated[date, Query()],
+    until: Annotated[date, Query()],
+    format: Annotated[Literal["csv", "parquet"], Query()] = "csv",
+    tenant_id: Annotated[str | None, Query()] = None,
+) -> Response:
+    effective_tenant_id = tenant_id or current_user.org_id
+    if not effective_tenant_id or not effective_tenant_id.strip():
+        raise HTTPException(403, "An authorized tenant scope is required")
+    await access.check_permission(current_user, Permission.ACTIVITY_READ_ALL, target_org_id=effective_tenant_id)
+    if until < since:
+        raise HTTPException(400, "end date precedes start date")
+    try:
+        payload = await run_in_threadpool(
+            service.export_tool_calls,
+            tenant_id=effective_tenant_id,
+            since=since,
+            until=until,
+            format=format,
+        )
+    except (ClientError, BotoCoreError):
+        raise HTTPException(503, "tool export unavailable") from None
+    filename = f"tool-calls-{since.isoformat()}-{until.isoformat()}.{format}"
+    return Response(
+        content=payload,
+        media_type="text/csv" if format == "csv" else "application/vnd.apache.parquet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/admin/agent-invocations", response_model=InvocationListResponse)

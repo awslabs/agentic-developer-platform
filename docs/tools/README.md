@@ -149,6 +149,18 @@ charges. User and tenant rate/budget caps can return HTTP 429 with `Retry-After`
 before a provider call; follow that delay instead of sending a new paid request.
 Ask your administrator for your actual policy and prices.
 
+After the gateway release, an administrator with `activity:read_all` can request
+`GET /api/admin/tool-calls/export?since=2026-10-13&until=2026-10-13&format=csv`
+(or `format=parquet`) using their normal gateway sign-in. The dates are inclusive UTC days;
+`tenant_id` is optional and checked against the administrator's permitted organization scope.
+The download includes `call_id`, `task_id` and `story_id` where verified, the tool name,
+user/team/tenant IDs, an authorization receipt, timestamp and `estimated_cost_usd`.
+A laptop call without a bound task leaves its task and story empty. A day with no approved calls
+returns a schema-only file; unavailable storage returns an error, not a successful empty file.
+These are authorized-call estimates, not provider bills or evidence that a tool finished.
+This route is implemented in source but requires the protected gateway release and L5 live
+evaluation before availability can be claimed.
+
 ## Troubleshooting
 
 | What you see | What to check |

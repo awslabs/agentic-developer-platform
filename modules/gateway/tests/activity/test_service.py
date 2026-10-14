@@ -3577,6 +3577,9 @@ class TestDateBoundZeroRowRegression:
             tool="websearch___search",
             estimated_cost_usd=Decimal("0.05"),
             run_id="run-one",
+            task_id="tsk-verified",
+            story_id="example/project#123",
+            team_id="team-one",
         )
         own = service.query_by_user(user_id="person-one", tenant_id="tenant-one")
         assert len(own.items) == 1 and own.items[0].invocation_id == "tool#receipt-one"
@@ -3593,6 +3596,10 @@ class TestDateBoundZeroRowRegression:
             Key={"event_id": "tool#receipt-one", "arrived_at": own.items[0].invoked_at},
         )["Item"]
         assert item["receipt_id"] == "receipt-one"
+        assert item["call_id"] == "receipt-one"
+        assert item["team_id"] == "team-one"
+        assert item["task_id"] == "tsk-verified"
+        assert item["story_id"] == "example/project#123"
         assert item["tool_name"] == "websearch___search"
         assert item["estimated_cost_usd"] == Decimal("0.05")
         assert item["run_id"] == "run-one"
