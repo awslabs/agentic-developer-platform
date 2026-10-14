@@ -161,6 +161,7 @@ jobs:
           CONTEXT_REPOSITORY_ID: ${{ github.repository_id }}
           INPUT_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
           INPUT_MODE: ${{ inputs.mode || 'release' }}
+          INPUT_MANUAL_SOURCE_REVISION: ${{ inputs.manual_source_revision || '' }}
           ACCOUNT_ID: ${{ vars.ADP_TOOLS_ACCOUNT_ID }}
           AWS_REGION: ${{ vars.ADP_TOOLS_REGION || 'us-east-1' }}
           ADP_TOOLS_RELEASE_DIR: ${{ runner.temp }}/adp-release-tools-platform
