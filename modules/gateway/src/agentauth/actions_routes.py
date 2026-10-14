@@ -263,6 +263,9 @@ def _project_run(run: dict, *, repository_id: int) -> dict:
 # enough that re-pinning is the right answer, not a larger read.
 PIN_ANCESTRY_PAGE_SIZE = 100
 PIN_ANCESTRY_MAX_PAGES = 10
+PIN_ANCESTRY_QUERY = """query($owner:String!,$name:String!,$head:GitObjectID!,$first:Int!,$after:String){
+  repository(owner:$owner,name:$name){ object(oid:$head){ ... on Commit {
+    history(first:$first, after:$after){ pageInfo{ hasNextPage endCursor } nodes{ oid } } } } } }"""
 
 
 async def _head_contains_pin(provider, binding, *, pin: str, head: str, token: str) -> bool:
@@ -276,31 +279,40 @@ async def _head_contains_pin(provider, binding, *, pin: str, head: str, token: s
         return True
     if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
         return False
-    # Walk the head's history in bounded pages instead of `compare/{pin}...{head}`:
-    # the compare payload carries every changed file's patch and exceeded the
-    # provider read limit once main had moved ~30 commits past the pin
-    # (545 KB for 85 files on 2026-10-14), which made every observation of a
-    # correlated run fail with deployment_provider_response_limit. Each commits
-    # page is bounded (100 entries, no patches); the search stops at the pin or
-    # after PIN_ANCESTRY_MAX_PAGES pages, in which case the pin is not treated
-    # as an ancestor.
-    for page in range(1, PIN_ANCESTRY_MAX_PAGES + 1):
+    # Walk the head's history through GraphQL, which returns only commit ids: the
+    # REST compare payload (every file's patch, 545 KB for 85 files) and even a
+    # 100-entry REST commits page (547 KB) both exceeded the provider read limit
+    # once main had moved ~30 commits past the pin, failing every observation with
+    # deployment_provider_response_limit. A 100-id history page is a few KB. The
+    # search stops at the pin or after PIN_ANCESTRY_MAX_PAGES pages, in which case
+    # the pin is not treated as an ancestor.
+    owner, name = binding.repo.split("/", 1)
+    after = None
+    for _page in range(PIN_ANCESTRY_MAX_PAGES):
         response = await provider.request(
             binding,
-            "GET",
-            f"/repos/{binding.repo}/commits",
+            "POST",
+            "/graphql",
             token=token,
             max_bytes=512 * 1024,
-            params={"sha": head, "per_page": PIN_ANCESTRY_PAGE_SIZE, "page": page},
+            json={
+                "query": PIN_ANCESTRY_QUERY,
+                "variables": {"owner": owner, "name": name, "head": head, "first": PIN_ANCESTRY_PAGE_SIZE, "after": after},
+            },
         )
-        commits = response.json()
-        if not isinstance(commits, list) or not commits:
+        payload = response.json()
+        if not isinstance(payload, dict) or payload.get("errors"):
             return False
-        shas = [item.get("sha") for item in commits if isinstance(item, dict)]
-        if pin in shas:
+        history = ((((payload.get("data") or {}).get("repository") or {}).get("object") or {}).get("history")) or {}
+        oids = [item.get("oid") for item in history.get("nodes") or [] if isinstance(item, dict)]
+        if not oids:
+            return False
+        if pin in oids:
             return True
-        if len(commits) < PIN_ANCESTRY_PAGE_SIZE:
+        info = history.get("pageInfo") or {}
+        if not info.get("hasNextPage") or not isinstance(info.get("endCursor"), str):
             return False
+        after = info["endCursor"]
     return False
 
 

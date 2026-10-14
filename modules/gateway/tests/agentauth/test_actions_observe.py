@@ -495,37 +495,51 @@ async def test_descendant_head_with_identical_workflow_binds_against_the_pin(mon
 
 
 async def test_head_contains_pin_walks_bounded_history_pages_instead_of_compare():
-    """The compare endpoint carries every file patch and overran the provider read limit
-    once main had moved ~30 commits past the pin (545 KB on 2026-10-14); the ancestry
-    check must read bounded commit pages and stop at the pin."""
+    """REST compare (every file patch) and even a 100-entry REST commits page exceed the
+    provider read limit once main has moved past the pin; the ancestry check reads
+    GraphQL history pages carrying only commit ids and stops at the pin."""
     pin, head = "a" * 40, "b" * 40
-    pages = {1: [{"sha": f"{index:040x}"} for index in range(100)], 2: [{"sha": "c" * 40}, {"sha": pin}, {"sha": "d" * 40}]}
+    pages = {
+        None: ([f"{index:040x}" for index in range(100)], "cursor-1"),
+        "cursor-1": (["c" * 40, pin, "d" * 40], None),
+    }
     calls = []
 
     class Provider:
-        async def request(self, binding, method, path, *, token=None, max_bytes=None, params=None, **_kwargs):
-            calls.append((method, path, params, max_bytes))
-            assert method == "GET" and path == "/repos/o/r/commits" and params["sha"] == head
-            assert params["per_page"] == actions_routes.PIN_ANCESTRY_PAGE_SIZE
-            return SimpleNamespace(json=lambda: pages.get(params["page"], []))
+        async def request(self, binding, method, path, *, token=None, max_bytes=None, json=None, **_kwargs):
+            calls.append((method, path, json["variables"], max_bytes))
+            assert (method, path) == ("POST", "/graphql") and json["query"] == actions_routes.PIN_ANCESTRY_QUERY
+            assert json["variables"]["head"] == head and json["variables"]["first"] == actions_routes.PIN_ANCESTRY_PAGE_SIZE
+            oids, cursor = pages.get(json["variables"]["after"], ([], None))
+            history = {"pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor}, "nodes": [{"oid": oid} for oid in oids]}
+            return SimpleNamespace(json=lambda: {"data": {"repository": {"object": {"history": history}}}})
 
     binding = SimpleNamespace(repo="o/r")
     assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head=head, token="t") is True
-    assert [call[2]["page"] for call in calls] == [1, 2]
+    assert [call[2]["after"] for call in calls] == [None, "cursor-1"]
     assert all(call[3] == 512 * 1024 for call in calls)
-    # A pin absent from a short (final) page is not an ancestor; no further pages are read.
+    # A pin absent from the final page is not an ancestor; no further pages are read.
     calls.clear()
-    pages[2] = [{"sha": "c" * 40}]
+    pages["cursor-1"] = (["c" * 40], None)
     assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head=head, token="t") is False
-    assert [call[2]["page"] for call in calls] == [1, 2]
-    # The walk is bounded: a pin deeper than PIN_ANCESTRY_MAX_PAGES full pages is refused.
+    assert [call[2]["after"] for call in calls] == [None, "cursor-1"]
+    # The walk is bounded: a pin deeper than PIN_ANCESTRY_MAX_PAGES pages is refused.
     calls.clear()
-    for page in range(1, actions_routes.PIN_ANCESTRY_MAX_PAGES + 2):
-        pages[page] = [{"sha": f"{page:02x}{index:038x}"} for index in range(100)]
+    pages.clear()
+    cursor = None
+    for page in range(actions_routes.PIN_ANCESTRY_MAX_PAGES + 2):
+        pages[cursor] = ([f"{page:02x}{index:038x}" for index in range(100)], f"cursor-{page + 1}")
+        cursor = f"cursor-{page + 1}"
     assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head=head, token="t") is False
     assert len(calls) == actions_routes.PIN_ANCESTRY_MAX_PAGES
-    # Identity and malformed heads never touch the provider.
+    # GraphQL errors fail closed; identity and malformed heads never touch the provider.
     calls.clear()
+
+    class Erroring(Provider):
+        async def request(self, *args, **kwargs):
+            return SimpleNamespace(json=lambda: {"errors": [{"message": "nope"}]})
+
+    assert await actions_routes._head_contains_pin(Erroring(), binding, pin=pin, head=head, token="t") is False
     assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head=pin, token="t") is True
     assert await actions_routes._head_contains_pin(Provider(), binding, pin=pin, head="main", token="t") is False
     assert calls == []
