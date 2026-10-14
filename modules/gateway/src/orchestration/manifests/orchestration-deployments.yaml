@@ -347,49 +347,58 @@ entries:
     docs_only: false
 
   - entry_id: adp-dev-tools-facade
-    status: unresolved
-    unresolved_reason: >-
-      Environment owner must verify the dev connection and physical tools-facade
-      Deployment; TLS-C08 must deliver the shared deploy script and TLS-C04 must
-      register tools-facade-health-verification, then the environment owner must
-      pin the reviewed workflow definition and exact release revision before enabling.
-    connection_id: ~
+    # Enabled 2026-10-14 under the tools flow's dev deployment authority (TLS-X01
+    # L1 chain). Same connection, principal and account as adp-dev-tools-platform;
+    # the physical target is the tools-facade Deployment in adp-gateway on the dev
+    # cluster. Pinned to the same reviewed revision as the platform entry.
+    status: enabled
+    connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
     component_selectors:
       - tools-facade
-    resource_kind: ~
-    resource_id: ~
+    resource_kind: eks-deployment
+    resource_id: adp-dev-eks-cluster/adp-gateway/tools-facade
     workflow:
       path: .github/workflows/tools-facade-deploy.yml
-      definition_revision: ~
+      definition_revision: ba28822e50a6bde22d4805835dcadda22b41f92e
       allowed_inputs:
         environment:
           - dev
-    artifact_revision: ~
+        customer_account_id:
+          - "879318057152"
+        customer_user_id:
+          - 1fb07e6f-8108-41a2-964d-5f76d63895fe
+        customer_aws_label:
+          - dev-platform
+    artifact_revision: ba28822e50a6bde22d4805835dcadda22b41f92e
     verification_adapter: tools-facade-health-verification
     rollback_adapter: ~
     docs_only: false
 
   - entry_id: adp-dev-tools-interceptor
-    status: unresolved
-    unresolved_reason: >-
-      Environment owner must verify the dev connection and physical Lambda target;
-      platform owner must deliver and review tools-interceptor-deploy.yml, then
-      pin its definition and exact release revision before enabling.
-    connection_id: ~
+    # Enabled 2026-10-14 under the tools flow's dev deployment authority (TLS-X01
+    # L1 chain). The physical target is the adp-tools-dev-interceptor function; the
+    # `live` alias is what lambda-version-verification reads. Pinned to the same
+    # reviewed revision as the platform entry (the interceptor source at ba28822e is
+    # the TLS-S15 release currently live as version 9).
+    status: enabled
+    connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
     component_selectors:
       - tools-interceptor
-    resource_kind: ~
-    resource_id: ~
+    resource_kind: lambda-function
+    resource_id: arn:aws:lambda:us-east-1:879318057152:function:adp-tools-dev-interceptor
     workflow:
       path: .github/workflows/tools-interceptor-deploy.yml
-      definition_revision: ~
+      definition_revision: ba28822e50a6bde22d4805835dcadda22b41f92e
       allowed_inputs:
         environment:
           - dev
-        customer_account_id: ~
-        customer_user_id: ~
-        customer_aws_label: ~
-    artifact_revision: ~
+        customer_account_id:
+          - "879318057152"
+        customer_user_id:
+          - 1fb07e6f-8108-41a2-964d-5f76d63895fe
+        customer_aws_label:
+          - dev-platform
+    artifact_revision: ba28822e50a6bde22d4805835dcadda22b41f92e
     verification_adapter: lambda-version-verification
     rollback_adapter: ~
     docs_only: false

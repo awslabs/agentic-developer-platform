@@ -68,11 +68,16 @@ def test_changed_path_reaches_exactly_one_packaged_workflow(path, entry_id, work
     assert entries[entry_id].status is EntryStatus.UNRESOLVED
 
 
-def test_facade_change_routes_to_its_own_unresolved_manifest():
+def test_facade_change_routes_to_its_own_enabled_manifest():
     components = components_for_paths(["modules/tools/facade/server.py"])
-    entries = select_deployment_entries(load_packaged_manifest(), components, frozenset())
+    manifest = load_packaged_manifest()
+    facade = next(entry for entry in manifest.entries if entry.entry_id == "adp-dev-tools-facade")
+    assert facade.status is EntryStatus.ENABLED
+    entries = select_deployment_entries(manifest, components, frozenset({facade.connection_id}))
     assert tuple(entries) == ("adp-dev-tools-facade",)
-    assert entries["adp-dev-tools-facade"].status is EntryStatus.UNRESOLVED
+    # A policy without the dev connection sees no approved manifest, never another entry.
+    with pytest.raises(CycleBlockedError, match="deployment_component_has_no_approved_manifest"):
+        select_deployment_entries(manifest, components, frozenset())
 
 
 @pytest.mark.parametrize("path", [".github/workflows/tools-ci.yml", "codebuild/bs-tools-facade-smoke.yml"])

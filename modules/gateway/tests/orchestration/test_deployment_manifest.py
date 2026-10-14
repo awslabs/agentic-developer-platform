@@ -966,8 +966,8 @@ class TestShippedManifest:
     @pytest.mark.parametrize(
         ("component", "workflow_path", "adapter"),
         [
-            ("tools-facade", ".github/workflows/tools-facade-deploy.yml", "tools-facade-health-verification"),
-            ("tools-interceptor", ".github/workflows/tools-interceptor-deploy.yml", "lambda-version-verification"),
+            # tools-facade and tools-interceptor moved to the enabled set on 2026-10-14
+            # (see test_dev_tools_entries_are_enabled_and_fully_pinned).
             ("knowledge-door", ".github/workflows/agent-context-deploy.yml", "door-identity-verification"),
         ],
     )
@@ -992,28 +992,59 @@ class TestShippedManifest:
         )
         assert resolution.block.code is TargetBlockCode.TARGET_UNRESOLVED
 
-    def test_dev_tools_platform_entry_is_enabled_and_fully_pinned(self):
-        """The only enabled runtime entry: approves one workflow revision, one build and one target.
+    @pytest.mark.parametrize(
+        ("component", "resource_kind", "resource_id", "workflow_path", "adapter"),
+        [
+            (
+                "tools-platform",
+                "agentcore-gateway",
+                "arn:aws:bedrock-agentcore:us-east-1:879318057152:gateway/adp-tools-ftgob4rcuu",
+                ".github/workflows/tools-platform-deploy.yml",
+                "agentcore-gateway-verification",
+            ),
+            (
+                "tools-interceptor",
+                "lambda-function",
+                "arn:aws:lambda:us-east-1:879318057152:function:adp-tools-dev-interceptor",
+                ".github/workflows/tools-interceptor-deploy.yml",
+                "lambda-version-verification",
+            ),
+            (
+                "tools-facade",
+                "eks-deployment",
+                "adp-dev-eks-cluster/adp-gateway/tools-facade",
+                ".github/workflows/tools-facade-deploy.yml",
+                "tools-facade-health-verification",
+            ),
+        ],
+    )
+    def test_dev_tools_entries_are_enabled_and_fully_pinned(self, component, resource_kind, resource_id, workflow_path, adapter):
+        """The enabled dev tools entries: each approves one workflow revision, one build and one target.
 
-        Enabling it is a permission grant (owner decision 2026-10-14), so the exact
-        values are pinned here rather than trusted to review.
+        Enabling them is a permission grant (owner decision 2026-10-14 for the tools
+        flow's dev deployments), so the exact values are pinned here rather than
+        trusted to review. All three share the dev connection, principal and revision.
         """
         manifest = load_packaged_manifest()
-        matches = [entry for entry in manifest.entries if entry.covers("tools-platform")]
+        matches = [entry for entry in manifest.entries if entry.covers(component)]
         assert len(matches) == 1
         entry = matches[0]
         assert entry.status is EntryStatus.ENABLED
         assert entry.connection_id == "3cac43fc-f877-4cb0-9b36-9eb68244266c"
-        assert entry.resource_kind == "agentcore-gateway"
-        assert entry.resource_id == "arn:aws:bedrock-agentcore:us-east-1:879318057152:gateway/adp-tools-ftgob4rcuu"
-        assert entry.workflow.path == ".github/workflows/tools-platform-deploy.yml"
+        assert entry.resource_kind == resource_kind
+        assert entry.resource_id == resource_id
+        assert entry.workflow.path == workflow_path
         assert entry.workflow.definition_revision == entry.artifact_revision == "ba28822e50a6bde22d4805835dcadda22b41f92e"
         assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
         assert entry.workflow.allowed_inputs["customer_account_id"] == frozenset({"879318057152"})
-        assert entry.verification_adapter == "agentcore-gateway-verification"
-        # Every other runtime entry stays non-enabled: this grant must not widen.
-        others = [e for e in manifest.entries if e.entry_id != entry.entry_id and not e.docs_only]
-        assert all(e.status is not EntryStatus.ENABLED for e in others), [e.entry_id for e in others if e.status is EntryStatus.ENABLED]
+        assert entry.workflow.allowed_inputs["customer_user_id"] == frozenset({"1fb07e6f-8108-41a2-964d-5f76d63895fe"})
+        assert entry.verification_adapter == adapter
+
+    def test_no_other_runtime_entry_is_enabled(self):
+        """The dev tools grant covers exactly three entries; it must not widen silently."""
+        manifest = load_packaged_manifest()
+        enabled = sorted(e.entry_id for e in manifest.entries if e.status is EntryStatus.ENABLED and not e.docs_only)
+        assert enabled == ["adp-dev-tools-facade", "adp-dev-tools-interceptor", "adp-dev-tools-platform"]
 
     def test_unpinned_workflow_can_only_be_recorded_as_unresolved(self):
         pending = WorkflowRef(path=".github/workflows/tools-platform-deploy.yml", definition_revision=None)
