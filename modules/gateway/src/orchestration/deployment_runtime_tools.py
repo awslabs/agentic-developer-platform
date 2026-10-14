@@ -74,6 +74,75 @@ def _revision(targets):
     return hashlib.sha256(json.dumps(values, separators=(",", ":")).encode()).hexdigest()
 
 
+class InterceptorDeniedError(Exception):
+    """The gateway's fail-closed interceptor refused the verifier's unasserted request."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _interceptor_denial(status_code, payload):
+    """The interceptor's refusal shape, or ``None`` for any other response.
+
+    The tools interceptor answers a request without the façade's signed assertion
+    with HTTP 403 and a JSON-RPC error (code -32000, a bare reason token). An IAM
+    refusal from AgentCore itself is also 403 but carries the service's error
+    document, never a JSON-RPC envelope, so the two remain distinguishable.
+    """
+    if status_code != 403:
+        return None
+    try:
+        body = json.loads(payload)
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    if (
+        isinstance(body, dict)
+        and body.get("jsonrpc") == "2.0"
+        and isinstance(error, dict)
+        and error.get("code") == -32000
+        and isinstance(error.get("message"), str)
+        and re.fullmatch(r"[a-z_]{1,64}", error["message"])
+    ):
+        return error["message"]
+    return None
+
+
+def _interceptor_lambda_arns(gateway):
+    """Lambda interceptors bound at the REQUEST interception point, in gateway order."""
+    arns = []
+    for item in gateway.get("interceptorConfigurations") or []:
+        if not isinstance(item, dict):
+            continue
+        arn = ((item.get("interceptor") or {}).get("lambda") or {}).get("arn")
+        if isinstance(arn, str) and "REQUEST" in (item.get("interceptionPoints") or []):
+            arns.append(arn)
+    return arns
+
+
+def _verify_interceptor_release(scoped, artifact):
+    """The live interceptor alias serves exactly the version and code the release reviewed."""
+    if artifact.interceptor_version is None:
+        return
+    function_arn, _, alias = artifact.interceptor_lambda_arn.rpartition(":")
+    require(bool(alias) and ":function:" in function_arn, "deployment_runtime_mismatch")
+    client = scoped.client("lambda", config=AWS_BOUNDS)
+    current = client.get_alias(FunctionName=function_arn, Name=alias)
+    require(
+        current.get("FunctionVersion") == artifact.interceptor_version and not (current.get("RoutingConfig") or {}).get("AdditionalVersionWeights"),
+        "deployment_runtime_mismatch",
+    )
+    configuration = client.get_function(FunctionName=function_arn, Qualifier=artifact.interceptor_version).get("Configuration", {})
+    require(
+        configuration.get("FunctionArn") == f"{function_arn}:{artifact.interceptor_version}"
+        and configuration.get("CodeSha256") == artifact.interceptor_code_sha256
+        and configuration.get("State") == "Active"
+        and configuration.get("LastUpdateStatus") == "Successful",
+        "deployment_runtime_mismatch",
+    )
+
+
 def _listing(scoped, endpoint, region, *, client=None):
     parsed = urlsplit(endpoint)
     require(
@@ -97,11 +166,14 @@ def _listing(scoped, endpoint, region, *, client=None):
             request = AWSRequest(method="POST", url=endpoint, data=body, headers={"Content-Type": "application/json", "Accept": "application/json"})
             SigV4Auth(scoped.get_credentials().get_frozen_credentials(), "bedrock-agentcore", region).add_auth(request)
             with transport.stream("POST", endpoint, content=body, headers=dict(request.headers)) as response:
-                response.raise_for_status()
                 payload = bytearray()
                 for chunk in response.iter_bytes():
                     require(len(payload) + len(chunk) <= MAX_RESPONSE, "deployment_runtime_response_limit")
                     payload.extend(chunk)
+                denial = _interceptor_denial(response.status_code, payload)
+                if denial is not None:
+                    raise InterceptorDeniedError(denial)
+                response.raise_for_status()
             listing = json.loads(payload)
             result = listing.get("result", {})
             page = result.get("tools")
@@ -156,8 +228,35 @@ def verify_agentcore_gateway(scoped, artifact, artifact_hash, evidence_ref, *, c
     )
     revision = _revision(details)
     require(revision == artifact.target_sync_revision, "deployment_runtime_mismatch")
-    listing_hash = _listing(scoped, artifact.gateway_url, artifact.region, client=client)
-    require(listing_hash == artifact.tools_list_sha256, "deployment_runtime_mismatch")
+    interceptors = _interceptor_lambda_arns(gateway)
+    if artifact.interceptor_lambda_arn:
+        # A fail-closed interceptor (TLS-S15) refuses every caller that lacks the
+        # façade's signed assertion — this verifier included, by design. The live
+        # proof is therefore: the gateway binds exactly the reviewed interceptor at
+        # REQUEST, that alias serves the reviewed version and code, and an unasserted
+        # tools/list is refused by the interceptor itself (a JSON-RPC refusal), not by
+        # IAM and not by an absent gateway. The served listing is then the façade's
+        # release-smoke digest, which the release gate already bound to this run.
+        require(interceptors == [artifact.interceptor_lambda_arn], "deployment_runtime_mismatch")
+        _verify_interceptor_release(scoped, artifact)
+        try:
+            _listing(scoped, artifact.gateway_url, artifact.region, client=client)
+        except InterceptorDeniedError as denial:
+            require(denial.reason == "untrusted_assertion", "deployment_runtime_mismatch")
+        except httpx.HTTPStatusError as error:
+            # AgentCore refused before the interceptor ran (an IAM resource-policy or
+            # identity denial): the gateway is not serving the reviewed authority shape.
+            require(error.response.status_code != 403, "deployment_runtime_mismatch")
+            raise
+        else:
+            # The interceptor answered an unasserted caller: it is not enforcing.
+            require(False, "deployment_runtime_interceptor_open")
+        listing_hash, source, fail_closed = artifact.tools_list_sha256, "release_smoke", True
+    else:
+        require(not interceptors, "deployment_runtime_mismatch")
+        listing_hash = _listing(scoped, artifact.gateway_url, artifact.region, client=client)
+        require(listing_hash == artifact.tools_list_sha256, "deployment_runtime_mismatch")
+        source, fail_closed = "live_listing", None
     return RuntimeComponent(
         component=artifact.component,
         actual_revision=artifact.source_revision,
@@ -170,6 +269,9 @@ def verify_agentcore_gateway(scoped, artifact, artifact_hash, evidence_ref, *, c
         target_ids=artifact.target_ids,
         target_sync_revision=revision,
         tools_list_sha256=listing_hash,
+        tools_list_source=source,
+        interceptor_lambda_arn=artifact.interceptor_lambda_arn,
+        interceptor_fail_closed=fail_closed,
     )
 
 

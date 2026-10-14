@@ -236,6 +236,12 @@ class RuntimeComponent(StrictEvidence):
     target_ids: list[Name] = Field(default_factory=list, max_length=32)
     target_sync_revision: Hash | None = None
     tools_list_sha256: Hash | None = None
+    # How the served listing was established: read live as the connection role, or
+    # taken from the façade's release smoke because a fail-closed interceptor refuses
+    # every unasserted caller (the refusal itself is then the live proof).
+    tools_list_source: Literal["live_listing", "release_smoke"] | None = None
+    interceptor_lambda_arn: str | None = Field(default=None, min_length=1, max_length=255)
+    interceptor_fail_closed: bool | None = None
     door_identity_sha256: Hash | None = None
     healthy: Literal[True]
     evidence_ref: Name
