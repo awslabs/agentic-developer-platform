@@ -199,6 +199,51 @@ async def test_owner_acceptance_settles_only_older_reviews_and_preserves_provena
     assert len(pull["checks"]) == 1
 
 
+async def test_merged_predecessor_passes_when_only_the_engine_snapshot_requests_changes(evidence):
+    # The reviewer App approved the exact merged head, then recorded its CI snapshot
+    # as a change request GitHub will not dismiss after merge (#7639). No owner
+    # acceptance exists; the live check re-verification below still has to pass.
+    evidence.review = SimpleNamespace(
+        review_approved=False,
+        head_sha="a" * 40,
+        merged=True,
+        review_state="changes_requested",
+        foreign_changes_requested=False,
+        own_approval_on_head=True,
+    )
+    receipt = await observe(evidence)
+    pull = receipt["pull_requests"][0]
+    assert pull["review_acceptance"] == "own_snapshot_withdrawn"
+    assert pull["provider_review_state"] == "changes_requested"
+    assert len(pull["checks"]) == 1
+
+
+@pytest.mark.parametrize("case", ["foreign", "unknown_origin", "no_own_approval", "not_merged", "stale", "checks"])
+async def test_engine_snapshot_withdrawal_never_hides_other_reviewers_or_red_checks(evidence, case):
+    evidence.review = SimpleNamespace(
+        review_approved=False,
+        head_sha="a" * 40,
+        merged=True,
+        review_state="changes_requested",
+        foreign_changes_requested=False,
+        own_approval_on_head=True,
+    )
+    if case == "foreign":
+        evidence.review.foreign_changes_requested = True
+    elif case == "unknown_origin":
+        evidence.review.foreign_changes_requested = None
+    elif case == "no_own_approval":
+        evidence.review.own_approval_on_head = False
+    elif case == "not_merged":
+        evidence.review.merged = False
+    elif case == "stale":
+        evidence.review.review_state = "stale"
+    else:
+        evidence.responses["/repos/o/r/commits/" + "a" * 40 + "/check-runs"]["check_runs"][0]["conclusion"] = "failure"
+    with pytest.raises(CycleBlockedError, match="review_missing_or_stale|required_check_not_successful"):
+        await observe(evidence)
+
+
 @pytest.mark.parametrize(
     "case", ["new_review", "unverified", "required", "missing", "missing_time", "future_acceptance", "before_merge", "head", "checks"]
 )

@@ -97,6 +97,23 @@ async def _app_review_opinion_with_login(
     raise RuntimeError("GitHub reviewer comment pagination exceeded the evidence bound")
 
 
+def own_reviewer_identities(*, approved_on_head, bot_authors, app_actor) -> set[str]:
+    """The logins that stand for the tenant's own reviewer harness on this head.
+
+    Either the App identified through its verdict comments (``app_actor``) or, when
+    it only reviews, a Bot author that formally approved this exact head.
+    """
+    own = {author for author in bot_authors if author in approved_on_head}
+    if app_actor:
+        own.add(app_actor)
+    return own
+
+
+def own_approval_on_head(*, approved_on_head, bot_authors, app_actor) -> bool:
+    """Whether the tenant's own reviewer identity formally approved this exact head."""
+    return bool(own_reviewer_identities(approved_on_head=approved_on_head, bot_authors=bot_authors, app_actor=app_actor) & set(approved_on_head))
+
+
 def foreign_change_requests(latest, *, approved_on_head, bot_authors, app_actor, review_decision, app_review_state) -> bool:
     """Whether anyone other than the engine's own reviewer requested changes on the head.
 
@@ -107,9 +124,7 @@ def foreign_change_requests(latest, *, approved_on_head, bot_authors, app_actor,
     reviews, as a Bot author that also approved this exact head. A change request
     from anyone else, or a provider decision no own request explains, is foreign.
     """
-    own = {author for author in bot_authors if author in approved_on_head}
-    if app_actor:
-        own.add(app_actor)
+    own = own_reviewer_identities(approved_on_head=approved_on_head, bot_authors=bot_authors, app_actor=app_actor)
     own_requested = any(state == "CHANGES_REQUESTED" and author in own for author, state in latest.items()) or (
         app_review_state == "changes_requested"
     )
@@ -281,6 +296,7 @@ class GitHubEvidenceSource:
                 checks_state=rollup.get("state") or "MISSING",
                 review_state=review_state,
                 foreign_changes_requested=foreign_changes_requested,
+                own_approval_on_head=own_approval_on_head(approved_on_head=approved_on_head, bot_authors=bot_authors, app_actor=app_actor),
                 review_updated_at=(
                     max(review_times, default=None)
                     if review_times_complete and not (reviews.get("pageInfo") or {}).get("hasPreviousPage", False)
