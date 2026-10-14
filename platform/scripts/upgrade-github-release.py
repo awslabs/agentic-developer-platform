@@ -98,7 +98,10 @@ def upgrade(args):
     save()
     try:
         child_env = dict(os.environ, AWS_REGION=args.region, ENVIRONMENT=args.env,
-                         ADP_REGION=args.region, ADP_ENVIRONMENT=args.env)
+                         ADP_REGION=args.region, ADP_ENVIRONMENT=args.env,
+                         ADP_RELEASE_BUILD='true')
+        # CodeBuild must archive the selected commit, not the checkout's private
+        # overlays or umask-derived modes (0600 source breaks non-root images).
         configuration = source / 'platform/scripts/prepare-release-config.py'
         if not configuration.is_file():
             raise ValueError('This release lacks portable configuration; select rc.2 or a later corrected release')
