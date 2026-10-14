@@ -39,6 +39,9 @@ class CorrelatedWorkflowReceipt(BaseModel):
     context_artifact_id: int | None = Field(default=None, gt=0)
     context_reference: str | None = Field(default=None, min_length=1, max_length=1024)
     context_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    # The head the run actually executed at: the pinned definition revision or a
+    # descendant with identical workflow content (#7662).
+    head_sha: str | None = Field(default=None, pattern=r"^[0-9a-f]{40}$")
     observed_at: datetime
     valid_until: datetime
 
@@ -83,7 +86,9 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         or (raw_run.get("event") != "push" and context.correlation != invocation)
         or (raw_run.get("event") == "push" and (context.correlation == invocation or context.inputs.get("adp_correlation")))
         or context.source_revision != pins["source_revision"]
-        or context.workflow_revision != pins["definition_revision"]
+        # The run's head may be a descendant of the pinned definition (#7662); the
+        # caller verified containment and byte-identical workflow content.
+        or context.workflow_revision != (raw_run.get("head_sha") or pins["definition_revision"])
     ):
         return None
     from .operations_repair import repair_revisions
@@ -175,6 +180,7 @@ async def record_correlated_workflow(session, *, execution, binding, issued, raw
         context_artifact_id=artifact_id,
         context_reference=reference,
         context_digest=digest,
+        head_sha=raw_run.get("head_sha"),
         observed_at=now,
         valid_until=now + timedelta(hours=1),
     )

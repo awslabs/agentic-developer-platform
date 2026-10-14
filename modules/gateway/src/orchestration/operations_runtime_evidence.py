@@ -171,6 +171,19 @@ async def verify_operations_runtime(
             "operations_runtime_target_changed",
         )
         definition = await provider.definition(binding, entry.workflow, pins["source_revision"], for_dispatch=False)
+        head = raw_run.get("head_sha")
+        pinned_heads = {pins["definition_revision"], pins["source_revision"], getattr(definition, "dispatch_revision", None)}
+        if raw_run.get("event") == "workflow_dispatch" and isinstance(head, str) and head not in pinned_heads:
+            # A dispatched run executes at the default branch head of its moment
+            # (#7662). Accept it when that head contains the pinned source and the
+            # workflow definition is byte-identical there; observe() then binds the
+            # run to that head.
+            await provider.contains(binding, pins["source_revision"], head)
+            require(
+                await provider.workflow_content_matches(binding, entry.workflow, pins["definition_revision"], head),
+                "operations_runtime_definition_changed",
+            )
+            definition = replace(definition, dispatch_revision=head)
         run, _ = await provider.observe(
             binding,
             workflow=entry.workflow,
@@ -189,7 +202,8 @@ async def verify_operations_runtime(
             and (run.artifact_id, getattr(run, "artifact_ref", None)) == (context_receipt.context_artifact_id, context_receipt.context_reference)
             and run.artifact_digest == context_receipt.context_digest
             and run.context.source_revision == pins["source_revision"]
-            and run.context.workflow_revision == pins["definition_revision"]
+            and run.context.workflow_revision
+            == (head if raw_run.get("event") == "workflow_dispatch" and head not in pinned_heads else pins["definition_revision"])
             and (run.context.account_id, run.context.region, run.context.resource_kind, run.context.resource_id)
             == (first.physical.account_id, first.physical.region, first.physical.resource_kind, first.physical.resource_id),
             "operations_runtime_run_changed",

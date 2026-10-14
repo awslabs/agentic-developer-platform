@@ -153,6 +153,17 @@ class WorkflowProvider:
             raise CycleBlockedError("deployment_changed_paths_unverifiable")
         return tuple(sorted(set(paths)))
 
+    async def workflow_content_matches(self, binding, workflow, revision, other):
+        """True when the workflow file is byte-identical at two revisions (#7662)."""
+        blobs = []
+        for ref in (revision, other):
+            response = await self.request(binding, "GET", f"/repos/{binding.repo}/contents/{workflow.path}", params={"ref": ref})
+            record = response.json()
+            if record.get("type") != "file" or record.get("encoding") != "base64" or record.get("size", MAX_CONTEXT_BYTES + 1) > MAX_CONTEXT_BYTES:
+                raise CycleBlockedError("deployment_workflow_definition_unverifiable")
+            blobs.append(base64.b64decode(record["content"]))
+        return blobs[0] == blobs[1]
+
     async def definition(self, binding, workflow, source_revision, *, for_dispatch=True):
         import yaml
 

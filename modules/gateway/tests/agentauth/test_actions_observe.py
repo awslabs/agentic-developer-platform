@@ -161,6 +161,7 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     monkeypatch.setattr(actions_routes, "_authority", reauthorize)
     monkeypatch.setattr(actions_routes, "_definition", verify_definition)
     monkeypatch.setattr(actions_routes, "_evidence_transport", AsyncMock(return_value="github-artifact"))
+    monkeypatch.setattr(actions_routes, "_head_contains_pin", AsyncMock(side_effect=lambda provider, binding, *, pin, head, token: head == pin))
     monkeypatch.setattr(actions_routes, "installation_token", AsyncMock(return_value="gateway-token"))
     monkeypatch.setattr(actions_routes, "get_session_factory", Sessions())
     monkeypatch.setattr(operations_workflow_evidence, "record_correlated_workflow", recorded)
@@ -254,6 +255,7 @@ async def test_repaired_push_requires_current_revision_and_push_provenance(monke
     monkeypatch.setattr(actions_routes, "_authority", AsyncMock(return_value=(issued, binding, execution)))
     monkeypatch.setattr(actions_routes, "_definition", AsyncMock(return_value={"environment": "dev"}))
     monkeypatch.setattr(actions_routes, "_evidence_transport", AsyncMock(return_value="github-artifact"))
+    monkeypatch.setattr(actions_routes, "_head_contains_pin", AsyncMock(side_effect=lambda provider, binding, *, pin, head, token: head == pin))
     monkeypatch.setattr(actions_routes, "installation_token", AsyncMock(return_value="gateway-token"))
     monkeypatch.setattr(actions_routes, "get_session_factory", Sessions())
     monkeypatch.setattr(operations_workflow_evidence, "current_push_head", current_head)
@@ -386,6 +388,7 @@ async def test_correlated_success_reads_s3_context_when_the_workflow_publishes_t
     monkeypatch.setattr(actions_routes, "_authority", AsyncMock(return_value=(issued, binding, execution)))
     monkeypatch.setattr(actions_routes, "_definition", AsyncMock(return_value={"environment": "dev", "mode": "release"}))
     monkeypatch.setattr(actions_routes, "_evidence_transport", AsyncMock(return_value="s3-oidc-v1"))
+    monkeypatch.setattr(actions_routes, "_head_contains_pin", AsyncMock(side_effect=lambda provider, binding, *, pin, head, token: head == pin))
     monkeypatch.setattr(actions_routes, "_evidence_account", lambda: "123456789012")
     monkeypatch.setattr(actions_routes, "installation_token", AsyncMock(return_value="gateway-token"))
     monkeypatch.setattr(actions_routes, "get_session_factory", Sessions())
@@ -407,3 +410,85 @@ async def test_correlated_success_reads_s3_context_when_the_workflow_publishes_t
     assert recorded.await_args.kwargs["digest"] == "e" * 64
     provider.s3_evidence.return_value = None
     assert await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider) is None
+
+
+async def test_descendant_head_with_identical_workflow_binds_against_the_pin(monkeypatch):
+    # #7662: main moves between the pin and the dispatch. A run at a descendant head
+    # whose workflow file is byte-identical counts for the pinned definition.
+    from unittest.mock import AsyncMock
+
+    from src.orchestration import operations_runtime_evidence, operations_workflow_evidence
+    from src.orchestration.deployment_workflow_provider import WorkflowContext
+
+    binding = SimpleNamespace(repo="owner/repo", org_id="org", installation_id=12, provider_repository_id=789)
+    issued = SimpleNamespace(node_id="node-1", workflow_allowlist={"tools-platform-deploy.yml"}, plan_version=1)
+    pin, head = "a" * 40, "d" * 40
+    execution = {
+        "invocation_id": {"S": "orch:run-2"},
+        "persona": {"S": "operations"},
+        "source_revision": {"S": pin},
+        "definition_revision": {"S": pin},
+        "default_branch": {"S": "main"},
+    }
+    run = {
+        "id": 43,
+        "run_attempt": 1,
+        "path": ".github/workflows/tools-platform-deploy.yml",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "display_title": "ADP deployment orch:run-2",
+        "head_sha": head,
+        "head_branch": "main",
+        "repository": {"id": 789},
+    }
+    context = WorkflowContext(
+        schema_version=1,
+        repository_id=789,
+        run_id=43,
+        run_attempt=1,
+        workflow_path=run["path"],
+        workflow_revision=head,
+        source_revision=pin,
+        account_id="123456789012",
+        region="us-east-1",
+        resource_kind="agentcore-gateway",
+        resource_id="arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/g",
+        inputs={"environment": "dev", "mode": "release", "manual_source_revision": ""},
+        correlation="orch:run-2",
+    )
+    provider = SimpleNamespace(s3_evidence=AsyncMock(return_value=(context.model_dump_json(), "e" * 64, "s3://bucket/key?versionId=v2")))
+    recorded = AsyncMock(return_value="action-id")
+    verified = AsyncMock(return_value="runtime-id")
+    session = SimpleNamespace(commit=AsyncMock())
+
+    class Sessions:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return session
+
+        async def __aexit__(self, *_args):
+            return False
+
+    definition = AsyncMock(return_value={"environment": "dev", "mode": "release", "manual_source_revision": ""})
+    contains = AsyncMock(return_value=True)
+    monkeypatch.setattr(actions_routes, "_authority", AsyncMock(return_value=(issued, binding, execution)))
+    monkeypatch.setattr(actions_routes, "_definition", definition)
+    monkeypatch.setattr(actions_routes, "_head_contains_pin", contains)
+    monkeypatch.setattr(actions_routes, "_evidence_transport", AsyncMock(return_value="s3-oidc-v1"))
+    monkeypatch.setattr(actions_routes, "_evidence_account", lambda: "123456789012")
+    monkeypatch.setattr(actions_routes, "installation_token", AsyncMock(return_value="gateway-token"))
+    monkeypatch.setattr(actions_routes, "get_session_factory", Sessions())
+    monkeypatch.setattr(operations_workflow_evidence, "record_correlated_workflow", recorded)
+    monkeypatch.setattr(operations_runtime_evidence, "verify_operations_runtime", verified)
+    result = await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    assert result["workflow_evidence_id"] == "action-id"
+    assert contains.await_args.kwargs["pin"] == pin and contains.await_args.kwargs["head"] == head
+    assert definition.await_args.kwargs["head"] == head
+    assert provider.s3_evidence.await_args.kwargs["workflow_revision"] == head
+    # A head that does not contain the pin is ignored silently, as before.
+    contains.return_value = False
+    assert await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider) is None
+    assert recorded.await_count == 1
