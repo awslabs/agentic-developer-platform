@@ -1297,6 +1297,11 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   for f in k8s/*.yaml; do
     case "$(basename "$f")" in
       configmap.yaml|serviceaccount.yaml|deployment.yaml|targetgroupbinding.yaml) continue ;;
+      hpa.yaml)
+        # Fresh setup restarts the gateway as worker/factory configuration lands.
+        # Enable autoscaling after those rollouts, not during their cold starts.
+        [ "$UPDATE_MODE" = true ] || continue
+        ;;
     esac
     if kubectl create --dry-run=client --validate=false -f "$f" \
          -o jsonpath='{.kind}{"\n"}{range .items[*]}{.kind}{"\n"}{end}' \
@@ -1937,6 +1942,11 @@ if [ "$UPDATE_MODE" = true ]; then
     ${REQUIRED_MODULE_ARGS[@]+"${REQUIRED_MODULE_ARGS[@]}"}
 fi
 if [ "$DEPLOY_GATEWAY" = true ]; then
+  if [ "$UPDATE_MODE" = false ]; then
+    step "Enable gateway autoscaling after initial configuration"
+    kubectl apply -f "$ROOT_DIR/modules/gateway/k8s/hpa.yaml" -n adp-gateway
+    wait_for_gateway_rollout || fail "Gateway is not ready after enabling autoscaling"
+  fi
   CF_DOMAIN=$(aws ssm get-parameter --name "/adp/$ENVIRONMENT/gateway/cloudfront-domain" --query Parameter.Value --output text)
   curl --fail --silent --show-error --retry 5 --retry-all-errors "https://$CF_DOMAIN/api/health" \
     | python3 -c 'import json,sys; assert json.load(sys.stdin).get("status")=="healthy", "CDN API is unhealthy"'
