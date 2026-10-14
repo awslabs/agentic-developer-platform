@@ -1011,7 +1011,11 @@ that the recorded process has exited.
 
 Use `--retain-vpc` when independent resources occupy the ADP VPC. The VPC and default
 security group remain in Terraform state; the script does not delete unfamiliar
-security groups. `--skip` and `--from` are refused if an omitted deployed consumer
+security groups. EKS Auto Mode load-balancer groups are recognized by their cluster
+and managed-resource tags. CloudFront's shared VPC-origin group is accepted only
+when every live origin in that VPC belongs to the selected Terraform state; the
+gateway's CloudFront distribution and VPC origin are removed before its ingress.
+`--skip` and `--from` are refused if an omitted deployed consumer
 still requires a selected dependency. `--bootstrap` refuses to delete a backend
 that still tracks resources, including intentionally retained credentials.
 
