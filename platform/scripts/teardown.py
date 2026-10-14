@@ -629,8 +629,16 @@ class Run:
             role_names = {r.rsplit('/', 1)[-1] for r in roles if r}
             for resource in rows:
                 before = resource['change']['before'] or {}
+                # Target expansion may include stale dependent functions without
+                # refreshing them. After ENI cleanup, let Terraform reconcile
+                # only exact functions whose absence is rechecked in AWS.
+                if resource['type'] == 'aws_lambda_function':
+                    known = {a.get('arn') for _, k, a in instances(self.states[phase]) if k == 'aws_lambda_function'}
+                    if (phase not in self.lambda_cleaned or not before.get('arn') or before['arn'] not in known
+                            or aws('lambda', 'get-function-configuration', '--function-name', before['arn'],
+                                   absent=('ResourceNotFoundException',)) is not None):
+                        raise TeardownError(f'{label} unexpectedly includes execution/access dependencies')
                 if (resource['type'].startswith('aws_eks_')
-                        or resource['type'] == 'aws_lambda_function'
                         or phase not in self.lambda_cleaned and (
                             resource['type'] == 'aws_iam_role' and before.get('arn') in roles
                             or resource['type'] in ('aws_iam_role_policy', 'aws_iam_role_policy_attachment')

@@ -325,6 +325,29 @@ class TeardownTests(unittest.TestCase):
                     self.run.stage('gateway', 'cloudfront', lambda k: k == 'aws_cloudfront_distribution')
             self.assertEqual(apply.call_count, 1)
 
+    def test_targeted_plan_reconciles_only_verified_absent_cleaned_functions(self):
+        arn = f'arn:aws:lambda:us-east-1:{self.run.account}:function:broker'
+        attrs = {'arn': arn, 'role': 'arn:role/broker'}
+        data = state(('aws_cloudfront_distribution', 'frontend', {'id': 'distribution'}),
+                     ('aws_lambda_function', 'broker', attrs))
+        self.run.states['gateway'] = data
+        rows = [change('aws_lambda_function', 'broker', attrs)]
+        with patch.object(self.run, 'tf', return_value=json.dumps(data)), \
+             patch.object(self.run, 'plan', return_value=('plan', rows)), \
+             patch.object(self.run, 'apply') as apply, patch.object(t, 'aws', return_value=None) as aws:
+            with self.assertRaisesRegex(t.TeardownError, 'execution/access'):
+                self.run.stage('gateway', 'cloudfront', lambda k: k == 'aws_cloudfront_distribution')
+            aws.assert_not_called()
+            self.run.lambda_cleaned.add('gateway')
+            self.run.stage('gateway', 'cloudfront', lambda k: k == 'aws_cloudfront_distribution')
+            apply.assert_called_once_with('gateway', 'plan')
+            aws.assert_called_once_with('lambda', 'get-function-configuration', '--function-name', arn,
+                                        absent=('ResourceNotFoundException',))
+            aws.return_value = {'FunctionArn': arn}
+            with self.assertRaisesRegex(t.TeardownError, 'execution/access'):
+                self.run.stage('gateway', 'cloudfront', lambda k: k == 'aws_cloudfront_distribution')
+            self.assertEqual(apply.call_count, 1)
+
     def test_failed_lambda_stage_never_reaches_storage_or_final_apply(self):
         self.run.prepared['gateway'] = []
         with patch.object(self.run, 'ingress'), \
