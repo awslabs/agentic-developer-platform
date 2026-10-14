@@ -117,7 +117,17 @@ class RepositoryScanProvider(WorkflowProvider):
         )
         definition = await self.definition(binding, ref, source)
         require(TRANSPORT_INPUTS <= definition.defaults.keys(), "producer_correlation_unavailable")
-        require(definition.defaults.keys() - TRANSPORT_INPUTS == producer.inputs.keys(), "producer_unaccepted_default_inputs")
+        # Every lane input must be pinned by the accepted contract, except the lane
+        # inputs whose only acceptable value the contract already implies: for those
+        # the workflow default must equal the implied pin, so a new default cannot
+        # re-point an evaluation that was accepted before the input existed (#7695).
+        implied = producer.implied_inputs() if hasattr(producer, "implied_inputs") else {}
+        unpinned = definition.defaults.keys() - TRANSPORT_INPUTS - producer.inputs.keys()
+        require(
+            producer.inputs.keys() <= definition.defaults.keys() - TRANSPORT_INPUTS
+            and all(name in implied and definition.defaults.get(name) == implied[name] for name in unpinned),
+            "producer_unaccepted_default_inputs",
+        )
         _, content = await self.evidence.definition_blob(binding, workflow.path, definition_revision)
         document = yaml.safe_load(content)
         events = document.get("on", document.get(True)) if isinstance(document, dict) else None
