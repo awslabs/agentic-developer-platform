@@ -398,9 +398,31 @@ class Cloud:
                     del cloud.objects[key]
                 cloud.event("delete-kube", name)
 
+        def self_subject_access_review(body, *, target):
+            assert target == cloud.target
+            assert body["kind"] == "SelfSubjectAccessReview"
+            attrs = body["spec"]["resourceAttributes"]
+            resource = attrs["resource"]
+            if attrs.get("subresource"):
+                resource += "/" + attrs["subresource"]
+            if attrs.get("group"):
+                resource += "." + attrs["group"]
+            return {
+                "status": {
+                    "allowed": cloud.allowed(
+                        principal,
+                        verb=attrs["verb"],
+                        resource=resource,
+                        namespace=attrs.get("namespace"),
+                        name=attrs.get("name"),
+                    )
+                }
+            }
+
         return SimpleNamespace(
             client=SimpleNamespace(configuration=config),
             resources=SimpleNamespace(get=lambda **args: Resource(args["kind"])),
+            self_subject_access_review=self_subject_access_review,
         )
 
 

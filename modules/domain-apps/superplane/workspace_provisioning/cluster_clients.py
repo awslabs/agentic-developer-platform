@@ -3,6 +3,7 @@
 import base64
 from datetime import UTC, datetime, timedelta
 from threading import Lock
+from types import SimpleNamespace
 
 from .artifacts import canonical
 from .credentials import assume_session
@@ -148,21 +149,62 @@ def kubernetes_client(process, outputs, *, name):
 
     configuration.refresh_api_key_hook = refresh
 
+    class BoundedApiClient(client.ApiClient):
+        def call_api(self, *args, **kwargs):
+            if kwargs.get("_request_timeout") is None:
+                kwargs["_request_timeout"] = (5, 30)
+            return super().call_api(*args, **kwargs)
+
     class DeferredDiscovery:
         def __init__(self):
-            self.client = client.ApiClient(configuration)
+            self.client = BoundedApiClient(configuration)
             self._dynamic = None
+            self._discovery_lock = Lock()
+            self._resources = SimpleNamespace(get=self._get_resource)
+
+        def _get_resource(self, **kwargs):
+            # Discovery mutates its resource cache; individual resource HTTP
+            # reads may run concurrently once lookup has returned.
+            with self._discovery_lock:
+                return self._dynamic.resources.get(**kwargs)
+
+        def self_subject_access_review(self, body, *, target):
+            """Review this actor without CLI startup or Kubernetes discovery."""
+            from superplane_bootstrap.kube_grants import KubeGrants
+
+            transport = KubeGrants(self, target)
+            # Seed authentication before auth_settings() is evaluated. The hook
+            # still performs a fresh operation check for every HTTP request.
+            refresh(self.client.configuration)
+            result = self.client.call_api(
+                "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
+                "POST",
+                header_params={
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+                body=body,
+                response_type="object",
+                auth_settings=["BearerToken"],
+                _return_http_data_only=True,
+                _request_timeout=(5, 30),
+            )
+            process.verify()
+            transport._verify_transport()
+            return result
 
         @property
         def resources(self):
             process.verify()
-            if self._dynamic is None:
-                # auth_settings() only calls the refresh hook after an API key
-                # exists. Seed the first real token before discovery sends its
-                # /version request; otherwise that request is anonymous.
-                refresh(self.client.configuration)
-                self._dynamic = DynamicClient(self.client)
-            return self._dynamic.resources
+            with self._discovery_lock:
+                if self._dynamic is None:
+                    # Seed authentication before discovery's first request.
+                    refresh(self.client.configuration)
+                    self._dynamic = DynamicClient(
+                        self.client,
+                        cache_file=str(process.directory / (name + ".discovery.json")),
+                    )
+            return self._resources
 
     return DeferredDiscovery()
 

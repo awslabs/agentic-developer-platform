@@ -223,6 +223,10 @@ def bootstrap(
         sessions, session, roles, verify=verify
     )
     manifests = {name: crds for name in WORKSPACE_CRDS}
+    dynamic = {
+        actor: kubernetes_client(runners[actor], outputs, name="workspace")
+        for actor in ("registrar", "installer", "supervisor")
+    }
 
     def access(actor):
         runner = runners[actor]
@@ -235,13 +239,10 @@ def bootstrap(
             node_role=IamNodeRoleFacts(process, outputs["node_role_arn"]),
             manifests=manifests,
             imds_probe_image=config["imds_probe_image"],
+            permission_client=dynamic[actor],
         )
 
     installer, supervisor = access("installer"), access("supervisor")
-    dynamic = {
-        actor: kubernetes_client(runners[actor], outputs, name="workspace")
-        for actor in ("registrar", "supervisor")
-    }
 
     def resolve_clients(actual_binding, target, actual_release):
         if actual_binding != binding or actual_release != release:
