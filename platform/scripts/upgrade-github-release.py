@@ -143,7 +143,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', required=True)
     parser.add_argument('--update', action='store_true', help='Upgrade an existing deployment; otherwise install fresh')
-    parser.add_argument('--agent-factory-only', action='store_true', help='Upgrade platform and agent factory only')
+    parser.add_argument('--agent-factory-only', action='store_true', help='Upgrade platform, webhook and agent factory')
     parser.add_argument('--env', default=os.environ.get('ENVIRONMENT', 'dev'))
     parser.add_argument('--region', default=os.environ.get('AWS_REGION', 'us-east-1'))
     parser.add_argument('--confirm-destructive', action='store_true')

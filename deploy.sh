@@ -28,7 +28,7 @@ set -euo pipefail
 #   --region REGION        Target AWS region (default: us-east-1, or AWS_REGION env)
 #   --local                Use local Docker builds instead of CodeBuild
 #   --skip-agents          Deploy gateway only, skip webhook agent stack
-#   --agent-factory-only   Upgrade platform + agent factory only (requires --update)
+#   --agent-factory-only   Upgrade factory + webhook stack (requires --update)
 #   --dry-run              Show what would be done without executing
 #   --anthropic-use-case FILE  Organization first-use JSON, used only when needed
 #

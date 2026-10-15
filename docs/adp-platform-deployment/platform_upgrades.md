@@ -160,7 +160,8 @@ the upgrade does not force-create or replace those resources.
 
 Scope/skip flags restrict the selected work.
 The top-level launcher accepts `--update --agent-factory-only`, including with
-`--release`, for the existing platform + factory maintenance scope. This can
+`--release`, for the existing factory maintenance scope (including platform and
+webhook prerequisites, excluding gateway deployment). This can
 complete an installed factory's inline-to-managed intake-policy migration before
 a gateway upgrade needs more IAM inline-policy space. It is a partial upgrade;
 follow it with the full upgrade (or resume its retained checkout) to complete the
