@@ -158,6 +158,18 @@ upgrade instead of printing a success message. Missing prerequisite states or
 resources created outside Terraform require recovery before installation;
 the upgrade does not force-create or replace those resources.
 
+For an existing deployment, `--update --release <tag> --reuse-images-from <profile>`
+can reuse that release's already-built images from another operator-accessible AWS
+account in the same region. The source profile needs ECR read access; the selected
+target profile needs ECR write access, and `skopeo` must be installed. The launcher
+checks all source-SHA tags and destination conflicts before copying, copies by
+immutable digest with digest preservation, and verifies each destination digest.
+It creates no repositories or IAM grants, does not rebuild or overwrite conflicting
+images, and records a private image receipt alongside the release receipt. This
+option trusts the operator-selected source account's source-SHA image tags; use an
+account where this exact release was built and verified. It reuses container
+images only; the selected release's normal scripts still publish other artifacts.
+
 Scope/skip flags restrict the selected work.
 The top-level launcher accepts `--update --agent-factory-only`, including with
 `--release`, for the existing factory maintenance scope (including platform and

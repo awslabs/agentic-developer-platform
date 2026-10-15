@@ -233,7 +233,7 @@ jobs:
           terraform_wrapper: false
       - run: python -m unittest discover -s platform/scripts/tests -p 'test_upgrade*.py' -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_integration_clean_install.py -v
-      - run: python -m pytest platform/scripts/tests/test_upgrade_worker_migration.py -q
+      - run: python -m pytest platform/scripts/tests/test_upgrade_worker_migration.py platform/scripts/tests/test_reuse_release_images.py -q
       - run: python -m unittest discover -s platform/scripts/tests -p test_rds_bootstrap.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v

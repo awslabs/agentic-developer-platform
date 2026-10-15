@@ -23,6 +23,7 @@ set -euo pipefail
 #   --resume               Resume this checkout’s interrupted deployment
 #   --from PHASE           Rerun a named phase and all later phases
 #   --update               Upgrade an existing deployment (no fresh setup)
+#   --reuse-images-from PROFILE  Copy unchanged release images from this AWS profile (update + release only)
 #   --release VERSION      Install or upgrade a published aws-e/adp GitHub Release tag
 #   --env ENV              Environment (default: dev)
 #   --region REGION        Target AWS region (default: us-east-1, or AWS_REGION env)
@@ -55,6 +56,7 @@ AGENT_FACTORY_ONLY=false
 DRY_RUN=false
 UPDATE_MODE=false
 RELEASE=""
+REUSE_IMAGES_FROM=""
 EXTRA_ARGS=()
 RESUME=false
 CONFIRM_DESTRUCTIVE=false
@@ -80,6 +82,9 @@ while [[ $# -gt 0 ]]; do
       [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--from requires a phase" >&2; exit 2; }
       RESUME=true; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --update)        UPDATE_MODE=true; shift ;;
+    --reuse-images-from)
+      [ "$#" -ge 2 ] && [ -n "$2" ] && [[ "$2" != -* ]] || { echo "--reuse-images-from requires a profile" >&2; exit 2; }
+      REUSE_IMAGES_FROM="$2"; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --release)
       [ "$#" -ge 2 ] && [ -n "$2" ] && [[ "$2" != -* ]] || { echo "--release requires a release tag" >&2; exit 2; }
       RELEASE="$2"; shift 2 ;;
@@ -98,6 +103,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [ -n "$REUSE_IMAGES_FROM" ] && { [ "$UPDATE_MODE" = false ] || [ -z "$RELEASE" ]; }; then
+  echo "--reuse-images-from requires --update --release" >&2; exit 2
+fi
 if [ "$AGENT_FACTORY_ONLY" = true ] && { [ "$UPDATE_MODE" = false ] || [ "$SKIP_AGENTS" = true ]; }; then
   echo "--agent-factory-only requires --update and cannot combine with --skip-agents" >&2; exit 2
 fi
