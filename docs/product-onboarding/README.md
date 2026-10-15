@@ -9,6 +9,11 @@ changes must update that reference and explain changed requirements; old evidenc
 does not automatically accept new requirements. Native GitHub relationships own
 the child hierarchy. The PON aliases do not establish those relationships.
 
+The proposed [ADP Context Model v1](../product-context/README.md) turns the profile
+and delivery context into field-level contracts: types, source mappings, authority,
+relationships, provenance and daily delivery examples, with a checkable JSON
+Schema. It is a design for review, not a deployed service or accepted implementation.
+
 ## Product experience
 
 Start with name, purpose/intended users, an owner defaulted from authorized tenant
@@ -64,7 +69,8 @@ optional: older typed-lineage examples do not require fabricating associations.
 
 | Epic | Responsibility and integration boundary |
 |---|---|
-| [#5411](https://github.com/aws-e/adp/issues/5411) | Product/profile registry, onboarding, context, Financials and selected capability activation; project release capability remains PON-12 |
+| [#5411](https://github.com/aws-e/adp/issues/5411) | Product/profile registry, onboarding, context, Financials and selected capability activation/integration |
+| [#7628](https://github.com/aws-e/adp/issues/7628) | Product release planning and management; owns the release implementation formerly proposed as PON-12, while #5411 retains activation/integration |
 | [#7356](https://github.com/aws-e/adp/issues/7356) | Shared Test Director execution, run/test outcomes and result reuse; onboarding binds suite profiles and activates the service |
 | [#7295](https://github.com/aws-e/adp/issues/7295) | Engineering Insights ingestion, evidence/analytics and emitted lineage; onboarding coordinates evidence ownership/federation |
 | [#7245](https://github.com/aws-e/adp/issues/7245) | Tools, credential references and authorized connections |
@@ -77,6 +83,10 @@ Profile creation can ship independently of analytics. Full epic completion still
 includes the selected-service integration, lifecycle and lineage obligations.
 
 ## Change record and delivery status
+
+2026-10-15: added the proposed typed context contract and reflected the epic's
+existing ownership split with #7628. The immutable requirements baseline below
+retains its original wording and IDs; it is not silently rewritten.
 
 2026-10-13: moved the oversized issue details into a versioned baseline and
 restructured the epic using the canonical six-section template. No PO/PON IDs

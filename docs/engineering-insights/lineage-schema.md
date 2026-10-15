@@ -79,6 +79,14 @@ Identifiers in the following tables are source-native examples. Canonical lookup
 
 Product and initiative context is resolved through versioned relationships, rather than requiring every raw test or call event to repeat it. Derived records can expose `product_ids`, optional `initiative_ids`, `business_case_ids`, `context_mapping_version` and `attribution_status`. Preserve the qualified references behind those display fields. Missing product mapping is `unknown`; an initiative deliberately not used is `not_applicable`. A source tracker project can be retained as `source_project_id`; it must not overwrite the Insights `project_id`.
 
+The proposed [Context Model](../product-context/README.md) adds optional Program,
+Product Contribution and Coordination Milestone context. Its
+[alignment review](../product-context/lineage-alignment.md) distinguishes proposed
+registry/relationship adapters from currently admitted lineage records. These
+entities do not become new v1/v2 producer types by using the same reference shape.
+Cross-project coordination composes authorized views; the same-project raw-reference
+rule in section 11.1 remains unchanged.
+
 ### 3.0.1 Product
 
 | Field | Example | Source |

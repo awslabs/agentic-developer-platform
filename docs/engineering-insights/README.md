@@ -32,6 +32,11 @@ For authors and agents, start with [epic/story authoring and deterministic test
 mappings](issue-authoring.md). It links the canonical templates, filled examples
 and offline format checker.
 
+The proposed [ADP Context Model v1](../product-context/README.md) specifies the
+product/project, release and work-item context that feeds this lineage: field
+types, source authority and dated relationships. It reuses the qualified v2
+reference shape without replacing the Insights event or test-result contracts.
+
 ## Outcome measurement proposal
 
 The [delivery architecture](architecture.md) traces producers, the emitter,
