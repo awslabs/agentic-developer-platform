@@ -322,6 +322,23 @@ async def _persist_missing_handoff_block(
     }
 
 
+def _review_declined_handoff(record) -> bool:
+    """The review controller has blocked this lane because the developer's run failed (#7823).
+
+    `review_cycle_dispatch.development_complete` raises `worker_failed_or_halted` for a
+    protected run that ended other than `complete`; the review cycle persists it as a
+    `human_input_required` block whose detail is that reason. Nothing clears it: the
+    protected record is immutable. Only then does the results pass stop deferring to
+    the continuation and settle the developer failure so recovery can retry.
+    """
+    block = getattr(record, "block", None)
+    return (
+        getattr(record, "status", None) is ExecutionStatus.BLOCKED
+        and block is not None
+        and getattr(block, "detail", None) == "worker_failed_or_halted"
+    )
+
+
 async def observe_results(session: AsyncSession, *, run_store: Any | None = None, evidence: Any | None = None) -> ResultReport:
     report = ResultReport()
     deadline = time.monotonic() + 45
@@ -668,10 +685,19 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                         continue
                     from .handoff import handoff_receipt_ref
 
-                    if current.record.handoff_receipt_ref == handoff_receipt_ref(identity, current.record.id):
+                    if current.record.handoff_receipt_ref == handoff_receipt_ref(identity, current.record.id) and not _review_declined_handoff(
+                        current.record
+                    ):
                         # A durable handoff transferred responsibility before the
                         # developer's cleanup failed. The review controller owns
                         # that continuation even before it queues a successor.
+                        #
+                        # Until the review controller has looked and declined (#7823):
+                        # once it has blocked the lane with `worker_failed_or_halted`
+                        # it will never start a reviewer, so deferring any longer only
+                        # deadlocks the story until the stall detector. A reviewer that
+                        # *was* dispatched is still protected by the successor check
+                        # below.
                         report.waiting += 1
                         report.reasons[node.id] = "The worker committed its handoff; reconcile the accepted continuation."
                         continue
