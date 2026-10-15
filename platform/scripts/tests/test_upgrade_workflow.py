@@ -15,6 +15,44 @@ spec.loader.exec_module(network)
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_factory_fresh_configuration_avoids_legacy_role_and_inline_quota(self):
+        source = (ROOT / 'platform/scripts/deploy-all.sh').read_text()
+        start = source.index('  if [ "$UPDATE_MODE" = false ]; then',
+                             source.index('# Step 10/11: Agent Factory'))
+        block = source[start:source.index('  terraform init', start)]
+        prefix = """set -euo pipefail
+aws() { return 1; }
+kubectl() { return 1; }
+"""
+        for environment in ('dev', 'customer-test'):
+            for update in (False, True):
+                with self.subTest(environment=environment, update=update), tempfile.TemporaryDirectory() as tmp:
+                    config = Path(tmp) / 'terraform.tfvars'
+                    original = 'runner_role_name = "existing-owned-role"\ngateway_intake_managed_policy = false\n'
+                    config.write_text(original)
+                    recovered = Path(tmp) / 'agent-factory.tfvars.json'
+                    recovered.write_text('{"runner_role_name":"recovered-owned-role"}')
+                    env = dict(os.environ, ENVIRONMENT=environment, AWS_REGION='eu-west-1',
+                               ADP_GITHUB_ORG='customer-org', UPDATE_MODE=str(update).lower(),
+                               UPGRADE_RUN_DIR=tmp)
+                    result = subprocess.run(['bash', '-c', prefix + block +
+                                             '\nprintf "%s" "${FACTORY_VAR_FILE:-}"'],
+                                            cwd=tmp, env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(recovered.read_text(), '{"runner_role_name":"recovered-owned-role"}')
+                    if update:
+                        self.assertEqual(config.read_text(), original)
+                        self.assertEqual(result.stdout, str(recovered))
+                    else:
+                        values = dict(re.findall(r'^(\w+)\s*=\s*(.+)$', config.read_text(), re.M))
+                        self.assertEqual(values['runner_role_name'], f'"adp-{environment}-agent-factory-runner-role"')
+                        self.assertNotEqual(values['runner_role_name'], f'"adp-{environment}-agent-runner-role"')
+                        self.assertEqual(values['gateway_intake_managed_policy'], 'true')
+                        self.assertEqual(values['environment'], f'"{environment}"')
+                        self.assertEqual(values['aws_region'], '"eu-west-1"')
+                        self.assertEqual(values['enable_github_apps'], 'false')
+                        self.assertEqual(result.stdout, '')
+
     def test_gateway_initial_manifests_defer_autoscaling_only_on_fresh_install(self):
         source = (ROOT / 'platform/scripts/deploy-all.sh').read_text()
         start = source.index('  for f in k8s/*.yaml; do')
