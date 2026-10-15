@@ -544,3 +544,56 @@ def test_awaiting_merge_without_execution_under_policy_is_not_initialized_rather
     result = observation(bound, provider_progress(bound, evidence()))
     progress = node_progress(node=node(), binding=bound, dispatch={}, result=result, policy_enabled=True, plan_version=2)
     assert progress.blockers == ["execution_not_initialized"] and progress.automation == "not_initialized"
+
+
+async def test_graph_names_the_unresolved_required_inputs_that_park_a_ready_node(session, app_with_router):
+    """The dispatcher's silent `undispatchable` refusal is visible on the card (#7759)."""
+    flow = await read.seed_flow(session)
+    upstream = await read.seed_node(session, flow, node_ref="x01", kind="story", state="ready")
+    parked = await read.seed_node(session, flow, node_ref="x02", kind="story", state="ready")
+    await read.accept_policy(session, flow)
+    plan = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == flow.id))
+    plan.plan_document = {
+        **plan.plan_document,
+        "nodes": [
+            {"address": read.address_of(upstream), "kind": "story", "title": "upstream"},
+            {
+                "address": read.address_of(parked),
+                "kind": "story",
+                "title": "parked",
+                "required_inputs": [
+                    {"name": "platform release", "source": f"node:{read.address_of(upstream)}"},
+                    {"name": "deployment branch", "source": "deployment_branch:main"},
+                ],
+            },
+        ],
+    }
+    await session.flush()
+
+    client = read.client_for(app_with_router)
+    cards = {card["node_ref"]: card for card in client.get(read.route(flow.id)).json()["nodes"]}
+    assert cards["x01"]["configuration_problem"] is None
+    problem = cards["x02"]["configuration_problem"]
+    assert problem.startswith("Required inputs are not available yet, so the dispatcher will not start this node:")
+    assert f"platform release (node:{read.address_of(upstream)})" in problem and "deployment branch (deployment_branch:main)" in problem
+
+    # Once the inputs are satisfied the card stops reporting a problem; a running node never does.
+    upstream.state = "passed"
+    plan.plan_document = {
+        **plan.plan_document,
+        "nodes": [
+            plan.plan_document["nodes"][0],
+            {
+                **plan.plan_document["nodes"][1],
+                "required_inputs": [
+                    {"name": "platform release", "source": f"node:{read.address_of(upstream)}"},
+                    {"name": "deployment branch", "source": "deployment_branch:main"},
+                    {"name": "source", "source": f"deployment_source_revision:{'a' * 40}"},
+                    {"name": "definition", "source": f"deployment_definition_revision:{'b' * 40}"},
+                ],
+            },
+        ],
+    }
+    await session.flush()
+    cards = {card["node_ref"]: card for card in client.get(read.route(flow.id)).json()["nodes"]}
+    assert cards["x02"]["configuration_problem"] is None

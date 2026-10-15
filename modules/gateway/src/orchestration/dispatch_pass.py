@@ -740,6 +740,14 @@ async def _dispatch_one_unclaimed(
         return
     unresolved = await unresolved_required_inputs(session, node)
     if unresolved:
+        # A silent counter here left ready nodes parked indefinitely with no visible
+        # cause (tools flow L2, 2026-10-15). Name the inputs so the operator can see
+        # what the plan still has to supply; the node view surfaces the same list.
+        logger.warning(
+            "orchestration dispatch: node %s has unresolved required inputs %s — not dispatching",
+            node.id,
+            [f"{item.name} ({item.source})" for item in unresolved],
+        )
         report.record(node.org_id, "undispatchable")
         return
     contract = await accepted_node_contract(session, node)

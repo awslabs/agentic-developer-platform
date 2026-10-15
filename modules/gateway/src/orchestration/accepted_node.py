@@ -109,3 +109,11 @@ async def unresolved_required_inputs(session: AsyncSession, node: OrchestrationN
         if not available:
             unresolved.append(item)
     return unresolved
+
+
+def unresolved_required_inputs_problem(unresolved: list[NamedInputPrerequisite]) -> str | None:
+    """Operator-facing statement of why the dispatcher will not start a ready node."""
+    if not unresolved:
+        return None
+    names = ", ".join(f"{item.name} ({item.source})" for item in unresolved)
+    return f"Required inputs are not available yet, so the dispatcher will not start this node: {names}."

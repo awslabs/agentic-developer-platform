@@ -1607,6 +1607,19 @@ async def get_flow_graph(
     from .plan_lineage import preserved_execution_pairs
 
     preserved = set(await preserved_execution_pairs(db, org_id=current_user.org_id, flow_ids=[flow_id]))
+    # The dispatcher refuses a READY node whose accepted contract still names inputs
+    # nobody has supplied (unpinned deployment revisions, a missing connection, an
+    # upstream node not yet passed). Say so on the card instead of leaving the node
+    # looking eligible while its counter ticks silently in the tick log.
+    from .accepted_node import unresolved_required_inputs, unresolved_required_inputs_problem
+
+    unresolved_input_problems: dict[str, str] = {}
+    for node in nodes:
+        if node.state == "ready" and node.kind in {"story", "eval"}:
+            problem = unresolved_required_inputs_problem(await unresolved_required_inputs(db, node))
+            if problem:
+                unresolved_input_problems[node.id] = problem
+
     for node in nodes:
         address = f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}"
         node_cost = cost_by_address.get(address)
@@ -1690,7 +1703,7 @@ async def get_flow_graph(
                 configuration_problem=(
                     "Link an evaluation issue in the plan before this evaluation can run."
                     if node.kind == "eval" and not node.issue_ref and policy_inputs.policy is None and policy_inputs.refusal is None
-                    else None
+                    else unresolved_input_problems.get(node.id)
                 ),
                 display_state=display_states[node.id],
                 stalled=node.state == "failed" and node.id in stalled_node_ids,

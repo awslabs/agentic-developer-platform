@@ -2320,3 +2320,42 @@ async def test_protected_story_authority_refuses_unsupported_personas(session, p
         writer.provision(pending)
     assert store.client.scan(TableName="authority", Select="COUNT")["Count"] == 0
     assert store.client.scan(TableName="events", Select="COUNT")["Count"] == 0
+
+
+async def test_unresolved_required_inputs_are_named_in_the_log_not_just_counted(session, caplog):
+    """A READY node the dispatcher refuses must say which inputs are missing (#7759).
+
+    Production shape (tools flow L2, 2026-10-15): two operations stories sat `ready` for
+    hours while every tick recorded `undispatchable` with no node, no input, no log line.
+    """
+    import logging
+
+    from src.orchestration.models import OrchestrationAcceptedPlan
+
+    flow, node, approval = await _ready_story(session)
+    session.add(
+        OrchestrationAcceptedPlan(
+            org_id=flow.org_id,
+            flow_id=flow.id,
+            version=1,
+            plan_hash="b" * 64,
+            accepted_by_decision_id=approval.id,
+            plan_document={
+                "nodes": [
+                    {
+                        "address": f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}",
+                        "kind": "story",
+                        "title": node.title,
+                        "required_inputs": [{"name": "deployment branch", "source": "deployment_branch:main"}],
+                    }
+                ]
+            },
+        )
+    )
+    await session.flush()
+    with caplog.at_level(logging.WARNING, logger="bedrockgateway.orchestration.dispatch_pass"):
+        report = await run_dispatch_pass(session, _config())
+    assert report.dispatched == 0 and report.undispatchable == 1
+    assert await _state_of(session, node.id) == NodeState.READY.value
+    (record,) = [r for r in caplog.records if "unresolved required inputs" in r.getMessage()]
+    assert node.id in record.getMessage() and "deployment branch (deployment_branch:main)" in record.getMessage()
