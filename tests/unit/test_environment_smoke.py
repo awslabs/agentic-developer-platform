@@ -157,12 +157,17 @@ def test_missing_role_keeps_preflight_evidence_without_live_access(tmp_path):
     assert steps[0]["uses"].startswith("actions/checkout@")
     guard = steps[1]
     result = subprocess.run(
-        ["bash", "-c", guard["run"]], cwd=tmp_path,
+        ["bash", "-c", guard["run"]],
+        cwd=tmp_path,
         env={**os.environ, "GITHUB_REF": "refs/heads/main", "ROLE_ARN": ""},
-        capture_output=True, text=True,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode != 0
-    assert "Missing evaluator role" in (tmp_path / "test-results/environment-smoke-preflight.txt").read_text()
+    assert (
+        "Missing evaluator role"
+        in (tmp_path / "test-results/environment-smoke-preflight.txt").read_text()
+    )
     assert steps[-1]["with"]["path"] == "test-results/"
 
 

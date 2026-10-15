@@ -301,7 +301,10 @@ def validate(config):
     # blocked, not silently downgraded to a one-account approximation.
     second = result.get("second_destination_account")
     if second:
-        require(result["destination_account"], "second_destination_account requires destination_account")
+        require(
+            result["destination_account"],
+            "second_destination_account requires destination_account",
+        )
         require(
             ACCOUNT.match(str(second)),
             "second_destination_account must be a 12-digit account ID string",
@@ -414,7 +417,9 @@ def validate(config):
     for key in ("destination_role_arn", "provisioner_role_arn"):
         value = result.get(key)
         if value:
-            require(result["destination_account"], f"{key} requires destination_account")
+            require(
+                result["destination_account"], f"{key} requires destination_account"
+            )
             found = ROLE_ARN.match(str(value))
             require(found, f"{key} must be an IAM role ARN")
             require(
