@@ -375,8 +375,11 @@ async def _live_authority_conflict(
         and claim.state == ClaimState.RELEASED.value
         # Released by the exiting worker as failed, or by the engine as abandoned
         # once the pod was proven gone: either way this run was the last owner
-        # and the failure reconciler may settle it (#7419).
-        and claim.release_reason in {"failed", "abandoned"}
+        # and the failure reconciler may settle it (#7419). A worker that released
+        # its claim as completed was equally the last owner; the operations retry
+        # settles such a run when its runtime evidence cannot be verified (#7826).
+        # The run id on the row is what binds every case — never the reason alone.
+        and claim.release_reason in {"failed", "abandoned", "completed"}
         and claim.active_run_id is None
         and claim.claim_event_id == released_failure_run_id
     )

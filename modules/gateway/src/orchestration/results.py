@@ -672,10 +672,15 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
                             claim.active_run_id == dispatch["run_id"]
                             # A claim the exiting worker released as failed, or one the
                             # engine released as abandoned once the pod was proven gone,
-                            # still names this run as its last owner (#7419).
+                            # still names this run as its last owner (#7419). So does a
+                            # claim the worker released as completed — but only for the
+                            # operations retry, which settles a run that finished cleanly
+                            # and left no verifiable runtime evidence (#7826). A developer
+                            # whose protected record says failed never adopts a completed
+                            # release (test_policy_worker_failure: protected_released_completed).
                             or (
                                 claim.state == "released"
-                                and claim.release_reason in {"failed", "abandoned"}
+                                and (claim.release_reason in {"failed", "abandoned"} or (operations_retry and claim.release_reason == "completed"))
                                 and claim.claim_event_id == dispatch["run_id"]
                             )
                         )
