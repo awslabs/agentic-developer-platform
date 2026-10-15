@@ -112,6 +112,8 @@ async def get_current_user_context(
         logger.debug(f"Token validated for user: {token_context.user_id}")
         return token_context
 
+    except HTTPException:
+        raise
     except TokenValidationError as e:
         logger.warning(f"Token validation failed: {e.message}")
         raise HTTPException(
@@ -150,6 +152,9 @@ async def get_optional_user_context(request: Request, db: AsyncSession = Depends
         token_context = await auth_service.validate_token(token, db)
         return token_context
 
+    except HTTPException:
+        # A verified identity denied membership is not an anonymous visitor.
+        raise
     except Exception:
         # Silently ignore authentication errors for optional auth
         return None
