@@ -365,7 +365,11 @@ async def record_status(
                 invocation_id=caller.invocation_id,
                 terminal=body.status != "in_progress",
                 store=runtime.runtime.store,
-                reason=ReleaseReason.COMPLETED if body.status == "completed" else ReleaseReason.FAILED,
+                # The worker's terminal status literal is "complete" (checked above and
+                # recorded as EXEC.terminal_outcome). Comparing against "completed" released
+                # every clean exit as `failed`, and the results pass then settled the
+                # attempt as a worker failure and retried it (#7764).
+                reason=ReleaseReason.COMPLETED if body.status == "complete" else ReleaseReason.FAILED,
             )
         except WorkClaimError:
             raise HTTPException(409, "work ownership refused") from None

@@ -880,7 +880,9 @@ async def observe_results(session: AsyncSession, *, run_store: Any | None = None
     return report
 
 
-async def released_claim_failure_for_assignment(session: AsyncSession, *, node: OrchestrationNode, dispatch: dict[str, Any]) -> dict[str, Any] | None:
+async def released_claim_failure_for_assignment(
+    session: AsyncSession, *, node: OrchestrationNode, dispatch: dict[str, Any], store=None
+) -> dict[str, Any] | None:
     """Settle a run whose work claim was released as failed or abandoned.
 
     `release_work` is gateway-owned authority: the exiting worker releases its
@@ -907,6 +909,11 @@ async def released_claim_failure_for_assignment(session: AsyncSession, *, node: 
         or claim.claim_event_id != dispatch.get("run_id")
     ):
         return None
+    # The protected execution record outranks the claim's release reason. A run that
+    # committed `complete` finished its work (its PR binding and receipts follow by the
+    # normal delivery path); a mislabelled release must not fail and retry it (#7764).
+    if await protected_terminal_outcome(node=node, run_id=dispatch["run_id"], store=store) == "complete":
+        return None
     return {
         "tenant_id": node.org_id,
         "engine_node_id": node.id,
@@ -917,6 +924,18 @@ async def released_claim_failure_for_assignment(session: AsyncSession, *, node: 
         "failure_reason": f"worker_claim_{claim.release_reason}",
         "claim_release_reason": claim.release_reason,
     }
+
+
+async def protected_terminal_outcome(*, node, run_id: str, store=None) -> str | None:
+    """The terminal outcome this exact run committed in its protected EXEC record, or None."""
+    if store is None:
+        from src.agentauth.engine import get_engine_authority_writer
+
+        store = get_engine_authority_writer().store
+    raw = await asyncio.to_thread(store._read, f"TENANT#{node.org_id}", f"EXEC#{run_id}")
+    if not raw or raw.get("status") != {"S": "completed"} or raw.get("tenant_id") != {"S": node.org_id}:
+        return None
+    return raw.get("terminal_outcome", {}).get("S")
 
 
 async def protected_failure_for_assignment(*, node, dispatch, store=None):

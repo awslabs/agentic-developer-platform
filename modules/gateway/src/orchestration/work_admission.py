@@ -392,7 +392,8 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
         reason = ReleaseReason.ABANDONED
         if raw.get("status") == {"S": "completed"}:
             evidence = f"protected terminal report:{row.active_run_id}"
-            reason = ReleaseReason.COMPLETED if raw.get("terminal_outcome") == {"S": "completed"} else ReleaseReason.FAILED
+            # EXEC.terminal_outcome carries the worker's posted status literal, "complete" (#7764).
+            reason = ReleaseReason.COMPLETED if raw.get("terminal_outcome") == {"S": "complete"} else ReleaseReason.FAILED
         elif (raw.get("status") == {"S": "cancelled"} and not uid) or await run_in_threadpool(
             cancel_unstarted_claim, store, raw, now=datetime.now(UTC)
         ):

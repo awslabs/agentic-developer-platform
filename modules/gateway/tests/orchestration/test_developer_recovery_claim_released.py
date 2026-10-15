@@ -53,6 +53,7 @@ async def settled_by_release(cycle, monkeypatch, *, release_reason="failed", per
         monkeypatch.setattr("src.orchestration.delivery_adoption.observe_historical_delivery", _none)
         monkeypatch.setattr("src.orchestration.results.run_result_for_assignment", _none)
         monkeypatch.setattr("src.orchestration.results.protected_failure_for_assignment", _none)
+        monkeypatch.setattr("src.orchestration.results.protected_terminal_outcome", _none)
         outcome = await observe_results(db, run_store=_NoRunRecord())
         assert outcome.advanced == 1, outcome.reasons
         await db.commit()

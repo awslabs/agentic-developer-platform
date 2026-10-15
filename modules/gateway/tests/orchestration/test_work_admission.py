@@ -648,3 +648,20 @@ async def test_review_startup_failure_keeps_claim_for_stage_retry(session):
     )
     assert (await recover_exited_claims(session, store=store, workloads=None)).released == 0
     assert (await session.get(OrchestrationWorkClaim, receipt["claim_id"])).state == ClaimState.HELD.value
+
+
+@pytest.mark.parametrize(("outcome", "expected"), [("complete", "completed"), ("failed", "failed")])
+async def test_recovery_release_reason_follows_the_recorded_terminal_outcome(session, monkeypatch, outcome, expected):
+    """EXEC.terminal_outcome holds the worker's posted literal, "complete" (#7764).
+
+    Comparing it against "completed" released every clean run as `failed`, which the
+    results pass then read as a worker failure.
+    """
+    monkeypatch.setenv("ADP_WORK_CLAIMS_ENABLED", "true")
+    receipt = await start(session, run="reported-outcome")
+    store = SimpleNamespace(_read=Mock(return_value={"tenant_id": {"S": ORG}, "status": {"S": "completed"}, "terminal_outcome": {"S": outcome}}))
+
+    assert (await recover_exited_claims(session, store=store, workloads=None)).released == 1
+
+    claim = await session.get(OrchestrationWorkClaim, receipt["claim_id"])
+    assert claim.state == ClaimState.RELEASED.value and claim.release_reason == expected

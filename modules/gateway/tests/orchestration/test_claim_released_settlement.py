@@ -38,6 +38,7 @@ def _no_other_evidence(monkeypatch):
     monkeypatch.setattr("src.orchestration.delivery_adoption.observe_historical_delivery", AsyncMock(return_value=None))
     monkeypatch.setattr("src.orchestration.results.run_result_for_assignment", AsyncMock(return_value=None))
     monkeypatch.setattr("src.orchestration.results.protected_failure_for_assignment", AsyncMock(return_value=None))
+    monkeypatch.setattr("src.orchestration.results.protected_terminal_outcome", AsyncMock(return_value=None))
     monkeypatch.setattr("src.orchestration.policy_admission.load_in_force_policy", AsyncMock(return_value=AdmissionInputs(_policy(), 1)))
 
 
@@ -101,7 +102,8 @@ async def test_release_evidence_is_bound_to_the_exact_run_and_claim(session, mon
     assert node.state == "running", (reason, report.reasons)
 
 
-async def test_release_evidence_row_names_the_claim_release(session):
+async def test_release_evidence_row_names_the_claim_release(session, monkeypatch):
+    monkeypatch.setattr("src.orchestration.results.protected_terminal_outcome", AsyncMock(return_value=None))
     node, run_id = await _running_story(session, claim_state="released", release_reason="abandoned")
     row = await released_claim_failure_for_assignment(session, node=node, dispatch={"run_id": run_id, "attempt": node.attempts})
     assert row == {
@@ -114,3 +116,24 @@ async def test_release_evidence_row_names_the_claim_release(session):
         "failure_reason": "worker_claim_abandoned",
         "claim_release_reason": "abandoned",
     }
+
+
+async def test_a_completed_protected_run_is_never_failed_on_its_claim_release(session, monkeypatch):
+    """The run's own `complete` terminal record outranks a `failed` release label (#7764).
+
+    Production shape (cos-runtime COS-S15 attempt 3, 2026-10-15 08:24Z): the developer
+    posted `status=complete` with PR #7750 bound, the status route released the claim as
+    `failed` because it compared the literal against "completed", and this rule then
+    failed the attempt and retried it — discarding 4.5 hours of published work.
+    """
+    node, run_id = await _running_story(session, claim_state="released", release_reason="failed")
+    _no_other_evidence(monkeypatch)
+    monkeypatch.setattr("src.orchestration.results.protected_terminal_outcome", AsyncMock(return_value="complete"))
+
+    dispatch = {"run_id": run_id, "attempt": node.attempts}
+    assert await released_claim_failure_for_assignment(session, node=node, dispatch=dispatch) is None
+
+    report = await observe_results(session, run_store=_NoRunRecord())
+    await session.refresh(node)
+    assert node.state == "running", report.reasons
+    assert report.advanced == 0
