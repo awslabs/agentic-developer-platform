@@ -93,7 +93,11 @@ MAX_COMMIT_CONTENT_BYTES = 6 * 1024 * 1024
 # 2.8 GB moved for one work tree. The bound is therefore concurrent-request memory
 # AND aggregate fetch cost. Raising it materially means holding the archive in
 # object storage instead of re-fetching it.
-MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
+# 64 MiB since 2026-10-15 (#7860): aws-e/adp's own tarball reached 33.6 MB and every
+# worker bootstrap died at the old 32 MiB ceiling. Eleven 6 MiB slices per work tree
+# is the cost; the structural answer (hold the archive in object storage once per
+# revision instead of re-streaming it per slice) is the follow-up named there.
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 
 # How much of the archive one mediated response carries, before base64. Base64 costs
 # 4/3, so 6 MiB becomes ~8.39 MB of JSON — inside the edge's 10 MB response limit

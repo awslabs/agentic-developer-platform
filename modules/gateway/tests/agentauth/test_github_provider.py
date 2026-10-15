@@ -904,3 +904,9 @@ async def test_an_off_provider_redirect_target_is_refused():
     )
     with pytest.raises(OperationRefusedError):
         await _fetch_slice(bytes(16), recorder=recorder)
+
+
+def test_mediated_archive_ceiling_covers_this_repository_tarball():
+    """#7860: aws-e/adp's tarball measured 33,600,901 bytes at df11ca52 (2026-10-15) and every
+    worker bootstrap died at the previous 32 MiB ceiling with a silent 404. Keep headroom."""
+    assert MAX_ARCHIVE_BYTES >= 48 * 1024 * 1024
