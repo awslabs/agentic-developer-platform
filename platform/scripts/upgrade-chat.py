@@ -32,6 +32,7 @@ LEGACY["deny-direct-bedrock"] = "deny-direct-bedrock"
 CURRENT = {"chat-queue-depth-only", "deny-direct-chat-authority"}
 DENIED = {
     "bedrock:*",
+    "bedrock-agentcore:*",
     "dynamodb:*",
     "s3:*",
     "secretsmanager:*",
@@ -51,14 +52,20 @@ def digest(document):
     ).hexdigest()
 
 
-def retirement_denial(document):
+def retirement_denial(document, *, allow_previous=False):
     statements = document.get("Statement", [])
+    reviewed_actions = [DENIED]
+    if allow_previous:
+        # Preparation can recognize the previous release so the normal apply
+        # strengthens its denial. Removal and final verification require current
+        # authority coverage, including the separate AgentCore IAM namespace.
+        reviewed_actions.append(DENIED - {"bedrock-agentcore:*"})
     return (
         document.get("Version") == "2012-10-17"
         and len(statements) == 1
         and statements[0].get("Effect") == "Deny"
         and statements[0].get("Resource") == "*"
-        and set(statements[0].get("Action", [])) == DENIED
+        and set(statements[0].get("Action", [])) in reviewed_actions
         and set(statements[0]) == {"Effect", "Resource", "Action"}
     )
 
@@ -180,7 +187,8 @@ def prepare(session, directory, account, region, environment):
     if denial_installed and not retirement_denial(
         iam.get_role_policy(RoleName=role, PolicyName="deny-direct-chat-authority")[
             "PolicyDocument"
-        ]
+        ],
+        allow_previous=True,
     ):
         raise ValueError(
             "Installed chat retirement denial differs from the reviewed policy"
