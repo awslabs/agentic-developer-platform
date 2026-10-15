@@ -1033,8 +1033,8 @@ class TestShippedManifest:
         assert entry.connection_id == "3cac43fc-f877-4cb0-9b36-9eb68244266c"
         assert (entry.resource_kind, entry.resource_id) == ("eks-deployment", "adp-dev-eks-cluster/agent-context/context-mcp")
         assert entry.workflow.path == ".github/workflows/agent-context-deploy.yml"
-        assert entry.workflow.definition_revision == "537139bfa09b899ecfa0d17cab028bb5001ba3a7"
-        assert entry.artifact_revision == "537139bfa09b899ecfa0d17cab028bb5001ba3a7"
+        assert entry.workflow.definition_revision == "bcf48fa7f4053148391fd6d152101a4c77352f1b"
+        assert entry.artifact_revision == "bcf48fa7f4053148391fd6d152101a4c77352f1b"
         assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
         assert entry.workflow.allowed_inputs["customer_account_id"] == frozenset({"879318057152"})
         assert entry.verification_adapter == "door-identity-verification"
