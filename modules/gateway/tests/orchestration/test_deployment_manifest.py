@@ -993,7 +993,7 @@ class TestShippedManifest:
         assert resolution.block.code is TargetBlockCode.TARGET_UNRESOLVED
 
     @pytest.mark.parametrize(
-        ("component", "resource_kind", "resource_id", "workflow_path", "adapter"),
+        ("component", "resource_kind", "resource_id", "workflow_path", "adapter", "revision"),
         [
             (
                 "tools-platform",
@@ -1001,13 +1001,17 @@ class TestShippedManifest:
                 "arn:aws:bedrock-agentcore:us-east-1:879318057152:gateway/adp-tools-ftgob4rcuu",
                 ".github/workflows/tools-platform-deploy.yml",
                 "agentcore-gateway-verification",
+                "ba28822e50a6bde22d4805835dcadda22b41f92e",
             ),
+            # The interceptor and façade workflows changed in #7740 (pinned-definition
+            # guard); their pins must be at or after that merge.
             (
                 "tools-interceptor",
                 "lambda-function",
                 "arn:aws:lambda:us-east-1:879318057152:function:adp-tools-dev-interceptor",
                 ".github/workflows/tools-interceptor-deploy.yml",
                 "lambda-version-verification",
+                "c9ca5556031aa23149f6689be846608aa6bca6bc",
             ),
             (
                 "tools-facade",
@@ -1015,10 +1019,11 @@ class TestShippedManifest:
                 "adp-dev-eks-cluster/adp-gateway/tools-facade",
                 ".github/workflows/tools-facade-deploy.yml",
                 "tools-facade-health-verification",
+                "c9ca5556031aa23149f6689be846608aa6bca6bc",
             ),
         ],
     )
-    def test_dev_tools_entries_are_enabled_and_fully_pinned(self, component, resource_kind, resource_id, workflow_path, adapter):
+    def test_dev_tools_entries_are_enabled_and_fully_pinned(self, component, resource_kind, resource_id, workflow_path, adapter, revision):
         """The enabled dev tools entries: each approves one workflow revision, one build and one target.
 
         Enabling them is a permission grant (owner decision 2026-10-14 for the tools
@@ -1034,7 +1039,7 @@ class TestShippedManifest:
         assert entry.resource_kind == resource_kind
         assert entry.resource_id == resource_id
         assert entry.workflow.path == workflow_path
-        assert entry.workflow.definition_revision == entry.artifact_revision == "ba28822e50a6bde22d4805835dcadda22b41f92e"
+        assert entry.workflow.definition_revision == entry.artifact_revision == revision
         assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
         assert entry.workflow.allowed_inputs["customer_account_id"] == frozenset({"879318057152"})
         assert entry.workflow.allowed_inputs["customer_user_id"] == frozenset({"1fb07e6f-8108-41a2-964d-5f76d63895fe"})

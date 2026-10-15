@@ -359,7 +359,7 @@ entries:
     resource_id: adp-dev-eks-cluster/adp-gateway/tools-facade
     workflow:
       path: .github/workflows/tools-facade-deploy.yml
-      definition_revision: ba28822e50a6bde22d4805835dcadda22b41f92e
+      definition_revision: c9ca5556031aa23149f6689be846608aa6bca6bc
       allowed_inputs:
         environment:
           - dev
@@ -369,7 +369,7 @@ entries:
           - 1fb07e6f-8108-41a2-964d-5f76d63895fe
         customer_aws_label:
           - dev-platform
-    artifact_revision: ba28822e50a6bde22d4805835dcadda22b41f92e
+    artifact_revision: c9ca5556031aa23149f6689be846608aa6bca6bc
     verification_adapter: tools-facade-health-verification
     rollback_adapter: ~
     docs_only: false
@@ -388,7 +388,7 @@ entries:
     resource_id: arn:aws:lambda:us-east-1:879318057152:function:adp-tools-dev-interceptor
     workflow:
       path: .github/workflows/tools-interceptor-deploy.yml
-      definition_revision: ba28822e50a6bde22d4805835dcadda22b41f92e
+      definition_revision: c9ca5556031aa23149f6689be846608aa6bca6bc
       allowed_inputs:
         environment:
           - dev
@@ -398,7 +398,7 @@ entries:
           - 1fb07e6f-8108-41a2-964d-5f76d63895fe
         customer_aws_label:
           - dev-platform
-    artifact_revision: ba28822e50a6bde22d4805835dcadda22b41f92e
+    artifact_revision: c9ca5556031aa23149f6689be846608aa6bca6bc
     verification_adapter: lambda-version-verification
     rollback_adapter: ~
     docs_only: false
