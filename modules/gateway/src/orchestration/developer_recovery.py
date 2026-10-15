@@ -90,6 +90,11 @@ async def recover_developer(session, node, *, now):
     # released it as abandoned once the pod was proven gone. No terminal receipt
     # exists or can arrive; the claim row re-verified below is the exit evidence.
     released = event.kind == "result_observed" and failure.get("status_source") == "claim_released"
+    if stall and failure.get("fence") == "lease_lapsed_stall":
+        # The stall detector fenced an acknowledged worker whose lease lapsed a full
+        # period ago and released its claim as abandoned: the same exit evidence as a
+        # claim-released settlement, re-verified on the claim row below.
+        stall, released = False, True
     if stall and failure.get("fence") != "unacknowledged_stall":
         return "failure_requires_operator"
     runtime_unverified = failure.get("operations_retry") is True and failure.get("hold_reason") == "evidence_missing"

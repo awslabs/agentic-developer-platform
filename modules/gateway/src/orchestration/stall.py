@@ -208,6 +208,125 @@ async def _read_unacknowledged_exec(store, candidate, run_id):
     return raw, expected
 
 
+async def _fence_lapsed_lease_assignment(session, candidate, *, now, store=None):
+    """Release the claim of a stalled, acknowledged worker whose lease lapsed a full period ago.
+
+    A worker that hangs after acknowledging its start keeps a `held` claim forever:
+    it never heartbeats again, never writes a terminal record, and (as #7742 showed)
+    may ignore SIGTERM, so no `abandoned` release is ever written. Lease expiry alone
+    never authorises a takeover — lost contact is not exit — so this fence requires
+    three independent facts before it releases anything: the stall detector has
+    already judged the attempt dead on the engine's clock; the claim's lease has been
+    expired for at least one further full lease period with no heartbeat; and the
+    worker's own protected execution record shows no terminal outcome and no status
+    change since the lease lapsed. Together these are the positive evidence the
+    design asks for: nothing has spoken for this run in two lease periods and the run
+    itself recorded no exit. The execution is concluded against the run and the claim
+    released `abandoned`, so the next admission starts a fresh attempt instead of
+    re-entering the dead execution.
+    """
+    from .dispatch_pass import attempt_run_id
+    from .execution_state import ExecutionIdentity, ExecutionPhase, ExecutionStatus, OutcomeKind, PhaseAdvance
+    from .execution_store import advance_execution
+    from .models import OrchestrationExecution, OrchestrationWorkClaim
+    from .work_claims import DEFAULT_LEASE_SECONDS, Disposition, ReleaseReason, release_work
+
+    run_id = attempt_run_id(candidate.node_id, candidate.attempts)
+    execution = await session.scalar(
+        select(OrchestrationExecution)
+        .where(
+            OrchestrationExecution.org_id == candidate.org_id,
+            OrchestrationExecution.flow_id == candidate.flow_id,
+            OrchestrationExecution.node_id == candidate.node_id,
+            OrchestrationExecution.cycle == candidate.attempts,
+            OrchestrationExecution.status.not_in({"concluded", "superseded"}),
+        )
+        .with_for_update()
+    )
+    if execution is None or execution.pending_action_key or execution.handoff_receipt_ref:
+        return None
+    claim = await session.scalar(
+        select(OrchestrationWorkClaim)
+        .where(OrchestrationWorkClaim.id == execution.claim_id, OrchestrationWorkClaim.org_id == candidate.org_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if (
+        claim is None
+        or claim.state != "held"
+        or claim.generation != execution.claim_generation
+        or claim.owner_kind != "engine_flow"
+        or claim.owner_ref != candidate.flow_id
+        or claim.claim_event_id != run_id
+        or claim.active_run_id != run_id
+        or claim.lease_expires_at is None
+    ):
+        return None
+    expiry = claim.lease_expires_at if claim.lease_expires_at.tzinfo else claim.lease_expires_at.replace(tzinfo=UTC)
+    heartbeat = claim.heartbeat_at if claim.heartbeat_at is None or claim.heartbeat_at.tzinfo else claim.heartbeat_at.replace(tzinfo=UTC)
+    if (now - expiry).total_seconds() < DEFAULT_LEASE_SECONDS or (heartbeat is not None and heartbeat > expiry):
+        return None
+    if store is None:
+        from src.agentauth.engine import get_engine_authority_writer
+
+        store = get_engine_authority_writer().store
+    raw = await asyncio.to_thread(store._read, f"TENANT#{candidate.org_id}", f"EXEC#{run_id}")
+    expected = {
+        "tenant_id": {"S": candidate.org_id},
+        "invocation_id": {"S": run_id},
+        "flow_id": {"S": candidate.flow_id},
+        "orchestration_node_id": {"S": candidate.node_id},
+        "orchestration_node_attempt": {"N": str(candidate.attempts)},
+    }
+    if (
+        not raw
+        or any(raw.get(key) != value for key, value in expected.items())
+        or raw.get("status") not in ({"S": "active"}, {"S": "pending"})
+        or any(key in raw for key in ("terminal_outcome", "work_claim_cancellation"))
+    ):
+        return None
+    updated = raw.get("status_updated_at", {}).get("S")
+    if isinstance(updated, str):
+        try:
+            moment = datetime.fromisoformat(updated.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if (moment if moment.tzinfo else moment.replace(tzinfo=UTC)) > expiry:
+            return None
+    ended = await advance_execution(
+        session,
+        identity=ExecutionIdentity(
+            candidate.org_id, candidate.node_id, candidate.attempts, execution.accepted_plan_version, claim.id, claim.generation
+        ),
+        advance=PhaseAdvance(
+            phase=ExecutionPhase.CONCLUDED,
+            status=ExecutionStatus.CONCLUDED,
+            expected_revision=execution.revision,
+            progress_note="Stalled worker's lease lapsed a full period ago with no exit record; claim abandoned.",
+        ),
+    )
+    if ended.kind is not OutcomeKind.APPLIED:
+        raise ValueError("stalled execution changed before its lapsed lease was fenced")
+    released = await release_work(
+        session,
+        org_id=candidate.org_id,
+        claim_id=claim.id,
+        generation=claim.generation,
+        reason=ReleaseReason.ABANDONED,
+        terminal_evidence=f"stall lease lapsed:{run_id}",
+    )
+    if released.disposition != Disposition.ADMITTED:
+        raise ValueError("stalled claim changed before its lapsed lease was fenced")
+    return {
+        "run_id": run_id,
+        "attempt": candidate.attempts,
+        "failed_execution_id": execution.id,
+        "claim_id": claim.id,
+        "claim_generation": claim.generation,
+        "fence": "lease_lapsed_stall",
+    }
+
+
 async def _fence_unacknowledged_assignment(session, candidate, *, store=None):
     """Fence the exact pending protected run before releasing its SQL owner."""
     from .dispatch_pass import attempt_run_id
@@ -960,6 +1079,9 @@ async def _examine(
                     fence = await _fence_unacknowledged_assignment(session, candidate)
         if early_due and fence is None and elapsed <= config.stall_threshold_seconds:
             return
+        if fence is None and state == NodeState.RUNNING.value and elapsed > config.stall_threshold_seconds:
+            if os.environ.get("AGENT_AUTHORITY_ENABLED", "false").lower() == "true":
+                fence = await _fence_lapsed_lease_assignment(session, candidate, now=now)
         await _propose(
             session,
             candidate,
