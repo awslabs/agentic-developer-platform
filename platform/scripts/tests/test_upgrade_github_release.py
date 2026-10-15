@@ -228,6 +228,11 @@ else:
             result = wrapper('--update', '--agent-factory-only', '--release', 'v1.2.0')
             self.assertEqual(result.returncode, 23, result.stderr)
             self.assertIn("'--agent-factory-only'", result.stdout)
+            for args in (('--reuse-images-from',), ('--reuse-images-from', 'source'), ('--update', '--reuse-images-from', 'source')):
+                self.assertEqual(wrapper(*args).returncode, 2)
+            result = wrapper('--update', '--release', 'v1.2.0', '--reuse-images-from', 'source')
+            self.assertEqual(result.returncode, 23, result.stderr)
+            self.assertIn("'--reuse-images-from', 'source'", result.stdout)
             result = wrapper('--update', '--release', 'v1.2.0', '--dry-run')
             self.assertEqual(result.returncode, 23, result.stderr)
             self.assertIn("'--release', 'v1.2.0'", result.stdout)

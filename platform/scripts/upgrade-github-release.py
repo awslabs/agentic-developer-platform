@@ -37,6 +37,9 @@ def resolve(tag):
 
 
 def upgrade(args):
+    image_profile = getattr(args, 'reuse_images_from', None)
+    if image_profile and not args.update:
+        raise ValueError('--reuse-images-from requires --update')
     factory_only = getattr(args, 'agent_factory_only', False)
     if factory_only and (not args.update or args.gateway_only):
         raise ValueError('--agent-factory-only requires --update and cannot combine with gateway-only scope')
@@ -59,6 +62,8 @@ def upgrade(args):
     if factory_only:
         flags.append('--agent-factory-only')
     if args.dry_run:
+        if image_profile:
+            print('Would verify and copy existing release images from the selected AWS profile without rebuilding.')
         if not args.update:
             print('Dry run: would bootstrap the Terraform state backend using the selected release.')
         print('Dry run: would fetch this source into a clean checkout and run deploy-all.sh ' + ' '.join(flags))
@@ -119,6 +124,16 @@ def upgrade(args):
         child_env['ADP_PORTABLE_RELEASE_CONFIG'] = 'true'
         receipt['configuration'] = 'portable-release-defaults'
         save()
+        if image_profile:
+            image_receipt = directory / 'image-reuse.json'
+            command = ['python3', str(Path(__file__).with_name('reuse-release-images.py')),
+                       '--source-profile', image_profile, '--target-account', identity['Account'],
+                       '--region', args.region, '--source-sha', sha, '--output', str(image_receipt)]
+            if args.gateway_only:
+                command.append('--gateway-only')
+            receipt['image_reuse_receipt'] = str(image_receipt)
+            save()
+            subprocess.run(command, check=True)
         if not args.update:
             result = subprocess.run(['bash', str(bootstrap)], cwd=source, env=child_env)
             if result.returncode:
@@ -142,6 +157,7 @@ def upgrade(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', required=True)
+    parser.add_argument('--reuse-images-from', help='Reuse unchanged source-SHA images from this AWS profile')
     parser.add_argument('--update', action='store_true', help='Upgrade an existing deployment; otherwise install fresh')
     parser.add_argument('--agent-factory-only', action='store_true', help='Upgrade platform, webhook and agent factory')
     parser.add_argument('--env', default=os.environ.get('ENVIRONMENT', 'dev'))
