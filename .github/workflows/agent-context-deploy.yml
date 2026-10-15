@@ -129,7 +129,10 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$ADP_CORRELATION$ADP_SOURCE$ADP_DEFINITION" ]; then
-            [[ "$ADP_CORRELATION" =~ ^[0-9a-f]{64}$ ]]
+            # Same correlation vocabulary as modules/tools/platform/scripts/guard_dispatch.sh:
+            # the engine's operations dispatch correlates runs by run id ("orch:<uuid>"),
+            # legacy callers by a 64-hex digest.
+            [[ "$ADP_CORRELATION" =~ ^([0-9a-f]{64}|orch:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$ ]]
             [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
             [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
             # The pinned definition need not be the exact dispatch revision: the

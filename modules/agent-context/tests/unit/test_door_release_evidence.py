@@ -55,14 +55,38 @@ def readback(*, deployment_image=IMAGE, pod_digest=DIGEST, pods_present=True):
         if args[:3] == ["aws", "sts", "get-caller-identity"]:
             return {"Account": ACCOUNT}
         if args[:3] == ["aws", "eks", "describe-cluster"]:
-            return {"cluster": {"name": CLUSTER, "arn": f"arn:aws:eks:{REGION}:{ACCOUNT}:cluster/{CLUSTER}"}}
+            return {
+                "cluster": {
+                    "name": CLUSTER,
+                    "arn": f"arn:aws:eks:{REGION}:{ACCOUNT}:cluster/{CLUSTER}",
+                }
+            }
         if args[:3] == ["aws", "ecr", "describe-images"]:
             assert f"imageTag={SOURCE}" in args
             return {"imageDetails": [{"imageDigest": DIGEST, "imageTags": [SOURCE]}]}
         if args[:3] == ["kubectl", "get", "deployment"]:
-            return {"spec": {"template": {"metadata": {"annotations": {"adp.dev/door-verification-keys": "a" * 64}}, "spec": {"containers": [{"name": "context-mcp", "image": deployment_image}]}}}}
+            return {
+                "spec": {
+                    "template": {
+                        "metadata": {"annotations": {"adp.dev/door-verification-keys": "a" * 64}},
+                        "spec": {
+                            "containers": [{"name": "context-mcp", "image": deployment_image}]
+                        },
+                    }
+                }
+            }
         if args[:3] == ["kubectl", "get", "pods"]:
-            pod = {"status": {"containerStatuses": [{"name": "context-mcp", "ready": True, "imageID": f"{IMAGE.split('@')[0]}@{pod_digest}"}]}}
+            pod = {
+                "status": {
+                    "containerStatuses": [
+                        {
+                            "name": "context-mcp",
+                            "ready": True,
+                            "imageID": f"{IMAGE.split('@')[0]}@{pod_digest}",
+                        }
+                    ]
+                }
+            }
             return {"items": [pod] if pods_present else []}
         raise AssertionError(args)
 
@@ -111,14 +135,20 @@ def test_workflow_guards_engine_dispatch_and_uploads_attempt_artifact():
     assert "ACTUAL_DEFINITION" in guard["env"]
     for key in ("ADP_CORRELATION", "ADP_SOURCE", "ADP_DEFINITION"):
         assert key in guard["run"]
-    checkout = next(step for step in deploy["steps"] if step.get("uses", "").startswith("actions/checkout@"))
+    checkout = next(
+        step for step in deploy["steps"] if step.get("uses", "").startswith("actions/checkout@")
+    )
     assert "adp_source_revision" in checkout["with"]["ref"]
     source_guard = steps["Verify source belongs to reviewed main history"]
     assert "origin/$DEFAULT_BRANCH" in source_guard["run"]
     assert 'git fetch --no-tags origin "$GITHUB_SHA"' in source_guard["run"]
     assert "git merge-base --is-ancestor HEAD FETCH_HEAD" in source_guard["run"]
     assert "if" not in source_guard and not source_guard.get("continue-on-error", False)
-    authority = next(step for step in deploy["steps"] if step.get("uses") == "./.github/actions/trusted-deployment")
+    authority = next(
+        step
+        for step in deploy["steps"]
+        if step.get("uses") == "./.github/actions/trusted-deployment"
+    )
     assert deploy["steps"].index(source_guard) < deploy["steps"].index(authority)
     assert "imageTag=$ADP_ENGINE_SOURCE" in steps["Deploy Context MCP Server (Door)"]["run"]
     artifact = steps["Publish knowledge-door release"]
@@ -144,13 +174,28 @@ def test_workflow_guards_engine_dispatch_and_uploads_attempt_artifact():
         # commit landed on main.
         ("d" * 64, SOURCE, SOURCE, 0),
         ("d" * 64, SOURCE, "not-a-sha", 1),
+        # The engine correlates operations dispatches by run id (TLS-X02-door, 2026-10-15).
+        ("orch:35c6e7f2-f43e-5c94-b30d-f405fa0016af", SOURCE, REVISION, 0),
+        ("orch:not-a-run-id", SOURCE, REVISION, 1),
     ],
 )
 def test_dispatch_guard_accepts_complete_triplet_only(correlation, source, definition, expected):
     workflow = yaml.safe_load(WORKFLOW.read_text())
-    guard = next(step["run"] for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == "Guard engine delivery inputs")
-    environment = dict(os.environ, ADP_CORRELATION=correlation, ADP_SOURCE=source, ADP_DEFINITION=definition, ACTUAL_DEFINITION=REVISION)
-    result = subprocess.run(["bash", "-e", "-c", guard], env=environment, capture_output=True, check=False)
+    guard = next(
+        step["run"]
+        for step in workflow["jobs"]["deploy"]["steps"]
+        if step.get("name") == "Guard engine delivery inputs"
+    )
+    environment = dict(
+        os.environ,
+        ADP_CORRELATION=correlation,
+        ADP_SOURCE=source,
+        ADP_DEFINITION=definition,
+        ACTUAL_DEFINITION=REVISION,
+    )
+    result = subprocess.run(
+        ["bash", "-e", "-c", guard], env=environment, capture_output=True, check=False
+    )
     assert (result.returncode != 0) == bool(expected)
 
 
@@ -169,8 +214,12 @@ def test_dispatch_guard_accepts_complete_triplet_only(correlation, source, defin
 )
 def test_source_verification_failure_stops_before_deployment_authority(refused_command):
     workflow = yaml.safe_load(WORKFLOW.read_text())
-    guard = next(step["run"] for step in workflow["jobs"]["deploy"]["steps"] if step.get("name") == "Verify source belongs to reviewed main history")
-    git_stub = r'''
+    guard = next(
+        step["run"]
+        for step in workflow["jobs"]["deploy"]["steps"]
+        if step.get("name") == "Verify source belongs to reviewed main history"
+    )
+    git_stub = r"""
 git() {
   if [[ "$*" == "$REFUSED_COMMAND" ]]; then return 1; fi
   case "$*" in
@@ -184,7 +233,7 @@ git() {
     *) return 91 ;;
   esac
 }
-'''
+"""
     environment = dict(
         os.environ,
         ADP_SOURCE=SOURCE,
@@ -205,10 +254,18 @@ git() {
     assert ("deployment-authority-reached" in result.stdout) == (not refused_command)
 
 
-def test_published_evidence_is_bounded_and_contains_verified_digest(release_module, environment, tmp_path, monkeypatch):
+def test_published_evidence_is_bounded_and_contains_verified_digest(
+    release_module, environment, tmp_path, monkeypatch
+):
     monkeypatch.setattr(release_module.os, "environ", {**environment, "RUNNER_TEMP": str(tmp_path)})
     reader = readback()
-    monkeypatch.setattr(release_module.subprocess, "check_output", lambda command, timeout: json.dumps(reader(command[:-2] if command[0] == "aws" else command)).encode())
+    monkeypatch.setattr(
+        release_module.subprocess,
+        "check_output",
+        lambda command, timeout: json.dumps(
+            reader(command[:-2] if command[0] == "aws" else command)
+        ).encode(),
+    )
     release_module.main()
     release = json.loads((tmp_path / "adp-release-knowledge-door/release.json").read_text())
     context = json.loads((tmp_path / "adp-deployment-context/deployment-context.json").read_text())
@@ -217,17 +274,48 @@ def test_published_evidence_is_bounded_and_contains_verified_digest(release_modu
     assert (tmp_path / "adp-release-knowledge-door/release.json").stat().st_size < 65536
 
 
-def test_unbounded_context_does_not_publish_evidence(release_module, environment, tmp_path, monkeypatch):
+def test_unbounded_context_does_not_publish_evidence(
+    release_module, environment, tmp_path, monkeypatch
+):
     environment["ADP_INPUT_CUSTOMER_AWS_LABEL"] = "x" * 65536
     monkeypatch.setattr(release_module.os, "environ", {**environment, "RUNNER_TEMP": str(tmp_path)})
     reader = readback()
-    monkeypatch.setattr(release_module.subprocess, "check_output", lambda command, timeout: json.dumps(reader(command[:-2] if command[0] == "aws" else command)).encode())
+    monkeypatch.setattr(
+        release_module.subprocess,
+        "check_output",
+        lambda command, timeout: json.dumps(
+            reader(command[:-2] if command[0] == "aws" else command)
+        ).encode(),
+    )
     with pytest.raises(ValueError, match="bounded"):
         release_module.main()
     assert not (tmp_path / "adp-release-knowledge-door/release.json").exists()
 
 
 def test_deployment_keeps_door_identity_keys_annotation():
-    manifest = list(yaml.safe_load_all((ROOT / "modules/agent-context/manifests/context-mcp.yaml").read_text()))
-    deployment = next(item for item in manifest if item["kind"] == "Deployment" and item["metadata"]["name"] == "context-mcp")
-    assert deployment["spec"]["template"]["metadata"]["annotations"]["adp.dev/door-verification-keys"] == "${DOOR_VERIFICATION_KEYS_SHA256}"
+    manifest = list(
+        yaml.safe_load_all((ROOT / "modules/agent-context/manifests/context-mcp.yaml").read_text())
+    )
+    deployment = next(
+        item
+        for item in manifest
+        if item["kind"] == "Deployment" and item["metadata"]["name"] == "context-mcp"
+    )
+    assert (
+        deployment["spec"]["template"]["metadata"]["annotations"]["adp.dev/door-verification-keys"]
+        == "${DOOR_VERIFICATION_KEYS_SHA256}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("correlation", "ok"),
+    [
+        ("orch:35c6e7f2-f43e-5c94-b30d-f405fa0016af", True),
+        ("d" * 64, True),
+        ("orch:not-a-run-id", False),
+        ("", False),
+    ],
+)
+def test_release_evidence_accepts_the_engine_run_id_correlation(release_module, correlation, ok):
+    """The evidence record carries whatever the engine correlated the dispatch by (tools L2, 2026-10-15)."""
+    assert bool(release_module.CORRELATION.fullmatch(correlation)) is ok
