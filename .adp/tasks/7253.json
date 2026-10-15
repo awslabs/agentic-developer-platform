@@ -1,0 +1,236 @@
+{
+  "version": 2,
+  "issue": 7253,
+  "updated_at": "2026-10-15T04:52:48.050Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/live-1/tls-s01",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "clients",
+      "title": "Establish how both clients discover tools through the deployed gateway",
+      "status": "done",
+      "taskIds": [
+        "TLS-S01-AC01-c1",
+        "TLS-S01-AC01-t1",
+        "TLS-S01-AC01-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "limits",
+      "title": "Measure tool-call limits and decide how clients should handle long calls",
+      "status": "done",
+      "taskIds": [
+        "TLS-S01-AC02-c1",
+        "TLS-S01-AC02-t1",
+        "TLS-S01-AC02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "guidance",
+      "title": "Make the verified findings and their limits visible in tools documentation",
+      "status": "done",
+      "taskIds": [
+        "TLS-S01-AC03-c1",
+        "TLS-S01-AC03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S01-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S01-AC01",
+      "title": "Record pinned client versions and each client's façade tools/list outcome in the public report",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/spikes/agentcore-gateway-clients.md"
+      ],
+      "note": "Confirmed the report preserves pinned versions and clearly attributes discovery outcomes to operator-supplied observations.",
+      "planStep": {
+        "id": "clients",
+        "title": "Establish how both clients discover tools through the deployed gateway"
+      },
+      "commits": [
+        "a3234d3"
+      ],
+      "started_at": "2026-10-15T04:29:48.094Z",
+      "finished_at": "2026-10-15T04:35:15.547Z",
+      "run_id": "orch:df3cfd3b-1d22-54a5-8120-3b98b4cbc47c",
+      "attempt": 2,
+      "checkpoint_note": "Confirmed the report preserves pinned versions and clearly attributes discovery outcomes to operator-supplied observations."
+    },
+    {
+      "id": "TLS-S01-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S01-AC01",
+      "title": "Run live bearer-mode tools/list through the shim with pinned Claude Code and Codex",
+      "status": "done",
+      "covers": [
+        "TLS-S01-AC01-c1"
+      ],
+      "files": [
+        "docs/tools/spikes/agentcore-gateway-clients.md"
+      ],
+      "note": "Inherited operator-reported completion retained; neither client was rerun or independently verified during this repair.",
+      "planStep": {
+        "id": "clients",
+        "title": "Establish how both clients discover tools through the deployed gateway"
+      },
+      "started_at": "2026-10-15T04:35:15.547Z",
+      "finished_at": "2026-10-15T04:35:15.547Z",
+      "run_id": "orch:df3cfd3b-1d22-54a5-8120-3b98b4cbc47c",
+      "attempt": 1,
+      "checkpoint_note": "Inherited operator-reported completion retained; neither client was rerun or independently verified during this repair."
+    },
+    {
+      "id": "TLS-S01-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S01-AC01",
+      "title": "Record and distinguish client discovery failures or skipped runs rather than counting them as passes",
+      "status": "done",
+      "covers": [
+        "TLS-S01-AC01-c1"
+      ],
+      "files": [
+        "docs/tools/spikes/agentcore-gateway-clients.md"
+      ],
+      "note": "Confirmed successful discovery remains distinct from the unverified Codex client-driven search.",
+      "planStep": {
+        "id": "clients",
+        "title": "Establish how both clients discover tools through the deployed gateway"
+      },
+      "started_at": "2026-10-12T14:46:27.154Z",
+      "finished_at": "2026-10-12T14:46:27.154Z",
+      "run_id": "orch:2e2bbeb7-ac7b-5d5b-966b-3f2798738895",
+      "attempt": 1,
+      "checkpoint_note": "Confirmed successful discovery remains distinct from the unverified Codex client-driven search."
+    },
+    {
+      "id": "TLS-S01-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S01-AC02",
+      "title": "Report search latency, rate limits, longest completed call, edge timeout, and shim refresh observations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/spikes/agentcore-gateway-clients.md"
+      ],
+      "note": "Confirmed measurements remain operator-attributed and edge/refresh limits remain unverified. Checked the documented 30-second HTTP timeouts and buffered response handling against current source.",
+      "planStep": {
+        "id": "limits",
+        "title": "Measure tool-call limits and decide how clients should handle long calls"
+      },
+      "commits": [
+        "425817b"
+      ],
+      "started_at": "2026-10-15T04:35:15.547Z",
+      "finished_at": "2026-10-15T04:35:15.547Z",
+      "run_id": "orch:df3cfd3b-1d22-54a5-8120-3b98b4cbc47c",
+      "attempt": 1,
+      "checkpoint_note": "Confirmed measurements remain operator-attributed and edge/refresh limits remain unverified. Checked the documented 30-second HTTP timeouts and buffered response handling against current source."
+    },
+    {
+      "id": "TLS-S01-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S01-AC02",
+      "title": "Run 100 live search tools/call requests and calculate p50/p95 by pinned client",
+      "status": "done",
+      "covers": [
+        "TLS-S01-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/spikes/agentcore-gateway-clients.md"
+      ],
+      "note": "Inherited completion retained with its qualification: the operator reported two shim lanes, not per-client model-driven samples. No live calls or independent percentile recalculation occurred during this repair.",
+      "planStep": {
+        "id": "limits",
+        "title": "Measure tool-call limits and decide how clients should handle long calls"
+      },
+      "started_at": "2026-10-15T04:35:15.547Z",
+      "finished_at": "2026-10-15T04:35:15.547Z",
+      "run_id": "orch:df3cfd3b-1d22-54a5-8120-3b98b4cbc47c",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion retained with its qualification: the operator reported two shim lanes, not per-client model-driven samples. No live calls or independent percentile recalculation occurred during this repair."
+    },
+    {
+      "id": "TLS-S01-AC02-t2",
+      "kind": "test",
+      "criterion": "TLS-S01-AC02",
+      "title": "Record failed or skipped calls and identify any observed 429 quota names",
+      "status": "done",
+      "covers": [
+        "TLS-S01-AC02-c1"
+      ],
+      "files": [
+        "docs/tools/spikes/agentcore-gateway-clients.md"
+      ],
+      "note": "Confirmed the report distinguishes operator-reported zero failures/429s from untested higher rates and the unrun Codex client-driven call; live results were not independently checked.",
+      "planStep": {
+        "id": "limits",
+        "title": "Measure tool-call limits and decide how clients should handle long calls"
+      },
+      "started_at": "2026-10-15T04:35:15.547Z",
+      "finished_at": "2026-10-15T04:35:15.547Z",
+      "run_id": "orch:df3cfd3b-1d22-54a5-8120-3b98b4cbc47c",
+      "attempt": 1,
+      "checkpoint_note": "Confirmed the report distinguishes operator-reported zero failures/429s from untested higher rates and the unrun Codex client-driven call; live results were not independently checked."
+    },
+    {
+      "id": "TLS-S01-AC03-c1",
+      "kind": "code",
+      "criterion": "TLS-S01-AC03",
+      "title": "Update tools architecture and user guidance to reference the investigation and its evidence status",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Resolved the README conflict while retaining the base walkthrough unchanged outside the added spike summary. Preserved the architecture link and evidence qualifications.",
+      "planStep": {
+        "id": "guidance",
+        "title": "Make the verified findings and their limits visible in tools documentation"
+      },
+      "commits": [
+        "25643ce",
+        "b164d31"
+      ],
+      "started_at": "2026-10-12T14:46:27.154Z",
+      "finished_at": "2026-10-12T14:46:27.154Z",
+      "run_id": "orch:2e2bbeb7-ac7b-5d5b-966b-3f2798738895",
+      "attempt": 1,
+      "checkpoint_note": "Resolved the README conflict while retaining the base walkthrough unchanged outside the added spike summary. Preserved the architecture link and evidence qualifications."
+    },
+    {
+      "id": "TLS-S01-AC03-t1",
+      "kind": "test",
+      "criterion": "TLS-S01-AC03",
+      "title": "Review the documentation diff and run the public-docs safety check",
+      "status": "done",
+      "covers": [
+        "TLS-S01-AC03-c1"
+      ],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Revalidated the repaired working tree: public-docs scan passed across 1,528 files; four deployment-runbook tests passed using uv with pytest==9.0.3; local file links, base-guide preservation, conflict markers and whitespace checks passed.",
+      "planStep": {
+        "id": "guidance",
+        "title": "Make the verified findings and their limits visible in tools documentation"
+      },
+      "started_at": "2026-10-12T14:46:27.154Z",
+      "finished_at": "2026-10-12T14:46:27.154Z",
+      "run_id": "orch:2e2bbeb7-ac7b-5d5b-966b-3f2798738895",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated the repaired working tree: public-docs scan passed across 1,528 files; four deployment-runbook tests passed using uv with pytest==9.0.3; local file links, base-guide preservation, conflict markers and whitespace checks passed."
+    }
+  ]
+}

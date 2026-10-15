@@ -1228,6 +1228,13 @@ This PR verifies its own delta; later stories must supply their own review evide
    CloudFront/API Gateway (response-timeout limits); Terraform provider coverage for AgentCore Gateway; Door
    reachability from the AgentCore gateway (VPC/PrivateLink); the 30 req/s class of AgentCore quotas under per-turn tool
    use.
+   The [client-spike report](spikes/agentcore-gateway-clients.md) distinguishes inspected source from
+   operator-supplied dev measurements. Both pinned clients discovered tools through the façade, and 100
+   sequential shim calls were confirmed (p95 4.204 s, zero 429s at the tested rate); only Claude Code
+   completed a client-driven search. Both the shim and façade have source-level 30-second HTTP timeouts
+   and buffer responses. The edge timeout, higher-rate quota, token refresh and long-call streaming remain
+   untested. Keep TLS-S10 streaming/timeout and TLS-S09 quota decisions open pending targeted live checks;
+   shim-only calls do not establish Codex end-to-end invocation.
 6. Superseded: the hand-built OAuth/MCP server of #6685–#6688; the direct worker-role → Lambda path and the
    Task-only authority after L3. The REST `/tools/*` routes themselves stay, re-backed by AgentCore.
 7. Deferred, not rejected: a JWT-authorized AgentCore gateway for remote-MCP clients that cannot run the

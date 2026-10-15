@@ -10,6 +10,14 @@ test or an MCP registration is not evidence that a deployed tool is available.
 Get the address of a released, tools-enabled ADP gateway from your administrator.
 The L2 evaluation must still check the clean-laptop journey against that gateway.
 
+Separately, the [Claude Code and Codex gateway spike](spikes/agentcore-gateway-clients.md)
+records operator-supplied dev observations from 2026-10-15, measured shim latency
+and source-level timeout findings. Both pinned clients discovered tools, and 100
+sequential shim calls were confirmed; only Claude Code completed a client-driven
+search. These observations do not verify this guide's clean-laptop journey, the
+published installer or Crew pod acceptance. Streaming, edge limits and token
+refresh remain unverified.
+
 | Read | For |
 |---|---|
 | [architecture.md](architecture.md) | end-to-end design: identity, authorization, execution lifecycle/recovery, tools, credentials, deployment and live gates — epic [#7245 `TLS-E1`](https://github.com/aws-e/adp/issues/7245) |
