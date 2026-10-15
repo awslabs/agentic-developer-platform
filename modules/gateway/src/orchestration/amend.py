@@ -675,13 +675,14 @@ async def _settle_superseded_lanes(session: AsyncSession, nodes: list[Orchestrat
             continue
         claim = await session.get(OrchestrationWorkClaim, identity.claim_id)
         released_run = claim.claim_event_id if claim is not None and claim.state == "released" else None
-        current = await load_execution(session, identity=identity, released_failure_run_id=released_run)
+        current = await load_execution(session, identity=identity, released_failure_run_id=released_run, closing_superseded_lane=True)
         if current is not None and current.kind is OutcomeKind.APPLIED and current.record is not None:
             if current.record.status not in TERMINAL_EXECUTION_STATUSES:
                 ended = await advance_execution(
                     session,
                     identity=identity,
                     released_failure_run_id=released_run,
+                    closing_superseded_lane=True,
                     advance=PhaseAdvance(
                         phase=ExecutionPhase.CONCLUDED,
                         status=ExecutionStatus.CONCLUDED,

@@ -73,3 +73,28 @@ async def test_a_current_node_keeps_the_continuation_guard(session, monkeypatch)
     assert report.released == 0
     claim = (await session.scalars(select(OrchestrationWorkClaim).where(OrchestrationWorkClaim.owner_ref == node.flow_id))).one()
     assert claim.state == "held"
+
+
+async def test_a_superseded_lane_under_an_older_plan_version_is_still_closed(session, monkeypatch):
+    """The retired node was authorized under plan v1; the flow is on v2 and lineage cannot preserve a retired node.
+
+    That is the production shape (COS-S15 ec2-target under v17 while the flow moved to v19), and it is why the
+    first settlement paths answered accepted_plan_version_mismatch and did nothing.
+    """
+    from datetime import UTC, datetime
+
+    from src.orchestration.models import OrchestrationAcceptedPlan
+
+    monkeypatch.setenv("ADP_WORK_CLAIMS_ENABLED", "true")
+    node, store = await _retired_lane(session, node_state=NodeState.SUPERSEDED.value)
+    v1 = (await session.scalars(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == node.flow_id))).one()
+    v1.superseded_at = datetime.now(UTC)
+    session.add(OrchestrationAcceptedPlan(org_id=node.org_id, flow_id=node.flow_id, version=2, plan_document={"flow_slug": "flow-1"}, plan_hash="h2"))
+    await session.flush()
+
+    report = await recover_exited_claims(session, store=store, workloads=SimpleNamespace(has_exited=Mock(return_value=False)))
+
+    assert report.released == 1
+    execution = (await session.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node.id))).one()
+    claim = (await session.scalars(select(OrchestrationWorkClaim).where(OrchestrationWorkClaim.owner_ref == node.flow_id))).one()
+    assert execution.status == ExecutionStatus.CONCLUDED.value and claim.state == "released"

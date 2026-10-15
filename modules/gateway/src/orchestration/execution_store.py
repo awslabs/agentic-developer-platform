@@ -334,6 +334,7 @@ async def _live_authority_conflict(
     lock: bool = True,
     released_failure_run_id: str | None = None,
     require_unarchived: bool = False,
+    closing_superseded_lane: bool = False,
 ) -> str | None:
     """Verify the claim and accepted plan that are live in this transaction.
 
@@ -405,6 +406,14 @@ async def _live_authority_conflict(
         from .plan_lineage import ancestor_plan
 
         if not plans or await ancestor_plan(session, plans[0], identity.accepted_plan_version, node_id=identity.node_id) is None:
+            # A superseded node's execution was, by definition, authorized under a
+            # plan the flow has moved past, and lineage can never preserve a node an
+            # amendment retired. The caller that settles such a lane has verified the
+            # node is superseded (this module never reads graph state); closing the
+            # lane — conclude only, enforced in `advance_execution` — is the one write
+            # the old authority may still make. Every other binding above applies (#7800).
+            if closing_superseded_lane:
+                return None
             return "accepted_plan_version_mismatch"
     return None
 
@@ -661,6 +670,7 @@ async def load_execution(
     identity: ExecutionIdentity,
     for_update: bool = False,
     released_failure_run_id: str | None = None,
+    closing_superseded_lane: bool = False,
 ) -> ExecutionOutcome | None:
     """Read one execution, optionally under a row lock.
 
@@ -684,7 +694,12 @@ async def load_execution(
     # A plain read takes no locks, here or in the authority check it delegates to:
     # the read model renders live work and must not block on — or block — a writer.
     live_conflict = await _live_authority_conflict(
-        session, identity, flow_id=flow_id, lock=for_update, released_failure_run_id=released_failure_run_id
+        session,
+        identity,
+        flow_id=flow_id,
+        lock=for_update,
+        released_failure_run_id=released_failure_run_id,
+        closing_superseded_lane=closing_superseded_lane,
     )
     if live_conflict:
         return await _live_refusal(session, identity, live_conflict, lock=for_update)
@@ -940,6 +955,7 @@ async def advance_execution(
     notification_receipt_ref: str | None = None,
     handoff_receipt_ref: str | None = None,
     released_failure_run_id: str | None = None,
+    closing_superseded_lane: bool = False,
 ) -> ExecutionOutcome:
     """Compare-and-set the execution's phase, status and next check time — atomically.
 
@@ -996,7 +1012,11 @@ async def advance_execution(
             "unknown_execution",
             f"No execution exists for node {identity.node_id} cycle {identity.cycle}; create it before advancing.",
         )
-    live_conflict = await _live_authority_conflict(session, identity, flow_id=flow_id, released_failure_run_id=released_failure_run_id)
+    if closing_superseded_lane and (advance.status is not ExecutionStatus.CONCLUDED or intent is not None or block is not None):
+        raise ExecutionStoreError("invalid_superseded_settlement", "A superseded node's lane may only be concluded.")
+    live_conflict = await _live_authority_conflict(
+        session, identity, flow_id=flow_id, released_failure_run_id=released_failure_run_id, closing_superseded_lane=closing_superseded_lane
+    )
     if live_conflict:
         return await _live_refusal(session, identity, live_conflict)
 

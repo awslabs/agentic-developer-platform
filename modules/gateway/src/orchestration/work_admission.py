@@ -530,12 +530,13 @@ async def _conclude_superseded_continuation(session, *, org_id: str, claim_id: s
     identity = await current_identity(session, org_id=org_id, node_id=node.id)
     if identity is None or identity.claim_id != claim_id:
         return False
-    current = await load_execution(session, identity=identity)
+    current = await load_execution(session, identity=identity, closing_superseded_lane=True)
     if current is None or current.kind is not OutcomeKind.APPLIED or current.record is None:
         return False
     ended = await advance_execution(
         session,
         identity=identity,
+        closing_superseded_lane=True,
         advance=PhaseAdvance(
             phase=ExecutionPhase.CONCLUDED,
             status=ExecutionStatus.CONCLUDED,
