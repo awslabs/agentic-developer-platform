@@ -215,6 +215,17 @@ jobs:
           INPUT_CUSTOMER_AWS_LABEL: ${{ inputs.customer_aws_label || '' }}
         run: python3 modules/agent-factory/agent/k8s/chat-release.py context
 
+      # Push runs skip the credential-client checkout, and source checkout can
+      # clean that directory on engine runs. Restore the workflow-revision
+      # publisher after source checkout for all three S3 evidence publications.
+      - name: Check out trusted evidence publisher
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .adp-trusted-deployment
+          fetch-depth: 1
+          persist-credentials: false
+
       - name: Publish engine deployment context
         if: ${{ inputs.legacy_security_update != true }}
         env:
