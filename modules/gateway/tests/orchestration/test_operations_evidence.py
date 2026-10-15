@@ -841,3 +841,126 @@ def test_context_receipt_ref_names_artifact_or_s3_object():
         context_receipt_ref(42, None, None)
     fields = CorrelatedWorkflowReceipt.model_fields
     assert fields["context_artifact_id"].default is None and fields["context_reference"].default is None
+
+
+# ---------------------------------------------------------------------------
+# #7821: an amendment that left the story untouched keeps its completed assignment
+# ---------------------------------------------------------------------------
+
+
+async def _fenced_run_under_two_plans(session, *, node_changed_by_amendment):  # noqa: F811
+    """A completed operations run fenced to plan v1 while v2 (a human amendment) is in force."""
+    from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationFlow
+    from tests.orchestration.test_dispatch_pass import APPROVER
+
+    node = await prepare(session)
+    node.state, node.attempts = "running", 1
+    flow = await session.get(OrchestrationFlow, node.flow_id)
+    address = f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}"
+    inputs = [
+        {"name": "workflow", "source": "deployment_workflow:deploy.yml"},
+        {"name": "source", "source": "deployment_source_revision:" + "a" * 40},
+        {"name": "definition", "source": "deployment_definition_revision:" + "b" * 40},
+        {"name": "branch", "source": "deployment_branch:main"},
+    ]
+    doc = {
+        "address": address,
+        "kind": "story",
+        "issue_ref": node.issue_ref,
+        "title": node.title,
+        "executor": {"kind": "agent", "role": "operate", "persona": "operations", "schema_version": 1},
+        "evidence_expectations": ["runtime_verified:tools-facade"],
+        "criteria": ["c1"],
+        "required_inputs": inputs,
+    }
+    amended = json.loads(json.dumps(doc))
+    if node_changed_by_amendment:
+        amended["required_inputs"] = inputs + [{"name": "extra", "source": "node:" + flow.slug + "/other/gate"}]
+    else:
+        amended["title"] = "Retitled by the amendment (not part of the execution definition)"
+    v1 = OrchestrationAcceptedPlan(
+        org_id=ORG, flow_id=flow.id, version=1, plan_document={"nodes": [doc], "edges": []}, plan_hash="h1", superseded_at=datetime.now(UTC)
+    )
+    amendment = OrchestrationDecision(
+        org_id=ORG,
+        flow_id=flow.id,
+        kind="plan_amended",
+        actor_id=APPROVER,
+        actor_role="org_admin",
+        actor_kind="human",
+        reason="dropped another story",
+    )
+    session.add_all([v1, amendment])
+    await session.flush()
+    v2 = OrchestrationAcceptedPlan(
+        org_id=ORG,
+        flow_id=flow.id,
+        version=2,
+        plan_document={"nodes": [amended], "edges": []},
+        plan_hash="h2",
+        accepted_by_decision_id=amendment.id,
+    )
+    execution = OrchestrationExecution(
+        org_id=ORG,
+        flow_id=flow.id,
+        node_id=node.id,
+        cycle=1,
+        phase="admitted",
+        status="runnable",
+        accepted_plan_version=1,
+        claim_id="accepted-claim",
+        claim_generation=1,
+    )
+    session.add_all([v2, execution])
+    await session.flush()
+    run_id = attempt_run_id(node.id, 1)
+    metadata = {
+        "message_id": run_id,
+        "tenant_id": ORG,
+        "persona": "operations",
+        "source_ref": {"repo": "aws-e/adp", "installation_id": 42, "provider_repository_id": 123},
+        "orchestration": {
+            "node_id": node.id,
+            "flow_id": flow.id,
+            "attempt": 1,
+            "executor_role": "operate",
+            "deployment_revisions": {"source_revision": "a" * 40, "definition_revision": "b" * 40, "default_branch": "main"},
+        },
+        "handoff_expect": {"accepted_plan_version": 1, "execution_id": execution.id, "claim_id": "accepted-claim", "claim_generation": 1},
+    }
+    report = await prepare_run_report(session, metadata)
+    report.terminal_receipt = {"run_id": run_id, "attempt": 1, "outcome": "complete", "contract_version": 1}
+    await session.flush()
+    contract = SimpleNamespace(
+        node=SimpleNamespace(
+            executor=SimpleNamespace(role="operate", persona="operations"),
+            evidence_expectations=["runtime_verified:tools-facade"],
+            repository_identity=None,
+            required_inputs=[SimpleNamespace(source=item["source"]) for item in amended["required_inputs"]],
+        ),
+        plan_version=2,
+    )
+    dispatch = {"run_id": run_id, "attempt": 1, "repo": "aws-e/adp", "conclusion_authority": "evidence", "issue": 4196}
+    return node, dispatch, (contract, ("tools-facade",))
+
+
+async def test_an_amendment_that_leaves_the_story_untouched_keeps_its_completed_assignment(session, monkeypatch):  # noqa: F811
+    """adp-tools-platform X05b, 2026-10-15: worker complete 15:39Z, unrelated amendment
+    v47→v48 at 15:59:00Z, results pass at 15:59:22Z → parked forever under
+    `operations_assignment_changed`. Lineage proves the node survived, so evaluation
+    proceeds under the fenced version (and holds on the *next* real gap)."""
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    node, dispatch, expected = await _fenced_run_under_two_plans(session, node_changed_by_amendment=False)
+
+    result, hold = await observed_operations_evidence(session, node, dispatch, expected=expected)
+
+    assert result is None and hold == "evidence_missing"  # no receipts yet; the assignment itself is intact
+
+
+async def test_an_amendment_that_changed_the_story_still_invalidates_its_assignment(session, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("ADP_ENGINE_OPERATIONS_EXECUTOR", "true")
+    node, dispatch, expected = await _fenced_run_under_two_plans(session, node_changed_by_amendment=True)
+
+    result, hold = await observed_operations_evidence(session, node, dispatch, expected=expected)
+
+    assert result is None and hold == "operations_assignment_changed"

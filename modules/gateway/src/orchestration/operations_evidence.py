@@ -28,6 +28,30 @@ async def operational_expectations(session, node, dispatch):
     return contract, expectations
 
 
+async def _assignment_version_preserved(session, node, *, fenced, in_force) -> bool:
+    """Whether the plan version a run was fenced to still describes this node (#7821).
+
+    Production shape (adp-tools-platform X05b, 2026-10-15): the operations worker
+    completed at 15:39Z, an amendment that only dropped *another* story landed at
+    15:59:00Z, and the results pass read the run at 15:59:22Z — the fenced version
+    no longer equalled the in-force one, so the story was parked under
+    ``operations_assignment_changed`` with nothing that could ever clear it. The
+    execution store already answers this with the plan lineage (#7535): an accepted
+    human amendment that left the node's execution definition and incoming edges
+    untouched preserves its authority. The same proof is reused here, so an
+    amendment that *did* change the story is still refused.
+    """
+    if type(fenced) is not int or fenced < 1:
+        return False
+    if fenced == in_force:
+        return True
+    from .plan_lineage import ancestor_plan
+    from .repository import OrchestrationRepository
+
+    plan = await OrchestrationRepository(session).get_accepted_plan(org_id=node.org_id, flow_id=node.flow_id)
+    return plan is not None and await ancestor_plan(session, plan, fenced, node_id=node.id) is not None
+
+
 async def observed_operations_evidence(session, node, dispatch, *, expected=None, observation=None):
     expected = expected or await operational_expectations(session, node, dispatch)
     if expected is None:
@@ -43,20 +67,24 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
         return None, "operations_report_missing"
     metadata = report.dispatch_metadata.get("orchestration") or {}
     fences = report.dispatch_metadata.get("handoff_expect") or {}
+    assignment_version = fences.get("accepted_plan_version")
     if (
         report.persona != contract.node.executor.persona
         or metadata.get("executor_role") != "operate"
         or contract.node.repository_identity not in (None, report.dispatch_metadata.get("source_ref", {}).get("repo"))
-        or fences.get("accepted_plan_version") != contract.plan_version
+        or not await _assignment_version_preserved(session, node, fenced=assignment_version, in_force=contract.plan_version)
     ):
         return None, "operations_assignment_changed"
+    # Everything the run wrote — its execution row, repair merges and receipts — is
+    # keyed by the version it was dispatched under, which lineage has just verified
+    # still describes this node (#7821).
     execution = await session.scalar(
         select(OrchestrationExecution).where(
             OrchestrationExecution.org_id == node.org_id,
             OrchestrationExecution.flow_id == node.flow_id,
             OrchestrationExecution.node_id == node.id,
             OrchestrationExecution.cycle == node.attempts,
-            OrchestrationExecution.accepted_plan_version == contract.plan_version,
+            OrchestrationExecution.accepted_plan_version == assignment_version,
         )
     )
     if execution is None or execution.id != fences.get("execution_id"):
@@ -66,7 +94,9 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
         return None, "operations_assignment_changed"
     from .operations_repair import repair_revisions
 
-    pins = await repair_revisions(session, node_id=node.id, org_id=node.org_id, plan_version=contract.plan_version, cycle=node.attempts, pins=pins)
+    pins = await repair_revisions(
+        session, node_id=node.id, org_id=node.org_id, plan_version=assignment_version, cycle=node.attempts, pins=pins, contract=contract
+    )
     if pins is None:
         return None, "operations_assignment_changed"
     actions = (
@@ -99,7 +129,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or receipt.node_id != node.id
             or receipt.cycle != node.attempts
             or receipt.execution_id != execution.id
-            or receipt.accepted_plan_version != contract.plan_version
+            or receipt.accepted_plan_version != assignment_version
             or receipt.valid_until <= datetime.now(UTC)
             or receipt.claim_id != execution.claim_id
             or receipt.claim_generation != execution.claim_generation
@@ -131,7 +161,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
             or receipt.node_id != node.id
             or receipt.execution_id != execution.id
             or receipt.cycle != node.attempts
-            or receipt.accepted_plan_version != contract.plan_version
+            or receipt.accepted_plan_version != assignment_version
             or receipt.claim_id != execution.claim_id
             or receipt.claim_generation != execution.claim_generation
             or receipt.operation_key != action.operation_key

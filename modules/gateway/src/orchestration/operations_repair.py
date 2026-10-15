@@ -15,7 +15,13 @@ def _workflows(contract):
     )
 
 
-async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pins):
+async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pins, contract=None):
+    """Advance the pins through verified repair merges recorded under `plan_version`.
+
+    `contract` may be supplied by a caller that has already verified, through the
+    plan lineage, that the in-force contract still describes the node the run was
+    fenced to (#7821); otherwise it is read here and must be at `plan_version`.
+    """
     if pins is None:
         return None
     rows = (
@@ -38,12 +44,22 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
     if not rows:
         return result
     node = await session.get(OrchestrationNode, node_id)
-    contract = await accepted_node_contract(session, node) if node is not None and node.org_id == org_id else None
-    if contract is None or contract.plan_version != plan_version or operational_revision_inputs(contract) != pins:
+    if node is None or node.org_id != org_id:
+        return None
+    if contract is None:
+        contract = await accepted_node_contract(session, node)
+        if contract is None or contract.plan_version != plan_version:
+            return None
+    if operational_revision_inputs(contract) != pins:
         return None
     admission = await load_in_force_policy(session, org_id=org_id, flow_id=node.flow_id)
     policy = admission.policy
-    if admission.refusal is not None or admission.plan_version != plan_version or policy is None or not policy.policy_hash:
+    if (
+        admission.refusal is not None
+        or admission.plan_version not in {plan_version, contract.plan_version}
+        or policy is None
+        or not policy.policy_hash
+    ):
         return None
     for row, execution in rows:
         detail = row.detail or {}
