@@ -62,6 +62,26 @@ class DispatchGuardTests(unittest.TestCase):
             self.env.update(ADP_CORRELATION="", ADP_SOURCE="", ADP_DEFINITION="", ADP_MANUAL_SOURCE="a" * 40)
             self.assertEqual(self.guard("definition", directory).returncode, 0)
 
+    def test_definition_rule_applies_to_the_named_workflow_file(self):
+        """Sibling deploy workflows reuse the guard by naming their own file."""
+        with tempfile.TemporaryDirectory() as directory:
+            git, reviewed, _workflow = self._definition_repo(directory)
+            sibling = Path(directory) / ".github/workflows/tools-interceptor-deploy.yml"
+            sibling.write_text("name: Deploy tools interceptor\n")
+            git("add", ".")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "sibling definition")
+            sibling_reviewed = git("rev-parse", "HEAD")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "later main commit")
+            git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"))
+            self.env.update(ADP_DEFINITION=sibling_reviewed, ACTUAL_DEFINITION=git("rev-parse", "HEAD"), ADP_WORKFLOW_FILE=".github/workflows/tools-interceptor-deploy.yml")
+            self.assertEqual(self.guard("definition", directory).returncode, 0)
+            # A pin that predates the sibling file cannot verify it.
+            self.env.update(ADP_DEFINITION=reviewed)
+            self.assertNotEqual(self.guard("definition", directory).returncode, 0)
+            # The file name is bounded to the workflows directory.
+            self.env.update(ADP_DEFINITION=sibling_reviewed, ADP_WORKFLOW_FILE="../../etc/passwd")
+            self.assertNotEqual(self.guard("definition", directory).returncode, 0)
+
     def test_mismatch_and_missing_engine_fields_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             git, reviewed, workflow = self._definition_repo(directory)

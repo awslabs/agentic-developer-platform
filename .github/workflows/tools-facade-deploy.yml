@@ -136,7 +136,13 @@ jobs:
             [[ "$ADP_CORRELATION" =~ ^([0-9a-f]{64}|orch:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$ ]]
             [[ "$ADP_INPUT_SOURCE" =~ ^[a-f0-9]{40}$ ]]
             [[ "$EXPECTED_DEFINITION" =~ ^[a-f0-9]{40}$ ]]
-            [[ "$EXPECTED_DEFINITION" == "$ADP_WORKFLOW_REVISION" ]]
+            # The engine pins the reviewed definition revision while main keeps
+            # moving: accept a pin that is an ancestor of main whose copy of this
+            # workflow is byte-identical to the running one (#7710), not only the
+            # exact workflow_sha.
+            git cat-file -e "${EXPECTED_DEFINITION}^{commit}"
+            git merge-base --is-ancestor "$EXPECTED_DEFINITION" origin/main
+            git show "$EXPECTED_DEFINITION:.github/workflows/tools-facade-deploy.yml" | cmp -s - .github/workflows/tools-facade-deploy.yml
           fi
           git merge-base --is-ancestor "$ADP_SOURCE_REVISION" origin/main
           git cat-file -e "${ADP_WORKFLOW_REVISION}^{commit}"

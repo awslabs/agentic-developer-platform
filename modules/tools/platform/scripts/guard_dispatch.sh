@@ -26,7 +26,9 @@ case "${1:-}" in
       # actually running.
       git cat-file -e "${ADP_DEFINITION}^{commit}"
       git merge-base --is-ancestor "$ADP_DEFINITION" refs/remotes/origin/main
-      git show "$ADP_DEFINITION:.github/workflows/tools-platform-deploy.yml" | cmp -s - .github/workflows/tools-platform-deploy.yml
+      workflow_file="${ADP_WORKFLOW_FILE:-.github/workflows/tools-platform-deploy.yml}"
+      [[ "$workflow_file" =~ ^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$ ]]
+      git show "$ADP_DEFINITION:$workflow_file" | cmp -s - "$workflow_file"
     fi
     ;;
   source)
