@@ -5,16 +5,19 @@ Date: 2026-10-15
 Status: Proposed architecture from the workspace and training discussion.
 
 Users describe work through GitHub issues, ADP UI or ADP CLI. ADP agents turn
-those requests into executable training plans. Superplane provisions capacity,
-submits training to the selected workspace cluster, and reports progress and
-results through ADP. Users do not need Argo CD, Kubeflow or MLflow dashboards.
+those requests into workspace and training plans. Workspace setup has four
+stages: an optional AWS account factory and account baseline, private networking
+across the selected regions, EKS cluster provisioning, and bootstrap. Superplane
+then provisions training capacity, submits training to the selected workspace
+cluster, and reports progress and results through ADP. Users do not need Argo CD,
+Kubeflow or MLflow dashboards.
 
 This document describes the intended integration, including the work required
 to deliver it. It does not claim that the complete flow is implemented or has
 passed live acceptance. Existing Superplane identity, approval, budget and
 resource-ownership contracts remain the foundation. Those contracts belong to
 the [Superplane module](../../../modules/domain-apps/superplane/); this proposal
-adds the Argo and training integrations.
+adds account-factory, networking, Argo and training integrations.
 
 This is public, environment-neutral documentation. Example names are fictional.
 Use placeholders for deployment inputs; never include actual AWS account IDs,
@@ -27,7 +30,10 @@ records in this document or its examples.
 | --- | --- |
 | User experience | GitHub issues, ADP UI and ADP CLI all use the same Superplane APIs and workspace permissions. |
 | Agents | Superplane agents run through the existing ADP agent infrastructure in the management cluster. |
-| Workspace infrastructure | Keep Terraform for initial AWS infrastructure provisioning in the first implementation. |
+| Account factory | Optionally provision an AWS member account and establish a selected, versioned baseline, including organization SCPs; also support an existing account. |
+| Private networking | Create regional VPCs and VPC Lattice service connectivity, with an explicit private transport between regions such as Transit Gateway peering or Cloud WAN. |
+| EKS provisioning | Keep Terraform and the infrastructure worker for the actual cluster, initial CPU nodes, IAM and associated infrastructure. |
+| Workspace bootstrap | Establish cluster access, register the Argo target, install selected applications and verify readiness through durable, resumable stages. |
 | Kubernetes application deployment | One AWS-managed Argo CD capability associated with the management EKS cluster manages workspace clusters. |
 | Deployment source | Publish versioned Helm charts or manifest bundles to ECR; applications reference an approved, immutable release. |
 | Machine provisioning | Keep the SkyPilot API service in the management cluster. It selects, provisions, observes and terminates eligible machines through provider APIs. |
@@ -96,6 +102,9 @@ flowchart TB
 | --- | --- |
 | Superplane API, agent tools and status reconciler | Management cluster; authorize requests, coordinate operations and expose workspace/run views. |
 | ADP reasoning agents | Management cluster; interpret issues, prepare specifications, use authorized tools and explain outcomes. |
+| Account factory adapter | Coordinated by Superplane; invoke the configured account-vending service with separately scoped organization authority and observe baseline completion. |
+| Infrastructure worker | Management execution path; assume the approved target-account role and apply reviewed Terraform for networking and EKS. |
+| Workspace bootstrap services | Management execution path; establish access, install the selected platform profile and persist readiness observations. |
 | SkyPilot API | Management cluster; retain machine and provider-request identity centrally. A workspace does not need another SkyPilot API server. |
 | Managed Argo CD | AWS control plane, associated with the management cluster; deploy to registered workspace EKS targets. |
 | Trainer, JobSet and Kueue controllers | Workspace cluster, normally on CPU nodes; coordinate training and admission. |
@@ -115,12 +124,15 @@ one workspace must not remove them while other workspaces depend on them.
 ### Management setup
 
 1. Establish the existing ADP management infrastructure and Superplane services.
-2. Configure the AWS Identity Center prerequisite and administrative identities.
-3. Create the managed Argo capability, its IAM role, administrative mappings and
+2. Configure approved account baselines and networking profiles. When account
+   creation is enabled, connect its factory to the authorized AWS organization
+   or landing zone.
+3. Configure the AWS Identity Center prerequisite and administrative identities.
+4. Create the managed Argo capability, its IAM role, administrative mappings and
    deployment permissions.
-4. Publish maintained workspace application packages to ECR and grant the
+5. Publish maintained workspace application packages to ECR and grant the
    capability scoped pull access.
-5. Install Superplane's application-status watcher and workspace-to-Application
+6. Install Superplane's application-status watcher and workspace-to-Application
    mappings, and configure the central SkyPilot service.
 
 The capability and its AWS configuration can be created through AWS APIs/CLI.
@@ -129,21 +141,133 @@ APIs. Normal automation does not require a user to sign in to the Argo UI or
 obtain an Argo UI token. Identity Center availability and initial account setup
 must still be checked during installation.
 
-### Workspace creation and application installation
+### Four-stage workspace provisioning
 
-1. Superplane resolves the requested workspace, target account, region and
-   cluster placement through its existing plan and approval flow.
-2. The infrastructure worker applies the reviewed Terraform configuration for
-   workspace-owned networking, EKS, initial nodes, IAM and related resources.
-3. Establish Argo's target-cluster access entry and scoped Kubernetes permissions,
+The user can bring an existing AWS account or request a new account from the
+connected organization. Superplane resolves that choice, the required baseline,
+allowed regions, networking, cluster placement and application profile through
+its existing plan and approval flow. Users select requirements and approved
+profiles; the organization's mandatory controls continue to apply.
+
+```mermaid
+flowchart TB
+    Request["Approved workspace plan"] --> Account["1. Account factory or existing account: establish baseline"]
+    Account --> Network["2. Private networking: regional VPC Lattice and inter-region transport"]
+    Network --> EKS["3. Provision EKS and initial nodes"]
+    EKS --> Bootstrap["4. Bootstrap access and platform applications"]
+    Bootstrap --> Ready["Verify workspace readiness"]
+```
+
+Each stage has its own durable identity, status and completion checks. A later
+failure resumes from the recorded resources after revalidation, without creating
+another account, network or cluster.
+
+### Stage 1: optional account factory and account baseline
+
+The account factory creates an AWS member account when requested and establishes
+the baseline selected for the user's requirements. The account belongs to the
+configured AWS organization and organizational unit (OU). Reusing an existing
+account skips account creation and validates its baseline and deployment access;
+approved remediation can bring that account to the required baseline.
+
+A baseline profile defines applicable SCPs, region and service restrictions,
+deployment-role trust, audit logging, security services, encryption settings,
+ownership tags and budget alerts. Record the profile version and observed
+compliance. SCPs set permission limits; IAM policies and role trust still grant
+the specific access required by the infrastructure and bootstrap workers.
+
+The adapter can use AWS Control Tower Account Factory or Account Factory for
+Terraform (AFT) where a landing zone provides them. An AWS Organizations-based
+implementation needs its own baseline automation. Select one account-vending
+owner for a deployment and keep its request identity across retries. AFT is an
+account provisioning pipeline; workspace resources remain in the separately
+owned networking and EKS provisioning stages.
+
+Organization policy changes run through the account factory's authorized role,
+separately from target-account deployment roles. An existing account outside the
+connected organization can be onboarded through its owner's deployment access;
+its organization retains control of its SCPs. ADP reports baseline requirements
+it cannot establish or verify.
+
+This stage completes when account creation, if requested, has finished, the
+baseline checks pass, and the deployment role is usable. A successful account
+creation response alone is insufficient. Persist the account-vending request
+intent before dispatch and its provider handle when returned. If the response
+is lost, reconcile the original request with the account-vending service before
+considering another create call.
+
+### Stage 2: private networking across regions
+
+The networking profile defines the participating accounts and regions, VPC and
+subnet layout, address allocation, private DNS, routing, endpoints, security
+groups and permitted service access. It also records which networks are shared
+and which resources belong to the workspace. Provision or attach the selected
+network foundation before creating the cluster.
+
+Use VPC Lattice for private service and resource connectivity within each region,
+including cross-account sharing through AWS Resource Access Manager where
+required. Configure service authentication and authorization, resource access
+controls, and access logging according to the selected profile.
+
+VPC Lattice service networks are regional. Connectivity between regions needs
+an explicit transport, such as inter-region Transit Gateway peering or AWS Cloud
+WAN. The design combines regional Lattice service networks with that transport
+and supported service-network VPC endpoints where remote clients need access.
+The chosen topology must also provide private DNS resolution and the routes
+needed by each client. Lattice service connectivity does not itself provide the
+node-to-node, pod, cluster API or distributed-training network.
+
+Verify the required private paths from management services and workspace hosts,
+plus the intended isolation between workspaces. Record transport readiness and
+Lattice readiness separately. Application-specific service registrations can be
+completed during bootstrap after their backends exist. A multi-region network
+connects regional clusters; each EKS cluster remains a regional resource.
+
+### Stage 3: actual EKS cluster provisioning
+
+The infrastructure worker assumes the approved target-account role and applies
+the reviewed Terraform configuration. It creates the EKS control plane in the
+selected region and network, IAM roles, initial CPU node capacity, cluster access
+entries, and explicitly assigned foundational add-ons and storage components.
+Persist the Terraform state and resource bindings for the workspace generation.
+
+This stage completes when the cluster is active, its private API is reachable
+from the required management execution path, initial nodes are ready, and the
+bootstrap identity can perform its scoped work. Training GPU capacity can be
+added later through the SkyPilot and node-registration flow. Argo application
+installation begins after these infrastructure prerequisites are satisfied.
+
+### Stage 4: bootstrap and application installation
+
+Bootstrap turns the provisioned cluster into a usable ADP workspace. It includes
+API calls, access configuration, declarative application installation and
+verification, with durable progress recorded outside the worker container.
+
+1. Verify the workspace's account, cluster generation, private connectivity and
+   scoped bootstrap access against its approved plan.
+2. Establish Argo's target-cluster access entry and scoped Kubernetes permissions,
    then register the cluster by its EKS ARN in the management cluster.
-4. Create Argo Applications referencing the approved package versions and
-   workspace-specific settings.
-5. Observe application sync and health, then perform ADP-specific access,
-   isolation, connectivity and registration checks.
-6. Record the workspace as ready when those checks pass. Report available GPU
-   capacity and training-platform readiness separately; an otherwise ready
-   workspace may currently have no GPU nodes.
+3. Create Argo Applications referencing the approved package versions and
+   workspace-specific settings. Install the selected foundation, networking,
+   observability and training components in dependency order.
+4. Complete application-specific Lattice registrations and private service
+   access after their backends are ready, using the assigned resource owner.
+5. Observe application sync and health, and verify ADP access, isolation,
+   connectivity, required platform services and workspace registration.
+6. Release temporary bootstrap grants after verifying the ongoing service
+   identities. Record workspace readiness only when its required checks pass.
+
+Report GPU availability and training-platform readiness separately; an otherwise
+ready workspace may currently have no GPU nodes. Host bootstrap for newly added
+GPU machines is a separate, repeatable operation described in Section 4.
+
+For all four stages, persist the approved input version, operation and provider
+request identities, owned resource bindings, attempt outcome and verification
+timestamps. On retry, reconcile actual state before continuing from the first
+incomplete stage. Completed steps must be revalidated when their inputs or
+dependencies change. A container restart must not erase progress or replay an
+unobserved account-creation request. These checkpointing contracts are required
+implementation work, not a claim of completed acceptance.
 
 Terraform establishes the infrastructure and initial access required for Argo
 to operate. Argo then owns selected declarative Kubernetes resources. Assign
@@ -359,6 +483,9 @@ a source has no watch interface.
 
 | Information | Programmatic source |
 | --- | --- |
+| Account creation and baseline compliance | Account-vending operation status, AWS Organizations or Control Tower observations, and baseline checks. |
+| Private networking readiness | VPC Lattice and selected transport APIs, DNS/configuration observations and connectivity checks. |
+| EKS provisioning and bootstrap progress | Infrastructure-operation and Terraform records, EKS APIs, durable stage checkpoints and cluster verification results. |
 | Argo capability status, version and service health issues | AWS EKS `DescribeCapability`. |
 | Installed/requested application revision, sync, health, errors and resource status | Management-cluster Kubernetes `Application` resources and their status. |
 | Longer-term deployment history | Argo observations retained in ADP; do not rely on unlimited history in an Application object. |
@@ -383,7 +510,9 @@ and error messages before returning them through user or agent interfaces.
 Keep these statuses distinct:
 
 - **Workspace readiness:** infrastructure, connectivity, identity and required
-  platform checks have passed.
+  platform checks have passed. Show account/baseline, networking, EKS and
+  bootstrap progress separately, including a skipped account-creation step when
+  an existing account is used.
 - **Application status:** requested configuration is synced and relevant health
   checks have passed. `Synced` alone does not establish workspace readiness.
 - **Training run status:** preparing, queued, waiting for capacity, starting,
@@ -416,9 +545,19 @@ Workspace removal requires coordination across the owners:
    still needed elsewhere.
 4. Remove workspace-owned Kubernetes applications in dependency order. Keep
    required controllers and access available until their resource cleanup finishes.
-5. Remove Argo target registration and access, and destroy owned infrastructure
-   through its infrastructure owner when eligible.
-6. Verify remaining provider inventory and retain operation/resource history.
+5. Remove Argo target registration and access after application cleanup and its
+   required observations finish.
+6. Remove workspace-owned Lattice registrations and network attachments while
+   preserving shared networks, routes and services still used elsewhere. Destroy
+   owned infrastructure through its infrastructure owner in dependency order,
+   retaining connectivity until all cleanup operations that require it finish.
+7. Verify remaining provider inventory and retain operation/resource history.
+
+An account can outlive a workspace and contain other workspaces or resources.
+Account closure has a separate authorized lifecycle after inventory and
+retention checks. Workspace removal must preserve organization baselines and
+SCPs; an account created by the factory is not automatically closed when a
+workspace is removed.
 
 Deleting an Argo capability or Application is not equivalent to deleting a
 workspace's AWS or neocloud resources. Removal must also handle partial workspace
@@ -452,8 +591,11 @@ The proposal distinguishes existing building blocks from integration work:
 
 | Area | Implementation scope |
 | --- | --- |
+| Account factory and baselines | Proposed optional account-vending integration, selected baseline profiles and durable verification, with existing-account onboarding. |
+| Private networking across regions | Proposed regional VPC Lattice integration plus an explicit private inter-region transport, DNS, isolation and connectivity verification. |
+| EKS and bootstrap stages | Build on the Terraform and Python worker path; make infrastructure readiness, bootstrap checkpoints and platform readiness independently observable. |
 | Central SkyPilot placement | Reuse the centrally deployed service and its provider integrations; connect its lifecycle to training demand. |
-| Workspace infrastructure/bootstrap | Build on the Terraform and Python worker path; transfer ownership of selected Kubernetes components to Argo explicitly. |
+| Bootstrap ownership transfer | Transfer ownership of selected Kubernetes components to Argo explicitly. |
 | Managed Argo interfaces | AWS documentation confirms capability APIs, Kubernetes Application APIs, ECR sources and remote EKS targets. ADP integration is proposed. |
 | Neocloud node joins | Complete and validate provider-specific provisioning, node registration, GPU readiness and cleanup. |
 | Trainer v2 and Kueue | Their upstream integration is documented. ADP installation, run submission and observation need implementation. |
@@ -462,18 +604,24 @@ The proposal distinguishes existing building blocks from integration work:
 
 Deliver in increments:
 
-1. **Argo foundation:** package workspace applications, configure a central
+1. **Account factory:** integrate one configured account-vending path, prove new
+   and existing-account flows, baseline enforcement and recovery after interruption.
+2. **Private networking:** implement the selected regional and inter-region
+   topology, and verify private reachability, service access and isolation.
+3. **EKS and bootstrap:** verify infrastructure creation, durable checkpoints,
+   scoped access and recovery across worker restarts.
+4. **Argo foundation:** package workspace applications, configure a central
    capability and one target, prove create/update/recovery and ADP status reads.
-2. **Training platform:** install a compatible Trainer/JobSet/Kueue release,
+5. **Training platform:** install a compatible Trainer/JobSet/Kueue release,
    submit a small job through the governed Superplane path, and verify logs,
    terminal state, outputs and cancellation.
-3. **Capacity integration:** connect queued demand to SkyPilot, complete node join
+6. **Capacity integration:** connect queued demand to SkyPilot, complete node join
    and GPU readiness, and verify cleanup after both success and failure.
-4. **Agent experience:** add training tools and skills, map issue identity to
+7. **Agent experience:** add training tools and skills, map issue identity to
    durable runs, and implement progress/completion feedback without duplicate jobs.
-5. **Experiment tracking:** integrate MLflow metrics, comparisons and artifact
+8. **Experiment tracking:** integrate MLflow metrics, comparisons and artifact
    references through ADP, with the selected storage and tenant model.
-6. **Lifecycle acceptance:** exercise workspace removal, partial creation cleanup,
+9. **Lifecycle acceptance:** exercise workspace removal, partial creation cleanup,
    shared-component preservation and recovery across service restarts.
 
 Acceptance must include duplicate issue delivery, a lost submission response,
@@ -481,10 +629,21 @@ agent exit during training, missing GPU capacity, failed training workers,
 checkpoint resume, stale observations and confirmed provider cleanup. These are
 implementation acceptance criteria, not tests reported as passing today.
 
+Workspace acceptance also includes an interrupted account-vending request,
+baseline/SCP failures, an existing-account path, loss of inter-region connectivity,
+partial EKS creation, bootstrap resume without duplicate resources, and cleanup
+that preserves shared accounts and networks.
+
 ## 11. References
 
 AWS:
 
+- [AWS Control Tower Account Factory](https://docs.aws.amazon.com/controltower/latest/userguide/account-factory.html)
+- [Account Factory for Terraform overview](https://docs.aws.amazon.com/controltower/latest/userguide/aft-overview.html)
+- [AWS Organizations service control policies](https://docs.aws.amazon.com/organizations/latest/userguide/orgs_manage_policies_scps.html)
+- [VPC Lattice overview](https://docs.aws.amazon.com/vpc-lattice/latest/ug/what-is-vpc-lattice.html)
+- [VPC Lattice regional scope and cross-region connectivity](https://aws.amazon.com/vpc/lattice/faqs/)
+- [Transit Gateway inter-region peering](https://docs.aws.amazon.com/vpc/latest/tgw/tgw-peering.html)
 - [Managed Argo CD overview](https://docs.aws.amazon.com/eks/latest/userguide/argocd.html)
 - [Create Argo through the AWS CLI](https://docs.aws.amazon.com/eks/latest/userguide/argocd-create-cli.html)
 - [Register target clusters](https://docs.aws.amazon.com/eks/latest/userguide/argocd-register-clusters.html)
