@@ -2,6 +2,7 @@
 
 import base64
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
@@ -199,3 +200,74 @@ async def test_rerun_automatic_deployment_requires_current_revision_and_branch(b
             await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={})
         assert not any(method == "POST" for method, _, _ in provider.requests)
         provider.run[name] = previous
+
+
+async def test_rerun_of_the_workers_own_dispatch_is_allowed_at_a_later_head(broker):
+    """#7828: engine dispatches run at the default-branch tip, which is past the pinned
+    definition as soon as main moves (door3: run head e76eea36, pin bcf48fa7). The
+    correlation title proves the run is this execution's own dispatch; the workflow is
+    then verified byte-identical at the run's own head."""
+    provider, _calls = broker
+    provider.run = {
+        "path": ".github/workflows/deploy.yml",
+        "repository": {"id": 789},
+        "event": "workflow_dispatch",
+        "display_title": "ADP deployment run-1",
+        "head_sha": "c" * 40,
+        "head_branch": "main",
+        "conclusion": "failure",
+    }
+    result = await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={})
+    assert result["rerun"] is True
+    refs = [options.get("params", {}).get("ref") for _method, path, options in provider.requests if "/contents/" in path]
+    assert refs == ["b" * 40, "c" * 40]  # pin, then the run's own head — never the moving branch tip
+    assert provider.requests[-1][1].endswith("/actions/runs/12/rerun")
+
+    provider.requests.clear()
+    provider.run["display_title"] = "ADP deployment someone-else"
+    with pytest.raises(HTTPException):
+        await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={})
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+async def test_rerun_refuses_a_push_run_at_another_head_even_when_titled(broker):
+    provider, _calls = broker
+    provider.run = {
+        "path": ".github/workflows/deploy.yml",
+        "repository": {"id": 789},
+        "event": "push",
+        "display_title": "ADP deployment run-1",
+        "head_sha": "c" * 40,
+        "head_branch": "main",
+        "conclusion": "failure",
+    }
+    provider.workflow = b"on: [push]\n"
+    with pytest.raises(HTTPException):
+        await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={})
+    assert not any(method == "POST" for method, _path, _options in provider.requests)
+
+
+async def test_logs_can_be_narrowed_to_the_end_of_the_tail(broker, monkeypatch):
+    provider, _calls = broker
+    provider.run = {
+        "id": 12,
+        "repository": {"id": 789},
+        "path": ".github/workflows/deploy.yml",
+        "event": "workflow_dispatch",
+        "display_title": "ADP deployment run-1",
+        "status": "completed",
+        "conclusion": "failure",
+        "head_sha": "c" * 40,
+        "head_branch": "main",
+        "run_attempt": 1,
+        "html_url": "https://github.com/org/repo/actions/runs/12",
+        "created_at": "2026-10-15T17:18:57Z",
+        "updated_at": "2026-10-15T17:23:09Z",
+    }
+    full = "setup " * 400 + "##[error]Failed to CreateArtifact: quota"
+    monkeypatch.setattr(actions_routes, "fetch_log_tail", AsyncMock(return_value=(full, False)))
+    narrowed = await actions_routes._observe(None, None, run_id=12, logs=True, tail_bytes=512)
+    assert narrowed["truncated"] is True and len(narrowed["log_tail"].encode()) == 512
+    assert narrowed["log_tail"].endswith("##[error]Failed to CreateArtifact: quota")
+    whole = await actions_routes._observe(None, None, run_id=12, logs=True)
+    assert whole["log_tail"] == full and whole["truncated"] is False

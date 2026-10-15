@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
-from src.agentauth.actions_logs import fetch_log_tail, redact_text
+from src.agentauth.actions_logs import MAX_LOG_TAIL_BYTES, fetch_log_tail, redact_text
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
 from src.agentauth.github_operation_routes import _authenticated
@@ -51,6 +51,12 @@ class DispatchRequest(BaseModel):
 class RerunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     run_id: int = Field(gt=0)
+
+
+class LogsRequest(RerunRequest):
+    """The bounded log tail of one run; `tail_bytes` asks for just its end (#7828)."""
+
+    tail_bytes: int | None = Field(default=None, ge=512, le=MAX_LOG_TAIL_BYTES)
 
 
 async def _authority(request: Request, runtime: AgentRuntime, *, mutate: bool):
@@ -187,18 +193,31 @@ async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | N
             run = response.json()
             path = run.get("path", "")
             workflow = path.removeprefix(".github/workflows/")
+            own_dispatch = run.get("event") == "workflow_dispatch" and run.get("display_title") == "ADP deployment " + correlation
             if (
                 workflow not in issued.workflow_allowlist
                 or run.get("repository", {}).get("id") != binding.provider_repository_id
                 or run.get("event") not in {"push", "workflow_dispatch"}
-                or run.get("head_sha") != definition
+                # An engine dispatch runs at the default-branch tip, which is past the
+                # pin as soon as main moves (#7828); the correlation title proves the
+                # run is this execution's own dispatch, and the definition is verified
+                # byte-identical at the run's own head below. A push run must still be
+                # the pinned revision itself.
+                or (run.get("head_sha") != definition and not own_dispatch)
+                or not isinstance(run.get("head_sha"), str)
+                or len(run["head_sha"]) != 40
                 or run.get("head_branch") != branch
-                or (run.get("event") == "workflow_dispatch" and run.get("display_title") != "ADP deployment " + correlation)
+                or (run.get("event") == "workflow_dispatch" and not own_dispatch)
                 or run.get("conclusion") != "failure"
             ):
                 raise OperationRefusedError("run is not a failed deployment for this revision")
             automatic_run = run.get("event") == "push"
-        await _definition(provider, binding, workflow=workflow, revision=definition, branch=branch, token=token, observing_push=automatic_run)
+            rerun_head = run["head_sha"] if own_dispatch and run["head_sha"] != definition else None
+        else:
+            rerun_head = None
+        await _definition(
+            provider, binding, workflow=workflow, revision=definition, branch=branch, token=token, observing_push=automatic_run, head=rerun_head
+        )
         if inputs:
             raise OperationRefusedError("custom workflow inputs are not admitted")
         current, current_binding, current_execution = await _authority(request, runtime, mutate=True)
@@ -543,7 +562,9 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
     return result
 
 
-async def _observe(request: Request, runtime: AgentRuntime, *, run_id: int | None = None, page: int = 1, logs: bool = False):
+async def _observe(
+    request: Request, runtime: AgentRuntime, *, run_id: int | None = None, page: int = 1, logs: bool = False, tail_bytes: int | None = None
+):
     try:
         issued, binding, execution = await _authority(request, runtime, mutate=False)
         token = await installation_token(
@@ -588,6 +609,10 @@ async def _observe(request: Request, runtime: AgentRuntime, *, run_id: int | Non
                 raise OperationRefusedError("Actions read authority changed")
 
         tail, truncated = await fetch_log_tail(provider, binding, run_id=run_id, token=token, reauthorize=reauthorize)
+        if tail_bytes is not None and len(tail.encode("utf-8")) > tail_bytes:
+            # The worker's tool surface shows far less than the 64 KiB bound; let it
+            # ask for the end of the log, where the failing step is (#7828).
+            tail, truncated = tail.encode("utf-8")[-tail_bytes:].decode("utf-8", errors="ignore"), True
         return {"run_id": run_id, "log_tail": tail, "truncated": truncated}
     except (BootstrapRefusedError, WorkloadRefusedError, CredentialError, ExecutionStateError, OperationRefusedError) as exc:
         logger.info("Actions read refused", extra={"reason": type(exc).__name__, "detail": str(exc)[:200]})
@@ -612,5 +637,7 @@ async def actions_run(body: RerunRequest, request: Request, runtime: AgentRuntim
 
 
 @router.post("/logs")
-async def actions_logs(body: RerunRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
-    return JSONResponse(await _observe(request, runtime, run_id=body.run_id, logs=True), headers={"Cache-Control": "no-store"})
+async def actions_logs(body: LogsRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
+    return JSONResponse(
+        await _observe(request, runtime, run_id=body.run_id, logs=True, tail_bytes=body.tail_bytes), headers={"Cache-Control": "no-store"}
+    )
