@@ -164,8 +164,9 @@ authorized, recorded retention handoff.
 
 ## 5. Central training contract and provider capabilities
 
-The public contract has common concepts for capability discovery, plan preview,
-approved submission, observation, logs/results, cancellation and explicit retry.
+The public contract has common concepts for capability discovery, capacity-aware
+planning, option comparison/selection, approval, submission, observation,
+logs/results, cancellation and explicit retry.
 Exact endpoints and schemas remain implementation work; extend existing ADP
 contracts rather than creating another authorization or execution path.
 
@@ -173,7 +174,7 @@ contracts rather than creating another authorization or execution path.
 | --- | --- |
 | Reproducible inputs | Code revision, image digest, model/dataset versions, arguments and approved runtime profile. |
 | Compute | Framework/runtime compatibility, CPU and memory, accelerator requirements, worker count and distributed communication requirements. |
-| Placement | Workspace or permitted placement constraints, provider/region, locality, quota and allowed data locations. |
+| Placement | Workspace or permitted placement constraints, provider/region, locality, quota and allowed data locations; distinguish required constraints from preferences. |
 | Data and identity | Dataset/model references, scoped workload access, storage protocol, checkpoint/output locations and retention. |
 | Execution policy | Deadline, retry/checkpoint policy, spend envelope, interruption behavior and success criteria. |
 
@@ -182,11 +183,48 @@ operations, baseline controls, network options, cluster types, runtimes and
 accelerators. Include version, observation time and validation state. Listing a
 provider does not imply that every training or baseline requirement is available.
 
-Preview resolves the specification against authorization, capabilities, quota,
-data locality, available capacity observations and cost estimates. Record the
-selected provider, workspace, cluster generation and runtime in the approved
-plan. Recheck authority, limits and volatile requirements at admission; a preview
-is not a guarantee that capacity remains available.
+Planning first queries SkyPilot/provider adapters and existing workspace
+inventory without provisioning resources. Combine available capacity observations
+with authorization, capability, quota, locality, data-access and runtime checks.
+SkyPilot catalogue/price information identifies candidates; provider/account
+observations supply availability evidence where supported. Expose unresolved
+facts instead of treating an offering as confirmed capacity.
+
+Return 2–3 suitable options when available. Persist the planning request revision
+and each option's identity, provider/location, GPU configuration, evidence source
+and time, validity window, setup/reuse steps, estimated startup/queue/training
+time, cost breakdown and assumptions. Cost includes required infrastructure,
+data movement and any explicitly proposed reservation. Rank options by the user's
+preferences without relaxing required constraints. If only one or no option is
+feasible, return that result with reasons and any proposed constraint changes.
+Unavailable estimates remain unknown; include confidence or ranges where timing
+and cost depend on assumptions rather than measurements.
+Evaluate completion deadlines against setup, data transfer, queueing and training
+time together, not just the expected training duration.
+
+The user chooses an option and approves its concrete plan. Bind the selection to
+the request revision, provider and region, existing workspace/cluster generation
+or proposed creation intent, runtime, spend envelope and permitted fallbacks.
+API clients make the same explicit selection and approval through the shared
+contract as agents, UI and CLI. Neither generating options nor an agent's
+recommendation authorizes account creation, resource provisioning, paid probes
+or billable capacity reservations.
+
+On submission, revalidate authority, capacity, quota, pricing and other volatile
+requirements. Changed conditions outside the approved bounds produce an updated
+plan requiring a new decision. A capacity observation is not a reservation;
+new-account quotas can remain conditional until the environment exists. Any
+provider-supported reservation must have its own approved acquisition terms,
+expiry and cleanup path within the chosen execution plan.
+
+After approval and revalidation, the agent invokes Superplane's durable operation
+path to orchestrate Account Factory, Networking Factory, Cluster Factory and
+Workload Management through their Argo/controller interfaces. Reuse verified
+resources and create only what the selected plan requires. Keep preparation
+progress and owned resources bound to the same operation across retries. Check
+capacity again at acquisition; report and replan if it is no longer available,
+without silently switching provider/location or forgetting partially created
+infrastructure.
 
 Superplane allocates a durable training-run identity and records dispatch before
 creating a uniquely bound TrainJob. The shared execution service owns underlying
@@ -264,7 +302,11 @@ approval, expired/concurrent workers, credential revocation, controller upgrades
 management restoration, and prune/retirement behavior for retained infrastructure.
 Training acceptance also covers unavailable capacity, inaccessible data, stale
 metrics/billing, checkpoint resume, cancellation during capacity creation and
-verified cleanup. These are required scenarios, not reported passing tests.
+verified cleanup. Planning acceptance covers constraint-preserving option ranking,
+zero/one-option results, catalogue-only or stale availability, changed capacity or
+price after approval, new-account quota uncertainty, duplicate submission and
+proof that unselected/unapproved options cause no provisioning. These are required
+scenarios, not reported passing tests.
 
 ## References
 

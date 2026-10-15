@@ -49,6 +49,7 @@ examples.
 | Deployment source | Publish versioned Helm charts or OCI manifest bundles to an approved registry, initially ECR; applications reference an approved, immutable release. |
 | Machine provisioning | Keep the SkyPilot API service in the management cluster. It selects, provisions, observes and terminates eligible machines through provider APIs. |
 | Node registration | An ADP bootstrap adapter connects each provisioned machine to its assigned workspace cluster and verifies node and GPU readiness. |
+| Training planning | Check requirements and capacity through SkyPilot/provider adapters, present 2–3 suitable options, and execute the selected plan only after approval. |
 | Training execution | Install standalone Kubeflow Trainer v2, its JobSet dependency and Kueue on workspace clusters. |
 | Individual training runs | Superplane submits a uniquely identified `TrainJob` through the workspace Kubernetes API. |
 | Experiment tracking | Add MLflow for metrics, experiment comparison and model artifacts. Its placement is a separate decision. |
@@ -490,8 +491,11 @@ The Superplane agent uses domain skills and tools to:
 - Select or prepare training code and a reproducible container image.
 - Resolve model and dataset versions, GPU requirements, parameters, runtime
   limits, checkpoint storage, output locations and success criteria.
-- Ask for missing requirements and present the concrete plan through ADP's
-  existing approval policy. Issue text alone is not execution authority.
+- Separate required constraints from preferences, query capacity through
+  SkyPilot/provider adapters, and compare feasible execution options.
+- Ask for missing requirements, present 2–3 suitable options, and obtain the
+  user's selection and plan approval through ADP. Issue text alone is not
+  execution authority.
 - Submit, observe or cancel a run through Superplane's authorized interfaces.
 - Explain failures and report results through the issue and ADP surfaces.
 
@@ -499,17 +503,61 @@ Skills describe how to use the tools; execution authority comes from the existin
 ADP identity, workspace grants, plan approval and budget contracts. Agents do not
 receive independent cluster-administrator or provider credentials for this flow.
 
+### Capacity-first planning and option approval
+
+The normal interaction begins with a planning request. The user describes the
+training goal, GPU requirements, allowed regions or locations, budget, deadline
+and data restrictions. They can bind the request to an existing workspace or
+ask ADP to recommend placement and prepare a workspace for the selected option.
+
+1. Normalize the request and identify missing inputs. Preserve required region,
+   location, hardware and data constraints separately from ranking preferences.
+2. Query central SkyPilot/provider adapters for matching offerings, capacity and
+   quota observations where available. Also inspect reusable workspace capacity,
+   runtime compatibility, data access and the setup each candidate requires.
+3. Return 2–3 suitable options when available. Each option includes its provider,
+   location, GPU configuration, capacity evidence and freshness, expected setup
+   and queue delay, cost estimate, workspace reuse/creation plan and assumptions.
+4. Explain the tradeoffs, such as lowest estimated cost, earliest estimated start
+   or proximity to data. Every proposed option must respect the required
+   constraints; preferences determine ranking within that set.
+5. The user selects an option and approves the concrete plan, including required
+   environment, network, cluster, platform and capacity changes. Persist the
+   selected option and request/plan revision through the existing approval path.
+6. The agent submits the selected approved revision to Superplane, which
+   revalidates capacity, price, quota and authority before execution. A material
+   change returns to planning/approval unless an explicit approved fallback
+   already covers it. The original selection cannot silently change region,
+   provider, hardware, data placement or spend scope.
+7. Superplane's durable operation path orchestrates the four factories through
+   Argo/controllers, reuses ready
+   infrastructure, acquires capacity, bootstraps the training platform and runs
+   the job. Progress remains visible after the agent exits.
+
+Planning performs discovery and estimation. It does not create accounts, clusters
+or machines, run paid capacity probes, or reserve billable capacity. Any supported
+capacity reservation is a separately authorized part of the selected execution
+plan, including its cost and expiry. Catalogue entries and prices are not proof
+of live allocatable capacity: record whether availability is observed, conditional
+or unknown, with its source and timestamp. New-account quotas may remain a
+condition to verify after account creation.
+
+If fewer than two feasible options exist, show the actual result and explain
+which constraints prevent alternatives. Never manufacture options to fill the
+comparison. A requested change to constraints produces a new planning revision.
+
 ### One training contract across providers
 
 Superplane exposes a versioned training specification covering immutable code and
 image identity, datasets/models, runtime and GPU requirements, permitted placement,
 data access, checkpoint/output storage, deadlines, spend limits and success
-criteria. Its preview resolves those requirements against verified provider
-capabilities, quota, data locality and cost estimates. The approved plan records
-the selected workspace, provider, region and runtime profile.
+criteria. Its preview returns comparable options backed by provider capabilities,
+capacity observations, quota, data locality and cost estimates. Selection and
+approval bind one option to its workspace reuse/setup plan, provider, region,
+runtime profile and permitted fallbacks.
 
-All clients use the same preview, submit, observe, logs/results and cancel
-contracts. The API accepts long-running work with a durable operation/run handle;
+All clients use the same preview, select/approve, submit, observe, logs/results
+and cancel contracts. The API accepts long-running work with a durable operation/run handle;
 controllers continue after the API request or reasoning agent ends. Public API
 schemas and tools for this training contract still need implementation.
 
@@ -528,38 +576,55 @@ sequenceDiagram
     participant A as ADP Superplane agent
     participant S as Superplane API and operation services
     participant C as Capacity adapter / SkyPilot
+    participant F as Argo / factory controllers
     participant K as Workspace Kubernetes / Kueue
     participant T as Kubeflow Trainer / JobSet
     participant P as Training pods
     participant M as MLflow / artifact storage
 
     U->>A: Describe training request
-    A->>S: Resolve capabilities, workspace placement and training plan
-    S-->>A: Requirements, estimate and approval state
-    A-->>U: Resolve missing inputs and obtain required plan decision
-    A->>S: Submit approved plan with idempotency key
-    S->>S: Persist run ID and durable dispatch intent
-    S->>K: Create or reconcile the run's suspended TrainJob
-    S-->>A: Durable run ID and current state
-    A-->>U: Run accepted; link to ADP run view
-    Note over A,S: The reasoning agent may exit; execution and observation continue
-    opt Additional GPU capacity required and authorized
-        S->>C: Request capacity under the original allocation
-        C->>C: Provision machine and perform node bootstrap
-        C-->>S: Provider handles and verified node/GPU readiness
+    A->>S: Preview requirements and allowed placement
+    S->>C: Inspect offerings, capacity and quota without provisioning
+    C-->>S: Timestamped observations, estimates and unknowns
+    S-->>A: Up to 3 suitable options with setup plans and tradeoffs
+    A-->>U: Explain options and resolve missing requirements
+    U->>A: Select option and approve its concrete plan
+    A->>S: Submit selected approved revision with idempotency key
+    S->>C: Revalidate selected capacity and acquisition conditions
+    C-->>S: Current observations
+    alt Selected plan requires a new decision
+        S-->>A: Updated options or approval required
+        A-->>U: Explain changed conditions and request selection
+    else Selected plan remains authorized and feasible
+        S->>S: Persist run ID and durable dispatch intent
+        S-->>A: Durable run ID and preparation state
+        A-->>U: Run accepted; link to ADP run view
+        Note over A,S: The agent may exit; orchestration and observation continue
+        S->>F: Publish approved account, network, cluster and platform intent
+        F-->>S: Current-generation readiness or actionable setup status
+        S->>K: Create or reconcile the run's suspended TrainJob when ready
+        opt Additional GPU capacity required and authorized
+            S->>C: Acquire capacity under the original allocation
+            C->>C: Provision machine and perform node bootstrap
+            C-->>S: Provider handles and verified node/GPU readiness
+        end
+        K->>K: Admit TrainJob when quota and admission checks pass
+        K->>T: Release admitted TrainJob for execution
+        T->>P: Coordinate distributed worker jobs
+        P->>M: Write checkpoints, metrics and model artifacts
+        K-->>S: Job/pod status, events and queue state
+        M-->>S: Metrics and artifact references
+        S->>S: Persist outcome and result-verification state
+        S-->>A: Durable progress/completion event for follow-up
+        A-->>U: Explain outcome and link results
     end
-    K->>K: Admit TrainJob when quota and admission checks pass
-    K->>T: Release admitted TrainJob for execution
-    T->>P: Coordinate distributed worker jobs
-    P->>M: Write checkpoints, metrics and model artifacts
-    K-->>S: Job/pod status, events and queue state
-    M-->>S: Metrics and artifact references
-    S->>S: Persist outcome and result-verification state
-    S-->>A: Durable progress/completion event for follow-up
-    A-->>U: Explain outcome and link results
 ```
 
-Argo has installed and maintains the training platform before this sequence.
+Factory controllers and Argo establish the required workspace and training
+platform during preparation; ready existing resources are verified and reused.
+Capacity is checked again at acquisition because preparation can take time. If
+the approved capacity cannot be acquired, report the blocker and replan within
+the approval contract, retaining the same operation and owned-resource records.
 The individual `TrainJob` is submitted by Superplane, outside Argo's application
 reconciliation. This keeps a completed or intentionally removed training run
 from being recreated merely because a deployment manifest still declares it.
@@ -640,6 +705,7 @@ log streaming and artifact access remain scoped to the caller's workspace.
 
 | Information | Programmatic source |
 | --- | --- |
+| Planning options, tradeoffs and selected approval | Versioned planning records, SkyPilot/provider observations, cost estimates and the approved option binding. |
 | Environment creation and baseline compliance | Factory operation status and provider observations: AWS Organizations/Control Tower, Azure subscription and policy APIs, GCP project and policy APIs, or neocloud APIs. |
 | Private networking readiness | Selected provider network/transport APIs, including VPC Lattice for AWS, plus DNS/configuration observations and connectivity checks. |
 | Desired revision, drift and required approval | Argo comparison for Kubernetes declarations; factory/controller observations or refreshed Terraform plans for actual cloud resources. |
@@ -780,7 +846,7 @@ The proposal distinguishes existing building blocks from integration work:
 | Bootstrap ownership transfer | Transfer ownership of selected Kubernetes components to Argo explicitly. |
 | Managed Argo interfaces | AWS documentation confirms capability APIs, Kubernetes Application APIs, ECR sources and remote EKS targets. ADP integration is proposed. |
 | Central standard Argo | Reconcile management factory declarations and all selected workspace target types; add scoped authentication, connectivity, health mapping and observation. |
-| Central training API | Define the common training specification, capability-aware preview, durable runs, logs/results access and cost/status views shared by UI, CLI and agents. |
+| Central training API | Define capacity-aware planning, 2–3-option comparison, selected-plan approval, durable runs and logs/results/cost views shared by UI, CLI and agents. |
 | Drift and management recovery | Implement provider observation loops, governed correction, remote state/leases, backups and restore without duplicate operations. |
 | Neocloud node joins | Complete and validate provider-specific provisioning, node registration, GPU readiness and cleanup. |
 | Trainer v2 and Kueue | Their upstream integration is documented. ADP installation, run submission and observation need implementation. |
@@ -831,6 +897,10 @@ Also verify a cloud-side change while Argo remains `Synced`, correction requirin
 new approval, a lost desired-state publication response, stale controller
 conditions, concurrent workers, data-access failure, delayed billing, cancellation
 during capacity creation, controller upgrade and management backup restoration.
+Planning acceptance must cover zero/one/multiple feasible options, hard location
+constraints, unavailable quota information, expired capacity observations, a price
+or availability change before acquisition, and proof that unapproved options
+cannot create resources or start paid work.
 
 ## 11. References
 
