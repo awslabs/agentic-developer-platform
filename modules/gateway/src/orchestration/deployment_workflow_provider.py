@@ -353,10 +353,16 @@ class WorkflowProvider:
                 if run_id:
                     raise CycleBlockedError(mismatch)
                 continue
-            actual_inputs = {name: value for name, value in context.inputs.items() if name not in TRANSPORT_INPUTS}
             effective_inputs = {**definition.defaults, **inputs}
             for name in TRANSPORT_INPUTS:
                 effective_inputs.pop(name, None)
+            # A context that omits an input can only have run with that input's
+            # declared default: GitHub applies the default before the workflow starts,
+            # and the publisher records what it was given. Fill omitted inputs from
+            # the reviewed definition so a publisher that records only the inputs it
+            # received (tools-facade-deploy) compares like one that records them all.
+            recorded_inputs = {name: value for name, value in context.inputs.items() if name not in TRANSPORT_INPUTS}
+            actual_inputs = {**{name: value for name, value in effective_inputs.items() if name not in inputs}, **recorded_inputs}
             if run.get("event") == "push":
                 # Automatic runs can use approved defaults rather than the
                 # registered-connection inputs needed for manual dispatch.

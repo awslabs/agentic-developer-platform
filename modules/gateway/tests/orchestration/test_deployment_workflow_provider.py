@@ -369,6 +369,43 @@ async def test_automatic_run_may_use_approved_default_connection_inputs(provider
     assert result.run_id == 42
 
 
+async def test_context_omitting_a_defaulted_input_compares_as_its_default(provider):
+    """tools-facade-deploy records only the inputs it received; an omitted input ran with its declared default."""
+    ctx = provider
+    ctx.definition = replace(ctx.definition, defaults={**ctx.definition.defaults, "rollback_to_digest": ""})
+    assert "rollback_to_digest" not in ctx.document["inputs"]
+    result, _ = await ctx.provider.observe(
+        ctx.binding,
+        workflow=ctx.workflow,
+        definition=ctx.definition,
+        target=ctx.target,
+        source_revision=SOURCE,
+        inputs={"environment": "dev"},
+    )
+    assert result is not None and result.run_id == 42
+
+
+@pytest.mark.parametrize("case", ["dispatched_input_omitted", "recorded_value_differs"])
+async def test_omitted_or_changed_inputs_still_refuse(provider, case):
+    ctx = provider
+    ctx.definition = replace(ctx.definition, defaults={**ctx.definition.defaults, "rollback_to_digest": ""})
+    if case == "dispatched_input_omitted":
+        # The dispatcher explicitly set rollback_to_digest; a context that omits it did not run with it.
+        inputs = {"environment": "dev", "rollback_to_digest": "sha256:" + "a" * 64}
+    else:
+        ctx.document["inputs"]["rollback_to_digest"] = "sha256:" + "b" * 64
+        inputs = {"environment": "dev"}
+    with pytest.raises(CycleBlockedError, match="deployment_run_inputs_mismatch"):
+        await ctx.provider.observe(
+            ctx.binding,
+            workflow=ctx.workflow,
+            definition=ctx.definition,
+            target=ctx.target,
+            source_revision=SOURCE,
+            inputs=inputs,
+        )
+
+
 async def test_github_gzip_response_is_decoded_once_and_keeps_response_metadata():
     payload = b'{"id":17,"default_branch":"main"}'
     compressed = gzip.compress(payload)
