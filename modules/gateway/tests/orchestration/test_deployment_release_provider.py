@@ -256,3 +256,20 @@ def test_interceptor_alias_release_matches_controller_schema():
     release = module.build_release(context, {"version": "42", "code_sha256": "a" * 43 + "="}, 42, 1)
     parsed = ReleaseArtifact.model_validate(release)
     assert parsed.lambda_version == "42" and parsed.resource_id == arn
+
+
+async def test_s3_release_read_falls_back_to_dev_when_the_context_environment_is_empty(release_provider):
+    """#7829: the recorded context carries the raw workflow input (''), not the job's resolved value."""
+    ctx = release_provider
+    ctx.run.artifact_ref = "s3://bucket/context?versionId=context-version"
+    ctx.run.context = ctx.run.context.model_copy(update={"inputs": {**ctx.run.context.inputs, "environment": ""}})
+    reads = []
+
+    def read(**expected):
+        reads.append(expected)
+        payload = json.dumps(ctx.document).encode()
+        return payload, hashlib.sha256(payload).hexdigest(), "s3://bucket/release?versionId=release-version"
+
+    ctx.provider.evidence_store = SimpleNamespace(read=read)
+    await ctx.provider.release(ctx.binding, ctx.run, "gateway-backend")
+    assert reads[0]["environment"] == "dev"

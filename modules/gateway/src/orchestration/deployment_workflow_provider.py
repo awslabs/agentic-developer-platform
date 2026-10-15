@@ -324,7 +324,11 @@ class WorkflowProvider:
             if definition.evidence_transport == "s3-oidc-v1":
                 result = await self.s3_evidence(
                     account=target.account_id,
-                    environment=inputs.get("environment", definition.defaults.get("environment", "dev")),
+                    # A workflow may declare `environment` with an empty default and
+                    # resolve it inside the job (agent-context-deploy.yml: `|| 'dev'`);
+                    # an empty string here named a bucket that cannot exist and made
+                    # every S3 receipt read "unverifiable" (#7829, door4 2026-10-15).
+                    environment=inputs.get("environment") or definition.defaults.get("environment") or "dev",
                     region=target.region,
                     repository=binding.repo,
                     repository_id=binding.provider_repository_id,

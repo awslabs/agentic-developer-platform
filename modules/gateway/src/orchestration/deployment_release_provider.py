@@ -32,7 +32,7 @@ class ReleaseProvider(WorkflowProvider):
         if getattr(run, "artifact_ref", None) is not None:
             result = await self.s3_evidence(
                 account=context.account_id,
-                environment=context.inputs.get("environment", "dev"),
+                environment=context.inputs.get("environment") or "dev",
                 region=context.region,
                 repository=binding.repo,
                 repository_id=binding.provider_repository_id,

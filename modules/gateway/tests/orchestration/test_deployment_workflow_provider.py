@@ -545,3 +545,22 @@ async def test_listing_pages_tolerate_provider_sized_responses_but_stay_bounded(
         assert len(page.json()["workflow_runs"]) == 1000
         with pytest.raises(CycleBlockedError, match="deployment_provider_response_limit"):
             await p.request(binding, "GET", "/repos/org/repo/actions/runs", token="t", max_bytes=MAX_LISTING_BYTES, params={"page": 2})
+
+
+async def test_s3_read_falls_back_to_dev_when_the_workflow_environment_default_is_empty(provider):
+    """#7829 (door4, 2026-10-15 23:25Z): agent-context-deploy.yml declares `environment` with
+    default '' and resolves `|| 'dev'` inside the job. The reader derived environment '' from
+    the workflow defaults, so `bucket_name` refused and every receipt read was
+    `deployment_s3_evidence_unverifiable` although both objects existed under adp-dev-…."""
+    ctx = provider
+    ctx.definition = replace(ctx.definition, evidence_transport="s3-oidc-v1", defaults={**ctx.definition.defaults, "environment": ""})
+    reads = []
+
+    def read(**expected):
+        reads.append(expected)
+        payload = json.dumps(ctx.document).encode()
+        return payload, hashlib.sha256(payload).hexdigest(), "s3://bucket/context?versionId=one"
+
+    ctx.provider.evidence_store = SimpleNamespace(read=read)
+    run, incomplete = await observe(ctx)
+    assert not incomplete and reads[0]["environment"] == "dev"
