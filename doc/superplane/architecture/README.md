@@ -5,12 +5,16 @@ Date: 2026-10-15
 Status: Proposed architecture from the workspace and training discussion.
 
 Users describe work through GitHub issues, ADP UI or ADP CLI. ADP agents turn
-those requests into workspace and training plans. Workspace setup has four
-stages: a multi-cloud account factory and environment baseline, private networking
-across the selected regions, cluster provisioning, and bootstrap. Superplane
-then provisions training capacity, submits training to the selected workspace
-cluster, and reports progress and results through ADP. Users do not need Argo CD,
-Kubeflow or MLflow dashboards.
+those requests into workspace and training plans. Superplane has four abstraction
+layers: Account Factory, Networking Factory, Cluster Factory and Workload
+Management. Central Argo CD maintains their approved declarations; factory and
+workload controllers reconcile the resources they own. Superplane exposes one API
+for preparation, placement, execution and results across the enabled providers.
+Users do not need Argo CD, Kubeflow or MLflow dashboards.
+
+Bootstrap spans Cluster Factory and Workload Management: it makes the cluster
+operational and installs its selected platform applications. The fourth layer
+also covers ongoing deployment, training admission, execution and observation.
 
 This document describes the intended integration, including the work required
 to deliver it. It does not claim that the complete flow is implemented or has
@@ -18,6 +22,10 @@ passed live acceptance. Existing Superplane identity, approval, budget and
 resource-ownership contracts remain the foundation. Those contracts belong to
 the [Superplane module](../../../modules/domain-apps/superplane/); this proposal
 adds account-factory, networking, Argo and training integrations.
+
+The [control-plane and reconciliation design](control-plane-and-reconciliation.md)
+defines state ownership, factory controller contracts, drift handling and the
+common training API. This overview describes their end-to-end integration.
 
 This is public, environment-neutral documentation. Example names are fictional.
 Use placeholders for deployment inputs; never include actual cloud account,
@@ -31,11 +39,13 @@ examples.
 | --- | --- |
 | User experience | GitHub issues, ADP UI and ADP CLI all use the same Superplane APIs and workspace permissions. |
 | Agents | Superplane agents run through the existing ADP agent infrastructure in the management cluster. |
-| Account factory | Create or onboard an AWS account, Azure subscription, GCP project or neocloud environment through provider adapters, and establish a selected, versioned baseline. |
-| Private networking | Use provider-specific private networks, service access and regional/cross-cloud transport. The AWS profile uses regional VPC Lattice with Transit Gateway peering or Cloud WAN between regions. |
-| Cluster provisioning | Use reviewed Terraform/provider adapters for EKS, AKS, GKE or a compatible neocloud Kubernetes cluster, including initial nodes, identity and associated infrastructure. |
+| Account Factory | Create or onboard an AWS account, Azure subscription, GCP project or neocloud environment through provider adapters, and establish a selected, versioned baseline. |
+| Networking Factory | Use provider-specific private networks, service access and regional/cross-cloud transport. The AWS profile uses regional VPC Lattice with Transit Gateway peering or Cloud WAN between regions. |
+| Cluster Factory | Use reviewed Terraform/provider adapters for EKS, AKS, GKE or a compatible neocloud Kubernetes cluster, including initial nodes, identity and associated infrastructure. |
+| Workload Management | Install and maintain platform applications, admit training, manage capacity and execution, and report logs, metrics and results through Superplane. |
 | Workspace bootstrap | Establish cluster access, register the Argo target, install selected applications and verify readiness through durable, resumable stages. |
-| Kubernetes application deployment | Keep Argo central: AWS-managed Argo for EKS targets; a centrally operated standard Argo CD backend for other Kubernetes targets. Assign each target and Application one backend. |
+| Desired configuration across all four layers | Use central standard Argo CD for factory declarations in the management plane and applications on EKS, AKS, GKE and neocloud targets. AWS-managed Argo remains an optional backend for EKS targets. |
+| Drift reconciliation | Factory controllers observe cloud resources and reconcile authorized changes; Argo reconciles Kubernetes declarations. Terraform workers retain durable state and mutation controls behind the factory interface. |
 | Deployment source | Publish versioned Helm charts or OCI manifest bundles to an approved registry, initially ECR; applications reference an approved, immutable release. |
 | Machine provisioning | Keep the SkyPilot API service in the management cluster. It selects, provisions, observes and terminates eligible machines through provider APIs. |
 | Node registration | An ADP bootstrap adapter connects each provisioned machine to its assigned workspace cluster and verifies node and GPU readiness. |
@@ -57,17 +67,19 @@ identity, capacity and cleanup specific to the provider.
 
 ## 2. Component placement
 
-For EKS targets, AWS runs the managed Argo CD service in its control plane. The
-capability is associated with the management cluster, where its `Application`,
-`ApplicationSet` and `AppProject` objects are stored.
+The target multi-cloud design uses standard Argo CD operated centrally by ADP.
+It reconciles factory declarations on the management cluster and application
+declarations on workspace clusters. Factory controllers live in the management
+plane so they can create, observe and retire a workspace before or after its
+cluster exists. Provider credentials and private connectivity are scoped to the
+resources each controller manages.
 
-For AKS, GKE and neocloud Kubernetes targets, the proposed backend is standard
-Argo CD operated centrally by ADP, with private connectivity and scoped target
-credentials. AWS's managed capability registers EKS targets by ARN; the standard
-backend uses the target Kubernetes API and its configured authentication. ADP
-records which backend owns each target and Application and isolates controller
-scope so both backends cannot reconcile the same resources. This preserves a
-central management model without requiring Argo in every workspace.
+AWS-managed Argo is an optional backend for EKS targets. AWS hosts that service;
+its Application resources live in the associated management EKS cluster and its
+targets are registered by EKS ARN. Standard Argo uses Kubernetes API endpoints
+and configured provider authentication, including for EKS. Deployments need only
+their selected backend. If both are used, isolate controller scope and assign
+each target and Application one backend. A workspace does not need its own Argo.
 
 ```mermaid
 flowchart TB
@@ -79,12 +91,21 @@ flowchart TB
         API --> State["Durable runs, approvals and observations"]
         API --> Sky["Central SkyPilot API"]
         API --> Join["Node bootstrap adapter"]
-        API --> Config["Argo Application resources"]
+        API --> Publish["Approved desired-state publisher"]
+        Publish --> Config["Argo Application references"]
+        Config --> Argo["Central Argo CD"]
+        Argo --> FactorySpec["Account, network and cluster declarations"]
+        FactorySpec --> Factory["Factory controllers"]
+        Factory --> Worker["Terraform workers / provider adapters"]
+        Factory --> Observer
         Observer["Superplane status reconciler"] --> State
     end
 
-    Argo["Selected central Argo backend"] -->|"reads desired configuration"| Config
     Registry["Versioned OCI packages; initially ECR"] --> Argo
+    Publish --> Registry
+    Worker --> Cloud["Provider accounts, networks and clusters"]
+    Cloud -->|"provider observations"| Factory
+    Cloud -->|"workspace cluster"| KAPI
 
     Sky -->|"provider API: provision machine"| Machine["Neocloud GPU machine"]
     Join -->|"configure networking, identity and cluster join"| Machine
@@ -103,7 +124,7 @@ flowchart TB
     Machine -->|"registers as node"| KAPI
     API -->|"submit and cancel training runs"| KAPI
     Argo -->|"deploy and reconcile platform applications"| KAPI
-    Config -->|"application status"| Observer
+    Argo -->|"application status"| Observer
     KAPI -->|"run status, node readiness and events"| Observer
     Job -->|"metrics and artifacts"| Tracking["Optional MLflow and artifact storage"]
     Tracking --> Observer
@@ -115,12 +136,12 @@ flowchart TB
 | --- | --- |
 | Superplane API, agent tools and status reconciler | Management cluster; authorize requests, coordinate operations and expose workspace/run views. |
 | ADP reasoning agents | Management cluster; interpret issues, prepare specifications, use authorized tools and explain outcomes. |
-| Account factory adapters | Coordinated by Superplane; create or onboard provider environments using scoped organization/billing authority and observe baseline completion. |
+| Factory controllers and adapters | Management plane; reconcile account, network and cluster declarations, observe provider state, and dispatch authorized durable operations. |
 | Infrastructure worker | Management execution path; obtain approved provider credentials and apply reviewed Terraform or provider operations for networking and clusters. |
 | Workspace bootstrap services | Management execution path; establish access, install the selected platform profile and persist readiness observations. |
 | SkyPilot API | Management cluster; retain machine and provider-request identity centrally. A workspace does not need another SkyPilot API server. |
 | Managed Argo CD | AWS control plane, associated with the management cluster; deploy to registered workspace EKS targets. |
-| Standard Argo CD backend | Central ADP management infrastructure; deploy to AKS, GKE and neocloud Kubernetes targets using isolated controller scope and scoped credentials. |
+| Standard Argo CD backend | Central ADP management infrastructure; reconcile management-plane factory declarations and applications on all selected Kubernetes target types. |
 | Trainer, JobSet and Kueue controllers | Workspace cluster, normally on CPU nodes; coordinate training and admission. |
 | GPU and networking components | Workspace cluster and relevant nodes, according to their installation requirements. |
 | Training pods | Workspace GPU nodes; temporary workloads for an individual run. |
@@ -137,14 +158,17 @@ one workspace must not remove them while other workspaces depend on them.
 
 ### Management setup
 
-1. Establish the existing ADP management infrastructure and Superplane services.
+1. Establish ADP management infrastructure and Superplane services using the
+   existing installer. This initial management cluster, identity, storage and
+   network setup must work before Argo or workspace factories are available.
 2. Configure provider adapters, approved environment baselines and networking
    profiles. Connect each enabled factory to its authorized organization,
    subscription/billing hierarchy or provider tenant.
 3. Configure administrative identities. The AWS-managed Argo profile also
    requires AWS Identity Center.
-4. Configure the selected central Argo backends and their deployment authority:
-   the managed capability for EKS, and standard Argo CD for other cluster types.
+4. Install the selected central Argo backend, standard Argo by default, and the
+   factory CRDs/controllers with scoped ongoing reconciliation authority. The
+   optional AWS-managed profile uses EKS targets, including its management hub.
 5. Publish maintained workspace application packages to the selected OCI registry
    and grant each deployment backend scoped pull access.
 6. Install Superplane's application-status watcher and workspace-to-Application
@@ -156,7 +180,7 @@ APIs. Normal automation does not require a user to sign in to the Argo UI or
 obtain an Argo UI token. Each backend's identity, connectivity and registry
 configuration must be verified during installation.
 
-### Four-stage workspace provisioning
+### Provisioning through the four layers
 
 The user selects AWS, Azure, GCP or a supported neocloud and can bring an existing
 environment or request a new one through its factory adapter. Superplane resolves
@@ -167,16 +191,23 @@ apply. Provider selection does not change the ADP submission or status contract.
 
 ```mermaid
 flowchart TB
-    Request["Approved plan: provider and workspace requirements"] --> Account["1. Create or onboard provider environment; establish baseline"]
-    Account --> Network["2. Provider-specific private networking"]
-    Network --> Cluster["3. Provision EKS, AKS, GKE or neocloud Kubernetes"]
-    Cluster --> Bootstrap["4. Bootstrap access and platform applications"]
-    Bootstrap --> Ready["Verify workspace readiness"]
+    Request["Approved plan published through central Argo"] --> Account["1. Account Factory: create or onboard; establish baseline"]
+    Account --> Network["2. Networking Factory: private connectivity"]
+    Network --> Cluster["3. Cluster Factory: provision cluster and establish access"]
+    Cluster --> Workloads["4. Workload Management: platform bootstrap and ongoing operation"]
+    Workloads --> Ready["Verified workspace and training readiness"]
 ```
 
 Each stage has its own durable identity, status and completion checks. A later
 failure resumes from the recorded resources after revalidation, without creating
 another provider environment, network or cluster.
+
+These are ongoing reconciliation layers. Factories expose versioned Kubernetes
+resources that Argo maintains; the factory controllers perform provider work and
+publish observed status. A controller may invoke the existing Terraform worker
+through the governed execution path. Readiness must match the current desired
+revision before dependent stages proceed. Merely applying a custom resource is
+not evidence that its cloud resources are ready.
 
 ### Stage 1: multi-cloud account factory and environment baseline
 
@@ -303,7 +334,7 @@ selected region and network, IAM roles, initial CPU node capacity, cluster acces
 entries, and explicitly assigned foundational add-ons and storage components.
 Persist the Terraform state and resource bindings for the workspace generation.
 
-### Stage 4: bootstrap and application installation
+### Stage 4: Workload Management, starting with platform bootstrap
 
 Bootstrap turns the provisioned cluster into a usable ADP workspace. It includes
 API calls, access configuration, declarative application installation and
@@ -336,10 +367,12 @@ dependencies change. A container restart must not erase progress or replay an
 unobserved environment-creation request. These checkpointing contracts are
 required implementation work, not a claim of completed acceptance.
 
-Terraform establishes the infrastructure and initial access required for Argo
-to operate. Argo then owns selected declarative Kubernetes resources. Assign
-each resource one active owner so Terraform, bootstrap scripts and Argo do not
-continually overwrite each other.
+Argo owns desired factory declarations; their controllers and executors own the
+external resources. The initial AWS adapter uses Terraform to establish workspace
+infrastructure and target access. Argo then maintains selected applications in
+that workspace. Assign each external resource one provisioning owner and define
+field ownership for Kubernetes objects. Transfer ownership explicitly when
+introducing another controller.
 
 Argo needs ongoing, scoped deployment authority for the applications it owns.
 Implement that as a distinct service permission model. Existing temporary
@@ -384,6 +417,11 @@ Keep long-running infrastructure provisioning and training execution in their
 asynchronous operation paths, and verify the selected chart hooks and readiness
 behavior against the managed capability version.
 
+Factory resources need explicit Argo health mappings to their current-generation
+conditions. Use the same conditions in Superplane's dependency gates. Long-running
+account or cluster creation belongs to factory reconciliation, with durable
+operation status outside an Argo sync hook.
+
 ### Versioned OCI packages, initially in ECR
 
 Maintain chart/manifests source in the existing ADP repository. CI publishes
@@ -393,6 +431,13 @@ connectivity and pull authentication for every selected backend and target cloud
 Enforce immutable artifact identity rather than following an editable `latest`
 tag. A release update changes the approved Application reference and is observed
 through the same rollout path.
+
+Superplane publishes approved, immutable desired-state bundles for factory
+requests and configuration, with their plan and desired-revision references.
+The publisher durably records dispatch intent before updating an Application's
+source reference and can recover a lost response. Argo consumes the pinned
+bundle; factory controllers validate its authority before acting. The detailed
+state and publication contract is in the linked control-plane design.
 
 Argo does not need a dedicated Git repository for each workspace, and ECR sources
 avoid introducing a GitHub connection as a cluster-bootstrap prerequisite. The
@@ -454,6 +499,27 @@ Skills describe how to use the tools; execution authority comes from the existin
 ADP identity, workspace grants, plan approval and budget contracts. Agents do not
 receive independent cluster-administrator or provider credentials for this flow.
 
+### One training contract across providers
+
+Superplane exposes a versioned training specification covering immutable code and
+image identity, datasets/models, runtime and GPU requirements, permitted placement,
+data access, checkpoint/output storage, deadlines, spend limits and success
+criteria. Its preview resolves those requirements against verified provider
+capabilities, quota, data locality and cost estimates. The approved plan records
+the selected workspace, provider, region and runtime profile.
+
+All clients use the same preview, submit, observe, logs/results and cancel
+contracts. The API accepts long-running work with a durable operation/run handle;
+controllers continue after the API request or reasoning agent ends. Public API
+schemas and tools for this training contract still need implementation.
+
+Training containers receive scoped workload identity and authorized data access.
+Dataset transfers, storage compatibility, registry pulls and checkpoint restore
+must be verified for the selected location. Cross-cloud transfer time and cost
+belong in the plan. Placement changes follow the approved constraints and cannot
+silently move a running job or its data. Provider differences remain visible when
+they affect availability, price, locality or runtime compatibility.
+
 ### Execution sequence
 
 ```mermaid
@@ -468,7 +534,7 @@ sequenceDiagram
     participant M as MLflow / artifact storage
 
     U->>A: Describe training request
-    A->>S: Resolve workspace and preview concrete training plan
+    A->>S: Resolve capabilities, workspace placement and training plan
     S-->>A: Requirements, estimate and approval state
     A-->>U: Resolve missing inputs and obtain required plan decision
     A->>S: Submit approved plan with idempotency key
@@ -540,7 +606,7 @@ There are three distinct recovery mechanisms:
 
 | Layer | What persists and how recovery works |
 | --- | --- |
-| Platform applications | Argo retains desired configuration and reconciles application resources. A sync retry is not an infrastructure transaction rollback. |
+| Factories and platform applications | Argo retains desired declarations; factory controllers retain provider bindings and reconcile cloud state; Terraform retains remote state and locking. A sync retry is not an infrastructure transaction rollback. |
 | Training execution | Kubernetes, Trainer and ADP retain job identity and observed execution state. Any retry policy must keep original ownership and configured runtime/spend limits. |
 | Model progress | Training code saves model, optimizer and other required state to durable storage, and explicitly resumes from an identified checkpoint. Restarting a pod alone does not restore progress. |
 
@@ -549,6 +615,13 @@ under its admitted execution policy after the reasoning agent exits. Durable
 events can launch a follow-up agent turn or update the same issue without
 resubmitting the training job. A temporary loss of observation reports unknown
 or stale state; it does not by itself authorize a replacement run or machine.
+
+The domain's training-run identity is distinct from execution run/attempt IDs
+owned by the shared durable execution service. Preserve those bindings through
+retries instead of introducing a parallel attempt counter or authority source.
+Recovery of the management plane must restore approvals, dispatch records,
+factory bindings, Terraform state references and observations before resuming
+mutations. The control-plane design specifies outage and recovery behavior.
 
 ## 7. Visibility through ADP UI and CLI
 
@@ -559,10 +632,17 @@ Persist the latest facts, timestamps and stable resource mappings, and serve bot
 UI and CLI from the same API. Use watches with reconnect/relist handling and
 bounded polling where a source has no watch interface.
 
+The central API combines factory conditions, Argo status, provider observations,
+Kubernetes/Trainer/Kueue state and optional MLflow data into a durable workspace
+and training view. It also reports drift, blocked dependencies, required actions
+and observation freshness. UI, CLI and agents consume that same view. Status,
+log streaming and artifact access remain scoped to the caller's workspace.
+
 | Information | Programmatic source |
 | --- | --- |
 | Environment creation and baseline compliance | Factory operation status and provider observations: AWS Organizations/Control Tower, Azure subscription and policy APIs, GCP project and policy APIs, or neocloud APIs. |
 | Private networking readiness | Selected provider network/transport APIs, including VPC Lattice for AWS, plus DNS/configuration observations and connectivity checks. |
+| Desired revision, drift and required approval | Argo comparison for Kubernetes declarations; factory/controller observations or refreshed Terraform plans for actual cloud resources. |
 | Cluster provisioning and bootstrap progress | Infrastructure-operation and Terraform/provider records, cluster-service APIs, durable stage checkpoints and cluster verification results. |
 | Argo backend status, version and service health issues | AWS EKS `DescribeCapability` for the managed capability; controller/deployment health for centrally operated Argo. |
 | Installed/requested application revision, sync, health, errors and resource status | Kubernetes `Application` resources and status from the recorded backend's control cluster and namespace. |
@@ -573,6 +653,7 @@ bounded polling where a source has no watch interface.
 | Training phase and worker failures | Trainer, JobSet, Job and Pod conditions and events. |
 | Pod logs and resource/GPU utilization | Kubernetes and the installed logging/metrics system. |
 | Loss, accuracy, training steps and model artifacts | Instrumented training code, MLflow APIs and artifact storage. |
+| Estimated, reserved and observed cost | The approved plan and budget ledger, allocation observations and provider billing data, with separate timestamps and confidence. |
 
 The AWS capability API reports the managed service's health; application-level
 detail is exposed through Kubernetes APIs. The documented Kubernetes interface
@@ -600,6 +681,8 @@ Keep these statuses distinct:
   recorded and verified against the run's success criteria.
 - **Observation freshness:** source, last observation time and stale/unknown
   state. A previous successful observation is not evidence of current health.
+- **Drift:** desired revision, observed revision, affected resources, correction
+  progress or required approval. Argo `Synced` can coexist with cloud-side drift.
 
 ## 8. Completion, cancellation and removal
 
@@ -616,8 +699,9 @@ deleting a Kubernetes Node does not prove that its cloud machine was terminated.
 
 Workspace removal requires coordination across the owners:
 
-1. Stop admitting new work and disable reconciliation that would recreate
-   resources being removed.
+1. Persist an authorized retirement intent, stop admitting new work, and switch
+   controllers to their retirement behavior so self-healing cannot recreate the
+   resources being removed. Keep cleanup reconciliation active.
 2. Complete or cancel active jobs and retain required results.
 3. Drain and release workspace-owned GPU allocations, preserving shared capacity
    still needed elsewhere.
@@ -638,13 +722,31 @@ provider's semantics. Workspace removal must preserve shared organization
 baselines and policies. A factory-created environment is not automatically
 closed when a workspace is removed.
 
+Configure Argo prune/cascade behavior and provider deletion policies explicitly
+for infrastructure roots. Removing a factory manifest must not implicitly close
+an account or destroy retained resources. Factory finalizers keep cleanup pending
+until provider absence or an authorized retention handoff is verified. Deleting
+an Application or releasing a finalizer alone is not that evidence.
+
 Deleting an Argo capability or Application is not equivalent to deleting a
 workspace's cloud resources. Removal must also handle partial workspace
 creation before Ready; it cannot depend solely on successful final registration.
 Include partial-creation cleanup in the maintained lifecycle implementation and
 its acceptance criteria.
 
-## 9. Role of kro and ACK
+## 9. Factory controller implementations
+
+Factory Kubernetes interfaces are required for Argo to maintain desired state
+across the first three layers. The first implementation can place ADP controllers
+around existing governed Terraform operations. Evaluate Crossplane or operators
+for specific providers and resources, preserving the same authority,
+ownership, observation and retirement contract.
+
+The repository already contains offline AWS account-factory validation,
+rendering, bootstrap/recovery planning and account-ownership helpers. These are
+useful building blocks; they do not provide a live multi-cloud factory controller.
+The existing Terraform worker path and the proposed continuous controllers must
+be distinguished in implementation and acceptance reporting.
 
 Managed kro and ACK are a possible later replacement for the AWS workspace
 infrastructure portion:
@@ -670,13 +772,16 @@ The proposal distinguishes existing building blocks from integration work:
 
 | Area | Implementation scope |
 | --- | --- |
-| Multi-cloud account factory and baselines | Common create/onboard/observe contract with AWS, Azure, GCP and neocloud adapters; provider-specific baseline mappings and durable verification need implementation. |
+| Four factory/workload interfaces | Define versioned resources, approval bindings, current-generation conditions, Argo health mappings and shared execution integration. |
+| Multi-cloud account factory and baselines | Reuse offline AWS planning/ownership helpers where applicable; live controllers and Azure, GCP and neocloud baseline adapters need implementation. |
 | Private networking across regions and clouds | Provider-specific networking and explicit private transport, DNS, isolation and connectivity verification; VPC Lattice is part of the AWS profile. |
 | Cluster and bootstrap stages | Build on the Terraform and Python worker path for AWS, then add and validate AKS, GKE and neocloud cluster adapters against the same readiness contract. |
 | Central SkyPilot placement | Reuse the centrally deployed service and its provider integrations; connect its lifecycle to training demand. |
 | Bootstrap ownership transfer | Transfer ownership of selected Kubernetes components to Argo explicitly. |
 | Managed Argo interfaces | AWS documentation confirms capability APIs, Kubernetes Application APIs, ECR sources and remote EKS targets. ADP integration is proposed. |
-| Argo for other cloud targets | Add the central standard Argo backend, scoped provider authentication, private connectivity and backend-aware observation; assign each Application one owner. |
+| Central standard Argo | Reconcile management factory declarations and all selected workspace target types; add scoped authentication, connectivity, health mapping and observation. |
+| Central training API | Define the common training specification, capability-aware preview, durable runs, logs/results access and cost/status views shared by UI, CLI and agents. |
+| Drift and management recovery | Implement provider observation loops, governed correction, remote state/leases, backups and restore without duplicate operations. |
 | Neocloud node joins | Complete and validate provider-specific provisioning, node registration, GPU readiness and cleanup. |
 | Trainer v2 and Kueue | Their upstream integration is documented. ADP installation, run submission and observation need implementation. |
 | MLflow | Recommended optional tracking integration; production placement and tenant/storage design remain open. |
@@ -684,28 +789,32 @@ The proposal distinguishes existing building blocks from integration work:
 
 Deliver in increments:
 
-1. **Account factory:** define the common adapter contract, integrate the first
+1. **Control-plane contracts:** define factory resources, desired-state publication,
+   shared execution bindings and the central training/status model. Install the
+   management prerequisites and central Argo independently of workspace factories.
+2. **Account factory:** define the common adapter contract, integrate the first
    AWS path, then add Azure, GCP and neocloud adapters. Prove create/onboard,
    native baseline enforcement and recovery for every enabled provider.
-2. **Private networking:** implement each enabled provider's regional, inter-region
+3. **Private networking:** implement each enabled provider's regional, inter-region
    and cross-cloud topology, and verify private reachability, service access and
    isolation.
-3. **Clusters and bootstrap:** verify EKS first, then the additional cluster
+4. **Clusters and bootstrap:** verify EKS first, then the additional cluster
    implementations, including durable checkpoints, scoped access and recovery.
-4. **Argo foundation:** package workspace applications, configure the central
-   backends and matching target types, and prove create/update/recovery and ADP
-   status reads without overlapping ownership.
-5. **Training platform:** install a compatible Trainer/JobSet/Kueue release,
+5. **Continuous reconciliation:** add the factory controller adapters, package
+   applications, and prove drift observation/correction and ADP status reads.
+   Adoption can start with workload applications while Terraform remains behind
+   the factory interfaces; transfer resource ownership only after validation.
+6. **Training platform:** install a compatible Trainer/JobSet/Kueue release,
    submit a small job through the governed Superplane path, and verify logs,
    terminal state, outputs and cancellation.
-6. **Capacity integration:** connect queued demand to SkyPilot, complete node join
+7. **Capacity integration:** connect queued demand to SkyPilot, complete node join
    and GPU readiness, and verify cleanup after both success and failure.
-7. **Agent experience:** add training tools and skills, map issue identity to
+8. **Agent experience:** add training tools and skills, map issue identity to
    durable runs, and implement progress/completion feedback without duplicate jobs.
-8. **Experiment tracking:** integrate MLflow metrics, comparisons and artifact
+9. **Experiment tracking:** integrate MLflow metrics, comparisons and artifact
    references through ADP, with the selected storage and tenant model.
-9. **Lifecycle acceptance:** exercise workspace removal, partial creation cleanup,
-   shared-component preservation and recovery across service restarts.
+10. **Lifecycle acceptance:** exercise workspace removal, partial creation cleanup,
+    shared-component preservation, upgrades and management-plane recovery.
 
 Acceptance must include duplicate issue delivery, a lost submission response,
 agent exit during training, missing GPU capacity, failed training workers,
@@ -718,6 +827,10 @@ creation APIs, loss of inter-region or cross-cloud connectivity, partial cluster
 creation, bootstrap resume without duplicate resources, and cleanup that preserves
 shared environments and networks. Validate each provider and Argo backend
 independently; passing the AWS path does not establish readiness for other clouds.
+Also verify a cloud-side change while Argo remains `Synced`, correction requiring
+new approval, a lost desired-state publication response, stale controller
+conditions, concurrent workers, data-access failure, delayed billing, cancellation
+during capacity creation, controller upgrade and management backup restoration.
 
 ## 11. References
 
