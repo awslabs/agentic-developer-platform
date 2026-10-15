@@ -1,46 +1,7 @@
 locals {
   browser_active = var.enabled && var.browser_http_enabled ? 1 : 0
-  browser_route  = "${var.api_execution_arn}/${var.stage_name}/POST/tools/browser"
 }
 
-resource "aws_api_gateway_resource" "browser" {
-  count       = local.browser_active
-  rest_api_id = var.rest_api_id
-  parent_id   = var.tools_parent_resource_id
-  path_part   = "browser"
-}
-resource "aws_api_gateway_method" "browser" {
-  count         = local.browser_active
-  rest_api_id   = var.rest_api_id
-  resource_id   = aws_api_gateway_resource.browser[0].id
-  http_method   = "POST"
-  authorization = "AWS_IAM"
-}
-resource "aws_api_gateway_integration" "browser" {
-  count                   = local.browser_active
-  rest_api_id             = var.rest_api_id
-  resource_id             = aws_api_gateway_resource.browser[0].id
-  http_method             = "POST"
-  integration_http_method = "POST"
-  type                    = "AWS_PROXY"
-  uri                     = aws_lambda_function.browser[0].invoke_arn
-  timeout_milliseconds    = 29000
-}
-resource "aws_lambda_permission" "browser" {
-  count          = local.browser_active
-  statement_id   = "SharedApiBrowserRoute"
-  action         = "lambda:InvokeFunction"
-  function_name  = aws_lambda_function.browser[0].function_name
-  principal      = "apigateway.amazonaws.com"
-  source_arn     = local.browser_route
-  source_account = var.aws_account_id
-}
-resource "aws_iam_role_policy" "browser_worker" {
-  for_each = local.browser_active == 1 ? var.worker_role_arns : toset([])
-  name     = "${var.name}-browser-invoke"
-  role     = element(reverse(split("/", each.value)), 0)
-  policy   = jsonencode({ Version = "2012-10-17", Statement = [{ Effect = "Allow", Action = "execute-api:Invoke", Resource = local.browser_route }] })
-}
 resource "aws_sqs_queue" "browser_dlq" {
   count                     = local.browser_active
   name                      = "${var.name}-browser-dead.fifo"
@@ -88,59 +49,6 @@ resource "aws_dynamodb_table" "browser" {
   }
   point_in_time_recovery { enabled = true }
   server_side_encryption { enabled = true }
-}
-resource "aws_cloudwatch_log_group" "browser" {
-  count             = local.browser_active
-  name              = "/aws/lambda/${var.name}-browser"
-  retention_in_days = 30
-}
-resource "aws_iam_role" "browser_gateway" {
-  count = local.browser_active
-  name  = "${var.name}-browser-gateway"
-  assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{
-    Effect = "Allow", Action = "sts:AssumeRole", Principal = { Service = "lambda.amazonaws.com" }
-  }] })
-}
-resource "aws_iam_role_policy" "browser_gateway" {
-  count = local.browser_active
-  name  = "browser-gateway"
-  role  = aws_iam_role.browser_gateway[0].id
-  policy = jsonencode({ Version = "2012-10-17", Statement = [
-    { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.browser[0].arn}:*" },
-    { Effect = "Allow", Action = "execute-api:Invoke", Resource = sort(tolist(var.authority_invoke_arns)) },
-    { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:TransactWriteItems"], Resource = aws_dynamodb_table.browser[0].arn },
-    { Effect = "Allow", Action = "sqs:SendMessage", Resource = aws_sqs_queue.browser[0].arn }
-  ] })
-}
-resource "aws_lambda_function" "browser" {
-  count         = local.browser_active
-  function_name = "${var.name}-browser"
-  role          = aws_iam_role.browser_gateway[0].arn
-  package_type  = "Image"
-  image_uri     = var.image_uri
-  image_config { command = ["agentcore_tools.browser_http.lambda_handler"] }
-  timeout                        = 25
-  memory_size                    = 512
-  reserved_concurrent_executions = 10
-  environment {
-    variables = {
-      ADP_TASK_BROWSER_HTTP_ENABLED = tostring(var.browser_admission_enabled)
-      ADP_TASK_AUTHORITY_ENDPOINT   = var.authority_endpoint
-      BROWSER_OPERATIONS_TABLE      = aws_dynamodb_table.browser[0].name
-      BROWSER_QUEUE_URL             = aws_sqs_queue.browser[0].url
-      CYBER_TOOLS_WORKER_ROLES      = join(",", sort(tolist(var.worker_role_arns)))
-    }
-  }
-  lifecycle {
-    precondition {
-      condition     = var.browser_service_image != "" && var.browser_namespace != "" && var.browser_oidc_provider_arn != "" && var.browser_oidc_issuer != "" && var.authority_endpoint != ""
-      error_message = "Browser requires a pinned service image, private EKS namespace/OIDC and Task authority."
-    }
-    precondition {
-      condition     = !var.browser_admission_enabled || var.browser_http_enabled
-      error_message = "Start admission requires the Browser HTTP stack."
-    }
-  }
 }
 resource "aws_iam_role" "browser_service" {
   count = local.browser_active
@@ -280,5 +188,4 @@ resource "kubernetes_network_policy" "browser" {
     }
   }
 }
-output "browser_route_execution_arn" { value = local.browser_active == 1 ? local.browser_route : null }
 output "browser_operations_table" { value = try(aws_dynamodb_table.browser[0].name, null) }

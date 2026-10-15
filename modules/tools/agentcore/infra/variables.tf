@@ -75,11 +75,6 @@ variable "rest_api_id" {
   type    = string
   default = ""
 }
-variable "tools_parent_resource_id" {
-  description = "ID of the existing /tools resource in the shared REST API; this stack creates the three shared tool routes."
-  type        = string
-  default     = ""
-}
 variable "api_execution_arn" {
   description = "Existing REST API execution ARN without a stage suffix."
   type        = string
@@ -95,15 +90,6 @@ variable "stage_name" {
   validation {
     condition     = var.stage_name == "" || can(regex("^[A-Za-z0-9_-]+$", var.stage_name))
     error_message = "Use an explicit stage_name without wildcards."
-  }
-}
-variable "worker_role_arns" {
-  description = "Explicit existing IAM roles allowed to POST this route. Policies attach only to these roles."
-  type        = set(string)
-  default     = []
-  validation {
-    condition     = alltrue([for arn in var.worker_role_arns : can(regex("^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$", arn))])
-    error_message = "Worker identities must be explicit IAM role ARNs, without wildcards."
   }
 }
 variable "authority_endpoint" {

@@ -22,7 +22,7 @@ refresh remain unverified.
 |---|---|
 | [architecture.md](architecture.md) | end-to-end design: identity, authorization, execution lifecycle/recovery, tools, credentials, deployment and live gates — epic [#7245 `TLS-E1`](https://github.com/aws-e/adp/issues/7245) |
 | [deployment.md](deployment.md) | owner-approved dev bootstrap, protected environment, release evidence and rollback; **not a live deployment record** |
-| [shared-agentcore-tools.md](shared-agentcore-tools.md) | the three REST tools as built today for engine workers (`POST /tools/*`) |
+| [shared-agentcore-tools.md](shared-agentcore-tools.md) | historical direct-Task REST integration (retired in source; not current worker setup) |
 | [agentcore-integration.md](agentcore-integration.md) | AgentCore Browser / Code Interpreter / Web Search integration notes |
 
 ## Start on a laptop
@@ -239,29 +239,30 @@ reconnecting; do not restart paid actions with new IDs to test recovery.
 
 ### Engine workers
 
-Codex engine workers default to Task-scoped REST tools. The worker host can opt
-in to the gateway façade with `ADP_TOOLS_VIA=gateway`; it sends host-held run
-proof on provider calls while keeping the tool result available to Codex.
-This flag is a worker deployment setting, not a login or MCP registration
-setting. Source-level fake-façade tests do not establish that a release is live.
+Engine Task hosts send provider calls to the signed `POST /agent/tools/call`
+gateway route. The host supplies its own run credential and workload proof; the
+façade asks the gateway to resolve the human and returns an attributed receipt.
+The old `ADP_TOOLS_VIA` flag and direct Task-envelope fallback are gone. A gateway
+refusal or uncertain outcome must not trigger a direct Lambda call or replay a
+paid operation. The façade still accepts REST `POST /tools/{tool}` for compatible
+clients, but that path is not the old Task-only Lambda endpoint.
 
-Existing Task workers reach [Task-scoped REST tools](shared-agentcore-tools.md)
-through their trusted Task host. The host chooses signed routes and checks the
-active Task's frozen tool grants; users do not configure a worker role or call
-the provider directly. Wave 3 adds discovery and calls through the same ADP
-façade, using the worker's verified run/workload proof and existing Task
-authority. A developer's MCP registration alone does not change a worker's
-Task grants or install tools in its image. The wave 3 live check must confirm
-both permitted calls and denial after lease loss on the **deployed** worker.
+A developer's MCP registration alone does not change a worker's authorization
+or install tools in its image. Source tests with a fake façade do not establish
+that a release is live: before switching an environment, confirm the L3 workload
+gate and drain or safely handle existing sessions. The L5 live check must prove
+a deployed Task call works with the user's receipt and direct Lambda invoke is
+denied. Engine knowledge access uses the run-bound gateway bridge rather than
+worker-supplied Door identity headers.
 See [identity and routes](architecture.md#3-identity-one-person-three-clients).
 
 ### Gateway Lambda tools (source checkpoint, not live availability)
 
 The façade's provider dispatch reuses the existing tool targets; the interceptor
 verifies the gateway assertion before each call and must fail closed on a mismatched
-identity. The default Task REST routes remain available during migration. Source
-tests use a synthetic provider response; they do not prove a released gateway
-`tools/list` or provider call. The [live evaluation](architecture.md#11-increments-and-live-gates)
+identity. The old Task-only Lambda REST routes are retired in source; the façade
+retains REST compatibility routes. Source tests use a synthetic provider response;
+they do not prove a released gateway `tools/list` or provider call. The [live evaluation](architecture.md#11-increments-and-live-gates)
 checks the deployed routes and user-attributed receipts separately.
 
 ## Third-party connections

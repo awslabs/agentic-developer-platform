@@ -45,18 +45,20 @@ The target lifecycle in §5 incorporates the 2026-10-10 amendment to
 contracts, not claims of implemented or live-verified behavior.
 
 Related: [`docs/tools/README.md`](README.md) (how to use), [`shared-agentcore-tools.md`](shared-agentcore-tools.md)
-(the REST tools as built), [`agentcore-integration.md`](agentcore-integration.md) (historical Task
+(historical direct-Task REST tools, now retired), [`agentcore-integration.md`](agentcore-integration.md) (historical Task
 integration details; this document supersedes its overlapping future-platform architecture), the Chief-of-Staff runtime
 ([#7197](https://github.com/aws-e/adp/issues/7197)), and the engine's deployment contract
 ([`docs/architecture/deployment-workflow-controller.md`](../architecture/deployment-workflow-controller.md)).
 
 ## 1. The problem this solves
 
-**Current.** Three tools exist — web search, code interpreter, browser — as a Lambda behind the AWS_IAM REST
-API (`POST /tools/{websearch,code-interpreter,browser}`), callable only by engine-worker IAM roles listed in
-`ADP_TOOLS_WORKER_ROLES`, authorised against a live **Task** by `POST /internal/v1/agent/task/tool/authorize`.
-Knowledge and code search are a separate MCP server (Door, `modules/agent-context/door`) that trusts a
-gateway-signed `x-adp-door-identity` header minted only for engine runs. The credentials vault brokers secrets
+**Source at this revision; deployment not verified.** Web search, code interpreter and browser calls
+use the standalone tools façade, which asks the ADP gateway for user-rooted authorization and
+invokes AgentCore. The old worker-role allowlist, Task-envelope `/tools/{websearch,code-interpreter,browser}`
+API Gateway integrations and direct Lambda REST handler are removed. The façade still serves
+`POST /tools/{tool}` and `POST /api/tools/{tool}` for compatible clients. Engine knowledge calls use
+the run-bound gateway bridge instead of worker-supplied Door identity headers. The protected Door
+service still checks the gateway-signed `x-adp-door-identity` assertion. The credentials vault brokers secrets
 (`proxy-request`, `assume-role`, `materialize`) to engine workers with a verified run binding; the new
 consent-bound gateway target is optional and not yet live-verified. A developer with Claude Code or Codex
 on a laptop, or a user's Chief-of-Staff pod, cannot yet use all of it under their own
@@ -116,13 +118,13 @@ it can be added later as its own story without touching this design [TLS-S02, TL
 
 **Implemented source flows; live qualification pending.** The façade, gateway authorization and bundled shim
 implement the identity checks described here. No deployed Crew route is established by these local results.
-The previously deployed engine-worker Task-scoped REST path retains its existing authorization (§1).
+The previous engine-worker Task-scoped REST-to-Lambda route is retired in source; L5 must verify the deployed release (§11).
 
 | Caller | Credential presented | How the façade + ADP gateway resolve it | Story |
 |---|---|---|---|
 | Developer laptop (Claude Code, Codex, `adp` CLI) | **The same Cognito access token `adp login` already issues for the model proxy**, sent as a bearer to the tools façade (behind the ADP domain) by the `adp mcp` stdio shim. The shim ships inside the adp CLI bundle (no separate install); `adp claude setup` / `adp codex setup` register it as the `adp-tools` MCP server. No second login, URL, audience or scope set exists | the façade passes the token to the gateway's internal authorize route, which resolves `sub` → `users.id`; tenant from the CLI's selected tenant claim and membership; never from the token alone | TLS-S04, TLS-S10 |
 | Chief-of-Staff pod | The bundled `adp mcp` shim uses a token-protected loopback adapter. The adapter carries the current chat capability, projected workload token, session binding and Crew run through the scoped chat gateway. The pod has no AWS role | The gateway verifies the live pod, session and lease before relay. The façade carries the original proofs in its signed authorization callback; the gateway rechecks them, derives the human and tenant, and enforces the same policy, consent and budget rules | TLS-S10, TLS-S11 |
-| Engine worker (Codex/Claude Code Tasks) | **REST to the ADP domain**: the existing `POST /tools/{websearch,code-interpreter,browser}` routes plus `GET /agent/tools` and `POST /agent/tools/call`, SigV4 + the same proof headers | run binding → human; Task authority still checked for Task-scoped grants | TLS-S10, TLS-S12 |
+| Engine worker (Codex/Claude Code Tasks) | **Signed REST to the ADP gateway**: `POST /agent/tools/call` with host-held run credential and workload proof; the gateway forwards to the façade. The façade keeps `POST /tools/{tool}` as a compatibility route, not a direct Lambda invocation | gateway resolves the current run binding → human and checks current policy on each tool call; no Task-envelope fallback | TLS-S10, TLS-S12, TLS-S19 |
 
 **One login.** `adp login` is the only sign-in a developer ever performs; models, tools, knowledge and credentials all ride on that token, and `adp logout` ends their shared login. Tool-level permissions are not OAuth scopes — they are ADP consent and entitlement rows (§4), so adding a tool never changes what the token must contain.
 
@@ -182,8 +184,8 @@ malformed catalogs deny discovery. The tenant entitlement editor below is implem
 not a general writer for each user's protected tool policy. Ended runs return `unknown_run`
 before a decision (including at the final recheck). Positive responses carry the human-rooted
 principal and a generated receipt ID; approved calls persist an authorization activity row.
-Fully linked denial and provider outcome accounting remains the target lifecycle below. Existing Task-based
-authority is unchanged.
+Fully linked denial and provider outcome accounting remains the target lifecycle below. Task
+authority for non-tool operations is unchanged; provider tools use this gateway decision instead.
 
 ### Tenant and team tool access [TLS-S17, repository implementation]
 
@@ -488,21 +490,21 @@ signature, signer role, tool and argument binding again before work. Terraform l
 to `kms:Verify` on the configured signing key (never `kms:Sign`) and refuses target attachment
 unless the existing Lambda reports that same key and façade role. A verified search passes the
 bound arguments to the existing Web Search connector and returns the original receipt with the
-user and tenant. Existing IAM-protected `/tools/websearch`, `/tools/code-interpreter` and
-`/tools/browser` REST paths still use their Task envelopes and remain available during migration.
+user and tenant. The old `/tools/websearch`, `/tools/code-interpreter` and `/tools/browser`
+API Gateway integrations no longer invoke the shared Lambda. The separately hosted façade keeps
+`POST /tools/{tool}` and `POST /api/tools/{tool}` under the same user-rooted decision.
 
-**Codex engine-worker migration (TLS-S12, source only).** The run-local MCP tool server
+**Codex engine-worker tool path (TLS-S19, source only).** The run-local MCP tool server
 still delegates execution to the trusted Task host; it never receives run credentials.
-The host keeps its configured REST tool routes. With `ADP_TOOLS_VIA=gateway`,
-remote provider tools send a signed `POST /tools/{tool}` façade call with
-`x-adp-run-credential` and `x-adp-workload-token`. The façade verifies that
-binding against the human-rooted run and returns an attributed receipt. The host
-unwraps the provider result into the existing Task tool result and publishes the
-Task artifact for its Codex journal. `ADP_TOOLS_VIA=task` (also the unset default)
-retains the original Task-envelope route; no failed gateway call silently falls
-back or repeats a paid action. Local workspace and validation tools retain their
-separate Task authority. CI checks the flagged route against a fake façade, not
-a deployed release; the L3 live evaluation owns deployed user-attribution checks.
+The host keeps a configured allowlist of provider tool names but sends remote provider calls
+to the signed `POST /agent/tools/call` gateway route using its control gateway address,
+`x-adp-run-credential` and `x-adp-workload-token`. The gateway resolves the active human
+run, and the façade returns an attributed receipt. The host unwraps the result into the
+existing Task tool result and publishes the Task artifact for its Codex journal. There is
+no `ADP_TOOLS_VIA` flag or Task-envelope fallback: a failed façade call does not silently
+retry a paid action. Local workspace and validation tools keep their separate Task authority.
+Source tests use a fake façade, not a deployed release; L5 must verify the deployed path,
+user-attributed receipts and direct Lambda invocation denial.
 
 This is a source checkpoint, **not** a live service claim: local fixtures exercise search through
 the façade, interceptor and Lambda with a synthetic connector result. The signed search
@@ -1105,9 +1107,12 @@ same table. A dispatch already committed before the switch may still be in fligh
 to a pre-checkpoint façade binary that ignores this row or remove the table/cleanup permissions;
 the release stage and any live migration still need independent compatibility verification.
 
-Only retire legacy direct access after existing sessions are drained or handled by a verified compatibility
-path. The REST `/tools/*` routes remain facade compatibility routes; retirement removes obsolete direct
-worker-to-provider permissions, not the ability to recover retained work. Evidence follows its retention
+The source removal does not establish that an environment is safe to switch. Before release, confirm
+L3 passed and existing sessions are drained or handled by a verified compatibility path; L5 then
+checks the deployed Task call, its user receipt and direct invocation denial. These prerequisite
+and live results have not been established by this source change. The REST `/tools/*` routes
+remain façade compatibility routes; retirement removes obsolete direct worker-to-provider
+permissions, not the ability to recover retained work. Evidence follows its retention
 policy independently of provider cleanup [TLS-S10-AC14, TLS-S19].
 
 ## 11. Increments and live gates

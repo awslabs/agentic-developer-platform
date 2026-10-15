@@ -24,7 +24,6 @@ from lib.run_identity import CONTROL_ENDPOINT_ENV, WORKLOAD_HEADER, read_workloa
 from lib.task_errors import TaskRunClientError
 
 CYBER_TOOLS_ENDPOINT_ENV = "ADP_CYBER_TOOLS_ENDPOINT"
-TOOLS_VIA_ENV = "ADP_TOOLS_VIA"
 RUN_CREDENTIAL_HEADER = "X-Adp-Run-Credential"
 _TRACEPARENT = ContextVar("adp_task_traceparent", default=None)
 _TRACE_PATTERN = r"00-(?!0{32}-)[a-f0-9]{32}-(?!0{16}-)[a-f0-9]{16}-0[01]"
@@ -111,9 +110,6 @@ class TaskRunClient:
         ):
             raise TaskRunClientError("task service endpoint unavailable")
         self._cyber_endpoint = os.environ.get(CYBER_TOOLS_ENDPOINT_ENV, "")
-        self._tools_via = os.environ.get(TOOLS_VIA_ENV, "task")
-        if self._tools_via not in {"task", "gateway"}:
-            raise TaskRunClientError("Invalid tools authority mode")
         self._local_tools = {}
         self._workspace_tools = None
         self._validation_tool = None
@@ -125,13 +121,6 @@ class TaskRunClient:
         self._traceparent = None
         self._tool_cleanup = json.loads(os.environ.get("ADP_TASK_TOOL_CLEANUP", "[]"))
         self._tool_routes = json.loads(os.environ.get("ADP_TASK_TOOL_ROUTES", "{}"))
-        # Code sessions must participate in host finalization, even if the model
-        # never calls close. Reuse the configured endpoint and Task cleanup wire.
-        code_endpoint = self._tool_routes.get("code_interpreter.start")
-        if code_endpoint:
-            self._tool_routes["code_interpreter.cancel_jobs"] = code_endpoint
-            if "code_interpreter.cancel_jobs" not in self._tool_cleanup:
-                self._tool_cleanup.append("code_interpreter.cancel_jobs")
         self._base = base
         self._timeout = timeout
         self._run_credential: str | None = None
@@ -465,21 +454,7 @@ class TaskRunClient:
             valid = False
         if not valid:
             raise TaskRunClientError("Tool endpoint unavailable")
-        if self._tools_via == "gateway":
-            return self._gateway_tool(name, body, endpoint)
-        if parsed.path.endswith("/tools/browser"):
-            cleanup = body.get("operation") == "cancel_jobs"
-            deadline = self._clock() + 210
-            if not cleanup:
-                deadline = min(deadline, self._deadline)
-            while True:
-                result = self._post("cyber", body, run_bound=True, tool_endpoint=endpoint)
-                if result.get("operation_status") != "pending" or (self._stopping and not cleanup):
-                    return result
-                if self._clock() >= deadline:
-                    return result
-                time.sleep(min(2, max(0, deadline - self._clock())))
-        return self._post("cyber", body, run_bound=True, tool_endpoint=endpoint)
+        return self._gateway_tool(name, body, endpoint)
 
     def _gateway_tool(self, name: str, body: dict, endpoint: str) -> dict:
         from lib.task_tool_artifacts import publish_tool_result
@@ -498,9 +473,10 @@ class TaskRunClient:
                 or not isinstance(body["attempt"]["run"].get("task_id"), str)):
             raise TaskRunClientError("Gateway tool call unavailable")
         tool = name.replace(".", "___", 1)
-        gateway_endpoint = endpoint.rsplit("/tools/", 1)[0] + "/tools/" + tool
-        if not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*/tools/[A-Za-z0-9_-]+", urlparse(endpoint).path):
+        if (not re.fullmatch(r"(?:/[A-Za-z0-9_-]+)*/tools/[A-Za-z0-9_-]+", urlparse(endpoint).path)
+                or not urlparse(self._base).path.endswith("/internal/v1/agent")):
             raise TaskRunClientError("Gateway tool endpoint unavailable")
+        gateway_endpoint = self._base.removesuffix("/internal/v1/agent") + "/agent/tools/call"
         receipt = self._post("cyber", {"tool": tool, "arguments": body["payload"],
             "request_id": body["operation_id"]}, run_bound=True, tool_endpoint=gateway_endpoint, gateway_tool=True)
         if (receipt.get("request_id") != body["operation_id"]

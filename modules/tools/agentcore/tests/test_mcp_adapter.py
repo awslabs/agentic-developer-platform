@@ -318,15 +318,12 @@ def test_malformed_or_untrusted_stateful_gateway_event_is_refused(gateway, monke
     assert search_calls == []
 
 
-def test_rest_routes_remain_separate_from_gateway_dispatch(monkeypatch):
-    from agentcore_tools import browser_http
-
-    rest_event = {"resource": "/tools/browser", "httpMethod": "POST", "body": "{}"}
-    monkeypatch.setattr(browser_http, "lambda_handler", lambda event, context: {"original_rest": event})
+@pytest.mark.parametrize("route", ["/tools/websearch", "/tools/code-interpreter", "/tools/browser"])
+def test_lambda_rejects_direct_rest_even_with_legacy_worker_role(monkeypatch, route):
+    monkeypatch.setenv("ADP_TOOLS_WORKER_ROLES", ROLE)
     monkeypatch.setattr(handler, "dispatch_stateful", lambda *args, **kwargs: pytest.fail("REST entered gateway"))
-    assert handler.lambda_handler(rest_event, None) == {"original_rest": rest_event}
-    code_event = {"resource": "/tools/code-interpreter", "httpMethod": "POST", "body": "{}"}
-    assert handler.lambda_handler(code_event, None)["statusCode"] == 403
+    event = {"resource": route, "httpMethod": "POST", "body": "{}"}
+    assert handler.lambda_handler(event, None)["statusCode"] == 404
 
 
 def test_signed_interpreter_start_execute_and_result_use_original_provider_task(gateway, monkeypatch):

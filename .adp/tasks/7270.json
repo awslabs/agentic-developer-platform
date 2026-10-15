@@ -1,0 +1,368 @@
+{
+  "version": 2,
+  "issue": 7270,
+  "updated_at": "2026-10-15T11:30:55.761Z",
+  "node_address": "adp-tools-platform-7245/epic-7245/w5-governance/tls-s19",
+  "flow_id": "a681044d-effb-4f1c-b5b4-f14ade84e106",
+  "plan": [
+    {
+      "id": "retire-direct",
+      "title": "Remove the direct tool authority path while preserving the façade",
+      "status": "done",
+      "taskIds": [
+        "TLS-S19-AC01-c1",
+        "TLS-S19-AC01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "route-task",
+      "title": "Send engine Task tool calls through the user-authorized gateway",
+      "status": "done",
+      "taskIds": [
+        "TLS-S19-AC01-c2",
+        "TLS-S19-AC01-t2",
+        "TLS-S19-AC01-c3",
+        "TLS-S19-AC01-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "preserve-rest",
+      "title": "Keep compatible REST tool routes on the façade",
+      "status": "done",
+      "taskIds": [
+        "TLS-S19-AC01-c-wire",
+        "TLS-S19-AC01-t4"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "verify-live",
+      "title": "Verify retired authority against the deployed release",
+      "status": "blocked",
+      "taskIds": [
+        "TLS-S19-AC01-t5"
+      ],
+      "completed": 0,
+      "total": 1
+    },
+    {
+      "id": "document",
+      "title": "Document the single supported tool authority path",
+      "status": "done",
+      "taskIds": [
+        "TLS-S19-AC02-c1",
+        "TLS-S19-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "validate-base-merge",
+      "title": "Preserve story behavior while integrating the current base",
+      "status": "done",
+      "taskIds": [
+        "TLS-S19-merge-validation"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "repair-cyber-ci",
+      "title": "Keep cyber tool tests consistent with retired direct authority",
+      "status": "done",
+      "taskIds": [
+        "TLS-S19-ci-fixtures"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "TLS-S19-AC01-c1",
+      "kind": "code",
+      "criterion": "TLS-S19-AC01",
+      "title": "Remove direct worker-role grants and legacy Lambda authorization",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited completion preserved; production code unchanged by this repair.",
+      "planStep": {
+        "id": "retire-direct",
+        "title": "Remove the direct tool authority path while preserving the façade"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion preserved; production code unchanged by this repair."
+    },
+    {
+      "id": "TLS-S19-AC01-t1",
+      "kind": "test",
+      "criterion": "TLS-S19-AC01",
+      "title": "Run unit and Terraform fixture checks for retired grants and denial",
+      "status": "done",
+      "covers": [
+        "TLS-S19-AC01-c1"
+      ],
+      "files": [],
+      "note": "Prior reported unit and Terraform evidence retained; not rerun here. Prior full-worker-suite exit 137 remains a limitation.",
+      "planStep": {
+        "id": "retire-direct",
+        "title": "Remove the direct tool authority path while preserving the façade"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported unit and Terraform evidence retained; not rerun here. Prior full-worker-suite exit 137 remains a limitation."
+    },
+    {
+      "id": "TLS-S19-AC01-c2",
+      "kind": "code",
+      "criterion": "TLS-S19-AC01",
+      "title": "Route Task-host tool calls exclusively through the gateway",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited gateway-only implementation preserved; no fallback restored.",
+      "planStep": {
+        "id": "route-task",
+        "title": "Send engine Task tool calls through the user-authorized gateway"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Inherited gateway-only implementation preserved; no fallback restored."
+    },
+    {
+      "id": "TLS-S19-AC01-t2",
+      "kind": "test",
+      "criterion": "TLS-S19-AC01",
+      "title": "Run Task-host unit fixtures for gateway calls and failed gateway responses",
+      "status": "done",
+      "covers": [
+        "TLS-S19-AC01-c2"
+      ],
+      "files": [
+        "modules/agent-factory/agent-worker-image/tests/test_task_run_client.py"
+      ],
+      "note": "All 40 Task-host client tests passed in this repair run. One pytest configuration warning: pytest-asyncio absent from the CI-specific test environment.",
+      "planStep": {
+        "id": "route-task",
+        "title": "Send engine Task tool calls through the user-authorized gateway"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "All 40 Task-host client tests passed in this repair run. One pytest configuration warning: pytest-asyncio absent from the CI-specific test environment."
+    },
+    {
+      "id": "TLS-S19-AC01-c3",
+      "kind": "code",
+      "criterion": "TLS-S19-AC01",
+      "title": "Remove engine-worker direct Door-header authority",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited run-bound bridge implementation preserved; unchanged by this repair.",
+      "planStep": {
+        "id": "route-task",
+        "title": "Send engine Task tool calls through the user-authorized gateway"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Inherited run-bound bridge implementation preserved; unchanged by this repair."
+    },
+    {
+      "id": "TLS-S19-AC01-t3",
+      "kind": "test",
+      "criterion": "TLS-S19-AC01",
+      "title": "Run engine-worker unit fixtures rejecting legacy direct authority",
+      "status": "done",
+      "covers": [
+        "TLS-S19-AC01-c3"
+      ],
+      "files": [],
+      "note": "Prior reported 62 targeted Jest tests and TypeScript build retained; not rerun here. No broad-suite pass claimed.",
+      "planStep": {
+        "id": "route-task",
+        "title": "Send engine Task tool calls through the user-authorized gateway"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported 62 targeted Jest tests and TypeScript build retained; not rerun here. No broad-suite pass claimed."
+    },
+    {
+      "id": "TLS-S19-AC01-c-wire",
+      "kind": "code",
+      "criterion": "TLS-S19-AC01",
+      "title": "Keep REST tool calls wired to the existing façade",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited façade routes and retirement of old Lambda integrations preserved.",
+      "planStep": {
+        "id": "preserve-rest",
+        "title": "Keep compatible REST tool routes on the façade"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Inherited façade routes and retirement of old Lambda integrations preserved."
+    },
+    {
+      "id": "TLS-S19-AC01-t4",
+      "kind": "test",
+      "criterion": "TLS-S19-AC01",
+      "title": "Run façade unit fixtures asserting REST routing and user-rooted receipts",
+      "status": "done",
+      "covers": [
+        "TLS-S19-AC01-c-wire"
+      ],
+      "files": [
+        "modules/tools/facade/tests/test_deployment.py"
+      ],
+      "note": "Prior reported 370 tools, façade, and interceptor tests retained; those suites were not rerun in this CI-fixture repair.",
+      "planStep": {
+        "id": "preserve-rest",
+        "title": "Keep compatible REST tool routes on the façade"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported 370 tools, façade, and interceptor tests retained; those suites were not rerun in this CI-fixture repair."
+    },
+    {
+      "id": "TLS-S19-AC01-t5",
+      "kind": "test",
+      "criterion": "TLS-S19-AC01",
+      "title": "Evaluate live deployed Task, receipts and direct-invoke denial at L5",
+      "status": "blocked",
+      "covers": [
+        "TLS-S19-AC01-c1",
+        "TLS-S19-AC01-c2",
+        "TLS-S19-AC01-c3",
+        "TLS-S19-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Deferred to the L5 evaluation owner after authorized deployment and L3 prerequisite confirmation. Not run and not a code-merge blocker.",
+      "planStep": {
+        "id": "verify-live",
+        "title": "Verify retired authority against the deployed release"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Deferred to the L5 evaluation owner after authorized deployment and L3 prerequisite confirmation. Not run and not a code-merge blocker."
+    },
+    {
+      "id": "TLS-S19-AC02-c1",
+      "kind": "code",
+      "criterion": "TLS-S19-AC02",
+      "title": "Explain the retired path and retained REST façade in public documentation",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/tools/architecture.md",
+        "docs/tools/README.md"
+      ],
+      "note": "Inherited completion preserved; documentation unchanged by this repair.",
+      "planStep": {
+        "id": "document",
+        "title": "Document the single supported tool authority path"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Inherited completion preserved; documentation unchanged by this repair."
+    },
+    {
+      "id": "TLS-S19-AC02-t1",
+      "kind": "test",
+      "criterion": "TLS-S19-AC02",
+      "title": "Run public-doc checker and inspect the documentation PR diff",
+      "status": "done",
+      "covers": [
+        "TLS-S19-AC02-c1"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_shared_package.py"
+      ],
+      "note": "Prior reported public-doc scan of 1,526 files with zero findings retained; not rerun because documentation is unchanged.",
+      "planStep": {
+        "id": "document",
+        "title": "Document the single supported tool authority path"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Prior reported public-doc scan of 1,526 files with zero findings retained; not rerun because documentation is unchanged."
+    },
+    {
+      "id": "TLS-S19-merge-validation",
+      "kind": "test",
+      "criterion": "Preserve story and current-base behavior in the prepared merge",
+      "title": "Verify the prepared base merge and affected worker-claim behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/work_admission.py",
+        "modules/gateway/tests/orchestration/test_work_admission.py",
+        "modules/gateway/tests/orchestration/test_work_claims.py",
+        "modules/gateway/tests/agentauth/test_chat_sandbox_workload.py"
+      ],
+      "note": "Previous run established 162 passing focused tests and clean merge validation. Those files remain unchanged by this repair.",
+      "planStep": {
+        "id": "validate-base-merge",
+        "title": "Preserve story behavior while integrating the current base"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Previous run established 162 passing focused tests and clean merge validation. Those files remain unchanged by this repair."
+    },
+    {
+      "id": "TLS-S19-ci-fixtures",
+      "kind": "test",
+      "criterion": "Repair required cyber CI failures caused by retired Task-host routing expectations",
+      "title": "Align cyber tool fixtures with gateway-only Task-host authority",
+      "status": "done",
+      "covers": [
+        "TLS-S19-AC01-c2"
+      ],
+      "files": [
+        "modules/domain-apps/cyber/tools/tests/test_browser_http.py",
+        "modules/domain-apps/cyber/tools/tests/test_websearch.py"
+      ],
+      "note": "Reproduced 4 failures and 147 passes before repair. Updated fixtures retain browser service assertions, add five retired-route refusal cases, and verify gateway websearch delivery. After repair: 156 cyber/package tests and 40 Task-host tests passed; CI-scoped Ruff and whitespace checks passed.",
+      "planStep": {
+        "id": "repair-cyber-ci",
+        "title": "Keep cyber tool tests consistent with retired direct authority"
+      },
+      "started_at": "2026-10-15T11:30:55.761Z",
+      "finished_at": "2026-10-15T11:30:55.761Z",
+      "run_id": "fe87ada1-f107-5531-a97c-89f3f4624d20",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced 4 failures and 147 passes before repair. Updated fixtures retain browser service assertions, add five retired-route refusal cases, and verify gateway websearch delivery. After repair: 156 cyber/package tests and 40 Task-host tests passed; CI-scoped Ruff and whitespace checks passed."
+    }
+  ]
+}

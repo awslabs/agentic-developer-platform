@@ -2,6 +2,7 @@ import json
 from uuid import UUID
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from tools_facade import server
@@ -54,6 +55,21 @@ def test_valid_run_reaches_agentcore_with_human_attribution():
     assert gateway.calls == [("websearch___search", {"query": "example"}, "bound-run", "bound-pod")]
     assert len(agentcore.calls) == 1
     assert agentcore.calls[0][2].principal.root_human_id == "person-one"
+
+
+@pytest.mark.parametrize("route", ["/tools/websearch___search", "/api/tools/websearch___search"])
+def test_rest_tools_routes_keep_workload_authority_and_human_receipts(route):
+    gateway, provider = FakeGateway(), FakeAgentCore()
+    client = TestClient(create_app(gateway=gateway, agentcore=provider))
+    response = client.post(route, json=CALL, headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["receipt_id"] == "receipt-from-gateway"
+    assert response.json()["root_human_id"] == "person-one"
+    assert gateway.calls == [("websearch___search", {"query": "example"}, "bound-run", "bound-pod")]
+    assert len(provider.calls) == 1
+    assert provider.calls[0][2].principal.root_human_id == "person-one"
+    refused = client.post(route, json=CALL)
+    assert refused.status_code == 403 and len(provider.calls) == 1
 
 
 def test_same_human_cannot_resume_with_different_verified_run():

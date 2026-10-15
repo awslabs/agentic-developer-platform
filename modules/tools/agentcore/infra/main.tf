@@ -86,7 +86,6 @@ resource "aws_lambda_function" "service" {
   reserved_concurrent_executions = 10
   environment {
     variables = {
-      ADP_TOOLS_WORKER_ROLES          = join(",", sort(tolist(var.worker_role_arns)))
       ADP_TOOLS_TABLE                 = aws_dynamodb_table.operations[0].name
       ADP_TOOLS_ASSERTION_KEY_ARN     = var.tools_assertion_key_arn
       ADP_TOOLS_FACADE_ROLE_ARN       = var.tools_facade_role_arn
@@ -121,8 +120,8 @@ resource "aws_lambda_function" "service" {
       error_message = "Browser Gateway readiness requires the protected browser consumer and signed facade authority."
     }
     precondition {
-      condition     = var.api_execution_arn == "arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:${var.rest_api_id}" && alltrue([for arn in var.worker_role_arns : startswith(arn, "arn:aws:iam::${var.aws_account_id}:role/")])
-      error_message = "Shared API and worker roles must belong to the confirmed account."
+      condition     = var.api_execution_arn == "arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:${var.rest_api_id}"
+      error_message = "Shared API must belong to the confirmed account."
     }
     precondition {
       condition = var.authority_invoke_arns == toset([
@@ -132,8 +131,8 @@ resource "aws_lambda_function" "service" {
       error_message = "Authorize exactly both generic Task authority endpoints."
     }
     precondition {
-      condition     = var.image_uri != "" && var.rest_api_id != "" && var.tools_parent_resource_id != "" && var.authority_endpoint != "" && length(var.worker_role_arns) > 0
-      error_message = "Activation requires pinned image, existing shared API/tools parent, Task authority and explicit roles."
+      condition     = var.image_uri != "" && var.rest_api_id != "" && var.authority_endpoint != ""
+      error_message = "Activation requires pinned image, existing shared API/tools parent, Task authority."
     }
     precondition {
       condition     = !var.websearch_enabled || var.websearch_create_gateway || (var.websearch_gateway_arn != "" && var.websearch_gateway_url != "" && var.websearch_target != "" && startswith(var.websearch_gateway_arn, "arn:aws:bedrock-agentcore:${var.aws_region}:${var.aws_account_id}:gateway/"))
@@ -174,7 +173,3 @@ resource "aws_lambda_permission" "interpreter_cleanup" {
 output "operations_table" { value = try(aws_dynamodb_table.operations[0].name, null) }
 output "operations_table_arn" { value = try(aws_dynamodb_table.operations[0].arn, null) }
 output "lambda_name" { value = try(aws_lambda_function.service[0].function_name, null) }
-output "api_stage_deployment_required" {
-  value       = var.enabled
-  description = "The existing shared API owner publishes its stage separately."
-}

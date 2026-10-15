@@ -81,5 +81,5 @@ def test_gateway_target_docs_explain_authority_and_unfinished_provider_work():
         assert name in architecture + readme
     for marker in ("adp_assertion", "kms:Verify", "receipt", "REST", "provider dispatch", "tools/list"):
         assert marker in architecture
-    for marker in ("synthetic provider response", "fail closed", "Task REST routes", "live evaluation"):
+    for marker in ("synthetic provider response", "fail closed", "retains REST compatibility routes", "live evaluation"):
         assert marker in readme

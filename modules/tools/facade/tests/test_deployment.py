@@ -55,6 +55,16 @@ def test_edge_and_sigv4_agent_routes_preserve_facade_paths():
     assert 'uri                  = "http://${var.internal_alb_dns}/agent/tools/{proxy}"' in api
 
 
+def test_shared_tools_stack_has_no_old_api_gateway_routes():
+    stack = ROOT / "modules/tools/agentcore/infra"
+    sources = "\n".join(path.read_text() for path in stack.glob("*.tf"))
+    assert 'resource "aws_api_gateway_resource"' not in sources
+    assert 'resource "aws_api_gateway_integration"' not in sources
+    assert 'POST/tools/' not in sources
+    assert 'ADP_TOOLS_WORKER_ROLES' not in sources
+    assert 'browser_route_execution_arn' not in sources
+
+
 def test_only_dedicated_irsa_can_invoke_tools_gateway():
     eks = (ROOT / "platform/infra/modules/eks/main.tf").read_text()
     tools = (ROOT / "modules/tools/platform/infra/main.tf").read_text()
