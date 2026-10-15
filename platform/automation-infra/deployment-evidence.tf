@@ -12,6 +12,10 @@ module "gateway_deployment_evidence" {
     # Tools releases publish their deployment context and release receipts here (#7624).
     [for role in aws_iam_role.tools_deployment : role.name],
     [for role in aws_iam_role.chat_deployment : role.name],
+    # Knowledge Door releases publish their context and release receipts here too
+    # (#7829): GitHub Actions artifact storage is an org-wide quota the door
+    # deployment must not depend on.
+    [for role in aws_iam_role.context_deployment : role.name],
   ))
 }
 output "deployment_evidence_bucket" { value = module.gateway_deployment_evidence.bucket_name }

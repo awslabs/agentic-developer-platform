@@ -125,7 +125,7 @@ def test_malformed_delivery_identity_blocks_release(release_module, environment)
         release_module.evidence(environment, readback())
 
 
-def test_workflow_guards_engine_dispatch_and_uploads_attempt_artifact():
+def test_workflow_guards_engine_dispatch_and_publishes_evidence_to_s3():
     workflow = yaml.safe_load(WORKFLOW.read_text())
     inputs = workflow[True]["workflow_dispatch"]["inputs"]
     assert {"adp_correlation", "adp_source_revision", "adp_definition_revision"} <= inputs.keys()
@@ -151,10 +151,19 @@ def test_workflow_guards_engine_dispatch_and_uploads_attempt_artifact():
     )
     assert deploy["steps"].index(source_guard) < deploy["steps"].index(authority)
     assert "imageTag=$ADP_ENGINE_SOURCE" in steps["Deploy Context MCP Server (Door)"]["run"]
-    artifact = steps["Publish knowledge-door release"]
-    assert artifact["with"]["name"] == "adp-release-knowledge-door-${{ github.run_attempt }}"
-    assert artifact["with"]["if-no-files-found"] == "error"
-    assert "adp_correlation" in artifact["if"]
+    # Evidence goes to the private S3 evidence bucket (#7829, transport #7624), not to
+    # GitHub Actions artifacts whose org-wide storage quota blocked the door rollout.
+    assert workflow["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
+    assert not any(step.get("uses", "").startswith("actions/upload-artifact@") for step in deploy["steps"])
+    publisher = steps["Load deployment evidence publisher from workflow revision"]
+    assert "modules/gateway/$file" in publisher["run"] and publisher["env"]["ADP_WORKFLOW_REVISION"] == "${{ github.workflow_sha }}"
+    context = steps["Publish knowledge-door deployment context to S3"]
+    assert context["run"].endswith("context agent-context-deploy.yml \"$RUNNER_TEMP/adp-deployment-context/deployment-context.json\"")
+    release = steps["Publish knowledge-door release to S3"]
+    assert release["run"].endswith("release knowledge-door \"$RUNNER_TEMP/adp-release-knowledge-door/release.json\"")
+    for step in (publisher, context, release):
+        assert "adp_correlation" in step["if"] and step["env"]["ADP_WORKFLOW_REVISION"] == "${{ github.workflow_sha }}"
+    assert deploy["steps"].index(steps["Record bounded knowledge-door release and context"]) < deploy["steps"].index(publisher) < deploy["steps"].index(context) < deploy["steps"].index(release)
     assert "adp_correlation" in steps["Record bounded knowledge-door release and context"]["if"]
     for job_name in ("promote-deepwiki", "promote-ingestion"):
         assert "inputs.adp_correlation == ''" in workflow["jobs"][job_name]["if"]

@@ -104,6 +104,11 @@ concurrency:
 
 env:
   NAMESPACE: agent-context
+  # Engine-dispatched runs publish their deployment context and release receipt to
+  # the private per-account evidence bucket (#7829, transport contract #7624) rather
+  # than GitHub Actions artifacts, whose org-wide storage quota blocked TLS-X02-door
+  # on 2026-10-15. The engine reads this marker from the approved definition.
+  ADP_DEPLOYMENT_EVIDENCE_STORE: s3-oidc-v1
 
 jobs:
   deploy:
@@ -690,23 +695,31 @@ jobs:
           ADP_INPUT_CUSTOMER_USER_ID: ${{ inputs.customer_user_id || '' }}
         run: python3 modules/agent-context/scripts/door_release_evidence.py
 
-      - name: Publish knowledge-door deployment context
+      - name: Load deployment evidence publisher from workflow revision
         if: github.event_name == 'workflow_dispatch' && inputs.adp_correlation != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: adp-deployment-context-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-deployment-context/deployment-context.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$ADP_WORKFLOW_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git cat-file -e "${ADP_WORKFLOW_REVISION}^{commit}"
+          git merge-base --is-ancestor "$ADP_WORKFLOW_REVISION" "$GITHUB_SHA"
+          for file in scripts/publish-deployment-evidence.py deployment_evidence/__init__.py deployment_evidence/store.py; do
+            mkdir -p "$RUNNER_TEMP/adp-deployment-evidence/$(dirname "$file")"
+            git show "$ADP_WORKFLOW_REVISION:modules/gateway/$file" > "$RUNNER_TEMP/adp-deployment-evidence/$file"
+          done
 
-      - name: Publish knowledge-door release
+      - name: Publish knowledge-door deployment context to S3
         if: github.event_name == 'workflow_dispatch' && inputs.adp_correlation != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: adp-release-knowledge-door-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/adp-release-knowledge-door/release.json
-          if-no-files-found: error
-          retention-days: 7
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" context agent-context-deploy.yml "$RUNNER_TEMP/adp-deployment-context/deployment-context.json"
+
+      - name: Publish knowledge-door release to S3
+        if: github.event_name == 'workflow_dispatch' && inputs.adp_correlation != ''
+        env:
+          ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+        run: python3 "$RUNNER_TEMP/adp-deployment-evidence/scripts/publish-deployment-evidence.py" release knowledge-door "$RUNNER_TEMP/adp-release-knowledge-door/release.json"
 
   promote-deepwiki:
     name: Promote DeepWiki image only
