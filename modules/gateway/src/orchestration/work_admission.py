@@ -516,6 +516,7 @@ async def _repair_vanished_before_release(*, store, invocation_id: str, tenant_i
         execution=raw,
         invocation_id=invocation_id,
         tenant_id=tenant_id,
+        authority_table=getattr(store, "table", None),
     )
 
 

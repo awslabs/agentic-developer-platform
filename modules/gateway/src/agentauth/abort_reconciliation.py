@@ -245,6 +245,7 @@ def repair_vanished_terminal_status(
     execution: dict,
     invocation_id: str,
     tenant_id: str,
+    authority_table: str | None = None,
 ) -> AbortRepair:
     """Write the terminal ``failed`` row for a bound run whose pod object no longer exists (#7783).
 
@@ -260,7 +261,7 @@ def repair_vanished_terminal_status(
         return AbortRepair(False, "tenant_mismatch")
     if not execution.get("workload_binding", {}).get("S"):
         return AbortRepair(False, "not_bound")
-    return _write_terminal_status(
+    result = _write_terminal_status(
         authority_client=authority_client,
         events_table=events_table,
         execution=execution,
@@ -273,6 +274,54 @@ def repair_vanished_terminal_status(
         requested_at=None,
         subject="a vanished pod's run",
     )
+    if result.reason == TRANSIENT_REPAIR_FAILURE:
+        return result
+    # The protected EXEC record is the authority every exit-gated engine path reads
+    # (`protected_failure_for_assignment`, protected review recovery); mark it
+    # terminal too, under the same fences retained-abort recovery uses, so the run
+    # reads as a failed exit rather than staying `active` forever.
+    exec_repaired = _mark_execution_vanished(
+        authority_client=authority_client, authority_table=authority_table, execution=execution, invocation_id=invocation_id, tenant_id=tenant_id
+    )
+    if exec_repaired == TRANSIENT_REPAIR_FAILURE:
+        return AbortRepair(False, TRANSIENT_REPAIR_FAILURE)
+    return result if result.repaired or exec_repaired != "repaired" else AbortRepair(True, "repaired")
+
+
+def _mark_execution_vanished(*, authority_client, authority_table: str | None, execution: dict, invocation_id: str, tenant_id: str) -> str:
+    """Conditionally conclude an ``active`` EXEC row as ``completed``/``failed`` for a vanished pod."""
+    if not authority_table or execution.get("status") != {"S": "active"}:
+        return "not_active"
+    if not execution.get("workload_binding", {}).get("S") or not execution.get("current_attempt", {}).get("N"):
+        return "not_bound"
+    try:
+        authority_client.update_item(
+            TableName=authority_table,
+            Key={"pk": {"S": f"TENANT#{tenant_id}"}, "sk": {"S": f"EXEC#{invocation_id}"}},
+            ConditionExpression="#s = :active AND tenant_id = :tenant AND workload_binding = :uid AND current_attempt = :attempt",
+            UpdateExpression="SET #s = :complete, terminal_outcome = :outcome, terminal_reconciled_by = :source, exit_reason = :exit_reason",
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={
+                ":active": {"S": "active"},
+                ":complete": {"S": "completed"},
+                ":tenant": {"S": tenant_id},
+                ":uid": execution["workload_binding"],
+                ":attempt": execution["current_attempt"],
+                ":outcome": {"S": VANISHED_STATUS},
+                ":source": {"S": VANISHED_RECONCILED_BY},
+                ":exit_reason": {"S": "pod_vanished"},
+            },
+        )
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return "execution_changed"
+        logger.error("Could not conclude a vanished pod's execution record", extra={"invocation_id": invocation_id})
+        return TRANSIENT_REPAIR_FAILURE
+    except BotoCoreError:
+        logger.error("Could not conclude a vanished pod's execution record", extra={"invocation_id": invocation_id})
+        return TRANSIENT_REPAIR_FAILURE
+    logger.warning("Concluded a vanished pod's execution record as failed (invocation=%s)", invocation_id)
+    return "repaired"
 
 
 def _write_terminal_status(
