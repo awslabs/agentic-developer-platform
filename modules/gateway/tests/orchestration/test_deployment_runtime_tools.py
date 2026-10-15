@@ -421,7 +421,7 @@ def test_facade_serves_matching_digest_and_gateway_discovery():
     fixture.kube.facade_probe.assert_called_once_with()
 
 
-@pytest.mark.parametrize("difference", ["wrong_deployment", "wrong_pod", "unhealthy", "discovery_failed", "rollout_race"])
+@pytest.mark.parametrize("difference", ["wrong_deployment", "wrong_pod", "unhealthy", "health_failed", "rollout_race"])
 def test_facade_wrong_digest_health_or_gateway_discovery_blocks(difference):
     from src.orchestration.deployment_runtime_tools import verify_tools_facade
 
@@ -432,8 +432,8 @@ def test_facade_wrong_digest_health_or_gateway_discovery_blocks(difference):
         fixture.pods["items"][0]["status"]["containerStatuses"][0]["imageID"] = "example:old"
     elif difference == "unhealthy":
         fixture.deployment["status"]["availableReplicas"] = 0
-    elif difference == "discovery_failed":
-        fixture.kube.facade_probe.side_effect = CycleBlockedError("deployment_facade_tools_list_failed")
+    elif difference == "health_failed":
+        fixture.kube.facade_probe.side_effect = CycleBlockedError("deployment_facade_health_failed")
     else:
         original = fixture.kube.get.side_effect
         calls = 0
@@ -446,12 +446,14 @@ def test_facade_wrong_digest_health_or_gateway_discovery_blocks(difference):
             return original(path, **params)
 
         fixture.kube.get.side_effect = changed
-    expected = "deployment_facade_tools_list_failed" if difference == "discovery_failed" else "deployment_runtime_mismatch"
+    expected = "deployment_facade_health_failed" if difference == "health_failed" else "deployment_runtime_mismatch"
     with pytest.raises(CycleBlockedError, match=expected):
         verify_tools_facade(fixture.kube, fixture.artifact, "d" * 64, "release/artifact")
 
 
-def test_facade_probe_uses_live_scoped_service_not_a_mocked_gateway(monkeypatch):
+@pytest.mark.parametrize("ports", [[{"name": "http", "port": 8080}], [{"port": 80, "targetPort": 8080}]], ids=["named-http", "unnamed"])
+def test_facade_probe_reads_health_through_the_scoped_service_proxy(monkeypatch, ports):
+    """The façade's only unauthenticated route is GET /health; discovery needs a human bearer by design."""
     import httpx
 
     from src.orchestration.deployment_runtime_reader import KubernetesRuntime
@@ -461,27 +463,33 @@ def test_facade_probe_uses_live_scoped_service_not_a_mocked_gateway(monkeypatch)
     kube.endpoint = "https://example.invalid"
     kube.description = {"name": "example-cluster"}
     kube.scoped = object()
-    kube.get = Mock(return_value={"spec": {"ports": [{"name": "http", "port": 8080}]}})
+    kube.get = Mock(return_value={"spec": {"ports": ports}})
     monkeypatch.setattr("src.orchestration.deployment_runtime_reader.eks_token", lambda scoped, cluster: "scoped-token")
     calls = []
 
     def send(request):
         calls.append(request)
-        if request.url.path.endswith("/healthz"):
-            return httpx.Response(200)
-        return httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {"tools": [{"name": "example___Search"}]}})
+        return httpx.Response(200, json={"status": "ok"})
 
     with httpx.Client(transport=httpx.MockTransport(send)) as kube.client:
         kube.facade_probe()
-    assert len(calls) == 2
-    assert calls[0].url.path.endswith("/services/http:tools-facade:8080/proxy/healthz")
-    assert calls[1].url.path.endswith("/services/http:tools-facade:8080/proxy/mcp")
-    assert json.loads(calls[1].content)["method"] == "tools/list"
-    assert all(request.headers["authorization"] == "Bearer scoped-token" for request in calls)
+    assert len(calls) == 1
+    assert calls[0].method == "GET"
+    assert calls[0].url.path.endswith(f"/services/http:tools-facade:{ports[0]['port']}/proxy/health")
+    assert calls[0].headers["authorization"] == "Bearer scoped-token"
 
 
-@pytest.mark.parametrize("health,tools", [(500, [{"name": "example___Search"}]), (200, []), (200, None)])
-def test_facade_probe_rejects_unhealthy_or_missing_discovery(monkeypatch, health, tools):
+@pytest.mark.parametrize(
+    ("ports", "status", "body"),
+    [
+        ([{"name": "http", "port": 8080}], 500, {"status": "ok"}),  # unhealthy
+        ([{"name": "http", "port": 8080}], 200, {"status": "degraded"}),  # answered but not ok
+        ([{"name": "http", "port": 8080}], 200, None),  # not the façade's health document
+        ([{"port": 80}, {"name": "http", "port": 8080}], 200, {"status": "ok"}),  # two http-eligible ports: ambiguous
+        ([{"name": "grpc", "port": 8080}], 200, {"status": "ok"}),  # no http port
+    ],
+)
+def test_facade_probe_rejects_unhealthy_or_ambiguous_service(monkeypatch, ports, status, body):
     import httpx
 
     from src.orchestration.deployment_runtime_reader import KubernetesRuntime
@@ -491,15 +499,13 @@ def test_facade_probe_rejects_unhealthy_or_missing_discovery(monkeypatch, health
     kube.endpoint = "https://example.invalid"
     kube.description = {"name": "example-cluster"}
     kube.scoped = object()
-    kube.get = Mock(return_value={"spec": {"ports": [{"name": "http", "port": 8080}]}})
+    kube.get = Mock(return_value={"spec": {"ports": ports}})
     monkeypatch.setattr("src.orchestration.deployment_runtime_reader.eks_token", lambda scoped, cluster: "scoped-token")
 
     def send(request):
-        if request.url.path.endswith("/healthz"):
-            return httpx.Response(health)
-        return httpx.Response(200, json={"result": {"tools": tools}})
+        return httpx.Response(status, json=body) if body is not None else httpx.Response(status, text="not json")
 
-    with httpx.Client(transport=httpx.MockTransport(send)) as kube.client, pytest.raises(CycleBlockedError):
+    with httpx.Client(transport=httpx.MockTransport(send)) as kube.client, pytest.raises(CycleBlockedError, match="deployment_facade_"):
         kube.facade_probe()
 
 

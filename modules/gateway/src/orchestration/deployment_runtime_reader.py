@@ -123,28 +123,32 @@ class KubernetesRuntime:
         )
 
     def facade_probe(self):
+        """Prove the tools façade answers through the cluster, as the connection role.
+
+        The façade's only unauthenticated route is ``GET /health`` (``{"status": "ok"}``;
+        ``modules/tools/facade/tools_facade/server.py``). Its tool discovery
+        (``/agent/tools?live=true``) requires a human-rooted bearer with search
+        authority by design, so the verifier must not — and cannot — list tools here;
+        the served catalogue is bound by the release smoke and the gateway
+        verification (#7729). The Service exposes one port, named ``http`` or unnamed.
+        """
         namespace = quote(self.namespace, safe="")
         service = self.get(f"/api/v1/namespaces/{namespace}/services/tools-facade")
-        ports = [item["port"] for item in service.get("spec", {}).get("ports", []) if item.get("name") == "http"]
-        require(len(ports) == 1 and isinstance(ports[0], int) and 0 < ports[0] < 65536, "deployment_facade_service_invalid")
+        ports = [item.get("port") for item in service.get("spec", {}).get("ports", []) if item.get("name") in (None, "", "http")]
+        require(len(ports) == 1 and type(ports[0]) is int and 0 < ports[0] < 65536, "deployment_facade_service_invalid")
         path = f"/api/v1/namespaces/{namespace}/services/http:tools-facade:{ports[0]}/proxy"
         headers = {"Authorization": "Bearer " + eks_token(self.scoped, self.description["name"])}
-        with self.client.stream("GET", self.endpoint + path + "/healthz", headers=headers) as response:
+        with self.client.stream("GET", self.endpoint + path + "/health", headers=headers) as response:
             require(response.status_code == 200, "deployment_facade_health_failed")
-        request = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, separators=(",", ":")).encode()
-        with self.client.stream(
-            "POST", self.endpoint + path + "/mcp", headers={**headers, "Content-Type": "application/json"}, content=request
-        ) as response:
-            response.raise_for_status()
             body = bytearray()
             for chunk in response.iter_bytes():
                 require(len(body) + len(chunk) <= MAX_RESPONSE, "deployment_runtime_response_limit")
                 body.extend(chunk)
-        listing = json.loads(body)
-        require(
-            not listing.get("error") and isinstance(listing.get("result", {}).get("tools"), list) and bool(listing["result"]["tools"]),
-            "deployment_facade_tools_list_failed",
-        )
+        try:
+            health = json.loads(body)
+        except ValueError:
+            health = None
+        require(isinstance(health, dict) and health.get("status") == "ok", "deployment_facade_health_failed")
 
     def door_identity_status(self):
         path = f"/api/v1/namespaces/{quote(self.namespace, safe='')}/services/http:context-mcp:5100/proxy/tools"
