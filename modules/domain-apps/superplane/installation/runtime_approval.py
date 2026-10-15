@@ -296,8 +296,10 @@ class GitHubPlanApproval:
             raise Refusal("Reviewed runtime manifest encoding is invalid") from None
         require(
             len(raw) == contents["size"]
+            # Git's blob identifier is SHA-1 for compatibility. Content authority
+            # is checked below against the complete reviewed SHA-256 plan document.
             and hashlib.sha1(
-                b"blob " + str(len(raw)).encode() + b"\0" + raw
+                b"blob " + str(len(raw)).encode() + b"\0" + raw, usedforsecurity=False
             ).hexdigest()
             == contents.get("sha"),
             "Reviewed manifest Git blob identity mismatch",
