@@ -353,6 +353,24 @@ def cancel_unstarted_claim(store, raw: dict, *, now: datetime) -> bool:
     return True
 
 
+#: How long a bound pod must have been silent before its absence from the API counts as
+#: exit evidence. Long enough that a pod which is merely between heartbeats, or whose
+#: object the API briefly cannot serve, is never mistaken for a vanished one.
+VANISHED_POD_GRACE_SECONDS = 300
+
+
+async def _pod_vanished(workloads, *, name: str, heartbeat_at: datetime | None, now: datetime) -> bool:
+    """Positive 404/NotFound for a bound pod whose claim has been silent for the grace period."""
+    is_absent = getattr(workloads, "is_absent", None)
+    if is_absent is None or heartbeat_at is None:
+        return False
+    if heartbeat_at.tzinfo is None:  # SQLite test sessions hand back naive UTC timestamps
+        heartbeat_at = heartbeat_at.replace(tzinfo=UTC)
+    if (now - heartbeat_at).total_seconds() < VANISHED_POD_GRACE_SECONDS:
+        return False
+    return bool(await run_in_threadpool(is_absent, name=name))
+
+
 async def recover_exited_claims(session, *, store, workloads, limit: int = 50, after_id: str | None = None) -> ClaimRecoveryReport:
     """Bounded recovery after a worker dies before its terminal callback.
 
@@ -364,7 +382,11 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
         (
             await session.execute(
                 select(
-                    OrchestrationWorkClaim.id, OrchestrationWorkClaim.org_id, OrchestrationWorkClaim.generation, OrchestrationWorkClaim.active_run_id
+                    OrchestrationWorkClaim.id,
+                    OrchestrationWorkClaim.org_id,
+                    OrchestrationWorkClaim.generation,
+                    OrchestrationWorkClaim.active_run_id,
+                    OrchestrationWorkClaim.heartbeat_at,
                 )
                 .where(
                     OrchestrationWorkClaim.state == ClaimState.HELD.value,
@@ -437,6 +459,13 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
                     # and releases instead of wedging the lane indefinitely.
                     logger.warning("holding work claim to retry an aborted run's terminal repair invocation=%s", row.active_run_id)
                     continue
+        elif name and uid and await _pod_vanished(workloads, name=name, heartbeat_at=row.heartbeat_at, now=datetime.now(UTC)):
+            # The pod object is gone (404 NotFound), the run had been bound to it, and
+            # nothing has heartbeated for a full grace period: GC of a completed Job,
+            # an operator deletion or a lost node. Without this the claim stays held
+            # until the lease-lapse stall fence hours later, and a reviewer run has no
+            # settlement path at all (#7783). A transport error is never "vanished".
+            evidence = f"kubernetes pod vanished:{uid} run:{row.active_run_id}"
         else:
             continue
         parent_grant = raw.get("parent_grant_id", {}).get("S")
