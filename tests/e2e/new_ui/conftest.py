@@ -64,7 +64,7 @@ def cognito_tokens():
     return SessionTokens(get_cognito_tokens(fetch_test_credentials()))
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="package")
 def browser_instance():
     from playwright.sync_api import sync_playwright
 
@@ -74,7 +74,7 @@ def browser_instance():
         browser.close()
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="package", autouse=True)
 def deployed_features(browser_instance, cognito_tokens, base_url):
     """Verify the real deployment independently of later browser simulations."""
     context = browser_instance.new_context()
