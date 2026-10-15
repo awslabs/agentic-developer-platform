@@ -702,7 +702,7 @@ def _journey_payload(cfg, ctx):
         "instance_id": ctx["document"].get("instance_id"),
         "evaluation_id": ctx["evaluation_id"],
         "platform_account": str(cfg["platform_account"]),
-        "destination_account": str(cfg["destination_account"]),
+        "destination_account": cfg.get("destination_account"),
         "region": cfg["region"],
         "gateway_url": cfg["gateway_url"],
         "sts_endpoint": cfg["sts_endpoint"],

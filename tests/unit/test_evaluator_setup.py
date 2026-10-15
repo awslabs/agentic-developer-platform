@@ -71,6 +71,40 @@ def test_generates_repeatable_distinct_names_and_complete_private_bindings(input
     assert selected == catalog["staging"] and roles == []
 
 
+def test_core_setup_needs_no_destination_and_clears_example_account(inputs):
+    args, bindings, catalog = inputs
+    bindings.pop("destination_account")
+    cfg, _, _, roles = setup.validate_inputs(args, bindings, catalog)
+    effective = config.from_environment(
+        {"CLI_UPLIFT_EVAL_BINDINGS_JSON": json.dumps(cfg)}
+    )
+    assert effective["destination_account"] is None
+    assert roles == []
+    from tests.regression import environment_smoke
+
+    config.require_bindings(
+        effective, environment_smoke.selection()["cli_scope"].split(",")
+    )
+    with pytest.raises(config.ConfigError, match="bindings"):
+        config.require_bindings(effective, ["case:E08"])
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["destination_role_arn", "provisioner_role_arn", "second_destination_account"],
+)
+def test_destination_fixtures_still_require_explicit_account(inputs, field):
+    args, bindings, catalog = inputs
+    bindings.pop("destination_account")
+    bindings[field] = (
+        "444455556666"
+        if field == "second_destination_account"
+        else "arn:aws:iam::444455556666:role/test"
+    )
+    with pytest.raises(config.ConfigError, match="requires destination_account"):
+        setup.validate_inputs(args, bindings, catalog)
+
+
 @pytest.mark.parametrize(
     "field,value",
     [

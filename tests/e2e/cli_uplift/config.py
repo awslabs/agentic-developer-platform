@@ -95,7 +95,6 @@ REQUIRED = (
     "gateway_url",
     "region",
     "platform_account",
-    "destination_account",
     "expected_revision",
     "vpc_id",
     "private_subnet_id",
@@ -272,7 +271,12 @@ def validate(config):
         validate_assistant_websocket_url(result["websocket_url"])
 
     require(REGION.match(str(result["region"])), "region is not a valid AWS region")
+    # Core/login journeys do not use a destination. Keep its absence explicit,
+    # including when this normalized config overlays the public example.
+    result.setdefault("destination_account", None)
     for key in ("platform_account", "destination_account"):
+        if key == "destination_account" and result[key] is None:
+            continue
         require(
             ACCOUNT.match(str(result[key])),
             f"{key} must be a 12-digit account ID string",
@@ -297,6 +301,10 @@ def validate(config):
     # blocked, not silently downgraded to a one-account approximation.
     second = result.get("second_destination_account")
     if second:
+        require(
+            result["destination_account"],
+            "second_destination_account requires destination_account",
+        )
         require(
             ACCOUNT.match(str(second)),
             "second_destination_account must be a 12-digit account ID string",
@@ -409,6 +417,9 @@ def validate(config):
     for key in ("destination_role_arn", "provisioner_role_arn"):
         value = result.get(key)
         if value:
+            require(
+                result["destination_account"], f"{key} requires destination_account"
+            )
             found = ROLE_ARN.match(str(value))
             require(found, f"{key} must be an IAM role ARN")
             require(
@@ -771,6 +782,7 @@ def from_environment(env, *, base=None):
             # Refused here as well as in validate(), so a credential in this file
             # fails before it is merged into the run config.
             no_secrets(bindings, "bindings")
+            document.pop("destination_account", None)
             document.update(bindings)
     raw_bindings = str(env.get("CLI_UPLIFT_EVAL_BINDINGS_JSON") or "").strip()
     if base is None and raw_bindings:
@@ -785,6 +797,7 @@ def from_environment(env, *, base=None):
             "CLI_UPLIFT_EVAL_BINDINGS_JSON must be a JSON object",
         )
         no_secrets(private_bindings, "bindings")
+        document.pop("destination_account", None)
         document.update(private_bindings)
     for name, key in OVERLAY.items():
         value = str(env.get(name) or "").strip()
