@@ -18,7 +18,7 @@ from src.crew.targets import (
     CrewTargetMissingError,
     CrewTargetPolicy,
     CrewTargetResolver,
-    EksPodTarget,
+    OwnerTargetResolver,
     ResolvedCrewTarget,
 )
 from src.features.routes import _is_enabled, _is_enabled_strict
@@ -34,7 +34,11 @@ def get_target_resolver() -> CrewTargetResolver:
     table = _get_context_table()
     if table is None:
         raise HTTPException(503, detail={"error": "crew_target_unavailable"})
-    return EksPodTarget(CrewExecutorInventory(get_session_factory()), table)
+    return OwnerTargetResolver(
+        CrewExecutorInventory(get_session_factory()),
+        table,
+        deployment_id=os.environ.get("BG_DEV_BOX_DEPLOYMENT_ID", ""),
+    )
 
 
 async def current_crew_owner(

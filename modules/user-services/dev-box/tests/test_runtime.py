@@ -258,12 +258,20 @@ def test_missing_expected_controller_digest_cannot_assert_readiness(provider):
                                SimpleNamespace(observe=lambda: {"status_code": 200, "healthy": True}))
 
 
+def profile_image(provider):
+    provider.manifest["crew_profile_revision"] = "crew-r1"
+    provider.ec2.images[0]["Tags"].append({"Key": "adp:profile-revision", "Value": "crew-r1"})
+
+
 def test_gateway_only_dashboard_ingress_is_verified_when_enabled(provider):
     provider.manifest["dashboard_enabled"] = True
+    profile_image(provider)
     sign(provider.manifest)
     provider.ec2.group[0]["IpPermissions"] = [{"IpProtocol": "tcp", "FromPort": 8443, "ToPort": 8443,
         "UserIdGroupPairs": [{"GroupId": provider.manifest["gateway_security_group_id"]}]}]
-    assert RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)["controller_ready"] is False
+    receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    assert receipt["controller_ready"] is False
+    assert receipt["crew_profile_revision"] == "crew-r1"
 
 
 @pytest.mark.parametrize("permission", [
@@ -278,6 +286,7 @@ def test_broad_dashboard_ingress_rejected_even_when_health_is_good(provider, per
     provider.manifest["controller_status"] = "present"
     provider.manifest["controller_digest"] = "sha256:" + "f" * 64
     provider.manifest["dashboard_enabled"] = True
+    profile_image(provider)
     sign(provider.manifest)
     provider.ec2.group[0]["IpPermissions"] = [permission]
     controller = SimpleNamespace(observe=lambda: {"image_digest": provider.manifest["controller_digest"],
@@ -386,4 +395,23 @@ def test_host_release_rejects_wrong_item_permissions_and_command_scope(provider,
     else:
         next(row for row in provider.iam.policies["owned-host-lifecycle"]["Statement"] if row["Sid"] == "ReadCommandResult")["Condition"] = {}
     with pytest.raises(RUNTIME.VerificationError):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+@pytest.mark.parametrize("tag", [None, "crew-r2"])
+def test_dashboard_release_rejects_missing_or_foreign_profile_image(provider, tag):
+    provider.manifest["dashboard_enabled"] = True
+    provider.manifest["crew_profile_revision"] = "crew-r1"
+    sign(provider.manifest)
+    if tag:
+        provider.ec2.images[0]["Tags"].append({"Key": "adp:profile-revision", "Value": tag})
+    with pytest.raises(RUNTIME.VerificationError, match="Crew profile AMI mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def test_dashboard_release_rejects_missing_profile_pin(provider):
+    provider.manifest["dashboard_enabled"] = True
+    provider.ec2.images[0]["Tags"].append({"Key": "adp:profile-revision", "Value": "crew-r1"})
+    sign(provider.manifest)
+    with pytest.raises(RUNTIME.VerificationError, match="Crew profile AMI mismatch"):
         RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)

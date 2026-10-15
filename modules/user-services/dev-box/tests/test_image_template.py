@@ -69,3 +69,23 @@ def test_guest_does_not_receive_broad_cloud_or_network_grants():
         assert forbidden not in base_image
     assert 'role       = aws_iam_role.guest.name' in infrastructure
     assert 'policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"' in infrastructure
+
+
+def test_crew_image_uses_only_pinned_local_profile_artifacts():
+    source = (IMAGE_DIR / "crew.pkr.hcl").read_text()
+    for required in ("source_ami", "source_revision", "image_revision", "profile_revision",
+                     "crew_bundle_path", "crew_manifest_path", '"${path.root}/install_crew.py"',
+                     '"${path.root}/write_enrollment.py"',
+                     "install -m 0700 -o root -g root /tmp/adp-write-enrollment.py",
+                     "--expected-source-revision ${var.source_revision}",
+                     "--expected-profile-revision ${var.profile_revision}",
+                     '"adp:profile-revision" = var.profile_revision',
+                     '"adp:image-revision"   = var.image_revision',
+                     "associate_public_ip_address = false", "encrypt_boot                = true",
+                     'ssh_interface               = "session_manager"'):
+        assert required in source
+    for forbidden in ("user_data", "api_key", "secret_access_key", "curl ", "wget ",
+                      "0.0.0.0/0", "bedrock:"):
+        assert forbidden not in source.lower()
+    assert source.count('provisioner "file"') == 4
+    assert 'post-processor "manifest"' in source

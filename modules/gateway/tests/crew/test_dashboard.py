@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock
 import fakeredis.aioredis
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
@@ -22,6 +22,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from src.crew import connections as connections_module
 from src.crew import dashboard as dashboard_module
+from src.crew import handoff as handoff_module
 from src.crew import proxy
 from src.crew import websocket as websocket_module
 from src.crew.connections import CrewConnectionLimitError, CrewConnectionRegistry
@@ -124,13 +125,19 @@ def identity(user_id):
     return TokenContext(user_id=user_id, org_id="tenant-a", team_id="", department_id="", account_type="human", expires_at=datetime.now(UTC))
 
 
-def signed_cookie(user_id="user-a", *, generation=1, now=None):
+def signed_cookie(user_id="user-a", *, generation=1, now=None, target_ref=None, target_kind="eks-pod"):
     owner = CrewOwner("tenant-a", user_id)
     endpoint = f"http://pod-{user_id[-1]}.test"
     target = ResolvedCrewTarget(
         endpoint,
         CrewLease(
-            tenant_id="tenant-a", user_id=user_id, target_ref=f"pod-{user_id[-1]}", generation=generation, expires_at=4_000_000_000, endpoint=endpoint
+            tenant_id="tenant-a",
+            user_id=user_id,
+            target_ref=target_ref or f"pod-{user_id[-1]}",
+            target_kind=target_kind,
+            generation=generation,
+            expires_at=4_000_000_000,
+            endpoint=endpoint,
         ),
         "ready",
     )
@@ -315,19 +322,23 @@ async def test_foreign_crew_cookie_never_reaches_its_owners_pod(dashboard, monke
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="https://crew.example.test") as client:
         host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
-        owner_response = await client.get("/api/chat/slots", headers={"Cookie": f"mc_token_5476=owner-a; {signed_cookie()}"})
+        owner_response = await client.get("/api/chat/slots", headers={"Cookie": f"mc_token_5476=owner-a; {signed_cookie(target_ref='pod-a.test')}"})
         assert owner_response.status_code == 200
         assert owner_response.json() == {"pod": "pod-a.test"}
         assert len(pod_requests["pod-a.test"]) == 1
 
         host_app.dependency_overrides[crew_identity] = lambda: identity("user-b")
-        cross_response = await client.get("/api/chat/slots", headers={"Cookie": f"mc_token_5476=owner-a; {signed_cookie('user-b')}"})
+        cross_response = await client.get(
+            "/api/chat/slots", headers={"Cookie": f"mc_token_5476=owner-a; {signed_cookie('user-b', target_ref='pod-b.test')}"}
+        )
         assert cross_response.status_code == 404
         assert cross_response.json() == {"error": "no_owner_session"}
         assert len(pod_requests["pod-a.test"]) == 1
         assert len(pod_requests["pod-b.test"]) == 1
 
-        own_response = await client.get("/api/chat/slots", headers={"Cookie": f"mc_token_5476=owner-b; {signed_cookie('user-b')}"})
+        own_response = await client.get(
+            "/api/chat/slots", headers={"Cookie": f"mc_token_5476=owner-b; {signed_cookie('user-b', target_ref='pod-b.test')}"}
+        )
         assert own_response.status_code == 200
         assert own_response.json() == {"pod": "pod-b.test"}
         assert len(pod_requests["pod-a.test"]) == 1
@@ -367,7 +378,7 @@ async def test_replaced_lease_requires_fresh_signed_dashboard_ticket(dashboard, 
         lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake_pod), trust_env=False),
     )
 
-    old_ticket = signed_cookie()
+    old_ticket = signed_cookie(target_ref="pod-1")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="https://crew.example.test") as client:
         first = await client.get("/api/chat/slots", headers={"Cookie": old_ticket})
         assert first.status_code == 200
@@ -388,7 +399,7 @@ async def test_replaced_lease_requires_fresh_signed_dashboard_ticket(dashboard, 
         assert expired.status_code == 409
         assert forwarded == ["pod-1.test"]
 
-        fresh = await client.get("/api/chat/slots", headers={"Cookie": signed_cookie(generation=2)})
+        fresh = await client.get("/api/chat/slots", headers={"Cookie": signed_cookie(generation=2, target_ref="pod-2")})
         assert fresh.status_code == 200
         assert fresh.json() == {"pod": "pod-2.test"}
     assert forwarded == ["pod-1.test", "pod-2.test"]
@@ -431,7 +442,7 @@ async def test_fenced_target_never_forwards_http_or_websocket(dashboard, monkeyp
     )
 
     with TestClient(app, base_url="https://crew.example.test") as client:
-        allowed = client.get("/api/chat/slots", headers={"Cookie": signed_cookie()})
+        allowed = client.get("/api/chat/slots", headers={"Cookie": signed_cookie(target_ref="pod-old")})
         assert allowed.status_code == 200
         assert forwarded == ["pod-old.test"]
         for mode in ("fenced", "not-ready", "expired"):
@@ -1715,3 +1726,226 @@ def test_browser_json_handoff_sets_cookie_on_crew_host_with_cors(dashboard, monk
     assert "HttpOnly" in response.headers["set-cookie"]
     assert minted == [("user-a", 1)]
     assert len(host_app.dependency_overrides[get_db]().rows) == 1
+
+
+def test_dashboard_cookie_is_bound_to_target_kind_and_box(dashboard, monkeypatch):
+    app, host_app, resolved, upstream = dashboard
+    host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
+    endpoint = "https://10.4.0.3:8443"
+
+    class HostResolver:
+        async def resolve(self, owner: CrewOwner, *, now: int):
+            resolved.append(owner)
+            return ResolvedCrewTarget(
+                endpoint,
+                CrewLease(
+                    tenant_id="tenant-a",
+                    user_id="user-a",
+                    target_kind="ec2-instance",
+                    target_ref="box-a",
+                    generation=1,
+                    expires_at=4_000_000_000,
+                    endpoint=endpoint,
+                ),
+                "ready",
+            )
+
+    host_app.dependency_overrides[get_target_resolver] = lambda: HostResolver()
+    forwarded = []
+
+    def host_gateway(request):
+        forwarded.append((request.url.host, request.headers.get("cookie")))
+        return httpx.Response(200, json={"host": "current"})
+
+    monkeypatch.setattr(
+        dashboard_module,
+        "crew_host_client",
+        lambda: httpx.AsyncClient(
+            transport=httpx.MockTransport(host_gateway),
+            trust_env=False,
+        ),
+    )
+    with TestClient(app, base_url="https://crew.example.test") as client:
+        for cookie in (signed_cookie(), signed_cookie(generation=2), signed_cookie(target_kind="ec2-instance", target_ref="box-b")):
+            response = client.get("/api/chat/slots", headers={"Cookie": cookie})
+            assert response.status_code == 409
+            assert response.json() == {"detail": {"error": "crew_handoff_required"}}
+            with pytest.raises(WebSocketDenialResponse) as denied:
+                with client.websocket_connect("ws://crew.example.test/api/live", headers={"Cookie": cookie}):
+                    pass
+            assert denied.value.status_code == 409
+        accepted = client.get(
+            "/api/chat/slots",
+            headers={
+                "Cookie": signed_cookie(target_kind="ec2-instance", target_ref="box-a"),
+            },
+        )
+        assert accepted.status_code == 200 and accepted.json() == {"host": "current"}
+    assert forwarded == [("10.4.0.3", None)]
+    assert upstream == []
+
+
+def test_ec2_owner_handoff_mints_and_forwards_through_current_host(dashboard, monkeypatch):
+    app, host_app, resolved, upstream = dashboard
+    endpoint = "https://10.4.0.3:8443"
+    run_id = "00000000-0000-4000-8000-000000000001"
+    custody_requests = []
+    forwarded = []
+    signatures = []
+
+    class HostResolver:
+        async def resolve(self, owner: CrewOwner, *, now: int):
+            resolved.append(owner)
+            if owner.user_id != "user-a":
+                raise CrewTargetMissingError("missing")
+            return ResolvedCrewTarget(
+                endpoint,
+                CrewLease(
+                    tenant_id="tenant-a",
+                    user_id="user-a",
+                    target_kind="ec2-instance",
+                    target_ref="box-a",
+                    generation=2,
+                    expires_at=4_000_000_000,
+                    endpoint=endpoint,
+                ),
+                "ready",
+            )
+
+    async def verified_user(request, authorization):
+        if authorization not in ("Bearer owner", "Bearer foreign"):
+            raise HTTPException(401, detail={"error": "invalid_adp_session"})
+        return identity("user-a" if authorization == "Bearer owner" else "user-b")
+
+    async def active_run(owner, target, *, now):
+        assert (owner.user_id, target.lease.target_ref, target.lease.generation) == ("user-a", "box-a", 2)
+        return run_id
+
+    def sign(**kwargs):
+        signatures.append(kwargs)
+        return "signed-by-gateway"
+
+    def host(request):
+        assert request.url.host == "10.4.0.3" and request.url.port == 8443
+        if request.url.path == "/mint":
+            custody_requests.append(request)
+            return httpx.Response(
+                200,
+                json={
+                    "link_token": "single-use-link-12345",
+                    "lease_generation": 2,
+                    "expires_at": datetime.fromtimestamp(time.time() + 240, UTC).isoformat(),
+                },
+            )
+        forwarded.append(request)
+        return httpx.Response(200, json={"host": "current"})
+
+    host_app.dependency_overrides[get_target_resolver] = lambda: HostResolver()
+    monkeypatch.setattr(dashboard_module, "get_current_user", verified_user)
+    monkeypatch.setattr(handoff_module, "active_crew_run", active_run)
+    monkeypatch.setattr(handoff_module, "sign_envelope", sign)
+    monkeypatch.setattr(
+        handoff_module,
+        "crew_host_client",
+        lambda: httpx.AsyncClient(
+            transport=httpx.MockTransport(host),
+            trust_env=False,
+        ),
+    )
+    monkeypatch.setattr(dashboard_module, "crew_host_client", handoff_module.crew_host_client)
+
+    with TestClient(app, base_url="https://crew.example.test") as client:
+        cookie_only = client.get("/crew/handoff", headers={"Cookie": signed_cookie()})
+        assert cookie_only.status_code == 401
+        foreign = client.get("/crew/handoff", headers={"Authorization": "Bearer foreign"})
+        assert foreign.status_code == 404
+        assert not custody_requests and not forwarded
+
+        response = client.get("/crew/handoff", headers={"Authorization": "Bearer owner"}, follow_redirects=False)
+        assert response.status_code == 302
+        assert response.headers["location"] == "https://crew.example.test/?token=single-use-link-12345"
+        assert "Secure" in response.headers["set-cookie"] and "HttpOnly" in response.headers["set-cookie"]
+        session = client.cookies["adp_crew"]
+        admitted = client.get("/api/chat/slots", headers={"Cookie": f"adp_crew={session}; mc_token_5476=owner"})
+        assert admitted.status_code == 200 and admitted.json() == {"host": "current"}
+
+    assert [owner.user_id for owner in resolved] == ["user-b", "user-a", "user-a"]
+    assert not upstream
+    assert len(custody_requests) == 1 and custody_requests[0].url.path == "/mint"
+    assert custody_requests[0].headers["x-adp-crew-signature"] == "signed-by-gateway"
+    body = json.loads(custody_requests[0].content)
+    assert (body["run_id"], body["lease_generation"], body["user_id"]) == (run_id, 2, "user-a")
+    assert signatures[0]["request_body"] == custody_requests[0].content
+    assert signatures[0]["action"] == "dashboard.mint"
+    assert len(forwarded) == 1 and forwarded[0].url.path == "/api/chat/slots"
+    assert forwarded[0].headers.get("cookie") == "mc_token_5476=owner"
+    assert forwarded[0].headers.get("authorization") is None
+    assert len(host_app.dependency_overrides[get_db]().rows) == 1
+
+
+def test_ec2_websocket_uses_pinned_host_tls_and_owner_ticket(dashboard, monkeypatch):
+    app, host_app, _, _ = dashboard
+    host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
+    endpoint = "https://10.4.0.3:8443"
+    tls_context = object()
+    connections = []
+
+    class HostResolver:
+        async def resolve(self, owner: CrewOwner, *, now: int):
+            return ResolvedCrewTarget(
+                endpoint,
+                CrewLease(
+                    tenant_id=owner.tenant_id,
+                    user_id=owner.user_id,
+                    target_kind="ec2-instance",
+                    target_ref="box-a",
+                    generation=1,
+                    expires_at=4_000_000_000,
+                    endpoint=endpoint,
+                ),
+                "ready",
+            )
+
+    class Registry:
+        async def acquire(self, tenant_id, user_id):
+            assert (tenant_id, user_id) == ("tenant-a", "user-a")
+            return FakeCrewLease()
+
+    def connect(uri, **kwargs):
+        connections.append((uri, kwargs))
+        return FakeCrewWebSocket()
+
+    host_app.dependency_overrides[get_target_resolver] = lambda: HostResolver()
+    monkeypatch.setattr(websocket_module, "crew_connection_registry", Registry)
+    monkeypatch.setattr(websocket_module, "crew_host_context", lambda: tls_context)
+    monkeypatch.setattr(websocket_module, "crew_websocket_connect", connect)
+    with TestClient(app, base_url="https://crew.example.test") as client:
+        with client.websocket_connect(
+            "ws://crew.example.test/api/live",
+            headers={
+                "Cookie": signed_cookie(target_kind="ec2-instance", target_ref="box-a"),
+            },
+        ) as browser:
+            browser.send_text("close")
+            with pytest.raises(WebSocketDisconnect):
+                browser.receive_text()
+    uri, kwargs = connections[0]
+    assert uri == "wss://crew.example.test/api/live"
+    assert kwargs["host"] == "10.4.0.3" and kwargs["port"] == 8443
+    assert kwargs["ssl"] is tls_context and kwargs["server_hostname"] == "10.4.0.3"
+
+    def missing_trust():
+        raise HTTPException(503, detail={"error": "crew_host_trust_unavailable"})
+
+    monkeypatch.setattr(websocket_module, "crew_host_context", missing_trust)
+    with TestClient(app, base_url="https://crew.example.test") as client:
+        with pytest.raises(WebSocketDenialResponse) as denied:
+            with client.websocket_connect(
+                "ws://crew.example.test/api/live",
+                headers={
+                    "Cookie": signed_cookie(target_kind="ec2-instance", target_ref="box-a"),
+                },
+            ):
+                pass
+    assert denied.value.status_code == 503
+    assert len(connections) == 1

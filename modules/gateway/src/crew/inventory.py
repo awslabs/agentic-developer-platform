@@ -58,6 +58,62 @@ class CrewExecutorInventory:
             raise CrewLeaseFencedError("lease_fenced")
         return await session.scalar(select(CrewExecutor).where(*predicate))
 
+    @staticmethod
+    async def bind_host(session, box) -> CrewExecutor:
+        if (
+            not box.id
+            or not box.org_id
+            or not box.user_id
+            or not box.deployment_id
+            or box.profile != "crew"
+            or box.status != "running"
+            or box.desired_state != "running"
+            or box.observed_state != "running"
+            or type(box.machine_generation) is not int
+            or box.machine_generation < 1
+        ):
+            raise CrewLeaseFencedError("host box unavailable")
+        if session.bind.dialect.name == "postgresql":
+            owner_key = f"{len(box.org_id)}:{box.org_id}{box.user_id}".encode()
+            lock_id = int.from_bytes(hashlib.sha256(owner_key).digest()[:8], "big", signed=True)
+            await session.execute(select(func.pg_advisory_xact_lock(lock_id)))
+        rows = (
+            await session.scalars(
+                select(CrewExecutor)
+                .where(
+                    CrewExecutor.tenant_id == box.org_id,
+                    CrewExecutor.user_id == box.user_id,
+                )
+                .order_by(CrewExecutor.generation.desc(), CrewExecutor.id)
+                .with_for_update()
+            )
+        ).all()
+        active = next((row for row in rows if row.state != "deleted"), None)
+        if active is not None:
+            if (
+                active.target_kind != "ec2-instance"
+                or active.dev_box_id != box.id
+                or active.generation != box.machine_generation
+                or active.state == "ending"
+            ):
+                raise CrewLeaseFencedError("host executor conflicts with canonical box")
+            return active
+        previous = rows[0] if rows else None
+        if previous is not None and box.machine_generation <= previous.generation:
+            raise CrewLeaseFencedError("host and executor generations do not match")
+        executor = CrewExecutor(
+            tenant_id=box.org_id,
+            user_id=box.user_id,
+            target_kind="ec2-instance",
+            dev_box_id=box.id,
+            generation=box.machine_generation,
+            state="provisioning",
+            owner_key=secrets.token_hex(26),
+            latest_verified_checkpoint_id=previous.latest_verified_checkpoint_id if previous else None,
+        )
+        session.add(executor)
+        return executor
+
     async def ensure(self, *, tenant_id: str, user_id: str) -> CrewExecutor:
         if not tenant_id or not user_id:
             raise ValueError("tenant and user are required")

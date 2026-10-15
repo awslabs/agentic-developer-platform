@@ -67,6 +67,16 @@ Unknown or foreign identifiers return 404, rejected policy/quota/template
 returns 403, and conflicting operations, keys or existing reservations return
 409. Missing membership returns 403 before a reservation can be created.
 
+`POST /cloud-desktops/ensure` takes the same template, profile and idempotency
+header. It creates the owner’s first box through setup, returns an existing
+pending operation while that box changes state, or starts the *same* stopped
+box through the existing start admission. An observed running machine returns
+HTTP 200 with `operation_id: null` and `progress: "last_observed_running"`; this
+does not mean Crew is restored or ready. Pending admissions return HTTP 202
+and their real operation ID. A mismatched template, unverified state or reused
+key from an earlier completed attempt returns 409; no replacement or second
+box is created. Provider work still runs only in the shared controller.
+
 Consumers must preserve the fixture's generation, template revision, status,
 readiness/error class, resource retention and usage provenance. Cost records
 represent infrastructure intervals and are separate from model accounting.
@@ -270,3 +280,111 @@ verified state. No provider adapter is installed into the live harness by
 this module. #7217 must wire an approved deployed provider/SSM/guest adapter
 and independently verify the release and cleanup before claiming live
 acceptance; an offline probe cannot lift E51's blocked live status.
+
+## Crew host profile (repository installer)
+
+`image/install_crew.py --manifest <approved-profile.json> --bundle <local-crew.tar.gz>`
+installs a locally supplied profile; it never fetches `latest` or embeds an
+owner credential. The manifest has exactly `schema_version: 1`, `revision`,
+`source_revision` (full commit), `crew_version: "0.8.0"`, and `bundle_sha256`.
+The SHA-256 covers the complete tarball of the pinned Crew Python environment,
+Claude clients, default agent, embedding model, and private guest transport;
+the tarball must contain `venv/bin/kirocrew`, both client executables under
+`clients/node_modules/.bin`, `default-agent.json`,
+`models/qwen3-embedding-0.6b-q8_0.gguf`, a pinned `host/node`, and the bundled
+`host/crew-host-dashboard.js` built by `npm run build:host-dashboard` in the
+agent package. The release
+owner must supply the approved bundle and profile to the selected host; an
+arbitrary guest manifest or unverified image is not approval. The installer
+extracts to an immutable revision, validates its contents, switches the
+`current` link atomically and reports its revision and checksum. It does not
+write to `/mnt/crew`. The local-only `adp-crew.service` runs as `agent` and
+will not start without `/run/adp/crew-ready`; provisioning this profile alone
+is **not** host enrollment, checkpoint restoration or dashboard readiness.
+
+The pinned bundle must also include `host/crew-host-model.js`, built with
+`npm run build:host-model`. `adp-crew.service` now starts through this bundled
+model supervisor, not by launching KiroCrew directly. It requires both a matching
+root-managed host readiness receipt and `/run/adp/crew-model.json` with the
+current `run_id`, `lease_generation`, exact approved `gateway_execute_arn` and
+`model_id`. The configured model must also pass the gateway registry policy.
+The supervisor obtains temporary instance-profile credentials, signs only the
+non-streaming gateway model route, and gives Crew an ephemeral loopback Messages
+key. A matching restored Crew profile must select the Claude backend and approved
+model; it is verified read-only before the supervisor launches the service.
+Missing or stale authority prevents startup or new model requests; denied
+gateway calls are not retried. The image contains no run ID, model credential or
+endpoint. Installing the profile does not provision this runtime configuration:
+the verified controller still needs a secure host-bound receipt and config
+delivery path before activating a host run. No plaintext run ID may be placed
+in SSM command parameters. Offline adapter tests do not prove installed model
+usage or live revocation.
+
+The Crew image also contains a root-only enrollment input writer. It accepts
+the challenge and public-key bytes only on standard input, rejects untrusted
+paths and writes mode-0600 files under `/run/adp` without printing their
+contents. The image does not run the writer or contain enrollment inputs.
+Never pass plaintext inputs in SSM command parameters or logs.
+The writer can generate a host-local, mode-0600 RSA key pair with
+`--generate-key` (only the public key is returned), then accept a base64-encoded
+RSA-OAEP/SHA-256 sealed challenge on standard input with `--sealed`. Concurrent
+requests share a lock; after interrupted publication it recovers the public
+key from the private key rather than replacing an already registered identity.
+Encryption alone does not authenticate the sender. After checking the selected
+image, owner and running instance, the controller obtains only the guest's
+public key and offers it through an owner-authenticated, no-store gateway
+lookup. The signed-in owner registers its digest, seals the returned short-lived
+challenge with that key, and submits only the ciphertext through the scoped
+gateway route. The controller rechecks the current owner, generation, recorded
+image and provider-observed host before sending ciphertext to the root-only
+writer; it compares only resulting digests and clears consumed ciphertext.
+Failed or stale delivery stays pending; no run is issued without a sealed
+submission on the pinned Crew image. The owner-facing UI and an installed
+gateway-to-guest check are still missing. This exchange does not provision
+certificates, restore the workspace or make the dashboard ready on its own.
+
+`image/crew.pkr.hcl` can build a separate versioned Crew image from the
+approved private Dev Box base without changing the generic base recipe. Supply
+only local, approved profile manifest and bundle paths plus the exact source,
+profile and image revisions; the image build invokes the installer with both
+release revision checks and verifies the bundle digest before publishing the
+immutable profile. Its temporary build inputs are removed; no token, TLS key,
+owner workspace or unpinned network download is part of the image. The Dev Box
+release must select and verify this derived image before an owner machine uses
+it. The deployment workflow does **not** build it: the release operator must
+supply the approved derived image ID and `ADP_DEV_BOX_CREW_PROFILE_REVISION`
+when enabling dashboard ingress. Release admission rejects a missing profile
+pin and readback rejects an AMI whose profile tag differs from that pin. Image
+installation alone does not start Crew or make it `crew_ready`. The
+controller checks the selected host's installed profile revision, source
+revision, required service files and possession of the matching root-only
+private enrollment key through a secret-free SSM readback before issuing or
+renewing a pinned host run. That check does not establish that the
+service is running or that owner data has been restored. Pinned host enrollment
+prepares an inactive run and keeps gateway and model routing pending until those
+checks can establish readiness. Enrollment does not activate that run.
+The run store can atomically activate the prepared host run and its lease marker
+only for the same live owner, instance, deployment and generation; the verified
+restore and health path must call that transition before making the host ready.
+Retrying enrollment on the same machine fences an old run only when both the
+recorded access session and the run registry lease have expired; an apparently
+expired database session cannot displace a still-live run. A retry needs a newly
+generated public key; reusing the earlier key returns a conflict rather than
+reusing its identity.
+The controller must still provide per-host certificates, scoped run authority and
+verified restore receipts before starting the service and registering readiness.
+
+
+The installer also writes `adp-crew-host.service`, which runs the bundled guest
+HTTPS proxy as `agent` only after the Crew service and `/run/adp/crew-ready`
+are present. Starting it additionally needs root-managed `/run/adp/crew-host.json`
+and readable host certificate, private key and gateway-client CA files in
+`/run/adp/crew-host/`. The host receipt must bind the current run, owner,
+logical box, instance, generation, profile revision and restored manifest
+version to `/run/adp/crew-ready`. The guest checks those bindings on every new
+request and verifies the gateway's client-certificate fingerprint and signed
+mint envelope; a missing or stale receipt fails closed. No certificate or
+signing secret is embedded in the profile. The shared host controller must
+install the approved bundle, furnish the scoped receipt and certificate
+material, and set database `crew_ready` only after verified restore and service
+health; the offline installer does not assert those steps happened.

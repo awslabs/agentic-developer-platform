@@ -46,10 +46,12 @@ class CrewRunStore:
             raise ValueError("EC2 runs require the recorded deployment")
         if target_kind == "ec2-instance" and not self.host_role_arn:
             raise ValueError("EC2 runs require the approved guest role")
-        if executor_scope not in ("session", "user"):
+        if executor_scope not in ("session", "user") or (target_kind == "ec2-instance" and executor_scope != "session"):
             raise ValueError("unsupported Crew executor scope")
-        if provisioning and (executor_scope != "user" or target_kind != "eks-pod"):
-            raise ValueError("only a user-scoped pod can prepare a Crew binding")
+        if provisioning and not (
+            (executor_scope == "user" and target_kind == "eks-pod") or (executor_scope == "session" and target_kind == "ec2-instance")
+        ):
+            raise ValueError("only a user-scoped pod or session-scoped EC2 host can prepare a Crew binding")
         run_id = str(uuid4())
         arrived_at = datetime.fromtimestamp(now, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         marker = {
@@ -151,6 +153,95 @@ class CrewRunStore:
                 raise CrewRunConflictError("crew lease already bound") from exc
             raise
         return run_id
+
+    def activate_for_host(
+        self,
+        *,
+        run_id: str,
+        tenant_id: str,
+        user_id: str,
+        session_id: str,
+        lease_generation: int,
+        target_ref: str,
+        deployment_id: str,
+        now: int,
+    ) -> None:
+        if not all((run_id, tenant_id, user_id, session_id, target_ref, deployment_id, self.host_role_arn)) or lease_generation < 1:
+            raise ValueError("Crew host activation requires a recorded owner, deployment and guest role")
+        row = self.read_run(run_id)
+        if (
+            row is None
+            or row.get("status") != "provisioning"
+            or row.get("kind") != "crew"
+            or row.get("executor_scope") != "session"
+            or row.get("tenant_id") != tenant_id
+            or row.get("user_id") != user_id
+            or row.get("root_human_id") != user_id
+            or row.get("session_id") != session_id
+            or row.get("lease_generation") != lease_generation
+            or row.get("target_kind") != "ec2-instance"
+            or row.get("target_ref") != target_ref
+            or row.get("deployment_id") != deployment_id
+            or row.get("host_role_arn") != self.host_role_arn
+            or row.get("lease_expires_at", 0) <= now
+        ):
+            raise CrewRunConflictError("prepared Crew host run changed")
+        marker = {"event_id": f"crew-lease#{tenant_id}#{session_id}#{lease_generation}", "arrived_at": "crew"}
+        values = {
+            ":prepared": "provisioning",
+            ":active": "active",
+            ":run": run_id,
+            ":arrived": row["arrived_at"],
+            ":tenant": tenant_id,
+            ":user": user_id,
+            ":session": session_id,
+            ":generation": lease_generation,
+            ":kind": "crew",
+            ":scope": "session",
+            ":target_kind": "ec2-instance",
+            ":target": target_ref,
+            ":deployment": deployment_id,
+            ":role": self.host_role_arn,
+            ":now": now,
+        }
+        try:
+            self.table.meta.client.transact_write_items(
+                TransactItems=[
+                    {
+                        "Update": {
+                            "TableName": self.table.name,
+                            "Key": marker,
+                            "UpdateExpression": "SET #status = :active",
+                            "ConditionExpression": ("#status = :prepared AND run_id = :run AND run_arrived_at = :arrived AND expires_at > :now"),
+                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeValues": {key: values[key] for key in (":prepared", ":active", ":run", ":arrived", ":now")},
+                        }
+                    },
+                    {
+                        "Update": {
+                            "TableName": self.table.name,
+                            "Key": {"event_id": run_id, "arrived_at": row["arrived_at"]},
+                            "UpdateExpression": "SET #status = :active",
+                            "ConditionExpression": (
+                                "#status = :prepared AND #kind = :kind AND executor_scope = :scope "
+                                "AND tenant_id = :tenant AND user_id = :user AND root_human_id = :user "
+                                "AND session_id = :session AND lease_generation = :generation "
+                                "AND target_kind = :target_kind AND target_ref = :target "
+                                "AND deployment_id = :deployment AND host_role_arn = :role "
+                                "AND lease_expires_at > :now"
+                            ),
+                            "ExpressionAttributeNames": {"#status": "status", "#kind": "kind"},
+                            "ExpressionAttributeValues": values,
+                        }
+                    },
+                ]
+            )
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException" and any(
+                reason.get("Code") == "ConditionalCheckFailed" for reason in exc.response.get("CancellationReasons", [])
+            ):
+                raise CrewRunConflictError("Crew host lease changed during activation") from exc
+            raise
 
     def activate_for_pod(
         self,

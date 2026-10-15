@@ -3,12 +3,13 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import CrewRuntimeAction from '@/components/chat/CrewRuntimeAction';
 import SettingsRuntime from '@/pages/SettingsRuntime';
 
-let runtime = { choice: 'adp-assistant', allowed: false, loading: false, setChoice: vi.fn() };
+let runtime = { choice: 'adp-assistant', allowed: false, hostAllowed: false, loading: false, setChoice: vi.fn() };
 vi.mock('@/hooks/useCrewRuntime', () => ({ useCrewRuntime: () => runtime }));
 vi.mock('@/components/chat/OpenMyCrew', () => ({ default: () => <button>Open my Crew</button> }));
+vi.mock('@/components/chat/OpenMyCrewBox', () => ({ default: () => <button>Open my EC2 Crew</button> }));
 
 beforeEach(() => {
-  runtime = { choice: 'adp-assistant', allowed: false, loading: false, setChoice: vi.fn() };
+  runtime = { choice: 'adp-assistant', allowed: false, hostAllowed: false, loading: false, setChoice: vi.fn() };
 });
 
 it('does not show the Crew action without a policy-permitted runtime selection', () => {
@@ -27,9 +28,11 @@ it('offers only ADP assistant when the tenant forbids EKS and keeps pending poli
   const view = render(<SettingsRuntime />);
   expect(screen.getByRole('combobox', { name: 'Runtime' })).toBeDisabled();
   expect(screen.queryByRole('option', { name: 'Kiro Crew on EKS' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Enroll my Crew box' })).not.toBeInTheDocument();
   runtime = { ...runtime, loading: false, allowed: false };
   view.rerender(<SettingsRuntime />);
   expect(screen.getAllByRole('option')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Enroll my Crew box' })).not.toBeInTheDocument();
 });
 
 it('allows a permitted tenant to choose Kiro Crew on EKS', () => {
@@ -37,4 +40,27 @@ it('allows a permitted tenant to choose Kiro Crew on EKS', () => {
   render(<SettingsRuntime />);
   fireEvent.change(screen.getByRole('combobox', { name: 'Runtime' }), { target: { value: 'kirocrew-eks' } });
   expect(runtime.setChoice).toHaveBeenCalledWith('kirocrew-eks');
+});
+
+it('shows box enrollment only after an EC2 policy grant, not an EKS-only grant', () => {
+  runtime = { ...runtime, allowed: true };
+  const view = render(<SettingsRuntime />);
+  expect(screen.queryByRole('button', { name: 'Enroll my Crew box' })).not.toBeInTheDocument();
+  runtime = { ...runtime, allowed: false, hostAllowed: true };
+  view.rerender(<SettingsRuntime />);
+  expect(screen.getByRole('button', { name: 'Enroll my Crew box' })).toBeInTheDocument();
+});
+
+it('shows the EC2 choice and action only for a permitted host runtime', () => {
+  runtime = { ...runtime, hostAllowed: true };
+  const view = render(<SettingsRuntime />);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Runtime' }), { target: { value: 'kirocrew-ec2' } });
+  expect(runtime.setChoice).toHaveBeenCalledWith('kirocrew-ec2');
+  view.unmount();
+  runtime = { ...runtime, choice: 'kirocrew-ec2' };
+  const action = render(<CrewRuntimeAction handoffUrl="https://crew.example.test/crew/handoff" />);
+  expect(screen.getByRole('button', { name: 'Open my EC2 Crew' })).toBeInTheDocument();
+  runtime = { ...runtime, hostAllowed: false };
+  action.rerender(<CrewRuntimeAction handoffUrl="https://crew.example.test/crew/handoff" />);
+  expect(screen.queryByRole('button', { name: 'Open my EC2 Crew' })).not.toBeInTheDocument();
 });

@@ -1,0 +1,730 @@
+{
+  "version": 2,
+  "issue": 7222,
+  "updated_at": "2026-10-15T20:03:31.128Z",
+  "node_address": "cos-runtime-7197/epic-7197/targets/ec2-target-core2",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "install",
+      "title": "Install Crew safely on an owned machine",
+      "status": "done",
+      "taskIds": [
+        "COS-S15-AC01-c1",
+        "COS-S15-AC01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "access",
+      "title": "Keep dashboard access private to the current owner",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S15-AC02-c1",
+        "COS-S15-AC02-c-wire",
+        "COS-S15-AC02-t1",
+        "COS-S15-AC02-t2",
+        "COS-S15-AC02-t3",
+        "COS-S15-AC02-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "turns",
+      "title": "Attribute and fence assistant turns",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S15-AC03-c1",
+        "COS-S15-AC03-c-wire",
+        "COS-S15-AC03-t1",
+        "COS-S15-AC03-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "opening",
+      "title": "Open exactly one machine and show truthful progress",
+      "status": "done",
+      "taskIds": [
+        "COS-S15-AC04-c1",
+        "COS-S15-AC04-c-wire",
+        "COS-S15-AC04-t1",
+        "COS-S15-AC04-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "recovery",
+      "title": "Restore memory and workspace across machines",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S15-AC05-c1",
+        "COS-S15-AC05-c-wire",
+        "COS-S15-AC05-t1",
+        "COS-S15-AC05-t2",
+        "COS-S15-AC05-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "safety",
+      "title": "Preserve data and active machines during failure",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S15-AC06-c1",
+        "COS-S15-AC06-c-wire",
+        "COS-S15-AC06-t1",
+        "COS-S15-AC06-t2"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "lifecycle",
+      "title": "Stop or release only by approved lifecycle policy",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S15-AC07-c1",
+        "COS-S15-AC07-t1",
+        "COS-S15-AC07-t2",
+        "COS-S15-CI-retained-storage-clock"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required release-contract checks",
+      "status": "done",
+      "taskIds": [
+        "COS-S15-CI-release-contracts"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S15-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S15-AC01",
+      "title": "Install a pinned, resumable Crew profile on the owned box",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously implemented; unchanged by this test-only repair.",
+      "planStep": {
+        "id": "install",
+        "title": "Install Crew safely on an owned machine"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Previously implemented; unchanged by this test-only repair."
+    },
+    {
+      "id": "COS-S15-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S15-AC01",
+      "title": "Run installer unit fixtures for rerun, interruption, service health and secret exclusion",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC01-c1"
+      ],
+      "files": [],
+      "note": "Prior evidence retained: 149 Dev Box tests passed. Installer fixtures were not rerun in this batch.",
+      "planStep": {
+        "id": "install",
+        "title": "Install Crew safely on an owned machine"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior evidence retained: 149 Dev Box tests passed. Installer fixtures were not rerun in this batch."
+    },
+    {
+      "id": "COS-S15-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S15-AC02",
+      "title": "Resolve the owner’s current host through the authenticated private gateway",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously implemented; unchanged by this test-only repair.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep dashboard access private to the current owner"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Previously implemented; unchanged by this test-only repair."
+    },
+    {
+      "id": "COS-S15-AC02-c-wire",
+      "kind": "code",
+      "criterion": "COS-S15-AC02",
+      "title": "Connect host registration and custody to gateway dashboard access",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Owner transferred installed mTLS/custody integration to #7799; not implemented here.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep dashboard access private to the current owner"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Owner transferred installed mTLS/custody integration to #7799; not implemented here."
+    },
+    {
+      "id": "COS-S15-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S15-AC02",
+      "title": "Run gateway auth fixtures for current-owner dashboard and custody access",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC02-c1",
+        "COS-S15-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline evidence retained; installed access remains owned by #7799.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep dashboard access private to the current owner"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline evidence retained; installed access remains owned by #7799."
+    },
+    {
+      "id": "COS-S15-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S15-AC02",
+      "title": "Run network and auth denial fixtures for foreign and retired hosts",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC02-c1",
+        "COS-S15-AC02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline gateway and worker denial evidence retained; installed denials remain unverified.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep dashboard access private to the current owner"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior offline gateway and worker denial evidence retained; installed denials remain unverified."
+    },
+    {
+      "id": "COS-S15-AC02-t3",
+      "kind": "test",
+      "criterion": "COS-S15-AC02",
+      "title": "Run authenticated gateway and SQLite current-host lookup fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline current-host fixtures retained.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep dashboard access private to the current owner"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline current-host fixtures retained."
+    },
+    {
+      "id": "COS-S15-AC02-t4",
+      "kind": "test",
+      "criterion": "COS-S15-AC02",
+      "title": "Run local sealed-enrollment writer without inherited package imports",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC02-c1"
+      ],
+      "files": [],
+      "note": "Host-enrollment fixtures passed within the 202-test module selection; required current-head CI remains controller-owned.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep dashboard access private to the current owner"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Host-enrollment fixtures passed within the 202-test module selection; required current-head CI remains controller-owned."
+    },
+    {
+      "id": "COS-S15-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S15-AC03",
+      "title": "Bind EC2 assistant turns to the current human, run and machine generation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously implemented; unchanged by this test-only repair.",
+      "planStep": {
+        "id": "turns",
+        "title": "Attribute and fence assistant turns"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Previously implemented; unchanged by this test-only repair."
+    },
+    {
+      "id": "COS-S15-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-S15-AC03",
+      "title": "Route guest model calls through ADP and fence revoked run authority",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Owner transferred installed credential and receipt integration to #7799.",
+      "planStep": {
+        "id": "turns",
+        "title": "Attribute and fence assistant turns"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Owner transferred installed credential and receipt integration to #7799."
+    },
+    {
+      "id": "COS-S15-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S15-AC03",
+      "title": "Run gateway/controller integration fixtures for attributed assistant turns and usage",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC03-c1",
+        "COS-S15-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing offline run-authority fixtures retained; installed usage remains unverified.",
+      "planStep": {
+        "id": "turns",
+        "title": "Attribute and fence assistant turns"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline run-authority fixtures retained; installed usage remains unverified."
+    },
+    {
+      "id": "COS-S15-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S15-AC03",
+      "title": "Run revoked-run and stale-generation denial fixtures without accepted model usage",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC03-c1",
+        "COS-S15-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing offline denial fixtures retained.",
+      "planStep": {
+        "id": "turns",
+        "title": "Attribute and fence assistant turns"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline denial fixtures retained."
+    },
+    {
+      "id": "COS-S15-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S15-AC04",
+      "title": "Ensure or wake the canonical owner box through shared operations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously implemented; unchanged by this test-only repair.",
+      "planStep": {
+        "id": "opening",
+        "title": "Open exactly one machine and show truthful progress"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Previously implemented; unchanged by this test-only repair."
+    },
+    {
+      "id": "COS-S15-AC04-c-wire",
+      "kind": "code",
+      "criterion": "COS-S15-AC04",
+      "title": "Expose EC2 choice, operation progress, readiness and retained-storage cost in the UI",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously implemented; frontend source is unchanged.",
+      "planStep": {
+        "id": "opening",
+        "title": "Open exactly one machine and show truthful progress"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Previously implemented; frontend source is unchanged."
+    },
+    {
+      "id": "COS-S15-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S15-AC04",
+      "title": "Run fake-provider and frontend fixtures for fresh provision, wake and progress",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC04-c1",
+        "COS-S15-AC04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior frontend completion retained; fake-provider module fixtures passed. Live timing belongs to #7217.",
+      "planStep": {
+        "id": "opening",
+        "title": "Open exactly one machine and show truthful progress"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior frontend completion retained; fake-provider module fixtures passed. Live timing belongs to #7217."
+    },
+    {
+      "id": "COS-S15-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S15-AC04",
+      "title": "Run duplicate-ensure and stop/start race fixtures proving no shadow box",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC04-c1"
+      ],
+      "files": [],
+      "note": "Offline fake-provider fixtures passed within the 202-test module selection.",
+      "planStep": {
+        "id": "opening",
+        "title": "Open exactly one machine and show truthful progress"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Offline fake-provider fixtures passed within the 202-test module selection."
+    },
+    {
+      "id": "COS-S15-AC05-c1",
+      "kind": "code",
+      "criterion": "COS-S15-AC05",
+      "title": "Pin verified Crew restore to the current box and executor generation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously implemented; unchanged by this test-only repair.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Restore memory and workspace across machines"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Previously implemented; unchanged by this test-only repair."
+    },
+    {
+      "id": "COS-S15-AC05-c-wire",
+      "kind": "code",
+      "criterion": "COS-S15-AC05",
+      "title": "Associate the canonical box with the one owner-scoped executor lease",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Owner transferred installed lease activation to #7799.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Restore memory and workspace across machines"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Owner transferred installed lease activation to #7799."
+    },
+    {
+      "id": "COS-S15-AC05-t1",
+      "kind": "test",
+      "criterion": "COS-S15-AC05",
+      "title": "Run storage fixtures for verified restart and replacement recovery with preserved provenance",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC05-c1",
+        "COS-S15-AC05-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing offline recovery and migration evidence retained; installed recovery remains unverified.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Restore memory and workspace across machines"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline recovery and migration evidence retained; installed recovery remains unverified."
+    },
+    {
+      "id": "COS-S15-AC05-t2",
+      "kind": "test",
+      "criterion": "COS-S15-AC05",
+      "title": "Run interrupted-upload and stale-nonempty-disk recovery fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC05-c1"
+      ],
+      "files": [],
+      "note": "Prior passing offline failure fixtures retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Restore memory and workspace across machines"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline failure fixtures retained."
+    },
+    {
+      "id": "COS-S15-AC05-t3",
+      "kind": "test",
+      "criterion": "COS-S15-AC05",
+      "title": "Run cross-owner checkpoint denial and retired-host fencing fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC05-c1",
+        "COS-S15-AC05-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing offline denial fixtures retained; installed denials remain unverified.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Restore memory and workspace across machines"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing offline denial fixtures retained; installed denials remain unverified."
+    },
+    {
+      "id": "COS-S15-AC06-c1",
+      "kind": "code",
+      "criterion": "COS-S15-AC06",
+      "title": "Preserve workspace on failed upgrade and report blocked incompatible migration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously implemented; unchanged by this test-only repair.",
+      "planStep": {
+        "id": "safety",
+        "title": "Preserve data and active machines during failure"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Previously implemented; unchanged by this test-only repair."
+    },
+    {
+      "id": "COS-S15-AC06-c-wire",
+      "kind": "code",
+      "criterion": "COS-S15-AC06",
+      "title": "Report assistant activity and consolidation without treating developer activity as idle",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Owner transferred installed heartbeat integration to #7799.",
+      "planStep": {
+        "id": "safety",
+        "title": "Preserve data and active machines during failure"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Owner transferred installed heartbeat integration to #7799."
+    },
+    {
+      "id": "COS-S15-AC06-t1",
+      "kind": "test",
+      "criterion": "COS-S15-AC06",
+      "title": "Run installer and UI fixtures for failed upgrade, rollback or explicit block",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC06-c1"
+      ],
+      "files": [],
+      "note": "Prior installer and UI completion retained; not rerun in this batch.",
+      "planStep": {
+        "id": "safety",
+        "title": "Preserve data and active machines during failure"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior installer and UI completion retained; not rerun in this batch."
+    },
+    {
+      "id": "COS-S15-AC06-t2",
+      "kind": "test",
+      "criterion": "COS-S15-AC06",
+      "title": "Run lifecycle fixtures proving assistant end cannot stop an active developer box",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC06-c-wire"
+      ],
+      "files": [],
+      "note": "Offline lifecycle fixtures passed in the module selection; installed heartbeat remains unverified.",
+      "planStep": {
+        "id": "safety",
+        "title": "Preserve data and active machines during failure"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Offline lifecycle fixtures passed in the module selection; installed heartbeat remains unverified."
+    },
+    {
+      "id": "COS-S15-AC07-c1",
+      "kind": "code",
+      "criterion": "COS-S15-AC07",
+      "title": "Use shared fenced stop and explicit release with retained-storage accounting",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Previously implemented; production lifecycle and accounting code are unchanged.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop or release only by approved lifecycle policy"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Previously implemented; production lifecycle and accounting code are unchanged."
+    },
+    {
+      "id": "COS-S15-AC07-t1",
+      "kind": "test",
+      "criterion": "COS-S15-AC07",
+      "title": "Run fake-provider lifecycle fixtures for idle stop, explicit release and retained cost",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC07-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Revalidated within 202 passing module tests after correcting the timing-dependent retained-cost fixture.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop or release only by approved lifecycle policy"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated within 202 passing module tests after correcting the timing-dependent retained-cost fixture."
+    },
+    {
+      "id": "COS-S15-AC07-t2",
+      "kind": "test",
+      "criterion": "COS-S15-AC07",
+      "title": "Observe deployed idle stop, retained-disk cost and independently verified cleanup",
+      "status": "blocked",
+      "covers": [
+        "COS-S15-AC07-c1"
+      ],
+      "files": [],
+      "note": "Transferred to #7799; platform operator #7217 owns live checks. Not performed here.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop or release only by approved lifecycle policy"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Transferred to #7799; platform operator #7217 owns live checks. Not performed here."
+    },
+    {
+      "id": "COS-S15-CI-release-contracts",
+      "kind": "test",
+      "criterion": "Required current-head CI: release-contracts",
+      "title": "Align release evidence transport checks with the migrated S3 publisher",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/scripts/tests/test_ci_evidence_s3.py"
+      ],
+      "note": "Prior repair preserved. The supplied controller observation reports release-contracts succeeded at 349cb2b; this batch does not change that test.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required release-contract checks"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. The supplied controller observation reports release-contracts succeeded at 349cb2b; this batch does not change that test."
+    },
+    {
+      "id": "COS-S15-CI-retained-storage-clock",
+      "kind": "test",
+      "criterion": "COS-S15-AC07",
+      "title": "Make retained-storage billing fixtures independent of wall-clock timing",
+      "status": "done",
+      "covers": [
+        "COS-S15-AC07-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_routes.py"
+      ],
+      "note": "Reproduced the exact CI rounding failure with controlled timestamps. Added a controlled observation clock, removed backward timestamp resets, and strengthened assertions to exact cost and stop boundaries. Focused checks, all 202 module tests, 451 harness tests, lint and formatting passed.",
+      "planStep": {
+        "id": "lifecycle",
+        "title": "Stop or release only by approved lifecycle policy"
+      },
+      "started_at": "2026-10-15T20:03:31.128Z",
+      "finished_at": "2026-10-15T20:03:31.128Z",
+      "run_id": "0cdb8947-ba91-56fc-8d6e-b4f1aef12095",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the exact CI rounding failure with controlled timestamps. Added a controlled observation clock, removed backward timestamp resets, and strengthened assertions to exact cost and stop boundaries. Focused checks, all 202 module tests, 451 harness tests, lint and formatting passed."
+    }
+  ]
+}

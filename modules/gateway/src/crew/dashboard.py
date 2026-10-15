@@ -24,7 +24,7 @@ from src.crew.connections import (
     CrewConnectionUnavailableError,
     crew_connection_registry,
 )
-from src.crew.handoff import mint_crew_link
+from src.crew.handoff import crew_host_client, mint_crew_link
 from src.crew.path_policy import require_dashboard_path
 from src.crew.proxy import active_crew_target, current_crew_owner, get_target_resolver
 from src.crew.targets import CrewOwner, CrewTargetResolver, ResolvedCrewTarget
@@ -91,7 +91,12 @@ async def crew_access(
         raise HTTPException(404, detail={"error": "crew_session_refused"}, headers={"Cache-Control": "no-store"}) from None
     if claims["tenant"] != owner.tenant_id or claims["user"] != owner.user_id:
         raise HTTPException(404, detail={"error": "crew_session_refused"}, headers={"Cache-Control": "no-store"})
-    if claims["expires"] <= int(time.time()) or claims["generation"] != target.lease.generation:
+    if (
+        claims["expires"] <= int(time.time())
+        or claims["generation"] != target.lease.generation
+        or claims["target_kind"] != target.lease.target_kind
+        or claims["target_ref"] != target.lease.target_ref
+    ):
         raise HTTPException(409, detail={"error": "crew_handoff_required"}, headers={"Cache-Control": "no-store"})
     return target
 
@@ -164,7 +169,7 @@ async def forward_crew_http(request: Request, target: ResolvedCrewTarget) -> Res
             "x-forwarded-for": request.client.host if request.client else "",
         }
     )
-    client = crew_http_client()
+    client = crew_host_client() if target.lease.target_kind == "ec2-instance" else crew_http_client()
     upstream = None
 
     async def close_upstream() -> None:

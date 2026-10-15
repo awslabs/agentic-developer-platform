@@ -50,4 +50,6 @@ class CrewCheckpoint(Base):
     restore_pins: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     restore_pod_uid: Mapped[str | None] = mapped_column(String(128))
     restore_pod_name: Mapped[str | None] = mapped_column(String(128))
+    restore_box_id: Mapped[str | None] = mapped_column(String(255))
+    restore_machine_generation: Mapped[int | None] = mapped_column(Integer)
     restore_token_hash: Mapped[str | None] = mapped_column(String(64))

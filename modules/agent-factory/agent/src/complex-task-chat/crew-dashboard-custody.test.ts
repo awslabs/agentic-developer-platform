@@ -83,3 +83,14 @@ test('calls the loopback Kiro Crew CLI with a five-minute TTL and returns only i
   expect(runner).toHaveBeenCalledWith('/opt/kirocrew/venv/bin/kirocrew', ['token', '--ttl', '5m', '--port', '5476'],
     expect.objectContaining({ cwd: '/tmp/workspace', timeout: 5_000 }));
 });
+
+
+test('host mint uses the pinned installed Crew profile instead of the pod image', async () => {
+  const runner = jest.fn(async () => ({ stdout: 'http://localhost:5476?token=token_123456789012345678901234\n', stderr: '' }));
+  await expect(mintCrewLink('/mnt/crew', runner as unknown as Parameters<typeof mintCrewLink>[1], 'host'))
+    .resolves.toBe('token_123456789012345678901234');
+  expect(runner).toHaveBeenCalledWith('/opt/adp/crew/current/venv/bin/kirocrew',
+    ['token', '--ttl', '5m', '--port', '5476'], expect.objectContaining({
+      cwd: '/mnt/crew', env: expect.objectContaining({ PATH: '/opt/adp/crew/current/venv/bin:/usr/bin:/bin' }),
+    }));
+});

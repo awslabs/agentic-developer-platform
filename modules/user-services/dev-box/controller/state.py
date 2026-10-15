@@ -13,7 +13,7 @@ from controller.fencing import (
     maintained_lease,
     require_access_fenced,
 )
-from controller.launch import ownership_tags
+from controller.launch import ownership_tags, private_host_address
 from controller.storage import workspace
 
 
@@ -107,6 +107,9 @@ async def reconcile_state(session_factory, ec2, operation_id, worker_id, launch_
                 DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == box.machine_generation,
             ))
             instance.observed_state = target
+            instance.private_address = private_host_address(observed) if target == "running" else None
+            instance.readiness_class = "machine_running" if target == "running" else None
+            instance.enrollment_public_key = None
             box.observed_state = target
             box.status = target
             current_operation.status = "succeeded"

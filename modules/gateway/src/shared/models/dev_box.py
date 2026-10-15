@@ -3,7 +3,20 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, Numeric, String, UniqueConstraint, text
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Integer,
+    LargeBinary,
+    Numeric,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.shared.models.base import Base, new_uuid, utcnow
@@ -115,6 +128,7 @@ class DevBoxInstance(ScopedBoxRecord, Base):
     observed_state: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
     readiness_class: Mapped[str | None] = mapped_column(String(64))
     error_class: Mapped[str | None] = mapped_column(String(64))
+    enrollment_public_key: Mapped[bytes | None] = mapped_column(LargeBinary)
 
 
 class DevBoxResource(ScopedBoxRecord, Base):
@@ -262,6 +276,7 @@ class DevBoxDevice(ScopedBoxRecord, Base):
     instance_id: Mapped[str] = mapped_column(String(36), nullable=False)
     public_key_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     enrollment_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
+    sealed_enrollment: Mapped[bytes | None] = mapped_column(LargeBinary)
     enrollment_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     enrollment_consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     auth_epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -8,8 +8,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.shared.identity.workspaces import workspace_user
 from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxDevice, DevBoxInstance, DevBoxPolicy, DevBoxTemplate
 from src.shared.models.onboarding import TenantMembership
-from src.shared.models.organization import User
+from src.shared.models.organization import Organization, User
 from src.shared.schemas.auth import TokenContext
+
+
+async def ec2_crew_allowed(db: AsyncSession, org_id: str) -> bool:
+    from src.crew.targets import CrewTargetPolicy
+
+    settings = await db.scalar(select(Organization.settings).where(Organization.id == org_id))
+    if not isinstance(settings, dict):
+        return False
+    try:
+        return "ec2-instance" in CrewTargetPolicy.from_tenant_settings(settings).allowed_targets
+    except (TypeError, ValueError):
+        return False
 
 
 async def current_host(
@@ -72,6 +84,8 @@ async def current_host(
     if policy is None or template is None or not template.approved:
         return None
     if run_id:
+        if box.profile == "crew" and not await ec2_crew_allowed(db, org_id):
+            return None
         if box.auth_readiness != "ready":
             return None
         authorized = await db.scalar(

@@ -457,7 +457,7 @@ def _execution_view(row: OrchestrationExecution, actions: list[OrchestrationActi
         return None
 
     # Newest first: the recent actions are the ones that answer "what is pending".
-    ordered = sorted(actions, key=lambda action: (action.created_at or datetime.min.replace(tzinfo=UTC)), reverse=True)
+    ordered = sorted(actions, key=lambda action: action.created_at or datetime.min.replace(tzinfo=UTC), reverse=True)
     capped = ordered[:MAX_ACTIONS_PER_EXECUTION]
     views = tuple(view for view in (_action_view(action) for action in capped) if view is not None)
 

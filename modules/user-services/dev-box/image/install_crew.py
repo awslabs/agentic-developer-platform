@@ -1,0 +1,197 @@
+"""Install an approved, locally supplied Crew bundle without touching owner data."""
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+
+UNIT = """[Unit]
+Description=Owner Crew dashboard
+After=network-online.target
+ConditionPathExists=/run/adp/crew-ready
+ConditionPathExists=/run/adp/crew-host.json
+ConditionPathExists=/run/adp/crew-model.json
+
+[Service]
+User=agent
+Group=agent
+WorkingDirectory=/mnt/crew
+Environment=HOME=/mnt/crew
+Environment=KIROCREW_HOME=/mnt/crew
+Environment=PATH=/opt/adp/crew/current/clients/node_modules/.bin:/opt/adp/crew/current/venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-model.js
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/mnt/crew
+ReadOnlyPaths=/run/adp
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+HOST_UNIT = """[Unit]
+Description=Private owner Crew dashboard ingress
+After=adp-crew.service
+Requires=adp-crew.service
+ConditionPathExists=/run/adp/crew-ready
+ConditionPathExists=/run/adp/crew-host.json
+ConditionPathExists=/run/adp/crew-host/server.pem
+ConditionPathExists=/run/adp/crew-host/server.key
+ConditionPathExists=/run/adp/crew-host/client-ca.pem
+
+[Service]
+User=agent
+Group=agent
+WorkingDirectory=/mnt/crew
+Environment=HOME=/mnt/crew
+ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-dashboard.js
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/mnt/crew
+ReadOnlyPaths=/run/adp
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
+def _digest(path: Path) -> str:
+    checksum = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def _profile(manifest: dict) -> tuple[str, str]:
+    if set(manifest) != {"schema_version", "revision", "source_revision", "crew_version", "bundle_sha256"}:
+        raise ValueError("unexpected Crew profile fields")
+    if manifest["schema_version"] != 1 or manifest["crew_version"] != "0.8.0":
+        raise ValueError("unsupported Crew profile or runtime")
+    revision = manifest["revision"]
+    checksum = manifest["bundle_sha256"]
+    if not isinstance(revision, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", revision):
+        raise ValueError("invalid Crew profile revision")
+    if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum):
+        raise ValueError("invalid Crew bundle digest")
+    if not isinstance(manifest["source_revision"], str) or not re.fullmatch(r"[0-9a-f]{40}", manifest["source_revision"]):
+        raise ValueError("Crew source must be pinned to a full revision")
+    return revision, checksum
+
+
+def _unpack(bundle: Path, destination: Path) -> None:
+    with tarfile.open(bundle, "r:gz") as archive:
+        members = archive.getmembers()
+        if any(not (member.isfile() or member.isdir() or member.issym()) for member in members):
+            raise ValueError("Crew bundle cannot contain devices or hard links")
+        try:
+            archive.extractall(destination, members=members, filter="data")
+        except tarfile.FilterError as error:
+            raise ValueError("Crew bundle contains unsafe paths") from error
+    required = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
+                "clients/node_modules/.bin/claude-agent-acp", "default-agent.json",
+                "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
+                "host/crew-host-dashboard.js", "host/crew-host-model.js")
+    if any(not (destination / path).is_file() for path in required):
+        raise ValueError("Crew bundle is incomplete")
+
+
+def install(manifest: dict, bundle: Path, *, prefix: Path = Path("/opt/adp/crew"),
+            unit_dir: Path = Path("/etc/systemd/system"), workspace: Path = Path("/mnt/crew"), run=subprocess.run,
+            expected_source_revision: str | None = None, expected_profile_revision: str | None = None) -> dict:
+    revision, checksum = _profile(manifest)
+    if (expected_source_revision is not None and manifest["source_revision"] != expected_source_revision
+            or expected_profile_revision is not None and revision != expected_profile_revision):
+        raise ValueError("Crew profile differs from approved image inputs")
+    if not bundle.is_file() or _digest(bundle) != checksum:
+        raise ValueError("Crew bundle checksum mismatch")
+    if prefix.is_symlink() or unit_dir.is_symlink():
+        raise ValueError("installation paths cannot be links")
+    prefix.mkdir(parents=True, exist_ok=True)
+    unit_dir.mkdir(parents=True, exist_ok=True)
+    with (prefix / ".install.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = prefix / "current"
+        if current.exists() and not current.is_symlink():
+            raise ValueError("Crew current profile is not a link")
+        if current.is_symlink() and os.readlink(current) != revision and (
+                workspace.is_symlink() or not workspace.is_dir() or any(workspace.iterdir())):
+            raise ValueError("crew_migration_blocked: workspace compatibility is not verified")
+        for abandoned in prefix.glob(".staging-*"):
+            if abandoned.is_dir() and not abandoned.is_symlink():
+                shutil.rmtree(abandoned)
+        target = prefix / revision
+        if target.is_symlink():
+            raise ValueError("Crew revision cannot be a link")
+        if target.exists() and (target / "profile.json").read_text() != json.dumps(manifest, sort_keys=True) + "\n":
+            raise ValueError("Crew revision already contains another bundle")
+        if not target.exists():
+            staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=prefix))
+            try:
+                _unpack(bundle, staging)
+                (staging / "profile.json").write_text(json.dumps(manifest, sort_keys=True) + "\n")
+                os.replace(staging, target)
+            finally:
+                if staging.exists():
+                    shutil.rmtree(staging)
+        if run(["id", "-u", "agent"], check=False, capture_output=True).returncode:
+            run(["useradd", "-M", "-d", "/mnt/crew", "-s", "/usr/sbin/nologin", "agent"], check=True)
+        prior_units = []
+        try:
+            for name, content in (("adp-crew.service", UNIT), ("adp-crew-host.service", HOST_UNIT)):
+                unit = unit_dir / name
+                previous = unit.read_text() if unit.exists() else None
+                if previous != content:
+                    pending_unit = unit_dir / f"{name}.tmp"
+                    pending_unit.write_text(content)
+                    os.replace(pending_unit, unit)
+                    prior_units.append((unit, previous))
+            if prior_units:
+                run(["systemctl", "daemon-reload"], check=True)
+        except Exception:
+            for unit, previous in reversed(prior_units):
+                if previous is None:
+                    unit.unlink()
+                else:
+                    pending_unit = unit_dir / f"{unit.name}.tmp"
+                    pending_unit.write_text(previous)
+                    os.replace(pending_unit, unit)
+            if prior_units:
+                run(["systemctl", "daemon-reload"], check=True)
+            raise
+        if not current.is_symlink() or os.readlink(current) != revision:
+            pending = prefix / ".current.tmp"
+            pending.unlink(missing_ok=True)
+            pending.symlink_to(revision)
+            os.replace(pending, current)
+        return {"profile_revision": revision, "crew_version": manifest["crew_version"],
+                "bundle_sha256": checksum, "service": "adp-crew.service",
+                "host_service": "adp-crew-host.service"}
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--bundle", type=Path, required=True)
+    parser.add_argument("--expected-source-revision")
+    parser.add_argument("--expected-profile-revision")
+    arguments = parser.parse_args()
+    print(json.dumps(install(json.loads(arguments.manifest.read_text()), arguments.bundle,
+                             expected_source_revision=arguments.expected_source_revision,
+                             expected_profile_revision=arguments.expected_profile_revision), sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

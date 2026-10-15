@@ -1,4 +1,4 @@
-"""Signed, short-lived dashboard binding for one Crew owner and lease generation."""
+"""Signed, short-lived dashboard binding for one owner and exact Crew target."""
 
 import base64
 import binascii
@@ -30,7 +30,9 @@ def mint_crew_ticket(owner: CrewOwner, target: ResolvedCrewTarget, *, now: int) 
         raise ValueError("Crew target does not belong to owner")
     payload = json.dumps(
         {
-            "v": 1,
+            "v": 2,
+            "target_kind": target.lease.target_kind,
+            "target_ref": target.lease.target_ref,
             "tenant": owner.tenant_id,
             "user": owner.user_id,
             "generation": target.lease.generation,
@@ -39,7 +41,7 @@ def mint_crew_ticket(owner: CrewOwner, target: ResolvedCrewTarget, *, now: int) 
         sort_keys=True,
         separators=(",", ":"),
     ).encode("utf-8")
-    signature = hmac.digest(_secret(), b"adp-crew-v1:" + payload, hashlib.sha256)
+    signature = hmac.digest(_secret(), b"adp-crew-v2:" + payload, hashlib.sha256)
     return f"{_encode(payload)}.{_encode(signature)}"
 
 
@@ -50,13 +52,16 @@ def verify_crew_ticket(ticket: str) -> dict:
         payload_text, signature_text = ticket.split(".")
         payload = base64.urlsafe_b64decode(payload_text + "=" * (-len(payload_text) % 4))
         signature = base64.urlsafe_b64decode(signature_text + "=" * (-len(signature_text) % 4))
-        expected = hmac.digest(_secret(), b"adp-crew-v1:" + payload, hashlib.sha256)
+        expected = hmac.digest(_secret(), b"adp-crew-v2:" + payload, hashlib.sha256)
         if not hmac.compare_digest(signature, expected):
             raise ValueError("Invalid dashboard binding")
         claims = json.loads(payload)
         if (
             not isinstance(claims, dict)
-            or claims.get("v") != 1
+            or claims.get("v") != 2
+            or claims.get("target_kind") not in ("eks-pod", "ec2-instance")
+            or not isinstance(claims.get("target_ref"), str)
+            or not claims["target_ref"]
             or not isinstance(claims.get("tenant"), str)
             or not isinstance(claims.get("user"), str)
             or type(claims.get("generation")) is not int

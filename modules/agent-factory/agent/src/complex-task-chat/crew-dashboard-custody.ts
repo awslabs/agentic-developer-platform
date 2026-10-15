@@ -1,10 +1,10 @@
 import { execFile as runFile } from 'node:child_process';
+import type { KeyObject } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { isIPv4 } from 'node:net';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { verifyEnvelope } from '../control-envelope';
-import type { ChatDataClient } from './gateway/chat-data-client';
 
 const execFile = promisify(runFile);
 const mintRequest = z.object({
@@ -13,9 +13,11 @@ const mintRequest = z.object({
 }).strict();
 const LINK_TTL_SECONDS = 300;
 
-export async function mintCrewLink(home: string, runner: typeof execFile = execFile): Promise<string> {
-  const { stdout } = await runner('/opt/kirocrew/venv/bin/kirocrew', ['token', '--ttl', '5m', '--port', '5476'], {
-    cwd: home, env: { HOME: home, KIROCREW_HOME: home, PATH: '/opt/kirocrew/venv/bin:/usr/bin:/bin' },
+export async function mintCrewLink(home: string, runner: typeof execFile = execFile,
+  target: 'pod' | 'host' = 'pod'): Promise<string> {
+  const binary = target === 'host' ? '/opt/adp/crew/current/venv/bin/kirocrew' : '/opt/kirocrew/venv/bin/kirocrew';
+  const { stdout } = await runner(binary, ['token', '--ttl', '5m', '--port', '5476'], {
+    cwd: home, env: { HOME: home, KIROCREW_HOME: home, PATH: `${binary.slice(0, -'/kirocrew'.length)}:/usr/bin:/bin` },
     timeout: 5_000, maxBuffer: 4096,
   });
   const link = stdout.match(/https?:\/\/[^\s]+[?&]token=([A-Za-z0-9_.-]{16,4096})(?:[&#\s]|$)/);
@@ -23,7 +25,12 @@ export async function mintCrewLink(home: string, runner: typeof execFile = execF
   return link[1];
 }
 
-export function createCrewDashboardCustody(client: Pick<ChatDataClient, 'modelDecision' | 'dashboardVerificationKeys'>,
+export type CrewCustodyClient = {
+  modelDecision(): Promise<{ runId: string; generation: number; tenantId: string; userId: string }>;
+  dashboardVerificationKeys(): Promise<Map<string, KeyObject>>;
+};
+
+export function createCrewDashboardCustody(client: CrewCustodyClient,
   runId: string, podIP: string, home: string, mint: (home: string) => Promise<string> = mintCrewLink,
   now: () => number = Date.now) {
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(runId) ||

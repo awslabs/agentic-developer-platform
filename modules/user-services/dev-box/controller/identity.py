@@ -1,18 +1,25 @@
 """Attest a pending host enrollment through owned EC2 and SSM observations."""
 
 import asyncio
+import base64
+import hashlib
+import re
+import shlex
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
 
-from src.cloud_desktop.host_identity import current_host
+from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed
 from src.shared.models.dev_box import (
     DevBox,
     DevBoxAccessSession,
     DevBoxDevice,
     DevBoxInstance,
+    DevBoxPolicy,
 )
+from src.shared.models.onboarding import TenantMembership
 
 from controller.launch import ownership_tags
 from controller.state import owned_instance
@@ -21,7 +28,172 @@ ATTESTATION_TIMEOUT_SECONDS = 30
 ATTESTATION_POLL_SECONDS = 1
 
 
-async def attest_host(ec2, ssm, box, instance, device):
+def crew_profile_command(profile_revision, source_revision):
+    code = (
+        "import json,sys; from pathlib import Path; "
+        "current=Path('/opt/adp/crew/current'); "
+        "profile=json.loads((current/'profile.json').read_text()); "
+        "required=('/etc/systemd/system/adp-crew.service', "
+        "'/etc/systemd/system/adp-crew-host.service', "
+        "'/opt/adp/crew/current/venv/bin/kirocrew', "
+        "'/opt/adp/crew/current/host/crew-host-dashboard.js', '/opt/adp/crew/current/host/crew-host-model.js'); "
+        "sys.exit(not (current.is_symlink() and current.readlink()==Path(sys.argv[1]) "
+        "and profile.get('revision')==sys.argv[1] "
+        "and profile.get('source_revision')==sys.argv[2] "
+        "and all(Path(path).is_file() for path in required)))"
+    )
+    return (f"python3 -c {shlex.quote(code)} {shlex.quote(profile_revision)} "
+            f"{shlex.quote(source_revision)} && printf 'crew-profile-ok\\n'")
+
+
+def crew_key_command():
+    code = (
+        "import os,stat,subprocess,sys; from pathlib import Path; "
+        "private=Path('/run/adp/dev-box-private-key'); public=Path('/run/adp/dev-box-public-key'); "
+        "private_stat=private.lstat(); public_stat=public.lstat(); "
+        "safe=all(stat.S_ISREG(item.st_mode) and item.st_uid==0 and not item.st_mode & 0o077 "
+        "for item in (private_stat,public_stat)); safe or sys.exit(1); "
+        "derived=subprocess.run(['openssl','pkey','-in',str(private),'-pubout'],capture_output=True,check=False); "
+        "sys.exit(derived.returncode!=0 or derived.stdout!=public.read_bytes())"
+    )
+    return f"python3 -c {shlex.quote(code)} && printf 'crew-key-ok\\n'"
+
+
+async def reconcile_host_key(session_factory, ec2, ssm, instance_id, *, launch_template):
+    if (launch_template is None or not launch_template.profile_revision
+            or not launch_template.source_revision):
+        return False
+    async with session_factory() as db:
+        instance = await db.get(DevBoxInstance, instance_id)
+        box = await db.get(DevBox, instance.box_id) if instance else None
+        if (box is None or box.profile != "crew" or instance.enrollment_public_key
+                or not await ec2_crew_allowed(db, box.org_id)
+                or not release_image_matches(box, instance, launch_template)
+                or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                      provider_instance_id=instance.provider_instance_id,
+                                      user_id=box.user_id, org_id=box.org_id,
+                                      deployment_id=box.deployment_id) is None):
+            return False
+        try:
+            observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
+        except ValueError:
+            return False
+        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+            return False
+        command = await asyncio.to_thread(
+            ssm.send_command,
+            InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
+            Parameters={"commands": [
+                crew_profile_command(launch_template.profile_revision, launch_template.source_revision),
+                "python3 /opt/adp/crew/write_enrollment.py --generate-key",
+                crew_key_command(),
+            ]},
+            CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
+        )
+        try:
+            async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
+                while True:
+                    try:
+                        result = await asyncio.to_thread(
+                            ssm.get_command_invocation, CommandId=command["Command"]["CommandId"],
+                            InstanceId=instance.provider_instance_id,
+                        )
+                    except ClientError as error:
+                        if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
+                            raise
+                    else:
+                        if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
+                            break
+                    await asyncio.sleep(ATTESTATION_POLL_SECONDS)
+        except TimeoutError:
+            return False
+        output = result.get("StandardOutputContent", "")
+        if (result.get("Status") != "Success" or not output.startswith("crew-profile-ok\n")
+                or not output.endswith("crew-key-ok\n")):
+            return False
+        public_key = output[len("crew-profile-ok\n"):-len("crew-key-ok\n")]
+        if (not 512 <= len(public_key) <= 2048
+                or not public_key.startswith("-----BEGIN PUBLIC KEY-----\n")
+                or not public_key.endswith("-----END PUBLIC KEY-----\n")):
+            return False
+        await db.refresh(box)
+        await db.refresh(instance)
+        if (instance.enrollment_public_key or not release_image_matches(box, instance, launch_template)
+                or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                      provider_instance_id=instance.provider_instance_id,
+                                      user_id=box.user_id, org_id=box.org_id,
+                                      deployment_id=box.deployment_id) is None):
+            return False
+        instance.enrollment_public_key = public_key.encode("ascii")
+        await db.commit()
+        return True
+
+
+async def deliver_sealed_enrollment(db, ec2, ssm, box, instance, device, ciphertext, *, launch_template):
+    if (not isinstance(ciphertext, bytes) or len(ciphertext) != 384
+            or not all(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+                       for digest in (device.public_key_digest, device.enrollment_digest))):
+        raise ValueError("invalid sealed host enrollment")
+    now = datetime.now(UTC)
+    if (launch_template is None or not launch_template.profile_revision
+            or not launch_template.source_revision
+            or device.box_id != box.id or device.instance_id != instance.id
+            or device.machine_generation != box.machine_generation
+            or device.user_id != box.user_id or device.org_id != box.org_id
+            or device.deployment_id != box.deployment_id
+            or device.revoked_at or device.enrollment_consumed_at
+            or not device.enrollment_expires_at
+            or device.enrollment_expires_at.replace(tzinfo=device.enrollment_expires_at.tzinfo or UTC) <= now
+            or not release_image_matches(box, instance, launch_template)
+            or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                  provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
+                                  org_id=box.org_id, deployment_id=box.deployment_id) is None):
+        return False
+    try:
+        observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
+    except ValueError:
+        return False
+    if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+        return False
+    encoded = base64.b64encode(ciphertext).decode("ascii")
+    commands = [
+        f"set -e; test \"$(sha256sum /run/adp/dev-box-public-key | cut -d ' ' -f 1)\" = {shlex.quote(device.public_key_digest)}"
+        f" && printf '%s' {shlex.quote(encoded)} | python3 /opt/adp/crew/write_enrollment.py --sealed"
+        " && sha256sum /run/adp/dev-box-enrollment /run/adp/dev-box-public-key",
+    ]
+    command = await asyncio.to_thread(
+        ssm.send_command,
+        InstanceIds=[instance.provider_instance_id],
+        DocumentName="AWS-RunShellScript",
+        Parameters={"commands": commands},
+        CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
+    )
+    try:
+        async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
+            while True:
+                try:
+                    result = await asyncio.to_thread(
+                        ssm.get_command_invocation,
+                        CommandId=command["Command"]["CommandId"],
+                        InstanceId=instance.provider_instance_id,
+                    )
+                except ClientError as error:
+                    if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
+                        raise
+                else:
+                    if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
+                        break
+                await asyncio.sleep(ATTESTATION_POLL_SECONDS)
+    except TimeoutError:
+        return False
+    return result.get("Status") == "Success" and result.get("StandardOutputContent", "").splitlines() == [
+        f"{device.enrollment_digest}  /run/adp/dev-box-enrollment",
+        f"{device.public_key_digest}  /run/adp/dev-box-public-key",
+    ]
+
+
+async def attest_host(ec2, ssm, box, instance, device, *, expected_image_id=None,
+                      expected_profile_revision=None, expected_source_revision=None):
     try:
         observed = await asyncio.to_thread(
             owned_instance,
@@ -31,16 +203,21 @@ async def attest_host(ec2, ssm, box, instance, device):
         )
     except ValueError:
         return False
-    if observed.get("State", {}).get("Name") != "running":
+    if (observed.get("State", {}).get("Name") != "running"
+            or (expected_image_id is not None and observed.get("ImageId") != expected_image_id)):
         return False
+    commands = ["sha256sum /run/adp/dev-box-enrollment /run/adp/dev-box-public-key"]
+    if expected_profile_revision is not None:
+        if not expected_source_revision:
+            return False
+        commands.append(crew_profile_command(expected_profile_revision, expected_source_revision))
+        commands.append(crew_key_command())
     command = await asyncio.to_thread(
         ssm.send_command,
         InstanceIds=[instance.provider_instance_id],
         DocumentName="AWS-RunShellScript",
         Parameters={
-            "commands": [
-                "sha256sum /run/adp/dev-box-enrollment /run/adp/dev-box-public-key"
-            ]
+            "commands": commands
         },
         CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
     )
@@ -66,15 +243,268 @@ async def attest_host(ec2, ssm, box, instance, device):
     except TimeoutError:
         return False
     lines = result.get("StandardOutputContent", "").splitlines()
-    if result.get("Status") != "Success" or lines != [
+    expected_lines = [
         f"{device.enrollment_digest}  /run/adp/dev-box-enrollment",
         f"{device.public_key_digest}  /run/adp/dev-box-public-key",
-    ]:
+    ]
+    if expected_profile_revision is not None:
+        expected_lines.extend(("crew-profile-ok", "crew-key-ok"))
+    if result.get("Status") != "Success" or lines != expected_lines:
         return False
     return True
 
 
-async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id):
+def release_image_matches(box, instance, launch_template):
+    return (launch_template is None or not launch_template.profile_revision
+            or (box.profile == "crew" and instance.image_ref == launch_template.image_id
+                and box.template_revision == launch_template.revision))
+
+
+async def attest_release_host(ec2, ssm, box, instance, device, launch_template):
+    if launch_template and launch_template.profile_revision:
+        return await attest_host(ec2, ssm, box, instance, device,
+                                 expected_image_id=launch_template.image_id,
+                                 expected_profile_revision=launch_template.profile_revision,
+                                 expected_source_revision=launch_template.source_revision)
+    return await attest_host(ec2, ssm, box, instance, device)
+
+
+async def retire_expired_host_session(db, store, box, now):
+    sessions = list((await db.scalars(
+        select(DevBoxAccessSession).where(
+            DevBoxAccessSession.box_id == box.id,
+            DevBoxAccessSession.machine_generation == box.machine_generation,
+            DevBoxAccessSession.terminated_at.is_(None),
+        ).with_for_update()
+    )).all())
+    if not sessions:
+        return True
+    if len(sessions) != 1:
+        return False
+    previous = sessions[0]
+    expiry = previous.expires_at.replace(tzinfo=previous.expires_at.tzinfo or UTC)
+    if (expiry > now or not previous.provider_session_ref
+            or previous.user_id != box.user_id or previous.org_id != box.org_id
+            or previous.deployment_id != box.deployment_id):
+        return False
+    row = await asyncio.to_thread(store.read_run, previous.provider_session_ref)
+    if row is not None and (
+        row.get("kind") != "crew" or row.get("target_kind") != "ec2-instance"
+        or row.get("tenant_id") != box.org_id or row.get("user_id") != box.user_id
+        or row.get("session_id") != box.id or row.get("lease_generation") != box.machine_generation
+        or row.get("deployment_id") != box.deployment_id
+        or isinstance(row.get("lease_expires_at"), bool)
+        or not isinstance(row.get("lease_expires_at"), (int, Decimal))
+        or row["lease_expires_at"] > now.timestamp()
+    ):
+        return False
+    await asyncio.to_thread(
+        store.revoke_for_lease,
+        tenant_id=box.org_id, session_id=box.id,
+        lease_generation=box.machine_generation,
+        expected_run_id=previous.provider_session_ref,
+    )
+    if await asyncio.to_thread(store.read_run, previous.provider_session_ref) is not None:
+        return False
+    previous.terminated_at = now
+    return True
+
+
+async def reconcile_expired_host_key(session_factory, ec2, ssm, store, instance_id, *, launch_template):
+    if (launch_template is None or not launch_template.profile_revision
+            or not launch_template.source_revision):
+        return False
+    async with session_factory() as db:
+        instance = await db.get(DevBoxInstance, instance_id)
+        box = await db.scalar(select(DevBox).where(DevBox.id == instance.box_id).with_for_update()) if instance else None
+        if (box is None or box.profile != "crew" or not instance.enrollment_public_key
+                or not await ec2_crew_allowed(db, box.org_id)
+                or not release_image_matches(box, instance, launch_template)
+                or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                      provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
+                                      org_id=box.org_id, deployment_id=box.deployment_id) is None):
+            return False
+        now = datetime.now(UTC)
+        pending = await db.scalar(select(DevBoxDevice.id).where(
+            DevBoxDevice.box_id == box.id, DevBoxDevice.machine_generation == box.machine_generation,
+            DevBoxDevice.enrollment_consumed_at.is_(None), DevBoxDevice.revoked_at.is_(None),
+            DevBoxDevice.enrollment_expires_at > now,
+        ))
+        if pending:
+            return False
+        active = await db.scalar(select(DevBoxAccessSession).where(
+            DevBoxAccessSession.box_id == box.id,
+            DevBoxAccessSession.machine_generation == box.machine_generation,
+            DevBoxAccessSession.terminated_at.is_(None),
+        ))
+        if active is None and box.auth_readiness != "fenced":
+            return False
+        if active is not None and active.expires_at.replace(tzinfo=active.expires_at.tzinfo or UTC) > now:
+            return False
+        try:
+            observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
+        except ValueError:
+            return False
+        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+            return False
+        old_public = instance.enrollment_public_key
+        if active is not None:
+            if not await retire_expired_host_session(db, store, box, now):
+                return False
+            device = await db.get(DevBoxDevice, active.device_id)
+            if device is not None:
+                device.revoked_at = now
+                device.sealed_enrollment = None
+            box.auth_readiness = "fenced"
+            instance.readiness_class = None
+            await db.commit()
+        command_text = (
+            f"set -e; {crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+            " && rm -f /run/adp/crew-ready && systemctl stop adp-crew-host.service"
+            " && python3 /opt/adp/crew/write_enrollment.py --rotate-key "
+            f"{hashlib.sha256(old_public).hexdigest()}"
+            f" && {crew_key_command()}"
+        )
+        command = await asyncio.to_thread(
+            ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
+            Parameters={"commands": [command_text]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
+        )
+        try:
+            async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
+                while True:
+                    try:
+                        result = await asyncio.to_thread(
+                            ssm.get_command_invocation, CommandId=command["Command"]["CommandId"],
+                            InstanceId=instance.provider_instance_id,
+                        )
+                    except ClientError as error:
+                        if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
+                            raise
+                    else:
+                        if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
+                            break
+                    await asyncio.sleep(ATTESTATION_POLL_SECONDS)
+        except TimeoutError:
+            return False
+        output = result.get("StandardOutputContent", "")
+        if (result.get("Status") != "Success" or not output.startswith("crew-profile-ok\n")
+                or not output.endswith("crew-key-ok\n")):
+            return False
+        new_public = output[len("crew-profile-ok\n"):-len("crew-key-ok\n")]
+        if (not 512 <= len(new_public) <= 2048 or not new_public.startswith("-----BEGIN PUBLIC KEY-----\n")
+                or not new_public.endswith("-----END PUBLIC KEY-----\n")
+                or new_public.encode("ascii") == old_public):
+            return False
+        await db.refresh(box)
+        await db.refresh(instance)
+        if (instance.enrollment_public_key != old_public
+                or not await ec2_crew_allowed(db, box.org_id)
+                or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                      provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
+                                      org_id=box.org_id, deployment_id=box.deployment_id) is None):
+            return False
+        instance.enrollment_public_key = new_public.encode("ascii")
+        box.auth_readiness = "pending"
+        await db.commit()
+        return True
+
+
+async def reconcile_revoked_host_ingress(session_factory, ec2, ssm, store, instance_id, *, launch_template):
+    if not launch_template or not launch_template.profile_revision or not launch_template.source_revision:
+        return False
+    async with session_factory() as db:
+        instance = await db.get(DevBoxInstance, instance_id)
+        box = await db.scalar(select(DevBox).where(DevBox.id == instance.box_id).with_for_update()) if instance else None
+        if (box is None or box.profile != "crew" or box.status != "running" or box.desired_state != "running"
+                or box.auth_readiness != "fenced" or instance.readiness_class == "host_fenced"
+                or instance.machine_generation != box.machine_generation
+                or not instance.provider_instance_id or not release_image_matches(box, instance, launch_template)):
+            return False
+        policy = await db.scalar(select(DevBoxPolicy.enabled).where(
+            DevBoxPolicy.org_id == box.org_id, DevBoxPolicy.deployment_id == box.deployment_id,
+        ))
+        revoked = await db.scalar(select(TenantMembership.id).where(
+            TenantMembership.tenant_id == box.org_id, TenantMembership.user_id == box.user_id,
+            TenantMembership.revoked_at.is_not(None),
+        ))
+        if policy and revoked is None and await ec2_crew_allowed(db, box.org_id):
+            return False
+        active = await db.scalar(select(DevBoxAccessSession.id).where(
+            DevBoxAccessSession.box_id == box.id, DevBoxAccessSession.machine_generation == box.machine_generation,
+            DevBoxAccessSession.terminated_at.is_(None),
+        ))
+        session = await db.scalar(select(DevBoxAccessSession).where(
+            DevBoxAccessSession.box_id == box.id, DevBoxAccessSession.machine_generation == box.machine_generation,
+            DevBoxAccessSession.terminated_at.is_not(None),
+        ).order_by(DevBoxAccessSession.terminated_at.desc()).limit(1))
+        if active or session is None or not session.provider_session_ref:
+            return False
+        device = await db.get(DevBoxDevice, session.device_id)
+        if device is None or device.revoked_at is None:
+            return False
+        try:
+            if await asyncio.to_thread(store.read_run, session.provider_session_ref) is not None:
+                return False
+            observed = await asyncio.to_thread(
+                owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box),
+            )
+        except (ValueError, OSError, BotoCoreError, ClientError, RuntimeError):
+            return False
+        if observed.get("State", {}).get("Name") != "running" or observed.get("ImageId") != launch_template.image_id:
+            return False
+        run_digest = hashlib.sha256(session.provider_session_ref.encode()).hexdigest()
+        check = (
+            "import hashlib,json,os,stat,sys; "
+            "path='/run/adp/crew-host.json'; "
+            "descriptor=os.open(path,os.O_RDONLY|os.O_NOFOLLOW); "
+            "observed=os.fstat(descriptor); "
+            "safe=stat.S_ISREG(observed.st_mode) and observed.st_uid==0 and not observed.st_mode&0o022; "
+            "safe or sys.exit(1); "
+            "authority=json.load(os.fdopen(descriptor)); "
+            "sys.exit(hashlib.sha256(authority['run_id'].encode()).hexdigest()!=sys.argv[1] "
+            "or authority['lease_generation']!=int(sys.argv[2]))"
+        )
+        command_text = (
+            f"set -e; {crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+            " && if test -f /run/adp/crew-host.json; then "
+            f"python3 -c {shlex.quote(check)} {run_digest} {box.machine_generation}"
+            " && rm -f /run/adp/crew-ready && systemctl stop adp-crew-host.service; "
+            "else test ! -e /run/adp/crew-ready && ! systemctl is-active --quiet adp-crew-host.service; fi"
+        )
+        try:
+            command = await asyncio.to_thread(
+                ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
+                Parameters={"commands": [command_text]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
+            )
+            async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
+                while True:
+                    try:
+                        result = await asyncio.to_thread(
+                            ssm.get_command_invocation, CommandId=command["Command"]["CommandId"],
+                            InstanceId=instance.provider_instance_id,
+                        )
+                    except ClientError as error:
+                        if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
+                            raise
+                    else:
+                        if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
+                            break
+                    await asyncio.sleep(ATTESTATION_POLL_SECONDS)
+        except (TimeoutError, OSError, BotoCoreError, ClientError):
+            return False
+        if result.get("Status") != "Success":
+            return False
+        await db.refresh(box)
+        await db.refresh(instance)
+        if (box.auth_readiness != "fenced" or box.machine_generation != instance.machine_generation
+                or instance.provider_instance_id != observed["InstanceId"]):
+            return False
+        instance.readiness_class = "host_fenced"
+        await db.commit()
+        return True
+
+
+async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id, *, launch_template=None):
     async with session_factory() as db:
         pending = await db.get(DevBoxDevice, device_id)
         if pending is None:
@@ -82,7 +512,7 @@ async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id):
         box = await db.scalar(
             select(DevBox).where(DevBox.id == pending.box_id).with_for_update()
         )
-        if box is None:
+        if box is None or not await ec2_crew_allowed(db, box.org_id):
             return None
         device = await db.scalar(
             select(DevBoxDevice)
@@ -117,9 +547,14 @@ async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id):
             org_id=device.org_id,
             deployment_id=device.deployment_id,
         )
-        if instance is None or instance.id != device.instance_id:
+        if (instance is None or instance.id != device.instance_id
+                or not release_image_matches(box, instance, launch_template)):
             return None
-        if not await attest_host(ec2, ssm, box, instance, device):
+        if launch_template and launch_template.profile_revision:
+            if not device.sealed_enrollment or not await deliver_sealed_enrollment(
+                    db, ec2, ssm, box, instance, device, device.sealed_enrollment, launch_template=launch_template):
+                return None
+        if not await attest_release_host(ec2, ssm, box, instance, device, launch_template):
             return None
         await db.refresh(device)
         now = datetime.now(UTC)
@@ -141,6 +576,10 @@ async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id):
             is None
         ):
             return None
+        if not await retire_expired_host_session(db, store, box, now):
+            return None
+        if not await ec2_crew_allowed(db, box.org_id):
+            return None
         lease_expiry = int((now + timedelta(minutes=5)).timestamp())
         run_id = await asyncio.to_thread(
             store.mint,
@@ -152,10 +591,13 @@ async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id):
             target_kind="ec2-instance",
             target_ref=instance.provider_instance_id,
             deployment_id=box.deployment_id,
+            provisioning=bool(launch_template and launch_template.profile_revision),
             now=int(now.timestamp()),
         )
         device.enrollment_consumed_at = now
-        box.auth_readiness = "ready"
+        device.sealed_enrollment = None
+        box.auth_readiness = "pending" if launch_template and launch_template.profile_revision else "ready"
+        instance.readiness_class = None
         db.add(
             DevBoxAccessSession(
                 box_id=box.id,
@@ -183,7 +625,7 @@ async def reconcile_enrollment(session_factory, ec2, ssm, store, device_id):
         return run_id
 
 
-async def renew_host_run(session_factory, ec2, ssm, store, access_session_id):
+async def renew_host_run(session_factory, ec2, ssm, store, access_session_id, *, launch_template=None):
     async with session_factory() as db:
         existing = await db.get(DevBoxAccessSession, access_session_id)
         if existing is None:
@@ -191,7 +633,7 @@ async def renew_host_run(session_factory, ec2, ssm, store, access_session_id):
         box = await db.scalar(
             select(DevBox).where(DevBox.id == existing.box_id).with_for_update()
         )
-        if box is None:
+        if box is None or not await ec2_crew_allowed(db, box.org_id):
             return False
         session = await db.scalar(
             select(DevBoxAccessSession)
@@ -226,7 +668,8 @@ async def renew_host_run(session_factory, ec2, ssm, store, access_session_id):
         if (
             current is None
             or current.id != device.instance_id
-            or not await attest_host(ec2, ssm, box, current, device)
+            or not release_image_matches(box, current, launch_template)
+            or not await attest_release_host(ec2, ssm, box, current, device, launch_template)
         ):
             return False
         now = datetime.now(UTC)
@@ -244,6 +687,8 @@ async def renew_host_run(session_factory, ec2, ssm, store, access_session_id):
             )
             is None
         ):
+            return False
+        if not await ec2_crew_allowed(db, box.org_id):
             return False
         new_expiry = now + timedelta(minutes=5)
         await asyncio.to_thread(

@@ -157,3 +157,11 @@ def test_release_artifact_includes_runtime_adapter_and_is_verified_before_receip
     assert steps[2]["run"].index("DEV_BOX_MODULE_SHA256") < steps[2]["run"].index("release.py --from-env")
     assert "adp-cred assume" in steps[4]["run"] and "runtime.py" in steps[4]["run"]
     assert "dev-box-runtime-receipt.json" in steps[5]["run"]
+
+
+def test_dashboard_profile_revision_is_release_input_before_image_verification():
+    workflow = yaml.safe_load((WORKFLOWS / "dev-box-deploy.yml").read_text())
+    steps = workflow["jobs"]["deploy"]["steps"]
+    assert steps[2]["env"]["DEV_BOX_CREW_PROFILE_REVISION"] == "${{ vars.ADP_DEV_BOX_CREW_PROFILE_REVISION || '' }}"
+    assert "release.py --from-env" in steps[2]["run"]
+    assert "runtime.py" in steps[4]["run"]

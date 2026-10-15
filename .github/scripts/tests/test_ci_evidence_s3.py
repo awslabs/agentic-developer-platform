@@ -226,10 +226,6 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
     # These transports have authenticated runtime readers or restore consumers.
     # Remove an exception only together with its reader migration and rollout.
     handoffs = {
-        'agent-context-deploy.yml': {
-            'adp-deployment-context-${{ github.run_attempt }}',
-            'adp-release-knowledge-door-${{ github.run_attempt }}',
-        },
         'dev-box-deploy.yml': {
             'adp-deployment-context-dev-box-deploy.yml-${{ github.run_attempt }}',
             'adp-release-dev-box-${{ github.run_attempt }}',

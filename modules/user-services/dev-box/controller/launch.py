@@ -1,6 +1,7 @@
 """Reconcile admitted setup operations without replaying an uncertain launch."""
 
 import asyncio
+import ipaddress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -28,6 +29,8 @@ class LaunchTemplate:
     instance_size: str | None = None
     disk_gb: int | None = None
     kms_key_arn: str | None = None
+    profile_revision: str | None = None
+    source_revision: str | None = None
 
 
 def ownership_tags(box, operation):
@@ -38,6 +41,20 @@ def ownership_tags(box, operation):
         "adp:box-id": box.id,
         "adp:generation": str(operation.machine_generation),
     }
+
+
+def private_host_address(observed):
+    try:
+        address = ipaddress.IPv4Address(observed.get("PrivateIpAddress"))
+    except (ipaddress.AddressValueError, TypeError):
+        return None
+    if any(address in network for network in (
+        ipaddress.IPv4Network("10.0.0.0/8"),
+        ipaddress.IPv4Network("172.16.0.0/12"),
+        ipaddress.IPv4Network("192.168.0.0/16"),
+    )):
+        return str(address)
+    return None
 
 
 def inventory(ec2, operation, tags):
@@ -175,6 +192,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         if observed and not eligibility:
             current_instance.provider_instance_id = observed["InstanceId"]
             current_instance.availability_zone = observed.get("Placement", {}).get("AvailabilityZone")
+            current_instance.private_address = private_host_address(observed)
             current_instance.observed_state = observed["State"]["Name"]
             current.provider_request_ref = observed["InstanceId"]
             if not error:

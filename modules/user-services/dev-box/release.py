@@ -23,7 +23,7 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
         "private_subnet_id", "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
         "deployment_id", "kms_key_arn", "dashboard_enabled",
     }
-    if not required.issubset(dispatch) or set(dispatch) - (required | {"run_table_arn", "gateway_execute_arn"}):
+    if not required.issubset(dispatch) or set(dispatch) - (required | {"run_table_arn", "gateway_execute_arn", "crew_profile_revision"}):
         raise ValueError("missing or unexpected release context")
     source = _matches(dispatch["adp_source_revision"], r"[0-9a-f]{40}", "source revision")
     definition = _matches(dispatch["adp_definition_revision"], r"[0-9a-f]{40}", "definition revision")
@@ -48,6 +48,11 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
     kms_key = _matches(dispatch["kms_key_arn"], r"arn:aws:kms:[a-z]{2}-[a-z]+-[0-9]:[0-9]{12}:key/[0-9a-f-]{36}", "KMS key")
     if dispatch["dashboard_enabled"] not in (True, False) or type(dispatch["dashboard_enabled"]) is not bool:
         raise ValueError("invalid dashboard policy")
+    profile_revision = dispatch.get("crew_profile_revision")
+    if profile_revision:
+        profile_revision = _matches(profile_revision, r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", "Crew profile revision")
+    elif dispatch["dashboard_enabled"] or profile_revision not in (None, ""):
+        raise ValueError("approved Crew profile revision required for dashboard")
     disk = dispatch["workspace_disk_gb"]
     allowed_sizes = dispatch["allowed_sizes"]
     if not isinstance(allowed_sizes, list) or not allowed_sizes or any(
@@ -87,6 +92,8 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
         "dashboard_enabled": dispatch["dashboard_enabled"],
         "controller_status": "absent",
     }
+    if profile_revision:
+        manifest["crew_profile_revision"] = profile_revision
     run_table_arn = dispatch.get("run_table_arn", "")
     if run_table_arn:
         manifest["run_table_arn"] = _matches(
@@ -122,7 +129,7 @@ def main() -> None:
               "customer_account_id", "environment", "region", "image_id", "image_revision",
               "template_revision", "instance_size", "workspace_disk_gb", "allowed_sizes", "max_disk_gb", "infra_sha256", "module_sha256", "private_subnet_id",
               "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
-              "deployment_id", "kms_key_arn", "dashboard_enabled", "run_table_arn", "gateway_execute_arn")
+              "deployment_id", "kms_key_arn", "dashboard_enabled", "run_table_arn", "gateway_execute_arn", "crew_profile_revision")
     dispatch = ({field: os.environ.get("DEV_BOX_" + field.upper(), "") for field in fields}
                 if arguments.from_env else json.loads(arguments.dispatch.read_text()))
     if arguments.from_env:

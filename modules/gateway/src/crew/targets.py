@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -11,8 +12,11 @@ from typing import Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select, update
 
+from src.cloud_desktop.host_identity import current_host
 from src.crew.inventory import CrewExecutorInventory, CrewLeaseFencedError
 from src.shared.models.crew_executor import CrewExecutor
+from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxDevice, DevBoxInstance
+from src.shared.models.organization import Organization
 
 TargetKind = Literal["eks-pod", "ec2-instance"]
 
@@ -70,6 +74,8 @@ class ResolvedCrewTarget:
     endpoint: str
     lease: CrewLease
     health: str
+    host_run_id: str | None = None
+    host_instance_ref: str | None = None
 
 
 class CrewTargetResolver(Protocol):
@@ -174,3 +180,168 @@ class EksPodTarget:
                 .values(state="ending", lease_generation=None, lease_expires_at=None)
             )
             return result.rowcount == 1
+
+
+class Ec2InstanceTarget:
+    def __init__(self, inventory: CrewExecutorInventory, lease_table, *, deployment_id: str):
+        self.inventory = inventory
+        self.lease_table = lease_table
+        self.deployment_id = deployment_id
+
+    async def resolve(self, owner: CrewOwner, *, now: int) -> ResolvedCrewTarget:
+        if not owner.tenant_id or not owner.user_id or not self.deployment_id:
+            raise CrewLeaseFencedError("lease_fenced")
+        item = await asyncio.to_thread(
+            self.lease_table.get_item,
+            Key={"PK": f"crew#{owner.tenant_id}#{owner.user_id}", "SK": "executor"},
+            ConsistentRead=True,
+        )
+        row = item.get("Item")
+        if not row:
+            raise CrewTargetMissingError("crew_target_missing")
+        if row.get("tenantId") != owner.tenant_id or row.get("ownerUserId") != owner.user_id or row.get("crewLeaseState") != "ready":
+            raise CrewLeaseFencedError("lease_fenced")
+        try:
+            lease = CrewLease.model_validate(row.get("crewLease"))
+        except ValidationError:
+            raise CrewLeaseFencedError("lease_fenced") from None
+        if lease.tenant_id != owner.tenant_id or lease.user_id != owner.user_id or lease.target_kind != "ec2-instance" or lease.expires_at <= now:
+            raise CrewLeaseFencedError("lease_fenced")
+        async with self.inventory.session_factory() as session:
+            settings = await session.scalar(select(Organization.settings).where(Organization.id == owner.tenant_id))
+            if not isinstance(settings, dict):
+                raise CrewLeaseFencedError("lease_fenced")
+            try:
+                policy = CrewTargetPolicy.from_tenant_settings(settings)
+            except (TypeError, ValidationError):
+                raise CrewLeaseFencedError("lease_fenced") from None
+            if "ec2-instance" not in policy.allowed_targets:
+                raise CrewLeaseFencedError("lease_fenced")
+            executor = await session.scalar(
+                select(CrewExecutor).where(
+                    CrewExecutor.tenant_id == owner.tenant_id,
+                    CrewExecutor.user_id == owner.user_id,
+                    CrewExecutor.target_kind == "ec2-instance",
+                    CrewExecutor.state == "ready",
+                    CrewExecutor.generation == lease.generation,
+                    CrewExecutor.lease_generation == lease.generation,
+                    CrewExecutor.lease_expires_at > now,
+                )
+            )
+            if not executor or not executor.dev_box_id or lease.target_ref != executor.dev_box_id:
+                raise CrewLeaseFencedError("lease_fenced")
+            box = await session.scalar(
+                select(DevBox).where(
+                    DevBox.id == executor.dev_box_id,
+                    DevBox.user_id == owner.user_id,
+                    DevBox.org_id == owner.tenant_id,
+                    DevBox.deployment_id == self.deployment_id,
+                    DevBox.profile == "crew",
+                    DevBox.status == "running",
+                    DevBox.desired_state == "running",
+                    DevBox.observed_state == "running",
+                    DevBox.auth_readiness == "ready",
+                    DevBox.machine_generation == executor.generation,
+                )
+            )
+            if not box:
+                raise CrewLeaseFencedError("lease_fenced")
+            instance = await session.scalar(
+                select(DevBoxInstance).where(
+                    DevBoxInstance.box_id == box.id,
+                    DevBoxInstance.user_id == owner.user_id,
+                    DevBoxInstance.org_id == owner.tenant_id,
+                    DevBoxInstance.deployment_id == self.deployment_id,
+                    DevBoxInstance.machine_generation == box.machine_generation,
+                    DevBoxInstance.observed_state == "running",
+                    DevBoxInstance.readiness_class == "crew_ready",
+                )
+            )
+            active = await session.scalar(
+                select(DevBoxAccessSession)
+                .join(DevBoxDevice, DevBoxDevice.id == DevBoxAccessSession.device_id)
+                .where(
+                    DevBoxDevice.revoked_at.is_(None),
+                    DevBoxDevice.machine_generation == box.machine_generation,
+                    DevBoxAccessSession.provider_session_ref.is_not(None),
+                    DevBoxAccessSession.box_id == box.id,
+                    DevBoxAccessSession.user_id == owner.user_id,
+                    DevBoxAccessSession.org_id == owner.tenant_id,
+                    DevBoxAccessSession.deployment_id == self.deployment_id,
+                    DevBoxAccessSession.machine_generation == box.machine_generation,
+                    DevBoxAccessSession.terminated_at.is_(None),
+                    DevBoxAccessSession.expires_at > datetime.fromtimestamp(now, UTC),
+                )
+            )
+            if not instance or not instance.provider_instance_id or not active:
+                raise CrewLeaseFencedError("lease_fenced")
+            host = await current_host(
+                session,
+                box_id=box.id,
+                generation=box.machine_generation,
+                provider_instance_id=instance.provider_instance_id,
+                user_id=owner.user_id,
+                org_id=owner.tenant_id,
+                deployment_id=self.deployment_id,
+                run_id=active.provider_session_ref,
+            )
+            if host is None or host.id != instance.id:
+                raise CrewLeaseFencedError("lease_fenced")
+        try:
+            address = ipaddress.IPv4Address(instance.private_address)
+        except ipaddress.AddressValueError:
+            raise CrewLeaseFencedError("lease_fenced") from None
+        if not any(
+            address in network
+            for network in (
+                ipaddress.IPv4Network("10.0.0.0/8"),
+                ipaddress.IPv4Network("172.16.0.0/12"),
+                ipaddress.IPv4Network("192.168.0.0/16"),
+            )
+        ):
+            raise CrewLeaseFencedError("lease_fenced")
+        endpoint = f"https://{address}:8443"
+        if lease.endpoint != endpoint:
+            raise CrewLeaseFencedError("lease_fenced")
+        return ResolvedCrewTarget(
+            endpoint=endpoint,
+            lease=lease,
+            health="ready",
+            host_run_id=active.provider_session_ref,
+            host_instance_ref=instance.provider_instance_id,
+        )
+
+
+class OwnerTargetResolver:
+    def __init__(self, inventory: CrewExecutorInventory, lease_table, *, deployment_id: str):
+        self.inventory = inventory
+        self.pod = EksPodTarget(inventory, lease_table)
+        self.host = Ec2InstanceTarget(inventory, lease_table, deployment_id=deployment_id)
+
+    async def _target_kind(self, owner: CrewOwner) -> str | None:
+        async with self.inventory.session_factory() as session:
+            return await session.scalar(
+                select(CrewExecutor.target_kind).where(
+                    CrewExecutor.tenant_id == owner.tenant_id,
+                    CrewExecutor.user_id == owner.user_id,
+                    CrewExecutor.state != "deleted",
+                )
+            )
+
+    async def resolve(self, owner: CrewOwner, *, now: int) -> ResolvedCrewTarget:
+        kind = await self._target_kind(owner)
+        if kind == "ec2-instance":
+            return await self.host.resolve(owner, now=now)
+        if kind == "eks-pod":
+            return await self.pod.resolve(owner, now=now)
+        raise CrewTargetMissingError("crew_target_missing")
+
+    async def ensure(self, owner: CrewOwner) -> CrewExecutor:
+        if await self._target_kind(owner) == "ec2-instance":
+            raise CrewLeaseFencedError("target_not_allowed")
+        return await self.pod.ensure(owner)
+
+    async def end(self, owner: CrewOwner, *, generation: int) -> bool:
+        if await self._target_kind(owner) == "ec2-instance":
+            raise CrewLeaseFencedError("target_not_allowed")
+        return await self.pod.end(owner, generation=generation)

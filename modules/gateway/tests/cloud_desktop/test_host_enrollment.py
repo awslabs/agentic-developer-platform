@@ -1,9 +1,15 @@
 """Reject copied or out-of-scope EC2 enrollment before creating a run."""
 
+import base64
 import hashlib
+import json
+import os
+import shlex
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import boto3
 import pytest
@@ -11,22 +17,34 @@ from moto import mock_aws
 from sqlalchemy import func, select
 
 from src.agentauth.chat_crew_run import CrewRunStore
+from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxDevice, DevBoxInstance
+from src.shared.models.organization import Organization
 from tests.cloud_desktop.test_routes import client, context
 
 pytest_plugins = ("tests.cloud_desktop.test_routes",)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
-from controller.identity import reconcile_enrollment  # noqa: E402
+from controller.identity import (  # noqa: E402
+    crew_key_command,
+    crew_profile_command,
+    deliver_sealed_enrollment,
+    reconcile_enrollment,
+    reconcile_expired_host_key,
+    reconcile_host_key,
+    renew_host_run,
+)
+from image.write_enrollment import generate_key  # noqa: E402
 
 
 class Instance:
-    def __init__(self, *, instance_id="i-0123456789abcdef0", owner="alice", org="one", box_id="host-box", generation=1):
+    def __init__(self, *, instance_id="i-0123456789abcdef0", owner="alice", org="one", box_id="host-box", generation=1, image_id=None):
         self.instance_id = instance_id
         self.owner = owner
         self.org = org
         self.box_id = box_id
         self.generation = generation
+        self.image_id = image_id
 
     def describe_instances(self, **arguments):
         assert arguments["InstanceIds"] == ["i-0123456789abcdef0"]
@@ -43,6 +61,7 @@ class Instance:
                     "Instances": [
                         {
                             "InstanceId": self.instance_id,
+                            "ImageId": self.image_id,
                             "State": {"Name": "running"},
                             "Tags": [{"Key": key, "Value": value} for key, value in tags.items()],
                         }
@@ -53,22 +72,43 @@ class Instance:
 
 
 class InstanceProof:
-    def __init__(self, *, challenge_digest, public_key_digest="a" * 64):
+    def __init__(self, *, challenge_digest, public_key_digest="a" * 64, profile_proof=None, status="Success"):
         self.challenge_digest = challenge_digest
         self.public_key_digest = public_key_digest
+        self.profile_proof = profile_proof
+        self.status = status
         self.requests = 0
+        self.deliveries = 0
 
     def send_command(self, **arguments):
-        self.requests += 1
         assert arguments["InstanceIds"] == ["i-0123456789abcdef0"]
+        commands = arguments["Parameters"]["commands"]
+        if "write_enrollment.py --sealed" in commands[0]:
+            self.deliveries += 1
+            assert len(commands) == 1
+            assert commands[0].startswith("set -e; test ")
+            assert "&& sha256sum /run/adp/dev-box-enrollment /run/adp/dev-box-public-key" in commands[0]
+            return {"Command": {"CommandId": "sealed-command"}}
+        self.requests += 1
+        assert commands[0] == "sha256sum /run/adp/dev-box-enrollment /run/adp/dev-box-public-key"
+        if self.profile_proof is not None:
+            assert len(commands) == 3
+            assert "profile.json" in commands[1] and "adp-crew-host.service" in commands[1]
+            assert "crew-r1" in commands[1] and "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" in commands[1]
+            assert "dev-box-private-key" in commands[2] and "dev-box-public-key" in commands[2]
+            assert self.challenge_digest not in str(commands)
+        else:
+            assert len(commands) == 1
         return {"Command": {"CommandId": "command"}}
 
     def get_command_invocation(self, **arguments):
-        assert arguments == {"CommandId": "command", "InstanceId": "i-0123456789abcdef0"}
+        assert arguments["InstanceId"] == "i-0123456789abcdef0"
+        assert arguments["CommandId"] in {"command", "sealed-command"}
         return {
-            "Status": "Success",
+            "Status": "Success" if arguments["CommandId"] == "sealed-command" else self.status,
             "StandardOutputContent": (
                 f"{self.challenge_digest}  /run/adp/dev-box-enrollment\n{self.public_key_digest}  /run/adp/dev-box-public-key\n"
+                + (self.profile_proof or "" if arguments["CommandId"] == "command" else "")
             ),
         }
 
@@ -89,6 +129,61 @@ class DelayedInstanceProof(InstanceProof):
         result = super().get_command_invocation(**arguments)
         result["Status"] = status
         return result
+
+
+class SealedDeliveryProof:
+    def __init__(self, challenge_digest, public_key_digest, ciphertext, *, status="Success"):
+        self.challenge_digest = challenge_digest
+        self.public_key_digest = public_key_digest
+        self.ciphertext = ciphertext
+        self.status = status
+        self.requests = 0
+
+    def send_command(self, **arguments):
+        self.requests += 1
+        assert arguments["InstanceIds"] == ["i-0123456789abcdef0"]
+        assert arguments["CloudWatchOutputConfig"] == {"CloudWatchOutputEnabled": False}
+        commands = arguments["Parameters"]["commands"]
+        assert len(commands) == 1
+        assert commands[0].startswith("set -e; test ")
+        assert base64.b64encode(self.ciphertext).decode() in commands[0]
+        assert self.public_key_digest in commands[0]
+        assert "write_enrollment.py --sealed" in commands[0]
+        assert self.challenge_digest not in str(commands)
+        assert "&& sha256sum /run/adp/dev-box-enrollment /run/adp/dev-box-public-key" in commands[0]
+        return {"Command": {"CommandId": "sealed-command"}}
+
+    def get_command_invocation(self, **arguments):
+        assert arguments == {"CommandId": "sealed-command", "InstanceId": "i-0123456789abcdef0"}
+        return {
+            "Status": self.status,
+            "StandardOutputContent": (
+                f"{self.challenge_digest}  /run/adp/dev-box-enrollment\n{self.public_key_digest}  /run/adp/dev-box-public-key\n"
+            ),
+        }
+
+
+class HostKeyProof:
+    def __init__(self, public_key, *, status="Success"):
+        self.public_key = public_key
+        self.status = status
+        self.requests = 0
+
+    def send_command(self, **arguments):
+        self.requests += 1
+        assert arguments["InstanceIds"] == ["i-0123456789abcdef0"]
+        assert arguments["CloudWatchOutputConfig"] == {"CloudWatchOutputEnabled": False}
+        commands = arguments["Parameters"]["commands"]
+        assert len(commands) == 3
+        assert "profile.json" in commands[0]
+        assert commands[1] == "python3 /opt/adp/crew/write_enrollment.py --generate-key"
+        assert "dev-box-private-key" in commands[2]
+        assert self.public_key not in str(commands).encode()
+        return {"Command": {"CommandId": "host-key-command"}}
+
+    def get_command_invocation(self, **arguments):
+        assert arguments == {"CommandId": "host-key-command", "InstanceId": "i-0123456789abcdef0"}
+        return {"Status": self.status, "StandardOutputContent": f"crew-profile-ok\n{self.public_key.decode()}crew-key-ok\n"}
 
 
 @pytest.fixture
@@ -126,7 +221,485 @@ async def approved(database):
     url = "/cloud-desktops/host-box/host-enrollment"
     response = client(database, context("alice-sub")).post(url, json={"public_key_digest": "a" * 64})
     assert response.status_code == 201
+    async with database() as db:
+        device = await db.get(DevBoxDevice, response.json()["device_id"])
+        device.sealed_enrollment = b"synthetic ciphertext".ljust(384, b"x")
+        await db.commit()
     return database, response.json(), url
+
+
+@pytest.mark.asyncio
+async def test_approval_denies_changed_observed_key_before_issuing_challenge(approved):
+    factory, prior, url = approved
+    observed_key = b"newly observed host public key"
+    observed_digest = hashlib.sha256(observed_key).hexdigest()
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.enrollment_public_key = observed_key
+        old_device = await db.get(DevBoxDevice, prior["device_id"])
+        old_device.revoked_at = datetime.now(UTC)
+        await db.commit()
+    owner_client = client(factory, context("alice-sub"))
+    assert owner_client.post(url, json={"public_key_digest": "a" * 64}).status_code == 409
+    assert client(factory, context("other-sub", "two")).post(url, json={"public_key_digest": observed_digest}).status_code == 404
+    accepted = owner_client.post(url, json={"public_key_digest": observed_digest})
+    assert accepted.status_code == 201
+    async with factory() as db:
+        new_device = await db.get(DevBoxDevice, accepted.json()["device_id"])
+        assert new_device.public_key_digest == observed_digest
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"crew": {"allowed_targets": ["eks-pod"]}},
+        {"crew": {"allowed_targets": ["unsupported"]}},
+        {},
+    ],
+)
+async def test_revoked_ec2_policy_denies_owner_and_controller_enrollment(approved, run_store, settings):
+    factory, approval, url = approved
+    async with factory() as db:
+        organization = await db.get(Organization, "one")
+        organization.settings = settings
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.enrollment_public_key = b"observed key"
+        await db.commit()
+    http = client(factory, context("alice-sub"))
+    assert http.get("/cloud-desktops/host-box/host-enrollment-key").status_code == 403
+    assert http.post(url, json={"public_key_digest": "a" * 64}).status_code == 403
+    sealed = f"{url}/{approval['device_id']}/sealed"
+    assert http.post(sealed, json={"ciphertext_b64": base64.b64encode(b"x" * 384).decode()}).status_code == 403
+    proof = InstanceProof(challenge_digest=hashlib.sha256(approval["challenge"].encode()).hexdigest())
+    assert await reconcile_enrollment(factory, Instance(), proof, run_store, approval["device_id"]) is None
+    assert proof.requests == 0
+    async with factory() as db:
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        assert device.enrollment_consumed_at is None
+
+
+@pytest.mark.asyncio
+async def test_owned_controller_key_readback_unlocks_private_owner_lookup(approved, tmp_path):
+    from controller.launch import LaunchTemplate
+
+    factory, _, _ = approved
+    public_key = generate_key(root=tmp_path / "adp", trusted_uid=os.getuid())
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    proof = HostKeyProof(public_key)
+    url = "/cloud-desktops/host-box/host-enrollment-key"
+    assert client(factory, context("alice-sub")).get(url).status_code == 409
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        await db.commit()
+        assert await reconcile_host_key(factory, Instance(image_id="ami-approved"), proof, instance.id, launch_template=template)
+        assert proof.requests == 1
+        assert not await reconcile_host_key(factory, Instance(image_id="ami-approved"), proof, instance.id, launch_template=template)
+        assert proof.requests == 1
+    response = client(factory, context("alice-sub")).get(url)
+    assert response.status_code == 200 and response.json()["public_key_digest"] == hashlib.sha256(public_key).hexdigest()
+    assert client(factory, context("other-sub", "two")).get(url).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_controller_tick_observes_pending_crew_host_key(approved, run_store, monkeypatch):
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once
+
+    factory, _, _ = approved
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    observed = []
+
+    async def record_key(_factory, _ec2, _ssm, instance_id, *, launch_template):
+        observed.append((instance_id, launch_template.profile_revision))
+
+    async def ignore_pending(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("controller.worker.reconcile_host_key", record_key)
+    monkeypatch.setattr("controller.worker.reconcile_enrollment", ignore_pending)
+    assert (
+        await scan_once(factory, Instance(), InstanceProof(challenge_digest="unused"), "test-deployment", template, "worker", run_store=run_store)
+        == 1
+    )
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+    assert observed == [(instance.id, "crew-r1")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", ["foreign_provider", "image_mismatch", "failed_command"])
+async def test_host_key_readback_denies_unverified_or_failed_proof(approved, tmp_path, denial):
+    from controller.launch import LaunchTemplate
+
+    factory, _, _ = approved
+    public_key = generate_key(root=tmp_path / "adp", trusted_uid=os.getuid())
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    proof = HostKeyProof(public_key, status="Failed" if denial == "failed_command" else "Success")
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-other" if denial == "image_mismatch" else "ami-approved"
+        await db.commit()
+        assert not await reconcile_host_key(
+            factory,
+            Instance(owner="other" if denial == "foreign_provider" else "alice", image_id="ami-approved"),
+            proof,
+            instance.id,
+            launch_template=template,
+        )
+        assert proof.requests == (1 if denial == "failed_command" else 0)
+    assert client(factory, context("alice-sub")).get("/cloud-desktops/host-box/host-enrollment-key").status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_current_owner_can_fetch_host_key_and_submit_only_sealed_input(approved):
+    factory, approval, url = approved
+    public_key = b"synthetic guest public key\n"
+    digest = hashlib.sha256(public_key).hexdigest()
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.enrollment_public_key = public_key
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        device.public_key_digest = digest
+        device.sealed_enrollment = None
+        await db.commit()
+    key_url = "/cloud-desktops/host-box/host-enrollment-key"
+    owner_client = client(factory, context("alice-sub"))
+    response = owner_client.get(key_url)
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"public_key_b64": base64.b64encode(public_key).decode(), "public_key_digest": digest, "generation": 1}
+    assert client(factory, context("other-sub", "two")).get(key_url).status_code == 404
+    sealed_url = f"{url}/{approval['device_id']}/sealed"
+    payload = {"ciphertext_b64": base64.b64encode(b"x" * 384).decode()}
+    assert client(factory, context("other-sub", "two")).post(sealed_url, json=payload).status_code == 404
+    assert owner_client.post(sealed_url, json={"ciphertext_b64": "!" * 512}).status_code == 422
+    assert owner_client.post(sealed_url, json={**payload, "challenge": approval["challenge"]}).status_code == 422
+    delivered = owner_client.post(sealed_url, json=payload)
+    assert delivered.status_code == 202 and delivered.json() == {"status": "pending"}
+    assert delivered.headers["Cache-Control"] == "no-store"
+    assert owner_client.post(sealed_url, json=payload).status_code == 202
+    assert owner_client.post(sealed_url, json={"ciphertext_b64": base64.b64encode(b"y" * 384).decode()}).status_code == 409
+    async with factory() as db:
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        assert device.sealed_enrollment == b"x" * 384
+        assert device.enrollment_digest != approval["challenge"]
+        device.public_key_digest = "f" * 64
+        await db.commit()
+    assert owner_client.post(sealed_url, json=payload).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_authenticated_sealed_submission_prepares_only_the_current_host_run(approved, run_store):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, url = approved
+    public_key = b"synthetic host public key\n"
+    digest = hashlib.sha256(public_key).hexdigest()
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        instance.enrollment_public_key = public_key
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        device.public_key_digest = digest
+        device.sealed_enrollment = None
+        await db.commit()
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    proof = InstanceProof(
+        challenge_digest=hashlib.sha256(approval["challenge"].encode()).hexdigest(),
+        public_key_digest=digest,
+        profile_proof="crew-profile-ok\ncrew-key-ok\n",
+    )
+    provider = Instance(image_id="ami-approved")
+    assert await reconcile_enrollment(factory, provider, proof, run_store, approval["device_id"], launch_template=template) is None
+    assert proof.deliveries == proof.requests == 0 and run_store.table.scan()["Count"] == 0
+    sealed_url = f"{url}/{approval['device_id']}/sealed"
+    sealed_input = {"ciphertext_b64": base64.b64encode(b"synthetic ciphertext".ljust(384, b"x")).decode()}
+    assert client(factory, context("alice-sub")).post(sealed_url, json=sealed_input).status_code == 202
+    run_id = await reconcile_enrollment(factory, provider, proof, run_store, approval["device_id"], launch_template=template)
+    assert run_id and run_store.read_run(run_id)["status"] == "provisioning"
+    assert proof.deliveries == proof.requests == 1
+    async with factory() as db:
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        box = await db.get(DevBox, "host-box")
+        assert device.sealed_enrollment is None and box.auth_readiness == "pending"
+    assert client(factory, context("alice-sub")).post(sealed_url, json=sealed_input).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_expired_host_rotates_only_after_both_registry_and_database_fence(approved, run_store, tmp_path):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, _ = approved
+    old_public = generate_key(root=tmp_path / "old", trusted_uid=os.getuid())
+    replacement = generate_key(root=tmp_path / "replacement", trusted_uid=os.getuid())
+    old_digest = hashlib.sha256(old_public).hexdigest()
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        instance.enrollment_public_key = old_public
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        device.public_key_digest = old_digest
+        await db.commit()
+        instance_id = instance.id
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    first = InstanceProof(
+        challenge_digest=hashlib.sha256(approval["challenge"].encode()).hexdigest(),
+        public_key_digest=old_digest,
+        profile_proof="crew-profile-ok\ncrew-key-ok\n",
+    )
+    run_id = await reconcile_enrollment(factory, Instance(image_id="ami-approved"), first, run_store, approval["device_id"], launch_template=template)
+    assert run_id
+    async with factory() as db:
+        session = await db.scalar(select(DevBoxAccessSession))
+        session.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await db.commit()
+
+    class RotationProof:
+        def __init__(self):
+            self.requests = 0
+            self.status = "Failed"
+
+        def send_command(self, **arguments):
+            self.requests += 1
+            command = arguments["Parameters"]["commands"]
+            assert len(command) == 1 and "rm -f /run/adp/crew-ready" in command[0]
+            assert (
+                command[0].index("rm -f /run/adp/crew-ready")
+                < command[0].index("systemctl stop adp-crew-host.service")
+                < command[0].index("--rotate-key")
+            )
+            assert "systemctl stop adp-crew.service" not in command[0]
+            assert f"--rotate-key {old_digest}" in command[0]
+            assert run_id not in command[0] and approval["challenge"] not in command[0]
+            assert arguments["CloudWatchOutputConfig"] == {"CloudWatchOutputEnabled": False}
+            return {"Command": {"CommandId": "rotate-command"}}
+
+        def get_command_invocation(self, **arguments):
+            assert arguments["CommandId"] == "rotate-command"
+            return {
+                "Status": self.status,
+                "StandardOutputContent": f"crew-profile-ok\n{replacement.decode()}crew-key-ok\n" if self.status == "Success" else "",
+            }
+
+    ssm = RotationProof()
+    provider = Instance(image_id="ami-approved")
+    assert not await reconcile_expired_host_key(factory, provider, ssm, run_store, instance_id, launch_template=template)
+    assert ssm.requests == 0 and run_store.read_run(run_id) is not None
+    row = run_store.read_run(run_id)
+    run_store.table.update_item(
+        Key={"event_id": run_id, "arrived_at": row["arrived_at"]},
+        UpdateExpression="SET lease_expires_at = :expiry",
+        ExpressionAttributeValues={":expiry": int(datetime.now(UTC).timestamp()) - 1},
+    )
+    assert not await reconcile_expired_host_key(factory, provider, ssm, run_store, instance_id, launch_template=template)
+    assert ssm.requests == 1 and run_store.read_run(run_id) is None
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        instance = await db.get(DevBoxInstance, instance_id)
+        session = await db.scalar(select(DevBoxAccessSession))
+        assert box.status == "running" and box.auth_readiness == "fenced"
+        assert instance.enrollment_public_key == old_public and session.terminated_at is not None
+    ssm.status = "Success"
+    assert await reconcile_expired_host_key(factory, provider, ssm, run_store, instance_id, launch_template=template)
+    assert ssm.requests == 2 and run_store.read_run(run_id) is None
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        instance = await db.get(DevBoxInstance, instance_id)
+        session = await db.scalar(select(DevBoxAccessSession))
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        assert box.status == "running" and box.auth_readiness == "pending"
+        assert instance.enrollment_public_key == replacement
+        assert session.terminated_at is not None and device.revoked_at is not None
+    assert not await reconcile_expired_host_key(factory, provider, ssm, run_store, instance_id, launch_template=template)
+    assert ssm.requests == 2
+
+
+@pytest.mark.asyncio
+async def test_local_ssm_sealed_writer_refuses_tampering_even_with_old_matching_digest(approved, tmp_path):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, _ = approved
+    root = tmp_path / "adp"
+    public_key = generate_key(root=root, trusted_uid=os.getuid())
+    digest = hashlib.sha256(public_key).hexdigest()
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        device.public_key_digest = digest
+        await db.commit()
+    encrypted = subprocess.run(
+        [
+            "openssl",
+            "pkeyutl",
+            "-encrypt",
+            "-pubin",
+            "-inkey",
+            str(root / "dev-box-public-key"),
+            "-pkeyopt",
+            "rsa_padding_mode:oaep",
+            "-pkeyopt",
+            "rsa_oaep_md:sha256",
+        ],
+        input=approval["challenge"].encode(),
+        capture_output=True,
+        check=True,
+    ).stdout
+    writer = tmp_path / "local-sealed-writer.py"
+    writer.write_text(
+        "import base64,os,sys\n"
+        "from pathlib import Path\n"
+        "from image.write_enrollment import receive_sealed\n"
+        "receive_sealed(base64.b64decode(sys.stdin.buffer.read(),validate=True),root=Path(sys.argv[1]),trusted_uid=os.getuid())\n"
+    )
+
+    class LocalSsm:
+        def send_command(self, **arguments):
+            assert arguments["CloudWatchOutputConfig"] == {"CloudWatchOutputEnabled": False}
+            commands = arguments["Parameters"]["commands"]
+            assert len(commands) == 1 and approval["challenge"] not in commands[0]
+            command = (
+                commands[0]
+                .replace("/run/adp", str(root))
+                .replace(
+                    "python3 /opt/adp/crew/write_enrollment.py --sealed",
+                    f"python3 {shlex.quote(str(writer))} {shlex.quote(str(root))}",
+                )
+            )
+            executed = subprocess.run(
+                ["bash", "-c", command],
+                capture_output=True,
+                text=True,
+                check=False,
+                env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box")},
+            )
+            self.result = {
+                "Status": "Success" if executed.returncode == 0 else "Failed",
+                "StandardOutputContent": executed.stdout.replace(str(root), "/run/adp"),
+            }
+            return {"Command": {"CommandId": "local-sealed-command"}}
+
+        def get_command_invocation(self, **arguments):
+            assert arguments["CommandId"] == "local-sealed-command"
+            return self.result
+
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    ssm = LocalSsm()
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        instance = await db.scalar(select(DevBoxInstance))
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        assert await deliver_sealed_enrollment(db, Instance(image_id="ami-approved"), ssm, box, instance, device, encrypted, launch_template=template)
+        assert (root / "dev-box-enrollment").read_bytes() == approval["challenge"].encode()
+        assert not await deliver_sealed_enrollment(
+            db, Instance(image_id="ami-approved"), ssm, box, instance, device, encrypted[:-1] + bytes([encrypted[-1] ^ 1]), launch_template=template
+        )
+        assert (root / "dev-box-enrollment").read_bytes() == approval["challenge"].encode()
+
+
+@pytest.mark.asyncio
+async def test_retired_host_or_expired_approval_cannot_submit_sealed_input(approved):
+    factory, approval, url = approved
+    sealed_url = f"{url}/{approval['device_id']}/sealed"
+    payload = {"ciphertext_b64": base64.b64encode(b"x" * 384).decode()}
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.enrollment_public_key = b"synthetic key"
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        device.public_key_digest = hashlib.sha256(instance.enrollment_public_key).hexdigest()
+        device.enrollment_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await db.commit()
+    assert client(factory, context("alice-sub")).post(sealed_url, json=payload).status_code == 409
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        box.machine_generation += 1
+        await db.commit()
+    assert client(factory, context("alice-sub")).get("/cloud-desktops/host-box/host-enrollment-key").status_code == 409
+    assert client(factory, context("alice-sub")).post(sealed_url, json=payload).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_expired_sealed_submission_is_cleared_without_run_registry(approved):
+    from controller.worker import scan_once
+
+    factory, approval, _ = approved
+    async with factory() as db:
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        device.enrollment_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        assert device.sealed_enrollment is not None
+        await db.commit()
+    assert await scan_once(factory, Instance(), InstanceProof(challenge_digest="unused"), "test-deployment", None, "worker") == 0
+    async with factory() as db:
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        assert device.sealed_enrollment is None and device.enrollment_consumed_at is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("denial", [None, "foreign_provider", "image_mismatch", "expired", "retired", "wrong_digest", "failed_command"])
+async def test_sealed_controller_delivery_is_scoped_and_digest_verified(approved, denial):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, _ = approved
+    ciphertext = b"sealed synthetic ciphertext".ljust(384, b"x")
+    expected_challenge = hashlib.sha256(approval["challenge"].encode()).hexdigest()
+    proof = SealedDeliveryProof(
+        expected_challenge if denial != "wrong_digest" else "0" * 64,
+        "a" * 64,
+        ciphertext,
+        status="Failed" if denial == "failed_command" else "Success",
+    )
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-other" if denial == "image_mismatch" else "ami-approved"
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        if denial == "expired":
+            device.enrollment_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        if denial == "retired":
+            device.revoked_at = datetime.now(UTC)
+        await db.commit()
+        delivered = await deliver_sealed_enrollment(
+            db,
+            Instance(owner="other" if denial == "foreign_provider" else "alice", image_id="ami-approved"),
+            proof,
+            box,
+            instance,
+            device,
+            ciphertext,
+            launch_template=template,
+        )
+        assert delivered is (denial is None)
+        assert proof.requests == (0 if denial in {"foreign_provider", "image_mismatch", "expired", "retired"} else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", [b"short", "ciphertext", b"x" * 385])
+async def test_sealed_delivery_rejects_unbounded_or_plaintext_input_before_ssm(approved, invalid):
+    factory, approval, _ = approved
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        instance = await db.scalar(select(DevBoxInstance))
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        proof = SealedDeliveryProof(device.enrollment_digest, device.public_key_digest, b"x" * 384)
+        with pytest.raises(ValueError, match="invalid sealed host enrollment"):
+            await deliver_sealed_enrollment(db, Instance(), proof, box, instance, device, invalid, launch_template=None)
+        assert proof.requests == 0
 
 
 @pytest.fixture
@@ -190,6 +763,73 @@ async def test_consumed_enrollment_cannot_issue_a_second_run(approved, run_store
     assert run_store.table.scan()["Count"] == 2
     async with factory() as db:
         assert await db.scalar(select(func.count(DevBoxAccessSession.id))) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_expired", [False, True])
+@pytest.mark.parametrize("profile_pinned", [False, True])
+async def test_same_host_enrollment_retry_fences_only_expired_run(approved, run_store, run_expired, profile_pinned):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, url = approved
+    template = (
+        LaunchTemplate("lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40)
+        if profile_pinned
+        else None
+    )
+    provider = Instance(image_id="ami-approved") if profile_pinned else Instance()
+    if profile_pinned:
+        async with factory() as db:
+            instance = await db.scalar(select(DevBoxInstance))
+            instance.image_ref = "ami-approved"
+            await db.commit()
+    first_proof = InstanceProof(
+        challenge_digest=hashlib.sha256(approval["challenge"].encode()).hexdigest(),
+        profile_proof="crew-profile-ok\ncrew-key-ok\n" if profile_pinned else None,
+    )
+    old_run = await reconcile_enrollment(factory, provider, first_proof, run_store, approval["device_id"], launch_template=template)
+    assert old_run
+    async with factory() as db:
+        old_session = await db.scalar(select(DevBoxAccessSession))
+        old_session.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        old_session_id = old_session.id
+        await db.commit()
+    if run_expired:
+        old_row = run_store.read_run(old_run)
+        run_store.table.update_item(
+            Key={"event_id": old_run, "arrived_at": old_row["arrived_at"]},
+            UpdateExpression="SET lease_expires_at = :expiry",
+            ExpressionAttributeValues={":expiry": int(datetime.now(UTC).timestamp()) - 1},
+        )
+    duplicate = client(factory, context("alice-sub")).post(url, json={"public_key_digest": "a" * 64})
+    assert duplicate.status_code == 409
+    response = client(factory, context("alice-sub")).post(url, json={"public_key_digest": "b" * 64})
+    assert response.status_code == 201
+    new_approval = response.json()
+    if profile_pinned:
+        async with factory() as db:
+            pending = await db.get(DevBoxDevice, new_approval["device_id"])
+            pending.sealed_enrollment = b"new synthetic ciphertext".ljust(384, b"x")
+            await db.commit()
+    new_proof = InstanceProof(
+        challenge_digest=hashlib.sha256(new_approval["challenge"].encode()).hexdigest(),
+        public_key_digest="b" * 64,
+        profile_proof="crew-profile-ok\ncrew-key-ok\n" if profile_pinned else None,
+    )
+    new_run = await reconcile_enrollment(factory, provider, new_proof, run_store, new_approval["device_id"], launch_template=template)
+    assert bool(new_run) is run_expired
+    assert (run_store.read_run(old_run) is None) is run_expired
+    async with factory() as db:
+        old_session = await db.get(DevBoxAccessSession, old_session_id)
+        new_device = await db.get(DevBoxDevice, new_approval["device_id"])
+        assert (old_session.terminated_at is not None) is run_expired
+        assert (new_device.enrollment_consumed_at is not None) is run_expired
+    if run_expired:
+        assert new_run != old_run
+        marker = run_store.table.get_item(Key={"event_id": "crew-lease#one#host-box#1", "arrived_at": "crew"})["Item"]
+        assert marker["run_id"] == new_run
+    else:
+        assert run_store.read_run(old_run)["status"] == ("provisioning" if profile_pinned else "active")
 
 
 @pytest.fixture
@@ -260,7 +900,7 @@ async def test_failed_stop_fence_never_admits_successor_and_confirmed_stop_revok
             await resolve_routing_principal(db, worker_context(), agent_run_id=run_id)
 
 
-@pytest.mark.parametrize("revocation", ["membership", "policy"])
+@pytest.mark.parametrize("revocation", ["membership", "policy", "crew_policy"])
 @pytest.mark.asyncio
 async def test_offboarding_fences_unattended_run_before_next_request(active_host, monkeypatch, revocation):
     from controller.worker import scan_once
@@ -274,9 +914,12 @@ async def test_offboarding_fences_unattended_run_before_next_request(active_host
         if revocation == "policy":
             policy = await db.scalar(select(DevBoxPolicy).where(DevBoxPolicy.org_id == "one"))
             policy.enabled = False
-        else:
+        elif revocation == "membership":
             member = await db.scalar(select(TenantMembership).where(TenantMembership.user_id == "alice"))
             member.revoked_at = datetime.now(UTC)
+        else:
+            organization = await db.get(Organization, "one")
+            organization.settings = {"crew": {"allowed_targets": ["eks-pod"]}}
         await db.commit()
     async with factory() as db:
         with pytest.raises(BedrockRoutingIdentityError):
@@ -289,6 +932,173 @@ async def test_offboarding_fences_unattended_run_before_next_request(active_host
         403,
         409,
     )
+
+
+@pytest.mark.parametrize("revocation", ["policy", "membership", "crew_policy"])
+@pytest.mark.asyncio
+async def test_offboarding_scrubs_only_the_revoked_host_ingress(active_host, revocation, tmp_path):
+    from controller.identity import reconcile_revoked_host_ingress
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once
+
+    from src.shared.models.dev_box import DevBoxPolicy
+    from src.shared.models.onboarding import TenantMembership
+
+    factory, store, run_id = active_host
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        instance.enrollment_public_key = b"host-local-key"
+        instance_id = instance.id
+        if revocation == "policy":
+            policy = await db.scalar(select(DevBoxPolicy).where(DevBoxPolicy.org_id == "one"))
+            policy.enabled = False
+        elif revocation == "membership":
+            member = await db.scalar(select(TenantMembership).where(TenantMembership.user_id == "alice"))
+            member.revoked_at = datetime.now(UTC)
+        else:
+            organization = await db.get(Organization, "one")
+            organization.settings = {"crew": {"allowed_targets": ["eks-pod"]}}
+        await db.commit()
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+
+    class IngressStop:
+        status = "Failed"
+        requests = 0
+        command = ""
+
+        def send_command(self, **arguments):
+            self.requests += 1
+            assert arguments["InstanceIds"] == ["i-0123456789abcdef0"]
+            assert arguments["CloudWatchOutputConfig"] == {"CloudWatchOutputEnabled": False}
+            (command,) = arguments["Parameters"]["commands"]
+            self.command = command
+            assert "crew-profile-ok" in command and "rm -f /run/adp/crew-ready" in command
+            assert "systemctl stop adp-crew-host.service" in command
+            assert "systemctl stop adp-crew.service" not in command
+            assert hashlib.sha256(run_id.encode()).hexdigest() in command
+            assert run_id not in command
+            assert "server.key" not in command and "client-ca.pem" not in command
+            assert subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode == 0
+            return {"Command": {"CommandId": "scrub-command"}}
+
+        def get_command_invocation(self, **arguments):
+            assert arguments == {"CommandId": "scrub-command", "InstanceId": "i-0123456789abcdef0"}
+            return {"Status": self.status, "StandardOutputContent": "crew-profile-ok\n"}
+
+    ssm = IngressStop()
+    provider = Instance(image_id="ami-approved")
+    await scan_once(factory, provider, ssm, "test-deployment", template, "worker", run_store=store)
+    assert store.read_run(run_id) is None and ssm.requests == 1
+    guest_root = tmp_path / "adp"
+    guest_root.mkdir()
+    binary_dir = tmp_path / "bin"
+    binary_dir.mkdir()
+    stop = binary_dir / "systemctl"
+    stop.write_text('#!/bin/sh\nif [ "$1" = is-active ]; then exit 3; fi\nprintf "%s\\n" "$*" > "$SCRUB_LOG"\n')
+    stop.chmod(0o755)
+    stop_log = tmp_path / "stopped"
+    guest_authority = guest_root / "crew-host.json"
+    receipt = guest_root / "crew-ready"
+    guest_command = "if " + ssm.command.partition(" && if ")[2]
+    guest_command = guest_command.replace("/run/adp/", f"{guest_root}/")
+    guest_command = guest_command.replace("observed.st_uid==0", f"observed.st_uid=={os.getuid()}")
+    environment = {**os.environ, "PATH": f"{binary_dir}:{os.environ['PATH']}", "SCRUB_LOG": str(stop_log)}
+
+    def execute_guest(authority_run, generation):
+        guest_authority.write_text(json.dumps({"run_id": authority_run, "lease_generation": generation}))
+        receipt.write_text("ready")
+        stop_log.unlink(missing_ok=True)
+        return subprocess.run(["bash", "-c", guest_command], env=environment, capture_output=True).returncode
+
+    assert execute_guest("another-run", 1) != 0
+    assert receipt.exists() and not stop_log.exists()
+    assert execute_guest(run_id, 2) != 0
+    assert receipt.exists() and not stop_log.exists()
+    guest_authority.unlink()
+    guest_authority.symlink_to(tmp_path / "other-authority.json")
+    (tmp_path / "other-authority.json").write_text(json.dumps({"run_id": run_id, "lease_generation": 1}))
+    assert subprocess.run(["bash", "-c", guest_command], env=environment, capture_output=True).returncode != 0
+    assert receipt.exists() and not stop_log.exists()
+    guest_authority.unlink()
+    assert subprocess.run(["bash", "-c", guest_command], env=environment, capture_output=True).returncode != 0
+    assert receipt.exists() and not stop_log.exists()
+    receipt.unlink()
+    assert subprocess.run(["bash", "-c", guest_command], env=environment, capture_output=True).returncode == 0
+    assert execute_guest(run_id, 1) == 0
+    assert not receipt.exists() and stop_log.read_text().strip() == "stop adp-crew-host.service"
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        instance = await db.get(DevBoxInstance, instance_id)
+        assert box.status == "running" and box.auth_readiness == "fenced"
+        assert instance.readiness_class != "host_fenced"
+
+    class UnavailableRegistry:
+        def read_run(self, _run_id):
+            raise RuntimeError("registry unavailable")
+
+    assert not await reconcile_revoked_host_ingress(
+        factory,
+        provider,
+        ssm,
+        UnavailableRegistry(),
+        instance_id,
+        launch_template=template,
+    )
+    assert ssm.requests == 1
+    await scan_once(factory, Instance(owner="other", image_id="ami-approved"), ssm, "test-deployment", template, "worker", run_store=store)
+    assert ssm.requests == 1
+    ssm.status = "Success"
+    await scan_once(factory, provider, ssm, "test-deployment", template, "worker", run_store=store)
+    assert ssm.requests == 2
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        instance = await db.get(DevBoxInstance, instance_id)
+        assert box.status == "running" and box.auth_readiness == "fenced"
+        assert instance.readiness_class == "host_fenced"
+    await scan_once(factory, provider, ssm, "test-deployment", template, "worker", run_store=store)
+    assert ssm.requests == 2
+
+
+@pytest.mark.asyncio
+async def test_removed_ec2_policy_refuses_host_run_renewal(active_host):
+    factory, store, run_id = active_host
+    row = store.read_run(run_id)
+    old_expiry = int((datetime.now(UTC) + timedelta(seconds=50)).timestamp())
+    store.table.update_item(
+        Key={"event_id": run_id, "arrived_at": row["arrived_at"]},
+        UpdateExpression="SET lease_expires_at = :expires",
+        ExpressionAttributeValues={":expires": old_expiry},
+    )
+    async with factory() as db:
+        organization = await db.get(Organization, "one")
+        organization.settings = {"crew": {"allowed_targets": ["eks-pod"]}}
+        session = await db.scalar(select(DevBoxAccessSession))
+        session.expires_at = datetime.now(UTC) + timedelta(seconds=40)
+        session_id = session.id
+        await db.commit()
+    proof = InstanceProof(challenge_digest=await _stored_challenge_digest(factory))
+    assert not await renew_host_run(factory, Instance(), proof, store, session_id)
+    assert proof.requests == 0
+    assert store.read_run(run_id)["lease_expires_at"] == old_expiry
+
+
+@pytest.mark.asyncio
+async def test_removed_ec2_policy_denies_existing_host_model_run(active_host):
+    from src.proxy.bedrock_principal import BedrockRoutingIdentityError, resolve_routing_principal
+
+    factory, store, run_id = active_host
+    async with factory() as db:
+        assert (await resolve_routing_principal(db, worker_context(), agent_run_id=run_id))[1] == "alice"
+        organization = await db.get(Organization, "one")
+        organization.settings = {"crew": {"allowed_targets": ["eks-pod"]}}
+        await db.commit()
+    async with factory() as db:
+        with pytest.raises(BedrockRoutingIdentityError):
+            await resolve_routing_principal(db, worker_context(), agent_run_id=run_id)
+    assert store.read_run(run_id)["status"] == "active"
 
 
 @pytest.mark.asyncio
@@ -888,7 +1698,8 @@ async def test_controller_keeps_fencing_but_does_not_admit_host_without_gateway_
 
 
 @pytest.mark.asyncio
-async def test_automatic_lease_stop_fences_host_before_scheduling(active_host):
+@pytest.mark.parametrize("auth_readiness", ["ready", "unknown"])
+async def test_automatic_lease_stop_fences_host_before_scheduling(active_host, auth_readiness):
     from controller.worker import schedule_stops
     from fastapi import HTTPException
 
@@ -898,6 +1709,7 @@ async def test_automatic_lease_stop_fences_host_before_scheduling(active_host):
     async with factory() as db:
         box = await db.get(DevBox, "host-box")
         box.lease_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        box.auth_readiness = auth_readiness
         await db.commit()
 
     class Unavailable:
@@ -918,3 +1730,314 @@ async def test_automatic_lease_stop_fences_host_before_scheduling(active_host):
         box = await db.get(DevBox, "host-box")
         assert box.desired_state == "stopped" and box.auth_readiness == "fenced"
         assert (await db.scalar(select(DevBoxOperation))).action == "stop"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch", [None, "database_image", "provider_image", "box_profile"])
+async def test_profile_pinned_host_run_refuses_unapproved_instance(approved, run_store, mismatch):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, _ = approved
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        instance = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.box_id == box.id))
+        instance.image_ref = "ami-unapproved" if mismatch == "database_image" else "ami-approved"
+        if mismatch == "box_profile":
+            box.profile = "other"
+        await db.commit()
+    provider = Instance(image_id="ami-unapproved" if mismatch == "provider_image" else "ami-approved")
+    witness = InstanceProof(
+        challenge_digest=hashlib.sha256(approval["challenge"].encode()).hexdigest(), profile_proof="crew-profile-ok\ncrew-key-ok\n"
+    )
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    run_id = await reconcile_enrollment(factory, provider, witness, run_store, approval["device_id"], launch_template=template)
+    assert bool(run_id) is (mismatch is None)
+    assert witness.requests == (1 if mismatch is None else 0)
+    if mismatch:
+        assert run_store.table.scan()["Count"] == 0
+        async with factory() as db:
+            assert (await db.get(DevBox, "host-box")).auth_readiness != "ready"
+            assert (await db.get(DevBoxDevice, approval["device_id"])).enrollment_consumed_at is None
+    else:
+        async with factory() as db:
+            assert (await db.get(DevBox, "host-box")).auth_readiness == "pending"
+        assert run_store.read_run(run_id)["status"] == "provisioning"
+
+
+@pytest.mark.asyncio
+async def test_pinned_enrollment_cannot_route_guest_model_before_restore(approved, run_store, monkeypatch):
+    from controller.launch import LaunchTemplate
+
+    from src.cloud_desktop.host_identity import current_host
+    from src.proxy.bedrock_principal import BedrockRoutingIdentityError, resolve_routing_principal
+
+    factory, approval, _ = approved
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        await db.commit()
+    witness = InstanceProof(
+        challenge_digest=hashlib.sha256(approval["challenge"].encode()).hexdigest(), profile_proof="crew-profile-ok\ncrew-key-ok\n"
+    )
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    run_id = await reconcile_enrollment(
+        factory, Instance(image_id="ami-approved"), witness, run_store, approval["device_id"], launch_template=template
+    )
+    assert run_id and run_store.read_run(run_id)["status"] == "provisioning"
+    monkeypatch.setattr(
+        "src.proxy.bedrock_principal.get_settings",
+        lambda: SimpleNamespace(webhook_events_table=run_store.table.name, aws_region="us-east-1"),
+    )
+    monkeypatch.setattr("src.proxy.bedrock_principal._get_context_table", lambda: None)
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        assert box.auth_readiness == "pending"
+        assert (
+            await current_host(
+                db,
+                box_id=box.id,
+                generation=box.machine_generation,
+                provider_instance_id="i-0123456789abcdef0",
+                user_id=box.user_id,
+                org_id=box.org_id,
+                deployment_id=box.deployment_id,
+                run_id=run_id,
+            )
+            is None
+        )
+        with pytest.raises(BedrockRoutingIdentityError) as denied:
+            await resolve_routing_principal(db, worker_context(), agent_run_id=run_id)
+        assert denied.value.details["reason"] == "unknown_run"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "profile_proof,status",
+    [
+        ("", "Success"),
+        ("wrong-profile\n", "Success"),
+        ("crew-profile-ok\n", "Success"),
+        ("crew-profile-ok\nwrong-key\n", "Success"),
+        ("crew-profile-ok\ncrew-key-ok\n", "Failed"),
+    ],
+)
+async def test_pinned_host_run_requires_installed_profile(approved, run_store, profile_proof, status):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, _ = approved
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        await db.commit()
+    witness = InstanceProof(challenge_digest=hashlib.sha256(approval["challenge"].encode()).hexdigest(), profile_proof=profile_proof, status=status)
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    assert (
+        await reconcile_enrollment(factory, Instance(image_id="ami-approved"), witness, run_store, approval["device_id"], launch_template=template)
+        is None
+    )
+    assert witness.requests == 1 and run_store.table.scan()["Count"] == 0
+    async with factory() as db:
+        assert (await db.get(DevBox, "host-box")).auth_readiness != "ready"
+        assert (await db.get(DevBoxDevice, approval["device_id"])).enrollment_consumed_at is None
+
+
+@pytest.mark.asyncio
+async def test_pinned_host_run_requires_release_source(approved, run_store):
+    from controller.launch import LaunchTemplate
+
+    factory, approval, _ = approved
+    async with factory() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        await db.commit()
+    witness = InstanceProof(challenge_digest=hashlib.sha256(approval["challenge"].encode()).hexdigest())
+    template = LaunchTemplate("lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1")
+    assert (
+        await reconcile_enrollment(factory, Instance(image_id="ami-approved"), witness, run_store, approval["device_id"], launch_template=template)
+        is None
+    )
+    assert witness.requests == 0 and run_store.table.scan()["Count"] == 0
+
+
+def test_installed_profile_readback_checks_source_and_required_services(tmp_path):
+    prefix = tmp_path / "crew"
+    unit_dir = tmp_path / "units"
+    revision = prefix / "crew-r1"
+    (revision / "venv/bin").mkdir(parents=True)
+    (revision / "host").mkdir()
+    unit_dir.mkdir()
+    (prefix / "current").symlink_to("crew-r1")
+    (revision / "profile.json").write_text(json.dumps({"revision": "crew-r1", "source_revision": "a" * 40}))
+    (revision / "venv/bin/kirocrew").touch()
+    (revision / "host/crew-host-dashboard.js").touch()
+    (revision / "host/crew-host-model.js").touch()
+    for name in ("adp-crew.service", "adp-crew-host.service"):
+        (unit_dir / name).touch()
+    command = crew_profile_command("crew-r1", "a" * 40).replace("/opt/adp/crew", str(prefix)).replace("/etc/systemd/system", str(unit_dir))
+
+    def check():
+        return subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=False)
+
+    assert check().stdout == "crew-profile-ok\n"
+    (revision / "profile.json").write_text(json.dumps({"revision": "crew-r1", "source_revision": "b" * 40}))
+    assert check().returncode != 0
+    (revision / "profile.json").write_text(json.dumps({"revision": "crew-r1", "source_revision": "a" * 40}))
+    (unit_dir / "adp-crew-host.service").unlink()
+    assert check().returncode != 0
+    (unit_dir / "adp-crew-host.service").touch()
+    (prefix / "current").unlink()
+    (prefix / "current").symlink_to("different")
+    assert check().returncode != 0
+
+
+def test_pinned_host_readback_requires_own_matching_private_key(tmp_path):
+    root = tmp_path / "adp"
+    public = generate_key(root=root, trusted_uid=os.getuid())
+    command = crew_key_command().replace("/run/adp", str(root)).replace("item.st_uid==0", f"item.st_uid=={os.getuid()}")
+
+    def check():
+        return subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=False)
+
+    assert check().stdout == "crew-key-ok\n"
+    key = root / "dev-box-private-key"
+    key.chmod(0o644)
+    assert check().returncode != 0
+    key.chmod(0o600)
+    public_path = root / "dev-box-public-key"
+    public_path.write_bytes(b"wrong-key")
+    assert check().returncode != 0
+    public_path.write_bytes(public)
+    key.rename(root / "old-private-key")
+    key.symlink_to(root / "old-private-key")
+    assert check().returncode != 0
+
+
+@pytest.mark.asyncio
+async def test_pinned_host_run_renewal_requires_installed_profile(active_host):
+    from controller.identity import renew_host_run
+    from controller.launch import LaunchTemplate
+
+    factory, store, run_id = active_host
+    async with factory() as db:
+        session = await db.scalar(select(DevBoxAccessSession))
+        session.expires_at = datetime.now(UTC) + timedelta(seconds=30)
+        instance = await db.get(DevBoxInstance, (await db.get(DevBoxDevice, session.device_id)).instance_id)
+        instance.image_ref = "ami-approved"
+        await db.commit()
+        session_id = session.id
+    original_row = store.read_run(run_id)
+    witness = InstanceProof(challenge_digest="unused", profile_proof="")
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    assert not await renew_host_run(factory, Instance(image_id="ami-approved"), witness, store, session_id, launch_template=template)
+    assert witness.requests == 1 and store.read_run(run_id) == original_row
+
+
+@pytest.mark.asyncio
+async def test_profile_mismatch_prevents_host_run_renewal(active_host):
+    from controller.identity import renew_host_run
+    from controller.launch import LaunchTemplate
+
+    factory, store, run_id = active_host
+    async with factory() as db:
+        session = await db.scalar(select(DevBoxAccessSession).where(DevBoxAccessSession.provider_session_ref == run_id))
+        session.expires_at = datetime.now(UTC) + timedelta(seconds=30)
+        instance = await db.get(DevBoxInstance, (await db.get(DevBoxDevice, session.device_id)).instance_id)
+        instance.image_ref = "ami-unapproved"
+        await db.commit()
+        session_id = session.id
+    witness = InstanceProof(challenge_digest="unused")
+    template = LaunchTemplate("lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1")
+    assert await renew_host_run(factory, Instance(image_id="ami-approved"), witness, store, session_id, launch_template=template) is False
+    assert witness.requests == 0
+    assert store.read_run(run_id)["status"] == "active"
+
+
+@pytest.mark.asyncio
+async def test_explicit_owner_enrollment_binds_one_inert_canonical_executor(approved):
+    factory, approval, url = approved
+    async with factory() as db:
+        executor = await db.scalar(select(CrewExecutor))
+        assert (executor.tenant_id, executor.user_id, executor.dev_box_id, executor.generation) == ("one", "alice", "host-box", 1)
+        assert executor.target_kind == "ec2-instance" and executor.state == "provisioning"
+        assert executor.lease_generation is None and executor.lease_expires_at is None
+        assert executor.target_ref is None
+        assert await db.scalar(select(func.count(CrewExecutor.id))) == 1
+        old_device = await db.get(DevBoxDevice, approval["device_id"])
+        old_device.revoked_at = datetime.now(UTC)
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.enrollment_public_key = b"next observed key"
+        await db.commit()
+    digest = hashlib.sha256(b"next observed key").hexdigest()
+    assert client(factory, context("alice-sub")).post(url, json={"public_key_digest": digest}).status_code == 201
+    async with factory() as db:
+        assert await db.scalar(select(func.count(CrewExecutor.id))) == 1
+        executor = await db.scalar(select(CrewExecutor))
+        assert executor.dev_box_id == "host-box" and executor.generation == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("active_pod", [False, True])
+async def test_owner_handoff_never_rewinds_pod_generation_or_mints_second_executor(approved, active_pod):
+    factory, approval, url = approved
+    async with factory() as db:
+        executor = await db.scalar(select(CrewExecutor))
+        executor.target_kind = "eks-pod"
+        executor.dev_box_id = None
+        executor.state = "ready" if active_pod else "deleted"
+        old_device = await db.get(DevBoxDevice, approval["device_id"])
+        old_device.revoked_at = datetime.now(UTC)
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.enrollment_public_key = b"next observed key"
+        await db.commit()
+    digest = hashlib.sha256(b"next observed key").hexdigest()
+    response = client(factory, context("alice-sub")).post(url, json={"public_key_digest": digest})
+    assert response.status_code == 409
+    async with factory() as db:
+        assert await db.scalar(select(func.count(CrewExecutor.id))) == 1
+        assert await db.scalar(select(func.count(DevBoxDevice.id))) == 1
+
+
+@pytest.mark.asyncio
+async def test_host_enrollment_inherits_pod_checkpoint_only_at_newer_box_generation(approved):
+    factory, approval, url = approved
+    async with factory() as db:
+        previous = await db.scalar(select(CrewExecutor))
+        previous.state = "deleted"
+        previous.target_kind = "eks-pod"
+        previous.dev_box_id = None
+        previous.latest_verified_checkpoint_id = "verified-pod-capture"
+        box = await db.get(DevBox, "host-box")
+        box.machine_generation = 2
+        old_device = await db.get(DevBoxDevice, approval["device_id"])
+        old_device.revoked_at = datetime.now(UTC)
+        db.add(
+            DevBoxInstance(
+                box_id="host-box",
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=2,
+                provider_instance_id="i-new-observed",
+                template_revision="r1",
+                observed_state="running",
+                enrollment_public_key=b"new observed key",
+            )
+        )
+        await db.commit()
+    digest = hashlib.sha256(b"new observed key").hexdigest()
+    response = client(factory, context("alice-sub")).post(url, json={"public_key_digest": digest})
+    assert response.status_code == 201, response.text
+    async with factory() as db:
+        rows = (await db.scalars(select(CrewExecutor).order_by(CrewExecutor.generation))).all()
+        assert [(row.generation, row.target_kind, row.state) for row in rows] == [(1, "eks-pod", "deleted"), (2, "ec2-instance", "provisioning")]
+        assert rows[1].dev_box_id == "host-box"
+        assert rows[1].latest_verified_checkpoint_id == "verified-pod-capture"
+        assert rows[1].lease_generation is None

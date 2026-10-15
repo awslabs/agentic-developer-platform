@@ -4,7 +4,7 @@ import asyncio
 import os
 from urllib.parse import urlsplit
 
-from fastapi import WebSocket
+from fastapi import HTTPException, WebSocket
 from fastapi.responses import JSONResponse
 from starlette.websockets import WebSocketState
 from websockets.asyncio.client import connect
@@ -16,6 +16,7 @@ from src.crew.connections import (
     CrewConnectionUnavailableError,
     crew_connection_registry,
 )
+from src.crew.handoff import crew_host_context
 from src.crew.targets import ResolvedCrewTarget
 
 
@@ -71,6 +72,7 @@ async def _relay_websocket(websocket: WebSocket, target: ResolvedCrewTarget, lea
             additional_headers=headers,
             subprotocols=websocket.scope.get("subprotocols") or None,
             proxy=None,
+            **({"ssl": crew_host_context(), "server_hostname": endpoint.hostname} if target.lease.target_kind == "ec2-instance" else {}),
         ) as upstream:
             await websocket.accept(subprotocol=upstream.subprotocol)
 
@@ -118,6 +120,11 @@ async def _relay_websocket(websocket: WebSocket, target: ResolvedCrewTarget, lea
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
+    except HTTPException:
+        if websocket.application_state == WebSocketState.CONNECTING:
+            await websocket.send_denial_response(JSONResponse({"error": "crew_host_trust_unavailable"}, status_code=503))
+        elif websocket.client_state == WebSocketState.CONNECTED:
+            await websocket.close(code=1013)
     except (OSError, TimeoutError, InvalidHandshake, ValueError):
         if websocket.application_state == WebSocketState.CONNECTING:
             await websocket.send_denial_response(JSONResponse({"error": "crew_target_unavailable"}, status_code=502))

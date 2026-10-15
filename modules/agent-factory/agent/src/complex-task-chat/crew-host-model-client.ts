@@ -1,0 +1,38 @@
+import { z } from 'zod';
+import { ChatDataError, type ChatDataClient } from './gateway/chat-data-client';
+import { modelOutputBlock, type ChatModelRequest } from './gateway/chat-model-contract';
+import { CrewHostModelRouteError, invokeCrewHostModel } from './crew-host-model-route';
+
+const replySchema = z.object({
+  content: z.array(modelOutputBlock).max(64),
+  stop_reason: z.enum(['end_turn', 'max_tokens', 'stop_sequence', 'tool_use']),
+  usage: z.object({ input_tokens: z.number().int().nonnegative(), output_tokens: z.number().int().nonnegative() }).passthrough(),
+}).passthrough();
+
+type Route = Parameters<typeof invokeCrewHostModel>[0];
+
+export function crewHostModelClient(route: Route, signal?: AbortSignal): ChatDataClient {
+  const client = {
+    withSignal: (next: AbortSignal) => crewHostModelClient(route, next),
+    requestTools: async () => { throw new ChatDataError('denied'); },
+    invokeModel: async (_operation: string, request: ChatModelRequest) => {
+      signal?.throwIfAborted();
+      try {
+        const reply = replySchema.parse(await invokeCrewHostModel(route, {
+          anthropic_version: 'bedrock-2023-05-31', ...request,
+        }));
+        signal?.throwIfAborted();
+        if ((reply.stop_reason === 'tool_use') !== reply.content.some(block => block.type === 'tool_use') ||
+            reply.usage.output_tokens > request.max_tokens) throw new ChatDataError('invalid_response');
+        return { modelId: route.modelId, stopReason: reply.stop_reason, content: reply.content,
+          usage: { input_tokens: reply.usage.input_tokens, output_tokens: reply.usage.output_tokens } };
+      } catch (error) {
+        if (error instanceof ChatDataError) throw error;
+        if (error instanceof CrewHostModelRouteError) throw new ChatDataError(
+          error.status === 429 ? 'rate_limited' : error.status >= 500 ? 'unavailable' : 'denied', error.status);
+        throw new ChatDataError('unavailable');
+      }
+    },
+  };
+  return client as unknown as ChatDataClient;
+}

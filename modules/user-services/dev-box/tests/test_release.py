@@ -138,3 +138,16 @@ def test_guest_gateway_grant_requires_exact_selected_api_and_registry(dispatch):
     dispatch.pop("run_table_arn")
     with pytest.raises(ValueError, match="approved run table"):
         MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+
+
+def test_dashboard_release_requires_pinned_crew_profile(dispatch):
+    dispatch["dashboard_enabled"] = True
+    with pytest.raises(ValueError, match="Crew profile revision"):
+        MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    dispatch["crew_profile_revision"] = "latest/unsafe"
+    with pytest.raises(ValueError, match="Crew profile revision"):
+        MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    dispatch["crew_profile_revision"] = "crew-r1"
+    manifest = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    assert manifest["crew_profile_revision"] == "crew-r1"
+    assert manifest["dashboard_enabled"] is True

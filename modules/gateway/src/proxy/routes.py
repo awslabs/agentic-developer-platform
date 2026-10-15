@@ -210,6 +210,13 @@ async def set_agent_run_id_from_header(request: Request) -> str | None:
             if row is None or row.get("target_kind") == "ec2-instance":
                 raise HTTPException(403, "Host run is not authorized for this model route")
         if row is not None and row.get("target_kind") == "ec2-instance":
+            if (
+                row.get("status") != "active"
+                or row.get("executor_scope") != "session"
+                or row.get("is_human_rooted") is not True
+                or row.get("root_human_id") != row.get("user_id")
+            ):
+                raise HTTPException(403, "Host run is not authorized")
             caller = verified_caller_identity(request)
             instance_id = caller.rsplit("/", 1)[-1] if caller else None
             if (

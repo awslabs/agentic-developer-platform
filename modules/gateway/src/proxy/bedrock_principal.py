@@ -103,6 +103,7 @@ async def resolve_routing_principal(db: AsyncSession, context: TokenContext, *, 
                 expires_at = row.get("lease_expires_at")
                 valid = (
                     row.get("status") == "active"
+                    and row.get("executor_scope") == "session"
                     and isinstance(generation, int | Decimal)
                     and not isinstance(generation, bool)
                     and generation == int(generation)

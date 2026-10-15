@@ -73,5 +73,6 @@ async def fence_host(db, box, run_store=None):
     ).all()
     for device in pending:
         device.revoked_at = datetime.now(UTC)
+        device.sealed_enrollment = None
     if sessions or box.auth_readiness == "ready":
         box.auth_readiness = "fenced"

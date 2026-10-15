@@ -782,16 +782,119 @@ async def test_ec2_run_records_deployment_without_using_chat_session(registry, m
             deployment_id="example-deployment",
             now=NOW,
         )
-    run_id = mint(registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="example-deployment")
+    run_id = mint(registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="example-deployment", executor_scope="session")
     row = await read_routing_run(run_id)
     assert row["deployment_id"] == "example-deployment"
     assert row["target_ref"] == "i-example"
     assert row["host_role_arn"] == "arn:aws:iam::000000000000:role/guest"
+    assert row["executor_scope"] == "session"
+    with pytest.raises(ValueError, match="unsupported Crew executor scope"):
+        mint(registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="example-deployment", executor_scope="user")
+
+
+def test_pinned_ec2_host_run_is_provisioning_until_verified_activation(registry):
+    store = CrewRunStore(registry, host_role_arn="arn:aws:iam::000000000000:role/guest")
+    run_id = mint(
+        registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="example-deployment", executor_scope="session", provisioning=True
+    )
+    marker = registry.get_item(Key={"event_id": "crew-lease#tenant#session-a#2", "arrived_at": "crew"})["Item"]
+    assert store.read_run(run_id)["status"] == marker["status"] == "provisioning"
+    with pytest.raises(CrewRunConflictError):
+        store.renew_for_lease(
+            tenant_id="tenant",
+            user_id="alice",
+            session_id="session-a",
+            lease_generation=2,
+            target_ref="i-example",
+            run_id=run_id,
+            now=NOW + 1,
+            lease_expires_at=NOW + 600,
+        )
+    assert store.revoke_for_lease(tenant_id="tenant", session_id="session-a", lease_generation=2, expected_run_id=run_id)
+    assert store.read_run(run_id) is None
+
+
+def prepared_host(registry):
+    store = CrewRunStore(registry, host_role_arn="arn:aws:iam::000000000000:role/guest")
+    run_id = mint(
+        registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="example-deployment", executor_scope="session", provisioning=True
+    )
+    arguments = dict(
+        run_id=run_id,
+        tenant_id="tenant",
+        user_id="alice",
+        session_id="session-a",
+        lease_generation=2,
+        target_ref="i-example",
+        deployment_id="example-deployment",
+        now=NOW + 1,
+    )
+    return store, arguments
+
+
+def test_host_activation_updates_marker_and_run_together(registry):
+    store, arguments = prepared_host(registry)
+    store.activate_for_host(**arguments)
+    marker = registry.get_item(Key={"event_id": "crew-lease#tenant#session-a#2", "arrived_at": "crew"})["Item"]
+    assert marker["status"] == store.read_run(arguments["run_id"])["status"] == "active"
+    with pytest.raises(CrewRunConflictError):
+        store.activate_for_host(**arguments)
+
+
+@pytest.mark.parametrize("change", ["owner", "instance", "deployment", "generation", "expired", "marker", "run", "role"])
+def test_host_activation_denies_changed_or_retired_lease(registry, change):
+    store, arguments = prepared_host(registry)
+    row = store.read_run(arguments["run_id"])
+    if change in {"owner", "instance", "deployment", "generation", "expired"}:
+        name, replacement = {
+            "owner": ("user_id", "bob"),
+            "instance": ("target_ref", "i-foreign"),
+            "deployment": ("deployment_id", "other"),
+            "generation": ("lease_generation", 3),
+            "expired": ("now", NOW + 301),
+        }[change]
+        arguments[name] = replacement
+    elif change == "role":
+        store.host_role_arn = "arn:aws:iam::000000000000:role/foreign"
+    else:
+        key = (
+            {"event_id": "crew-lease#tenant#session-a#2", "arrived_at": "crew"}
+            if change == "marker"
+            else {"event_id": arguments["run_id"], "arrived_at": row["arrived_at"]}
+        )
+        registry.update_item(
+            Key=key,
+            UpdateExpression="SET #status = :active",
+            ExpressionAttributeNames={"#status": "status"},
+            ExpressionAttributeValues={":active": "active"},
+        )
+    before = registry.scan()["Items"]
+    with pytest.raises(CrewRunConflictError):
+        store.activate_for_host(**arguments)
+    assert registry.scan()["Items"] == before
+
+
+def test_host_activation_fences_interleaved_marker_replacement(registry, monkeypatch):
+    store, arguments = prepared_host(registry)
+    original = registry.meta.client.transact_write_items
+
+    def replace_marker(**options):
+        registry.update_item(
+            Key={"event_id": "crew-lease#tenant#session-a#2", "arrived_at": "crew"},
+            UpdateExpression="SET run_id = :run",
+            ExpressionAttributeValues={":run": "successor"},
+        )
+        return original(**options)
+
+    monkeypatch.setattr(registry.meta.client, "transact_write_items", replace_marker)
+    with pytest.raises(CrewRunConflictError):
+        store.activate_for_host(**arguments)
+    assert store.read_run(arguments["run_id"])["status"] == "provisioning"
 
 
 def test_ec2_run_renewal_requires_current_owner_generation_and_live_marker(registry):
     store = CrewRunStore(registry, host_role_arn="arn:aws:iam::000000000000:role/guest")
-    run_id = mint(registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="example-deployment")
+    run_id = mint(registry, target_kind="ec2-instance", target_ref="i-example", deployment_id="example-deployment", executor_scope="session")
     arguments = dict(
         tenant_id="tenant",
         user_id="alice",

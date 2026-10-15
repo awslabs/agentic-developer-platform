@@ -11,12 +11,13 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import func, select
 
 from src.crew.checkpoint_identity import CheckpointHelperIdentity
-from src.crew.checkpoint_objects import COMPATIBLE_CREW_VERSION, InvalidCheckpointObjectsError
+from src.crew.checkpoint_objects import COMPATIBLE_CREW_VERSION, HEX_SHA256, InvalidCheckpointObjectsError
 from src.crew.inventory import CrewExecutorInventory
 from src.crew.targets import CrewOwner, CrewRunBinding
 from src.shared.models.base import utcnow
 from src.shared.models.crew_checkpoint import CrewCheckpoint
 from src.shared.models.crew_executor import CrewExecutor
+from src.shared.models.dev_box import DevBox, DevBoxInstance, DevBoxPolicy, DevBoxTemplate
 
 
 class CheckpointConflictError(Exception):
@@ -253,6 +254,129 @@ class CrewCheckpointStore:
                 raise CheckpointMissingError("checkpoint unavailable")
             return CrewOwner(executor.tenant_id, executor.user_id)
 
+    async def start_host_restore(self, owner: CrewOwner, checkpoint_id: str, *, box_id: str, generation: int, deployment_id: str):
+        if not box_id or not deployment_id or type(generation) is not int or generation < 1:
+            raise CheckpointConflictError("host restore scope unavailable")
+        token = secrets.token_urlsafe(32)
+        async with self.session_factory.begin() as session:
+            from src.cloud_desktop.host_identity import ec2_crew_allowed
+
+            permitted = await ec2_crew_allowed(session, owner.tenant_id)
+            policy = await session.scalar(
+                select(DevBoxPolicy).where(
+                    DevBoxPolicy.org_id == owner.tenant_id,
+                    DevBoxPolicy.deployment_id == deployment_id,
+                    DevBoxPolicy.enabled.is_(True),
+                )
+            )
+            executor = await session.scalar(
+                select(CrewExecutor)
+                .where(
+                    CrewExecutor.tenant_id == owner.tenant_id,
+                    CrewExecutor.user_id == owner.user_id,
+                    CrewExecutor.state != "deleted",
+                )
+                .with_for_update()
+            )
+            box = await session.scalar(
+                select(DevBox)
+                .where(
+                    DevBox.id == box_id,
+                    DevBox.user_id == owner.user_id,
+                    DevBox.org_id == owner.tenant_id,
+                    DevBox.deployment_id == deployment_id,
+                    DevBox.profile == "crew",
+                    DevBox.status != "released",
+                    DevBox.desired_state == "running",
+                    DevBox.observed_state == "running",
+                    DevBox.machine_generation == generation,
+                )
+                .with_for_update()
+            )
+            template = await session.get(DevBoxTemplate, box.template_id) if box is not None else None
+            instance = await session.scalar(
+                select(DevBoxInstance).where(
+                    DevBoxInstance.box_id == box_id,
+                    DevBoxInstance.user_id == owner.user_id,
+                    DevBoxInstance.org_id == owner.tenant_id,
+                    DevBoxInstance.deployment_id == deployment_id,
+                    DevBoxInstance.machine_generation == generation,
+                    DevBoxInstance.observed_state == "running",
+                )
+            )
+            record = await session.scalar(
+                select(CrewCheckpoint)
+                .where(
+                    CrewCheckpoint.id == checkpoint_id,
+                    CrewCheckpoint.tenant_id == owner.tenant_id,
+                    CrewCheckpoint.user_id == owner.user_id,
+                    CrewCheckpoint.status == "verified",
+                )
+                .with_for_update()
+            )
+            if (
+                not permitted
+                or policy is None
+                or template is None
+                or not template.approved
+                or template.profile != "crew"
+                or (box is not None and box.template_revision != template.revision)
+                or executor is None
+                or executor.target_kind != "ec2-instance"
+                or executor.dev_box_id != box_id
+                or executor.generation != generation
+                or not executor.owner_key
+                or executor.latest_verified_checkpoint_id != checkpoint_id
+                or box is None
+                or instance is None
+                or not instance.provider_instance_id
+                or instance.template_revision != box.template_revision
+                or record is None
+                or record.restore_pins
+                or record.crew_version != COMPATIBLE_CREW_VERSION
+                or record.schema_version != 1
+                or any(
+                    getattr(record, f"{label}_bucket") is None
+                    or getattr(record, f"{label}_key") != f"crew-checkpoints/{record.owner_key}/{record.id}/{label}"
+                    or getattr(record, f"{label}_version_id") in (None, "null")
+                    or not HEX_SHA256.fullmatch(getattr(record, f"{label}_sha256") or "")
+                    or not getattr(record, f"{label}_size")
+                    for label in ("archive", "manifest")
+                )
+            ):
+                raise CheckpointConflictError("host restore unavailable")
+            record.restore_pins = 1
+            record.restore_box_id = box_id
+            record.restore_machine_generation = generation
+            record.restore_token_hash = hashlib.sha256(token.encode()).hexdigest()
+            return record, token
+
+    async def end_host_restore(self, owner: CrewOwner, checkpoint_id: str, *, box_id: str, generation: int, token: str):
+        async with self.session_factory.begin() as session:
+            record = await session.scalar(
+                select(CrewCheckpoint)
+                .where(
+                    CrewCheckpoint.id == checkpoint_id,
+                    CrewCheckpoint.tenant_id == owner.tenant_id,
+                    CrewCheckpoint.user_id == owner.user_id,
+                )
+                .with_for_update()
+            )
+            if (
+                record is None
+                or record.restore_pins != 1
+                or record.restore_box_id != box_id
+                or record.restore_machine_generation != generation
+                or not record.restore_token_hash
+                or not isinstance(token, str)
+                or not secrets.compare_digest(record.restore_token_hash, hashlib.sha256(token.encode()).hexdigest())
+            ):
+                raise CheckpointMissingError("host restore pin unavailable")
+            record.restore_pins = 0
+            record.restore_box_id = None
+            record.restore_machine_generation = None
+            record.restore_token_hash = None
+
     async def start_restore(self, owner: CrewOwner, checkpoint_id: str, *, owner_key: str, pod_uid="", pod_name="", pod_is_gone=None):
         token = secrets.token_urlsafe(32)
         async with self.session_factory.begin() as session:
@@ -306,6 +430,7 @@ class CrewCheckpointStore:
             if (
                 record is None
                 or not record.restore_pins
+                or record.restore_box_id is not None
                 or not record.restore_token_hash
                 or not secrets.compare_digest(record.restore_token_hash, hashlib.sha256(token.encode()).hexdigest())
             ):
@@ -314,6 +439,8 @@ class CrewCheckpointStore:
             record.restore_token_hash = None
             record.restore_pod_uid = None
             record.restore_pod_name = None
+            record.restore_box_id = None
+            record.restore_machine_generation = None
 
     async def request_delete(self, owner: CrewOwner, checkpoint_id: str, *, now: datetime | None = None):
         now = now or datetime.now(UTC)

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
-from sqlalchemy import event, func, select
+from sqlalchemy import event, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -16,6 +16,7 @@ from src.auth.middleware import get_current_user_context
 from src.cloud_desktop.routes import router
 from src.shared.database import get_db
 from src.shared.models.base import Base
+from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import (
     DevBox,
     DevBoxAccessSession,
@@ -61,6 +62,7 @@ async def database(monkeypatch):
         UserIdentity.__table__,
         DevBoxPolicy.__table__,
         DevBoxTemplate.__table__,
+        CrewExecutor.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
@@ -74,7 +76,13 @@ async def database(monkeypatch):
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
-        session.add_all([Organization(id="one", name="One"), Organization(id="two", name="Two")])
+        ec2_policy = {"crew": {"allowed_targets": ["ec2-instance"]}}
+        session.add_all(
+            [
+                Organization(id="one", name="One", settings=ec2_policy),
+                Organization(id="two", name="Two", settings=ec2_policy),
+            ]
+        )
         session.add_all(
             [
                 User(id="alice", org_id="one", team_id="team", email="alice@example.test", cognito_sub="alice-sub"),
@@ -266,6 +274,7 @@ async def concurrent_database(tmp_path, monkeypatch):
         UserIdentity.__table__,
         DevBoxPolicy.__table__,
         DevBoxTemplate.__table__,
+        CrewExecutor.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
@@ -760,6 +769,40 @@ async def test_host_activity_and_assistant_busy_timeout_are_independent(database
 
 
 @pytest.mark.asyncio
+async def test_assistant_completion_cannot_stop_a_developer_active_box(database, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once, schedule_stops
+
+    http = client(database, context("alice-sub"))
+    setup, ec2 = await admitted_running_instance(database, http)
+    identifier = setup["desktop_id"]
+    now = datetime.now(UTC)
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        box.created_at = now - timedelta(minutes=30)
+        box.last_activity_at = now - timedelta(minutes=20)
+        box.assistant_activity_at = now - timedelta(minutes=20)
+        await db.commit()
+
+    assert http.post(f"/cloud-desktops/{identifier}/activity", json={"kind": "host"}).status_code == 202
+    async with database() as db:
+        developer_activity = (await db.get(DevBox, identifier)).last_activity_at
+    assert http.post(f"/cloud-desktops/{identifier}/activity", json={"kind": "assistant", "busy": True}).status_code == 202
+    assert http.post(f"/cloud-desktops/{identifier}/activity", json={"kind": "assistant", "busy": False}).status_code == 202
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        assert box.last_activity_at == developer_activity
+        assert box.assistant_busy_until_at is None
+        assert box.desired_state == "running" and box.observed_state == "running"
+    assert await schedule_stops(database, "test-deployment", now=now + timedelta(minutes=1)) == 0
+    assert await scan_once(database, ec2, None, "test-deployment", LaunchTemplate("lt-example", "1", "us-east-1"), "worker") == 0
+    assert ec2.actions == []
+    async with database() as db:
+        assert await db.scalar(select(DevBoxOperation).where(DevBoxOperation.box_id == identifier, DevBoxOperation.action == "stop")) is None
+
+
+@pytest.mark.asyncio
 async def test_fresh_activity_cancels_queued_idle_stop_without_mutating_provider(database, monkeypatch):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
     from controller.launch import LaunchTemplate
@@ -1047,6 +1090,52 @@ async def boot_workspace(database, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_idle_stop_then_explicit_retain_release_keeps_owned_workspace_and_cost(database, monkeypatch):
+    from controller.usage import observe_resource
+    from controller.worker import schedule_stops
+
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    identifier = setup["desktop_id"]
+    ec2.volume["Files"] = {"memory.db": "acknowledged owner work"}
+    now = datetime.now(UTC)
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        box.created_at = now - timedelta(minutes=30)
+        box.last_activity_at = now - timedelta(minutes=20)
+        box.assistant_activity_at = now - timedelta(minutes=20)
+        disk = await db.scalar(select(DevBoxResource).where(DevBoxResource.resource_kind == "workspace_disk"))
+        disk.last_observed_at = now - timedelta(hours=1)
+        disk.last_observed_state = "present"
+        disk.last_rate_usd = Decimal("0.0001")
+        await db.commit()
+
+    assert await observe_resource(database, ec2, disk.id, launch_template, now=now)
+    assert await schedule_stops(database, "test-deployment", now=now) == 1
+    assert await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-one") == 1
+    assert ("stop", "i-example-owned") in ec2.actions
+    assert ec2.volume["Files"] == {"memory.db": "acknowledged owner work"}
+    before = http.get(f"/cloud-desktops/{identifier}").json()["infrastructure_cost"]
+    assert Decimal(before["by_kind"]["workspace_disk"]["known_cost_usd"]) > 0
+    assert any(resource["kind"] == "workspace_disk" for resource in before["retained_resources"])
+
+    assert http.post(f"/cloud-desktops/{identifier}/release", headers={"Idempotency-Key": "no-choice"}).status_code == 422
+    release = http.post(
+        f"/cloud-desktops/{identifier}/release", headers={"Idempotency-Key": "retain-after-idle"}, json={"workspace_retention": "retain"}
+    )
+    assert release.status_code == 202
+    assert await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-two") == 1
+    assert http.get(f"/cloud-desktops/{identifier}/operations/{release.json()['operation_id']}").json()["status"] == "succeeded"
+    after = http.get(f"/cloud-desktops/{identifier}").json()
+    assert after["status"] == "released"
+    assert after["infrastructure_cost"]["by_kind"]["workspace_disk"]["known_cost_usd"] == before["by_kind"]["workspace_disk"]["known_cost_usd"]
+    assert any(resource["kind"] == "workspace_disk" for resource in after["infrastructure_cost"]["retained_resources"])
+    assert ec2.volume["Files"] == {"memory.db": "acknowledged owner work"}
+    assert ("delete_volume", "vol-owned-example") not in ec2.actions
+    async with database() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+
+
+@pytest.mark.asyncio
 async def test_provider_usage_keeps_retained_storage_after_verified_compute_stop(database, monkeypatch):
     from controller.usage import observe_resource
 
@@ -1116,23 +1205,27 @@ async def test_provider_usage_keeps_retained_storage_after_verified_compute_stop
             for kind in ("instance", "workspace_disk", "snapshot")
         }
         assert totals == {"instance": Decimal("0.200000"), "workspace_disk": Decimal("0.006000"), "snapshot": Decimal("0.002400")}
+    observation_times = {"running": start + timedelta(minutes=1), "stopped": start + timedelta(minutes=2)}
+
+    class UsageClock:
+        @staticmethod
+        def now(timezone):
+            return observation_times[ec2.instance["State"]["Name"]].astimezone(timezone)
+
+    monkeypatch.setattr("controller.usage.datetime", UsageClock)
     stopped = http.post(f"/cloud-desktops/{box.id}/stop", headers={"Idempotency-Key": "stop-cost"})
     assert stopped.status_code == 202
     await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker")
     async with database() as db:
         assert (await db.get(DevBoxResource, machine.id)).last_observed_state == "stopped"
-        disk_record = await db.get(DevBoxResource, disk.id)
-        disk_record.last_observed_at = start
-        snapshot_record = await db.get(DevBoxResource, snapshot.id)
-        snapshot_record.last_observed_at = start
-        await db.commit()
     assert await observe_resource(database, ec2, disk.id, launch_template, now=start + timedelta(hours=1))
     assert await observe_resource(database, ec2, snapshot.id, launch_template, now=start + timedelta(hours=1))
     async with database() as db:
         compute_rows = list((await db.scalars(select(DevBoxUsage).where(DevBoxUsage.resource_id == machine.id))).all())
         disk_total = await db.scalar(select(func.sum(DevBoxUsage.cost_usd)).where(DevBoxUsage.resource_id == disk.id))
-        assert all(row.interval_end <= start.replace(tzinfo=None) + timedelta(minutes=2) for row in compute_rows)
-        assert disk_total >= Decimal("0.009000")
+        assert max(row.interval_end for row in compute_rows) == observation_times["stopped"].replace(tzinfo=None)
+        assert disk_total == Decimal("0.009000")
+    observation_times.update({"stopped": start + timedelta(hours=1, minutes=1), "terminated": start + timedelta(hours=1, minutes=2)})
     release = http.post(f"/cloud-desktops/{box.id}/release", headers={"Idempotency-Key": "retain-cost"}, json={"workspace_retention": "retain"})
     assert release.status_code == 202
     await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker")
@@ -1741,6 +1834,7 @@ async def test_current_host_resolves_native_and_github_owner_without_browser_ses
         "tenant_id": "one",
         "deployment_id": "test-deployment",
         "session_id": "native-box",
+        "executor_scope": "session",
         "lease_generation": 2,
         "lease_expires_at": int((datetime.now(UTC) + timedelta(minutes=5)).timestamp()),
         "target_kind": "ec2-instance",
@@ -1787,6 +1881,13 @@ async def test_current_host_resolves_native_and_github_owner_without_browser_ses
             service._dev_box_role_arn = "arn:aws:iam::000000000000:role/guest"
             routed, root = await resolve_routing_principal(db, service, agent_run_id="run-example")
             assert routed.user_id == root == user_id
+            assert routed.org_id == org_id
+            assert routed._crew_root_human_id == user_id
+            assert routed._crew_root_run_id == routed._dev_box_host_run_id == "run-example"
+        row["executor_scope"] = "user"
+        with pytest.raises(BedrockRoutingIdentityError):
+            await resolve_routing_principal(db, service, agent_run_id="run-example")
+        row["executor_scope"] = "session"
         row["lease_generation"] = 1
         with pytest.raises(BedrockRoutingIdentityError):
             await resolve_routing_principal(db, service, agent_run_id="run-example")
@@ -1894,12 +1995,15 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
     import importlib.util
     import sys
     from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
     import boto3
     from moto import mock_aws
 
     from src.agentauth.chat_crew_run import CrewRunStore
+    from src.proxy import service as proxy_service
     from src.proxy.bedrock_principal import resolve_routing_principal
+    from src.shared.models.usage import UsageLog
 
     controller_root = Path(__file__).resolve().parents[3] / "user-services" / "dev-box"
     sys.path.insert(0, str(controller_root))
@@ -2017,6 +2121,7 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
                 account_type="service",
                 auth_source="iam",
                 scope="internal",
+                requires_host_identity=True,
                 expires_at=datetime.now(UTC) + timedelta(minutes=5),
             )
             service._dev_box_instance_id = "i-0123456789abcdef0"
@@ -2026,10 +2131,28 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
         from src.proxy.routes import get_proxy_service, get_token_context
         from src.proxy.routes import router as model_router
 
+        async with database.kw["bind"].begin() as connection:
+            await connection.run_sync(UsageLog.__table__.create)
+        monkeypatch.setattr(proxy_service, "get_session_factory", lambda: database)
+        monkeypatch.setattr(proxy_service, "resolve_shadow_target", AsyncMock(return_value=None))
+        monkeypatch.setattr(proxy_service, "reconcile_budget_reservation", AsyncMock())
+
         class ProviderSubstitute:
             async def invoke_model(self, _model_id, _body, context, *, stream, pricing_capture, agent_run_id, **_kwargs):
                 async with database() as db:
-                    _, owner_id = await resolve_routing_principal(db, context, agent_run_id=agent_run_id)
+                    routed, owner_id = await resolve_routing_principal(db, context, agent_run_id=agent_run_id)
+                    assert routed.org_id == "one" and routed._dev_box_host_run_id == agent_run_id
+                recorded = await proxy_service.ProxyService.__new__(proxy_service.ProxyService)._log_usage(
+                    context=context,
+                    model=_model_id,
+                    input_tokens=4,
+                    output_tokens=2,
+                    cost_usd=Decimal("0.01"),
+                    latency_ms=1,
+                    status_code=200,
+                    request_id="host-turn",
+                )
+                assert recorded
                 return {"owner_id": owner_id}
 
         app = FastAPI()
@@ -2052,3 +2175,147 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
         model_reply = gateway.post("/model/example-model/invoke", json={"messages": []}, headers={"x-agent-runid": run_id})
         assert model_reply.status_code == 200, model_reply.text
         assert model_reply.json() == {"owner_id": "alice"}
+        async with database() as db:
+            usage = (await db.scalars(select(UsageLog))).one()
+            assert (usage.org_id, usage.root_human_id, usage.agent_run_id) == ("one", "alice", run_id)
+            assert (usage.input_tokens, usage.output_tokens, usage.cost_usd) == (4, 2, Decimal("0.01"))
+        row = guest_store.read_run(run_id)
+        table.update_item(
+            Key={"event_id": run_id, "arrived_at": row["arrived_at"]},
+            UpdateExpression="SET executor_scope = :scope",
+            ExpressionAttributeValues={":scope": "user"},
+        )
+        refused = gateway.post("/model/example-model/invoke", json={"messages": []}, headers={"x-agent-runid": run_id})
+        assert refused.status_code == 403
+        table.update_item(
+            Key={"event_id": run_id, "arrived_at": row["arrived_at"]},
+            UpdateExpression="SET executor_scope = :scope",
+            ExpressionAttributeValues={":scope": "session"},
+        )
+        async with database() as db:
+            await db.execute(update(DevBox).where(DevBox.id == "approved-box").values(machine_generation=2))
+            await db.commit()
+        stale = gateway.post("/model/example-model/invoke", json={"messages": []}, headers={"x-agent-runid": run_id})
+        assert stale.status_code == 403
+        async with database() as db:
+            await db.execute(update(DevBox).where(DevBox.id == "approved-box").values(machine_generation=1))
+            await db.commit()
+        assert guest_store.revoke_for_lease(
+            tenant_id="one",
+            session_id="approved-box",
+            lease_generation=1,
+            expected_run_id=run_id,
+        )
+        revoked = gateway.post("/model/example-model/invoke", json={"messages": []}, headers={"x-agent-runid": run_id})
+        assert revoked.status_code == 403
+        async with database() as db:
+            assert (await db.scalars(select(UsageLog))).one().agent_run_id == run_id
+
+
+@pytest.mark.asyncio
+async def test_ensure_reuses_pending_setup_and_never_reserves_a_second_owner_box(database):
+    http = client(database, context("alice-sub"))
+
+    def ensure(key, template="assistant"):
+        return http.post("/cloud-desktops/ensure", headers={"Idempotency-Key": key}, json={"template": template, "profile": "crew"})
+
+    first = ensure("ensure-new")
+    assert first.status_code == 202, first.text
+    assert first.json()["status"] == "pending"
+    assert ensure("ensure-new").json() == first.json()
+    assert ensure("ensure-other").json() == first.json()
+    assert ensure("ensure-new", "other").status_code == 409
+    assert ensure("ensure-other", "other").status_code == 409
+    async with database() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+        assert await db.scalar(select(func.count(DevBoxOperation.id))) == 1
+    foreign = client(database, context("other-sub", "two"))
+    assert foreign.get(f"/cloud-desktops/{first.json()['desktop_id']}").status_code == 404
+    async with database() as db:
+        operation = await db.get(DevBoxOperation, first.json()["operation_id"])
+        operation.status = "succeeded"
+        await db.commit()
+    assert ensure("unverified-state").status_code == 409
+    async with database() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+        assert await db.scalar(select(func.count(DevBoxOperation.id))) == 1
+
+
+@pytest.mark.asyncio
+async def test_ensure_wakes_only_existing_machine_after_verified_stop(database, monkeypatch):
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    desktop_id = setup["desktop_id"]
+
+    def ensure(key):
+        return http.post("/cloud-desktops/ensure", headers={"Idempotency-Key": key}, json={"template": "assistant", "profile": "crew"})
+
+    running = ensure("observe-running")
+    assert running.status_code == 200, running.text
+    assert running.json() == {
+        "contract_version": 1,
+        "desktop_id": desktop_id,
+        "operation_id": None,
+        "status": "succeeded",
+        "progress": "last_observed_running",
+        "error_class": None,
+    }
+    assert len(ec2.launches) == 1
+    assert ensure("setup-1").status_code == 200
+    stop = http.post(f"/cloud-desktops/{desktop_id}/stop", headers={"Idempotency-Key": "stop-for-ensure"}).json()
+    during_stop = ensure("wait-for-stop")
+    assert during_stop.status_code == 202 and during_stop.json()["operation_id"] == stop["operation_id"]
+    assert ensure("setup-1").status_code == 409
+    async with database() as db:
+        box = await db.get(DevBox, desktop_id)
+        assert box.desired_state == "stopped"
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-one")
+    wake = ensure("wake-current")
+    assert wake.status_code == 202, wake.text
+    assert wake.json()["status"] == "pending" and wake.json()["desktop_id"] == desktop_id
+    assert ensure("wake-current").json() == wake.json()
+    assert ensure("wake-duplicate").json() == wake.json()
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-two")
+    assert http.get(f"/cloud-desktops/{desktop_id}/operations/{wake.json()['operation_id']}").json()["status"] == "succeeded"
+    assert ec2.actions.count(("start", "i-example-owned")) == 1
+    assert len(ec2.launches) == 1
+    async with database() as db:
+        box = await db.get(DevBox, desktop_id)
+        assert box.machine_generation == 1
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+
+
+@pytest.mark.asyncio
+async def test_owner_crew_template_and_status_support_ui_ensure_without_guessing(database):
+    alice = client(database, context("alice-sub"))
+    bob = client(database, context("bob-sub"))
+    other = client(database, context("other-sub", "two"))
+    assert alice.get("/cloud-desktops/crew-template").json() == {"contract_version": 1, "template": "assistant"}
+    assert other.get("/cloud-desktops/crew-template").json()["template"] == "assistant"
+    setup = create(alice).json()
+    box = alice.get(f"/cloud-desktops/{setup['desktop_id']}").json()
+    assert box["template"] == "assistant"
+    assert box["infrastructure_cost"]["total_cost_usd"] is None
+    assert alice.get("/cloud-desktops/crew-template").status_code == 409
+    assert bob.get(f"/cloud-desktops/{setup['desktop_id']}").status_code == 404
+    async with database() as db:
+        org = await db.get(Organization, "one")
+        org.settings = {"crew": {"allowed_targets": ["eks-pod"]}}
+        await db.commit()
+    assert bob.get("/cloud-desktops/crew-template").status_code == 403
+    denied = bob.post("/cloud-desktops/ensure", json={"profile": "crew", "template": "assistant"}, headers={"Idempotency-Key": "policy-removed"})
+    assert denied.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_crew_template_does_not_offer_a_stale_permitted_revision(database):
+    alice = client(database, context("alice-sub"))
+    async with database() as db:
+        db.add(DevBoxTemplate(id="new-r2", name="assistant", revision="r2", profile="crew", instance_size="large", disk_gb=60, approved=True))
+        await db.commit()
+    assert alice.get("/cloud-desktops/crew-template").status_code == 403
+    assert (
+        alice.post(
+            "/cloud-desktops/ensure", json={"profile": "crew", "template": "assistant"}, headers={"Idempotency-Key": "new-revision"}
+        ).status_code
+        == 403
+    )

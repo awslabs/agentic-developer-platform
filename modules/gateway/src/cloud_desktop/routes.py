@@ -1,5 +1,7 @@
 """Admission-only owner API; provider reconciliation is a separate service."""
 
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -48,6 +50,12 @@ class HostEnrollmentRequest(BaseModel):
     public_key_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class SealedEnrollmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ciphertext_b64: str = Field(min_length=512, max_length=512)
+
+
 class ReleaseRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -65,6 +73,15 @@ class OperationResponse(BaseModel):
     contract_version: Literal[1] = 1
     desktop_id: str
     operation_id: str
+    status: str
+    progress: str
+    error_class: str | None = None
+
+
+class EnsureResponse(BaseModel):
+    contract_version: Literal[1] = 1
+    desktop_id: str
+    operation_id: str | None
     status: str
     progress: str
     error_class: str | None = None
@@ -185,6 +202,74 @@ async def save_operation(
     return operation
 
 
+@router.post("/ensure", response_model=EnsureResponse, status_code=status.HTTP_202_ACCEPTED)
+async def ensure_box(
+    request: SetupRequest,
+    response: Response,
+    idempotency_key: str = Header(min_length=1, max_length=128),
+    context: TokenContext = Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+):
+    deployment = deployment_id()
+    user_id = await owner(db, context)
+    if request.profile == "crew":
+        from src.cloud_desktop.host_identity import ec2_crew_allowed
+
+        if not await ec2_crew_allowed(db, context.org_id):
+            raise HTTPException(403, "EC2 Crew is not permitted")
+    await policy_for_update(db, context.org_id, deployment)
+    box = await db.scalar(
+        select(DevBox)
+        .where(
+            DevBox.user_id == user_id,
+            DevBox.org_id == context.org_id,
+            DevBox.deployment_id == deployment,
+            DevBox.status != "released",
+        )
+        .with_for_update()
+    )
+    if box is None:
+        return await setup(request, idempotency_key, context, db)
+    template = await db.get(DevBoxTemplate, box.template_id)
+    if template is None or template.name != request.template or box.profile != request.profile:
+        raise HTTPException(409, "The canonical desktop has a different profile or template")
+    previous = await db.scalar(
+        select(DevBoxOperation).where(
+            DevBoxOperation.user_id == user_id,
+            DevBoxOperation.org_id == context.org_id,
+            DevBoxOperation.deployment_id == deployment,
+            DevBoxOperation.idempotency_key == idempotency_key,
+        )
+    )
+    if previous is not None:
+        expected = digest(previous.action, request.model_dump() if previous.action == "setup" else {"desktop_id": box.id})
+        if previous.box_id != box.id or previous.request_digest != expected or previous.action not in ("setup", "start"):
+            raise HTTPException(409, "Idempotency key has a different request")
+        if previous.status in ("pending", "unknown"):
+            return receipt(previous)
+        if box.status == "running" and box.observed_state == "running" and box.desired_state == "running":
+            response.status_code = status.HTTP_200_OK
+            return EnsureResponse(desktop_id=box.id, operation_id=None, status="succeeded", progress="last_observed_running")
+        raise HTTPException(409, "Use a new key for a new ensure attempt")
+    active = await db.scalar(
+        select(DevBoxOperation)
+        .where(
+            DevBoxOperation.box_id == box.id,
+            DevBoxOperation.status.in_(("pending", "unknown")),
+        )
+        .order_by(DevBoxOperation.created_at.desc(), DevBoxOperation.id.desc())
+        .limit(1)
+    )
+    if active is not None:
+        return receipt(active)
+    if box.status == "stopped" and box.observed_state == "stopped":
+        return await change_state(box.id, "start", None, idempotency_key, context, db)
+    if box.status == "running" and box.observed_state == "running" and box.desired_state == "running":
+        response.status_code = status.HTTP_200_OK
+        return EnsureResponse(desktop_id=box.id, operation_id=None, status="succeeded", progress="last_observed_running")
+    raise HTTPException(409, "The canonical desktop state has not been verified")
+
+
 @router.post("", response_model=OperationResponse, status_code=status.HTTP_202_ACCEPTED)
 async def setup(
     request: SetupRequest,
@@ -234,6 +319,7 @@ async def setup(
 
 
 async def box_response(db: AsyncSession, box: DevBox) -> dict:
+    template = await db.get(DevBoxTemplate, box.template_id)
     return {
         "contract_version": 1,
         "desktop_id": box.id,
@@ -243,6 +329,7 @@ async def box_response(db: AsyncSession, box: DevBox) -> dict:
         "machine_generation": box.machine_generation,
         "template_revision": box.template_revision,
         "profile": box.profile,
+        "template": template.name if template else None,
         "lease_expires_at": box.lease_expires_at,
         "infrastructure_cost": await infrastructure_status(db, box),
     }
@@ -294,11 +381,101 @@ async def get_policy_status(context: TokenContext = Depends(get_current_user_con
     return {"contract_version": 1, "admission_allowed": True, "reason": None}
 
 
+@router.get("/crew-template")
+async def get_crew_template(context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)):
+    from src.cloud_desktop.host_identity import ec2_crew_allowed
+
+    if not await ec2_crew_allowed(db, context.org_id):
+        raise HTTPException(403, "EC2 Crew is not permitted")
+    deployment = deployment_id()
+    user_id = await owner(db, context)
+    policy = await policy_for_update(db, context.org_id, deployment)
+    existing = await db.scalar(
+        select(DevBox.id).where(
+            DevBox.user_id == user_id,
+            DevBox.org_id == context.org_id,
+            DevBox.deployment_id == deployment,
+            DevBox.status != "released",
+        )
+    )
+    if existing:
+        raise HTTPException(409, "A desktop is already reserved for this owner")
+    candidates = (
+        await db.scalars(
+            select(DevBoxTemplate)
+            .where(
+                DevBoxTemplate.profile == "crew",
+                DevBoxTemplate.approved.is_(True),
+            )
+            .order_by(DevBoxTemplate.name, DevBoxTemplate.revision.desc(), DevBoxTemplate.id)
+        )
+    ).all()
+    latest = {}
+    for candidate in candidates:
+        latest.setdefault(candidate.name, candidate)
+    template = next(
+        (
+            candidate
+            for candidate in sorted(latest.values(), key=lambda item: (item.disk_gb, item.id))
+            if candidate.instance_size in policy.allowed_sizes and 0 < candidate.disk_gb <= policy.max_disk_gb
+        ),
+        None,
+    )
+    if template is None:
+        raise HTTPException(403, "No approved Crew template is available")
+    await check_capacity(db, policy, deployment, new_box=True, requested_disk_gb=template.disk_gb)
+    return {"contract_version": 1, "template": template.name}
+
+
 @router.get("/{desktop_id}")
 async def get_desktop(desktop_id: str, context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)):
     deployment = deployment_id()
     user_id = await owner(db, context)
     return await box_response(db, await owned_box(db, desktop_id, user_id, context.org_id, deployment))
+
+
+@router.get("/{desktop_id}/host-enrollment-key")
+async def host_enrollment_key(
+    desktop_id: str,
+    response: Response,
+    context: TokenContext = Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+):
+    from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed
+
+    user_id = await owner(db, context)
+    box = await owned_box(db, desktop_id, user_id, context.org_id, deployment_id())
+    if not await ec2_crew_allowed(db, box.org_id):
+        raise HTTPException(403, "Crew EC2 policy is unavailable")
+    instance = await db.scalar(
+        select(DevBoxInstance).where(
+            DevBoxInstance.box_id == box.id,
+            DevBoxInstance.machine_generation == box.machine_generation,
+        )
+    )
+    if (
+        box.profile != "crew"
+        or instance is None
+        or not instance.enrollment_public_key
+        or await current_host(
+            db,
+            box_id=box.id,
+            generation=box.machine_generation,
+            provider_instance_id=instance.provider_instance_id,
+            user_id=user_id,
+            org_id=box.org_id,
+            deployment_id=box.deployment_id,
+            owner=context,
+        )
+        is None
+    ):
+        raise HTTPException(409, "Current host key is not available")
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "public_key_b64": base64.b64encode(instance.enrollment_public_key).decode(),
+        "public_key_digest": hashlib.sha256(instance.enrollment_public_key).hexdigest(),
+        "generation": box.machine_generation,
+    }
 
 
 @router.post("/{desktop_id}/host-enrollment", status_code=201)
@@ -309,11 +486,13 @@ async def approve_host_enrollment(
     context: TokenContext = Depends(get_current_user_context),
     db: AsyncSession = Depends(get_db),
 ):
-    from src.cloud_desktop.host_identity import current_host
+    from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed
 
     deployment = deployment_id()
     user_id = await owner(db, context)
     box = await owned_box(db, desktop_id, user_id, context.org_id, deployment, lock=True)
+    if not await ec2_crew_allowed(db, box.org_id):
+        raise HTTPException(403, "Crew EC2 policy is unavailable")
     instance = await db.scalar(
         select(DevBoxInstance).where(
             DevBoxInstance.box_id == box.id,
@@ -335,6 +514,10 @@ async def approve_host_enrollment(
         is None
     ):
         raise HTTPException(409, "Current host has not been verified")
+    if box.profile != "crew" or (
+        instance.enrollment_public_key is not None and hashlib.sha256(instance.enrollment_public_key).hexdigest() != body.public_key_digest
+    ):
+        raise HTTPException(409, "Current host key has changed")
     now = datetime.now(UTC)
     existing = await db.scalar(
         select(DevBoxDevice).where(
@@ -357,6 +540,15 @@ async def approve_host_enrollment(
     )
     if active is not None:
         raise HTTPException(409, "A host run is already active")
+    reused_key = await db.scalar(
+        select(DevBoxDevice.id).where(
+            DevBoxDevice.box_id == box.id,
+            DevBoxDevice.machine_generation == box.machine_generation,
+            DevBoxDevice.public_key_digest == body.public_key_digest,
+        )
+    )
+    if reused_key is not None:
+        raise HTTPException(409, "Host enrollment requires a new public key")
     challenge = secrets.token_urlsafe(32)
     device = DevBoxDevice(
         id=new_uuid(),
@@ -368,9 +560,82 @@ async def approve_host_enrollment(
         auth_epoch=0,
     )
     db.add(device)
-    await db.commit()
+    from src.crew.inventory import CrewExecutorInventory, CrewLeaseFencedError
+
+    try:
+        await CrewExecutorInventory.bind_host(db, box)
+        await db.commit()
+    except (IntegrityError, CrewLeaseFencedError):
+        await db.rollback()
+        raise HTTPException(409, "Host enrollment or executor generation changed during admission") from None
     response.headers["Cache-Control"] = "no-store"
     return {"device_id": device.id, "challenge": challenge, "expires_at": device.enrollment_expires_at.isoformat()}
+
+
+@router.post("/{desktop_id}/host-enrollment/{device_id}/sealed", status_code=202)
+async def submit_sealed_enrollment(
+    desktop_id: str,
+    device_id: str,
+    body: SealedEnrollmentRequest,
+    response: Response,
+    context: TokenContext = Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+):
+    from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed
+
+    try:
+        ciphertext = base64.b64decode(body.ciphertext_b64, validate=True)
+    except binascii.Error:
+        raise HTTPException(422, "Invalid sealed enrollment") from None
+    if len(ciphertext) != 384:
+        raise HTTPException(422, "Invalid sealed enrollment")
+    user_id = await owner(db, context)
+    box = await owned_box(db, desktop_id, user_id, context.org_id, deployment_id(), lock=True)
+    if not await ec2_crew_allowed(db, box.org_id):
+        raise HTTPException(403, "Crew EC2 policy is unavailable")
+    device = await db.get(DevBoxDevice, device_id, with_for_update=True)
+    instance = await db.scalar(
+        select(DevBoxInstance).where(
+            DevBoxInstance.box_id == box.id,
+            DevBoxInstance.machine_generation == box.machine_generation,
+        )
+    )
+    now = datetime.now(UTC)
+    if (
+        box.profile != "crew"
+        or device is None
+        or instance is None
+        or device.box_id != box.id
+        or device.user_id != user_id
+        or device.org_id != box.org_id
+        or device.deployment_id != box.deployment_id
+        or device.machine_generation != box.machine_generation
+        or device.instance_id != instance.id
+        or device.revoked_at
+        or device.enrollment_consumed_at
+        or not device.enrollment_expires_at
+        or device.enrollment_expires_at.replace(tzinfo=device.enrollment_expires_at.tzinfo or UTC) <= now
+        or not instance.enrollment_public_key
+        or hashlib.sha256(instance.enrollment_public_key).hexdigest() != device.public_key_digest
+        or await current_host(
+            db,
+            box_id=box.id,
+            generation=box.machine_generation,
+            provider_instance_id=instance.provider_instance_id,
+            user_id=user_id,
+            org_id=box.org_id,
+            deployment_id=box.deployment_id,
+            owner=context,
+        )
+        is None
+    ):
+        raise HTTPException(409, "Host enrollment is not current")
+    if device.sealed_enrollment is not None and device.sealed_enrollment != ciphertext:
+        raise HTTPException(409, "Host enrollment has a different sealed challenge")
+    device.sealed_enrollment = ciphertext
+    await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "pending"}
 
 
 @router.get("/{desktop_id}/operations/{operation_id}")

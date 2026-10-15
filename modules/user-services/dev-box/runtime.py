@@ -208,6 +208,10 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
     require(image.get("OwnerId") == manifest["account_id"], "AMI owner mismatch")
     require(tags.get("adp:component") == "dev-box" and tags.get("adp:source-revision") == manifest["source_revision"]
             and tags.get("adp:image-revision") == manifest["image_revision"], "AMI source revision mismatch")
+    profile_revision = manifest.get("crew_profile_revision")
+    if manifest["dashboard_enabled"] or profile_revision is not None:
+        require(isinstance(profile_revision, str) and bool(profile_revision)
+                and tags.get("adp:profile-revision") == profile_revision, "Crew profile AMI mismatch")
     require(all(mapping.get("Ebs", {}).get("Encrypted") is True for mapping in image.get("BlockDeviceMappings", []))
             and bool(image.get("BlockDeviceMappings")), "AMI disk encryption mismatch")
     template_id = _output(outputs, "launch_template_id")
@@ -263,6 +267,7 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
         "region": manifest["region"],
         "module_sha256": manifest["module_sha256"],
         "image_id": image_id,
+        "crew_profile_revision": profile_revision,
         "launch_template_id": template_id,
         "launch_template_version": version,
         "guest_security_group_id": guest_group,

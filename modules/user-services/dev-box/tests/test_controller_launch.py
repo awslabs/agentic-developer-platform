@@ -44,7 +44,7 @@ class FakeEC2:
         tags = kwargs["TagSpecifications"][0]["Tags"]
         self.instance = {
             "InstanceId": "i-owned-example", "ClientToken": kwargs["ClientToken"],
-            "Tags": tags, "State": {"Name": "running"},
+            "Tags": tags, "State": {"Name": "running"}, "PrivateIpAddress": "10.4.0.3",
         }
         if self.lose_response:
             raise ConnectionError("the provider response was lost")
@@ -126,6 +126,7 @@ async def test_lost_launch_response_recovers_after_restart_without_another_launc
         assert operation.status == "succeeded"
         assert operation.provider_request_ref == "i-owned-example"
         assert instance.provider_instance_id == "i-owned-example"
+        assert instance.private_address == "10.4.0.3"
         assert instance.readiness_class == "machine_running"
         assert box.observed_state == "running"
         assert box.auth_readiness == "unknown"
@@ -178,3 +179,102 @@ async def test_restart_refuses_overcommitted_running_capacity_before_provider_ca
         operation = await session.get(DevBoxOperation, "operation")
         assert operation.error_class == "quota_changed"
         assert operation.status == "unknown"
+
+
+@pytest.mark.parametrize("address, expected", [
+    ("10.4.0.3", "10.4.0.3"), ("172.16.1.2", "172.16.1.2"),
+    ("192.168.1.2", "192.168.1.2"), ("203.0.113.3", None),
+    ("169.254.169.254", None), ("0.0.0.0", None), (None, None), ("not-an-ip", None),
+])
+def test_observed_private_address_never_admits_public_or_missing_address(address, expected):
+    assert MODULE.private_host_address({"PrivateIpAddress": address}) == expected
+    assert MODULE.private_host_address({}) is None
+
+
+@pytest.mark.asyncio
+async def test_wake_rebinds_private_address_and_stop_removes_old_route(controller_database, monkeypatch):
+    from controller import state
+
+    async def mounted_workspace(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(state, "workspace", mounted_workspace)
+
+    class OwnedEC2:
+        address = "10.4.0.3"
+        observed_state = "running"
+
+        def describe_instances(self, *, InstanceIds):
+            assert InstanceIds == ["i-owned-example"]
+            return {"Reservations": [{"Instances": [{
+                "InstanceId": "i-owned-example",
+                "PrivateIpAddress": self.address,
+                "State": {"Name": self.observed_state},
+                "Tags": [{"Key": key, "Value": value} for key, value in self.tags.items()],
+            }]}]}
+
+    provider = OwnedEC2()
+    async with controller_database() as session:
+        box = await session.get(DevBox, "box")
+        operation = await session.get(DevBoxOperation, "operation")
+        operation.action = "start"
+        box.status = "stopped"
+        box.observed_state = "stopped"
+        provider.tags = MODULE.ownership_tags(box, operation)
+        session.add(DevBoxInstance(box_id=box.id, user_id=box.user_id, org_id=box.org_id,
+                                   deployment_id=box.deployment_id, machine_generation=1,
+                                   template_revision="r1", provider_instance_id="i-owned-example",
+                                   observed_state="stopped", private_address="10.4.0.2"))
+        await session.commit()
+
+    assert await state.reconcile_state(controller_database, provider, "operation", "worker")
+    async with controller_database() as session:
+        instance = await session.scalar(select(DevBoxInstance))
+        assert instance.private_address == "10.4.0.3"
+        assert instance.readiness_class == "machine_running"
+        operation = await session.get(DevBoxOperation, "operation")
+        operation.action = "stop"
+        operation.status = "pending"
+        operation.progress = "admitted"
+        box = await session.get(DevBox, "box")
+        box.desired_state = "stopped"
+        await session.commit()
+
+    provider.observed_state = "stopped"
+    assert await state.reconcile_state(controller_database, provider, "operation", "worker")
+    async with controller_database() as session:
+        instance = await session.scalar(select(DevBoxInstance))
+        assert instance.private_address is None
+        assert instance.readiness_class is None
+        operation = await session.get(DevBoxOperation, "operation")
+        assert operation.status == "succeeded"
+
+
+def test_controller_carries_only_approved_image_profile_revision():
+    import hashlib
+    import json
+
+    from controller.worker import validate_release
+
+    manifest = {"component": "dev-box", "deployment_id": "example-deployment",
+                "image_id": "ami-example", "source_revision": "a" * 40,
+                "template_revision": "r1", "dashboard_enabled": True,
+                "crew_profile_revision": "crew-r1", "region": "us-east-1",
+                "instance_size": "t3.small", "workspace_disk_gb": 40,
+                "kms_key_arn": "arn:example"}
+    outputs = {field: {"value": value} for field, value in {
+        "image_id": "ami-example", "source_revision": "a" * 40,
+        "template_revision": "r1", "launch_template_id": "lt-example",
+        "launch_template_version": 4,
+    }.items()}
+    def seal():
+        manifest["manifest_sha256"] = hashlib.sha256(json.dumps({
+            field: value for field, value in manifest.items() if field != "manifest_sha256"
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    seal()
+    assert validate_release(manifest, outputs, "example-deployment").profile_revision == "crew-r1"
+    manifest.pop("crew_profile_revision")
+    seal()
+    with pytest.raises(ValueError, match="profile is not pinned"):
+        validate_release(manifest, outputs, "example-deployment")
