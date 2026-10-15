@@ -32,6 +32,9 @@ CONTEXT_WORKFLOWS = frozenset(
         "tools-facade-deploy.yml",
         "tools-platform-deploy.yml",
         "chat-agent-deploy.yml",
+        # Knowledge Door (#7829): agent-context-deploy.yml publishes its context and
+        # release receipt here instead of GitHub Actions artifacts.
+        "agent-context-deploy.yml",
     }
 )
 RELEASE_COMPONENTS = frozenset(
@@ -44,6 +47,7 @@ RELEASE_COMPONENTS = frozenset(
         "tools-platform",
         "agent-worker",
         "chat-worker",
+        "knowledge-door",
     }
 )
 

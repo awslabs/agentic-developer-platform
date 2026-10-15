@@ -340,3 +340,11 @@ def test_scan_archive_refuses_symlinks_before_aws(tmp_path):
     path.symlink_to("/etc/passwd")
     with pytest.raises(ValueError, match="regular archive"):
         publisher.publish_archive({}, path, "scan", aws=lambda _: pytest.fail("no AWS call"), request_token=lambda _: pytest.fail("no signature"))
+
+
+def test_knowledge_door_context_and_release_keys_are_supported():
+    """#7829: the first S3-backed door run (2026-10-15 22:28Z, run 38817312505) failed at
+    "Publish knowledge-door deployment context to S3" with `unsupported context workflow`
+    because the allowlists only knew the gateway, tools and chat names."""
+    assert object_key(17, 42, 1, "context", "agent-context-deploy.yml") == ("deployment-evidence/v1/17/42/1/context/agent-context-deploy.yml.json")
+    assert object_key(17, 42, 1, "release", "knowledge-door") == "deployment-evidence/v1/17/42/1/release/knowledge-door.json"
