@@ -500,8 +500,56 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
         receipt = await release_work(
             session, org_id=row.org_id, claim_id=row.id, generation=row.generation, reason=reason, terminal_evidence=evidence
         )
+        if receipt.disposition is Disposition.BLOCKED and receipt.reason == "continuation_outstanding":
+            # The run that owed the continuation is gone (that is why we are here) and
+            # the committed promise can only be kept by a node that is still current.
+            # A superseded node's lane is closed instead, so the issue is not held
+            # forever against its successor (#7800); any other owner keeps the guard.
+            if await _conclude_superseded_continuation(session, org_id=row.org_id, claim_id=row.id, claim_generation=row.generation):
+                receipt = await release_work(
+                    session, org_id=row.org_id, claim_id=row.id, generation=row.generation, reason=reason, terminal_evidence=evidence
+                )
         released += int(receipt.admitted)
     return ClaimRecoveryReport(released, rows[-1].id if len(rows) == limit else None, repaired)
+
+
+async def _conclude_superseded_continuation(session, *, org_id: str, claim_id: str, claim_generation: int) -> bool:
+    """Conclude the open execution a superseded node still owes under this claim; False if the owner is current."""
+    from .execution_state import ExecutionPhase, ExecutionStatus, OutcomeKind, PhaseAdvance
+    from .execution_store import advance_execution, load_execution
+    from .handoff import current_identity, outstanding_continuation
+    from .models import OrchestrationNode
+    from .state import NodeState
+
+    pending = await outstanding_continuation(session, org_id=org_id, claim_id=claim_id, claim_generation=claim_generation)
+    if pending is None:
+        return False
+    node = await session.get(OrchestrationNode, pending.node_id)
+    if node is None or node.org_id != org_id or node.state != NodeState.SUPERSEDED.value:
+        return False
+    identity = await current_identity(session, org_id=org_id, node_id=node.id)
+    if identity is None or identity.claim_id != claim_id:
+        return False
+    current = await load_execution(session, identity=identity)
+    if current is None or current.kind is not OutcomeKind.APPLIED or current.record is None:
+        return False
+    ended = await advance_execution(
+        session,
+        identity=identity,
+        advance=PhaseAdvance(
+            phase=ExecutionPhase.CONCLUDED,
+            status=ExecutionStatus.CONCLUDED,
+            expected_revision=current.record.revision,
+            progress_note=(
+                "Node superseded; its exited run's continuation can no longer be kept, so the lane is closed and the claim freed for the successor."
+            ),
+        ),
+    )
+    if ended.kind is not OutcomeKind.APPLIED:
+        logger.warning("could not conclude superseded continuation execution=%s reason=%s", pending.execution_id, ended.reason)
+        return False
+    logger.warning("concluded superseded node's open continuation execution=%s node=%s", pending.execution_id, node.id)
+    return True
 
 
 async def _repair_vanished_before_release(*, store, invocation_id: str, tenant_id: str, raw: dict) -> AbortRepair:

@@ -91,7 +91,7 @@ async def test_amend_plan_settles_exactly_the_nodes_it_superseded(monkeypatch):
         original = await amend_tests.compile_original(db, approval)
         await amend_plan(db, original.flow_id, amend_tests.amended_proposal(), amender)
         assert seen == {"refs": ["story-b"], "version": 2}
-        # A second, identical amendment supersedes nothing and settles nothing.
+        # An identical re-amendment is a no-op (nothing written, nothing settled).
         seen.clear()
         await amend_plan(db, original.flow_id, amend_tests.amended_proposal(), amender)
-        assert seen == {} or seen["refs"] == []
+        assert seen == {}

@@ -436,16 +436,19 @@ async def amend_plan(
             .all()
         )
         _reconcile_definitions(existing_nodes, proposal, base_document=in_force.plan_document if in_force is not None else {})
-        states_before = {node.id: node.state for node in existing_nodes}
         nodes_superseded = _supersede_absent_nodes(
             existing_nodes,
             proposed_addresses=proposed_addresses,
             flow_slug=flow.slug,
             actor=actor,
         )
+        # Every superseded node, not only the ones this amendment retired: the lane
+        # settlement is idempotent (a concluded execution and a released claim are
+        # skipped), and a lane left open by an earlier amendment is exactly what
+        # blocks the successor this amendment is probably creating (#7800).
         await _settle_superseded_lanes(
             session,
-            [node for node in existing_nodes if node.state == NodeState.SUPERSEDED.value and states_before[node.id] != NodeState.SUPERSEDED.value],
+            [node for node in existing_nodes if node.state == NodeState.SUPERSEDED.value],
             org_id=actor.org_id,
             created_version=(in_force.version + 1) if in_force is not None else 1,
         )
