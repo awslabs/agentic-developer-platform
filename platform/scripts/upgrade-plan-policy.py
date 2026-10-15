@@ -183,8 +183,11 @@ def agent_factory_retirement(resource, plan, account):
         if not isinstance(new_statements, list) or any(not isinstance(item, dict) for item in new_statements):
             return False
         new_by_sid = {item.get("Sid"): item for item in new_statements}
-        if (set(old_by_sid) != {"IntakeSessionsRead", "IntakeDraftRead", "IntakeTablesKMSDecrypt", "IntakeDispatchInvoke"}
-                or set(new_by_sid) != set(old_by_sid) | {"HostedTaskChatSessionsWrite"}
+        legacy_sids = {"IntakeSessionsRead", "IntakeDraftRead", "IntakeTablesKMSDecrypt", "IntakeDispatchInvoke"}
+        current_sids = legacy_sids | {"HostedTaskChatSessionsWrite"}
+        if (set(old_by_sid) not in (legacy_sids, current_sids)
+                or len(old_by_sid) != len(statements) or len(new_by_sid) != len(new_statements)
+                or set(new_by_sid) != current_sids
                 or replacement.get("Version") != document["Version"]):
             return False
         for sid, old in old_by_sid.items():

@@ -77,6 +77,26 @@ class PlanPolicyTests(unittest.TestCase):
                    attached, attached, ("no-op",)),
         ])
         self.assertEqual(policy.evaluate(plan, "agent-factory", "123456789012")["routine"], [retired["address"]])
+        # Existing deployments may already have the newer bounded chat grant.
+        # An identical attached replacement is equally safe to cut over to.
+        current = copy.deepcopy(plan)
+        current["resource_changes"][0]["change"]["before"]["policy"] = doc(replacement)
+        self.assertEqual(policy.evaluate(current, "agent-factory", "123456789012")["routine"], [retired["address"]])
+        for shape in (old, replacement):
+            for mutation in ("extra statement", "duplicate sid", "changed condition", "permission removed"):
+                bad = copy.deepcopy(plan)
+                bad_old = copy.deepcopy(shape)
+                if mutation == "extra statement":
+                    bad_old.append({"Sid": "Unexpected", "Effect": "Allow", "Action": ["s3:*"], "Resource": ["*"]})
+                elif mutation == "duplicate sid":
+                    bad_old.append(copy.deepcopy(bad_old[0]))
+                elif mutation == "changed condition":
+                    bad_old[0]["Condition"] = {"StringEquals": {"aws:PrincipalTag/test": "required"}}
+                else:
+                    bad_old[0]["Action"].append("dynamodb:Scan")
+                bad["resource_changes"][0]["change"]["before"]["policy"] = doc(bad_old)
+                with self.subTest(shape=len(shape), mutation=mutation):
+                    self.assertEqual(policy.evaluate(bad, "agent-factory", "123456789012")["blocked"], [retired["address"]])
         for key in ("attachment missing", "policy still creating", "permission removed"):
             bad = copy.deepcopy(plan)
             if key == "attachment missing":
