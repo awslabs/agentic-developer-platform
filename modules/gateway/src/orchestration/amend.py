@@ -55,6 +55,7 @@ append-only, both from the store story's `029_orchestration_graph.py`.
 """
 
 import json
+import logging
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -77,6 +78,8 @@ from .models import DecisionKind, OrchestrationDecision, OrchestrationFlow, Orch
 from .proposal import LoopProposal, validate_proposal
 from .repository import OrchestrationRepository
 from .state import ActorKind, NodeState, transition
+
+logger = logging.getLogger("bedrockgateway.orchestration.amend")
 
 __all__ = [
     "AmendResult",
@@ -691,7 +694,11 @@ async def _settle_superseded_lanes(session: AsyncSession, nodes: list[Orchestrat
                     ),
                 )
                 if ended.kind is not OutcomeKind.APPLIED:
-                    raise ProposalRejectedError(f"amendment could not close the execution of superseded node {node.id}: {ended.reason}")
+                    # Best effort: the amendment itself is valid; the claim sweep retries
+                    # this lane every minute (#7800), so a lane that cannot be closed
+                    # right now must not reject the plan the owner just approved.
+                    logger.warning("amendment could not close the execution of superseded node %s: %s", node.id, ended.reason)
+                    continue
         if claim is not None and claim.state == "held":
             if claim.active_run_id is None or not await run_is_live(org_id, claim.active_run_id):
                 released = await release_work(
@@ -703,7 +710,8 @@ async def _settle_superseded_lanes(session: AsyncSession, nodes: list[Orchestrat
                     terminal_evidence=f"node superseded:{node.id} by plan v{created_version}",
                 )
                 if released.disposition not in {Disposition.ADMITTED, Disposition.DUPLICATE}:
-                    raise ProposalRejectedError(f"amendment could not release the work claim of superseded node {node.id}: {released.reason}")
+                    logger.warning("amendment could not release the work claim of superseded node %s: %s", node.id, released.reason)
+                    continue
         settled += 1
     return settled
 

@@ -7,6 +7,7 @@ already vanished, and its execution still owed a review continuation nothing cou
 discharge because ``SUPERSEDED`` has no outgoing transition.
 """
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -95,3 +96,33 @@ async def test_amend_plan_settles_exactly_the_nodes_it_superseded(monkeypatch):
         seen.clear()
         await amend_plan(db, original.flow_id, amend_tests.amended_proposal(), amender)
         assert seen == {}
+
+
+async def test_a_lane_that_cannot_be_released_yet_does_not_reject_the_amendment(session, monkeypatch, caplog):
+    """Production 2026-10-15 14:50Z: every amendment on two flows was refused with
+    "could not release the work claim of superseded node …: continuation_outstanding" while a
+    stale lane awaited the sweep. The settlement is best effort; the sweep owns the retry."""
+    import logging
+
+    from src.orchestration.execution_state import ExecutionIdentity
+    from src.orchestration.handoff import handoff_receipt_ref
+
+    monkeypatch.setattr("src.orchestration.amend.run_is_live", AsyncMock(return_value=False))
+    monkeypatch.setattr(
+        "src.orchestration.execution_store.advance_execution", AsyncMock(return_value=SimpleNamespace(kind=None, reason="simulated_refusal"))
+    )
+    node, run_id = await _superseded_story(session)
+    execution, claim = await _rows(session, node)
+    identity = ExecutionIdentity(
+        node.org_id, node.id, execution.cycle, execution.accepted_plan_version, execution.claim_id, execution.claim_generation
+    )
+    execution.handoff_receipt_ref = handoff_receipt_ref(identity, execution.id)  # a continuation the release guard will see
+    await session.flush()
+
+    with caplog.at_level(logging.WARNING, logger="bedrockgateway.orchestration.amend"):
+        settled = await _settle_superseded_lanes(session, [node], org_id=node.org_id, created_version=2)
+
+    assert settled == 0
+    execution, claim = await _rows(session, node)
+    assert claim.state == "held"  # untouched; the sweep will close and release it
+    assert any("could not" in record.getMessage() for record in caplog.records)
