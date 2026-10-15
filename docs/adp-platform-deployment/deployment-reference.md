@@ -498,33 +498,29 @@ aws lambda get-function-configuration --function-name bedrockgw-dev-github-auth-
 curl -s -o /dev/null -w "%{http_code}\n" "https://<apigw>/dev/auth/github/start"   # 302
 ```
 
-## Phase 6d — Bootstrap the first admin ✅ verified — REQUIRED for login
+## Phase 6d — Bootstrap the first admin — REQUIRED for login
 
-A fresh deploy has **no rows in the `users` table**, so the onboarding gate
-returns "request access" for **everyone** — including the seeded Cognito admin —
-and nobody can approve anyone (`create_test_users=true` only creates the Cognito
-user + "admins" group, not the DB rows). Seed the first admin's DB rows so they
-become "registered" and can approve real users:
+A fresh deploy has no user rows, so the onboarding gate returns "request access"
+with nobody able to approve it. Select the operator email before installation
+(see [administrator setup](bootstrap-administrator.md)); the full installer runs
+this step automatically after the gateway is healthy. For a manual phase run:
 
 ```bash
-modules/gateway/scripts/bootstrap-admin.sh --env dev
+modules/gateway/scripts/bootstrap-admin.sh --env dev --email 'operator@your-company.example'
 ```
-Resolves the seeded admin's Cognito sub (from `adp/dev/gateway/test-admin-credentials`)
-and runs the in-pod entrypoint `python -m src.admin.onboarding.bootstrap_admin`,
-which reuses `approve_request` to atomically create org/tenant/dept/team/user +
-the cognito identity (role `platform_admin`). It then sets the Cognito user's
-`custom:role` + `custom:org_id` attributes (see below). Idempotent. For an
-operator using their own SSO admin instead of the test admin, pass
-`--email`/`--pool-id`/`--org`.
 
-> **Two writes, not one — DB row *and* Cognito attributes.** The onboarding gate
-> (`/access/status`) and backend admin powers come from the **DB row** + the
-> Cognito `admins` group. But the frontend's org/role come from the access token's
-> `custom:org_id` / `custom:role` claims, which the pre-token-generation Lambda
-> copies from the **Cognito user attributes** — it never reads the DB. So seeding
-> only the DB row leaves the admin "registered" but with an empty org/role in the
-> UI. The script sets both; **log out and back in afterward** so a fresh token
-> carries the claims.
+The script discovers the Cognito pool through SSM, invites the operator if the
+user does not exist, and runs the in-pod database bootstrap. Cognito sends a
+temporary password that must be changed on first sign-in. No shared permanent
+password or operator credential secret is created. Existing users keep their
+password; retries are idempotent when the requested database role and org match.
+`--pool-id` and `--org` can override discovery and the default `platform-admin` org.
+Dev/test fixtures require explicit `--use-test-admin` and `create_test_users=true`.
+
+The script seeds the database records and verifies the Cognito `custom:role` and
+`custom:org_id` attributes. The pre-token-generation Lambda copies these into
+fresh tokens; sign out and back in after bootstrap. A partial database-only run
+must not be considered complete.
 
 > **The image must contain `bootstrap_admin.py`.** It runs *inside* the gateway
 > pod, so the deployed `adp-gateway` image must include this module — i.e. build
@@ -538,8 +534,8 @@ curl -s -H "Authorization: Bearer <admin-jwt>" https://<apigw>/dev/admin/access/
 
 # CRITICAL: verify Cognito attributes are set (the script does this automatically,
 # but confirm manually if you ran an older version or suspect a partial run):
-POOL_ID=$(aws ssm get-parameter --name /adp/dev/cognito/user-pool-id --query Parameter.Value --output text)
-ADMIN_EMAIL="<admin-email>"  # from adp/dev/gateway/test-admin-credentials or your SSO admin
+POOL_ID=$(aws ssm get-parameter --name /adp/dev/gateway/cognito-user-pool-id --query Parameter.Value --output text)
+ADMIN_EMAIL="<admin-email>"  # the operator email selected for bootstrap
 aws cognito-idp admin-get-user --user-pool-id "$POOL_ID" --username "$ADMIN_EMAIL" \
   --query 'UserAttributes[?Name==`custom:role` || Name==`custom:org_id`]'
 # Expected: custom:role=platform_admin, custom:org_id=platform-admin (or your --org value)

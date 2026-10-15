@@ -905,6 +905,10 @@ variable "create_test_users" {
   type        = bool
   description = "Create Cognito test users (admins group, test user, test admin) with Secrets Manager credentials. For dev/test only — never enable in production."
   default     = false
+  validation {
+    condition     = !var.create_test_users || contains(["dev", "test"], var.environment)
+    error_message = "Test users with permanent passwords are allowed only in dev/test with explicit opt-in. Use an operator-selected bootstrap administrator in other environments."
+  }
 }
 
 variable "cloudfront_enable_ipv6" {

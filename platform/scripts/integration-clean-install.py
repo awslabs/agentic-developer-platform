@@ -48,6 +48,10 @@ def main():
         if os.environ[key] not in ('true', 'false'):
             raise ValueError('Invalid workflow boolean')
     steps = commands(tag, dry_run, os.environ['CLEAN_INSTALL_ALLOW_CLAUDE_GAP'] == 'true')
+    if not dry_run:
+        # Validate before teardown, not after deleting the previous installation.
+        subprocess.run([sys.executable, str(ROOT / 'modules/gateway/scripts/bootstrap-admin.py'),
+                        '--check-config', '--env', 'dev'], check=True)
     run = os.environ['GITHUB_RUN_ID']
     attempt = os.environ['GITHUB_RUN_ATTEMPT']
     if not run.isdigit() or not attempt.isdigit():

@@ -109,3 +109,32 @@ class ConfigTests(unittest.TestCase):
             # A transient hold is a recovery marker, not a retained operator input.
             declared = set(re.findall(r'= var\.([a-z0-9_]+)', output)) - {'orchestration_tick_upgrade_hold'}
             self.assertEqual(declared, set(contract[module]))
+
+    def test_portable_defaults_disable_test_users_and_reject_unsafe_templates_before_writes(self):
+        for environment in ('dev', 'staging', 'prod'):
+            with self.subTest(environment=environment), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / 'source'
+                shutil.copytree(ROOT / 'config/release-defaults', root / 'config/release-defaults')
+                shutil.copytree(ROOT / 'environments/dev', root / 'environments' / environment)
+                config.prepare(root, environment, 'us-east-1')
+                target = root / 'environments' / environment / 'modules/gateway.tfvars'
+                self.assertRegex(target.read_text(), r'create_test_users\s*=\s*false')
+                before = {p: p.read_bytes() for p in (root / 'environments').rglob('*.tfvars')}
+                template = root / 'config/release-defaults/gateway.tfvars'
+                template.write_text(template.read_text().replace('create_test_users                  = false',
+                                                                'create_test_users                  = true'))
+                with self.assertRaisesRegex(ValueError, 'must disable create_test_users'):
+                    config.prepare(root, environment, 'us-east-1')
+                self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
+    def test_legacy_test_admin_is_not_silently_deleted_by_new_defaults(self):
+        fixture = {'resources': [{'mode': 'managed', 'type': 'aws_cognito_user', 'name': 'test_admin',
+                                 'instances': [{'attributes': {'username': 'test@example.com'}}]}]}
+        with self.assertRaisesRegex(ValueError, 'avoid deleting the only administrator'):
+            state.release_settings(fixture, 'gateway')
+        fixture['outputs'] = {'release_configuration': {'value': {}}}
+        with self.assertRaisesRegex(ValueError, 'avoid deleting the only administrator'):
+            state.release_settings(fixture, 'gateway')
+        fixture['outputs'] = {'release_configuration': {'value': {'create_test_users': True}}}
+        self.assertEqual(state.release_settings(fixture, 'gateway'), {'create_test_users': True})

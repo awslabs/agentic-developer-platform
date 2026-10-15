@@ -223,6 +223,10 @@ def harness(tmp_path):
         '#!/usr/bin/env python3\nimport sys\nprint("STUB-CHAT-RETIREMENT-" + sys.argv[1])\n',
     )
 
+    # Use the real offline configuration validator before the stubbed cloud phases.
+    admin_helper = Path("modules/gateway/scripts/bootstrap-admin.py")
+    _write_exec(root / admin_helper, (_REPO_ROOT / admin_helper).read_text())
+
     signing_helper = Path("modules/gateway/scripts/ensure-signing-secret.py")
     _write_exec(root / signing_helper, (_REPO_ROOT / signing_helper).read_text())
 
@@ -310,6 +314,8 @@ def harness(tmp_path):
         # Strip every AWS_* variable so an ambient IRSA identity (the agent runtime and
         # ARC runners both have one) cannot reach the child process.
         child_env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
+        child_env["ADP_BOOTSTRAP_ADMIN_EMAIL"] = "operator@example.com"
+        child_env["ADP_BOOTSTRAP_USE_TEST_ADMIN"] = "false"
         child_env["PATH"] = f"{bin_dir}:{child_env.get('PATH', '')}"
         child_env["TF_VAR_eks_public_access_cidrs"] = '["203.0.113.10/32"]'
         if env:
@@ -533,3 +539,11 @@ class TestDeploymentResume:
         assert changed.returncode != 0
         assert "changed" in changed.stderr
         assert "Step 1/11:" not in changed.stdout
+
+
+@pytest.mark.parametrize("flags", [(), ("--gateway-only",)])
+def test_missing_admin_selection_stops_before_infrastructure(harness, flags):
+    result = harness(*flags, env={"ADP_BOOTSTRAP_ADMIN_EMAIL": ""})
+    assert result.returncode != 0
+    assert "ADP_BOOTSTRAP_ADMIN_EMAIL" in result.stderr + result.stdout
+    assert "Step 1/11:" not in result.stdout

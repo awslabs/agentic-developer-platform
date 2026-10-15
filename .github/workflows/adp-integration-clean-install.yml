@@ -7,6 +7,10 @@ on:
         description: 'Published release candidate to install from reviewed main history'
         required: true
         type: string
+      bootstrap_admin_email:
+        description: 'Operator email for the first administrator invitation (required for installation)'
+        required: false
+        type: string
       account_id:
         description: 'Type 608380991969 to select integration-test'
         required: true
@@ -36,6 +40,8 @@ jobs:
     timeout-minutes: 240
     env:
       GH_TOKEN: ${{ github.token }}
+      ADP_BOOTSTRAP_ADMIN_EMAIL: ${{ inputs.bootstrap_admin_email }}
+      CLEAN_INSTALL_DRY_RUN: ${{ inputs.dry_run }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       CONFIRMED_ACCOUNT: ${{ inputs.account_id }}
       AWS_REGION: us-east-1
@@ -53,6 +59,9 @@ jobs:
           assert os.environ['CONFIRMED_ACCOUNT'] == '608380991969', 'Integration account confirmation required'
           assert re.fullmatch(r'v\d{4}\.\d{2}\.\d{2}-rc\.\d+', os.environ['RELEASE_TAG']), 'An exact RC tag is required'
           PY
+          if [ "$CLEAN_INSTALL_DRY_RUN" = false ]; then
+            python3 modules/gateway/scripts/bootstrap-admin.py --check-config
+          fi
           gh auth setup-git
           gh release view "$RELEASE_TAG" --repo aws-e/adp --json isDraft,isPrerelease,publishedAt \
             --jq 'select(.isDraft == false and .isPrerelease == true and .publishedAt != null)' | python -c 'import json,sys; json.load(sys.stdin)'

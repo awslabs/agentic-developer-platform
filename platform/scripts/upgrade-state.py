@@ -114,9 +114,14 @@ def release_settings(state, module):
     contract = Path(__file__).resolve().parents[2] / "config/release-defaults/preserved-inputs.json"
     keys = set(json.loads(contract.read_text())[module])
     saved = output(state, "release_configuration")
+    if saved is not None and (not isinstance(saved, dict) or set(saved) - keys):
+        raise ValueError(f"Invalid retained {module} release configuration")
+    if module == "gateway" and "create_test_users" not in (saved or {}) and any(
+            r["type"] == "aws_cognito_user" and r["name"] in {"test_user", "test_admin"}
+            for r, _ in resources(state)):
+        raise ValueError("Existing test users have no retained configuration; use a reviewed direct upgrade with original "
+                         "target-specific tfvars before a portable upgrade, to avoid deleting the only administrator")
     if saved is not None:
-        if not isinstance(saved, dict) or set(saved) - keys:
-            raise ValueError(f"Invalid retained {module} release configuration")
         return saved
     # Older states did not retain inputs. Basic settings can be recovered from
     # their resources. Activated Task/authority configurations need exact original
@@ -490,6 +495,9 @@ def prepare(args):
     write_json(directory / "eks-access.json", {"publicAccessCidrs": platform["eks_public_access_cidrs"]})
     gateway_state = states.get("gateway", {})
     gateway = release_settings(gateway_state, "gateway")
+    if gateway.get("create_test_users") and args.environment not in ("dev", "test"):
+        raise ValueError("Existing test users are forbidden outside dev/test. Verify a replacement administrator and "
+                         "review their retirement before disabling create_test_users in a direct upgrade.")
     gateway.update(environment=args.environment, aws_region=args.region)
     gateway.update(gateway_layer_settings(gateway_state, args.account, args.environment))
     gateway.update(gateway_engine_settings(gateway_state, states.get("webhook-ingress", {}),

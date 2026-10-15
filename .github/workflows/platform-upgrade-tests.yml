@@ -14,6 +14,10 @@ on:
       - 'modules/gateway/infra/modules/rds-bootstrap/**'
       - 'platform/scripts/tests/test_rds_bootstrap.py'
       - 'modules/gateway/infra/variables.tf'
+      - 'modules/gateway/infra/modules/cognito/**'
+      - 'modules/gateway/infra/tests/test_users.tftest.hcl'
+      - 'modules/gateway/scripts/bootstrap-admin.*'
+      - 'platform/scripts/tests/test_bootstrap_admin_cli.py'
       - 'platform/scripts/prepare-release-config.py'
       - 'config/release-defaults/**'
       - 'platform/infra/release-configuration.tf'
@@ -87,6 +91,10 @@ on:
       - 'modules/gateway/infra/modules/rds-bootstrap/**'
       - 'platform/scripts/tests/test_rds_bootstrap.py'
       - 'modules/gateway/infra/variables.tf'
+      - 'modules/gateway/infra/modules/cognito/**'
+      - 'modules/gateway/infra/tests/test_users.tftest.hcl'
+      - 'modules/gateway/scripts/bootstrap-admin.*'
+      - 'platform/scripts/tests/test_bootstrap_admin_cli.py'
       - 'platform/scripts/prepare-release-config.py'
       - 'config/release-defaults/**'
       - 'platform/infra/release-configuration.tf'
@@ -235,6 +243,15 @@ jobs:
       - run: python -m unittest discover -s platform/scripts/tests -p test_integration_clean_install.py -v
       - run: python -m pytest platform/scripts/tests/test_upgrade_worker_migration.py platform/scripts/tests/test_reuse_release_images.py -q
       - run: python -m unittest discover -s platform/scripts/tests -p test_rds_bootstrap.py -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_bootstrap_admin_cli.py -v
+      - run: terraform init -backend=false -input=false
+        working-directory: modules/gateway/infra/modules/cognito
+      - run: terraform test -no-color -filter=tests/test_users.tftest.hcl
+        working-directory: modules/gateway/infra/modules/cognito
+      - run: terraform init -backend=false -input=false
+        working-directory: modules/gateway/infra
+      - run: terraform test -no-color -filter=tests/test_users.tftest.hcl
+        working-directory: modules/gateway/infra
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_engine_release.py -v

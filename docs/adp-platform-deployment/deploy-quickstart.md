@@ -54,7 +54,8 @@ customer deployment. Follow the
 ## 2. Install or upgrade
 
 ```bash
-# First installation into a new account:
+# First installation into a new account (use your real operator email):
+export ADP_BOOTSTRAP_ADMIN_EMAIL='operator@your-company.example'
 ./deploy.sh --aws-profile customer --release v1.2.0
 
 # Upgrade an existing deployment:
@@ -71,6 +72,10 @@ The launcher fetches the release's exact source into a clean checkout. A fresh
 install bootstraps the Terraform state backend and runs the full deployment.
 An upgrade uses the existing backend and guarded update procedure. **An upgrade
 does not fall back to a fresh installation when prerequisites are missing.**
+
+Fresh installs use an [operator-selected administrator](bootstrap-administrator.md)
+and a Cognito temporary-password invitation. Portable releases do not create
+shared test accounts. Updates preserve existing administrator configuration.
 
 Both paths build from the selected release's source in the target account;
 they do not consume prebuilt GitHub release assets. The original checkout stays

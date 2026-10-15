@@ -244,6 +244,13 @@ if [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
 fi
 
 
+# Validate admin selection before provisioning; updates keep existing administrators.
+if [ "$UPDATE_MODE" = false ] && [ "$DESTROY" = false ] && [ "$CI_MODE" = false ] && \
+   [ "$AGENT_FACTORY_ONLY" = false ] && [ "$AGENT_CONTEXT_ONLY" = false ] && [ "$SKIP_ADMIN_BOOTSTRAP" = false ]; then
+  python3 "$ROOT_DIR/modules/gateway/scripts/bootstrap-admin.py" --env "$ENVIRONMENT" --check-config \
+    || fail "Select ADP_BOOTSTRAP_ADMIN_EMAIL before installing (see bootstrap-administrator.md)."
+fi
+
 # ---------------------------------------------------------------------------
 # Detect operator's public IP and lock EKS public API to /32 (portable)
 # ---------------------------------------------------------------------------
@@ -2003,7 +2010,7 @@ if [ "$UPDATE_MODE" = false ] && [ "$GATEWAY_ONLY" = false ] && [ "$AGENT_CONTEX
   echo "  4. Complete worker-security activation and admission checks: docs/security/terraform-worker-rollout.md"
   echo "  5. With approval for a live GitHub test, comment '@agent-developer <task>' on an issue"
   echo ""
-  echo "Admin credentials location: Secrets Manager → adp/$ENVIRONMENT/gateway/test-admin-credentials"
+  echo "Sign in with your selected administrator; see docs/adp-platform-deployment/bootstrap-administrator.md"
 fi
 
 echo ""

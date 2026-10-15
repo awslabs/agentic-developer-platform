@@ -301,16 +301,8 @@ step "Deployment Complete"
 echo "Platform URL: https://${CF:-<pending>}/"
 echo ""
 
-# Print credentials
-CREDS=$(aws secretsmanager get-secret-value --secret-id "adp/${ENVIRONMENT}/gateway/test-admin-credentials" \
-  --query SecretString --output text --region "$AWS_REGION" 2>/dev/null || echo "")
-if [ -n "$CREDS" ]; then
-  ADMIN_EMAIL=$(echo "$CREDS" | python3 -c "import sys,json;print(json.load(sys.stdin).get('username',''))" 2>/dev/null)
-  ADMIN_PASS=$(echo "$CREDS" | python3 -c "import sys,json;print(json.load(sys.stdin).get('password',''))" 2>/dev/null)
-  echo "Login credentials:"
-  echo "  Email:    $ADMIN_EMAIL"
-  echo "  Password: $ADMIN_PASS"
-fi
+echo "Sign in with your selected bootstrap administrator and complete the Cognito invitation password change."
+echo "Bootstrap guidance: docs/adp-platform-deployment/bootstrap-administrator.md"
 
 if [ "$SKIP_AGENTS" = false ]; then
   echo ""
