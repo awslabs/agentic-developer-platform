@@ -132,7 +132,13 @@ jobs:
             [[ "$ADP_CORRELATION" =~ ^[0-9a-f]{64}$ ]]
             [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
             [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
-            test "$ADP_DEFINITION" = "$ACTUAL_DEFINITION"
+            # The pinned definition need not be the exact dispatch revision: the
+            # "Verify source belongs to reviewed main history" step below proves it is
+            # an ancestor of the dispatched revision AND that this workflow file is
+            # byte-identical at both, which is the reviewed-definition guarantee the
+            # pin exists for (same rule as the tools workflows, #7740). Exact
+            # equality refused every engine dispatch made after any unrelated commit
+            # landed on main.
           fi
 
       - uses: actions/checkout@v7

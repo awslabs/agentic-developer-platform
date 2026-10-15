@@ -137,7 +137,13 @@ def test_workflow_guards_engine_dispatch_and_uploads_attempt_artifact():
         ("d" * 64, SOURCE, REVISION, 0),
         ("d" * 64, "", REVISION, 1),
         ("invalid", SOURCE, REVISION, 1),
-        ("d" * 64, SOURCE, SOURCE, 1),
+        # A well-formed definition pin that differs from the dispatch revision is
+        # accepted here: the ancestor + byte-identical rule in "Verify source belongs
+        # to reviewed main history" is what decides it (see the test below), and
+        # exact equality refused every engine dispatch made after any unrelated
+        # commit landed on main.
+        ("d" * 64, SOURCE, SOURCE, 0),
+        ("d" * 64, SOURCE, "not-a-sha", 1),
     ],
 )
 def test_dispatch_guard_accepts_complete_triplet_only(correlation, source, definition, expected):
