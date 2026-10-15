@@ -409,9 +409,10 @@ entries:
     # entries; the physical target is the context-mcp Deployment (the Knowledge
     # Door) in agent-context on the dev cluster. definition_revision is the main
     # commit that relaxed the deploy guard to the ancestor + byte-identical rule
-    # (#7794); artifact_revision is the Door image the dev cluster currently serves
-    # and the only SHA-tagged context-mcp image in ECR, so the pinned dispatch
-    # redeploys exactly that release and the identity verifier can match it.
+    # that fixed the deploy guard (#7794, #7802); artifact_revision is the same
+    # commit, at which the context-mcp image was rebuilt (images-build run
+    # 38743830107) so the workflow's imageTag lookup, the deploy scripts the
+    # workflow needs and the identity verifier all agree on one revision.
     status: enabled
     connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
     component_selectors:
@@ -420,7 +421,7 @@ entries:
     resource_id: adp-dev-eks-cluster/agent-context/context-mcp
     workflow:
       path: .github/workflows/agent-context-deploy.yml
-      definition_revision: f47d50bf22d7433e247dc3442f6c527b9cbdd9ad
+      definition_revision: 537139bfa09b899ecfa0d17cab028bb5001ba3a7
       allowed_inputs:
         environment:
           - dev
@@ -430,7 +431,7 @@ entries:
           - 1fb07e6f-8108-41a2-964d-5f76d63895fe
         customer_aws_label:
           - dev-platform
-    artifact_revision: c3e95c9ea968e3e3b24e0d681c26d514e6220468
+    artifact_revision: 537139bfa09b899ecfa0d17cab028bb5001ba3a7
     verification_adapter: door-identity-verification
     rollback_adapter: ~
     docs_only: false

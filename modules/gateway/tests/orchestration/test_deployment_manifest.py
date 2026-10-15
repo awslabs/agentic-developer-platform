@@ -1021,12 +1021,11 @@ class TestShippedManifest:
         assert entry.verification_adapter == adapter
 
     def test_knowledge_door_entry_is_enabled_and_pinned_to_distinct_reviewed_revisions(self):
-        """The Door entry (tools flow L2, 2026-10-15) pins the guard-fix workflow commit and the served image revision.
+        """The Door entry (tools flow L2, 2026-10-15) pins one reviewed main commit for workflow and image.
 
-        Unlike the tools entries the two pins legitimately differ: the deploy workflow
-        was last reviewed in #7794 while the Door image the dev cluster serves (and the
-        only SHA-tagged context-mcp image) was built earlier, so the dispatch redeploys
-        that exact release under the newer definition.
+        The Door image is rebuilt at the same commit that fixed the deploy guard
+        (#7794, #7802), so the workflow's imageTag lookup, the deploy scripts it calls
+        and the identity verifier all name one revision.
         """
         manifest = load_packaged_manifest()
         (entry,) = [entry for entry in manifest.entries if entry.covers("knowledge-door")]
@@ -1034,8 +1033,8 @@ class TestShippedManifest:
         assert entry.connection_id == "3cac43fc-f877-4cb0-9b36-9eb68244266c"
         assert (entry.resource_kind, entry.resource_id) == ("eks-deployment", "adp-dev-eks-cluster/agent-context/context-mcp")
         assert entry.workflow.path == ".github/workflows/agent-context-deploy.yml"
-        assert entry.workflow.definition_revision == "f47d50bf22d7433e247dc3442f6c527b9cbdd9ad"
-        assert entry.artifact_revision == "c3e95c9ea968e3e3b24e0d681c26d514e6220468"
+        assert entry.workflow.definition_revision == "537139bfa09b899ecfa0d17cab028bb5001ba3a7"
+        assert entry.artifact_revision == "537139bfa09b899ecfa0d17cab028bb5001ba3a7"
         assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
         assert entry.workflow.allowed_inputs["customer_account_id"] == frozenset({"879318057152"})
         assert entry.verification_adapter == "door-identity-verification"
