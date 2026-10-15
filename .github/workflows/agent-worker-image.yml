@@ -154,6 +154,13 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+      - name: Verify Task API network confinement on the runner kernel
+        run: |
+          if ! command -v gcc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends gcc libc6-dev
+          fi
+          python3 -m unittest discover -s modules/agent-factory/agent-worker-image/tests -p test_task_network_exec.py -v
       - uses: actions/setup-node@v7
         with:
           node-version: '24'

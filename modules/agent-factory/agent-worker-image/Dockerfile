@@ -446,6 +446,11 @@ ENV HOME=/home/agent
 ENV PATH="/app/node_modules/.bin:${PATH}"
 ENV PYTHONPATH="/app:${PYTHONPATH}"
 
+# Exercise the installed filter as the runtime user on every image build.
+# Bind-mounted tests and temporary compiled probes stay out of the image.
+RUN --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests,target=/app/tests,readonly \
+    python3 -B -m unittest discover -s /app/tests -p test_task_network_exec.py -v
+
 # Codex v2 gateway cutover (#2713): the custom `adp-gateway` provider in
 # codex-config.toml declares env_key=ADP_GATEWAY_PLACEHOLDER_KEY. Codex 0.142.5
 # requires this env var to EXIST (a missing var is a hard startup error) but
