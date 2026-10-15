@@ -410,9 +410,13 @@ class TestNoPolicyPreservesLegacyDispatch:
         assert report.policy_blocked == 0
         assert await _state_of(session, node.id) == NodeState.RUNNING.value
 
-    async def test_a_permitting_policy_dispatches_through_the_full_pass(self, session: AsyncSession, governed_work_ownership) -> None:
+    @pytest.mark.parametrize("role", ["member", "dept_admin", "org_admin"])
+    async def test_a_permitting_policy_dispatches_through_the_full_pass(self, session: AsyncSession, governed_work_ownership, role) -> None:
         """The other half: enforcement does not break a flow it should admit."""
         _, node = await _fixture(session, policy=_policy())
+        membership = await session.scalar(select(TenantMembership).where(TenantMembership.user_id == APPROVER))
+        membership.role = role
+        await session.flush()
         report = await run_dispatch_pass(session, _config())
         assert report.dispatched == 1
         assert report.policy_blocked == 0
@@ -585,6 +589,39 @@ async def test_operational_evidence_dispatch_requires_no_pr_but_preserves_execut
 
 
 class TestMembershipIsVerifiedLive:
+    async def test_member_approval_resume_and_dispatch_use_same_authority(self, session: AsyncSession):
+        from src.admin.access_control import AccessControl
+        from src.orchestration.adapters.github_comments import GateAnswerStatus, InputPath, apply_gate_answer_for_context
+        from src.orchestration.flow_controls import FlowExecutionRequest, set_flow_execution
+        from src.shared.schemas.auth import TokenContext
+
+        flow, node = await _fixture(session, policy=_policy())
+        membership = await session.scalar(select(TenantMembership).where(TenantMembership.user_id == APPROVER))
+        membership.role = "member"
+        membership.is_active = False
+        gate = await _make_node(session, flow, node_ref="approval", kind=NodeKind.GATE.value, state=NodeState.AWAITING_GATE)
+        context = TokenContext(
+            user_id=f"sub:{APPROVER}",
+            org_id=ORG_A,
+            team_id=TEAM_A,
+            department_id=DEPT_A,
+            account_type="human",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+        outcome = await apply_gate_answer_for_context(
+            session,
+            context=context,
+            node_id=gate.id,
+            approve=True,
+            reason="Member reviewed the gate",
+            access=AccessControl(session),
+            input_path=InputPath.DASHBOARD,
+        )
+        assert outcome.status == GateAnswerStatus.APPLIED
+        resumed = await set_flow_execution(flow.id, FlowExecutionRequest(paused=False), context, session)
+        assert resumed.execution_paused is False
+        assert (await _authorize(session, node)).permitted
+
     async def test_revoked_member_is_blocked(self, session: AsyncSession) -> None:
         """Revocation here is a hard delete, so the test deletes rather than flags.
 
@@ -615,20 +652,35 @@ class TestMembershipIsVerifiedLive:
         await session.flush()
         assert (await _authorize(session, node)).permitted
 
-    async def test_native_membership_does_not_prove_current_approval_role(self, session: AsyncSession) -> None:
-        """The native user remains a member but has no current approval role."""
+    async def test_native_member_can_authorize_without_admin_role(self, session: AsyncSession) -> None:
         _, node = await _fixture(session, policy=_policy())
         await session.execute(delete(TenantMembership).where(TenantMembership.user_id == APPROVER))
         await session.flush()
-        assert (await _authorize(session, node)).reason is DenyReason.ROLE_REVOKED
+        assert (await _authorize(session, node)).permitted
 
-    async def test_role_demotion_blocks_the_next_admission(self, session: AsyncSession) -> None:
+    async def test_role_demotion_to_member_keeps_workflow_authority(self, session: AsyncSession) -> None:
         _, node = await _fixture(session, policy=_policy())
         assert (await _authorize(session, node)).permitted
         membership = await session.scalar(select(TenantMembership).where(TenantMembership.user_id == APPROVER))
         membership.role = "member"
         await session.flush()
-        assert (await _authorize(session, node)).reason is DenyReason.ROLE_REVOKED
+        assert (await _authorize(session, node)).permitted
+
+    async def test_soft_revoked_membership_blocks_admission(self, session: AsyncSession) -> None:
+        _, node = await _fixture(session, policy=_policy())
+        membership = await session.scalar(select(TenantMembership).where(TenantMembership.user_id == APPROVER))
+        membership.revoked_at = datetime.now(UTC)
+        await session.flush()
+        assert not (await _authorize(session, node)).permitted
+
+    @pytest.mark.parametrize("changes", [{"user_kind": "service"}, {"is_shadow": True}])
+    async def test_nonhuman_member_cannot_authorize(self, session: AsyncSession, changes) -> None:
+        _, node = await _fixture(session, policy=_policy())
+        user = await session.get(User, APPROVER)
+        for field, value in changes.items():
+            setattr(user, field, value)
+        await session.flush()
+        assert not (await _authorize(session, node)).permitted
 
     async def test_team_scoped_policy_admits_a_team_member(self, session: AsyncSession) -> None:
         _, node = await _fixture(session, policy=_policy(team_ids=[TEAM_A]))

@@ -2,6 +2,7 @@
 
 import logging
 import time
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -335,8 +336,39 @@ class AccessControl:
         Raises:
             AccessDeniedError: If the user does not have the permission
         """
+        if permission == Permission.PLAN_APPROVE or (permission == Permission.PLAN_DRAFT and context.account_type == "human"):
+            if await self._workflow_permission(context, target_org_id):
+                return True
+            raise AccessDeniedError(
+                message="Workflow actions require a signed-in member of this workspace",
+                required_permission=permission.value,
+            )
         resolved = await self.get_user_role(context)
         return self._check_resolved_permission(*resolved, permission, target_org_id, target_dept_id)
+
+    async def _workflow_permission(self, context: TokenContext, target_org_id: str | None) -> bool | None:
+        """One live membership rule for workflow writes and capability discovery.
+
+        None denotes an unavailable membership store, never an authorization.
+        Do not use the role cache or its MEMBER fallback to establish membership.
+        """
+        from src.shared.identity.workflow_access import is_workflow_member
+
+        if (
+            context.account_type != "human"
+            or context.auth_source != "jwt"
+            or context.expires_at <= datetime.now(UTC)
+            or not context.org_id
+            or (target_org_id is not None and target_org_id != context.org_id)
+        ):
+            return False
+        if self.db is None:
+            return None
+        try:
+            return await is_workflow_member(self.db, user_id=context.user_id, org_id=context.org_id, username=context.cognito_username)
+        except Exception:
+            logger.warning("workflow_membership_lookup_failed user=%s org=%s", context.user_id, context.org_id, exc_info=True)
+            return None
 
     async def check_permission_for_discovery(
         self,
@@ -346,6 +378,14 @@ class AccessControl:
         target_dept_id: str | None = None,
     ) -> bool | None:
         """Return a tri-state permission answer without authorizing an action."""
+        if permission == Permission.PLAN_APPROVE or (permission == Permission.PLAN_DRAFT and context.account_type == "human"):
+            key = (context.user_id, context.org_id)
+            if key in self._discovery_role_unavailable:
+                return None
+            allowed = await self._workflow_permission(context, target_org_id)
+            if allowed is None:
+                self._discovery_role_unavailable.add(key)
+            return allowed
         resolved = await self.get_user_role_for_discovery(context)
         if resolved is None:
             return None

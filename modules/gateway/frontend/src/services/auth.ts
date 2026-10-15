@@ -32,7 +32,8 @@ const PKCE_VERIFIER_KEY = 'pkce_code_verifier';
 // session, mirroring what PKCE_VERIFIER_KEY does for the password path.
 const BROKER_STATE_KEY = 'github_broker_state';
 
-// Role to permissions mapping (matching backend)
+// Administrative role hints. Workflow permissions come from live workspace
+// membership in AuthContext, never from a role claim in the ID token.
 const ROLE_PERMISSIONS: Record<AdminRole, Permission[]> = {
   [AdminRole.PLATFORM_ADMIN]: [
     Permission.ORG_CREATE,
@@ -51,8 +52,6 @@ const ROLE_PERMISSIONS: Record<AdminRole, Permission[]> = {
     Permission.USER_READ,
     Permission.USER_MANAGE,
     Permission.METRICS_READ,
-    // Issue #4200: mirrors ROLE_PERMISSIONS[PLATFORM_ADMIN] in src/admin/config.py.
-    Permission.PLAN_APPROVE,
     Permission.TOOLS_MANAGE,
   ],
   [AdminRole.ORG_ADMIN]: [
@@ -67,8 +66,6 @@ const ROLE_PERMISSIONS: Record<AdminRole, Permission[]> = {
     Permission.LOGS_EXPORT,
     Permission.USER_READ,
     Permission.USER_MANAGE,
-    // Issue #4200: mirrors ROLE_PERMISSIONS[ORG_ADMIN] in src/admin/config.py.
-    Permission.PLAN_APPROVE,
     Permission.TOOLS_MANAGE,
   ],
   [AdminRole.DEPT_ADMIN]: [

@@ -192,12 +192,15 @@ async def test_membership_removal_blocks_existing_worker(session, assignment):
     assert (await check(session, assignment)).reason is DenyReason.MEMBERSHIP_REVOKED
 
 
-async def test_role_demotion_blocks_existing_worker(session, assignment):
+async def test_role_demotion_preserves_workflow_rights_but_revocation_stops_worker(session, assignment):
     assert (await check(session, assignment)).permitted
     membership = await session.scalar(select(TenantMembership).where(TenantMembership.user_id == APPROVER))
     membership.role = "member"
     await session.flush()
-    assert (await check(session, assignment)).reason is DenyReason.ROLE_REVOKED
+    assert (await check(session, assignment)).permitted
+    membership.revoked_at = datetime.now(UTC)
+    await session.flush()
+    assert (await check(session, assignment)).reason is DenyReason.MEMBERSHIP_REVOKED
 
 
 async def test_token_lifetime_cannot_exceed_flow_deadline(session, assignment, monkeypatch):

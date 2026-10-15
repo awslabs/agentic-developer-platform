@@ -100,7 +100,7 @@ def controls_app(session, access):
         yield session
 
     app.dependency_overrides[get_db] = override_db
-    app.dependency_overrides[get_current_user] = lambda: token_context(ORG_A, user_id=HUMAN_USER_ID)
+    app.dependency_overrides[get_current_user] = lambda: token_context(ORG_A, user_id=HUMAN_USER_ID, account_type="human")
     app.dependency_overrides[get_access_control] = lambda: access
     return app
 
@@ -156,7 +156,7 @@ async def answer_acceptance_gate(session, access, *, node_id, approve=True, expe
     """Answer a gate through the seam both real input paths share."""
     return await apply_gate_answer_for_context(
         session,
-        context=token_context(ORG_A, user_id=user_id),
+        context=token_context(ORG_A, user_id=user_id, account_type="human"),
         node_id=node_id,
         approve=approve,
         reason="Reviewed the plan and the authority it delegates.",

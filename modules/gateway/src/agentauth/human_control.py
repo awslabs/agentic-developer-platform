@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -13,8 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStatus
 from src.shared.identity import resolve_canonical_user_id
-from src.shared.models.onboarding import TenantMembership
-from src.shared.models.organization import User
+from src.shared.identity.workflow_access import is_workflow_member
 from src.shared.schemas.auth import TokenContext
 
 
@@ -27,19 +25,7 @@ class HumanControlSession:
 
 async def require_live_human_membership(db: AsyncSession, *, user_id: str, tenant_id: str) -> None:
     """Read current membership, without an authorization cache or admin bypass."""
-    member = await db.scalar(
-        select(User.id)
-        .join(TenantMembership, TenantMembership.user_id == User.id)
-        .where(
-            User.id == user_id,
-            User.user_kind == "human",
-            User.is_shadow.is_(False),
-            TenantMembership.tenant_id == tenant_id,
-            TenantMembership.is_active.is_(True),
-            TenantMembership.revoked_at.is_(None),
-        )
-    )
-    if member is None:
+    if not await is_workflow_member(db, user_id=user_id, org_id=tenant_id):
         raise BootstrapRefusedError("human control membership is unavailable")
 
 

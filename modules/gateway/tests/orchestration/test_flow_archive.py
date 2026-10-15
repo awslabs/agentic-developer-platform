@@ -259,8 +259,9 @@ async def test_archive_refusals(session, authorized_app):
         assert active.status_code == 409, active.text
         assert active.json()["detail"]["code"] == "flow_has_active_work"
         role.return_value = (AdminRole.MEMBER, ORG_A, None)
-        read_only = client.post(route, json={"reason": "No active work remains"})
-        assert read_only.status_code == 403, read_only.text
+        member = client.post(route, json={"reason": "No active work remains"})
+        assert member.status_code == 409, member.text
+        assert member.json()["detail"]["code"] == "flow_has_active_work"
         listed = client.get("/orchestration/flows")
         assert listed.status_code == 200, listed.text
         assert [row["id"] for row in listed.json()["flows"]] == [flow.id]

@@ -533,22 +533,15 @@ class TestAC17OrgScopedPermissionRegistration:
         assert Permission.PLAN_APPROVE not in ROLE_PERMISSIONS[AdminRole.DEPT_ADMIN]
         assert Permission.PLAN_APPROVE not in ROLE_PERMISSIONS[AdminRole.MEMBER]
 
-    def test_frontend_permission_table_mirrors_the_backend_for_plan_approve(self):
-        """The frontend `ROLE_PERMISSIONS` is hand-mirrored and has drifted before.
-
-        A missing entry hides operator UI from someone the API would allow; a
-        spurious one shows UI the API will 403. Checked as source text because the
-        table is TypeScript.
-        """
+    def test_frontend_does_not_infer_workflow_authority_from_role_claims(self):
+        """Live membership discovery supplies workflow rights for every role."""
         from pathlib import Path
 
         auth_ts = (Path(__file__).resolve().parents[2] / "frontend/src/services/auth.ts").read_text()
         types_ts = (Path(__file__).resolve().parents[2] / "frontend/src/types/index.ts").read_text()
 
         assert "PLAN_APPROVE = 'plan:approve'" in types_ts, "frontend Permission enum is missing PLAN_APPROVE"
-        assert auth_ts.count("Permission.PLAN_APPROVE") == 2, (
-            "frontend ROLE_PERMISSIONS must grant PLAN_APPROVE to exactly platform_admin and org_admin, mirroring src/admin/config.py"
-        )
+        assert "Permission.PLAN_APPROVE" not in auth_ts
 
 
 class TestAC29ValidationParity:

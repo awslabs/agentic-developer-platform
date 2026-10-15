@@ -61,7 +61,7 @@ async def test_save_and_approval_races(database, operator, scenario):  # noqa: F
     async def approve(db):
         return await apply_gate_answer_for_context(
             db,
-            context=reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID),
+            context=reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID, account_type="human"),
             node_id=gate_id,
             approve=True,
             reason="Review original draft",

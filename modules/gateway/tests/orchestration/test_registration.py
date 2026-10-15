@@ -298,13 +298,13 @@ def dispatch_config() -> DispatchPassConfig:
     )
 
 
-def token_context(org_id: str, *, user_id: str = AGENT_USER_ID) -> TokenContext:
+def token_context(org_id: str, *, user_id: str = AGENT_USER_ID, account_type: str = "service") -> TokenContext:
     return TokenContext(
         user_id=user_id,
         org_id=org_id,
         team_id="",
         department_id="",
-        account_type="service",
+        account_type=account_type,
         expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
 
@@ -542,7 +542,7 @@ class TestRegistrationWritesADraft:
 
         outcome = await apply_gate_answer_for_context(
             session,
-            context=token_context(ORG_A, user_id=HUMAN_USER_ID),
+            context=token_context(ORG_A, user_id=HUMAN_USER_ID, account_type="human"),
             node_id=gate.id,
             approve=True,
             reason="Reviewed the wave map.",
@@ -671,7 +671,7 @@ class TestAcceptanceReleasesTheDraft:
 
         outcome = await apply_gate_answer_for_context(
             session,
-            context=token_context(ORG_A, user_id=HUMAN_USER_ID),
+            context=token_context(ORG_A, user_id=HUMAN_USER_ID, account_type="human"),
             node_id=gate.id,
             approve=True,
             reason="Reviewed the wave map; start it.",
@@ -705,7 +705,7 @@ class TestAcceptanceReleasesTheDraft:
         gate = (await nodes_by_ref(session))[ACCEPTANCE_GATE_REF]
         await apply_gate_answer_for_context(
             session,
-            context=token_context(ORG_A, user_id=HUMAN_USER_ID),
+            context=token_context(ORG_A, user_id=HUMAN_USER_ID, account_type="human"),
             node_id=gate.id,
             approve=True,
             reason="accept",
@@ -865,7 +865,7 @@ class TestRegistrationCannotExtendAnApprovedFlow:
         gate = (await nodes_by_ref(session))[ACCEPTANCE_GATE_REF]
         outcome = await apply_gate_answer_for_context(
             session,
-            context=token_context(ORG_A, user_id=HUMAN_USER_ID),
+            context=token_context(ORG_A, user_id=HUMAN_USER_ID, account_type="human"),
             node_id=gate.id,
             approve=True,
             reason="Reviewed and accepted.",
@@ -1176,7 +1176,7 @@ class TestOnlyAnApprovalRewritesThePlanOfRecord:
         gate = (await nodes_by_ref(session))[ACCEPTANCE_GATE_REF]
         outcome = await apply_gate_answer_for_context(
             session,
-            context=token_context(ORG_A, user_id=HUMAN_USER_ID),
+            context=token_context(ORG_A, user_id=HUMAN_USER_ID, account_type="human"),
             node_id=gate.id,
             approve=True,
             reason="Reviewed and accepted.",

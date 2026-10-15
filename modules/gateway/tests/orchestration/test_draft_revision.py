@@ -403,7 +403,7 @@ async def test_revised_gate_accepts_only_the_new_hash(session, draft, operator, 
     await reg.seed_principal(session, org_id=reg.ORG_A, role=AdminRole.ORG_ADMIN.value)
     result, _ = await save(session, draft, operator)
     gate = (await reg.nodes_by_ref(session))["accept"]
-    context = reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID)
+    context = reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID, account_type="human")
     stale = await apply_gate_answer_for_context(
         session,
         context=context,
@@ -452,17 +452,23 @@ async def test_failed_plan_write_rolls_back_graph_mutation(session, draft, opera
 
 @pytest.fixture
 async def client(session, access, operator):
+    from fastapi.responses import JSONResponse
+
+    from src.shared.exceptions import BedrockGatewayError
+
     await reg.seed_principal(session, org_id=reg.ORG_A, role=AdminRole.ORG_ADMIN.value)
     app = FastAPI()
     app.include_router(router, prefix="/orchestration")
+
+    @app.exception_handler(BedrockGatewayError)
+    async def gateway_error(_request, exc):
+        return JSONResponse(status_code=exc.status_code, content={"error": exc.error, "message": exc.message})
 
     async def db():
         yield session
 
     app.dependency_overrides[get_db] = db
-    app.dependency_overrides[get_current_user] = lambda: reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID).model_copy(
-        update={"account_type": "human"}
-    )
+    app.dependency_overrides[get_current_user] = lambda: reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID, account_type="human")
     app.dependency_overrides[get_access_control] = lambda: access
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
         yield http, app
@@ -491,15 +497,15 @@ async def test_http_permissions_are_checked_before_flow_lookup(client, access):
     # The application handles AccessDeniedError globally; here assert the
     # dependency refuses before the deliberately nonexistent flow is resolved.
     access.check_permission = deny
-    with pytest.raises(AccessDeniedError):
-        await http.post(
-            "/orchestration/flows/missing/draft/preview",
-            json={
-                "proposal": reg.gateless_proposal().model_dump(mode="json"),
-                "expected_plan_version": 1,
-                "expected_plan_hash": "0" * 64,
-            },
-        )
+    response = await http.post(
+        "/orchestration/flows/missing/draft/preview",
+        json={
+            "proposal": reg.gateless_proposal().model_dump(mode="json"),
+            "expected_plan_version": 1,
+            "expected_plan_hash": "0" * 64,
+        },
+    )
+    assert response.status_code == 403
 
 
 @pytest.mark.parametrize(
@@ -509,7 +515,7 @@ async def test_http_permissions_are_checked_before_flow_lookup(client, access):
         ("tenant", 404, "flow_not_found"),
         ("stale", 409, "stale_draft_revision"),
         ("invalid", 422, "invalid_draft_revision"),
-        ("service", 403, "draft_revision_operator_required"),
+        ("service", 403, "access_denied"),
     ],
 )
 async def test_http_refusal_contracts(client, draft, session, case, status, code):
@@ -527,12 +533,10 @@ async def test_http_refusal_contracts(client, draft, session, case, status, code
     elif case == "invalid":
         body["proposal"]["org_id"] = "other"
     else:
-        app.dependency_overrides[get_current_user] = lambda: reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID).model_copy(
-            update={"account_type": "service"}
-        )
+        app.dependency_overrides[get_current_user] = lambda: reg.token_context(reg.ORG_A, user_id=reg.HUMAN_USER_ID, account_type="service")
     response = await http.post(f"/orchestration/flows/{flow_id}/draft/preview", json=body)
     assert response.status_code == status, response.text
-    assert response.json()["detail"]["error"] == code
+    assert response.json().get("detail", response.json())["error"] == code
 
 
 async def test_wave_display_edit_preserves_execution_and_replays(session, draft, operator):

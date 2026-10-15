@@ -523,20 +523,11 @@ async def resolve_authorization_context(
     issue must still match a claim held by this same flow and invocation.
     """
     member_org_id, member_team_ids = await _member_facts(session, org_id=node.org_id, user_id=principal_user_id)
-    from src.admin.access_control import AccessControl
-    from src.admin.config import Permission, membership_role_to_admin_role
-    from src.shared.identity.workspaces import memberships_for_login
+    from src.shared.identity.workflow_access import is_workflow_member
 
-    # Use the existing membership resolver and permission map, requiring an
-    # actual current role. The legacy RBAC rollback flag must not turn a missing
-    # membership into approval authority for an accepted bounded policy.
-    principal_can_authorize = False
-    if member_org_id is not None:
-        _, memberships = await memberships_for_login(session, principal_user_id)
-        pair = memberships.get(node.org_id)
-        if pair is not None and pair[1] is not None:
-            role = membership_role_to_admin_role(pair[1].role)
-            principal_can_authorize = Permission.PLAN_APPROVE in AccessControl(session).get_role_permissions(role)
+    # Approval and dispatch share one rule: every human workspace member can
+    # authorize execution. A role change alone does not revoke that authority.
+    principal_can_authorize = member_org_id is not None and await is_workflow_member(session, user_id=principal_user_id, org_id=node.org_id)
     from .work_admission import enabled as work_claims_enabled
 
     work_owned = True

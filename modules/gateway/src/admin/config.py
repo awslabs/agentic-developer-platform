@@ -82,7 +82,9 @@ class Permission(str, Enum):
     TOOLS_MANAGE = "tools:manage"
 
 
-# Role to permissions mapping
+# Role defaults for administration and service drafting. Human workflow writes
+# are authorized separately from live workspace membership in AccessControl;
+# this table alone never proves that a caller may approve or run a workflow.
 ROLE_PERMISSIONS: dict[AdminRole, set[Permission]] = {
     AdminRole.PLATFORM_ADMIN: {
         Permission.ORG_CREATE,

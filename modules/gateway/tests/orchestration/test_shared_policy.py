@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import fakeredis.aioredis
 import pytest
-from sqlalchemy import delete
+from sqlalchemy import update
 
 from src.budget.config import budget_config
 from src.budget.reservations import ReservationStore
@@ -285,8 +285,8 @@ async def test_acceptance_facts_remain_verifiable(shared, monkeypatch, mutation)
 
 async def test_revocation_and_wrong_principal_stop_dispatch(shared):
     assert not (await dispatch(shared, principal_user_id="other-user")).permitted
-    await shared.session.execute(delete(TenantMembership))
-    assert (await dispatch(shared)).reason == DenyReason.ROLE_REVOKED
+    await shared.session.execute(update(TenantMembership).values(revoked_at=datetime.now(UTC)))
+    assert (await dispatch(shared)).reason == DenyReason.MEMBERSHIP_REVOKED
 
 
 @pytest.mark.parametrize("state", ["halted", "passed", "failed"])

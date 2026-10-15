@@ -698,13 +698,12 @@ class TestFrontendPermissionMirrorParity:
             f"frontend/src/types/index.ts is missing these backend Permission members: {missing}. Both mirrors must be updated in the same PR."
         )
 
-    def test_the_gate_approval_permission_is_in_both_mirrors(self):
-        """The enum member AND the role map, which are different files."""
+    def test_gate_approval_uses_live_membership_instead_of_role_hints(self):
+        """The enum exposes approval, but a JWT role does not grant it."""
         types_ts, auth_ts = self._mirror_sources()
 
         assert f"PLAN_APPROVE = '{Permission.PLAN_APPROVE.value}'" in types_ts
-        # Exactly the two roles the backend grants it to.
-        assert auth_ts.count("Permission.PLAN_APPROVE") == 2
+        assert "Permission.PLAN_APPROVE" not in auth_ts
 
 
 class TestRO3fDeclaredSeam:

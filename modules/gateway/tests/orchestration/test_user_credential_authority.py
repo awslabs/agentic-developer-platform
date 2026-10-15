@@ -216,7 +216,7 @@ async def test_raw_key_rotation_and_audit_use_approved_provider_permissions(brok
         "wrong-action",
         "owner-lost-access",
         "expired-key",
-        "demoted",
+        "membership-revoked",
         "stale",
         "disabled",
         "missing-registry-scope",
@@ -237,9 +237,9 @@ async def test_refusal_precedes_secret_access(broker, reason):
         broker.cred.domain_app_id = "inaccessible-domain-app"
     elif reason == "expired-key":
         broker.cred.expires_at = datetime.now(UTC) - timedelta(seconds=1)
-    elif reason == "demoted":
+    elif reason == "membership-revoked":
         membership = await broker.db.scalar(select(TenantMembership).where(TenantMembership.user_id == APPROVER))
-        membership.role = "member"
+        membership.revoked_at = datetime.now(UTC)
     elif reason == "stale":
         broker.plan.version = 2
         broker.plan.created_at = datetime.now(UTC) + timedelta(seconds=5)
