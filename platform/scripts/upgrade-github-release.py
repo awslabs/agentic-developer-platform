@@ -37,6 +37,9 @@ def resolve(tag):
 
 
 def upgrade(args):
+    factory_only = getattr(args, 'agent_factory_only', False)
+    if factory_only and (not args.update or args.gateway_only):
+        raise ValueError('--agent-factory-only requires --update and cannot combine with gateway-only scope')
     release, sha = resolve(args.release)
     identity = json.loads(run(['aws', 'sts', 'get-caller-identity', '--output', 'json']))
     print(f"Release: {args.release}\nSource: {sha}\nAccount: {identity['Account']}\n"
@@ -53,6 +56,8 @@ def upgrade(args):
         flags.append('--local')
     if args.gateway_only:
         flags.append('--gateway-only')
+    if factory_only:
+        flags.append('--agent-factory-only')
     if args.dry_run:
         if not args.update:
             print('Dry run: would bootstrap the Terraform state backend using the selected release.')
@@ -83,7 +88,7 @@ def upgrade(args):
         raise ValueError('This release does not contain an update-capable deploy-all.sh')
     if os.environ.get('ADP_WORKER_MIGRATION_EVIDENCE') and not (source / 'platform/scripts/upgrade-workers.py').is_file():
         raise ValueError('This release does not support scripted worker migration')
-    for flag in ('--confirm-destructive', '--allow-known-claude-gap'):
+    for flag in ('--confirm-destructive', '--allow-known-claude-gap', '--agent-factory-only'):
         if flag in flags and flag + ')' not in script.read_text():
             raise ValueError(f'This release does not support {flag}; select a release containing this fix')
     bootstrap = source / 'platform/scripts/bootstrap.sh'
@@ -91,7 +96,8 @@ def upgrade(args):
         raise ValueError('This release does not contain bootstrap.sh for fresh installation')
     receipt = dict(repository=REPOSITORY, release=args.release, release_id=release['id'],
                    source_sha=sha, account_id=identity['Account'], caller_arn=identity['Arn'],
-                   environment=args.env, region=args.region, scope='gateway-only' if args.gateway_only else 'full',
+                   environment=args.env, region=args.region,
+                   scope='agent-factory-only' if factory_only else 'gateway-only' if args.gateway_only else 'full',
                    mode=mode, status='running', started_at=datetime.now(timezone.utc).isoformat())
     receipt_path = directory / f'release-{mode}.json'
 
@@ -137,6 +143,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--release', required=True)
     parser.add_argument('--update', action='store_true', help='Upgrade an existing deployment; otherwise install fresh')
+    parser.add_argument('--agent-factory-only', action='store_true', help='Upgrade platform and agent factory only')
     parser.add_argument('--env', default=os.environ.get('ENVIRONMENT', 'dev'))
     parser.add_argument('--region', default=os.environ.get('AWS_REGION', 'us-east-1'))
     parser.add_argument('--confirm-destructive', action='store_true')

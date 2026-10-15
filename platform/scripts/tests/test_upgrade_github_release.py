@@ -44,6 +44,13 @@ class ReleaseTests(unittest.TestCase):
             directory.assert_not_called()
             deploy.assert_not_called()
 
+    def test_factory_scope_refuses_fresh_or_conflicting_scope_before_aws(self):
+        with patch.object(release, 'resolve') as resolve:
+            for values in ({'update': False}, {'gateway_only': True}):
+                with self.assertRaisesRegex(ValueError, 'agent-factory-only requires'):
+                    release.upgrade(self.args(agent_factory_only=True, **values))
+            resolve.assert_not_called()
+
     def test_restrictive_umask_release_build_uses_committed_source_permissions(self):
         # Exercise the real release checkout and CodeBuild packager. Only AWS
         # and remote Git are doubled; the uploaded zip is the independent oracle.
@@ -155,7 +162,7 @@ else:
                 script.parent.mkdir(parents=True)
                 (script.parent / 'prepare-release-config.py').write_text('from pathlib import Path\nPath("portable-config-used").touch()\n')
                 (script.parent / 'bootstrap.sh').write_text('printf bootstrap > bootstrap.txt\nexit ' + str(bootstrap_exit) + '\n')
-                script.write_text('#!/bin/bash\n# --update) --confirm-destructive) --allow-known-claude-gap)\nprintf "%s\\n" "$@" > forwarded.txt\nexit ' + str(exit_code) + '\n')
+                script.write_text('#!/bin/bash\n# --update) --confirm-destructive) --allow-known-claude-gap) --agent-factory-only)\nprintf "%s\\n" "$@" > forwarded.txt\nexit ' + str(exit_code) + '\n')
                 git('add', '.')
                 git('commit', '--quiet', '-m', 'test release')
                 git('tag', '-a', 'v1.2.0', '-m', 'release')
@@ -178,9 +185,11 @@ else:
                         self.assertFalse((work / 'source/forwarded.txt').exists())
                     else:
                         expected_exit = bootstrap_exit or exit_code
-                        self.assertEqual(release.upgrade(self.args(local=True, gateway_only=True, update=update, confirm_destructive=update, allow_known_claude_gap=True)), expected_exit)
+                        factory_only = update and exit_code == 0
+                        self.assertEqual(release.upgrade(self.args(local=True, gateway_only=not factory_only, agent_factory_only=factory_only, update=update, confirm_destructive=update, allow_known_claude_gap=True)), expected_exit)
                         mode = 'upgrade' if update else 'install'
                         receipt = json.loads((work / f'release-{mode}.json').read_text())
+                        self.assertEqual(receipt['scope'], 'agent-factory-only' if factory_only else 'gateway-only')
                         self.assertEqual(receipt['mode'], mode)
                         self.assertEqual(receipt['configuration'], 'portable-release-defaults')
                         self.assertTrue((work / 'source/portable-config-used').exists())
@@ -193,7 +202,7 @@ else:
                         self.assertEqual(receipt['status'], 'complete' if exit_code == 0 else 'failed')
                         self.assertEqual(receipt['source_sha'], sha)
                         self.assertEqual((work / 'source/forwarded.txt').read_text().splitlines(),
-                                         (['--update'] if update else []) + ['--env', 'dev', '--region', 'us-east-1'] + (['--confirm-destructive'] if update else []) + ['--allow-known-claude-gap', '--local', '--gateway-only'])
+                                         (['--update'] if update else []) + ['--env', 'dev', '--region', 'us-east-1'] + (['--confirm-destructive'] if update else []) + ['--allow-known-claude-gap', '--local', '--agent-factory-only' if factory_only else '--gateway-only'])
                         self.assertFalse((origin / 'forwarded.txt').exists())
 
     def test_wrapper_routing_and_invalid_flags(self):
@@ -211,6 +220,14 @@ else:
             self.assertEqual(result.returncode, 19, result.stderr)
             self.assertIn('ARG:--gateway-only', result.stdout)
             self.assertIn('ARG:staging', result.stdout)
+            result = wrapper('--update', '--agent-factory-only')
+            self.assertEqual(result.returncode, 19, result.stderr)
+            self.assertIn('ARG:--agent-factory-only', result.stdout)
+            for args in (('--agent-factory-only',), ('--update', '--agent-factory-only', '--skip-agents')):
+                self.assertEqual(wrapper(*args).returncode, 2)
+            result = wrapper('--update', '--agent-factory-only', '--release', 'v1.2.0')
+            self.assertEqual(result.returncode, 23, result.stderr)
+            self.assertIn("'--agent-factory-only'", result.stdout)
             result = wrapper('--update', '--release', 'v1.2.0', '--dry-run')
             self.assertEqual(result.returncode, 23, result.stderr)
             self.assertIn("'--release', 'v1.2.0'", result.stdout)
