@@ -28,6 +28,7 @@ set -euo pipefail
 #   --region REGION        Target AWS region (default: us-east-1, or AWS_REGION env)
 #   --local                Use local Docker builds instead of CodeBuild
 #   --skip-agents          Deploy gateway only, skip webhook agent stack
+#   --agent-factory-only   Upgrade factory + webhook stack (requires --update)
 #   --dry-run              Show what would be done without executing
 #   --anthropic-use-case FILE  Organization first-use JSON, used only when needed
 #
@@ -50,6 +51,7 @@ ENVIRONMENT="${ENVIRONMENT:-dev}"
 AWS_REGION="${AWS_REGION:-us-east-1}"
 LOCAL_MODE=false
 SKIP_AGENTS=false
+AGENT_FACTORY_ONLY=false
 DRY_RUN=false
 UPDATE_MODE=false
 RELEASE=""
@@ -85,6 +87,7 @@ while [[ $# -gt 0 ]]; do
     --region)        AWS_REGION="$2"; shift 2 ;;
     --local)         LOCAL_MODE=true; shift ;;
     --skip-agents)   SKIP_AGENTS=true; shift ;;
+    --agent-factory-only) AGENT_FACTORY_ONLY=true; EXTRA_ARGS+=("$1"); shift ;;
     --dry-run)       DRY_RUN=true; shift ;;
     --anthropic-use-case)
       [ "$#" -ge 2 ] || { echo "--anthropic-use-case requires a JSON file" >&2; exit 2; }
@@ -95,6 +98,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [ "$AGENT_FACTORY_ONLY" = true ] && { [ "$UPDATE_MODE" = false ] || [ "$SKIP_AGENTS" = true ]; }; then
+  echo "--agent-factory-only requires --update and cannot combine with --skip-agents" >&2; exit 2
+fi
 if [ -n "${ADP_WORKER_MIGRATION_EVIDENCE:-}" ] && { [ "$UPDATE_MODE" = false ] || [ "$SKIP_AGENTS" = true ]; }; then
   echo "--migrate-workers requires a full --update" >&2; exit 2
 fi
