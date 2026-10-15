@@ -29,6 +29,13 @@ spec:
       annotations:
         cloudwatch.aws.amazon.com/auto-annotate-java: "false"
         instrumentation.opentelemetry.io/inject-java: "false"
+        # Exempt serving pods from voluntary node consolidation (#7780). The
+        # aggressive-packer NodePool consolidates after 30s with a 50% budget and
+        # the PDB allows one pod out at a time, so without this Karpenter evicted
+        # a gateway pod roughly once a minute: readiness gaps, cut model streams
+        # (hung agents, #7742) and rollout timeouts. Rollouts replace pods via the
+        # Deployment controller and are unaffected; only consolidation is blocked.
+        karpenter.sh/do-not-disrupt: "true"
       labels:
         app: bedrockgateway
         app.kubernetes.io/name: bedrockgateway
