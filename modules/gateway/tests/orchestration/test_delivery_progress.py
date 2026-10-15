@@ -570,9 +570,27 @@ async def test_graph_names_the_unresolved_required_inputs_that_park_a_ready_node
     }
     await session.flush()
 
+    # A pending successor with the same unresolved pins is held by the tick for the
+    # same reason and must say so too (tools flow TLS-X02-door, 2026-10-15).
+    held = await read.seed_node(session, flow, node_ref="x02b", kind="story", state="pending")
+    plan.plan_document = {
+        **plan.plan_document,
+        "nodes": [
+            *plan.plan_document["nodes"],
+            {
+                "address": read.address_of(held),
+                "kind": "story",
+                "title": "held",
+                "required_inputs": [{"name": "deployment branch", "source": "deployment_branch:main"}],
+            },
+        ],
+    }
+    await session.flush()
+
     client = read.client_for(app_with_router)
     cards = {card["node_ref"]: card for card in client.get(read.route(flow.id)).json()["nodes"]}
     assert cards["x01"]["configuration_problem"] is None
+    assert "deployment branch (deployment_branch:main)" in cards["x02b"]["configuration_problem"]
     problem = cards["x02"]["configuration_problem"]
     assert problem.startswith("Required inputs are not available yet, so the dispatcher will not start this node:")
     assert f"platform release (node:{read.address_of(upstream)})" in problem and "deployment branch (deployment_branch:main)" in problem

@@ -1613,9 +1613,13 @@ async def get_flow_graph(
     # looking eligible while its counter ticks silently in the tick log.
     from .accepted_node import unresolved_required_inputs, unresolved_required_inputs_problem
 
+    # Pending nodes are held back by the same check (the tick refuses to promote a
+    # node whose contract names unavailable inputs, #7759), so they get the same
+    # sentence; a pending node with satisfied inputs is simply waiting on its
+    # predecessors and reports nothing.
     unresolved_input_problems: dict[str, str] = {}
     for node in nodes:
-        if node.state == "ready" and node.kind in {"story", "eval"}:
+        if node.state in {"ready", "pending"} and node.kind in {"story", "eval"}:
             problem = unresolved_required_inputs_problem(await unresolved_required_inputs(db, node))
             if problem:
                 unresolved_input_problems[node.id] = problem
