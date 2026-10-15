@@ -171,3 +171,64 @@ async def test_the_operations_retry_is_scheduled_after_a_completed_release(sessi
         )
     ).first()
     assert scheduled is not None
+
+
+async def test_recovery_keeps_an_operations_assignment_fenced_to_a_preserved_plan_version(session, monkeypatch):
+    """#7821 second site: X05b (fenced v47, in force v49 after unrelated amendments) was refused
+    operations_assignment_changed by recovery after #7822 fixed the evidence check. The lineage
+    predicate is shared; here only its wiring is exercised (the predicate itself is covered in
+    test_operations_evidence)."""
+    from datetime import UTC, datetime, timedelta
+
+    from src.orchestration.execution_policy import Action
+    from tests.orchestration.test_policy_admission import _limits
+
+    monkeypatch.setenv("FEATURE_ORCHESTRATION_ENGINE_ENABLED", "true")
+    monkeypatch.setenv("AGENT_RUN_CREDENTIAL_KEY", "test-only-signing-key")
+    node, run_id, execution = await _completed_operations_run_without_evidence(session, monkeypatch, last_owner=True)
+    await prepare_run_report(
+        session,
+        {
+            "message_id": run_id,
+            "tenant_id": node.org_id,
+            "persona": "operations",
+            "source_ref": {"repo": "aws-e/adp", "installation_id": 42, "provider_repository_id": 123},
+            "orchestration": {"node_id": node.id, "flow_id": node.flow_id, "attempt": node.attempts, "executor_role": "operate"},
+            "handoff_expect": {
+                "accepted_plan_version": 1,  # fenced to the version it was dispatched under …
+                "execution_id": execution.id,
+                "claim_id": execution.claim_id,
+                "claim_generation": execution.claim_generation,
+            },
+        },
+    )
+    await session.flush()
+    contract = SimpleNamespace(
+        plan_version=2,  # … while the in-force plan has moved on
+        node=SimpleNamespace(executor=SimpleNamespace(role="operate", persona="operations"), repository_identity="aws-e/adp"),
+    )
+    monkeypatch.setattr("src.orchestration.accepted_node.accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr("src.orchestration.developer_recovery.utcnow", lambda: datetime.now(UTC) + timedelta(seconds=600))
+    monkeypatch.setattr(
+        "src.orchestration.developer_recovery.load_in_force_policy",
+        AsyncMock(
+            return_value=AdmissionInputs(_policy(limits=_limits(max_attempts_per_node=10), allowed_actions=[Action.OPERATE, Action.REPAIR]), 2)
+        ),
+    )
+    monkeypatch.setattr(
+        "src.orchestration.developer_recovery.run_result_for_assignment",
+        AsyncMock(return_value={"status": "complete", "terminal_outcome": "complete", "persona": "operations"}),
+    )
+    monkeypatch.setattr("src.orchestration.plan_lineage.execution_plan_matches", AsyncMock(return_value=True))
+    preserved = AsyncMock(return_value=True)
+    monkeypatch.setattr("src.orchestration.operations_evidence.assignment_version_preserved", preserved)
+
+    report = await observe_results(session, run_store=object())
+    await session.refresh(node)
+    assert node.state == "failed", report.reasons
+
+    assert await recover_failed_developers(session) == 1
+    preserved.assert_awaited_once()
+    assert preserved.await_args.kwargs == {"fenced": 1, "in_force": 2}
+    await session.refresh(node)
+    assert node.state == "ready"

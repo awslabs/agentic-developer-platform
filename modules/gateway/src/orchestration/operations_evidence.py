@@ -28,7 +28,7 @@ async def operational_expectations(session, node, dispatch):
     return contract, expectations
 
 
-async def _assignment_version_preserved(session, node, *, fenced, in_force) -> bool:
+async def assignment_version_preserved(session, node, *, fenced, in_force) -> bool:
     """Whether the plan version a run was fenced to still describes this node (#7821).
 
     Production shape (adp-tools-platform X05b, 2026-10-15): the operations worker
@@ -72,7 +72,7 @@ async def observed_operations_evidence(session, node, dispatch, *, expected=None
         report.persona != contract.node.executor.persona
         or metadata.get("executor_role") != "operate"
         or contract.node.repository_identity not in (None, report.dispatch_metadata.get("source_ref", {}).get("repo"))
-        or not await _assignment_version_preserved(session, node, fenced=assignment_version, in_force=contract.plan_version)
+        or not await assignment_version_preserved(session, node, fenced=assignment_version, in_force=contract.plan_version)
     ):
         return None, "operations_assignment_changed"
     # Everything the run wrote — its execution row, repair merges and receipts — is

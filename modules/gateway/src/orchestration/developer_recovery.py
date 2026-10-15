@@ -292,9 +292,10 @@ async def recover_developer(session, node, *, now):
         return "retry_backoff"
     if operations:
         from .accepted_node import accepted_node_contract
-        from .operations_evidence import operational_expectations
+        from .operations_evidence import assignment_version_preserved, operational_expectations
 
         contract = await accepted_node_contract(session, node)
+        fences = assignment.dispatch_metadata.get("handoff_expect") or {}
         if (
             contract is None
             or contract.plan_version != inputs.plan_version
@@ -303,10 +304,13 @@ async def recover_developer(session, node, *, now):
             or contract.node.executor.persona != assignment.persona
             or contract.node.repository_identity != assignment.repo
             or (assignment.dispatch_metadata.get("orchestration") or {}).get("executor_role") != "operate"
-            or (assignment.dispatch_metadata.get("handoff_expect") or {}).get("accepted_plan_version") != inputs.plan_version
-            or (assignment.dispatch_metadata.get("handoff_expect") or {}).get("execution_id") != execution.id
-            or (assignment.dispatch_metadata.get("handoff_expect") or {}).get("claim_id") != execution.claim_id
-            or (assignment.dispatch_metadata.get("handoff_expect") or {}).get("claim_generation") != execution.claim_generation
+            # The run was fenced to the plan version it was dispatched under; an
+            # amendment that preserved this node does not change its assignment
+            # (#7821, same rule as the evidence check and execution_plan_matches).
+            or not await assignment_version_preserved(session, node, fenced=fences.get("accepted_plan_version"), in_force=inputs.plan_version)
+            or fences.get("execution_id") != execution.id
+            or fences.get("claim_id") != execution.claim_id
+            or fences.get("claim_generation") != execution.claim_generation
             or await operational_expectations(session, node, {"conclusion_authority": "evidence"}) is None
         ):
             return "operations_assignment_changed"
