@@ -16,6 +16,8 @@ export async function readExplanations(invocationId: string, cursor: string | un
   if (!token) throw new FeedError(401);
   const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' };
   if (cursor) headers['Last-Event-ID'] = cursor;
+  // Browser-only event request to the deployment API with an encoded invocation ID.
+  // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf
   const response = await fetch(`${deploymentSetting('VITE_API_URL') || '/api'}/activity/invocations/${encodeURIComponent(invocationId)}/agent/events`,
     { headers, signal, cache: 'no-store', redirect: 'error' });
   if (!response.ok) {

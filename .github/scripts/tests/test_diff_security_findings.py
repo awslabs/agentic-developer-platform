@@ -122,6 +122,37 @@ def test_extract_sarif_skips_only_explicitly_accepted_suppressions():
     }
 
 
+def test_semgrep_inline_suppression_without_status_is_not_an_active_finding():
+    # Semgrep 1.80.0 SARIF encodes a recognized nosemgrep directive this way.
+    cases = {
+        "inline": [{"kind": "inSource"}],
+        "accepted": [{"kind": "inSource", "status": "accepted"}],
+        "rejected": [{"kind": "inSource", "status": "rejected"}],
+        "review": [{"kind": "inSource", "status": "underReview"}],
+        "null": [{"kind": "inSource", "status": None}],
+        "external": [{"kind": "external"}],
+        "missing-kind": [{}],
+        "malformed": [None, "inSource"],
+        "no-suppression": [],
+    }
+    for scanner in ("Semgrep OSS", "Semgrep", "Other scanner"):
+        results = [{
+            "ruleId": name, "level": "error", "suppressions": suppression,
+            "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": "client.ts"}, "region": {"startLine": 7},
+            }}],
+        } for name, suppression in cases.items()]
+        severities, sources = {}, {}
+        actual = extract_sarif_fingerprints({"runs": [{
+            "tool": {"driver": {"name": scanner}}, "results": results,
+        }]}, severities, sources)
+        excluded = {"accepted"} | ({"inline"} if scanner != "Other scanner" else set())
+        expected = {f"{name}:client.ts:7" for name in cases if name not in excluded}
+        assert actual == expected
+        assert set(severities) == expected
+        assert set(sources) == expected
+
+
 def test_locationless_sarif_uses_provided_fingerprints_stably():
     result = {
         "ruleId": "R",

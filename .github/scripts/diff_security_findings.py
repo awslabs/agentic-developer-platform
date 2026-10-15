@@ -121,10 +121,17 @@ def load_json_safe(path: Path) -> dict | list:
         return {}
 
 
-def _has_accepted_suppression(result: dict) -> bool:
+def _has_accepted_suppression(result: dict, *, semgrep: bool = False) -> bool:
     suppressions = result.get("suppressions", [])
     return isinstance(suppressions, list) and any(
-        isinstance(suppression, dict) and suppression.get("status") == "accepted"
+        isinstance(suppression, dict) and (
+            suppression.get("status") == "accepted"
+            # Semgrep emits a recognized nosemgrep directive as inSource with
+            # no status (SARIF status is optional). Do not apply that convention
+            # to other scanners or override explicit rejected/underReview/null.
+            or (semgrep and suppression.get("kind") == "inSource"
+                and "status" not in suppression)
+        )
         for suppression in suppressions
     )
 
@@ -169,11 +176,14 @@ def extract_sarif_fingerprints(
 
     for run in sarif_data.get("runs", []):
         rules = _sarif_rule_index(run)
+        semgrep = run.get("tool", {}).get("driver", {}).get("name") in {
+            "Semgrep", "Semgrep OSS",
+        }
         for result in run.get("results", []):
             # Accepted inline suppressions such as `nosemgrep` are not active
-            # findings. Rejected, under-review, missing, or malformed statuses
-            # have not been accepted and must remain visible to the gate.
-            if _has_accepted_suppression(result):
+            # findings. Only Semgrep's documented inSource representation may
+            # omit status; other ambiguous suppressions remain visible.
+            if _has_accepted_suppression(result, semgrep=semgrep):
                 continue
             rule_id = result.get("ruleId", "unknown")
             sev, sev_source = resolve_sarif_severity(result, rules)

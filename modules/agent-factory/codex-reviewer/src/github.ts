@@ -181,6 +181,9 @@ export class GitHubClient {
     let url = `${GITHUB_API_ORIGIN}${path}`;
     let response: Response;
     for (let redirects = 0; ; redirects += 1) {
+      // Initial URL has the fixed GitHub origin; every redirect is checked below
+      // before another request, including credentials/port/protocol restrictions.
+      // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf
       response = await fetch(url, options);
       if (![301, 302, 303, 307, 308].includes(response.status)) break;
       const location = response.headers.get("location");

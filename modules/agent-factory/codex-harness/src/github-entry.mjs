@@ -176,6 +176,9 @@ async function main() {
             const port = Number(process.env.SIGV4_PROXY_PORT ?? '9090');
             if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid model proxy');
             return journal('model', { request, model: initial.model }, async () => {
+            // Intentional local model proxy: fixed loopback host/path, validated numeric
+            // operator-configured port, and no redirects or caller-selected destination.
+            // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf
             const response = await fetch(`http://127.0.0.1:${port}/openai/v1/responses`, {
               method: 'POST', redirect: 'error', signal: active,
               headers: { 'content-type': 'application/json', 'X-Adp-Model-Evidence': fresh.evidenceId },

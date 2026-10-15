@@ -4,6 +4,9 @@ export async function hasRepositoryWritePermission(
 ): Promise<boolean> {
   if (!owner || !repo || !token || !/^[a-z\d](?:[a-z\d-]*[a-z\d])?$/i.test(login)) return false;
   try {
+    // Fixed GitHub origin; all caller-controlled path components are encoded and
+    // redirects are refused before credentials could reach another destination.
+    // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf
     const response = await fetch(
       `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/collaborators/${encodeURIComponent(login)}/permission`,
       { redirect: 'error', headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10_000) },

@@ -289,6 +289,9 @@ export class ChatDataClient {
       signal.throwIfAborted();
       const boundHeaders = channel === 'data' && path !== 'bootstrap'
         ? { ...headers, 'X-Adp-Workload-Token': await this.#readWorkloadToken() } : headers;
+      // Origin comes from protected ADP_CHAT_DATA_URL bootstrap, validated at construction.
+      // Private operation paths follow a fixed /v1/chat/ prefix; redirects are refused.
+      // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf
       const response = await fetch(`${this.#origin}/v1/chat/${channel}/${path}`, {
         method: body === undefined ? 'GET' : 'POST',
         headers: body === undefined ? boundHeaders : { 'Content-Type': 'application/json', ...boundHeaders },
