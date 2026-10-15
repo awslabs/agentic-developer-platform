@@ -189,8 +189,15 @@ async def test_forged_missing_or_mismatched_build_evidence_refused(release_provi
         await ctx.provider.release(ctx.binding, ctx.run, "gateway-backend")
 
 
-@pytest.mark.parametrize("status,base,permitted", [("ahead", SHA, True), ("diverged", SHA, False), ("ahead", "b" * 40, False)])
+@pytest.mark.parametrize(
+    "status,base,permitted",
+    [("behind", SHA, True), ("diverged", SHA, False), ("behind", "b" * 40, False), ("identical", SHA, False), ("ahead", SHA, False)],
+)
 async def test_newer_release_requires_provider_ancestry(status, base, permitted):
+    """The ancestry question is asked as `compare/{actual}...{source}` (#7812): the pinned
+    merge is an ancestor exactly when the provider reports `actual` *behind* it with the
+    merge base at `source`. That direction carries no commits or patches, so a busy main
+    (66 commits / 1.18 MB forward on 2026-10-15) stays inside the 1 MiB response bound."""
     provider = ReleaseProvider()
     provider.request = AsyncMock(
         side_effect=[httpx.Response(200, json={"id": 123}), httpx.Response(200, json={"status": status, "merge_base_commit": {"sha": base}})]
@@ -199,8 +206,9 @@ async def test_newer_release_requires_provider_ancestry(status, base, permitted)
     if permitted:
         await provider.contains(binding, SHA, "c" * 40)
     else:
-        with pytest.raises(CycleBlockedError):
+        with pytest.raises(CycleBlockedError, match="deployment_newer_release_does_not_contain_merge"):
             await provider.contains(binding, SHA, "c" * 40)
+    assert provider.request.await_args_list[1].args[2] == "/repos/org/repo/compare/" + "c" * 40 + "..." + SHA
 
 
 async def test_s3_release_is_bound_to_context_and_retains_actual_version(release_provider):

@@ -17,8 +17,14 @@ class ReleaseProvider(WorkflowProvider):
         repository = (await self.request(binding, "GET", f"/repos/{binding.repo}")).json()
         if repository.get("id") != binding.provider_repository_id:
             raise CycleBlockedError("deployment_repository_identity_mismatch")
-        compared = (await self.request(binding, "GET", f"/repos/{binding.repo}/compare/{source}...{actual}")).json()
-        if compared.get("status") != "ahead" or compared.get("merge_base_commit", {}).get("sha") != source:
+        # Reversed on purpose (#7812): `compare/{actual}...{source}` answers "is
+        # `source` an ancestor of `actual`?" with `status: behind` and the merge base,
+        # and carries no commits or file patches because its head *is* the merge base.
+        # The forward direction returns every commit and changed file between them —
+        # 1.18 MB for 66 commits on 2026-10-15 — and tripped the 1 MiB response bound,
+        # holding runtime verification with `deployment_provider_response_limit`.
+        compared = (await self.request(binding, "GET", f"/repos/{binding.repo}/compare/{actual}...{source}")).json()
+        if compared.get("status") != "behind" or compared.get("merge_base_commit", {}).get("sha") != source:
             raise CycleBlockedError("deployment_newer_release_does_not_contain_merge")
 
     async def release(self, binding, run, component):
