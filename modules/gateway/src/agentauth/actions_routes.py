@@ -143,6 +143,24 @@ async def _definition(
     return {name: str(spec.get("default", "")) for name, spec in inputs.items() if isinstance(spec, dict)}
 
 
+_TRANSPORT_INPUTS = frozenset({"adp_correlation", "adp_source_revision", "adp_definition_revision"})
+
+
+def _inputs_match_defaults(recorded: dict[str, str], defaults: dict[str, str]) -> bool:
+    """The run used exactly the reviewed defaults for every non-transport input.
+
+    The engine dispatches only the transport inputs, so a correlated run must have
+    run with each declared input at its default. A publisher may record only the
+    inputs it received (tools-facade-deploy omits an empty rollback digest); an
+    omitted input can only have run with its default, because GitHub applies the
+    default before the workflow starts. A recorded input that is not declared, or a
+    recorded value that differs from the default, is not the reviewed run.
+    """
+    expected = {name: value for name, value in defaults.items() if name not in _TRANSPORT_INPUTS}
+    actual = {name: value for name, value in recorded.items() if name not in _TRANSPORT_INPUTS}
+    return {**expected, **actual} == expected
+
+
 async def _perform(request: Request, runtime: AgentRuntime, *, workflow: str | None, run_id: int | None, inputs: dict[str, str]):
     try:
         issued, binding, execution = await _authority(request, runtime, mutate=True)
@@ -458,10 +476,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         or (raw.get("event") == "push" and (context.correlation == execution["invocation_id"]["S"] or context.inputs.get("adp_correlation")))
         or context.source_revision != pins["source_revision"]
         or context.workflow_revision != head
-        or {
-            name: value for name, value in context.inputs.items() if name not in {"adp_correlation", "adp_source_revision", "adp_definition_revision"}
-        }
-        != {name: value for name, value in defaults.items() if name not in {"adp_correlation", "adp_source_revision", "adp_definition_revision"}}
+        or not _inputs_match_defaults(context.inputs, defaults)
     ):
         raise OperationRefusedError("correlated context identity is unavailable")
     from src.orchestration.operations_workflow_evidence import record_correlated_workflow

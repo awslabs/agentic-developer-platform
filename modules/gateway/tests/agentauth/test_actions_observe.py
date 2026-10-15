@@ -176,20 +176,26 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
     assert recorded.await_count == 1
     run["head_sha"] = "b" * 40
+    # A context that omits a declared input ran with that input's default (GitHub
+    # applies defaults before the workflow starts); publishers that record only the
+    # inputs they received (tools-facade-deploy) must still bind.
     provider.context.return_value = (context.model_copy(update={"inputs": {}}), 99, "f" * 64)
+    await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
+    assert recorded.await_count == 2
+    provider.context.return_value = (context.model_copy(update={"inputs": {"environment": "prod"}}), 99, "f" * 64)
     with pytest.raises(actions_routes.OperationRefusedError):
         await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
-    provider.context.return_value = (context.model_copy(update={"inputs": {"environment": "prod"}}), 99, "f" * 64)
+    provider.context.return_value = (context.model_copy(update={"inputs": {"environment": "dev", "mode": "drift"}}), 99, "f" * 64)
     with pytest.raises(actions_routes.OperationRefusedError):
         await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
     provider.context.return_value = (context.model_copy(update={"correlation": "other-run"}), 99, "f" * 64)
     with pytest.raises(actions_routes.OperationRefusedError):
         await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
-    assert recorded.await_count == 1
+    assert recorded.await_count == 2
     run.update(event="push", display_title="Automatic deployment")
     provider.context.return_value = (context.model_copy(update={"correlation": "push-correlation"}), 99, "f" * 64)
     await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
-    assert recorded.await_count == 2
+    assert recorded.await_count == 3
     assert verify_definition.await_args.kwargs["observing_push"] is True
 
 
