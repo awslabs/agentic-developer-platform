@@ -963,34 +963,9 @@ class TestShippedManifest:
                 continue
             assert entry.workflow.allowed_inputs.get("environment", frozenset()) <= frozenset({"dev"}), entry.entry_id
 
-    @pytest.mark.parametrize(
-        ("component", "workflow_path", "adapter"),
-        [
-            # tools-facade and tools-interceptor moved to the enabled set on 2026-10-14
-            # (see test_dev_tools_entries_are_enabled_and_fully_pinned).
-            ("knowledge-door", ".github/workflows/agent-context-deploy.yml", "door-identity-verification"),
-        ],
-    )
-    def test_new_dev_component_has_one_safe_entry(self, component, workflow_path, adapter):
-        manifest = load_packaged_manifest()
-        matches = [entry for entry in manifest.entries if entry.covers(component)]
-        assert len(matches) == 1
-        entry = matches[0]
-        assert entry.workflow.path == workflow_path
-        assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
-        assert entry.verification_adapter == adapter
-        assert entry.status is EntryStatus.UNRESOLVED
-        assert entry.connection_id is None
-        assert entry.workflow.definition_revision is None
-        assert entry.artifact_revision is None
-        resolution = resolve_manifest_entry(
-            manifest,
-            entry_id=entry.entry_id,
-            component=component,
-            policy_connection_ids=frozenset(),
-            target_lookup=lambda _: None,
-        )
-        assert resolution.block.code is TargetBlockCode.TARGET_UNRESOLVED
+    # test_new_dev_component_has_one_safe_entry was retired on 2026-10-15 when its last
+    # case, knowledge-door, moved to the enabled set (see
+    # test_knowledge_door_entry_is_enabled_and_pinned_to_distinct_reviewed_revisions).
 
     @pytest.mark.parametrize(
         ("component", "resource_kind", "resource_id", "workflow_path", "adapter", "revision"),
@@ -1045,11 +1020,31 @@ class TestShippedManifest:
         assert entry.workflow.allowed_inputs["customer_user_id"] == frozenset({"1fb07e6f-8108-41a2-964d-5f76d63895fe"})
         assert entry.verification_adapter == adapter
 
+    def test_knowledge_door_entry_is_enabled_and_pinned_to_distinct_reviewed_revisions(self):
+        """The Door entry (tools flow L2, 2026-10-15) pins the guard-fix workflow commit and the served image revision.
+
+        Unlike the tools entries the two pins legitimately differ: the deploy workflow
+        was last reviewed in #7794 while the Door image the dev cluster serves (and the
+        only SHA-tagged context-mcp image) was built earlier, so the dispatch redeploys
+        that exact release under the newer definition.
+        """
+        manifest = load_packaged_manifest()
+        (entry,) = [entry for entry in manifest.entries if entry.covers("knowledge-door")]
+        assert entry.status is EntryStatus.ENABLED
+        assert entry.connection_id == "3cac43fc-f877-4cb0-9b36-9eb68244266c"
+        assert (entry.resource_kind, entry.resource_id) == ("eks-deployment", "adp-dev-eks-cluster/agent-context/context-mcp")
+        assert entry.workflow.path == ".github/workflows/agent-context-deploy.yml"
+        assert entry.workflow.definition_revision == "f47d50bf22d7433e247dc3442f6c527b9cbdd9ad"
+        assert entry.artifact_revision == "c3e95c9ea968e3e3b24e0d681c26d514e6220468"
+        assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
+        assert entry.workflow.allowed_inputs["customer_account_id"] == frozenset({"879318057152"})
+        assert entry.verification_adapter == "door-identity-verification"
+
     def test_no_other_runtime_entry_is_enabled(self):
-        """The dev tools grant covers exactly three entries; it must not widen silently."""
+        """The dev grant covers exactly four entries; it must not widen silently."""
         manifest = load_packaged_manifest()
         enabled = sorted(e.entry_id for e in manifest.entries if e.status is EntryStatus.ENABLED and not e.docs_only)
-        assert enabled == ["adp-dev-tools-facade", "adp-dev-tools-interceptor", "adp-dev-tools-platform"]
+        assert enabled == ["adp-dev-knowledge-door", "adp-dev-tools-facade", "adp-dev-tools-interceptor", "adp-dev-tools-platform"]
 
     def test_unpinned_workflow_can_only_be_recorded_as_unresolved(self):
         pending = WorkflowRef(path=".github/workflows/tools-platform-deploy.yml", definition_revision=None)
