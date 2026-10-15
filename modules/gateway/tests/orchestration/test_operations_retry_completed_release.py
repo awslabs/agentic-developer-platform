@@ -13,9 +13,11 @@ from unittest.mock import AsyncMock
 
 from sqlalchemy import select
 
+from src.orchestration.developer_recovery import recover_failed_developers
 from src.orchestration.models import OrchestrationDecision, OrchestrationExecution, OrchestrationWorkClaim
 from src.orchestration.policy_admission import AdmissionInputs
 from src.orchestration.results import observe_results
+from src.orchestration.run_reports import prepare_run_report
 from tests.orchestration.test_dispatch_pass import engine as engine_fixture
 from tests.orchestration.test_dispatch_pass import session as session_fixture
 from tests.orchestration.test_dispatch_pass import session_factory as session_factory_fixture
@@ -101,3 +103,71 @@ async def test_a_claim_released_by_another_run_still_refuses_the_settlement(sess
     await session.refresh(node)
     assert node.state == "awaiting_merge" and report.waiting == 1
     assert "no longer owns" in report.reasons[node.id]
+
+
+async def test_the_operations_retry_is_scheduled_after_a_completed_release(session, monkeypatch):
+    """Recovery (#7826 second half): the settled run's claim was released `completed`, which the
+    recovery owner check used to refuse as work_owner_changed (X05b and door3, 18:22Z)."""
+    from datetime import UTC, datetime, timedelta
+
+    monkeypatch.setenv("FEATURE_ORCHESTRATION_ENGINE_ENABLED", "true")
+    monkeypatch.setenv("AGENT_RUN_CREDENTIAL_KEY", "test-only-signing-key")
+    node, run_id, execution = await _completed_operations_run_without_evidence(session, monkeypatch, last_owner=True)
+    await prepare_run_report(
+        session,
+        {
+            "message_id": run_id,
+            "tenant_id": node.org_id,
+            "persona": "operations",
+            "source_ref": {"repo": "aws-e/adp", "installation_id": 42, "provider_repository_id": 123},
+            "orchestration": {"node_id": node.id, "flow_id": node.flow_id, "attempt": node.attempts, "executor_role": "operate"},
+            "handoff_expect": {
+                "accepted_plan_version": 1,
+                "execution_id": execution.id,
+                "claim_id": execution.claim_id,
+                "claim_generation": execution.claim_generation,
+            },
+        },
+    )
+    await session.flush()
+    contract = SimpleNamespace(
+        plan_version=1,
+        node=SimpleNamespace(executor=SimpleNamespace(role="operate", persona="operations"), repository_identity="aws-e/adp"),
+    )
+    monkeypatch.setattr("src.orchestration.accepted_node.accepted_node_contract", AsyncMock(return_value=contract))
+    monkeypatch.setattr("src.orchestration.developer_recovery.utcnow", lambda: datetime.now(UTC) + timedelta(seconds=600))
+    from src.orchestration.execution_policy import Action
+    from tests.orchestration.test_policy_admission import _limits
+
+    # The fixture's story is on attempt 4; keep the accepted limit above it so the
+    # recovery decision under test is the claim-owner check, not attempts_exhausted.
+    monkeypatch.setattr(
+        "src.orchestration.developer_recovery.load_in_force_policy",
+        AsyncMock(
+            return_value=AdmissionInputs(_policy(limits=_limits(max_attempts_per_node=10), allowed_actions=[Action.OPERATE, Action.REPAIR]), 1)
+        ),
+    )
+    monkeypatch.setattr(
+        "src.orchestration.developer_recovery.run_result_for_assignment",
+        AsyncMock(return_value={"status": "complete", "terminal_outcome": "complete", "persona": "operations"}),
+    )
+
+    report = await observe_results(session, run_store=object())
+    await session.refresh(node)
+    assert node.state == "failed", report.reasons
+
+    recovered = await recover_failed_developers(session)
+    checks = (
+        await session.scalars(
+            select(OrchestrationDecision).where(OrchestrationDecision.node_id == node.id, OrchestrationDecision.kind == "developer_retry_checked")
+        )
+    ).all()
+    assert recovered == 1, [check.reason for check in checks]
+    await session.refresh(node)
+    assert node.state == "ready"
+    scheduled = (
+        await session.scalars(
+            select(OrchestrationDecision).where(OrchestrationDecision.node_id == node.id, OrchestrationDecision.kind == "operations_retry_scheduled")
+        )
+    ).first()
+    assert scheduled is not None

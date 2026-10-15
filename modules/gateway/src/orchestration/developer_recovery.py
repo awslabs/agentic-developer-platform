@@ -168,7 +168,10 @@ async def recover_developer(session, node, *, now):
         claim is None
         or claim.generation != execution.claim_generation
         or claim.state != "released"
-        or claim.release_reason not in ({"failed", "abandoned"} if released else {"failed"})
+        # The operations retry settles a run that finished cleanly but left no
+        # verifiable runtime evidence; its worker released the claim as completed,
+        # and that release still names the run as the last owner (#7826).
+        or claim.release_reason not in (({"failed", "abandoned"} if released else {"failed"}) | ({"completed"} if runtime_unverified else set()))
         or claim.active_run_id is not None
         or claim.claim_event_id != run_id
         or claim.owner_kind != "engine_flow"
