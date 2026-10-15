@@ -136,7 +136,7 @@ from .models import (
     OrchestrationNode,
     OrchestrationPullRequestBinding,
 )
-from .state import ActorKind
+from .state import ActorKind, NodeState
 
 logger = get_logger(__name__)
 
@@ -687,8 +687,12 @@ async def register_binding(
             .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
+    adopted_from = None
     if existing is not None and existing.node_id != target.node_id:
-        raise BindingError(BindingRefusal.ALREADY_BOUND_ELSEWHERE, "This pull request already implements a different story.")
+        holder = await session.get(OrchestrationNode, existing.node_id)
+        if not _successor_may_adopt(holder, node, existing):
+            raise BindingError(BindingRefusal.ALREADY_BOUND_ELSEWHERE, "This pull request already implements a different story.")
+        adopted_from = holder
     if existing is not None and existing.state == BindingState.SUPERSEDED.value:
         raise BindingError(BindingRefusal.SUPERSEDED, "This pull request was explicitly superseded and cannot be adopted again.")
 
@@ -720,6 +724,7 @@ async def register_binding(
         next_role = BindingRole.IMPLEMENTATION.value if actor_kind == ActorKind.HUMAN and recovery_reason else existing.role
     changing = existing is None or any(
         (
+            adopted_from is not None,
             existing.head_sha != pr.head_sha,
             existing.attempt != target.attempt,
             existing.run_id != target.run_id,
@@ -744,6 +749,22 @@ async def register_binding(
         if changing:
             # Earlier snapshots are immutable decisions, so updating the current
             # pointer preserves the old attempt, head, scope and provenance.
+            if adopted_from is not None:
+                # The row moves to the successor: the unique index allows one row per
+                # PR, and the retired story keeps its history in the decisions.
+                existing.node_id = target.node_id
+                existing.flow_id = target.flow_id
+                recovery_reason = recovery_reason or (
+                    f"adopted from superseded story {adopted_from.node_ref} ({adopted_from.id}) carrying the same issue"
+                )
+                logger.info(
+                    "pr_binding_adopted pr=%s#%s from_node=%s to_node=%s issue=%s",
+                    pr.repo,
+                    pr.pr_number,
+                    adopted_from.id,
+                    target.node_id,
+                    node.issue_ref,
+                )
             existing.attempt = target.attempt
             existing.run_id = target.run_id
             existing.head_sha = pr.head_sha
@@ -793,6 +814,29 @@ async def register_binding(
     _record_revision(session, binding, actor_id=actor_id, actor_kind=actor_kind)
     await session.flush()
     return binding, True
+
+
+def _successor_may_adopt(holder: OrchestrationNode | None, node: OrchestrationNode, existing: OrchestrationPullRequestBinding) -> bool:
+    """Whether `node` may take over the PR currently bound to `holder` (#7818).
+
+    A replan that splits or renames a started story supersedes its node and carries
+    the same issue forward under a new address. The developer's PR stays bound to
+    the retired node, and every successor attempt used to end `already_bound_elsewhere`
+    (cos-runtime COS-S15, 2026-10-15: two full developer runs failed at registration).
+    The successor may adopt exactly when the holder is gone for good and the work is
+    the same work: same tenant, same flow, same issue, holder `superseded`, binding
+    still active. Anything else — a live holder, another issue, another flow, an
+    explicitly superseded binding — is still the different story the refusal names.
+    """
+    return (
+        holder is not None
+        and holder.org_id == node.org_id
+        and holder.flow_id == node.flow_id
+        and holder.state == NodeState.SUPERSEDED.value
+        and bool(holder.issue_ref)
+        and holder.issue_ref == node.issue_ref
+        and existing.state == BindingState.ACTIVE.value
+    )
 
 
 async def carry_forward_binding(
