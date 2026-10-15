@@ -2,6 +2,8 @@
 
 import importlib.util
 import json
+import copy
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -96,6 +98,78 @@ class RetirementTests(unittest.TestCase):
             "policies": {"chat-sqs": chat.digest(document)},
         }
         return removed, plan, receipt
+
+    def terraform_denial(self):
+        # Use the shipped IAM actions, not the verifier constant: duplicating
+        # that constant in fixtures hid the AgentCore policy/checker mismatch.
+        source = (Path(__file__).resolve().parents[3] /
+                  "modules/agent-factory/infra/chat-worker-iam.tf").read_text()
+        block = source.split('resource "aws_iam_role_policy" "chat_worker_deny_direct_authority" {', 1)[1].split('\nresource ', 1)[0]
+        actions = re.search(r'Action\s*=\s*\[(.*?)\]', block, re.S).group(1)
+        return {"Version": "2012-10-17", "Statement": [{"Effect": "Deny",
+                "Action": re.findall(r'"([^"\n]+)"', actions), "Resource": "*"}]}
+
+    def test_shipped_denial_passes_live_verification_and_removal_gate(self):
+        document = self.terraform_denial()
+        self.assertIn("bedrock-agentcore:*", document["Statement"][0]["Action"])
+        self.assertTrue(chat.retirement_denial(document))
+        resource, plan, receipt = self.fixture()
+        for side in ("before", "after"):
+            plan["resource_changes"][-1]["change"][side]["policy"] = json.dumps(document)
+        self.assertTrue(chat.permitted_deletion(resource, plan, ACCOUNT, receipt))
+        session = Mock()
+        iam = session.client.return_value
+        iam.list_role_policies.return_value = {"PolicyNames": sorted(chat.CURRENT)}
+        iam.list_attached_role_policies.return_value = {"AttachedPolicies": []}
+        iam.get_role_policy.return_value = {"PolicyDocument": document}
+        with patch.object(chat, "require_ingress"), patch.object(chat, "queue_empty"), \
+             patch.object(chat, "kube", return_value=None), patch.object(chat, "work_remaining", return_value=[]):
+            self.assertEqual(chat.verify(session, ACCOUNT, "us-east-1", "dev")["status"], "retired")
+
+    def test_previous_denial_can_prepare_but_cannot_accept_retirement(self):
+        for previous in (False, True):
+            document = self.terraform_denial()
+            if previous:
+                document["Statement"][0]["Action"].remove("bedrock-agentcore:*")
+            session = Mock()
+            iam = session.client.return_value
+            iam.list_role_policies.return_value = {"PolicyNames": sorted(chat.CURRENT)}
+            iam.list_attached_role_policies.return_value = {"AttachedPolicies": []}
+            iam.get_role_policy.return_value = {"PolicyDocument": document}
+            with self.subTest(previous=previous), tempfile.TemporaryDirectory() as tmp:
+                chat.prepare(session, Path(tmp), ACCOUNT, "us-east-1", "dev")
+                settings = json.loads((Path(tmp) / "chat-retirement.tfvars.json").read_text())
+                self.assertTrue(settings["chat_legacy_upgrade_deny_ready"])
+                self.assertEqual(settings["chat_legacy_upgrade_policies"], {})
+            self.assertEqual(chat.retirement_denial(document), not previous)
+            if previous:
+                resource, plan, receipt = self.fixture()
+                for side in ("before", "after"):
+                    plan["resource_changes"][-1]["change"][side]["policy"] = json.dumps(document)
+                self.assertFalse(chat.permitted_deletion(resource, plan, ACCOUNT, receipt))
+                with patch.object(chat, "require_ingress"), patch.object(chat, "queue_empty"), \
+                     patch.object(chat, "kube", return_value=None), patch.object(chat, "work_remaining", return_value=[]):
+                    with self.assertRaisesRegex(ValueError, "denial is incomplete"):
+                        chat.verify(session, ACCOUNT, "us-east-1", "dev")
+
+    def test_changed_denial_scope_is_rejected_including_during_preparation(self):
+        current = self.terraform_denial()
+        variants = []
+        for action in current["Statement"][0]["Action"]:
+            if action == "bedrock-agentcore:*":
+                continue  # The one recognized previous-release policy.
+            document = copy.deepcopy(current)
+            document["Statement"][0]["Action"].remove(action)
+            variants.append(document)
+        for key, value in (("Effect", "Allow"), ("Resource", "queue"),
+                           ("Condition", {"Bool": {"aws:SecureTransport": "false"}})):
+            document = copy.deepcopy(current)
+            document["Statement"][0][key] = value
+            variants.append(document)
+        for document in variants:
+            with self.subTest(document=document):
+                self.assertFalse(chat.retirement_denial(document))
+                self.assertFalse(chat.retirement_denial(document, allow_previous=True))
 
     def test_exact_observed_policy_removal_after_drain(self):
         resource, plan, receipt = self.fixture()
