@@ -436,11 +436,18 @@ async def amend_plan(
             .all()
         )
         _reconcile_definitions(existing_nodes, proposal, base_document=in_force.plan_document if in_force is not None else {})
+        states_before = {node.id: node.state for node in existing_nodes}
         nodes_superseded = _supersede_absent_nodes(
             existing_nodes,
             proposed_addresses=proposed_addresses,
             flow_slug=flow.slug,
             actor=actor,
+        )
+        await _settle_superseded_lanes(
+            session,
+            [node for node in existing_nodes if node.state == NodeState.SUPERSEDED.value and states_before[node.id] != NodeState.SUPERSEDED.value],
+            org_id=actor.org_id,
+            created_version=(in_force.version + 1) if in_force is not None else 1,
         )
 
         # --- Reuse the compile path for everything additive -----------------
@@ -617,6 +624,84 @@ def _supersede_absent_nodes(
         superseded += 1
 
     return superseded
+
+
+async def run_is_live(org_id: str, run_id: str) -> bool:
+    """Whether a superseded node's active run may still be working, from its protected record.
+
+    Conservative: anything but a positively ``completed`` protected execution record
+    counts as live, so an unreadable store never releases a claim under a worker.
+    """
+    try:
+        import asyncio
+
+        from src.agentauth.engine import get_engine_authority_writer
+
+        store = get_engine_authority_writer().store
+        raw = await asyncio.to_thread(store._read, f"TENANT#{org_id}", f"EXEC#{run_id}")
+    except Exception:  # noqa: BLE001 - unavailable authority must read as "still live"
+        return True
+    return not raw or raw.get("status") != {"S": "completed"}
+
+
+async def _settle_superseded_lanes(session: AsyncSession, nodes: list[OrchestrationNode], *, org_id: str, created_version: int) -> int:
+    """Close the execution lane of every node this amendment just superseded.
+
+    A superseded address has no outgoing transition, so a continuation its execution
+    still owes (a review handoff, a redelivery) can never be discharged, and a work
+    claim that lane holds on the issue would refuse the successor address forever
+    (``held_lease_lapsed``). Observed 2026-10-15 on cos-runtime COS-S15: the
+    superseding node sat ``ready`` while the retired node's claim, held by a
+    reviewer run that had already vanished, blocked every dispatch.
+
+    The open execution is concluded unconditionally — the node is gone. The claim
+    is released only when its active run is positively not live (or there is none);
+    a worker that is still running keeps the claim, and its own terminal report
+    releases it because the execution it belonged to has concluded.
+    """
+    from .execution_state import TERMINAL_EXECUTION_STATUSES, ExecutionPhase, ExecutionStatus, OutcomeKind, PhaseAdvance
+    from .execution_store import advance_execution, load_execution
+    from .handoff import current_identity
+    from .models import OrchestrationWorkClaim
+    from .work_claims import Disposition, ReleaseReason, release_work
+
+    settled = 0
+    for node in nodes:
+        identity = await current_identity(session, org_id=org_id, node_id=node.id)
+        if identity is None or identity.claim_id is None:
+            continue
+        claim = await session.get(OrchestrationWorkClaim, identity.claim_id)
+        released_run = claim.claim_event_id if claim is not None and claim.state == "released" else None
+        current = await load_execution(session, identity=identity, released_failure_run_id=released_run)
+        if current is not None and current.kind is OutcomeKind.APPLIED and current.record is not None:
+            if current.record.status not in TERMINAL_EXECUTION_STATUSES:
+                ended = await advance_execution(
+                    session,
+                    identity=identity,
+                    released_failure_run_id=released_run,
+                    advance=PhaseAdvance(
+                        phase=ExecutionPhase.CONCLUDED,
+                        status=ExecutionStatus.CONCLUDED,
+                        expected_revision=current.record.revision,
+                        progress_note=f"Node superseded by plan amendment v{created_version}; this lane is closed and its successor starts fresh.",
+                    ),
+                )
+                if ended.kind is not OutcomeKind.APPLIED:
+                    raise ProposalRejectedError(f"amendment could not close the execution of superseded node {node.id}: {ended.reason}")
+        if claim is not None and claim.state == "held":
+            if claim.active_run_id is None or not await run_is_live(org_id, claim.active_run_id):
+                released = await release_work(
+                    session,
+                    org_id=org_id,
+                    claim_id=claim.id,
+                    generation=claim.generation,
+                    reason=ReleaseReason.ABANDONED,
+                    terminal_evidence=f"node superseded:{node.id} by plan v{created_version}",
+                )
+                if released.disposition not in {Disposition.ADMITTED, Disposition.DUPLICATE}:
+                    raise ProposalRejectedError(f"amendment could not release the work claim of superseded node {node.id}: {released.reason}")
+        settled += 1
+    return settled
 
 
 def _amendment_reason(
