@@ -380,12 +380,20 @@ async def _live_authority_conflict(
         and claim.active_run_id is None
         and claim.claim_event_id == released_failure_run_id
     )
-    if claim.state != ClaimState.HELD.value and not released_failure:
-        return "claim_not_held"
-    if released_failure_run_id is not None and not released_failure and claim.active_run_id != released_failure_run_id:
-        return "claim_run_mismatch"
-    if claim.generation != identity.claim_generation:
-        return "claim_generation_superseded" if claim.generation > identity.claim_generation else "claim_generation_mismatch"
+    # Closing a superseded node's lane is not adoption (#7810). The lane's stored
+    # claim generation is, by construction, behind wherever the issue's claim has
+    # moved on to — a successor address re-acquired it, or the exiting worker
+    # released it — and that is exactly why the lane must be closed rather than
+    # left open forever. Tenant, flow, claim identity and ownership above still
+    # bind; `advance_execution` permits only a conclusion under this flag; and the
+    # claim row itself is never written on this path.
+    if not closing_superseded_lane:
+        if claim.state != ClaimState.HELD.value and not released_failure:
+            return "claim_not_held"
+        if released_failure_run_id is not None and not released_failure and claim.active_run_id != released_failure_run_id:
+            return "claim_run_mismatch"
+        if claim.generation != identity.claim_generation:
+            return "claim_generation_superseded" if claim.generation > identity.claim_generation else "claim_generation_mismatch"
 
     plan_stmt = (
         select(OrchestrationAcceptedPlan)

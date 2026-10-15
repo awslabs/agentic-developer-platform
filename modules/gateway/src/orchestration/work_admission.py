@@ -633,4 +633,19 @@ async def maintain_work_claims() -> None:
                     logger.warning("abort_terminal_repaired count=%s", report.aborts_repaired)
         except Exception:
             logger.exception("work_claim_recovery failed; unresolved claims remain held")
+        try:
+            if enabled():
+                # Separate transaction: a lane that cannot be settled must not undo the
+                # claim recovery above, and vice versa (#7810).
+                from src.shared.database import get_session_factory
+
+                from .amend import settle_open_superseded_lanes
+
+                async with get_session_factory()() as session:
+                    lanes = await settle_open_superseded_lanes(session)
+                    await session.commit()
+                if lanes:
+                    logger.warning("superseded_lanes_settled count=%s", lanes)
+        except Exception:
+            logger.exception("superseded lane settlement failed; open lanes remain")
         await asyncio.sleep(60)

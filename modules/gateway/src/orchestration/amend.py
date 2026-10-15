@@ -650,8 +650,8 @@ async def run_is_live(org_id: str, run_id: str) -> bool:
     return not raw or raw.get("status") != {"S": "completed"}
 
 
-async def _settle_superseded_lanes(session: AsyncSession, nodes: list[OrchestrationNode], *, org_id: str, created_version: int) -> int:
-    """Close the execution lane of every node this amendment just superseded.
+async def _settle_superseded_lanes(session: AsyncSession, nodes: list[OrchestrationNode], *, org_id: str, created_version: int | None) -> int:
+    """Close the execution lane of every superseded node given; return how many settled.
 
     A superseded address has no outgoing transition, so a continuation its execution
     still owes (a review handoff, a redelivery) can never be discharged, and a work
@@ -660,10 +660,18 @@ async def _settle_superseded_lanes(session: AsyncSession, nodes: list[Orchestrat
     superseding node sat ``ready`` while the retired node's claim, held by a
     reviewer run that had already vanished, blocked every dispatch.
 
-    The open execution is concluded unconditionally — the node is gone. The claim
-    is released only when its active run is positively not live (or there is none);
-    a worker that is still running keeps the claim, and its own terminal report
-    releases it because the execution it belonged to has concluded.
+    The open execution is concluded unconditionally — the node is gone — including
+    when the issue's claim has since moved on to a newer generation or been released
+    (#7810: X05 and door1 on adp-tools-platform survived every amendment because the
+    store refused the stale generation as if the settlement were adopting the lane).
+    The claim is released only when this lane still owns it (same generation), it is
+    held, and its active run is positively not live; a claim a successor lane now
+    holds is that lane's to release, and a worker that is still running keeps the
+    claim because its own terminal report releases it once this lane has concluded.
+
+    Every refusal is logged; nothing here raises. ``created_version`` names the
+    amendment that retired the node, or ``None`` when the claim sweep is settling a
+    lane an earlier amendment could not close.
     """
     from .execution_state import TERMINAL_EXECUTION_STATUSES, ExecutionPhase, ExecutionStatus, OutcomeKind, PhaseAdvance
     from .execution_store import advance_execution, load_execution
@@ -671,6 +679,7 @@ async def _settle_superseded_lanes(session: AsyncSession, nodes: list[Orchestrat
     from .models import OrchestrationWorkClaim
     from .work_claims import Disposition, ReleaseReason, release_work
 
+    closed_by = f"plan amendment v{created_version}" if created_version is not None else "the claim sweep"
     settled = 0
     for node in nodes:
         identity = await current_identity(session, org_id=org_id, node_id=node.id)
@@ -679,40 +688,96 @@ async def _settle_superseded_lanes(session: AsyncSession, nodes: list[Orchestrat
         claim = await session.get(OrchestrationWorkClaim, identity.claim_id)
         released_run = claim.claim_event_id if claim is not None and claim.state == "released" else None
         current = await load_execution(session, identity=identity, released_failure_run_id=released_run, closing_superseded_lane=True)
-        if current is not None and current.kind is OutcomeKind.APPLIED and current.record is not None:
-            if current.record.status not in TERMINAL_EXECUTION_STATUSES:
-                ended = await advance_execution(
-                    session,
-                    identity=identity,
-                    released_failure_run_id=released_run,
-                    closing_superseded_lane=True,
-                    advance=PhaseAdvance(
-                        phase=ExecutionPhase.CONCLUDED,
-                        status=ExecutionStatus.CONCLUDED,
-                        expected_revision=current.record.revision,
-                        progress_note=f"Node superseded by plan amendment v{created_version}; this lane is closed and its successor starts fresh.",
-                    ),
-                )
-                if ended.kind is not OutcomeKind.APPLIED:
-                    # Best effort: the amendment itself is valid; the claim sweep retries
-                    # this lane every minute (#7800), so a lane that cannot be closed
-                    # right now must not reject the plan the owner just approved.
-                    logger.warning("amendment could not close the execution of superseded node %s: %s", node.id, ended.reason)
-                    continue
+        if current is None or current.kind is not OutcomeKind.APPLIED or current.record is None:
+            # Never silent (#7810), and never touch the claim of a lane that cannot
+            # even be read: an operator must be able to see why the lane survived.
+            logger.warning(
+                "could not read the execution of superseded node %s: %s",
+                node.id,
+                getattr(current, "reason", None) or "no execution record",
+            )
+            continue
+        if current.record.status not in TERMINAL_EXECUTION_STATUSES:
+            ended = await advance_execution(
+                session,
+                identity=identity,
+                released_failure_run_id=released_run,
+                closing_superseded_lane=True,
+                advance=PhaseAdvance(
+                    phase=ExecutionPhase.CONCLUDED,
+                    status=ExecutionStatus.CONCLUDED,
+                    expected_revision=current.record.revision,
+                    progress_note=f"Node superseded by {closed_by}; this lane is closed and its successor starts fresh.",
+                ),
+            )
+            if ended.kind is not OutcomeKind.APPLIED:
+                # Best effort: the amendment itself is valid; the claim sweep retries
+                # this lane every minute (#7800, #7810), so a lane that cannot be closed
+                # right now must not reject the plan the owner just approved.
+                logger.warning("could not close the execution of superseded node %s: %s", node.id, ended.reason)
+                continue
         if claim is not None and claim.state == "held":
-            if claim.active_run_id is None or not await run_is_live(org_id, claim.active_run_id):
+            if claim.generation != identity.claim_generation:
+                # The issue's claim has moved on to a successor lane. The retired lane
+                # only ever owned its own generation, so releasing here would take the
+                # successor's claim out from under its live run (#7810).
+                logger.info(
+                    "superseded node %s lane closed; claim %s is held at generation %s by its successor and is left alone",
+                    node.id,
+                    claim.id,
+                    claim.generation,
+                )
+            elif claim.active_run_id is None or not await run_is_live(org_id, claim.active_run_id):
                 released = await release_work(
                     session,
                     org_id=org_id,
                     claim_id=claim.id,
                     generation=claim.generation,
                     reason=ReleaseReason.ABANDONED,
-                    terminal_evidence=f"node superseded:{node.id} by plan v{created_version}",
+                    terminal_evidence=f"node superseded:{node.id} by {closed_by}",
                 )
                 if released.disposition not in {Disposition.ADMITTED, Disposition.DUPLICATE}:
-                    logger.warning("amendment could not release the work claim of superseded node %s: %s", node.id, released.reason)
+                    logger.warning("could not release the work claim of superseded node %s: %s", node.id, released.reason)
                     continue
         settled += 1
+    return settled
+
+
+async def settle_open_superseded_lanes(session: AsyncSession, *, limit: int = 50) -> int:
+    """Close every superseded node's lane that is still open; run from the claim sweep (#7810).
+
+    The amendment-time settlement sees a lane only at the moment a plan changes, and
+    a lane it could not close then (its run was still live, its claim was mid-release)
+    used to wait for the next amendment — which may never come. This pass is bounded,
+    idempotent (a concluded lane has nothing to settle) and reads node state here, in
+    the graph layer, so the execution store keeps never reading it.
+    """
+    from .execution_state import TERMINAL_EXECUTION_STATUSES
+    from .models import OrchestrationExecution
+
+    nodes = list(
+        (
+            await session.execute(
+                select(OrchestrationNode)
+                .join(
+                    OrchestrationExecution,
+                    (OrchestrationExecution.node_id == OrchestrationNode.id) & (OrchestrationExecution.org_id == OrchestrationNode.org_id),
+                )
+                .where(
+                    OrchestrationNode.state == NodeState.SUPERSEDED.value,
+                    OrchestrationExecution.status.not_in(sorted(status.value for status in TERMINAL_EXECUTION_STATUSES)),
+                )
+                .distinct()
+                .order_by(OrchestrationNode.id)
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    settled = 0
+    for org_id in sorted({node.org_id for node in nodes}):
+        settled += await _settle_superseded_lanes(session, [node for node in nodes if node.org_id == org_id], org_id=org_id, created_version=None)
     return settled
 
 
