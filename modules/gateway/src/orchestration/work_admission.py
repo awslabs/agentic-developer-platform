@@ -19,7 +19,12 @@ from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
-from src.agentauth.abort_reconciliation import TRANSIENT_REPAIR_FAILURE, AbortRepair, repair_aborted_terminal_status
+from src.agentauth.abort_reconciliation import (
+    TRANSIENT_REPAIR_FAILURE,
+    AbortRepair,
+    repair_aborted_terminal_status,
+    repair_vanished_terminal_status,
+)
 from src.agentauth.composition import WEBHOOK_EVENTS_TABLE_ENV
 from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITHUB_EVENT, AUTHORITY_SERVICE_POLICY
 
@@ -466,6 +471,17 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
             # until the lease-lapse stall fence hours later, and a reviewer run has no
             # settlement path at all (#7783). A transport error is never "vanished".
             evidence = f"kubernetes pod vanished:{uid} run:{row.active_run_id}"
+            # The run can never report now. Record its exit on the events row first so
+            # liveness readers (review recovery, continuation discharge, the dashboard)
+            # see a terminal run instead of refusing forever with "unverified"; the
+            # claim release below may legitimately stay blocked while a committed
+            # continuation is outstanding — the recorded exit is what lets that
+            # continuation be recovered.
+            repair = await _repair_vanished_before_release(store=store, invocation_id=row.active_run_id, tenant_id=row.org_id, raw=raw)
+            repaired += int(repair.repaired)
+            if repair.reason == TRANSIENT_REPAIR_FAILURE:
+                logger.warning("holding work claim to retry a vanished run's terminal repair invocation=%s", row.active_run_id)
+                continue
         else:
             continue
         parent_grant = raw.get("parent_grant_id", {}).get("S")
@@ -486,6 +502,21 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
         )
         released += int(receipt.admitted)
     return ClaimRecoveryReport(released, rows[-1].id if len(rows) == limit else None, repaired)
+
+
+async def _repair_vanished_before_release(*, store, invocation_id: str, tenant_id: str, raw: dict) -> AbortRepair:
+    """Record a vanished pod's run as failed on the events row; never raises (#7783)."""
+    client = getattr(store, "client", None)
+    if client is None:
+        return AbortRepair(False, "events_client_unavailable")
+    return await run_in_threadpool(
+        repair_vanished_terminal_status,
+        authority_client=client,
+        events_table=os.environ.get(WEBHOOK_EVENTS_TABLE_ENV, ""),
+        execution=raw,
+        invocation_id=invocation_id,
+        tenant_id=tenant_id,
+    )
 
 
 async def _repair_before_release(*, store, invocation_id: str, tenant_id: str, raw: dict) -> AbortRepair:

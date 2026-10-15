@@ -55,6 +55,7 @@ from src.agentauth.abort_reconciliation import (
     RECONCILED_BY,
     TRANSIENT_REPAIR_FAILURE,
     repair_aborted_terminal_status,
+    repair_vanished_terminal_status,
 )
 
 AUTHORITY = "adp-test-agent-authority"
@@ -464,3 +465,37 @@ def test_repair_removes_dead_worker_control_registration(client):
     row = read_event(client)
     assert row["status"] == {"S": "aborted"}
     assert not set(fields).intersection(row)
+
+
+class TestVanishedPodRepair:
+    """A bound run whose pod object is gone gets a terminal ``failed`` row (#7783)."""
+
+    def _vanished(self, client, *, status="in_progress", bound=True):
+        put_event(client, status=status)
+        item = execution(aborted=False)
+        if bound:
+            item["workload_binding"] = {"S": "pod-uid-0001"}
+        else:
+            item.pop("workload_binding", None)
+        return repair_vanished_terminal_status(
+            authority_client=client, events_table=EVENTS, execution=item, invocation_id=INVOCATION, tenant_id=TENANT
+        )
+
+    def test_a_stale_in_progress_row_becomes_failed_with_the_vanished_reason(self, client):
+        result = self._vanished(client)
+        assert (result.repaired, result.reason) == (True, "repaired")
+        row = read_event(client)
+        assert row["status"]["S"] == "failed" and row["stop_reason"]["S"] == "pod_vanished"
+        assert row["terminal_reconciled_by"]["S"] == "vanished_pod_reconciliation"
+        assert "abort_requested_at" not in row
+        assert liveness.compute_liveness(row["status"]["S"], ARRIVED, datetime.now(UTC)) == "exited"
+
+    def test_a_terminal_row_is_never_overwritten(self, client):
+        result = self._vanished(client, status="complete")
+        assert (result.repaired, result.reason) == (False, "already_terminal")
+        assert read_event(client)["status"]["S"] == "complete"
+
+    def test_an_unbound_execution_is_not_repaired(self, client):
+        result = self._vanished(client, bound=False)
+        assert (result.repaired, result.reason) == (False, "not_bound")
+        assert read_event(client)["status"]["S"] == "in_progress"
