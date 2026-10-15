@@ -94,14 +94,14 @@ between jobs and protected environments. Feature booleans are assertions about
 the installed platform, not commands to change its flags.
 
 For this workflow, CLI bindings must explicitly contain `platform_account`,
-`destination_account`, `region`, `gateway_url`, `cognito_user_pool_id`,
+`region`, `gateway_url`, `cognito_user_pool_id`,
 `gateway_deployment`, `vpc_id`, `private_subnet_id`, `instance_security_group_id`,
 `instance_profile`, `credential_secret_name`, `state_bucket`, and the setup-generated
 `evaluation_target` ownership tag. Existing CLI
 variable overrides still apply and the effective target is checked again before
 execution and recovery. No new checked-in `bindings.<environment>.json` file is
-needed. The evaluator currently requires a distinct destination account even
-though these smoke cases do not require destination role assumption.
+needed. These smoke cases do not require a destination account or destination
+roles; omit those fields when commissioning core smoke only.
 
 Provide dedicated owned fixture identities with completed initial password
 challenges and the memberships/admin permissions needed by the selected reads.

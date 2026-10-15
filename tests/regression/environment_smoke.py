@@ -141,7 +141,6 @@ def validate_cli(value, cfg, private):
     # Never obtain network, account or fixture identities from public examples.
     required = {
         "platform_account",
-        "destination_account",
         "region",
         "gateway_url",
         "cognito_user_pool_id",

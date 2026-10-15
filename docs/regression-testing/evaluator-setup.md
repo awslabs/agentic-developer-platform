@@ -57,8 +57,8 @@ Provide:
 Start with `tests/e2e/cli_uplift/config.example.json`, outside the checkout.
 Replace **every** target identifier with reviewed private configuration. The
 script requires all evaluator target fields explicitly; public example values
-are not a fallback. The evaluator currently requires a distinct destination
-account even for the login checkpoint; destination roles are optional for login.
+are not a fallback. Core smoke and login do not require a destination account.
+Cross-account fixtures require a distinct destination account and explicit roles.
 
 Add `gateway_deployment`, `credential_secret_name`, and
 `instance_security_group_id`. Omit `instance_profile`, `state_bucket`, and
