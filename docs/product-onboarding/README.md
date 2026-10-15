@@ -28,8 +28,13 @@ data or confirmed extraction, with field authority, provenance and overrides.
 
 Getting Started / Advanced / Pro describe available information, not pricing or
 usage. Each capability uses its own prerequisites. Repositories plus an AWS
-environment expose DevOps, Security and Well-Architected Agent setup offers;
-availability and remaining integration requirements must be verified before use.
+environment can expose relevant AWS setup offers. The
+[AWS agent capability design](../product-context/aws-agent-capabilities.md)
+adds DevOps, Security, Well-Architected and FinOps integration: shared inputs,
+separate provider spaces/profiles, authorized setup and reuse of their exposed
+knowledge and findings. Documents can unlock threat-model setup and billing
+context can unlock FinOps without an environment/repository respectively;
+availability and feature-specific prerequisites must be verified before use.
 Completeness, readiness and execution authority are separate. Saving context
 does not provision assets or authorize spending.
 
@@ -38,11 +43,20 @@ understanding, confirmed/inferred/missing/stale/conflicting facts, capabilities
 and one or two useful next steps. One shared backend governs direct operations
 and a resumable agent experience across UI and CLI.
 
+Selected capabilities are provisioned or linked from the same UI/CLI experience,
+with explicit tenant/Project scope, provider authorization and recoverable setup.
+Product Context shows provider readiness, discovery/analysis progress, findings
+and freshness. Product Financials can consume FinOps cost analysis while its
+allocations and spending enforcement remain with the designated finance/budget
+services. The capability design is a proposed extension; the historical baseline
+and its acceptance IDs remain unchanged pending adoption of a new epic reference.
+
 ## Find the detailed contract
 
 | Topic | Baseline section |
 |---|---|
 | Four inputs, levels, Financials, Context view and shared UI/CLI | [Progressive onboarding](requirements-2026-10-13.md#product-profile-and-progressive-onboarding-requirement-revision-2026-10-13) |
+| Proposed AWS capability setup, context reuse and provider boundaries | [AWS agent capabilities](../product-context/aws-agent-capabilities.md) |
 | Product versus governed Project identity | [Identity](requirements-2026-10-13.md#product-and-project-identity-in-adp) |
 | Registry, lifecycle and composable service profiles | [Design](requirements-2026-10-13.md#design-of-record) |
 | Greenfield, existing assets and production adoption | [Journeys](requirements-2026-10-13.md#onboarding-journeys) |
@@ -83,6 +97,11 @@ Profile creation can ship independently of analytics. Full epic completion still
 includes the selected-service integration, lifecycle and lineage obligations.
 
 ## Change record and delivery status
+
+2026-10-15: added the proposed four-provider AWS capability design, including
+FinOps, reuse of exposed context/evidence, typed binding requirements, tenant
+boundaries and provisioning qualification gaps. No provider integration was
+deployed or accepted; adoption requires updating the epic's immutable reference.
 
 2026-10-15: added the proposed typed context contract and reflected the epic's
 existing ownership split with #7628. The immutable requirements baseline below

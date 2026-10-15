@@ -9,6 +9,9 @@ the existing lineage schemas, corrected ambiguities and remaining adapter work.
 The [Product-to-Test contract](product-to-test-lineage.md) defines the drill-down
 from Product through Epic, Story, acceptance criterion and scenario to Test ID,
 then to actual execution results, using a connected worked example.
+The [AWS agent capability design](aws-agent-capabilities.md) describes guided
+setup of DevOps, Security, Well-Architected and FinOps capabilities from this
+profile, reuse of their exposed knowledge/results, and tenant-scoped bindings.
 
 **Decision:** maintain a small, typed context model, populated from authorized
 sources, with source-backed narrative generated from it. Start with a useful saved
@@ -610,6 +613,24 @@ Versioned strategy, agent/skill policy, roadmap narratives and domain-specific
 context can start as authorized Documents + typed relationships. Promote a field
 into the core only when a named consumer needs it. Extensions require their own
 schema/version/owner/source mapping; no free-form `custom_fields` in the core.
+
+### Optional AWS capabilities from the same profile
+
+Users enter shared information once; ADP creates or links selected provider
+resources through authorized setup. DevOps and Security use separate Agent
+Spaces, Well-Architected uses an Agent Profile, and FinOps supplies an independent
+agent. Their knowledge/findings enrich Product Context with source identity,
+revision and freshness. They do not replace Product/Project identity, explicit
+Story-to-Test lineage or financial approval and budget enforcement.
+
+The [capability design](aws-agent-capabilities.md) owns the prerequisite matrix,
+setup/recovery lifecycle, proposed typed bindings, provider reuse and ingestion
+boundaries. Feature prerequisites differ: documents can support threat modeling,
+billing context can support FinOps, and AWS accounts/goals can support
+Well-Architected setup. A repository plus an environment is a useful setup hint,
+not proof that every provider is available or ready. FinOps programmatic setup
+remains unverified; preview eligibility and actual permissions are checked before
+activation. These are proposed adapters, not deployed features.
 
 ## 10. Day-to-day delivery examples
 

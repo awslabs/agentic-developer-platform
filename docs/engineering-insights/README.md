@@ -36,6 +36,12 @@ The proposed [ADP Context Model v1](../product-context/README.md) specifies the
 product/project, release and work-item context that feeds this lineage: field
 types, source authority and dated relationships. It reuses the qualified v2
 reference shape without replacing the Insights event or test-result contracts.
+The proposed [AWS agent integrations](../product-context/aws-agent-capabilities.md)
+reuse provider knowledge, findings and recommendations through scoped adapters.
+Their generated summaries are sourced context; they become lineage evidence only
+through admitted contracts with explicit source/run identities and mappings.
+This proposal does not add Security/DevOps/FinOps findings to the current v2
+test-result schemas or change the initial analytics storage decision.
 
 ## Outcome measurement proposal
 
