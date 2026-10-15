@@ -8,6 +8,11 @@ flow. This document defines how its four layers share desired state, execution
 authority and observations. Names below describe proposed interfaces, not APIs
 or controllers already available in ADP.
 
+The companion [database design](database-design.md) defines persistence and
+transaction boundaries. The [API and ADP CLI design](api-design.md) defines
+proposed routes, schemas and commands for this flow, preserving existing
+approval, budget and execution owners.
+
 Use provider-neutral descriptions and fictional examples. Deployment identities,
 credentials, endpoints and private operational records belong in private stores.
 
@@ -167,8 +172,9 @@ authorized, recorded retention handoff.
 The public contract has common concepts for capability discovery, capacity-aware
 planning, option comparison/selection, approval, submission, observation,
 logs/results, cancellation and explicit retry.
-Exact endpoints and schemas remain implementation work; extend existing ADP
-contracts rather than creating another authorization or execution path.
+The [API and ADP CLI design](api-design.md) proposes concrete endpoints and
+schemas; implementing them must extend existing ADP contracts rather than
+creating another authorization or execution path.
 
 | Specification area | Required information |
 | --- | --- |
@@ -311,6 +317,8 @@ scenarios, not reported passing tests.
 ## References
 
 - [Architecture overview and provider references](README.md)
+- [Database design](database-design.md)
+- [API and ADP CLI design](api-design.md)
 - [Existing Superplane integration contracts](../../../modules/domain-apps/superplane/contracts/INTEGRATION-CONTRACT.md)
 - [Existing account-factory planning code](../../../modules/domain-apps/superplane/infra/account-factory/account_factory/)
 - [Canonical agent deployment guide](../../../docs/adp-platform-deployment/deploy-with-agent.md)

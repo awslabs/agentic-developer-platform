@@ -27,6 +27,13 @@ The [control-plane and reconciliation design](control-plane-and-reconciliation.m
 defines state ownership, factory controller contracts, drift handling and the
 common training API. This overview describes their end-to-end integration.
 
+The [database design](database-design.md) specifies durable intent, planning
+evidence, approvals, resource bindings, training history and recovery. The
+[API and ADP CLI design](api-design.md) specifies discovery, option comparison,
+approval, submission, status, results and cleanup, including proposed CLI commands.
+Both distinguish existing ADP contracts from the extensions needed to deliver
+this architecture.
+
 This is public, environment-neutral documentation. Example names are fictional.
 Use placeholders for deployment inputs; never include actual cloud account,
 subscription, project or tenant identifiers, cluster names, resource IDs,
