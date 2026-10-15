@@ -503,3 +503,45 @@ async def test_provider_token_can_read_pull_request_files(monkeypatch, write):
     assert permissions["contents"] == "read" and permissions["metadata"] == "read"
     assert permissions["actions"] == ("write" if write else "read")
     assert minted.await_args.kwargs["repositories"] == ["repo"]
+
+
+async def test_correlated_run_listing_asks_for_dispatch_runs_in_small_bounded_pages(provider):
+    """A busy repository's repo-wide run list exceeded the 1 MiB read bound and held every runtime verification (TLS-X05, 2026-10-15)."""
+    from src.orchestration.deployment_workflow_provider import MAX_LISTING_BYTES, RUNS_PAGE_SIZE
+
+    seen = []
+
+    async def request(binding, method, path, *, token=None, max_bytes=None, params=None, **kwargs):
+        seen.append((path, dict(params or {}), max_bytes))
+        return httpx.Response(200, json={"workflow_runs": [provider.run]})
+
+    provider.provider.request = request
+    assert await provider.provider.runs(provider.binding, SOURCE, correlation="orch:35c6e7f2-f43e-5c94-b30d-f405fa0016af") == [provider.run]
+    path, params, max_bytes = seen[-1]
+    assert path.endswith("/actions/runs")
+    assert params["event"] == "workflow_dispatch" and "head_sha" not in params
+    assert params["per_page"] == RUNS_PAGE_SIZE and max_bytes == MAX_LISTING_BYTES
+    # An uncorrelated observation is still keyed by the source revision.
+    await provider.provider.runs(provider.binding, SOURCE)
+    assert seen[-1][1]["head_sha"] == SOURCE and "event" not in seen[-1][1]
+
+
+async def test_listing_pages_tolerate_provider_sized_responses_but_stay_bounded():
+    from src.orchestration.deployment_workflow_provider import MAX_LISTING_BYTES, WorkflowProvider
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    big = {"workflow_runs": [{"id": 1, "padding": "x" * 1500}] * 1000}  # ~1.5 MiB: over the archive bound, inside the listing bound
+    huge = {"workflow_runs": [{"id": 1, "padding": "x" * 5000}] * 1000}  # ~5 MiB: past the listing bound
+
+    def respond(request):
+        return httpx.Response(200, json=big if request.url.params.get("page") == "1" else huge)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        p = WorkflowProvider(client=client)
+        p.token = AsyncMock(return_value="t")
+        binding = SimpleNamespace(repo="org/repo")
+        assert len(json.dumps(big).encode()) > 1024 * 1024 < MAX_LISTING_BYTES
+        page = await p.request(binding, "GET", "/repos/org/repo/actions/runs", token="t", max_bytes=MAX_LISTING_BYTES, params={"page": 1})
+        assert len(page.json()["workflow_runs"]) == 1000
+        with pytest.raises(CycleBlockedError, match="deployment_provider_response_limit"):
+            await p.request(binding, "GET", "/repos/org/repo/actions/runs", token="t", max_bytes=MAX_LISTING_BYTES, params={"page": 2})

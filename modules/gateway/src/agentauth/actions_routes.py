@@ -526,6 +526,11 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
                 "operations_runtime_component_changed",
                 "operations_runtime_observation_expired",
                 "operations_runtime_authority_changed",
+                # Provider-shaped refusals are the operator's to act on too: a listing
+                # over the byte bound or past the page bound names the exact cause,
+                # whereas "unavailable" sent the TLS-X05 worker hunting in the wrong place.
+                "deployment_provider_response_limit",
+                "deployment_provider_history_limit",
             }
             result["runtime_hold_reason"] = exc.reason if exc.reason in accepted_reasons else "runtime_verification_unavailable"
             # The worker only sees the hold reason inside a tool result; without this

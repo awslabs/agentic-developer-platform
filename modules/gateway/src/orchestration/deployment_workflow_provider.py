@@ -25,6 +25,13 @@ DEFINITION_INPUT = "adp_definition_revision"
 TRANSPORT_INPUTS = frozenset({CORRELATION_INPUT, SOURCE_INPUT, DEFINITION_INPUT})
 MAX_CONTEXT_BYTES = 65536
 MAX_ARCHIVE_BYTES = 1024 * 1024
+#: Listing pages (workflow runs, artifacts, PR files) are provider-shaped JSON whose
+#: per-item size the engine does not control; a repository with a busy day of
+#: deploys returned >1 MiB for a 100-run page and every runtime verification held
+#: on deployment_provider_response_limit (tools flow TLS-X05, 2026-10-15). Bounded
+#: still — four pages of that size is a bug, not a busy day.
+MAX_LISTING_BYTES = 4 * 1024 * 1024
+RUNS_PAGE_SIZE = 30
 
 
 class WorkflowContext(BaseModel):
@@ -128,17 +135,19 @@ class WorkflowProvider:
             if owned:
                 await client.aclose()
 
-    async def pages(self, binding, path, key=None, **params):
+    async def pages(self, binding, path, key=None, *, per_page=100, max_bytes=MAX_LISTING_BYTES, **params):
         values = []
         token = await self.token(binding)
         for page in range(1, 11):
-            response = await self.request(binding, "GET", path, token=token, params={**params, "page": page, "per_page": 100})
+            response = await self.request(
+                binding, "GET", path, token=token, max_bytes=max_bytes, params={**params, "page": page, "per_page": per_page}
+            )
             data = response.json()
             items = data.get(key) if key else data
             if not isinstance(items, list):
                 raise CycleBlockedError("deployment_provider_response_invalid")
             values.extend(items)
-            if len(items) < 100:
+            if len(items) < per_page:
                 return values
         raise CycleBlockedError("deployment_provider_history_limit")
 
@@ -231,8 +240,12 @@ class WorkflowProvider:
         )
 
     async def runs(self, binding, source_revision, correlation=None):
-        params = {} if correlation else {"head_sha": source_revision}
-        return await self.pages(binding, f"/repos/{binding.repo}/actions/runs", "workflow_runs", **params)
+        # A correlated observation only ever matches workflow_dispatch runs (see
+        # observe()), so ask the provider for just those; an uncorrelated one is
+        # keyed by the source revision. Smaller pages keep each response inside the
+        # listing bound even when the repository has had a busy day of runs.
+        params = {"event": "workflow_dispatch"} if correlation else {"head_sha": source_revision}
+        return await self.pages(binding, f"/repos/{binding.repo}/actions/runs", "workflow_runs", per_page=RUNS_PAGE_SIZE, **params)
 
     async def context(self, binding, run, workflow_path):
         """Only download an artifact through the API for the verified bound run."""
