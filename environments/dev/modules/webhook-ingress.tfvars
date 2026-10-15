@@ -28,10 +28,16 @@ persona_model_mapping_enabled = true
 # Shared progress runtime plus structured Codex planning workflows (PR #6765).
 agent_image = "879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-agent-runtime@sha256:a85178102d0b3c73cd1fb8c06b9fe7a8c7155824d9ec062fc3e30b3dfbe0d628"
 
-# Task API T4 was OOMKilled at 8Gi during worker regression tests (2026-09-24).
-# Reserve additional node capacity as well as raising the per-worker ceiling.
-agent_worker_memory_request = "8Gi"
-agent_worker_memory_limit   = "16Gi"
+# Task API T4 was OOMKilled at 8Gi during worker regression tests (2026-09-24), so
+# the ceiling was raised to 16Gi. With request 8Gi / limit 16Gi on 16 GiB c6a.2xlarge
+# nodes the pod could never hit its own cgroup limit: a runaway test suite exhausted
+# the node instead, the kubelet evicted the whole worker (TLS-S19 attempts 4 and 5,
+# 2026-10-15, #7769) and the attempt was lost with no in-pod signal. request == limit
+# (Guaranteed QoS) turns that into an in-pod OOM kill of the offending child process,
+# which the agent sees as a failed command while its heartbeat keeps running. 12Gi
+# fits one worker per 2xlarge node with headroom for DaemonSets.
+agent_worker_memory_request = "12Gi"
+agent_worker_memory_limit   = "12Gi"
 
 # Protected workers use workload proof and gateway run services.
 agent_authority_prepared   = true
