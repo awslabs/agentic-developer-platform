@@ -1,7 +1,7 @@
 name: Webhook Code Deploy
-# Unbound: committed manifest and protected-environment role variable are empty.
 on:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
   id-token: write
@@ -22,6 +22,11 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install deployment client
+        run: python3 -m pip install boto3==1.40.76
       - name: Prepare clean committed source
         shell: bash
         run: python3 platform/automation-infra/prepare-webhook-source.py

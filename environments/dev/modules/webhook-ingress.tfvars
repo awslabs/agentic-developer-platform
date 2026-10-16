@@ -78,3 +78,6 @@ codex_github_personas = ["agent-codex-architect", "agent-codex-product", "agent-
 
 # Structured Task report and clarification hosts.
 codex_task_personas = ["agent-task-gpt-architect", "agent-task-gpt-product", "agent-task-gpt-pm", "agent-task-gpt-intent-refinement"]
+
+# Retain the operator-owned ceiling for code-only deployment admission.
+webhook_execution_boundary_arn = "arn:aws:iam::879318057152:policy/adp-dev-webhook-execution-boundary"

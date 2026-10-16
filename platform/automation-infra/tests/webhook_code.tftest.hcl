@@ -261,3 +261,37 @@ run "webhook_only_inventory_never_admits_generic_cluster_admin" {
     error_message = "Webhook-only inventory must remain separate from generic cluster admission."
   }
 }
+
+
+run "execution_boundary_preserves_webhook_data_and_blocks_escalation" {
+  command = plan
+  variables { enable_webhook_execution_boundary = true }
+  assert {
+    condition = toset(jsondecode(aws_iam_policy.webhook_execution_boundary[0].policy).Statement[0].Action) == toset([
+      "cloudwatch:PutMetricData",
+      "dynamodb:ConditionCheckItem", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Query", "dynamodb:UpdateItem",
+      "execute-api:Invoke",
+      "kms:Decrypt", "kms:DescribeKey", "kms:GenerateDataKey", "kms:GenerateDataKeyWithoutPlaintext",
+      "logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents",
+      "secretsmanager:CreateSecret", "secretsmanager:GetSecretValue", "secretsmanager:TagResource",
+      "sqs:GetQueueAttributes", "sqs:GetQueueUrl", "sqs:SendMessage", "ssm:GetParameter",
+    ])
+    error_message = "Preserve the reviewed live webhook data APIs without identity or executable mutation."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_policy.webhook_execution_boundary[0].policy).Statement[1].Effect == "Deny" && jsondecode(aws_iam_policy.webhook_execution_boundary[0].policy).Statement[1].Resource == "*" && toset(jsondecode(aws_iam_policy.webhook_execution_boundary[0].policy).Statement[1].NotAction) == toset(jsondecode(aws_iam_policy.webhook_execution_boundary[0].policy).Statement[0].Action)
+    error_message = "All other APIs must be explicitly denied, including resource-policy grants and future APIs."
+  }
+  assert {
+    condition     = jsondecode(aws_iam_policy.webhook_execution_boundary[0].policy).Statement[2].Effect == "Deny" && toset(jsondecode(aws_iam_policy.webhook_execution_boundary[0].policy).Statement[2].Action) == toset(["secretsmanager:CreateSecret", "secretsmanager:TagResource"]) && jsondecode(aws_iam_policy.webhook_execution_boundary[0].policy).Statement[2].NotResource == "arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/test/tenants/*"
+    error_message = "Secret creation and tagging must stay inside the tenant App namespace."
+  }
+}
+
+run "execution_boundary_opt_in_only" {
+  command = plan
+  assert {
+    condition     = length(aws_iam_policy.webhook_execution_boundary) == 0
+    error_message = "Do not create workload boundaries without operator opt-in."
+  }
+}
