@@ -145,9 +145,11 @@ feature_assistant_ui_enabled = true
 # apply only after the ALB second pass (wire-gateway-alb.sh / gateway-infra-apply
 # inject enable_vpc_origin + internal_alb_*), leave hostname/zone empty, and read
 # docs/chief-of-staff/crew-dashboard-edge.md (cross-site handoff caveat) first.
-# The operator flips these two lines; they are deliberately OFF as committed.
-# crew_dashboard_enabled = true
-# crew_dashboard_edge    = "cloudfront"
+# Enabled on dev 2026-10-16 (owner go: "enable the kiro crew dashboard"). The
+# first-party handoff (#7906) and stream keepalive (#7902) are on main; the
+# 15-minute idle acceptance from crew-dashboard-edge.md gates user exposure.
+crew_dashboard_enabled = true
+crew_dashboard_edge    = "cloudfront"
 #
 # Crew checkpoints (#7902): creates adp-dev-crew-checkpoints-<account>, the
 # gateway grant and /adp/dev/gateway/crew-checkpoint-bucket. Off until the
