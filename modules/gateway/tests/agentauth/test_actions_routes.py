@@ -277,5 +277,11 @@ def test_runtime_hold_reasons_name_cluster_read_refusals():
     """The worker must see a refused cluster read-back by name, not as "unavailable" (#7870)."""
     from src.agentauth.actions_routes import RUNTIME_HOLD_REASONS
 
-    assert {"deployment_runtime_read_forbidden", "deployment_runtime_read_failed", "deployment_provider_response_limit"} <= RUNTIME_HOLD_REASONS
+    assert {
+        "deployment_runtime_read_forbidden",
+        "deployment_runtime_read_failed",
+        "deployment_door_identity_probe_unreachable",
+        "deployment_provider_response_limit",
+    } <= RUNTIME_HOLD_REASONS
+    assert "deployment_door_identity_probe_failed" not in RUNTIME_HOLD_REASONS  # a Door that does not enforce is a wrong runtime
     assert "deployment_runtime_mismatch" not in RUNTIME_HOLD_REASONS

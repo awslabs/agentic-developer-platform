@@ -10,6 +10,7 @@ import ssl
 import time
 from datetime import UTC, datetime
 from ipaddress import ip_network
+from pathlib import Path
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -22,6 +23,8 @@ from .review_cycle import CycleBlockedError
 
 AWS_BOUNDS = Config(connect_timeout=3, read_timeout=10, retries={"total_max_attempts": 1})
 MAX_RESPONSE = 8 * 1024 * 1024
+# The pod's own cluster CA; equality with the described cluster CA proves co-location.
+SERVICE_ACCOUNT_CA = Path("/var/run/secrets/kubernetes.io/serviceaccount/ca.crt")
 SCHEMA_PROBE = """import asyncio,json
 from alembic.config import Config
 from alembic.script import ScriptDirectory
@@ -160,17 +163,41 @@ class KubernetesRuntime:
             health = None
         require(isinstance(health, dict) and health.get("status") == "ok", "deployment_facade_health_failed")
 
+    def runs_inside_target_cluster(self):
+        """True when this process is a pod of the described cluster: its own service-account
+        CA is byte-identical to the cluster CA the connection role described. Nothing weaker
+        (an endpoint hostname, an environment variable) proves co-location."""
+        try:
+            own = SERVICE_ACCOUNT_CA.read_bytes().strip()
+        except OSError:
+            return False
+        return bool(own) and own == base64.b64decode(self.description["certificateAuthority"]["data"]).strip()
+
     def door_identity_status(self):
-        path = f"/api/v1/namespaces/{quote(self.namespace, safe='')}/services/http:context-mcp:5100/proxy/tools"
-        with self.client.stream(
-            "GET",
-            self.endpoint + path,
-            headers={
-                "Authorization": "Bearer " + eks_token(self.scoped, self.description["name"]),
-                "x-adp-door-identity": "invalid",
-            },
-        ) as response:
-            return response.status_code
+        """Probe the Door with an invalid identity header; returns ``(status, probe_path)``.
+
+        The Door's ingress NetworkPolicy admits only named pod peers (the gateway, the
+        agents). A probe through the API server's ``services/proxy`` reaches the pod from a
+        control-plane ENI, which no pod selector admits, so an enforced policy drops it and
+        the verifier times out (TLS-X02 door5, #7870). When the verifier itself runs inside
+        the target cluster it is one of those admitted peers, and the real caller's path —
+        the Service over the cluster network — is the probe. Off-cluster the scoped service
+        proxy remains the only path, and the receipt names which one was used.
+        """
+        headers = {"x-adp-door-identity": "invalid"}
+        if self.runs_inside_target_cluster():
+            url, probe_path = f"http://context-mcp.{self.namespace}.svc.cluster.local:5100/tools", "cluster_network"
+        else:
+            path = f"/api/v1/namespaces/{quote(self.namespace, safe='')}/services/http:context-mcp:5100/proxy/tools"
+            headers["Authorization"] = "Bearer " + eks_token(self.scoped, self.description["name"])
+            url, probe_path = self.endpoint + path, "api_server_proxy"
+        try:
+            with self.client.stream("GET", url, headers=headers) as response:
+                return response.status_code, probe_path
+        except httpx.HTTPError:
+            # A dropped or refused connection is a named hold the operator can act on
+            # (a NetworkPolicy, a missing Service), not a provider outage.
+            raise CycleBlockedError("deployment_door_identity_probe_unreachable") from None
 
     def resources(self, path):
         values, cursor = [], ""

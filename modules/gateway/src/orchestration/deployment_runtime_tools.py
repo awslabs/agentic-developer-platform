@@ -318,7 +318,8 @@ def verify_door_identity(kube, artifact, artifact_hash, evidence_ref, environmen
             "deployment_runtime_mismatch",
         )
         pod_uids.append(pod["metadata"]["uid"])
-    require(kube.door_identity_status() == 401, "deployment_door_identity_probe_failed")
+    status, probe_path = kube.door_identity_status()
+    require(status == 401, "deployment_door_identity_probe_failed")
     return RuntimeComponent(
         component="knowledge-door",
         actual_revision=artifact.source_revision,
@@ -329,6 +330,7 @@ def verify_door_identity(kube, artifact, artifact_hash, evidence_ref, environmen
         observed_at=datetime.now(UTC),
         pod_uids=pod_uids,
         door_identity_sha256=artifact.door_identity_sha256,
+        door_probe_path=probe_path,
     )
 
 

@@ -306,7 +306,7 @@ def door_fixture():
     kube.get = Mock(
         side_effect=lambda path, **params: deployment if path.endswith("/context-mcp") else replicas if path.endswith("/replicasets") else pods
     )
-    kube.door_identity_status = Mock(return_value=401)
+    kube.door_identity_status = Mock(return_value=(401, "cluster_network"))
     kube.close = Mock()
     return SimpleNamespace(artifact=artifact, kube=kube, deployment=deployment, pods=pods)
 
@@ -322,6 +322,7 @@ def test_door_matches_release_image_and_keys_and_rejects_unsigned_request():
         ["pod-uid"],
     )
     fixture.kube.door_identity_status.assert_called_once_with()
+    assert observed.door_probe_path == "cluster_network"
 
 
 @pytest.mark.parametrize("difference", ["wrong_image", "wrong_keys", "wrong_pod", "no_401"])
@@ -336,12 +337,12 @@ def test_door_different_live_contract_cannot_verify(difference):
     elif difference == "wrong_pod":
         fixture.pods["items"][0]["status"]["containerStatuses"][0]["imageID"] = "example:old"
     else:
-        fixture.kube.door_identity_status.return_value = 200
+        fixture.kube.door_identity_status.return_value = (200, "cluster_network")
     with pytest.raises(CycleBlockedError):
         verify_door_identity(fixture.kube, fixture.artifact, "d" * 64, "release/artifact", "dev")
 
 
-def test_door_identity_probe_reaches_scoped_service_proxy(monkeypatch):
+def test_door_identity_probe_reaches_scoped_service_proxy(monkeypatch, tmp_path):
     import httpx
 
     from src.orchestration.deployment_runtime_reader import KubernetesRuntime
@@ -358,11 +359,69 @@ def test_door_identity_probe_reaches_scoped_service_proxy(monkeypatch):
     kube.description = {"name": "example-cluster"}
     kube.scoped = object()
     monkeypatch.setattr("src.orchestration.deployment_runtime_reader.eks_token", lambda scoped, cluster: "scoped-token")
+    monkeypatch.setattr("src.orchestration.deployment_runtime_reader.SERVICE_ACCOUNT_CA", tmp_path / "absent-ca.crt")
     with httpx.Client(transport=httpx.MockTransport(send)) as kube.client:
-        assert kube.door_identity_status() == 401
+        assert kube.door_identity_status() == (401, "api_server_proxy")
     assert calls[0].url.path.endswith("/services/http:context-mcp:5100/proxy/tools")
     assert calls[0].headers["x-adp-door-identity"] == "invalid"
     assert calls[0].headers["authorization"] == "Bearer scoped-token"
+
+
+def test_door_identity_probe_uses_the_cluster_network_when_the_verifier_is_an_admitted_peer(monkeypatch, tmp_path):
+    """#7870: the Door's ingress NetworkPolicy admits only named pod peers, so a probe through
+    the API server's service proxy (a control-plane ENI) is dropped and times out. Inside the
+    target cluster — proven by the pod's own CA equalling the described cluster CA — the
+    verifier probes the Service over the cluster network, as the real callers do."""
+    import base64
+
+    import httpx
+
+    from src.orchestration.deployment_runtime_reader import KubernetesRuntime
+
+    calls = []
+
+    def send(request):
+        calls.append(request)
+        return httpx.Response(401, json={"error": "unauthorized"})
+
+    ca = tmp_path / "ca.crt"
+    ca.write_bytes(b"-----BEGIN CERTIFICATE-----\ncluster-ca\n-----END CERTIFICATE-----\n")
+    monkeypatch.setattr("src.orchestration.deployment_runtime_reader.SERVICE_ACCOUNT_CA", ca)
+    monkeypatch.setattr(
+        "src.orchestration.deployment_runtime_reader.eks_token", lambda scoped, cluster: pytest.fail("no API token on the cluster path")
+    )
+    kube = object.__new__(KubernetesRuntime)
+    kube.namespace = "agent-context"
+    kube.endpoint = "https://example.invalid"
+    kube.description = {"name": "example-cluster", "certificateAuthority": {"data": base64.b64encode(ca.read_bytes()).decode()}}
+    kube.scoped = object()
+    with httpx.Client(transport=httpx.MockTransport(send)) as kube.client:
+        assert kube.door_identity_status() == (401, "cluster_network")
+    assert str(calls[0].url) == "http://context-mcp.agent-context.svc.cluster.local:5100/tools"
+    assert calls[0].headers["x-adp-door-identity"] == "invalid"
+    assert "authorization" not in calls[0].headers
+
+    # A different cluster's CA is not co-location, even from inside some cluster.
+    kube.description = {"name": "other", "certificateAuthority": {"data": base64.b64encode(b"other-ca").decode()}}
+    assert kube.runs_inside_target_cluster() is False
+
+
+def test_door_identity_probe_that_cannot_reach_the_door_is_a_named_hold(monkeypatch, tmp_path):
+    import httpx
+
+    from src.orchestration.deployment_runtime_reader import KubernetesRuntime
+    from src.orchestration.review_cycle import CycleBlockedError
+
+    def send(request):
+        raise httpx.ReadTimeout("The read operation timed out", request=request)
+
+    monkeypatch.setattr("src.orchestration.deployment_runtime_reader.SERVICE_ACCOUNT_CA", tmp_path / "absent-ca.crt")
+    monkeypatch.setattr("src.orchestration.deployment_runtime_reader.eks_token", lambda scoped, cluster: "scoped-token")
+    kube = object.__new__(KubernetesRuntime)
+    kube.namespace, kube.endpoint, kube.description, kube.scoped = "agent-context", "https://example.invalid", {"name": "c"}, object()
+    with httpx.Client(transport=httpx.MockTransport(send)) as kube.client:
+        with pytest.raises(CycleBlockedError, match="deployment_door_identity_probe_unreachable"):
+            kube.door_identity_status()
 
 
 def facade_fixture():

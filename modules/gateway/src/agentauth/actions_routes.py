@@ -63,6 +63,9 @@ RUNTIME_HOLD_REASONS = frozenset(
         # access-entry gap in the target namespace, not a deployment defect (#7870).
         "deployment_runtime_read_forbidden",
         "deployment_runtime_read_failed",
+        # The Door identity probe could not reach the Door at all (a NetworkPolicy dropping
+        # the probe path, a missing Service) — the deployment path, not the release (#7870).
+        "deployment_door_identity_probe_unreachable",
     }
 )
 

@@ -243,6 +243,10 @@ class RuntimeComponent(StrictEvidence):
     interceptor_lambda_arn: str | None = Field(default=None, min_length=1, max_length=255)
     interceptor_fail_closed: bool | None = None
     door_identity_sha256: Hash | None = None
+    # How the Door's identity enforcement was probed: over the cluster network as an
+    # admitted peer (the verifier runs inside the target cluster) or through the API
+    # server's scoped service proxy (#7870).
+    door_probe_path: Literal["cluster_network", "api_server_proxy"] | None = None
     healthy: Literal[True]
     evidence_ref: Name
     observed_at: datetime
@@ -288,8 +292,8 @@ class RuntimeComponent(StrictEvidence):
             ):
                 raise ValueError("gateway runtime requires target sync and discovery evidence")
         elif self.component == "knowledge-door":
-            if self.image_digest is None or not self.pod_uids or not self.door_identity_sha256:
-                raise ValueError("Door runtime requires serving pods and identity-contract evidence")
+            if self.image_digest is None or not self.pod_uids or not self.door_identity_sha256 or self.door_probe_path is None:
+                raise ValueError("Door runtime requires serving pods, identity-contract evidence and a named probe path")
         elif self.component == "insights":
             if self.image_digest is None or not self.pod_uids or self.migration_head is not None or self.asset_count == 0:
                 raise ValueError("insights runtime requires serving pods and infrastructure evidence")
@@ -297,6 +301,8 @@ class RuntimeComponent(StrictEvidence):
             raise ValueError("runtime requires serving pods and actual schema evidence")
         if self.component == "gateway-backend" and self.tick_digest != self.image_digest:
             raise ValueError("scheduled tick must match the gateway release digest")
+        if self.component != "knowledge-door" and self.door_probe_path is not None:
+            raise ValueError("a Door probe path belongs to knowledge-door runtime only")
         return self
 
 
