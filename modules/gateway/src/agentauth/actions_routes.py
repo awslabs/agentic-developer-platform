@@ -39,6 +39,34 @@ from src.shared.database import get_session_factory
 
 logger = logging.getLogger(__name__)
 
+# Runtime-verification hold reasons the worker may see verbatim in its tool result.
+# Everything else collapses to "runtime_verification_unavailable" so a wrong runtime is
+# never described to the worker in a way it could argue with; these name the operator's
+# own prerequisites (manifest, policy, target, authority, provider bounds) and the
+# cluster read-back refusals a missing Role produces (#7870).
+RUNTIME_HOLD_REASONS = frozenset(
+    {
+        "operations_runtime_manifest_unavailable",
+        "operations_runtime_policy_missing",
+        "operations_runtime_target_not_authorized",
+        "operations_runtime_target_changed",
+        "operations_runtime_run_changed",
+        "operations_runtime_component_changed",
+        "operations_runtime_observation_expired",
+        "operations_runtime_authority_changed",
+        # Provider-shaped refusals are the operator's to act on too: a listing over the
+        # byte bound or past the page bound names the exact cause, whereas "unavailable"
+        # sent the TLS-X05 worker hunting in the wrong place.
+        "deployment_provider_response_limit",
+        "deployment_provider_history_limit",
+        # The cluster API refused (401/403) or failed the verifier's read-back: an RBAC or
+        # access-entry gap in the target namespace, not a deployment defect (#7870).
+        "deployment_runtime_read_forbidden",
+        "deployment_runtime_read_failed",
+    }
+)
+
+
 router = APIRouter(prefix=ACTIONS_OPERATION_PATH, tags=["agent-authority"], dependencies=[Depends(require_agent_transport)])
 
 
@@ -536,21 +564,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
                 reauthorize=reauthorize,
             )
         except CycleBlockedError as exc:
-            accepted_reasons = {
-                "operations_runtime_manifest_unavailable",
-                "operations_runtime_policy_missing",
-                "operations_runtime_target_not_authorized",
-                "operations_runtime_target_changed",
-                "operations_runtime_run_changed",
-                "operations_runtime_component_changed",
-                "operations_runtime_observation_expired",
-                "operations_runtime_authority_changed",
-                # Provider-shaped refusals are the operator's to act on too: a listing
-                # over the byte bound or past the page bound names the exact cause,
-                # whereas "unavailable" sent the TLS-X05 worker hunting in the wrong place.
-                "deployment_provider_response_limit",
-                "deployment_provider_history_limit",
-            }
+            accepted_reasons = RUNTIME_HOLD_REASONS
             result["runtime_hold_reason"] = exc.reason if exc.reason in accepted_reasons else "runtime_verification_unavailable"
             # The worker only sees the hold reason inside a tool result; without this
             # line an operator diagnosing "exited without verified runtime evidence"

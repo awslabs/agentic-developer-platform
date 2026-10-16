@@ -271,3 +271,11 @@ async def test_logs_can_be_narrowed_to_the_end_of_the_tail(broker, monkeypatch):
     assert narrowed["log_tail"].endswith("##[error]Failed to CreateArtifact: quota")
     whole = await actions_routes._observe(None, None, run_id=12, logs=True)
     assert whole["log_tail"] == full and whole["truncated"] is False
+
+
+def test_runtime_hold_reasons_name_cluster_read_refusals():
+    """The worker must see a refused cluster read-back by name, not as "unavailable" (#7870)."""
+    from src.agentauth.actions_routes import RUNTIME_HOLD_REASONS
+
+    assert {"deployment_runtime_read_forbidden", "deployment_runtime_read_failed", "deployment_provider_response_limit"} <= RUNTIME_HOLD_REASONS
+    assert "deployment_runtime_mismatch" not in RUNTIME_HOLD_REASONS

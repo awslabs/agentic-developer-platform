@@ -73,7 +73,17 @@ def insights_networks(cidrs):
 
 def read_bytes(client, url, **kwargs):
     with client.stream("GET", url, **kwargs) as response:
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError as error:
+            # A refusal by the cluster API (or any other non-2xx read-back) is a named
+            # hold, not a transport fault. The Actions read route carries a
+            # CycleBlockedError reason into the worker's tool result and the operator's
+            # log, whereas the raw HTTPStatusError became a bare 503 "provider
+            # unavailable" and the Door story ended "exited without verified runtime
+            # evidence" with no trace of the 403 (#7870, TLS-X02 door5).
+            status = error.response.status_code
+            raise CycleBlockedError("deployment_runtime_read_forbidden" if status in (401, 403) else "deployment_runtime_read_failed") from None
         result = bytearray()
         for chunk in response.iter_bytes():
             require(len(result) + len(chunk) <= MAX_RESPONSE, "deployment_runtime_response_limit")

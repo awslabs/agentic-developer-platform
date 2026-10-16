@@ -603,7 +603,8 @@ def test_insights_github_metadata_must_supply_bounded_api_ranges(insights_runtim
 def test_insights_github_metadata_failure_blocks_health(insights_runtime):
     insights_runtime.policies[1]["spec"]["egress"][3]["to"].append({"ipBlock": {"cidr": "203.0.113.0/24"}})
     insights_runtime.github.status = 503
-    with pytest.raises(httpx.HTTPStatusError):
+    # A failed read-back is a named hold the operator can see, not a raw transport error (#7870).
+    with pytest.raises(CycleBlockedError, match="deployment_runtime_read_failed"):
         insights_runtime.kube.insights(**insights_runtime.args)
 
 
@@ -650,3 +651,19 @@ def test_chat_network_probe_refuses_missing_running_sandbox():
     kube.get = Mock(return_value={"items": []})
     with pytest.raises(CycleBlockedError, match="deployment_runtime_mismatch"):
         kube.probe_network(f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-chat-agent@{DIGEST}")
+
+
+@pytest.mark.parametrize(("status", "reason"), [(401, "read_forbidden"), (403, "read_forbidden"), (404, "read_failed"), (500, "read_failed")])
+def test_runtime_http_reader_names_cluster_refusals(status, reason):
+    """A refused or failed cluster read-back is a named hold, never a raw httpx error (#7870).
+
+    TLS-X02 door5: the verifier's first read of the Door Deployment was refused (403, no
+    Role in agent-context); the HTTPStatusError escaped, the Actions route answered a bare
+    503 and the node recorded no hold reason.
+    """
+    from src.orchestration.deployment_runtime_reader import read_bytes
+
+    body = {"kind": "Status", "status": "Failure", "reason": "Forbidden" if status == 403 else "Error"}
+    with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(status, json=body))) as client:
+        with pytest.raises(CycleBlockedError, match=reason):
+            read_bytes(client, "https://cluster.test/apis/apps/v1/namespaces/agent-context/deployments/context-mcp")
