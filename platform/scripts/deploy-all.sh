@@ -1051,7 +1051,8 @@ PYENGINE
     "aws_ssm_parameter.chat_authority_worker_images=/adp/${ENVIRONMENT}/gateway/chat-authority-worker-images" \
     "aws_ssm_parameter.chat_sandbox_image_digests=/adp/${ENVIRONMENT}/gateway/chat-sandbox-image-digests" \
     "aws_ssm_parameter.chat_crew_image_digests=/adp/${ENVIRONMENT}/gateway/chat-crew-image-digests" \
-    "aws_ssm_parameter.chat_worker_service_account=/adp/${ENVIRONMENT}/gateway/chat-worker-service-account"; do
+    "aws_ssm_parameter.chat_worker_service_account=/adp/${ENVIRONMENT}/gateway/chat-worker-service-account" \
+    "aws_ssm_parameter.model_root_bindings=/adp/${ENVIRONMENT}/gateway/model-root-bindings"; do
     tf_adopt_existing "${pair%%=*}" "${pair#*=}" \
       aws ssm get-parameter --name "${pair#*=}" --region "$AWS_REGION" \
       -- -var-file="$GATEWAY_ADOPT_VAR_FILE" -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST"
@@ -1303,7 +1304,11 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   AGENT_AUTHORITY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-enabled" "false")
   ADP_WORK_CLAIMS_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claims-enabled" "false")
   ADP_WORK_CLAIM_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/work-claim-producer-roles" "")
-  AGENT_AUTHORITY_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/webhook-ingress/agent-authority-table" "")
+  # The table name is published as a SecureString by webhook-ingress; a renderer
+  # identity without kms:Decrypt on that key must not blank it (an empty value
+  # disables model-root registration: external_roots.root_store). The name is
+  # deterministic, so fall back to it (parity with WEBHOOK_EVENTS_TABLE).
+  AGENT_AUTHORITY_TABLE=$(get_authority_ssm "/adp/${ENVIRONMENT}/webhook-ingress/agent-authority-table" "adp-${ENVIRONMENT}-agent-authority")
   WEBHOOK_EVENTS_TABLE=$(_get_ssm "/adp/${ENVIRONMENT}/webhook-ingress/webhook-events-table" "adp-${ENVIRONMENT}-webhook-events")
   ADP_TASK_API_ADMISSION_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-admission-enabled" "false")
   ADP_TASK_API_READ_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-read-enabled" "false")

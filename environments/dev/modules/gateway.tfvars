@@ -156,6 +156,17 @@ feature_assistant_ui_enabled = true
 # The chat worker image served by adp-gateway-agents/chat-agent-worker.
 chat_authority_worker_images = ["sha256:58e3b93bb4d6bbaba6733b01a767a97b6b6ca94772315145c0f107ccc6548ed6"]
 
+# Model-root bindings for delegated chat (#7899). The ingest Lambda roots every
+# chat turn under a human of tenant aws-e through the separate chat supervisor
+# identity; the personas are the classifier's set plus the pinned intent-refinement.
+model_root_bindings = [{
+  source               = "chat"
+  producer_role        = "arn:aws:iam::879318057152:role/adp-dev-agent-gateway-ingest"
+  chat_supervisor_role = "arn:aws:iam::879318057152:role/adp-dev-chat-supervisor-role"
+  tenant_id            = "aws-e"
+  personas             = ["developer", "architect", "reviewer", "operations", "pm", "product", "intent-refinement"]
+}]
+
 # Operator-activated Task API bindings; acceptance evidence is recorded separately.
 task_api_prerequisites_enabled = true
 task_api_artifact_bucket_name  = "adp-dev-chat-artifacts-879318057152"

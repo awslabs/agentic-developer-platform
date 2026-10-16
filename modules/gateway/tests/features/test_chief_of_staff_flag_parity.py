@@ -55,3 +55,26 @@ def test_dev_turns_chat_and_assistant_on_in_tfvars_not_by_hand():
     assert "feature_chat_enabled         = true" in source
     assert "feature_assistant_ui_enabled = true" in source
     assert "chat_authority_worker_images = [" in source
+
+
+def test_model_root_bindings_are_declared_and_dev_binds_the_ingest_producer():
+    """Model policy refuses every producer until a binding names it (#7899 cutover finding)."""
+    infra = INFRA.read_text()
+    assert 'resource "aws_ssm_parameter" "model_root_bindings"' in infra
+    assert 'name = "/adp/${var.environment}/gateway/model-root-bindings"' in infra
+    tfvars = DEV_TFVARS.read_text()
+    assert "model_root_bindings = [{" in tfvars
+    assert 'producer_role        = "arn:aws:iam::879318057152:role/adp-dev-agent-gateway-ingest"' in tfvars
+    assert 'chat_supervisor_role = "arn:aws:iam::879318057152:role/adp-dev-chat-supervisor-role"' in tfvars
+    assert '"intent-refinement"' in tfvars
+    for renderer in (WORKFLOW, DEPLOY_ALL):
+        assert 'get_authority_ssm "/adp/${ENVIRONMENT}/gateway/model-root-bindings"' in renderer.read_text()
+    assert '"aws_ssm_parameter.model_root_bindings=/adp/${ENVIRONMENT}/gateway/model-root-bindings"' in DEPLOY_ALL.read_text()
+
+
+def test_authority_table_falls_back_to_its_deterministic_name_in_both_renderers():
+    """A renderer that cannot decrypt the SecureString must not blank AGENT_AUTHORITY_TABLE."""
+    for renderer in (WORKFLOW, DEPLOY_ALL):
+        assert (
+            'get_authority_ssm "/adp/${ENVIRONMENT}/webhook-ingress/agent-authority-table" "adp-${ENVIRONMENT}-agent-authority"'
+        ) in renderer.read_text()

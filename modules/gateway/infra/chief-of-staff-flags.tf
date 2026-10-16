@@ -105,6 +105,61 @@ resource "aws_ssm_parameter" "chat_worker_service_account" {
   }
 }
 
+# Model-root bindings (#5425, #7899). With ADP_CHAT_MODEL_POLICY_ENABLED the ingest
+# Lambda registers every chat turn as a human-rooted model root through
+# POST /internal/v1/agent/roots/admit; the gateway admits the call only when a
+# binding names the producer role, the separate chat supervisor identity, the
+# tenant and the personas it may root (src/agentauth/external_roots.py). The
+# renderers read /adp/<env>/gateway/model-root-bindings into
+# ADP_MODEL_ROOT_BINDINGS. An empty list refuses every producer, which is the
+# safe default for an environment that has not enabled delegated chat. Role ARNs
+# are account-specific, so a fresh environment sets them in its tfvars (the
+# ingest role is agent-factory output `ingest_role_arn`; the supervisor role is
+# `chat_supervisor_role_arn`).
+variable "model_root_bindings" {
+  description = "Producer bindings the gateway admits model roots for (source, producer_role, chat_supervisor_role, tenant_id, personas, optional instance/project_id/repo)."
+  type = list(object({
+    source               = string
+    producer_role        = string
+    chat_supervisor_role = optional(string)
+    tenant_id            = string
+    personas             = list(string)
+    instance             = optional(string, "")
+    project_id           = optional(number, 0)
+    repo                 = optional(string, "")
+  }))
+  default = []
+  validation {
+    condition = alltrue([
+      for b in var.model_root_bindings :
+      contains(["chat", "gitlab"], b.source)
+      && can(regex("^arn:aws(-us-gov|-cn)?:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$", b.producer_role))
+      && length(b.tenant_id) > 0 && length(b.personas) > 0
+      && (b.source != "chat" || (b.chat_supervisor_role != null && b.chat_supervisor_role != b.producer_role))
+    ])
+    error_message = "Each binding needs a chat|gitlab source, an IAM role ARN producer, a tenant, personas, and for chat a distinct chat_supervisor_role."
+  }
+}
+
+resource "aws_ssm_parameter" "model_root_bindings" {
+  name = "/adp/${var.environment}/gateway/model-root-bindings"
+  type = "String"
+  value = jsonencode([
+    for b in var.model_root_bindings : merge(
+      {
+        source        = b.source
+        producer_role = b.producer_role
+        tenant_id     = b.tenant_id
+        personas      = b.personas
+        instance      = b.instance
+        project_id    = b.project_id
+        repo          = b.repo
+      },
+      b.chat_supervisor_role == null ? {} : { chat_supervisor_role = b.chat_supervisor_role }
+    )
+  ])
+}
+
 # Crew proxy tuning (#7902). Rendered by the same renderers into
 # CREW_PROXY_KEEPALIVE_SECONDS (SSE comment / pod-hop ping interval; the browser
 # hop is uvicorn's protocol ping, UVICORN_WS_PING_INTERVAL, from the same value
