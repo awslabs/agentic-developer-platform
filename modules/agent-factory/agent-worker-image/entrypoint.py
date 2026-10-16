@@ -3175,9 +3175,10 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
             _delete_message(queue_url, region, receipt_handle)
             logger.info("Codex review completed and shared queue message was acknowledged")
             return 0
-        from lib.codex_failure import failure_details, failure_summary
+        from lib.codex_failure import budget_stop_reason, failure_details, failure_summary
 
         error = failure_summary(result)
+        budget_reason = budget_stop_reason(result)
         if cycle_input is not None and run_report.enabled():
             try:
                 run_report.spool_undelivered_failure(failure=failure_details(result))
@@ -3186,6 +3187,16 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
                 logger.error("Codex failure reporting deferred (%s); original cause: %s", exc.code, error)
                 return AGENT_EXIT_RETRYABLE
             _delete_message(queue_url, region, receipt_handle)
+        if budget_reason and not run_report.enabled():
+            recorded = update_invocation_status(
+                message_id, arrived_at, "budget_stopped", stop_reason=budget_reason,
+                summary="Reviewer stopped because its budget was exhausted; review is incomplete.",
+            )
+            if not recorded:
+                return AGENT_EXIT_RETRYABLE
+            _delete_message(queue_url, region, receipt_handle)
+            logger.error("Codex review stopped: budget exhausted; terminal status recorded")
+            return result.returncode or 1
         update_invocation_status(message_id, arrived_at, "failed", error_message=error)
         if cycle_input is not None and run_report.enabled():
             logger.error("Codex review failed; terminal failure recorded and queue message acknowledged: %s", error)

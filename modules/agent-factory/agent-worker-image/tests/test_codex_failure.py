@@ -50,3 +50,15 @@ def test_developer_structured_failure_is_classified_from_original_cause():
     process = result(stdout=json.dumps({"status": "agent_failed", "error": {"message": "402 budget_exceeded"}}))
     assert "402 budget_exceeded" in failure_summary(process)
     assert failure_details(process) == {"category": "policy", "exit_code": 1}
+
+
+def test_exhausted_budget_uses_existing_stop_vocabulary_without_copying_payload():
+    from lib.codex_failure import budget_stop_reason
+
+    message = '402 Payment Required: {"error":"budget_exceeded","details":{"scope":"chain","scope_cap_usd":100}} token=secret'
+    process = result(stdout=json.dumps({"status": "review_failed", "error": {"message": message}}))
+    assert budget_stop_reason(process) == "budget_cap_exceeded"
+    for text in ("budget_unavailable", "execution_policy_refused", "budget exceeded in source code"):
+        assert budget_stop_reason(result(stderr=text)) is None
+    for code in (0, -9, 124):
+        assert budget_stop_reason(result(code=code, stderr=message)) is None

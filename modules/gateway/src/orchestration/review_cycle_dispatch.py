@@ -55,8 +55,46 @@ def failed_review(raw):
         and raw.get("orchestration_continuation_action") in ({"S": "review"}, {"S": "repair"})
         and raw.get("orchestration_continuation_receipt")
         and raw.get("status") == {"S": "completed"}
-        and raw.get("terminal_outcome") == {"S": "failed"}
+        and raw.get("terminal_outcome") in ({"S": "failed"}, {"S": "budget_stopped"})
     )
+
+
+async def require_budget_recovery(session, *, node, active_run_id, raw, policy):
+    """Hold native protected budget exits without repeatedly spending stage attempts.
+
+    Only the gateway's terminal status transaction supplies this timestamp.
+    A later in-force budget receipt permits normal admission to be tried again;
+    it does not prove affordability or reset any attempts.
+    """
+    if raw.get("terminal_outcome") != {"S": "budget_stopped"}:
+        return
+    if (
+        not failed_review(raw)
+        or raw.get("tenant_id") != {"S": node.org_id}
+        or raw.get("invocation_id") != {"S": active_run_id}
+        or raw.get("orchestration_node_id") != {"S": node.id}
+    ):
+        raise CycleBlockedError("review_budget_failure_unverifiable", BlockCode.AUTHORITY_UNVERIFIABLE)
+    try:
+        failed_at = datetime.fromisoformat(raw["terminal_recorded_at"]["S"].replace("Z", "+00:00"))
+        if failed_at.tzinfo is None:
+            raise ValueError("unverified timestamp")
+    except (KeyError, AttributeError, TypeError, ValueError):
+        # Older gateways recorded the outcome without time. Keep it visibly held;
+        # explicit protected recovery can release it after the budget is fixed.
+        raise CycleBlockedError("review_worker_budget_exhausted", BlockCode.BUDGET_EXHAUSTED) from None
+    decision_id = policy._shared_budget_decision_id
+    decision = await session.get(OrchestrationDecision, decision_id) if decision_id else None
+    if (
+        decision is not None
+        and decision.org_id == node.org_id
+        and decision.flow_id == node.flow_id
+        and decision.kind == "budget_increased"
+        and decision.actor_kind == "human"
+        and decision.created_at.replace(tzinfo=decision.created_at.tzinfo or UTC) > failed_at
+    ):
+        return
+    raise CycleBlockedError("review_worker_budget_exhausted", BlockCode.BUDGET_EXHAUSTED)
 
 
 def continuation_run_id(key):
@@ -341,7 +379,7 @@ class ReviewCycleServices:
 
         return await recovery_snapshot(session, context, node, binding, self, dispatches)
 
-    async def facts(self, session, context, node, binding, dispatches):
+    async def facts(self, session, context, node, binding, dispatches, *, budget_recovery_verified=False):
         active = continuation_run_id(dispatches[-1].operation_key) if dispatches else attempt_run_id(node.id, node.attempts)
         raw, grant, inputs, _, meter = await self.authorize(session, context, node, binding, active, Action.REVIEW)
         status = raw.get("status", {}).get("S")
@@ -387,6 +425,8 @@ class ReviewCycleServices:
         current_classification = (dispatches[-1].detail or {}).get("startup_classification") if bootstrap_failed and history else None
         bootstrap_failures = prior_failures + 1 if current_classification is not None else 0
         review_failed = bool(dispatches) and failed_review(raw)
+        if review_failed and not budget_recovery_verified:
+            await require_budget_recovery(session, node=node, active_run_id=active, raw=raw, policy=inputs.policy)
         if (status in {"cancelled", "revoked"} and not bootstrap_failed) or (
             status == "completed" and raw.get("terminal_outcome") != {"S": "complete"} and not bootstrap_failed and not review_failed
         ):

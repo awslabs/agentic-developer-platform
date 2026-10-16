@@ -59,3 +59,10 @@ def failure_details(result, *, aborted=False) -> dict:
                 break
     # Do not duplicate arbitrary model/tool text (or credentials) in SQL receipts.
     return {"category": category, "exit_code": int(result.returncode)}
+
+
+def budget_stop_reason(result) -> str | None:
+    """A known exhausted-cap diagnostic restricts scheduling; never grants a retry."""
+    if result.returncode > 0 and result.returncode != 124 and re.search(r"\bbudget_exceeded\b", failure_summary(result)):
+        return "budget_cap_exceeded"
+    return None

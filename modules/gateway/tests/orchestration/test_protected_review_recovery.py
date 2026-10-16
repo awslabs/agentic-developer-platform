@@ -156,3 +156,17 @@ async def test_recovery_does_not_override_later_revocation_or_spend_limit(cycle,
         cycle.spend = Decimal(100)
     assert (await tick(cycle)).effects_attempted == 0
     assert len(cycle.calls) == 1
+
+
+async def test_explicit_owner_recovery_can_release_budget_hold_without_resetting_attempts(cycle):
+    req, raw = await failed(cycle)
+    raw["terminal_outcome"] = {"S": "budget_stopped"}
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    req.expected_snapshot = (await call(cycle, req))["snapshot"]
+    accepted = await call(cycle, req, accept=True)
+    assert (await tick(cycle)).effects_succeeded == 1, (await state(cycle))[0].block_detail
+    execution, claim, node, actions = await state(cycle)
+    assert len(cycle.calls) == 2 and node.attempts == 1
+    assert actions[-1].detail["protected_recovery_decision_id"] == accepted["decision_id"]
+    assert cycle.calls[-1]["review_cycle_input"]["remaining_attempts"] == 7
+    assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{req.expected_run_id}") == raw

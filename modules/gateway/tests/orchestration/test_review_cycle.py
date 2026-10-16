@@ -1540,3 +1540,35 @@ async def test_open_blocking_defect_after_reviewer_owned_pass_hands_off_to_bound
     assert actions[-1].detail["action"] == "repair"
     assert cycle.calls[-1]["review_cycle_input"]["findings"][0]["finding_id"] == "COS-C01-REV-02"
     assert node.attempts == 1
+
+
+async def test_terminal_reviewer_budget_failure_is_visible_without_burning_retries(cycle):
+    from src.orchestration.delivery_progress import node_progress
+    from src.orchestration.stage_attempts import stage_attempts
+
+    assert (await tick(cycle)).effects_succeeded == 1
+    run = cycle.calls[-1]["message_id"]
+    raw = cycle.store._read(f"TENANT#{ORG}", f"EXEC#{run}")
+    raw.update(
+        status={"S": "completed"},
+        terminal_outcome={"S": "budget_stopped"},
+        terminal_recorded_at={"S": datetime.now(UTC).isoformat()},
+    )
+    cycle.store.client.put_item(TableName=cycle.store.table, Item=raw)
+    async with cycle.factory() as db:
+        assert await db.get(OrchestrationRunReport, run) is None
+    for _ in range(2):
+        result = await tick(cycle)
+        row, claim, node, actions = await state(cycle)
+        assert result.blocked == 1 and result.effects_attempted == 0
+        assert row.status == "blocked" and row.block_code == "budget_exhausted"
+        assert "reviewer stopped" in row.block_detail.lower()
+        assert row.next_check_at is not None
+        assert len([action for action in actions if action.kind == "review_cycle_dispatch"]) == 1
+        assert len(cycle.calls) == 1
+        assert node.attempts == 1 and claim.generation == 5
+        async with cycle.factory() as db:
+            assert await stage_attempts(db, org_id=ORG, node_id=node.id, action=Action.REVIEW) == 1
+        progress = node_progress(node=node, binding=cycle.binding, dispatch={}, result={}, execution=row, policy_enabled=True, plan_version=1)
+        assert progress.blocker == "budget_exhausted" and progress.automation == "blocked"
+        assert "chain" in progress.next_action and "daily" in progress.next_action

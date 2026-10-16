@@ -222,7 +222,7 @@ async def recovery_snapshot(session, context, node, binding, services, dispatche
     selected = next((row for row in rows if json.loads(row.reason).get("prior_run_id") == active), None)
     if selected is None:
         return None
-    facts = await services.facts(session, context, node, binding, dispatches)
+    head_sha = await services.head(binding)
     await verified_decision(
         session,
         decision_id=selected.id,
@@ -231,8 +231,10 @@ async def recovery_snapshot(session, context, node, binding, services, dispatche
         binding=binding,
         services=services,
         prior_run_id=active,
-        head_sha=facts["head_sha"],
+        head_sha=head_sha,
     )
+    facts = await services.facts(session, context, node, binding, dispatches, budget_recovery_verified=True)
+    require(facts["head_sha"] == head_sha, "current_pr_changed")
     return dict(
         **facts,
         binding_id=binding.id,

@@ -59,6 +59,15 @@ def block(reason: str, code: BlockCode = BlockCode.DEPENDENCY_UNSATISFIED) -> Bl
                 "Increase the limiting budget through its budget controls, or wait for reservations to settle. "
                 "The engine will recheck admission automatically."
             )
+        if reason == "review_worker_budget_exhausted":
+            owner = "budget-admin"
+            detail = "The reviewer stopped because its budget was exhausted. Review has not completed."
+            required_input = (
+                "Review the flow, run, chain and daily limits and outstanding reservations. "
+                "A recorded flow budget increase triggers an automatic recheck. "
+                "For a daily-only budget change, request review recovery after updating the budget. "
+                "Resume the flow if paused. Previous spend and review attempts are retained."
+            )
         return BlockRecord(code=code, owner=owner, detail=detail, required_input=required_input)
     required_input = {
         "worker_dispatch_unpublished": (
