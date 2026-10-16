@@ -66,8 +66,10 @@ async function meaningful(page: Page, operation: Attempt['operation']): Promise<
   }
   await page.getByRole('heading', { name: config.graph_title, exact: true }).waitFor({ state: 'visible', timeout: 3_000 });
   await page.getByRole('button', { name: 'Expand all waves' }).click({ timeout: 3_000 });
-  for (const nodeRef of config.graph_node_refs) {
-    await page.getByTestId(`node-${nodeRef}`).waitFor({ state: 'visible', timeout: 3_000 });
+  const expectedCounts = new Map<string, number>();
+  for (const nodeRef of config.graph_node_refs) expectedCounts.set(nodeRef, (expectedCounts.get(nodeRef) ?? 0) + 1);
+  for (const [nodeRef, count] of expectedCounts) {
+    await expect(page.getByTestId(`node-${nodeRef}`).filter({ visible: true })).toHaveCount(count, { timeout: 3_000 });
   }
 }
 
