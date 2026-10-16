@@ -177,7 +177,10 @@ echo "  ConfigMap agent-context-config deployed"
 # Apply ingestion pipeline RBAC (cross-namespace access for runner SA)
 echo ""
 echo "Applying ingestion pipeline RBAC..."
-export RUNNER_NAMESPACE RUNNER_SERVICE_ACCOUNT
+# ENVIRONMENT names the runtime verifier group (adp:runtime-verifier-<env>); the
+# Terraform block above only defaults it when state is initialised (#7870).
+ENVIRONMENT="${ENVIRONMENT:-dev}"
+export RUNNER_NAMESPACE RUNNER_SERVICE_ACCOUNT ENVIRONMENT
 template_file "${SCRIPT_DIR}/manifests/ingestion-rbac.yaml" | kubectl apply -f -
 echo "  Role: ingestion-pipeline-role (ns: ${NAMESPACE})"
 echo "  Binding: ${RUNNER_NAMESPACE}:${RUNNER_SERVICE_ACCOUNT} -> ingestion-pipeline-role"
