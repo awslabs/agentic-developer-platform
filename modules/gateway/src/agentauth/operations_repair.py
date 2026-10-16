@@ -11,7 +11,7 @@ import yaml
 from src.orchestration.execution_policy import Action
 
 from .github_operations import OperationRefusedError, escalating_paths
-from .github_provider import ProviderConflictError
+from .github_provider import ProviderBranchRulesUnavailableError, ProviderConflictError
 
 
 async def qualify_repair_readiness(provider, default_branch):
@@ -22,7 +22,15 @@ async def qualify_repair_readiness(provider, default_branch):
     info = await provider._call("GET", f"/repos/{provider.repo}/branches/{branch}")
     if not isinstance(info, dict) or info.get("name") != default_branch or type(info.get("protected")) is not bool:
         raise OperationRefusedError("repair branch protection is unavailable")
-    rules = await provider._call("GET", f"/repos/{provider.repo}/rules/branches/{branch}?per_page=100")
+    try:
+        rules = await provider._call("GET", f"/repos/{provider.repo}/rules/branches/{branch}?per_page=100")
+    except ProviderBranchRulesUnavailableError:
+        # A generic permission failure never establishes absence. This exact
+        # provider feature response is usable only with an explicitly private,
+        # unprotected branch; conflicting/unknown metadata still refuses repair.
+        if repo.get("private") is not True or info["protected"]:
+            raise OperationRefusedError("repair branch rules are not qualified") from None
+        rules = []
     if not isinstance(rules, list) or len(rules) >= 100:
         raise OperationRefusedError("repair branch rules are unavailable")
     for rule in rules:
@@ -119,7 +127,7 @@ async def ensure_repair_readiness(authorized, reauthorize):
             org_id=assignment.tenant_id,
             installation_id=assignment.installation_id,
             repository=assignment.repository,
-            permissions={"metadata": "read", "administration": "read"},
+            permissions={"metadata": "read", "administration": "read", "contents": "read"},
         )
         async with GitHubProvider(token=token, assignment=assignment) as provider:
             await qualify_repair_readiness(provider, assignment.default_branch)

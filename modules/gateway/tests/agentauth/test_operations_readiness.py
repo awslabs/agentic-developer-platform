@@ -123,6 +123,7 @@ async def test_readiness_is_recorded_once_for_accepted_scope(session, session_fa
     first_calls = len(recorder.requests)
     await ensure_repair_readiness(authorized, reauthorize)
     assert first_calls == len(recorder.requests) and token.await_count == 1
+    assert token.await_args.kwargs["permissions"] == {"metadata": "read", "administration": "read", "contents": "read"}
     changed = SimpleNamespace(assignment=replace(assignment, accepted_plan_version=2), policy=authorized.policy)
     await ensure_repair_readiness(changed, AsyncMock(return_value=changed))
     assert token.await_count == 2
@@ -162,4 +163,31 @@ async def test_external_review_refuses_repair_before_publication(session, sessio
         await _perform(SimpleNamespace(operation=operation), authorized, AsyncMock(return_value=authorized), now=None)
     readiness_token.assert_awaited_once()
     publication_token.assert_not_awaited()
+    assert all(method == "GET" for method, _, _ in recorder.requests)
+
+
+@pytest.mark.parametrize("case", ["unavailable", "protected", "public", "unknown_visibility", "generic_403", "unauthorized", "server_error"])
+async def test_unavailable_rules_require_explicit_private_unprotected_provider_evidence(rules_provider, case):
+    recorder, branch, _, _ = rules_provider
+    from tests.agentauth.test_github_provider import REPOSITORY_ID
+
+    repository = {"id": REPOSITORY_ID, "default_branch": "main", "private": True}
+    if case == "public":
+        repository["private"] = False
+    elif case == "unknown_visibility":
+        repository.pop("private")
+    branch["protected"] = case == "protected"
+    recorder.overrides["GET /repos/acme/widgets"] = httpx.Response(200, json=repository)
+    message = "Upgrade to GitHub Pro or make this repository public to enable this feature."
+    if case == "generic_403":
+        message = "Resource not accessible by integration"
+    status = 401 if case == "unauthorized" else 503 if case == "server_error" else 403
+    recorder.overrides["GET /repos/acme/widgets/rules/branches/main"] = httpx.Response(status, json={"message": message})
+    async with httpx.AsyncClient(base_url="https://api.github.com", transport=httpx.MockTransport(recorder.handler)) as client:
+        async with GitHubProvider(token="test-token", assignment=_assignment(), client=client) as provider:
+            if case == "unavailable":
+                await qualify_repair_readiness(provider, "main")
+            else:
+                with pytest.raises(OperationRefusedError):
+                    await qualify_repair_readiness(provider, "main")
     assert all(method == "GET" for method, _, _ in recorder.requests)
