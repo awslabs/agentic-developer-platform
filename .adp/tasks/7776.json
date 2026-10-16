@@ -1,0 +1,627 @@
+{
+  "version": 2,
+  "issue": 7776,
+  "updated_at": "2026-10-16T16:12:58.395Z",
+  "node_address": "delivery-flow-performance-7771-v2/epic-7771/foundation/regression-harness",
+  "flow_id": "48b2733b-2439-435e-9ec0-0aee526d5c16",
+  "plan": [
+    {
+      "id": "representative-data",
+      "title": "Reproduce populated flow history without production activity",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "honest-measurement",
+      "title": "Measure API response and meaningful browser content without hiding failures",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "safe-lifecycle",
+      "title": "Stop bounded runs safely and make reruns clean up only owned resources",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "reproducible-evidence",
+      "title": "Make every scenario and its test command reproducible",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "merge-compatibility",
+      "title": "Preserve story and base behavior through the prepared merge",
+      "status": "done",
+      "taskIds": [
+        "merge-conflict-repair",
+        "merge-conflict-verification",
+        "merge-lineage-conflict-repair",
+        "merge-lineage-conflict-verification"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Create deterministic isolated PostgreSQL fixtures and independent expected outputs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/flow_read_fixture.py"
+      ],
+      "note": "Unchanged; representative fixture and independent state/cost assertions passed in this run.",
+      "planStep": {
+        "id": "representative-data",
+        "title": "Reproduce populated flow history without production activity"
+      },
+      "commits": [
+        "fd89df1"
+      ],
+      "started_at": "2026-10-16T05:28:55.344Z",
+      "finished_at": "2026-10-16T05:33:04.636Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; representative fixture and independent state/cost assertions passed in this run."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Count relational queries across amendment depths and preserve semantic oracles",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Unchanged bounded-history gate passed with PostgreSQL 16.",
+      "planStep": {
+        "id": "representative-data",
+        "title": "Reproduce populated flow history without production activity"
+      },
+      "started_at": "2026-10-16T10:30:06.646Z",
+      "finished_at": "2026-10-16T10:30:06.646Z",
+      "run_id": "7a95de77-11ed-5bdf-b065-073cc3e5ef69",
+      "attempt": 2,
+      "checkpoint_note": "Unchanged bounded-history gate passed with PostgreSQL 16."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run PostgreSQL integration fixture and query-count tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Representative PostgreSQL fixture, semantic and bounded-query tests passed.",
+      "planStep": {
+        "id": "representative-data",
+        "title": "Reproduce populated flow history without production activity"
+      },
+      "commits": [
+        "67d4a79",
+        "d07347c"
+      ],
+      "started_at": "2026-10-16T05:33:04.636Z",
+      "finished_at": "2026-10-16T05:33:04.636Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Representative PostgreSQL fixture, semantic and bounded-query tests passed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject injected per-hop query growth and incorrect cross-tenant or state results",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Injected-query regression and state/tenant checks passed without changes.",
+      "planStep": {
+        "id": "representative-data",
+        "title": "Reproduce populated flow history without production activity"
+      },
+      "commits": [
+        "fc81645"
+      ],
+      "started_at": "2026-10-16T10:30:06.646Z",
+      "finished_at": "2026-10-16T10:30:06.646Z",
+      "run_id": "7a95de77-11ed-5bdf-b065-073cc3e5ef69",
+      "attempt": 1,
+      "checkpoint_note": "Injected-query regression and state/tenant checks passed without changes."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Record bounded API attempt samples and fail closed on invalid measurements",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/scripts/benchmark_flow_reads.py"
+      ],
+      "note": "Unchanged; benchmark accounting tests passed again.",
+      "planStep": {
+        "id": "honest-measurement",
+        "title": "Measure API response and meaningful browser content without hiding failures"
+      },
+      "commits": [
+        "59190e6"
+      ],
+      "started_at": "2026-10-16T05:36:38.374Z",
+      "finished_at": "2026-10-16T05:39:03.209Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; benchmark accounting tests passed again."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Pin browser runner and assert content before optional enrichment",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/flow-read.spec.ts"
+      ],
+      "note": "Prior completion retained; unchanged and browser execution not repeated.",
+      "planStep": {
+        "id": "honest-measurement",
+        "title": "Measure API response and meaningful browser content without hiding failures"
+      },
+      "commits": [
+        "fc40dc6"
+      ],
+      "started_at": "2026-10-16T05:39:03.209Z",
+      "finished_at": "2026-10-16T05:52:17.483Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged and browser execution not repeated."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire browser selection and API/browser evidence into the regression command",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/scripts/benchmark-flow-reads.py",
+        "modules/gateway/frontend/tests/e2e/flow-read-benchmark.spec.ts",
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Unchanged; command wiring and opt-in CI-selection tests passed.",
+      "planStep": {
+        "id": "honest-measurement",
+        "title": "Measure API response and meaningful browser content without hiding failures"
+      },
+      "commits": [
+        "2c61983"
+      ],
+      "started_at": "2026-10-16T05:52:17.483Z",
+      "finished_at": "2026-10-16T06:02:03.986Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; command wiring and opt-in CI-selection tests passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run unit accounting cases and browser-controlled delayed-enrichment assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_benchmark.py"
+      ],
+      "note": "Unit accounting cases passed again; prior browser completion retained, not rerun.",
+      "planStep": {
+        "id": "honest-measurement",
+        "title": "Measure API response and meaningful browser content without hiding failures"
+      },
+      "commits": [
+        "5520b53"
+      ],
+      "started_at": "2026-10-16T05:39:03.209Z",
+      "finished_at": "2026-10-16T05:39:03.209Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Unit accounting cases passed again; prior browser completion retained, not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject timeout, missing sample, wrong-tenant content, and enrichment-blocked graph cases",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_benchmark.py",
+        "modules/gateway/frontend/tests/e2e/flow-read.spec.ts"
+      ],
+      "note": "Benchmark negative-accounting cases passed again; browser assertions were not rerun.",
+      "planStep": {
+        "id": "honest-measurement",
+        "title": "Measure API response and meaningful browser content without hiding failures"
+      },
+      "commits": [
+        "37ea0de"
+      ],
+      "started_at": "2026-10-16T05:52:17.483Z",
+      "finished_at": "2026-10-16T05:52:17.483Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Benchmark negative-accounting cases passed again; browser assertions were not rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Persist run ownership and enforce shared attempt, time, reader, and drain caps",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/scripts/benchmark-flow-reads.py",
+        "modules/gateway/scripts/benchmark_flow_reads.py",
+        "modules/gateway/frontend/tests/e2e/flow-read-benchmark.spec.ts"
+      ],
+      "note": "Unchanged; budget, interruption and bounded-drain tests passed.",
+      "planStep": {
+        "id": "safe-lifecycle",
+        "title": "Stop bounded runs safely and make reruns clean up only owned resources"
+      },
+      "commits": [
+        "e0eaecc"
+      ],
+      "started_at": "2026-10-16T06:02:03.986Z",
+      "finished_at": "2026-10-16T06:07:15.206Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; budget, interruption and bounded-drain tests passed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Restore workspace and report owned fixture leftovers on idempotent cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/scripts/benchmark-flow-reads.py",
+        "modules/gateway/frontend/tests/e2e/flow-read-benchmark.config.ts"
+      ],
+      "note": "Unchanged; cleanup, ownership-refusal, remnant and rerun tests passed.",
+      "planStep": {
+        "id": "safe-lifecycle",
+        "title": "Stop bounded runs safely and make reruns clean up only owned resources"
+      },
+      "commits": [
+        "e7023fe"
+      ],
+      "started_at": "2026-10-16T06:07:15.206Z",
+      "finished_at": "2026-10-16T06:11:38.483Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged; cleanup, ownership-refusal, remnant and rerun tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run abort/rerun and cleanup receipt tests with controlled clock and fake clients",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_benchmark.py"
+      ],
+      "note": "Controlled cleanup, protected-result preservation and same-manifest rerun tests passed.",
+      "planStep": {
+        "id": "safe-lifecycle",
+        "title": "Stop bounded runs safely and make reruns clean up only owned resources"
+      },
+      "commits": [
+        "5cfbb38",
+        "31c7ab4"
+      ],
+      "started_at": "2026-10-16T06:11:38.483Z",
+      "finished_at": "2026-10-16T06:11:38.483Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Controlled cleanup, protected-result preservation and same-manifest rerun tests passed."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Publish PostgreSQL scenario selector, fixture requirements, and expected evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/flow_read_command_manifest.json"
+      ],
+      "note": "Prior completion retained; unchanged manifest contract test passed.",
+      "planStep": {
+        "id": "reproducible-evidence",
+        "title": "Make every scenario and its test command reproducible"
+      },
+      "commits": [
+        "ab68b33"
+      ],
+      "started_at": "2026-10-16T06:11:38.483Z",
+      "finished_at": "2026-10-16T06:15:19.274Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged manifest contract test passed."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run representative-history scenario selector against PostgreSQL 16",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Representative-history scenario passed against PostgreSQL 16 in the prepared merge.",
+      "planStep": {
+        "id": "reproducible-evidence",
+        "title": "Make every scenario and its test command reproducible"
+      },
+      "commits": [
+        "31089d6"
+      ],
+      "started_at": "2026-10-16T06:15:19.274Z",
+      "finished_at": "2026-10-16T06:15:19.274Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Representative-history scenario passed against PostgreSQL 16 in the prepared merge."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Publish abort/recovery scenario selector and receipt schema",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/flow_read_command_manifest.json"
+      ],
+      "note": "Prior completion retained; recovery-command and protected-evidence manifest tests passed.",
+      "planStep": {
+        "id": "reproducible-evidence",
+        "title": "Make every scenario and its test command reproducible"
+      },
+      "commits": [
+        "6669a52"
+      ],
+      "started_at": "2026-10-16T06:15:19.274Z",
+      "finished_at": "2026-10-16T06:17:44.969Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; recovery-command and protected-evidence manifest tests passed."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run interrupted-run scenario selector and check rerun receipts",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_benchmark.py"
+      ],
+      "note": "Abort/rerun receipt test passed again; no historical evidence collection or live run.",
+      "planStep": {
+        "id": "reproducible-evidence",
+        "title": "Make every scenario and its test command reproducible"
+      },
+      "commits": [
+        "8390ce2"
+      ],
+      "started_at": "2026-10-16T06:17:44.969Z",
+      "finished_at": "2026-10-16T06:17:44.969Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Abort/rerun receipt test passed again; no historical evidence collection or live run."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run command-entrypoint and CI-selection tests for browser/API evidence wiring",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_benchmark.py"
+      ],
+      "note": "Command-entrypoint and explicit opt-in CI-selection tests passed.",
+      "planStep": {
+        "id": "honest-measurement",
+        "title": "Measure API response and meaningful browser content without hiding failures"
+      },
+      "commits": [
+        "dd3291d"
+      ],
+      "started_at": "2026-10-16T06:02:03.986Z",
+      "finished_at": "2026-10-16T06:02:03.986Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Command-entrypoint and explicit opt-in CI-selection tests passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Verify shared attempt and time limits, interruption journal, and bounded browser drain",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_benchmark.py"
+      ],
+      "note": "Controlled budget, interruption journal and mocked browser-process drain tests passed.",
+      "planStep": {
+        "id": "safe-lifecycle",
+        "title": "Stop bounded runs safely and make reruns clean up only owned resources"
+      },
+      "commits": [
+        "5c691f1"
+      ],
+      "started_at": "2026-10-16T06:07:15.206Z",
+      "finished_at": "2026-10-16T06:07:15.206Z",
+      "run_id": "orch:5ad9ea59-2df5-532d-a5c5-417e5e1fef73",
+      "attempt": 1,
+      "checkpoint_note": "Controlled budget, interruption journal and mocked browser-process drain tests passed."
+    },
+    {
+      "id": "merge-conflict-repair",
+      "kind": "code",
+      "criterion": "Resolve every prepared base-merge conflict while preserving existing behavior",
+      "title": "Reconcile the duplicate environment fixture change",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "platform/automation-infra/tests/test_runner_rbac_retirement.py"
+      ],
+      "note": "Prior repair preserved. The newly prepared merge has no unresolved conflicts and required no edits.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve story and base behavior through the prepared merge"
+      },
+      "started_at": "2026-10-16T09:41:52.102Z",
+      "finished_at": "2026-10-16T09:41:52.102Z",
+      "run_id": "a5ccbdc6-cf58-5032-81d0-54b7185a5b89",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved. The newly prepared merge has no unresolved conflicts and required no edits."
+    },
+    {
+      "id": "merge-conflict-verification",
+      "kind": "test",
+      "criterion": "Verify the conflict repair and affected authorization-test contracts",
+      "title": "Verify RBAC, trust-contract, and workflow-portability regressions",
+      "status": "done",
+      "covers": [
+        "merge-conflict-repair"
+      ],
+      "files": [
+        "platform/automation-infra/tests/test_runner_rbac_retirement.py",
+        "platform/automation-infra/tests/test_trust_contract.py",
+        "platform/automation-infra/tests/test_workflow_portability.py"
+      ],
+      "note": "All 89 tests passed again against the prepared merge.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve story and base behavior through the prepared merge"
+      },
+      "started_at": "2026-10-16T09:41:52.102Z",
+      "finished_at": "2026-10-16T09:41:52.102Z",
+      "run_id": "a5ccbdc6-cf58-5032-81d0-54b7185a5b89",
+      "attempt": 1,
+      "checkpoint_note": "All 89 tests passed again against the prepared merge."
+    },
+    {
+      "id": "merge-lineage-conflict-repair",
+      "kind": "code",
+      "criterion": "Preserve both added test suites and their contracts when integrating base 90ad34c0",
+      "title": "Combine populated-fixture and lineage regressions without weakening either suite",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Prior repair retained exactly. Integration with the newly assigned base d8af295f introduced no overlapping paths or unresolved entries.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve story and base behavior through the prepared merge"
+      },
+      "started_at": "2026-10-16T10:30:06.646Z",
+      "finished_at": "2026-10-16T10:30:06.646Z",
+      "run_id": "7a95de77-11ed-5bdf-b065-073cc3e5ef69",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained exactly. Integration with the newly assigned base d8af295f introduced no overlapping paths or unresolved entries."
+    },
+    {
+      "id": "merge-lineage-conflict-verification",
+      "kind": "test",
+      "criterion": "Verify the merged regression suites and affected lineage behavior",
+      "title": "Verify merged PostgreSQL, benchmark, and lineage regressions",
+      "status": "done",
+      "covers": [
+        "merge-lineage-conflict-repair"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py",
+        "modules/gateway/tests/orchestration/test_flow_read_benchmark.py",
+        "modules/gateway/tests/orchestration/test_plan_lineage_preserving.py"
+      ],
+      "note": "Initial suite: 68 passed, 13 skipped. Explicit isolated PostgreSQL 16 rerun: 14 passed, including all skipped cases. Owned server and temporary workspace cleaned up. Gateway CI lint/format and diff checks passed; unchanged launcher formatting outside CI scope remains an optional note.",
+      "planStep": {
+        "id": "merge-compatibility",
+        "title": "Preserve story and base behavior through the prepared merge"
+      },
+      "started_at": "2026-10-16T10:30:06.646Z",
+      "finished_at": "2026-10-16T10:30:06.646Z",
+      "run_id": "7a95de77-11ed-5bdf-b065-073cc3e5ef69",
+      "attempt": 1,
+      "checkpoint_note": "Initial suite: 68 passed, 13 skipped. Explicit isolated PostgreSQL 16 rerun: 14 passed, including all skipped cases. Owned server and temporary workspace cleaned up. Gateway CI lint/format and diff checks passed; unchanged launcher formatting outside CI scope remains an optional note."
+    }
+  ]
+}

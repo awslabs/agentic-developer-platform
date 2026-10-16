@@ -10,6 +10,12 @@ on:
   # Reviewed source can be validated without removing [skip ci] from commits.
   # This runs the existing tests and no-push smoke build, never a deployment.
   workflow_dispatch:
+    inputs:
+      flow_read_browser:
+        description: Run mocked Delivery Flow browser checks (not live latency acceptance)
+        required: false
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/actions/upload-ci-evidence-s3/**'
@@ -449,6 +455,27 @@ jobs:
         with:
           name: chat-port-results-${{ github.sha }}
           path: modules/gateway/chat-port-results.xml
+
+  flow-read-browser:
+    if: github.event_name == 'workflow_dispatch' && inputs.flow_read_browser
+    name: Delivery Flow Browser Checks (mocked)
+    runs-on: arc-runner-org
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: modules/gateway/frontend/package-lock.json
+      - name: Install pinned browser dependencies
+        working-directory: modules/gateway/frontend
+        run: npm ci --include=dev
+      - name: Install pinned Chromium
+        working-directory: modules/gateway/frontend
+        run: npx playwright install chromium --with-deps
+      - name: Assert mocked graph renders before enrichment
+        working-directory: modules/gateway/frontend
+        run: npx playwright test --config tests/e2e/flow-read.config.ts
 
   frontend-test:
     name: Frontend Unit Tests

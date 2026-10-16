@@ -1,34 +1,44 @@
-"""Request-wide lineage query and response regressions for flow reads."""
+"""Populated PostgreSQL 16 and request-wide lineage regressions for flow reads."""
 
 # ruff: noqa: F811 -- imported pytest fixtures are requested by the tests
 
+import hashlib
 import json
 import os
+import subprocess
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import event, insert, select, text
+from sqlalchemy import event, func, insert, select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from src.orchestration import plan_lineage
 from src.orchestration.amend import amend_plan
 from src.orchestration.compile import compile_proposal
+from src.orchestration.cost import CostStatus, get_flow_cost
 from src.orchestration.models import (
     DecisionKind,
     OrchestrationAcceptedPlan,
     OrchestrationDecision,
+    OrchestrationExecution,
+    OrchestrationFlow,
     OrchestrationNode,
+    OrchestrationWorkClaim,
 )
 from src.orchestration.repository import OrchestrationRepository
 from src.orchestration.state import ActorKind
 from src.shared.models.base import Base
+from src.shared.models.usage import UsageLog
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
 from tests.orchestration import test_pending_amendments as fixtures
 from tests.orchestration import test_read_api as activity_fixtures
+from tests.orchestration.flow_read_fixture import populate_flows
 from tests.orchestration.test_list_flows import app_with_router, seed_flow, seed_node, session  # noqa: F401
 from tests.orchestration.test_list_flows import client_for as sync_client_for
 from tests.orchestration.test_progress_projection import execution
@@ -669,6 +679,11 @@ async def test_bounded_multi_hop_lineage_queries(session, app_with_router, hops)
 activity_session = activity_fixtures.session
 
 
+@pytest.fixture
+def activity_app_with_router(activity_session):
+    return activity_fixtures.app_with_router.__wrapped__(activity_session)
+
+
 @pytest.mark.asyncio
 async def test_core_graph_skips_activity(activity_session, activity_app_with_router, monkeypatch):
     from src.activity.schemas import InvocationChainResponse
@@ -1266,6 +1281,156 @@ async def test_activity_requires_authenticated_user_before_provider(activity_ses
     loader.assert_not_awaited()
 
 
+def assert_bounded_query_growth(counts):
+    assert counts[30] <= counts[1] + 5, f"per-hop SQL growth: {counts}"
+
+
+async def measure_read_queries(session, *, org_id, flow_id):
+    statements = []
+
+    def record_statement(_connection, _cursor, statement, _parameters, _context, _executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    engine = session.bind.sync_engine
+    event.listen(engine, "before_cursor_execute", record_statement)
+    try:
+        states = await OrchestrationRepository(session).node_display_states(org_id=org_id, flow_id=flow_id)
+    finally:
+        event.remove(engine, "before_cursor_execute", record_statement)
+    return len(statements), states
+
+
 @pytest.fixture
-def activity_app_with_router(activity_session):
-    return activity_fixtures.app_with_router.__wrapped__(activity_session)
+def required_pg_url(request):
+    try:
+        return request.getfixturevalue("pg_url")
+    except pytest.skip.Exception as exc:
+        pytest.fail(f"PostgreSQL 16 is required for the flow-read gate: {exc}")
+
+
+@pytest.fixture
+async def populated_flows(required_pg_url):
+    engine = create_async_engine(to_async_url(required_pg_url), connect_args={"server_settings": {"statement_timeout": "15000"}})
+    try:
+        async with engine.begin() as connection:
+            version = int((await connection.scalar(text("SHOW server_version_num")))[:2])
+            assert version == 16, f"flow-read gate requires PostgreSQL 16, got {version}"
+            await connection.run_sync(
+                lambda sync: Base.metadata.create_all(
+                    sync,
+                    tables=[
+                        model.__table__
+                        for model in (
+                            OrchestrationFlow,
+                            OrchestrationNode,
+                            OrchestrationAcceptedPlan,
+                            OrchestrationDecision,
+                            OrchestrationExecution,
+                            OrchestrationWorkClaim,
+                            UsageLog,
+                        )
+                    ],
+                )
+            )
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            manifest = await populate_flows(session)
+            await session.commit()
+            yield session, manifest
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.integration
+async def test_history_scale_regression(populated_flows, record_property):
+    session, manifest = populated_flows
+    record_property(
+        "fixture_manifest",
+        json.dumps(
+            {
+                key: manifest[key]
+                for key in (
+                    "tenants",
+                    "flow_count",
+                    "nodes_per_flow",
+                    "decision_count",
+                    "history_count",
+                    "amendment_hops",
+                    "versions",
+                    "clock",
+                    "seed",
+                    "expected_states",
+                    "expected_costs",
+                )
+            },
+            sort_keys=True,
+        ),
+    )
+    record_property("fixture_source_sha256", hashlib.sha256((Path(__file__).parent / "flow_read_fixture.py").read_bytes()).hexdigest())
+    record_property(
+        "source_revision",
+        subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=Path(__file__).resolve().parents[4],
+            text=True,
+        ).strip(),
+    )
+    assert manifest["amendment_hops"] == (1, 10, 30)
+    assert manifest["versions"] == (2, 11, 31)
+    assert len(manifest["flow_ids"]) == 20
+    assert await session.scalar(select(func.count()).select_from(OrchestrationFlow)) == 20
+    assert await session.scalar(select(func.count()).select_from(OrchestrationNode)) == 2_000
+    assert await session.scalar(select(func.count()).select_from(OrchestrationNode).where(OrchestrationNode.state == "pending")) == 1_997
+    assert await session.scalar(select(func.count()).select_from(OrchestrationDecision)) == 65_000
+    assert await session.scalar(select(func.count()).select_from(OrchestrationDecision).where(OrchestrationDecision.kind == "node_dispatched")) == 34
+    plan_count = select(func.count()).select_from(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == manifest["flow_ids"][2])
+    assert await session.scalar(plan_count) == 31
+    assert set((await session.scalars(select(OrchestrationFlow.org_id).distinct())).all()) == {"fixture-tenant-a", "fixture-tenant-b"}
+    for flow_number, amount in ((0, "1.250000"), (1, "9.750000")):
+        flow = await session.get(OrchestrationFlow, manifest["flow_ids"][flow_number])
+        nodes = (await session.scalars(select(OrchestrationNode).where(OrchestrationNode.flow_id == flow.id))).all()
+        result = await get_flow_cost(session, org_id=flow.org_id, flow=flow, nodes=nodes)
+        assert result.status == CostStatus.KNOWN
+        assert str(result.amount_usd) == amount
+        assert result.unknown_node_count == 99
+
+
+@pytest.mark.integration
+async def test_bounded_history_queries(populated_flows):
+    session, manifest = populated_flows
+    counts = {}
+    for flow_number, hops in enumerate((1, 10, 30)):
+        tenant = manifest["tenants"][flow_number % 2]
+        flow_id = manifest["flow_ids"][flow_number]
+        session.expire_all()
+        counts[hops], states = await measure_read_queries(session, org_id=tenant, flow_id=flow_id)
+        assert len(states) == 100
+        assert list(states.values()).count("in_progress") == 1
+        assert list(states.values()).count("queued") == 99
+        foreign_tenant = manifest["tenants"][(flow_number + 1) % 2]
+        _, foreign_states = await measure_read_queries(session, org_id=foreign_tenant, flow_id=flow_id)
+        assert foreign_states == {}
+    assert_bounded_query_growth(counts)
+
+
+@pytest.mark.integration
+async def test_injected_per_hop_query_regression_fails(populated_flows, monkeypatch):
+    session, manifest = populated_flows
+    flow_id = manifest["flow_ids"][2]
+    tenant = manifest["tenants"][0]
+    normal, states = await measure_read_queries(session, org_id=tenant, flow_id=flow_id)
+    assert len(states) == 100
+    original = plan_lineage.ancestor_plan
+
+    async def extra_per_hop_sql(db, plan, version, *, node_id=None, _lookups=None):
+        for _ in range(plan.version - version):
+            await db.execute(text("SELECT 1"))
+        return await original(db, plan, version, node_id=node_id, _lookups=_lookups)
+
+    monkeypatch.setattr(plan_lineage, "ancestor_plan", extra_per_hop_sql)
+    session.expire_all()
+    injected, states = await measure_read_queries(session, org_id=tenant, flow_id=flow_id)
+    assert len(states) == 100
+    assert injected >= normal + 30
+    with pytest.raises(AssertionError, match="per-hop SQL growth"):
+        assert_bounded_query_growth({1: normal, 30: injected})
