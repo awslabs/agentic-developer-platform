@@ -192,7 +192,10 @@ resource "aws_lambda_function" "tick" {
   }
 
   environment {
-    variables = merge(local.redis_environment, {
+    variables = merge(local.redis_environment, var.agent_run_logs_bucket_name != "" ? {
+      AGENT_RUN_LOGS_BUCKET = var.agent_run_logs_bucket_name
+      } : {}, {
+      ENVIRONMENT = var.environment
       # BG_ prefix: src/shared/config.py Settings uses env_prefix = "BG_".
       BG_RDS_IAM_AUTH   = "true"
       BG_RDS_HOST       = var.db_host

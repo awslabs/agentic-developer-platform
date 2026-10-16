@@ -191,3 +191,31 @@ run "explicit_tenant_credential_scope_is_preserved" {
     error_message = "Explicit operator scope must not be broadened by the fallback."
   }
 }
+
+
+run "review_artifacts_are_bound_to_configured_bucket" {
+  command = plan
+  variables {
+    environment                = "staging"
+    agent_run_logs_bucket_name = "example-staging-agent-run-logs"
+  }
+  assert {
+    condition     = aws_lambda_function.tick.environment[0].variables.ENVIRONMENT == "staging" && aws_lambda_function.tick.environment[0].variables.AGENT_RUN_LOGS_BUCKET == "example-staging-agent-run-logs"
+    error_message = "Credential and review-artifact readers must receive the actual environment and bucket reference."
+  }
+  assert {
+    condition = one([for s in jsondecode(aws_iam_role_policy.tick.policy).Statement : s if s.Sid == "ReadVerifiedReviewArtifacts"]) == jsondecode(jsonencode({
+      Sid      = "ReadVerifiedReviewArtifacts", Effect = "Allow", Action = ["s3:GetObject"],
+      Resource = ["arn:aws:s3:::example-staging-agent-run-logs/runs/*/*/attempt-*/review-result/*.json"]
+    }))
+    error_message = "The tick may read only review-result objects in the configured bucket, with no writes or transcript reads."
+  }
+}
+
+run "unconfigured_review_bucket_grants_no_access" {
+  command = plan
+  assert {
+    condition     = !contains(keys(aws_lambda_function.tick.environment[0].variables), "AGENT_RUN_LOGS_BUCKET") && length([for s in jsondecode(aws_iam_role_policy.tick.policy).Statement : s if s.Sid == "ReadVerifiedReviewArtifacts"]) == 0
+    error_message = "An unconfigured module must not invent a bucket or grant artifact reads."
+  }
+}

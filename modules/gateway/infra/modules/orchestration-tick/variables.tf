@@ -446,3 +446,10 @@ variable "run_report_key_parameter" {
   type    = string
   default = ""
 }
+
+
+variable "agent_run_logs_bucket_name" {
+  description = "Existing worker run-log bucket used to reload authenticated, content-addressed review results. Empty disables artifact reads; required for protected review/merge reconciliation."
+  type        = string
+  default     = ""
+}

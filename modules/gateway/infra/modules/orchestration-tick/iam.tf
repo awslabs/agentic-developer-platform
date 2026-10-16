@@ -257,6 +257,16 @@ resource "aws_iam_role_policy" "tick" {
           Resource = ["arn:aws:ssm:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:parameter${var.run_report_key_parameter}"]
         }
       ] : [],
+      # Read only review documents, never arbitrary worker transcripts or writes.
+      # merge_review.py additionally binds tenant/run namespace and SHA256 bytes.
+      var.agent_run_logs_bucket_name != "" ? [
+        {
+          Sid      = "ReadVerifiedReviewArtifacts"
+          Effect   = "Allow"
+          Action   = ["s3:GetObject"]
+          Resource = ["arn:${data.aws_partition.current.partition}:s3:::${var.agent_run_logs_bucket_name}/runs/*/*/attempt-*/review-result/*.json"]
+        }
+      ] : [],
       # Shared by delivery reconciliation and command acknowledgements. Retain
       # the statement ID for upgrade-state and maintenance policy preservation.
       local.effective_github_app_secret_arn_pattern != "" ? [
