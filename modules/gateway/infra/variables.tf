@@ -719,13 +719,12 @@ variable "orchestration_webhook_events_kms_key_arn" {
 variable "orchestration_github_app_secret_arn_pattern" {
   type        = string
   description = <<-EOT
-    Secrets Manager ARN pattern for per-tenant GitHub App credentials
-    (`adp/<env>/tenants/*/github-app`), used ONLY to mint an installation token for
-    a command acknowledgement comment.
-
-    A pattern because tenants are created at runtime. Empty means the tick applies
-    commands but cannot acknowledge them, which it reports as
-    `command_acks_failed` — a non-success tick rather than a silent one.
+    Optional explicit Secrets Manager ARN scope for tenant GitHub App credentials
+    used by delivery reconciliation and command acknowledgements. An explicit
+    value is preserved exactly. When empty and engine, agent authority or shared
+    reporting is enabled, the tick derives a read-only scope for this account,
+    region and environment's tenants/*/github-app secrets (including ARN suffix).
+    With all three disabled, empty omits the grant.
   EOT
   default     = ""
 }
