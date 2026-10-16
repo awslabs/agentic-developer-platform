@@ -419,8 +419,12 @@ entries:
     connection_id: 3cac43fc-f877-4cb0-9b36-9eb68244266c
     component_selectors:
       - knowledge-door
-    resource_kind: eks-deployment
-    resource_id: adp-dev-eks-cluster/agent-context/context-mcp
+    # The Door's deployment context names the namespace (cluster/namespace), as the
+    # engine's target model expects for every EKS component except tools-facade
+    # (deployment_target.py, deployment_runtime_reader.py); the identity verifier
+    # locates the context-mcp Deployment itself (#7829).
+    resource_kind: eks-namespace
+    resource_id: adp-dev-eks-cluster/agent-context
     workflow:
       path: .github/workflows/agent-context-deploy.yml
       definition_revision: df11ca52569db92384653cf520563b0d2866fdbb

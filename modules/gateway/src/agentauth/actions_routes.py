@@ -475,7 +475,7 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
     transport = await _evidence_transport(provider, binding, workflow=workflow, revision=pins["definition_revision"], token=token)
     reference = None
     if transport == "s3-oidc-v1":
-        observed = await _s3_context(provider, binding, raw, workflow=workflow, revision=head, environment=defaults.get("environment", "dev"))
+        observed = await _s3_context(provider, binding, raw, workflow=workflow, revision=head, environment=defaults.get("environment") or "dev")
         if observed is None:
             return
         context, digest, reference = observed

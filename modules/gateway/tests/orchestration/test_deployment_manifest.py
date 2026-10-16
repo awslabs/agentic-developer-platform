@@ -1031,7 +1031,9 @@ class TestShippedManifest:
         (entry,) = [entry for entry in manifest.entries if entry.covers("knowledge-door")]
         assert entry.status is EntryStatus.ENABLED
         assert entry.connection_id == "3cac43fc-f877-4cb0-9b36-9eb68244266c"
-        assert (entry.resource_kind, entry.resource_id) == ("eks-deployment", "adp-dev-eks-cluster/agent-context/context-mcp")
+        # cluster/namespace, as the engine's target model expects for every EKS component
+        # except tools-facade and as door_release_evidence.py publishes (#7829).
+        assert (entry.resource_kind, entry.resource_id) == ("eks-namespace", "adp-dev-eks-cluster/agent-context")
         assert entry.workflow.path == ".github/workflows/agent-context-deploy.yml"
         assert entry.workflow.definition_revision == "df11ca52569db92384653cf520563b0d2866fdbb"
         assert entry.artifact_revision == "df11ca52569db92384653cf520563b0d2866fdbb"
