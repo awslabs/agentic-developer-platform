@@ -390,6 +390,12 @@ async def _perform(body: OperationRequest, authorized, authorize, *, now: dateti
         return {"path": changes[0].path, "sha256": sha256(changes[0].content).hexdigest()}
     permissions = operation_permissions(body.operation)
     if authorized.operations_repair and (
+        body.operation is GitHubOperation.MERGE_PULL_REQUEST or body.operation is GitHubOperation.READ_REPOSITORY and body.pull_number is not None
+    ):
+        # Repair readiness reads both check runs and the combined commit status.
+        # GitHub's checks permission does not grant access to commit statuses.
+        permissions = {**permissions, "statuses": "read"}
+    if authorized.operations_repair and (
         body.operation is GitHubOperation.MERGE_PULL_REQUEST
         or body.operation is GitHubOperation.PUBLISH_COMMIT
         and any(c.path.startswith(".github/workflows/") for c in body.changes)
