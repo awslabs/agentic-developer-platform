@@ -185,11 +185,23 @@ def agent_factory_retirement(resource, plan, account):
         new_by_sid = {item.get("Sid"): item for item in new_statements}
         legacy_sids = {"IntakeSessionsRead", "IntakeDraftRead", "IntakeTablesKMSDecrypt", "IntakeDispatchInvoke"}
         current_sids = legacy_sids | {"HostedTaskChatSessionsWrite"}
-        if (set(old_by_sid) not in (legacy_sids, current_sids)
+        # Delegated chat (#7899) adds one bounded write grant on the chat-context
+        # table (retained chat input + session mailbox partitions). It is accepted
+        # only with exactly these actions, resource and leading-key condition.
+        chat_data_sids = current_sids | {"ChatDataPlaneWrite"}
+        if (set(old_by_sid) not in (legacy_sids, current_sids, chat_data_sids)
                 or len(old_by_sid) != len(statements) or len(new_by_sid) != len(new_statements)
-                or set(new_by_sid) != current_sids
+                or set(new_by_sid) not in (current_sids, chat_data_sids)
                 or replacement.get("Version") != document["Version"]):
             return False
+        chat_context = f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-chat-context"
+        if "ChatDataPlaneWrite" in new_by_sid:
+            grant = new_by_sid["ChatDataPlaneWrite"]
+            if (grant.get("Effect") != "Allow"
+                    or set(grant.get("Action", [])) != {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"}
+                    or grant.get("Resource") != [chat_context]
+                    or grant.get("Condition") != {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["chat-input#*", "session#*"]}}):
+                return False
         for sid, old in old_by_sid.items():
             new = new_by_sid[sid]
             if (new.get("Effect") != "Allow" or new.get("Resource") != old.get("Resource")
@@ -204,7 +216,7 @@ def agent_factory_retirement(resource, plan, account):
             "IntakeDispatchInvoke": {"lambda:InvokeFunction"},
         }
         if any(set(new_by_sid[sid].get("Action", [])) != actions
-               for sid, actions in expected_actions.items()):
+               for sid, actions in expected_actions.items() if sid in new_by_sid):
             return False
         kms_resource = new_by_sid["IntakeTablesKMSDecrypt"].get("Resource") or []
         return (

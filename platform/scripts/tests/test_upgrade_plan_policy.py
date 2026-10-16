@@ -82,6 +82,29 @@ class PlanPolicyTests(unittest.TestCase):
         current = copy.deepcopy(plan)
         current["resource_changes"][0]["change"]["before"]["policy"] = doc(replacement)
         self.assertEqual(policy.evaluate(current, "agent-factory", "123456789012")["routine"], [retired["address"]])
+        # Delegated chat (#7899) adds exactly one bounded chat-context write grant;
+        # the retirement stays routine with it, and refuses a widened variant.
+        chat_grant = {"Sid": "ChatDataPlaneWrite", "Effect": "Allow",
+                      "Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"],
+                      "Resource": ["arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-chat-context"],
+                      "Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["chat-input#*", "session#*"]}}}
+        with_chat = copy.deepcopy(replacement) + [chat_grant]
+
+        def managed_entry(candidate):
+            return next(item for item in candidate["resource_changes"] if item["address"] == "aws_iam_policy.gateway_intake_access[0]")
+
+        delegated = copy.deepcopy(plan)
+        for side in ("before", "after"):
+            managed_entry(delegated)["change"][side]["policy"] = doc(with_chat)
+        self.assertEqual(policy.evaluate(delegated, "agent-factory", "123456789012")["routine"], [retired["address"]])
+        for widen in ({"Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["*"]}}},
+                      {"Action": ["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Scan"]},
+                      {"Resource": ["*"]}):
+            wide = copy.deepcopy(delegated)
+            widened = json.loads(managed_entry(wide)["change"]["before"]["policy"])
+            widened["Statement"][-1].update(widen)
+            managed_entry(wide)["change"]["before"]["policy"] = json.dumps(widened)
+            self.assertEqual(policy.evaluate(wide, "agent-factory", "123456789012")["blocked"], [retired["address"]], widen)
         for shape in (old, replacement):
             for mutation in ("extra statement", "duplicate sid", "changed condition", "permission removed"):
                 bad = copy.deepcopy(plan)

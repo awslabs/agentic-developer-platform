@@ -82,6 +82,25 @@ locals {
         Resource = [aws_dynamodb_table.chat_context.arn]
       },
       {
+        # Delegated chat (#7899): with ADP_CHAT_DATA_ENABLED the model-root
+        # admission transaction retains the registered chat input
+        # (PK chat-input#<message_id>, src/agentauth/bootstrap.py) and the session
+        # mailbox keeps persistent-session headers and turns (PK session#<id>,
+        # src/agentauth/chat_session_mailbox.py) in the chat-context table. Both are
+        # conditional writes keyed by the gateway; no other partition is writable.
+        Sid    = "ChatDataPlaneWrite"
+        Effect = "Allow"
+        Action = [
+          "dynamodb:PutItem",
+          "dynamodb:UpdateItem",
+          "dynamodb:DeleteItem",
+        ]
+        Resource = [aws_dynamodb_table.chat_context.arn]
+        Condition = {
+          "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["chat-input#*", "session#*"] }
+        }
+      },
+      {
         # Both tables are SSE-KMS with the key in this stack. Without Decrypt every
         # read is AccessDenied at the KMS layer, which surfaces as a generic
         # failure rather than as a missing grant — the same trap the ingest
