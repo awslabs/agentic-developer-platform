@@ -252,6 +252,26 @@ async def test_membership_requires_canonical_human_and_current_team(runtime, db_
         assert not await current_chat_member(db, "tenant", "human", "")
 
 
+async def test_membership_follows_live_tenant_membership_not_the_users_own_org(runtime, db_session_factory):
+    """A GitHub-login human's users.org_id is a personal org; the chat tenant is
+    held only through tenant_memberships (is_active False, revoked_at null)."""
+    async with db_session_factory() as db:
+        db.add_all(
+            [
+                Organization(id="personal", name="Personal"),
+                User(id="guest", org_id="personal", team_id="", email="guest@example.test"),
+                TenantMembership(id="guest-tenant", tenant_id="tenant", user_id="guest", role="org_admin", is_active=False, joined_via="app_install"),
+            ]
+        )
+        await db.commit()
+        assert await current_chat_member(db, "tenant", "guest", "")
+        assert not await current_chat_member(db, "tenant", "guest", "team")
+        assert not await current_chat_member(db, "personal", "human", "")
+        await db.execute(update(TenantMembership).where(TenantMembership.id == "guest-tenant").values(revoked_at=datetime.now(UTC)))
+        await db.commit()
+        assert not await current_chat_member(db, "tenant", "guest", "")
+
+
 async def test_directory_outage_does_not_reuse_previous_membership(runtime, db_session_factory):
     token = await issue(runtime)
     async with db_session_factory() as db:

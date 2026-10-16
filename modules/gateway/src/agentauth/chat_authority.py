@@ -11,7 +11,7 @@ from decimal import Decimal
 
 from anyio import from_thread
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from src.agentauth.bootstrap import BootstrapRefusedError, BootstrapStore
 from src.agentauth.chat_capability import ChatCapabilityService, ChatLaunch, ChatLaunchStore, Identifier
@@ -39,24 +39,32 @@ class ChatSessionLease(BaseModel):
         return int(value)
 
 
+def current_tenant_member(tenant_id: str):
+    """SQL predicate on ``User``: the user currently belongs to ``tenant_id``.
+
+    Membership is the ``tenant_memberships`` row for this exact tenant with no
+    ``revoked_at``; ``is_active`` only marks the selected workspace and never
+    decides membership. A legacy org-local human without any membership row keeps
+    that org's least-privilege membership. A revoked row always refuses, so the
+    workspace claim in a token can never outlive revocation here.
+    """
+    membership = select(TenantMembership.id).where(TenantMembership.user_id == User.id, TenantMembership.tenant_id == tenant_id)
+    return or_(
+        membership.where(TenantMembership.revoked_at.is_(None)).exists(),
+        (User.org_id == tenant_id) & ~membership.where(TenantMembership.revoked_at.is_not(None)).exists(),
+    )
+
+
 async def current_chat_member(db, tenant_id: str, user_id: str, team_id: str) -> bool:
     """Resolve canonical identities only, with current revocation taking priority.
 
-    A legacy org-local human without a tenant-membership row retains that org's
-    least-privilege membership. Team access always requires an actual membership
-    row, never the cached primary-team pointer on the user.
+    Tenant membership follows ``current_tenant_member``: a GitHub-login human whose
+    own ``users.org_id`` is a personal org is still a member of every tenant with a
+    live membership row. Team access always requires an actual membership row,
+    never the cached primary-team pointer on the user.
     """
-    user = await db.scalar(select(User.id).where(User.id == user_id, User.org_id == tenant_id, User.user_kind == "human"))
+    user = await db.scalar(select(User.id).where(User.id == user_id, User.user_kind == "human", current_tenant_member(tenant_id)))
     if user is None:
-        return False
-    revoked = await db.scalar(
-        select(TenantMembership.id).where(
-            TenantMembership.user_id == user_id,
-            TenantMembership.tenant_id == tenant_id,
-            TenantMembership.revoked_at.is_not(None),
-        )
-    )
-    if revoked is not None:
         return False
     if team_id == "":
         return True

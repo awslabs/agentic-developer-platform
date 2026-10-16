@@ -2,8 +2,10 @@
 
 Workers cannot call this surface. A producer's STS proof covers the entire
 request digest, and deployment-owned bindings restrict the producer to a source
-and tenant. Human ownership is resolved in the tenant's canonical directory.
-The returned envelope is final: its digest is persisted before publication.
+and tenant. Human ownership is resolved in the tenant's canonical directory:
+chat subjects through the same current tenant-membership rule chat authorization
+uses, GitLab subjects through the tenant's verified identity links. The returned
+envelope is final: its digest is persisted before publication.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.bootstrap import BootstrapRefusedError, BootstrapStore, envelope_digest
+from src.agentauth.chat_authority import current_tenant_member
 from src.agentauth.grants import AgentAction, AuthorityReference, DelegatedGrant, TargetRelationship
 from src.agentauth.model_policy import ModelPolicyError, canonical_json, ensure_snapshot_report_only, registered_compatibility_class
 from src.agentauth.store import AuthorityStoreError
@@ -83,15 +86,19 @@ def root_store() -> BootstrapStore:
 
 
 async def canonical_human(session: AsyncSession, binding: RootBinding, subject: str) -> str:
-    query = select(User).where(User.org_id == binding.tenant_id, User.user_kind == "human")
+    query = select(User).where(User.user_kind == "human")
     if binding.source == "chat":
         # WebSocket/Slack ingestion already authenticated and resolved this
-        # subject. There is no username or arbitrary external-ID fallback.
-        query = query.where(or_(User.id == subject, User.cognito_sub == subject))
+        # subject. There is no username or arbitrary external-ID fallback. The
+        # tenant is the chat workspace claim, which a GitHub-login human holds
+        # through tenant membership rather than their own users.org_id, so the
+        # binding's tenant is enforced with chat's membership rule.
+        query = query.where(or_(User.id == subject, User.cognito_sub == subject), current_tenant_member(binding.tenant_id))
     else:
         if not subject.isascii() or not subject.isdecimal() or int(subject) < 1:
             raise HTTPException(403, "model root refused")
         query = query.join(UserIdentity, UserIdentity.user_id == User.id).where(
+            User.org_id == binding.tenant_id,
             UserIdentity.org_id == binding.tenant_id,
             UserIdentity.provider == "gitlab",
             UserIdentity.provider_user_id == f"{binding.instance}#{subject}",

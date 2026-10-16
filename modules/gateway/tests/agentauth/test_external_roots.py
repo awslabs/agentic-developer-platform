@@ -18,6 +18,7 @@ from src.agentauth.external_roots import RootAdmission
 from src.agentauth.model_policy import _resolve_principal
 from src.orchestration import intake_wiring
 from src.shared.database import get_db
+from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Organization, User
 from src.shared.models.vault import UserIdentity
 from tests.agentauth.test_bootstrap_routes import store as store_fixture
@@ -248,6 +249,96 @@ async def test_persistent_ingest_recovers_mailbox_failure_after_root_registratio
     assert mailbox.state(session_id="session-a", owner=owner, now=now)["sequence"] == 1
     assert (await post(root_client, document)).status_code == 200
     assert mailbox.state(session_id="session-a", owner=owner, now=now)["sequence"] == 1
+
+
+async def _add_member(db_session, user_id, tenant_id, *, revoked=False, **fields):
+    db_session.add(
+        TenantMembership(
+            user_id=user_id,
+            tenant_id=tenant_id,
+            role=fields.pop("role", "org_admin"),
+            is_active=fields.pop("is_active", False),
+            joined_via=fields.pop("joined_via", "app_install"),
+            revoked_at=datetime.now(UTC) if revoked else None,
+            **fields,
+        )
+    )
+    await db_session.commit()
+
+
+async def test_chat_root_resolves_a_tenant_member_whose_own_org_differs(root_client, store, db_session):
+    """Dev defect: a GitHub-login human's users.org_id is their personal org; the
+    chat tenant claim is a tenant they belong to only through tenant_memberships
+    (is_active False, revoked_at null). Admission must follow that membership."""
+    db_session.add_all(
+        [
+            Organization(id="pranav", name="Personal"),
+            User(id="member", cognito_sub="member-sub", org_id="pranav", team_id="team", email="member@example.test"),
+        ]
+    )
+    await db_session.commit()
+    await _add_member(db_session, "member", "pranav", is_active=True, joined_via="org_membership")
+    await _add_member(db_session, "member", "tenant")
+    response = await post(root_client, body(subject="member-sub"))
+    assert response.status_code == 200, response.text
+    assert response.json()["envelope"]["correlation"] == {"correlation_id": "root-a", "root_human_id": "member", "is_human_rooted": True}
+    assert response.json()["envelope"]["tenant_id"] == "tenant"
+    assert store._read("TENANT#tenant", "EXEC#root-a") is not None
+
+
+@pytest.mark.parametrize("membership", ["none", "revoked", "other_tenant_only"])
+async def test_chat_root_refuses_a_human_without_live_membership_in_the_bound_tenant(root_client, store, db_session, membership):
+    db_session.add(User(id="member", cognito_sub="member-sub", org_id="elsewhere", team_id="team", email="member@example.test"))
+    await db_session.commit()
+    if membership == "revoked":
+        await _add_member(db_session, "member", "tenant", revoked=True)
+    elif membership == "other_tenant_only":
+        await _add_member(db_session, "member", "elsewhere", is_active=True)
+    response = await post(root_client, body(subject="member-sub"))
+    assert response.status_code == 403
+    assert store._read("INVOCATION#root-a", "DISPATCH") is None
+
+
+async def test_chat_root_refuses_a_revoked_legacy_org_local_human(root_client, store, db_session):
+    await _add_member(db_session, "human", "tenant", revoked=True)
+    assert (await post(root_client, body())).status_code == 403
+    assert store._read("INVOCATION#root-a", "DISPATCH") is None
+
+
+async def test_chat_root_refuses_an_ambiguous_subject_even_when_both_are_members(root_client, store, db_session):
+    # A user id equal to another member's cognito_sub must not resolve to either.
+    db_session.add(User(id="sub-human", cognito_sub="shadow-sub", org_id="elsewhere", team_id="team", email="shadow@example.test"))
+    await db_session.commit()
+    await _add_member(db_session, "sub-human", "tenant")
+    assert (await post(root_client, body())).status_code == 403
+    assert store._read("INVOCATION#root-a", "DISPATCH") is None
+
+
+async def test_gitlab_root_still_requires_an_org_local_verified_identity(root_client, store, db_session):
+    # Tenant membership alone never admits a GitLab subject; the verified
+    # identity link must belong to a human of the bound tenant.
+    db_session.add_all(
+        [
+            Organization(id="pranav", name="Personal"),
+            User(id="member", cognito_sub="member-sub", org_id="pranav", team_id="team", email="member@example.test"),
+            UserIdentity(
+                user_id="member",
+                org_id="pranav",
+                team_id="team",
+                provider="gitlab",
+                provider_user_id="https://gitlab.example#77",
+                verification_method="admin_attested",
+                verified_at=datetime.now(UTC),
+            ),
+        ]
+    )
+    await db_session.commit()
+    await _add_member(db_session, "member", "tenant")
+    assert (await post(root_client, body("gitlab", subject="77"))).status_code == 403
+    assert store._read("INVOCATION#root-a", "DISPATCH") is None
+    accepted = await post(root_client, body("gitlab"))
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["envelope"]["correlation"]["root_human_id"] == "human"
 
 
 @pytest.mark.parametrize("subject", ["other-sub", "bot-sub", "unknown"])
