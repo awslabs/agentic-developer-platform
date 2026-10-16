@@ -16,7 +16,9 @@ def _index(*, drop):
     if op.get_bind().dialect.name != "postgresql":
         return
     with op.get_context().autocommit_block():
-        op.execute("SET lock_timeout = '1s'")
+        # Concurrent builds wait for writers and old snapshots without blocking
+        # ordinary reads/writes. Normal transactions routinely exceed one second.
+        op.execute("SET lock_timeout = '30s'")
         op.execute("SET statement_timeout = '5min'")
         try:
             valid = op.get_bind().scalar(sa.text("SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass(:name)"), {"name": INDEX})
