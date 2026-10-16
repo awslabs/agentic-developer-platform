@@ -201,6 +201,8 @@ class TestTheGrantIsReadOnlyAndNarrow:
 
     - legacy intake remains read-only; the separately scoped chat-* Task journal
       has standing PutItem permission, asserted independently below;
+    - delegated chat writes are restricted to their named statement, table and
+      partition prefixes; legacy intake statements cannot gain those actions;
     - `dynamodb:Scan` would make a cross-tenant read a matter of forgetting a filter
       instead of a permission error, and `latest_for_user` filters tenant in code
       precisely because the GSI cannot;
@@ -219,21 +221,39 @@ class TestTheGrantIsReadOnlyAndNarrow:
     def test_the_policy_does_not_grant(self, intake_tf, action):
         # Against the effective policy, not the prose: the file names every one of
         # these to explain its absence.
-        assert action not in _without_comments(intake_tf), (
+        statements = re.split(r'Sid\s*=\s*"', _without_comments(intake_tf))
+        # The delegated chat plane has a separate, bounded write grant. Check its
+        # exact scope below, while preserving the negative legacy-intake guard.
+        effective = "".join(part for part in statements if not part.startswith('ChatDataPlaneWrite"'))
+        assert action not in effective, (
             f"gateway-intake-access.tf grants {action}, which this path must not have. "
             "See the class docstring: each of these turns a tested invariant back into an accident."
         )
 
-    def test_put_item_is_only_for_the_task_chat_journal(self, intake_tf):
+    def test_put_item_is_only_for_the_scoped_chat_journals(self, intake_tf):
         effective = _without_comments(intake_tf)
         statements = re.split(r'Sid\s*=\s*"', effective)
         writes = [part for part in statements if "dynamodb:PutItem" in part]
-        assert len(writes) == 1
-        grant = writes[0]
+        assert len(writes) == 2
+        assert {part.split('"', 1)[0] for part in writes} == {"HostedTaskChatSessionsWrite", "ChatDataPlaneWrite"}
+        grant = next(part for part in writes if part.startswith('HostedTaskChatSessionsWrite"'))
         assert grant.startswith('HostedTaskChatSessionsWrite"')
         assert re.search(r'Action\s*=\s*\["dynamodb:PutItem"\]', grant)
         assert re.search(r"Resource\s*=\s*\[module.gateway_sessions.table_arn\]", grant)
         assert re.search(r'"ForAllValues:StringLike"\s*=\s*\{\s*"dynamodb:LeadingKeys"\s*=\s*\["chat-\*"\]\s*\}', grant)
+
+    def test_delegated_chat_writes_have_exact_actions_resource_and_partition_bounds(self, intake_tf):
+        statements = re.split(r'Sid\s*=\s*"', _without_comments(intake_tf))
+        grants = [part for part in statements if part.startswith('ChatDataPlaneWrite"')]
+        assert len(grants) == 1
+        grant = grants[0]
+        actions = re.search(r"Action\s*=\s*\[(.*?)\]", grant, re.S).group(1)
+        assert set(re.findall(r'"([^"\n]+)"', actions)) == {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"}
+        assert re.search(r"Resource\s*=\s*\[aws_dynamodb_table.chat_context.arn\]", grant)
+        assert re.search(
+            r'"ForAllValues:StringLike"\s*=\s*\{\s*"dynamodb:LeadingKeys"\s*=\s*\["chat-input#\*", "session#\*"\]\s*\}',
+            grant,
+        )
 
     def test_no_wildcard_resource(self, intake_tf):
         effective = _without_comments(intake_tf)
