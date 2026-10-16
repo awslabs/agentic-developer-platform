@@ -433,6 +433,35 @@ refresh_credentials() {
 # unconditional — no flag dance needed.
 
 # =============================================================================
+# Helper: adopt an object that already exists live but is not yet in this stack's
+# Terraform state. Several dev objects were first created by hand and declared
+# afterwards (#7892); without adoption a plan fails with "already exists".
+# Usage: tf_adopt_existing <address> <import-id> <probe command...> -- <terraform var args...>
+# The probe decides whether the live object exists; the var args are the same
+# -var/-var-file arguments the following apply uses, so the import evaluates the
+# configuration identically. A fresh environment has nothing to adopt.
+tf_adopt_existing() {
+  local ADDR="$1" IMPORT_ID="$2"; shift 2
+  local PROBE=()
+  while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do PROBE+=("$1"); shift; done
+  [ "$#" -gt 0 ] && shift
+  if terraform state show "$ADDR" >/dev/null 2>&1; then return 0; fi
+  if ! "${PROBE[@]}" >/dev/null 2>&1; then return 0; fi
+  echo "Adopting existing $IMPORT_ID into $ADDR..."
+  terraform import -input=false "$@" "$ADDR" "$IMPORT_ID" >/dev/null \
+    || warn "Could not adopt $IMPORT_ID into $ADDR; the apply will report the conflict"
+}
+
+# Helper: run the gateway schema migration Job pinned to the release image before
+# the Deployment changes, mirroring gateway-deploy.yml. Nullable schema expansion
+# must finish before the new ORM can serve; a failed migration leaves the previous
+# release serving. Arguments: <rendered deployment manifest> <release image>.
+migrate_gateway_before_rollout() {
+  python3 "$ROOT_DIR/modules/gateway/scripts/migrate-before-rollout.py" \
+    --manifest "$1" --image "$2" --namespace adp-gateway \
+    || fail "Gateway schema migration failed; the previous release keeps serving"
+}
+
 # Helper: run a CodeBuild job (project must already exist via Terraform)
 # =============================================================================
 # Uses codebuild-run.sh which uploads source to a per-build-unique S3 key
@@ -957,6 +986,20 @@ PYENGINE
   # Gateway infra runs directly — no CodeBuild needed.
   cd "$ROOT_DIR/modules/gateway/infra"
   terraform init -backend-config="../../../environments/$ENVIRONMENT/modules/gateway-backend.tfvars" -input=false -reconfigure
+  # Chief-of-Staff flag parameters (#7197) were first set by an operator on dev;
+  # adopt any that already exist so the declared value takes over (#7892).
+  GATEWAY_ADOPT_VAR_FILE="../../../environments/$ENVIRONMENT/modules/gateway.tfvars"
+  [ "$UPDATE_MODE" = true ] && GATEWAY_ADOPT_VAR_FILE="$GATEWAY_UPDATE_VAR_FILE"
+  for pair in \
+    "aws_ssm_parameter.feature_chat=/adp/${ENVIRONMENT}/gateway/feature-chat" \
+    "aws_ssm_parameter.feature_assistant_ui=/adp/${ENVIRONMENT}/gateway/feature-assistant-ui" \
+    "aws_ssm_parameter.feature_crew_dashboard=/adp/${ENVIRONMENT}/gateway/feature-crew-dashboard" \
+    "aws_ssm_parameter.crew_proxy_enabled=/adp/${ENVIRONMENT}/gateway/crew-proxy-enabled" \
+    "aws_ssm_parameter.chat_authority_worker_images=/adp/${ENVIRONMENT}/gateway/chat-authority-worker-images"; do
+    tf_adopt_existing "${pair%%=*}" "${pair#*=}" \
+      aws ssm get-parameter --name "${pair#*=}" --region "$AWS_REGION" \
+      -- -var-file="$GATEWAY_ADOPT_VAR_FILE" -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST"
+  done
   # Issue #3789: enable_webhook_secrets_kms_grant removed — the CMK now lives in
   # platform infra (applied Step 2) so the gateway grant is unconditional.
   if [ "$UPDATE_MODE" = true ]; then
@@ -1225,6 +1268,17 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   ADP_MODEL_ROOT_BINDINGS_SED=$(printf '%s' "$ADP_MODEL_ROOT_BINDINGS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" bindings)
   ADP_ARC_MODEL_BINDINGS_RAW=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/arc-model-bindings" "[]")
   ADP_ARC_MODEL_BINDINGS_SED=$(printf '%s' "$ADP_ARC_MODEL_BINDINGS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" bindings)
+  # Chat intake, chat queues and tools-plane identities (parity with
+  # gateway-deploy.yml; the SSM parameters are published by the agent-factory
+  # and tools stacks). Empty values leave the corresponding surface disabled.
+  ADP_TOOLS_GATEWAY_ROLE_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/target-role-arn" "")
+  ADP_TOOLS_FACADE_ROLE_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/caller-role-arn" "")
+  ADP_TOOLS_ASSERTION_KEY_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/assertion-signing-key-arn" "")
+  BG_INTAKE_SESSIONS_TABLE=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/sessions-table" "adp-${ENVIRONMENT}-agent-gateway-sessions")
+  ADP_CHAT_RESPONSE_QUEUE_URL=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/response-queue-url" "")
+  ADP_CHAT_INPUT_QUEUE_URL=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/chat-input-queue-url" "")
+  BG_INTAKE_CONTEXT_TABLE=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/context-table" "adp-${ENVIRONMENT}-chat-context")
+  BG_INTAKE_INGEST_FUNCTION=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/ingest-function" "adp-${ENVIRONMENT}-agent-gateway-ingest")
   ADP_CHAT_WORKER_IMAGE_DIGESTS_RAW=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/chat-authority-worker-images" "")
   ADP_CHAT_WORKER_IMAGE_DIGESTS_SED=$(printf '%s' "$ADP_CHAT_WORKER_IMAGE_DIGESTS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" images)
   AGENT_AUTHORITY_KEY_ID=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-key-id" "disabled")
@@ -1274,6 +1328,14 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
       -e "s|__ADP_WORK_CLAIM_PRODUCER_ROLES__|${ADP_WORK_CLAIM_PRODUCER_ROLES}|g" \
       -e "s|__AGENT_AUTHORITY_TABLE__|${AGENT_AUTHORITY_TABLE}|g" \
       -e "s|__WEBHOOK_EVENTS_TABLE__|${WEBHOOK_EVENTS_TABLE}|g" \
+      -e "s|__ADP_TOOLS_GATEWAY_ROLE_ARN__|${ADP_TOOLS_GATEWAY_ROLE_ARN}|g" \
+      -e "s|__ADP_TOOLS_FACADE_ROLE_ARN__|${ADP_TOOLS_FACADE_ROLE_ARN}|g" \
+      -e "s|__ADP_TOOLS_ASSERTION_KEY_ARN__|${ADP_TOOLS_ASSERTION_KEY_ARN}|g" \
+      -e "s|__BG_INTAKE_SESSIONS_TABLE__|${BG_INTAKE_SESSIONS_TABLE}|g" \
+      -e "s|__ADP_CHAT_RESPONSE_QUEUE_URL__|${ADP_CHAT_RESPONSE_QUEUE_URL}|g" \
+      -e "s|__ADP_CHAT_INPUT_QUEUE_URL__|${ADP_CHAT_INPUT_QUEUE_URL}|g" \
+      -e "s|__BG_INTAKE_CONTEXT_TABLE__|${BG_INTAKE_CONTEXT_TABLE}|g" \
+      -e "s|__BG_INTAKE_INGEST_FUNCTION__|${BG_INTAKE_INGEST_FUNCTION}|g" \
       -e "s|__ADP_TASK_API_ADMISSION_ENABLED__|${ADP_TASK_API_ADMISSION_ENABLED}|g" \
       -e "s|__ADP_TASK_API_READ_ENABLED__|${ADP_TASK_API_READ_ENABLED}|g" \
       -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
@@ -1340,7 +1402,8 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   if [ "$CREW_DASHBOARD_ORIGIN" = "None" ]; then CREW_DASHBOARD_ORIGIN=""; fi
   GATEWAY_DEPLOYMENT_REPLICAS=$(gateway_deployment_replicas "$UPDATE_MODE") \
     || fail "Cannot read gateway replica count; refusing to reset upgrade capacity"
-  DEPLOYMENT_APPLY_RESULT=$(sed -e "s|^  replicas: .*|  replicas: ${GATEWAY_DEPLOYMENT_REPLICAS}|" \
+  RENDERED_DEPLOYMENT=$(mktemp "${TMPDIR:-/tmp}/adp-gateway-deployment.XXXXXX.yaml")
+  sed -e "s|^  replicas: .*|  replicas: ${GATEWAY_DEPLOYMENT_REPLICAS}|" \
       -e "s|__FEATURE_ORCHESTRATION_ENGINE_ENABLED__|${FEATURE_ORCHESTRATION_ENGINE_ENABLED}|g" \
       -e "s|__FEATURE_KNOWLEDGE_ENABLED__|${FEATURE_KNOWLEDGE_ENABLED}|g" \
       -e "s|__FEATURE_INDEXING_ENABLED__|${FEATURE_INDEXING_ENABLED}|g" \
@@ -1355,7 +1418,12 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
       -e "s|__CREW_PROXY_ENABLED__|${CREW_PROXY_ENABLED}|g" \
       -e "s|__CREW_DASHBOARD_ORIGIN__|${CREW_DASHBOARD_ORIGIN}|g" \
       -e "s|REPLACE_WITH_GATEWAY_IMAGE|${GATEWAY_IMAGE}|g" \
-      k8s/deployment.yaml | kubectl apply -f - -n adp-gateway)
+      k8s/deployment.yaml > "$RENDERED_DEPLOYMENT"
+  # Schema migration runs against the release image before the pod template
+  # changes (parity with gateway-deploy.yml); the Job is pinned to the same digest.
+  migrate_gateway_before_rollout "$RENDERED_DEPLOYMENT" "$GATEWAY_IMAGE"
+  DEPLOYMENT_APPLY_RESULT=$(kubectl apply -f "$RENDERED_DEPLOYMENT" -n adp-gateway)
+  rm -f "$RENDERED_DEPLOYMENT"
   echo "$DEPLOYMENT_APPLY_RESULT"
 
   if [ "$UPDATE_MODE" = true ]; then
@@ -1708,6 +1776,15 @@ EOF
     FACTORY_VAR_FILE="$UPGRADE_RUN_DIR/agent-factory.tfvars.json"
   fi
   terraform init -backend-config="$BACKEND_FILE" -input=false
+  # The runtime verifier Role in adp-gateway was granted live on dev before it was
+  # declared (#7870/#7892); adopt it so the apply converges instead of conflicting.
+  FACTORY_ADOPT_VAR_FILE=terraform.tfvars
+  [ "$UPDATE_MODE" = true ] && FACTORY_ADOPT_VAR_FILE="$FACTORY_VAR_FILE"
+  for kind in role role_binding; do
+    tf_adopt_existing "kubernetes_${kind}.runtime_verifier" "adp-gateway/adp-runtime-verifier" \
+      kubectl get "${kind/_/}" adp-runtime-verifier -n adp-gateway \
+      -- -var-file="$FACTORY_ADOPT_VAR_FILE"
+  done
   # Publish the unavailable-chat ingress before retiring the old identity. The
   # helper preserves only observed grants, and never starts delegated chat.
   export ADP_CHAT_RETIREMENT_DIR="${UPGRADE_RUN_DIR:-$(mktemp -d)}"
@@ -1891,8 +1968,11 @@ EOF
     ok "Agent-context infrastructure deployed"
   fi
 
-  # Deploy k8s manifests
+  # Deploy k8s manifests. deploy.sh renders ${ENVIRONMENT} into the runtime
+  # verifier RoleBinding group (adp:runtime-verifier-<env>); without the export
+  # a non-dev environment would bind the dev group.
   cd "$ROOT_DIR/modules/agent-context"
+  export ENVIRONMENT
   if [ "$UPDATE_MODE" = true ]; then
     bash deploy.sh --skip-terraform
   else

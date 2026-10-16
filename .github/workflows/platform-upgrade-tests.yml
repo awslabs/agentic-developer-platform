@@ -50,6 +50,11 @@ on:
       - 'platform/scripts/deploy-checkpoints.*'
       - 'platform/scripts/tfvars-account-check.py'
       - 'platform/scripts/tests/test_deployment_recovery.py'
+      - 'platform/scripts/tests/test_gateway_deployment_render.py'
+      - 'platform/scripts/tests/test_self_managed_parity.py'
+      - 'platform/scripts/tests/test-configmap-render-parity.sh'
+      - 'platform/infra/runtime-verifier-access.tf'
+      - 'modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh'
       - 'platform/scripts/prepare-backends.py'
       - 'platform/scripts/tests/test_upgrade*.py'
       - 'platform/scripts/tests/test_update_safety.py'
@@ -127,6 +132,11 @@ on:
       - 'platform/scripts/deploy-checkpoints.*'
       - 'platform/scripts/tfvars-account-check.py'
       - 'platform/scripts/tests/test_deployment_recovery.py'
+      - 'platform/scripts/tests/test_gateway_deployment_render.py'
+      - 'platform/scripts/tests/test_self_managed_parity.py'
+      - 'platform/scripts/tests/test-configmap-render-parity.sh'
+      - 'platform/infra/runtime-verifier-access.tf'
+      - 'modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh'
       - 'platform/scripts/prepare-backends.py'
       - 'platform/scripts/tests/test_upgrade*.py'
       - 'platform/scripts/tests/test_update_safety.py'
@@ -255,6 +265,9 @@ jobs:
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_engine_release.py -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_deployment_render.py -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_self_managed_parity.py -v
+      - run: bash platform/scripts/tests/test-configmap-render-parity.sh
       - run: terraform init -backend=false -input=false
         working-directory: platform/infra/modules/eks
       - run: terraform test -no-color -filter=tests/legacy_bootstrap_admin.tftest.hcl -filter=tests/endpoint_access.tftest.hcl

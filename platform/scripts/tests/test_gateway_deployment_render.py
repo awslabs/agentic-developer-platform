@@ -20,14 +20,23 @@ class DeploymentRenderTests(unittest.TestCase):
                            GATEWAY_IMAGE="example.test/adp-gateway:release-sha",
                            PERSONA_MODEL_MAPPING_ENABLED="false")
                 prefix = '''set -euo pipefail
+UPDATE_MODE=false
 _get_ssm() { echo "$TEST_FLAG"; }
-kubectl() { cat; }
+fail() { echo "$*" >&2; exit 1; }
+gateway_deployment_replicas() { echo 2; }
+kubectl() { shift; shift; cat "$1"; }
+migrate_gateway_before_rollout() { printf 'MIGRATED manifest=%s image=%s\\n' "$1" "$2"; cat "$1" >&2; }
 '''
                 result = subprocess.run(["/bin/bash", "-c", prefix + block],
                                         cwd=ROOT / "modules/gateway", env=env,
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotRegex(result.stdout, r'__[A-Z_]+__|REPLACE_WITH_GATEWAY_IMAGE')
+                # The schema migration runs on the rendered manifest with the release image
+                # before the Deployment is applied (parity with gateway-deploy.yml).
+                self.assertRegex(result.stdout, r'MIGRATED manifest=\S+ image=example.test/adp-gateway:release-sha')
+                self.assertLess(result.stdout.index("MIGRATED"), result.stdout.index("image: example.test"))
+                self.assertIn("image: example.test/adp-gateway:release-sha", result.stderr)
                 self.assertIn("image: example.test/adp-gateway:release-sha", result.stdout)
                 for flag in ("FEATURE_ORCHESTRATION_ENGINE_ENABLED",
                              "FEATURE_AGENT_CONTROL_ENABLED", "FEATURE_AGENT_EXPLANATIONS_ENABLED", "FEATURE_NEW_UI_ENABLED"):

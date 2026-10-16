@@ -33,6 +33,7 @@ python3() {
   command python3 "$@"
 }
 terraform_update_apply() { echo "plan $1" >> "$CALLS"; }
+tf_adopt_existing() { :; }
 terraform() {
   if [ "$1" = console ]; then echo "$INTAKE_MANAGED_TEST"; fi
   if [ "$1" = output ]; then echo value; fi

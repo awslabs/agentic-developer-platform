@@ -139,6 +139,7 @@ terraform() { echo init >> "$CALLS"; }
 bash() { :; }
 gateway_alb_vars() { GATEWAY_ALB_ARGS=(-var preserved-albs); }
 terraform_update_apply() { printf '%s\\n' "$*" >> "$CALLS"; }
+tf_adopt_existing() { :; }
 '''
         for failure in (False, True):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:

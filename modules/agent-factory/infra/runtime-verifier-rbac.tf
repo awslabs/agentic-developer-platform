@@ -1,6 +1,6 @@
 # Read-only runtime verification of the tools facade by the orchestration engine's
 # connection role (EKS access-entry group adp:runtime-verifier-<env>, declared in
-# platform/automation-infra/runtime-verifier-access.tf). The verifier reads the
+# platform/infra/runtime-verifier-access.tf). The verifier reads the
 # Deployment, its ReplicaSets, Pods and Service and probes /health through the API
 # server's scoped service proxy. Granted live on dev 2026-10-15 (#7870); the
 # gateway-deploy workflow cannot apply it (its role may not grant services/proxy),

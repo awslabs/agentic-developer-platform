@@ -285,6 +285,13 @@ def harness(tmp_path):
         root / "modules" / "gateway" / "scripts" / "pricing-rollout.py",
         "#!/usr/bin/env python3\nraise SystemExit(0)\n",
     )
+    # migrate-before-rollout.py runs the schema migration Job before the gateway
+    # Deployment is applied (parity with gateway-deploy.yml, #7898); it is invoked the
+    # same way, so the file itself has to exist.
+    _write_exec(
+        root / "modules" / "gateway" / "scripts" / "migrate-before-rollout.py",
+        "#!/usr/bin/env python3\nprint('STUB-MIGRATE-BEFORE-ROLLOUT')\n",
+    )
 
     # The gateway and agent-factory deploy phases `sed` k8s manifests and pipe the result
     # into kubectl. `sed` is a real binary here — stubbing it would break the script's own

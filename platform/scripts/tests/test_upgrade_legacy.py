@@ -268,6 +268,7 @@ ok() { :; }
 fail() { exit 1; }
 aws() { return 0; }
 gateway_alb_vars() { GATEWAY_ALB_ARGS=(-var internal_alb_arn=cached-alb); }
+tf_adopt_existing() { :; }
 python3() { :; }
 prepare_gateway_image() {
   echo build >> "$CALLS"
@@ -323,6 +324,7 @@ terraform() { echo init >> "$CALLS"; }
 bash() { :; }
 gateway_alb_vars() { GATEWAY_ALB_ARGS=(); }
 terraform_update_apply() { echo "plan $*" >> "$CALLS"; }
+tf_adopt_existing() { :; }
 '''
         for discovery, original_missing, build_fail, expected in (
                 ('MISSING', True, False, True), ('MISSING', False, False, False),
