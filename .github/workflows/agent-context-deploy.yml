@@ -56,9 +56,13 @@ on:
         default: ''
         type: string
       environment:
+        # Declared default = the value the job resolves to. The engine's correlated-context
+        # identity check compares the inputs a run recorded with the workflow's declared
+        # defaults, so an empty default here while the job used 'dev' refused every
+        # Knowledge Door receipt (#7829). The manifest entry admits only 'dev'.
         description: 'Deployment environment (dev/staging/prod). Overrides config.'
         required: false
-        default: ''
+        default: 'dev'
         type: string
       skip_litellm_verify:
         description: 'Skip LiteLLM endpoint verification (faster, for re-deploys)'
