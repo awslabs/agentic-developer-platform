@@ -1042,10 +1042,16 @@ class TestShippedManifest:
         assert entry.verification_adapter == "door-identity-verification"
 
     def test_no_other_runtime_entry_is_enabled(self):
-        """The dev grant covers exactly four entries; it must not widen silently."""
+        """Runtime grants remain explicit, including the temporary flow-read rollout."""
         manifest = load_packaged_manifest()
         enabled = sorted(e.entry_id for e in manifest.entries if e.status is EntryStatus.ENABLED and not e.docs_only)
-        assert enabled == ["adp-dev-knowledge-door", "adp-dev-tools-facade", "adp-dev-tools-interceptor", "adp-dev-tools-platform"]
+        assert enabled == [
+            "adp-dev-flow-read-performance",
+            "adp-dev-knowledge-door",
+            "adp-dev-tools-facade",
+            "adp-dev-tools-interceptor",
+            "adp-dev-tools-platform",
+        ]
 
     def test_unpinned_workflow_can_only_be_recorded_as_unresolved(self):
         pending = WorkflowRef(path=".github/workflows/tools-platform-deploy.yml", definition_revision=None)
@@ -1078,3 +1084,18 @@ def test_chat_worker_crew_paths_resolve_to_one_blocked_deployment():
         resolved_workflow_revision=entry.workflow.definition_revision,
     )
     assert resolution.block.code == TargetBlockCode.TARGET_UNRESOLVED
+
+
+def test_flow_read_rollout_is_pinned_to_the_verified_connection_and_dev_surface():
+    manifest = load_packaged_manifest()
+    entry = next(e for e in manifest.entries if e.entry_id == "adp-dev-flow-read-performance")
+    assert entry.status is EntryStatus.ENABLED
+    assert entry.connection_id == "4d766267-1968-4a8c-a12b-ee42f1020089"
+    assert set(entry.component_selectors) == {"gateway-backend", "gateway-frontend"}
+    assert entry.resource_kind == "eks-namespace"
+    assert entry.resource_id == "adp-dev-eks-cluster/adp-gateway"
+    assert entry.artifact_revision == entry.workflow.definition_revision == "f3ff43916bc2be9d957acd1da7912dd2270bd677"
+    assert entry.workflow.path == ".github/workflows/gateway-deploy.yml"
+    assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
+    assert entry.verification_adapter == "gateway-health-verification"
+    assert entry.rollback_adapter == "gateway-revision-rollback"
