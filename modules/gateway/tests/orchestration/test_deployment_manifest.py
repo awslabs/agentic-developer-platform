@@ -1035,8 +1035,8 @@ class TestShippedManifest:
         # except tools-facade and as door_release_evidence.py publishes (#7829).
         assert (entry.resource_kind, entry.resource_id) == ("eks-namespace", "adp-dev-eks-cluster/agent-context")
         assert entry.workflow.path == ".github/workflows/agent-context-deploy.yml"
-        assert entry.workflow.definition_revision == "df11ca52569db92384653cf520563b0d2866fdbb"
-        assert entry.artifact_revision == "df11ca52569db92384653cf520563b0d2866fdbb"
+        assert entry.workflow.definition_revision == "0fe14cc01be22a3fbe72f00086bc25e4ed72da8c"
+        assert entry.artifact_revision == "0fe14cc01be22a3fbe72f00086bc25e4ed72da8c"
         assert entry.workflow.allowed_inputs["environment"] == frozenset({"dev"})
         assert entry.workflow.allowed_inputs["customer_account_id"] == frozenset({"879318057152"})
         assert entry.verification_adapter == "door-identity-verification"
