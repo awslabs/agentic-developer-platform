@@ -1,0 +1,374 @@
+{
+  "version": 2,
+  "issue": 7775,
+  "updated_at": "2026-10-16T21:19:54.931Z",
+  "node_address": "delivery-flow-performance-7771-v2/epic-7771/integration/decision-projection",
+  "flow_id": "48b2733b-2439-435e-9ec0-0aee526d5c16",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Read only current decision evidence for each flow node",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P2",
+      "title": "Preserve attempts, event ordering and clearing behavior",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Preserve tenant isolation and historical audit behavior",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Make the long-history scenario reproducible",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Keep integration checks compatible with projection reads",
+      "status": "done",
+      "taskIds": [
+        "CI-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Select bounded current decision evidence with a tenant-scoped PostgreSQL projection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/decision_projection.py",
+        "modules/gateway/src/orchestration/repository.py",
+        "modules/gateway/alembic/versions/104_decision_display_projection.py"
+      ],
+      "note": "Prior verified implementation retained unchanged; this batch repairs integration-test compatibility.",
+      "planStep": {
+        "id": "P1",
+        "title": "Read only current decision evidence for each flow node"
+      },
+      "commits": [
+        "3be3773"
+      ],
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 2,
+      "checkpoint_note": "Prior verified implementation retained unchanged; this batch repairs integration-test compatibility."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Use the shared projection in graph and stall reads instead of two full-ledger scans",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Prior verified graph/stall integration retained. Human-gate graph tests now pass with the production migration installed in their fixture.",
+      "planStep": {
+        "id": "P1",
+        "title": "Read only current decision evidence for each flow node"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified graph/stall integration retained. Human-gate graph tests now pass with the production migration installed in their fixture."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run PostgreSQL 65,000-decision graph fixture with SQL trace, row bounds and EXPLAIN",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_decision_projection.py"
+      ],
+      "note": "Prior verified long-history, statement/row-bound, and comparative-plan results retained; no new acceptance claim is inferred from CI status.",
+      "planStep": {
+        "id": "P1",
+        "title": "Read only current decision evidence for each flow node"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified long-history, statement/row-bound, and comparative-plan results retained; no new acceptance claim is inferred from CI status."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Qualify legacy text payloads safely before ranking without changing parsing semantics",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/decision_payload_qualification.sql",
+        "modules/gateway/src/orchestration/decision_sqlite.py",
+        "docs/performance/delivery-flow-performance-7771/decision-parser-amendment.md"
+      ],
+      "note": "Previously verified PostgreSQL qualification and SQLite runtime predicates remain unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve attempts, event ordering and clearing behavior"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Previously verified PostgreSQL qualification and SQLite runtime predicates remain unchanged."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Select nine event categories, two clearers and independent result observation time",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/decision_projection.py",
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Prior verified selection and reduction semantics retained without changes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve attempts, event ordering and clearing behavior"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified selection and reduction semantics retained without changes."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Share qualified dispatch selection with the activity endpoint",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py",
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Previously verified activity integration and dispatch-only SQLite behavior retained unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve attempts, event ordering and clearing behavior"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Previously verified activity integration and dispatch-only SQLite behavior retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run PostgreSQL parser-parity fixtures for malformed, duplicate, numeric and nonstandard JSON",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_decision_payload_qualification.py"
+      ],
+      "note": "Prior parser-parity and resource-boundary verification retained; parser code was not changed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve attempts, event ordering and clearing behavior"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Prior parser-parity and resource-boundary verification retained; parser code was not changed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run integration matrix for same-time ties, attempts, setters and clearers",
+      "status": "done",
+      "covers": [
+        "AC-02-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_decision_projection.py",
+        "modules/gateway/tests/orchestration/test_decision_payload_qualification.py",
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Prior verified projection matrix retained. This repair changes schema setup and the method guard, not event semantics.",
+      "planStep": {
+        "id": "P2",
+        "title": "Preserve attempts, event ordering and clearing behavior"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified projection matrix retained. This repair changes schema setup and the method guard, not event semantics."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Keep projection tenant-scoped and preserve the full audit/history ledger",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/decision_projection.py",
+        "modules/gateway/src/orchestration/decision_sqlite.py",
+        "modules/gateway/src/orchestration/repository.py"
+      ],
+      "note": "Prior tenant/history and SQLite-runtime verification retained. Repository mutation protections remain intact; the exact allowlist now includes the read-only projection method.",
+      "planStep": {
+        "id": "P3",
+        "title": "Preserve tenant isolation and historical audit behavior"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Prior tenant/history and SQLite-runtime verification retained. Repository mutation protections remain intact; the exact allowlist now includes the read-only projection method."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run tenant/missing-flow and audit-history regression fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_decision_projection.py",
+        "modules/gateway/tests/migrations/test_104_decision_display_projection.py"
+      ],
+      "note": "Prior tenant/history, migration-recovery, and fresh-process SQLite results retained. Repository safeguards also passed in this batch's focused verification.",
+      "planStep": {
+        "id": "P3",
+        "title": "Preserve tenant isolation and historical audit behavior"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Prior tenant/history, migration-recovery, and fresh-process SQLite results retained. Repository safeguards also passed in this batch's focused verification."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide deterministic owned long-history graph fixture without starting workers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/orchestration/test_decision_projection.py",
+        "modules/gateway/tests/orchestration/decision_projection_fixture.py"
+      ],
+      "note": "Existing verified fixture retained; its production-migration helper is now reused by the PostgreSQL review fixture.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the long-history scenario reproducible"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Existing verified fixture retained; its production-migration helper is now reused by the PostgreSQL review fixture."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run deterministic long-history scenario through the real graph API",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_decision_projection.py",
+        "docs/performance/delivery-flow-performance-7771/evaluation-command-manifest.json"
+      ],
+      "note": "Prior verified scenario result retained. Live acceptance remains separate and was not performed.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make the long-history scenario reproducible"
+      },
+      "started_at": "2026-10-16T20:12:35.765Z",
+      "finished_at": "2026-10-16T20:12:35.765Z",
+      "run_id": "169ad206-c127-54cf-94c4-ee5b174e6a21",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified scenario result retained. Live acceptance remains separate and was not performed."
+    },
+    {
+      "id": "CI-t1",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Repair projection-related gateway integration test failures",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_models.py",
+        "modules/gateway/tests/orchestration/test_review_cycle.py"
+      ],
+      "note": "Mechanical repairs completed: exact read-method allowlist updated and real projection migration applied to the PostgreSQL fixture. All 85 focused tests passed. Full shard verification found only the separately reported inherited intake assertions and local packaging-stub environment failures; required CI is not claimed green.",
+      "planStep": {
+        "id": "P5",
+        "title": "Keep integration checks compatible with projection reads"
+      },
+      "started_at": "2026-10-16T21:19:54.931Z",
+      "finished_at": "2026-10-16T21:19:54.931Z",
+      "run_id": "657eec27-0f59-5145-a3be-8f73a8425324",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repairs completed: exact read-method allowlist updated and real projection migration applied to the PostgreSQL fixture. All 85 focused tests passed. Full shard verification found only the separately reported inherited intake assertions and local packaging-stub environment failures; required CI is not claimed green."
+    }
+  ]
+}

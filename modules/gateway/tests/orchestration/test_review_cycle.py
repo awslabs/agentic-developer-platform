@@ -38,6 +38,7 @@ from src.orchestration.run_reports import OrchestrationRunReport
 from src.shared.models.base import Base
 from tests.agentauth.test_human_dispatch import store  # noqa: F401
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
+from tests.orchestration.decision_projection_fixture import apply_migration
 
 HEAD = "a" * 40
 ORG = "cycle-org"
@@ -60,8 +61,10 @@ async def cycle(pg_url, store, monkeypatch, request):  # noqa: F811
         OrchestrationPullRequestBinding,
         OrchestrationRunReport,
     ]
-    async with engine.begin() as connection:
+    async with engine.connect() as connection:
         await connection.run_sync(lambda conn: Base.metadata.create_all(conn, tables=[model.__table__ for model in models]))
+        await connection.commit()
+        await connection.run_sync(apply_migration)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     now = datetime.now(UTC)
     delivery = getattr(request, "param", {}).get("delivery", False)

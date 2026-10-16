@@ -38,10 +38,46 @@ from src.shared.models.usage import UsageLog
 from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
 from tests.orchestration import test_pending_amendments as fixtures
 from tests.orchestration import test_read_api as activity_fixtures
+from tests.orchestration.decision_projection_fixture import apply_migration
 from tests.orchestration.flow_read_fixture import populate_flows
 from tests.orchestration.test_list_flows import app_with_router, seed_flow, seed_node, session  # noqa: F401
 from tests.orchestration.test_list_flows import client_for as sync_client_for
 from tests.orchestration.test_progress_projection import execution
+
+
+@pytest.mark.parametrize(
+    ("reason", "object_value", "waiver_keys", "integer_attempt"),
+    [
+        (None, True, False, False),
+        ("", True, False, False),
+        ("null", False, False, False),
+        ("true", False, False, False),
+        ("0", False, False, False),
+        ('"text"', False, False, False),
+        ("[]", False, False, False),
+        ('{"attempt": 1', False, False, False),
+        ('{"attempt": 01}', False, False, False),
+        ('{"reason": "x", "criterion_ids": [], "plan_version": 2}', True, True, False),
+        ('{"reason": "x", "criterion_ids": [], "plan_version": 2, "reason": "y"}', True, True, False),
+        ('{"reason": "x", "criterion_ids": []}', True, False, False),
+        ('{"attempt": true}', True, False, True),
+        ('{"attempt": 1.0}', True, False, False),
+        ('{"attempt": 1234567890123456789012345678901234567890}', True, False, True),
+        ('{"attempt": 1e400}', True, False, False),
+        ('{"attempt": NaN}', True, False, False),
+        ('{"attempt": Infinity}', True, False, False),
+        ('{"attempt": -Infinity}', True, False, False),
+        ('{"reason": "NaN", "criterion_ids": [], "plan_version": 2}', True, True, False),
+    ],
+)
+def test_decision_payload_python_qualification_oracle(reason, object_value, waiver_keys, integer_attempt):
+    try:
+        value = json.loads(reason or "{}")
+    except (ValueError, TypeError):
+        value = None
+    assert isinstance(value, dict) is object_value
+    assert (isinstance(value, dict) and all(key in value for key in ("reason", "criterion_ids", "plan_version"))) is waiver_keys
+    assert (isinstance(value, dict) and isinstance(value.get("attempt"), int)) is integer_attempt
 
 
 @asynccontextmanager
@@ -522,18 +558,20 @@ async def _assert_concurrent_amendment(engine, monkeypatch, *, separate_sqlite=F
 
 
 @pytest.fixture
-async def postgres_session():
+async def postgres_session(request):
     url = os.environ.get("ADP_TEST_POSTGRES_URL")
     if not url:
-        pytest.skip("requires an existing isolated PostgreSQL fixture supplied by the test owner")
+        url = to_async_url(request.getfixturevalue("pg_url"))
     if not url.startswith("postgresql+asyncpg://"):
         pytest.fail("ADP_TEST_POSTGRES_URL must select an isolated asyncpg PostgreSQL fixture")
     schema = f"adp_7772_{uuid4().hex}"
     engine = create_async_engine(url, connect_args={"server_settings": {"search_path": schema}})
     try:
-        async with engine.begin() as connection:
+        async with engine.connect() as connection:
             await connection.execute(text(f'CREATE SCHEMA "{schema}"'))
             await connection.run_sync(Base.metadata.create_all)
+            await connection.commit()
+            await connection.run_sync(apply_migration)
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
             yield db
     finally:
@@ -993,7 +1031,7 @@ async def test_current_binding_uses_latest_qualifying_dispatch_and_attempt(activ
     statements = []
 
     def count_decision_reads(_connection, _cursor, statement, _params, _context, _executemany):
-        if "orchestration_decisions" in statement and statement.lstrip().startswith("SELECT"):
+        if "orchestration_decisions" in statement and statement.lstrip().startswith(("SELECT", "WITH")):
             statements.append(statement)
 
     event.listen(activity_session.bind.sync_engine, "before_cursor_execute", count_decision_reads)
@@ -1013,7 +1051,7 @@ async def test_current_binding_uses_latest_qualifying_dispatch_and_attempt(activ
 
 
 @pytest.mark.asyncio
-async def test_current_binding_overflow_and_expired_deadline_fail_closed(activity_session):
+async def test_current_binding_long_history_and_expired_deadline(activity_session):
     import time
     from datetime import UTC, datetime
 
@@ -1041,10 +1079,15 @@ async def test_current_binding_overflow_and_expired_deadline_fail_closed(activit
         for number in range(1001)
     ]
     await activity_session.execute(insert(OrchestrationDecision.__table__), records)
-    for deadline in (time.monotonic() + 3, time.monotonic() - 1):
-        with pytest.raises(HTTPException) as error:
-            await _current_story_bindings(db=activity_session, org_id=activity_fixtures.ORG_A, flow_id=flow.id, nodes=[node], deadline=deadline)
-        assert error.value.status_code == 503
+    bindings = await _current_story_bindings(
+        db=activity_session, org_id=activity_fixtures.ORG_A, flow_id=flow.id, nodes=[node], deadline=time.monotonic() + 3
+    )
+    assert bindings == {node.id: "old"}
+    with pytest.raises(HTTPException) as error:
+        await _current_story_bindings(
+            db=activity_session, org_id=activity_fixtures.ORG_A, flow_id=flow.id, nodes=[node], deadline=time.monotonic() - 1
+        )
+    assert error.value.status_code == 503
 
 
 @pytest.mark.asyncio
@@ -1140,7 +1183,7 @@ async def test_activity_rejects_invalid_or_foreign_selection_before_provider(act
 
 
 @pytest.mark.asyncio
-async def test_activity_overflow_fails_without_provider_reads(activity_session, activity_app_with_router, monkeypatch):
+async def test_activity_long_history_uses_current_dispatch(activity_session, activity_app_with_router, monkeypatch):
     from datetime import UTC, datetime
     from unittest.mock import AsyncMock
 
@@ -1166,13 +1209,14 @@ async def test_activity_overflow_fails_without_provider_reads(activity_session, 
         for number in range(1001)
     ]
     await activity_session.execute(insert(OrchestrationDecision.__table__), rows)
-    loader = AsyncMock()
+    loader = AsyncMock(return_value={})
     monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
     response = activity_fixtures.client_for(activity_app_with_router).get(
         f"{activity_fixtures.route(flow.id)}/activity", params={"node_ids": node.id}
     )
-    assert response.status_code == 503, response.text
-    loader.assert_not_awaited()
+    assert response.status_code == 200, response.text
+    loader.assert_awaited_once()
+    assert loader.call_args.kwargs["run_ids"] == ["run-1"]
 
 
 @pytest.mark.asyncio

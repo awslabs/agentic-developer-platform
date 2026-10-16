@@ -101,7 +101,7 @@ from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_execution_view
 from src.orchestration.executor_read import OperationsExecutorSummary, load_operations_executor_summaries
 from src.orchestration.flow_controls import router as flow_controls_router
-from src.orchestration.models import DecisionKind, NodeState, OrchestrationDecision, OrchestrationNode
+from src.orchestration.models import DecisionKind, NodeState, OrchestrationNode
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
 from src.orchestration.plan_lineage import PlanLineageResolver
 from src.orchestration.policy_admission import load_in_force_policy
@@ -973,23 +973,10 @@ def _flow_cost_response(flow_id: str, aggregate: AggregateCost) -> FlowCostRespo
     )
 
 
-async def _stalled_node_ids(repo: OrchestrationRepository, *, org_id: str, flow_id: str) -> set[str]:
-    """Node ids whose latest stall-or-halt decision was a **stall**.
-
-    Why this is needed at all: stall detection transitions a stalled node to
-    `failed`, not to a state of its own (`stall.py`), while halting moves it to
-    `halted`. So `halted` is readable from `state` but "stalled" is not — a stalled
-    node and a node whose work simply failed are indistinguishable by state, and
-    AC-3 requires the view to distinguish them.
-
-    Latest-wins rather than any-match: a node that stalled, was resumed, and then
-    halted must not still read as stalled. `list_decisions` returns in `created_at`
-    order, so the last of the two kinds seen for a node is the current one.
-    Decisions are append-only, which is what makes this reduction sound — no row
-    is ever rewritten behind it.
-    """
+def _stalled_node_ids(decisions) -> set[str]:
+    """Reduce the shared, timestamp/ID-ordered current-display evidence."""
     latest: dict[str, str] = {}
-    for decision in await repo.list_decisions(org_id=org_id, flow_id=flow_id):
+    for decision in decisions:
         if decision.node_id and decision.kind in (DecisionKind.NODE_STALLED.value, DecisionKind.NODE_HALTED.value):
             latest[decision.node_id] = decision.kind
     return {node_id for node_id, kind in latest.items() if kind == DecisionKind.NODE_STALLED.value}
@@ -1534,35 +1521,20 @@ async def _current_story_bindings(
     if time.monotonic() >= deadline:
         raise HTTPException(status_code=503, detail="story activity binding unavailable")
 
-    tie_order = OrchestrationDecision.id
-    if db.get_bind().dialect.name == "postgresql":
-        tie_order = tie_order.collate("C")
-    rows = (
-        await db.execute(
-            select(OrchestrationDecision.node_id, OrchestrationDecision.reason)
-            .where(
-                OrchestrationDecision.org_id == org_id,
-                OrchestrationDecision.flow_id == flow_id,
-                OrchestrationDecision.node_id.in_([node.id for node in nodes]),
-                OrchestrationDecision.kind == DecisionKind.NODE_DISPATCHED.value,
-            )
-            .order_by(OrchestrationDecision.created_at.desc(), tie_order.desc())
-            .limit(1001)
-        )
-    ).all()
-    if time.monotonic() >= deadline or len(rows) > 1000:
+    rows = await OrchestrationRepository(db).display_decisions(
+        org_id=org_id, flow_id=flow_id, node_ids=[node.id for node in nodes], dispatch_only=True
+    )
+    if time.monotonic() >= deadline:
         raise HTTPException(status_code=503, detail="story activity binding unavailable")
 
     latest: dict[str, dict] = {}
-    for node_id, reason in rows:
-        if node_id in latest:
-            continue
+    for decision in rows:
         try:
-            detail = json.loads(reason or "{}")
+            detail = json.loads(decision.reason or "{}")
         except (TypeError, ValueError):
             continue
         if isinstance(detail, dict):
-            latest[node_id] = detail
+            latest[decision.node_id] = detail
 
     bindings = {}
     for node in nodes:
@@ -1704,7 +1676,8 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     display_metadata = await repo.display_metadata_for_flows(org_id=current_user.org_id, flow_ids=[flow.id])
     aggregate = await get_flow_cost(db, org_id=current_user.org_id, flow=flow, nodes=nodes)
     display_states = await repo.node_display_states(org_id=current_user.org_id, flow_id=flow.id)
-    stalled_node_ids = await _stalled_node_ids(repo, org_id=current_user.org_id, flow_id=flow.id)
+    decisions = await repo.display_decisions(org_id=current_user.org_id, flow_id=flow.id, node_ids=[node.id for node in nodes])
+    stalled_node_ids = _stalled_node_ids(decisions)
 
     # Only committed dispatch records can produce run links. Older attempts
     # remain in the decision log but must not masquerade as the current result.
@@ -1719,7 +1692,7 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     from .admission_diagnostics import ACTOR as ADMISSION_ACTOR
     from .admission_diagnostics import CONTRACT as ADMISSION_CONTRACT
 
-    for decision in await repo.list_decisions(org_id=current_user.org_id, flow_id=flow.id):
+    for decision in decisions:
         if decision.kind == "developer_retry_checked" and decision.actor_id == "system:developer-recovery" and decision.actor_kind == "service":
             try:
                 retry = json.loads(decision.reason or "{}")

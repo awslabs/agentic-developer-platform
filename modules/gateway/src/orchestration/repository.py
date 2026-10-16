@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.shared.models.base import utcnow
 
 from .cost import escape_like
+from .decision_projection import DisplayDecision, current_display_decisions
 from .display_state import DisplayState, FlowStatus, derive_flow_status
 from .models import (
     OrchestrationAcceptedPlan,
@@ -864,6 +865,9 @@ class OrchestrationRepository:
         self._session.add(decision)
         await self._session.flush()
         return decision
+
+    async def display_decisions(self, *, org_id: str, flow_id: str, node_ids: list[str], dispatch_only: bool = False) -> list[DisplayDecision]:
+        return await current_display_decisions(self._session, org_id=org_id, flow_id=flow_id, node_ids=node_ids, dispatch_only=dispatch_only)
 
     async def list_decisions(self, *, org_id: str, flow_id: str) -> list[OrchestrationDecision]:
         stmt = (

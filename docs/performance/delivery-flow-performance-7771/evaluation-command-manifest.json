@@ -2,6 +2,18 @@
   "schema_version": 2,
   "scope": "Story-scoped runnable evaluation commands; scenario identifiers are local to each story.",
   "stories": {
+    "7775": {
+      "issue": 7775,
+      "scope": "Owned local PostgreSQL 16 fixtures; no live service, inference or dispatch.",
+      "setup": "cd modules/gateway && uv sync --frozen --python 3.12 --extra dev",
+      "environment": "For local tests set AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true. The pg_url fixture creates and drops owned databases.",
+      "commands": {
+        "AC-01/SCN-01": "uv run --no-sync pytest -q -s tests/orchestration/test_decision_projection.py::test_graph_never_reads_full_ledger tests/orchestration/test_decision_projection.py::test_all_categories_bound_each_node",
+        "AC-02/MOD-018-F001-S005": "uv run --no-sync pytest -q tests/orchestration/test_decision_payload_qualification.py tests/orchestration/test_decision_projection.py::test_decision_scope_order_and_audit",
+        "AC-03/MOD-018-F001-S004": "uv run --no-sync pytest -q tests/orchestration/test_decision_projection.py::test_decision_scope_order_and_audit tests/migrations/test_104_decision_display_projection.py"
+      },
+      "limitations": "Commands run in modules/gateway. Parser and index tests require Python 3.12 dev dependencies. PostgreSQL skips are not acceptance; live rollout remains with story 7777. JUnit properties retain comparative synthetic plans and parser timings when an operator supplies a private --junitxml destination."
+    },
     "7772": {
       "issue": 7772,
       "scope": "Local gateway read-path regressions; no external fixture or service is provisioned.",
@@ -17,7 +29,7 @@
         "AC-02-postgres": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_postgres_lineage_refusals tests/orchestration/test_flow_read_performance.py::test_postgres_hop_boundaries tests/orchestration/test_flow_read_performance.py::test_postgres_candidate_overflow tests/orchestration/test_flow_read_performance.py::test_postgres_plan_receipt_overflow",
         "AC-03-postgres": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_postgres_concurrent_amendment_on_configured_fixture tests/orchestration/test_flow_read_performance.py::test_postgres_read_after_amendment tests/orchestration/test_flow_read_performance.py::test_postgres_list_filters"
       },
-      "limitations": "PostgreSQL selectors require ADP_TEST_POSTGRES_URL pointing at an already authorized isolated PostgreSQL test database with CREATE SCHEMA rights; they skip when unset. Each fixture creates and drops only its own temporary schema. Local SQLite WAL and mocked setup checks do not establish PostgreSQL acceptance."
+      "limitations": "PostgreSQL selectors use the Python 3.12 pg_url fixture by default. ADP_TEST_POSTGRES_URL may instead select an already authorized isolated PostgreSQL database with CREATE SCHEMA rights. Each fixture applies the projection migration and drops only its own temporary schema. Local SQLite WAL and mocked setup checks do not establish PostgreSQL acceptance."
     },
     "7774": {
       "issue": 7774,
@@ -93,7 +105,7 @@
           "pytest_selectors": [
             "modules/gateway/tests/orchestration/test_flow_read_performance.py::test_activity_scope_and_attempt",
             "modules/gateway/tests/orchestration/test_flow_read_performance.py::test_activity_rejects_invalid_or_foreign_selection_before_provider",
-            "modules/gateway/tests/orchestration/test_flow_read_performance.py::test_activity_overflow_fails_without_provider_reads",
+            "modules/gateway/tests/orchestration/test_flow_read_performance.py::test_activity_long_history_uses_current_dispatch",
             "modules/gateway/tests/orchestration/test_flow_read_performance.py::test_incomplete_activity_binding_starts_no_provider_reads",
             "modules/gateway/tests/orchestration/test_flow_read_performance.py::test_activity_requires_authenticated_user_before_provider"
           ],
