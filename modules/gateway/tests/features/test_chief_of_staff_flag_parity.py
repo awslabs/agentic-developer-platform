@@ -15,7 +15,10 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 DEPLOYMENT = REPO_ROOT / "modules/gateway/k8s/deployment.yaml"
 WORKFLOW = REPO_ROOT / ".github/workflows/gateway-deploy.yml"
 DEPLOY_ALL = REPO_ROOT / "platform/scripts/deploy-all.sh"
+CONFIGMAP = REPO_ROOT / "modules/gateway/k8s/configmap.yaml"
 INFRA = REPO_ROOT / "modules/gateway/infra/chief-of-staff-flags.tf"
+CREW_CHECKPOINTS_INFRA = REPO_ROOT / "modules/gateway/infra/crew-checkpoints.tf"
+AGENTCORE_MEMORY_INFRA = REPO_ROOT / "modules/gateway/infra/agentcore-memory.tf"
 DEV_TFVARS = REPO_ROOT / "environments/dev/modules/gateway.tfvars"
 
 FLAGS = {
@@ -48,6 +51,97 @@ def test_both_renderers_read_the_same_parameter_and_render_it(renderer, env_var)
 def test_gateway_infra_declares_the_parameter(parameter):
     """A new environment gets the parameter from Terraform, not from an operator's shell."""
     assert f'"/adp/${{var.environment}}/gateway/{parameter}"' in INFRA.read_text()
+
+
+# ConfigMap values behind the gateway-infra switches crew_dashboard_enabled /
+# crew_checkpoints_enabled (#7902) and agentcore_memory_enabled (#7901): env var ->
+# (SSM parameter, Terraform file that declares it). Flipping the switch and
+# re-running either renderer is all an operator does; nothing is edited by hand.
+CONFIGMAP_VALUES = {
+    "CREW_PROXY_KEEPALIVE_SECONDS": ("crew-proxy-keepalive-seconds", INFRA),
+    "CREW_PROXY_MAX_CONN_PER_USER": ("crew-proxy-max-conn-per-user", INFRA),
+    "ADP_CREW_CHECKPOINTS_ENABLED": ("crew-checkpoints-enabled", CREW_CHECKPOINTS_INFRA),
+    "ADP_CREW_CHECKPOINT_BUCKET": ("crew-checkpoint-bucket", CREW_CHECKPOINTS_INFRA),
+    "ADP_CREW_CHECKPOINT_RETENTION_SECONDS": ("crew-checkpoint-retention-seconds", CREW_CHECKPOINTS_INFRA),
+    "ADP_AGENTCORE_MEMORY_ID": ("agentcore-memory-id", AGENTCORE_MEMORY_INFRA),
+    "ADP_AGENTCORE_MEMORY_STRATEGY_ID": ("agentcore-memory-strategy-id", AGENTCORE_MEMORY_INFRA),
+    "ADP_AGENTCORE_MEMORY_REGION": ("agentcore-memory-region", AGENTCORE_MEMORY_INFRA),
+}
+
+MEMORY_ENV = ("ADP_AGENTCORE_MEMORY_ID", "ADP_AGENTCORE_MEMORY_STRATEGY_ID", "ADP_AGENTCORE_MEMORY_REGION", "ADP_AGENTCORE_NAMESPACE_KEY")
+
+
+@pytest.mark.parametrize("env_var", sorted(CONFIGMAP_VALUES))
+def test_configmap_carries_a_placeholder_for_each_switch_backed_value(env_var):
+    assert f'{env_var}: "__{env_var}__"' in CONFIGMAP.read_text()
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+@pytest.mark.parametrize("env_var", sorted(CONFIGMAP_VALUES))
+def test_both_renderers_read_the_same_parameter_into_the_configmap(renderer, env_var):
+    parameter, infra = CONFIGMAP_VALUES[env_var]
+    source = renderer.read_text()
+    getter = "get_ssm" if renderer is WORKFLOW else "_get_ssm"
+    assert f'{env_var}=$({getter} "/adp/${{ENVIRONMENT}}/gateway/{parameter}"' in source, f"{renderer.name} must read {parameter}"
+    assert f"s|__{env_var}__|${{{env_var}}}|g" in source, f"{renderer.name} must render __{env_var}__"
+    assert f'"/adp/${{var.environment}}/gateway/{parameter}"' in infra.read_text(), f"{infra.name} must declare {parameter}"
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+def test_both_renderers_apply_the_same_defaults_when_a_parameter_is_absent(renderer):
+    """Absent parameter => the code's own default (25 s, 20 connections, checkpoints off, 30 days)."""
+    source = renderer.read_text()
+    assert '/gateway/crew-proxy-keepalive-seconds" "25")' in source
+    assert '/gateway/crew-proxy-max-conn-per-user" "20")' in source
+    assert '/gateway/crew-checkpoints-enabled" "false")' in source
+    assert '/gateway/crew-checkpoint-bucket" "")' in source
+    assert '/gateway/crew-checkpoint-retention-seconds" "2592000")' in source
+    getter = "get_ssm" if renderer is WORKFLOW else "_get_ssm"
+    for env_var in MEMORY_ENV[:3]:
+        assert f'{env_var}=$({getter} "/adp/${{ENVIRONMENT}}/gateway/{CONFIGMAP_VALUES[env_var][0]}" "")' in source
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+def test_uvicorn_ws_ping_follows_the_keepalive_parameter_and_is_dropped_at_zero(renderer):
+    """The browser-hop ping is uvicorn's; 0 must unset it, not render "0" (a tight loop)."""
+    source = renderer.read_text()
+    getter = "get_ssm" if renderer is WORKFLOW else "_get_ssm"
+    assert f'UVICORN_WS_PING_INTERVAL=$({getter} "/adp/${{ENVIRONMENT}}/gateway/crew-proxy-keepalive-seconds" "25")' in source
+    assert "UVICORN_WS_PING_INTERVAL_SED='/^ *- name: UVICORN_WS_PING_INTERVAL$/{N;d;}'" in source
+    assert 'UVICORN_WS_PING_INTERVAL_SED="s|__UVICORN_WS_PING_INTERVAL__|${UVICORN_WS_PING_INTERVAL}|g"' in source
+    assert '-e "$UVICORN_WS_PING_INTERVAL_SED"' in source
+    active = [line.strip() for line in DEPLOYMENT.read_text().splitlines() if line.strip().startswith(("- name:", "value:"))]
+    assert active[active.index("- name: UVICORN_WS_PING_INTERVAL") + 1] == 'value: "__UVICORN_WS_PING_INTERVAL__"'
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+def test_namespace_key_is_decrypted_into_the_secret_and_a_partial_memory_target_is_refused(renderer):
+    """All four memory values together or none: a partial set is "memory target unconfigured"."""
+    source = renderer.read_text()
+    read = source.index('--name "/adp/${ENVIRONMENT}/gateway/agentcore-namespace-key"')
+    assert "--with-decryption" in source[read : read + 200]
+    assert "ADP_AGENTCORE_NAMESPACE_KEY=$(aws ssm get-parameter" in source
+    assert '--from-literal=agentcore-namespace-key="$ADP_AGENTCORE_NAMESPACE_KEY"' in source
+    assert "s|__ADP_AGENTCORE_NAMESPACE_KEY__|" not in source, "the namespace key never goes through the ConfigMap sed chain"
+    for env_var in MEMORY_ENV:
+        assert f"for {'name' if renderer is WORKFLOW else '_name'} in {' '.join(MEMORY_ENV)}; do" in source, env_var
+    assert '-ne 0 ] && [ "$' in source and '" -ne 4 ]; then' in source
+    assert "AgentCore memory is partially configured" in source
+    assert "differs from the gateway region" in source
+    configmap = CONFIGMAP.read_text()
+    assert "ADP_AGENTCORE_NAMESPACE_KEY:" not in configmap
+
+
+def test_dev_tfvars_arms_only_the_switches_the_owner_turned_on():
+    """Dev enables the Crew dashboard in code (#7938, owner go 2026-10-16); checkpoints and
+    memory stay documented but commented until the operator flips them."""
+    source = DEV_TFVARS.read_text()
+    active = [line.strip() for line in source.splitlines() if not line.lstrip().startswith("#")]
+    assert any(line.startswith("crew_dashboard_enabled") and line.endswith("true") for line in active)
+    assert any(line.startswith("crew_dashboard_edge") and line.endswith('"cloudfront"') for line in active)
+    for switch in ("crew_checkpoints_enabled", "agentcore_memory_enabled"):
+        assert f"# {switch} = true" in source, switch
+        assert not any(line.startswith(f"{switch} ") for line in active), f"{switch} must stay commented"
 
 
 def test_dev_turns_chat_and_assistant_on_in_tfvars_not_by_hand():

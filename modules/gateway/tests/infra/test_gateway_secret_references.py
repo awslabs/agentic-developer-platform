@@ -48,6 +48,10 @@ REQUIRED_SECRET_ENV = {
     # Issue #5656: separated from BG_TOKEN_SECRET_KEY so the identity-linking and
     # session purposes are independently rotatable.
     "BG_MAGIC_LINK_SECRET": "magic-link-secret",
+    # Issue #7901: HMAC key deriving each owner's AgentCore memory namespace. SSM
+    # SecureString, read with --with-decryption by both renderers; a leaked key
+    # would let anyone address another owner's namespace.
+    "ADP_AGENTCORE_NAMESPACE_KEY": "agentcore-namespace-key",
 }
 
 SECRET_NAME = "bedrockgateway-secrets"

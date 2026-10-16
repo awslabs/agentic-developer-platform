@@ -258,6 +258,19 @@ spec:
                   name: bedrockgateway-secrets
                   key: magic-link-secret
                   optional: true
+            # Shared AgentCore user memory namespace key (#7901, code #7210): the
+            # HMAC key that derives each owner's memory namespace. Terraform writes
+            # it as SSM SecureString /adp/<env>/gateway/agentcore-namespace-key;
+            # both renderers read it with --with-decryption into the
+            # bedrockgateway-secrets Secret. Never the ConfigMap, never an inline
+            # value. Optional so an environment with agentcore_memory_enabled off
+            # still starts (all four memory variables empty => memory disabled).
+            - name: ADP_AGENTCORE_NAMESPACE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: bedrockgateway-secrets
+                  key: agentcore-namespace-key
+                  optional: true
             # GitHub App private key — used by the connections "Link GitHub"
             # install-callback to fetch installation metadata (GitHubAppClient).
             # Slug + App ID come from the configmap (BG_GITHUB_APP_SLUG /
@@ -305,6 +318,16 @@ spec:
               value: "__CREW_PROXY_ENABLED__"
             - name: CREW_DASHBOARD_ORIGIN
               value: "__CREW_DASHBOARD_ORIGIN__"
+            # Browser-hop WebSocket ping for proxied Crew streams (#7902). ASGI has
+            # no ping event, so uvicorn owns this ping (ws_ping_interval, default
+            # 20 s). Both renderers set it from the same parameter as the
+            # ConfigMap's CREW_PROXY_KEEPALIVE_SECONDS
+            # (/adp/<env>/gateway/crew-proxy-keepalive-seconds) and DELETE this
+            # name/value pair when that value is 0: uvicorn/websockets treat 0 as
+            # a tight ping loop, not as "off", so an unset variable (uvicorn's own
+            # default) is the only safe rendering of "disabled".
+            - name: UVICORN_WS_PING_INTERVAL
+              value: "__UVICORN_WS_PING_INTERVAL__"
             - name: FEATURE_SYSTEM_DASHBOARD_ENABLED
               value: "false"
             - name: FEATURE_LOGS_ENABLED

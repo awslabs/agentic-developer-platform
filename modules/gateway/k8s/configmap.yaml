@@ -528,3 +528,33 @@ data:
   # the name is set, the URL is the fixed in-cluster listener.
   ADP_CHAT_DATA_URL: "__ADP_CHAT_DATA_URL__"
   ADP_CHAT_SANDBOX_CA_CONFIGMAP: "__ADP_CHAT_SANDBOX_CA_CONFIGMAP__"
+
+  # Crew proxy tuning (#7902). Both values are gateway-infra SSM parameters from
+  # modules/gateway/infra/chief-of-staff-flags.tf (tfvars crew_proxy_keepalive_seconds,
+  # crew_proxy_max_conn_per_user); both renderers read them and default to 25 / 20
+  # when the parameter is absent. Keepalive 0 disables the SSE keepalive and the
+  # pod-hop WebSocket ping; the browser-hop ping is UVICORN_WS_PING_INTERVAL in
+  # deployment.yaml, rendered from the same parameter and dropped when it is 0.
+  CREW_PROXY_KEEPALIVE_SECONDS: "__CREW_PROXY_KEEPALIVE_SECONDS__"
+  CREW_PROXY_MAX_CONN_PER_USER: "__CREW_PROXY_MAX_CONN_PER_USER__"
+
+  # Crew checkpoints (#7902): written by modules/gateway/infra/crew-checkpoints.tf.
+  # crew-checkpoints-enabled and crew-checkpoint-retention-seconds (days * 86400)
+  # exist in every environment; crew-checkpoint-bucket only while
+  # crew_checkpoints_enabled is on, and an absent parameter renders "" so the
+  # checkpoint routes answer 503 checkpoint_storage_unavailable instead of
+  # guessing a bucket.
+  ADP_CREW_CHECKPOINTS_ENABLED: "__ADP_CREW_CHECKPOINTS_ENABLED__"
+  ADP_CREW_CHECKPOINT_BUCKET: "__ADP_CREW_CHECKPOINT_BUCKET__"
+  ADP_CREW_CHECKPOINT_RETENTION_SECONDS: "__ADP_CREW_CHECKPOINT_RETENTION_SECONDS__"
+
+  # Shared AgentCore user memory (#7901, code #7210): the three public values of
+  # the memory target, written by modules/gateway/infra/agentcore-memory.tf while
+  # agentcore_memory_enabled is on. The fourth value, ADP_AGENTCORE_NAMESPACE_KEY,
+  # is a SecureString and reaches the pod only through the bedrockgateway-secrets
+  # Secret (deployment.yaml), never this ConfigMap. agentcore_recall() treats all
+  # four empty as "memory disabled" and a partial set as an outage, so both
+  # renderers refuse to render when some but not all four parameters exist.
+  ADP_AGENTCORE_MEMORY_ID: "__ADP_AGENTCORE_MEMORY_ID__"
+  ADP_AGENTCORE_MEMORY_STRATEGY_ID: "__ADP_AGENTCORE_MEMORY_STRATEGY_ID__"
+  ADP_AGENTCORE_MEMORY_REGION: "__ADP_AGENTCORE_MEMORY_REGION__"

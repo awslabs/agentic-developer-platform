@@ -49,19 +49,33 @@ key by hand for the same reason. `modules/gateway/tests/infra/test_agentcore_mem
 pins the gating, the namespace template, the SecureString/KMS requirement and the exact
 action set (derived from the code's `client.<method>(` call sites).
 
-### Renderer wiring (not yet implemented)
+### Renderer wiring (done)
 
-The IaC puts the values in SSM; the two renderers must still pass them to the pod. Until
-they do, all four variables are empty and `agentcore_recall()` reports memory disabled
-(not an outage). A partial set is an outage (`memory target unconfigured`), so wire all
-four in the same change:
+Both renderers (`platform/scripts/deploy-all.sh` Step 4 and
+`.github/workflows/gateway-deploy.yml`) read the four parameters on every gateway
+deploy and pass them to the pod. With the switch off all four parameters are absent,
+every variable renders empty and `agentcore_recall()` reports memory disabled (not an
+outage). A partial set would be an outage (`memory target unconfigured`), so each
+renderer counts the four values and **refuses to render** when some but not all are
+present, and also refuses a memory region that differs from the gateway's
+`AWS_REGION`. Flip `agentcore_memory_enabled`, apply gateway infra (Step 3), then run
+the gateway deploy (Step 4 / the workflow); nothing is edited by hand.
 
 | Env var | Source parameter | Where it lands |
 |---|---|---|
 | `ADP_AGENTCORE_MEMORY_ID` | `/adp/<env>/gateway/agentcore-memory-id` (`aws ssm get-parameter`) | ConfigMap `bedrockgateway-config` (`modules/gateway/k8s/configmap.yaml`, `__ADP_AGENTCORE_MEMORY_ID__` placeholder rendered by deploy-all.sh Step 4 and gateway-deploy.yml) |
 | `ADP_AGENTCORE_MEMORY_STRATEGY_ID` | `/adp/<env>/gateway/agentcore-memory-strategy-id` | ConfigMap, same way |
-| `ADP_AGENTCORE_MEMORY_REGION` | `/adp/<env>/gateway/agentcore-memory-region` | ConfigMap, same way; must equal the pod's `AWS_REGION` or the gateway refuses recall |
-| `ADP_AGENTCORE_NAMESPACE_KEY` | `/adp/<env>/gateway/agentcore-namespace-key` read with `--with-decryption` | Secret `bedrockgateway-secrets` (`--from-literal=agentcore-namespace-key=...` in deploy-all.sh's `SECRET_APPLY_RESULT` block and gateway-deploy.yml's equivalent), projected in `deployment.yaml` via `secretKeyRef` with `optional: true`; never the ConfigMap, never an inline `value:` |
+| `ADP_AGENTCORE_MEMORY_REGION` | `/adp/<env>/gateway/agentcore-memory-region` | ConfigMap, same way; must equal the pod's `AWS_REGION` or the gateway refuses recall (the renderers check this before applying) |
+| `ADP_AGENTCORE_NAMESPACE_KEY` | `/adp/<env>/gateway/agentcore-namespace-key` read with `--with-decryption` | Secret `bedrockgateway-secrets` (`--from-literal=agentcore-namespace-key=...` in deploy-all.sh's `SECRET_APPLY_RESULT` block and gateway-deploy.yml's equivalent), projected in `deployment.yaml` via `secretKeyRef` with `optional: true`; never the ConfigMap, never an inline `value:`, never echoed by either renderer |
+
+Static guards: `platform/scripts/tests/test-configmap-render-parity.sh` (every
+ConfigMap placeholder rendered by both renderers),
+`modules/gateway/tests/features/test_chief_of_staff_flag_parity.py` (same parameter,
+same default, same guard in both), `modules/gateway/tests/infra/test_gateway_secret_references.py`
+(the key arrives by `secretKeyRef` from both paths, never inline) and
+`platform/scripts/tests/test_gateway_deployment_render.py` (runs both renderers'
+read-and-guard blocks with stubbed SSM: full set renders, empty set renders empty,
+partial set and foreign region fail, key never printed).
 
 The renderer runs with the deployer's credentials, which can decrypt the SecureString
 through the account-root statement on `aws_kms_key.secrets`. If a future change makes

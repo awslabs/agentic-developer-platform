@@ -1265,11 +1265,49 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
     echo "ERROR: API Gateway header trust is enabled but its provenance secret is unavailable" >&2
     exit 1
   fi
+  # Crew proxy tuning and checkpoints (#7902): gateway-infra SSM parameters
+  # (chief-of-staff-flags.tf, crew-checkpoints.tf); same parameters and defaults as
+  # gateway-deploy.yml. Malformed numbers fall back to the code's defaults; the
+  # bucket parameter exists only while crew_checkpoints_enabled is on (absent => "").
+  CREW_PROXY_KEEPALIVE_SECONDS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-keepalive-seconds" "25")
+  [[ "$CREW_PROXY_KEEPALIVE_SECONDS" =~ ^[0-9]+$ ]] || CREW_PROXY_KEEPALIVE_SECONDS="25"
+  CREW_PROXY_MAX_CONN_PER_USER=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-max-conn-per-user" "20")
+  [[ "$CREW_PROXY_MAX_CONN_PER_USER" =~ ^[0-9]+$ ]] || CREW_PROXY_MAX_CONN_PER_USER="20"
+  ADP_CREW_CHECKPOINTS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoints-enabled" "false")
+  [ "$ADP_CREW_CHECKPOINTS_ENABLED" = "true" ] || ADP_CREW_CHECKPOINTS_ENABLED="false"
+  ADP_CREW_CHECKPOINT_BUCKET=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoint-bucket" "")
+  [ "$ADP_CREW_CHECKPOINT_BUCKET" != "None" ] || ADP_CREW_CHECKPOINT_BUCKET=""
+  ADP_CREW_CHECKPOINT_RETENTION_SECONDS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoint-retention-seconds" "2592000")
+  [[ "$ADP_CREW_CHECKPOINT_RETENTION_SECONDS" =~ ^[0-9]+$ ]] || ADP_CREW_CHECKPOINT_RETENTION_SECONDS="2592000"
+  # Shared AgentCore user memory (#7901): agentcore-memory.tf writes all four
+  # parameters while agentcore_memory_enabled is on. agentcore_recall() treats
+  # all four empty as "memory disabled" and a partial set as an outage ("memory
+  # target unconfigured"), so a partial set is refused here, before any rollout.
+  # The namespace key is a SecureString: decrypted here, landed only in the
+  # bedrockgateway-secrets Secret below, never printed and never in the ConfigMap.
+  ADP_AGENTCORE_MEMORY_ID=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/agentcore-memory-id" "")
+  ADP_AGENTCORE_MEMORY_STRATEGY_ID=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/agentcore-memory-strategy-id" "")
+  ADP_AGENTCORE_MEMORY_REGION=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/agentcore-memory-region" "")
+  ADP_AGENTCORE_NAMESPACE_KEY=$(aws ssm get-parameter \
+    --name "/adp/${ENVIRONMENT}/gateway/agentcore-namespace-key" \
+    --with-decryption --query Parameter.Value --output text --region "$AWS_REGION" 2>/dev/null || echo "")
+  _memory_values_set=0
+  for _name in ADP_AGENTCORE_MEMORY_ID ADP_AGENTCORE_MEMORY_STRATEGY_ID ADP_AGENTCORE_MEMORY_REGION ADP_AGENTCORE_NAMESPACE_KEY; do
+    [ "${!_name}" != "None" ] || printf -v "$_name" '%s' ""
+    [ -z "${!_name}" ] || _memory_values_set=$((_memory_values_set + 1))
+  done
+  if [ "$_memory_values_set" -ne 0 ] && [ "$_memory_values_set" -ne 4 ]; then
+    fail "AgentCore memory is partially configured (${_memory_values_set}/4 of /adp/${ENVIRONMENT}/gateway/agentcore-{memory-id,memory-strategy-id,memory-region,namespace-key} set); apply gateway infra with agentcore_memory_enabled fully on or off"
+  fi
+  if [ -n "$ADP_AGENTCORE_MEMORY_REGION" ] && [ "$ADP_AGENTCORE_MEMORY_REGION" != "$AWS_REGION" ]; then
+    fail "AgentCore memory region ${ADP_AGENTCORE_MEMORY_REGION} differs from the gateway region ${AWS_REGION}; the gateway refuses recall across regions"
+  fi
   SECRET_APPLY_RESULT=$(kubectl create secret generic bedrockgateway-secrets \
     --from-literal=token-secret-key="$TOKEN_SECRET" \
     --from-literal=internal-api-key="$INTERNAL_API_KEY" \
     --from-literal=apigw-provenance-secret="$APIGW_PROVENANCE_SECRET" \
     --from-literal=magic-link-secret="$MAGIC_LINK_SECRET" \
+    --from-literal=agentcore-namespace-key="$ADP_AGENTCORE_NAMESPACE_KEY" \
     -n adp-gateway --dry-run=client -o yaml | kubectl apply -f -)
   echo "$SECRET_APPLY_RESULT"
   COGNITO_CLI_CLIENT_ID=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/cognito-cli-client-id" "")
@@ -1442,6 +1480,14 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
       -e "s|__AGENT_TASK_SOURCE_ROLE_ARN__|${AGENT_TASK_SOURCE_ROLE_ARN}|g" \
       -e "s|__AGENT_TASK_SOURCE_EKS_CLUSTER__|${AGENT_TASK_SOURCE_EKS_CLUSTER}|g" \
       -e "s|__AGENT_TASK_SOURCE_ISOLATION_CONFIRMED__|${AGENT_TASK_SOURCE_ISOLATION_CONFIRMED}|g" \
+      -e "s|__CREW_PROXY_KEEPALIVE_SECONDS__|${CREW_PROXY_KEEPALIVE_SECONDS}|g" \
+      -e "s|__CREW_PROXY_MAX_CONN_PER_USER__|${CREW_PROXY_MAX_CONN_PER_USER}|g" \
+      -e "s|__ADP_CREW_CHECKPOINTS_ENABLED__|${ADP_CREW_CHECKPOINTS_ENABLED}|g" \
+      -e "s|__ADP_CREW_CHECKPOINT_BUCKET__|${ADP_CREW_CHECKPOINT_BUCKET}|g" \
+      -e "s|__ADP_CREW_CHECKPOINT_RETENTION_SECONDS__|${ADP_CREW_CHECKPOINT_RETENTION_SECONDS}|g" \
+      -e "s|__ADP_AGENTCORE_MEMORY_ID__|${ADP_AGENTCORE_MEMORY_ID}|g" \
+      -e "s|__ADP_AGENTCORE_MEMORY_STRATEGY_ID__|${ADP_AGENTCORE_MEMORY_STRATEGY_ID}|g" \
+      -e "s|__ADP_AGENTCORE_MEMORY_REGION__|${ADP_AGENTCORE_MEMORY_REGION}|g" \
       k8s/configmap.yaml | kubectl apply -f -)
   echo "$CONFIGMAP_APPLY_RESULT"
   # Render serviceaccount with the correct IRSA role ARN (Issue #1008)
@@ -1484,10 +1530,21 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
     if [ -z "${!_name}" ] || [ "${!_name}" = "None" ]; then printf -v "$_name" '%s' "false"; fi
   done
   if [ "$CREW_DASHBOARD_ORIGIN" = "None" ]; then CREW_DASHBOARD_ORIGIN=""; fi
+  # Browser-hop WebSocket ping (#7902): the same parameter as the ConfigMap's
+  # CREW_PROXY_KEEPALIVE_SECONDS. 0 deletes the UVICORN_WS_PING_INTERVAL name/value
+  # pair from the manifest (uvicorn treats 0 as a tight loop, not "off").
+  UVICORN_WS_PING_INTERVAL=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-keepalive-seconds" "25")
+  [[ "$UVICORN_WS_PING_INTERVAL" =~ ^[0-9]+$ ]] || UVICORN_WS_PING_INTERVAL="25"
+  if [[ "$UVICORN_WS_PING_INTERVAL" =~ ^0+$ ]]; then
+    UVICORN_WS_PING_INTERVAL_SED='/^ *- name: UVICORN_WS_PING_INTERVAL$/{N;d;}'
+  else
+    UVICORN_WS_PING_INTERVAL_SED="s|__UVICORN_WS_PING_INTERVAL__|${UVICORN_WS_PING_INTERVAL}|g"
+  fi
   GATEWAY_DEPLOYMENT_REPLICAS=$(gateway_deployment_replicas "$UPDATE_MODE") \
     || fail "Cannot read gateway replica count; refusing to reset upgrade capacity"
   RENDERED_DEPLOYMENT=$(mktemp "${TMPDIR:-/tmp}/adp-gateway-deployment.XXXXXX.yaml")
   sed -e "s|^  replicas: .*|  replicas: ${GATEWAY_DEPLOYMENT_REPLICAS}|" \
+      -e "$UVICORN_WS_PING_INTERVAL_SED" \
       -e "s|__FEATURE_ORCHESTRATION_ENGINE_ENABLED__|${FEATURE_ORCHESTRATION_ENGINE_ENABLED}|g" \
       -e "s|__FEATURE_KNOWLEDGE_ENABLED__|${FEATURE_KNOWLEDGE_ENABLED}|g" \
       -e "s|__FEATURE_INDEXING_ENABLED__|${FEATURE_INDEXING_ENABLED}|g" \

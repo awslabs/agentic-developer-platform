@@ -623,6 +623,46 @@ jobs:
           [ "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" != "None" ] || ADP_CHAT_SANDBOX_CA_CONFIGMAP=""
           ADP_CHAT_DATA_URL=""
           [ -z "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" ] || ADP_CHAT_DATA_URL="https://chat-sandbox-gateway.adp-gateway.svc:8443"
+          # Crew proxy tuning and checkpoints (#7902): gateway-infra SSM parameters
+          # (chief-of-staff-flags.tf, crew-checkpoints.tf); same parameters and defaults as
+          # deploy-all.sh Step 4. Malformed numbers fall back to the code's defaults; the
+          # bucket parameter exists only while crew_checkpoints_enabled is on (absent => "").
+          CREW_PROXY_KEEPALIVE_SECONDS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-keepalive-seconds" "25")
+          [[ "$CREW_PROXY_KEEPALIVE_SECONDS" =~ ^[0-9]+$ ]] || CREW_PROXY_KEEPALIVE_SECONDS="25"
+          CREW_PROXY_MAX_CONN_PER_USER=$(get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-max-conn-per-user" "20")
+          [[ "$CREW_PROXY_MAX_CONN_PER_USER" =~ ^[0-9]+$ ]] || CREW_PROXY_MAX_CONN_PER_USER="20"
+          ADP_CREW_CHECKPOINTS_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoints-enabled" "false")
+          [ "$ADP_CREW_CHECKPOINTS_ENABLED" = "true" ] || ADP_CREW_CHECKPOINTS_ENABLED="false"
+          ADP_CREW_CHECKPOINT_BUCKET=$(get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoint-bucket" "")
+          [ "$ADP_CREW_CHECKPOINT_BUCKET" != "None" ] || ADP_CREW_CHECKPOINT_BUCKET=""
+          ADP_CREW_CHECKPOINT_RETENTION_SECONDS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/crew-checkpoint-retention-seconds" "2592000")
+          [[ "$ADP_CREW_CHECKPOINT_RETENTION_SECONDS" =~ ^[0-9]+$ ]] || ADP_CREW_CHECKPOINT_RETENTION_SECONDS="2592000"
+          # Shared AgentCore user memory (#7901): agentcore-memory.tf writes all four
+          # parameters while agentcore_memory_enabled is on. agentcore_recall() treats
+          # all four empty as "memory disabled" and a partial set as an outage ("memory
+          # target unconfigured"), so a partial set is refused here, before any rollout.
+          # The namespace key is a SecureString: decrypted here, landed only in the
+          # bedrockgateway-secrets Secret below, never printed and never in the ConfigMap.
+          ADP_AGENTCORE_MEMORY_ID=$(get_ssm "/adp/${ENVIRONMENT}/gateway/agentcore-memory-id" "")
+          ADP_AGENTCORE_MEMORY_STRATEGY_ID=$(get_ssm "/adp/${ENVIRONMENT}/gateway/agentcore-memory-strategy-id" "")
+          ADP_AGENTCORE_MEMORY_REGION=$(get_ssm "/adp/${ENVIRONMENT}/gateway/agentcore-memory-region" "")
+          ADP_AGENTCORE_NAMESPACE_KEY=$(aws ssm get-parameter \
+            --name "/adp/${ENVIRONMENT}/gateway/agentcore-namespace-key" \
+            --with-decryption --query Parameter.Value --output text 2>/dev/null || echo "")
+          memory_values_set=0
+          for name in ADP_AGENTCORE_MEMORY_ID ADP_AGENTCORE_MEMORY_STRATEGY_ID ADP_AGENTCORE_MEMORY_REGION ADP_AGENTCORE_NAMESPACE_KEY; do
+            [ "${!name}" != "None" ] || printf -v "$name" '%s' ""
+            [ -z "${!name}" ] || memory_values_set=$((memory_values_set + 1))
+          done
+          if [ "$memory_values_set" -ne 0 ] && [ "$memory_values_set" -ne 4 ]; then
+            echo "::error::AgentCore memory is partially configured (${memory_values_set}/4 of /adp/${ENVIRONMENT}/gateway/agentcore-{memory-id,memory-strategy-id,memory-region,namespace-key} set); apply gateway infra with agentcore_memory_enabled fully on or off"
+            exit 1
+          fi
+          if [ -n "$ADP_AGENTCORE_MEMORY_REGION" ] && [ "$ADP_AGENTCORE_MEMORY_REGION" != "$AWS_REGION" ]; then
+            echo "::error::AgentCore memory region ${ADP_AGENTCORE_MEMORY_REGION} differs from the gateway region ${AWS_REGION}; the gateway refuses recall across regions"
+            exit 1
+          fi
+          echo "Crew proxy for ${ENVIRONMENT}: keepalive=${CREW_PROXY_KEEPALIVE_SECONDS}s max_conn_per_user=${CREW_PROXY_MAX_CONN_PER_USER} checkpoints=${ADP_CREW_CHECKPOINTS_ENABLED} bucket_set=$([ -n "$ADP_CREW_CHECKPOINT_BUCKET" ] && echo yes || echo no) agentcore_memory=$([ "$memory_values_set" -eq 4 ] && echo on || echo off)"
 
           sed -e "s|__AWS_REGION__|${AWS_REGION}|g" \
               -e "s|__ENVIRONMENT__|${ENVIRONMENT}|g" \
@@ -702,6 +742,14 @@ jobs:
               -e "s|__ADP_CHAT_DATA_URL__|${ADP_CHAT_DATA_URL}|g" \
               -e "s|__ADP_CHAT_SANDBOX_CA_CONFIGMAP__|${ADP_CHAT_SANDBOX_CA_CONFIGMAP}|g" \
               -e "s|__ADP_CHAT_DATA_ENABLED__|${ADP_CHAT_DATA_ENABLED}|g" \
+              -e "s|__CREW_PROXY_KEEPALIVE_SECONDS__|${CREW_PROXY_KEEPALIVE_SECONDS}|g" \
+              -e "s|__CREW_PROXY_MAX_CONN_PER_USER__|${CREW_PROXY_MAX_CONN_PER_USER}|g" \
+              -e "s|__ADP_CREW_CHECKPOINTS_ENABLED__|${ADP_CREW_CHECKPOINTS_ENABLED}|g" \
+              -e "s|__ADP_CREW_CHECKPOINT_BUCKET__|${ADP_CREW_CHECKPOINT_BUCKET}|g" \
+              -e "s|__ADP_CREW_CHECKPOINT_RETENTION_SECONDS__|${ADP_CREW_CHECKPOINT_RETENTION_SECONDS}|g" \
+              -e "s|__ADP_AGENTCORE_MEMORY_ID__|${ADP_AGENTCORE_MEMORY_ID}|g" \
+              -e "s|__ADP_AGENTCORE_MEMORY_STRATEGY_ID__|${ADP_AGENTCORE_MEMORY_STRATEGY_ID}|g" \
+              -e "s|__ADP_AGENTCORE_MEMORY_REGION__|${ADP_AGENTCORE_MEMORY_REGION}|g" \
               modules/gateway/k8s/configmap.yaml | kubectl apply -f -
 
           # --- Create K8s Secret from Secrets Manager (Section 2) ---
@@ -748,6 +796,7 @@ jobs:
             --from-literal=internal-api-key="$INTERNAL_API_KEY" \
             --from-literal=apigw-provenance-secret="$APIGW_PROVENANCE_SECRET" \
             --from-literal=magic-link-secret="$MAGIC_LINK_SECRET" \
+            --from-literal=agentcore-namespace-key="$ADP_AGENTCORE_NAMESPACE_KEY" \
             -n "${NAMESPACE}" --dry-run=client -o yaml | kubectl apply -f -
 
           # --- Render and apply ServiceAccount (Section 3) ---
@@ -855,10 +904,21 @@ jobs:
           done
           if [ "$CREW_DASHBOARD_ORIGIN" = "None" ]; then CREW_DASHBOARD_ORIGIN=""; fi
           echo "Chief-of-Staff surfaces for ${ENVIRONMENT}: chat=${FEATURE_CHAT_ENABLED} assistant_ui=${FEATURE_ASSISTANT_UI_ENABLED} crew=${FEATURE_CREW_DASHBOARD}/${CREW_PROXY_ENABLED} origin_set=$([ -n "$CREW_DASHBOARD_ORIGIN" ] && echo yes || echo no)"
+          # Browser-hop WebSocket ping (#7902): the same parameter as the ConfigMap's
+          # CREW_PROXY_KEEPALIVE_SECONDS. 0 deletes the UVICORN_WS_PING_INTERVAL name/value
+          # pair from the manifest (uvicorn treats 0 as a tight loop, not "off").
+          UVICORN_WS_PING_INTERVAL=$(get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-keepalive-seconds" "25")
+          [[ "$UVICORN_WS_PING_INTERVAL" =~ ^[0-9]+$ ]] || UVICORN_WS_PING_INTERVAL="25"
+          if [[ "$UVICORN_WS_PING_INTERVAL" =~ ^0+$ ]]; then
+            UVICORN_WS_PING_INTERVAL_SED='/^ *- name: UVICORN_WS_PING_INTERVAL$/{N;d;}'
+          else
+            UVICORN_WS_PING_INTERVAL_SED="s|__UVICORN_WS_PING_INTERVAL__|${UVICORN_WS_PING_INTERVAL}|g"
+          fi
 
           # Render then apply, so changes to probes, env, resource limits, volume
           # mounts, etc. actually propagate.
-          sed -e "s|__FEATURE_ORCHESTRATION_ENGINE_ENABLED__|${FEATURE_ORCHESTRATION_ENGINE_ENABLED}|g" \
+          sed -e "$UVICORN_WS_PING_INTERVAL_SED" \
+              -e "s|__FEATURE_ORCHESTRATION_ENGINE_ENABLED__|${FEATURE_ORCHESTRATION_ENGINE_ENABLED}|g" \
               -e "s|__FEATURE_KNOWLEDGE_ENABLED__|${FEATURE_KNOWLEDGE_ENABLED}|g" \
               -e "s|__FEATURE_INDEXING_ENABLED__|${FEATURE_INDEXING_ENABLED}|g" \
               -e "s|__FEATURE_TENANT_ORG_LINKS_ENABLED__|${FEATURE_TENANT_ORG_LINKS_ENABLED}|g" \

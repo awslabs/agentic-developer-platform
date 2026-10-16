@@ -4,6 +4,8 @@ from pathlib import Path
 import subprocess
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -41,6 +43,183 @@ migrate_gateway_before_rollout() { printf 'MIGRATED manifest=%s image=%s\\n' "$1
                 for flag in ("FEATURE_ORCHESTRATION_ENGINE_ENABLED",
                              "FEATURE_AGENT_CONTROL_ENABLED", "FEATURE_AGENT_EXPLANATIONS_ENABLED", "FEATURE_NEW_UI_ENABLED"):
                     self.assertRegex(result.stdout, rf'name: {flag}\s+value: "{enabled}"')
+
+
+KEEPALIVE_PARAMETER = "/adp/test/gateway/crew-proxy-keepalive-seconds"
+
+
+def _workflow_step(name):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/gateway-deploy.yml").read_text())
+    for job in workflow["jobs"].values():
+        for step in job.get("steps", []):
+            if step.get("name") == name:
+                return step["run"]
+    raise AssertionError(f"workflow step {name!r} not found")
+
+
+class CrewKeepaliveDeploymentRenderTests(unittest.TestCase):
+    """UVICORN_WS_PING_INTERVAL follows the Crew keepalive parameter in both renderers (#7902).
+
+    uvicorn/websockets treat ``0`` as a tight ping loop, not as "off", so the only
+    safe rendering of a disabled keepalive is to drop the variable; every other
+    value renders as-is next to the ConfigMap's CREW_PROXY_KEEPALIVE_SECONDS.
+    """
+
+    def _deploy_all_block(self):
+        source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
+        start = source.index("  # Render deployment settings as well as the ConfigMap.")
+        end = source.index('\n  if [ "$UPDATE_MODE" = true ]; then', start)
+        return source[start:end]
+
+    def _workflow_block(self):
+        run = _workflow_step("Migrate schema then roll out new image")
+        start = run.index("get_ssm() {")
+        end = run.index("# Nullable schema expansion", start)
+        return run[start:end]
+
+    def _render(self, renderer, keepalive):
+        env = dict(os.environ, ENVIRONMENT="test", REGISTRY="example.test", IMAGE_TAG="release-sha",
+                   KEEPALIVE=keepalive, GATEWAY_IMAGE="example.test/adp-gateway:release-sha",
+                   PERSONA_MODEL_MAPPING_ENABLED="false", RELEASE_IMAGE="example.test/adp-gateway@sha256:0",
+                   NAMESPACE="adp-gateway")
+        # The stub answers the keepalive parameter from KEEPALIVE and every other
+        # parameter with its default, exactly like an environment without overrides.
+        stub = f'''[ "$1" != "{KEEPALIVE_PARAMETER}" ] && {{ echo "${{2:-}}"; return; }}; echo "$KEEPALIVE"; }}
+'''
+        if renderer == "deploy-all.sh":
+            prefix = '''set -euo pipefail
+UPDATE_MODE=false
+_get_ssm() { ''' + stub + '''fail() { echo "$*" >&2; exit 1; }
+gateway_deployment_replicas() { echo 2; }
+kubectl() { shift; shift; cat "$1"; }
+migrate_gateway_before_rollout() { :; }
+'''
+            # The kubectl stub prints the rendered manifest; the block removes the temp file itself.
+            script = prefix + self._deploy_all_block()
+            cwd = ROOT / "modules/gateway"
+        else:
+            # Everything up to the workflow's own get_ssm definition is replaced by the stub.
+            block = self._workflow_block()
+            block = block[block.index("\n") + 1:]
+            prefix = '''set -euo pipefail
+RENDERED_DEPLOYMENT=$(mktemp)
+trap 'rm -f "$RENDERED_DEPLOYMENT"' EXIT
+get_ssm() { ''' + stub
+            script = prefix + block + '\ncat "$RENDERED_DEPLOYMENT"\n'
+            cwd = ROOT
+        result = subprocess.run(["/bin/bash", "-c", script], cwd=cwd, env=env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = result.stdout[result.stdout.index("apiVersion:"):]
+        self.assertNotRegex(rendered, r"__[A-Z_]+__")
+        container = yaml.safe_load(rendered)["spec"]["template"]["spec"]["containers"][0]
+        return {e["name"]: e.get("value") for e in container["env"]}
+
+    def test_a_positive_keepalive_renders_the_ping_interval_in_both_renderers(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                env = self._render(renderer, "25")
+                self.assertEqual(env["UVICORN_WS_PING_INTERVAL"], "25")
+
+    def test_a_zero_keepalive_drops_the_variable_instead_of_rendering_zero(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                env = self._render(renderer, "0")
+                self.assertNotIn("UVICORN_WS_PING_INTERVAL", env)
+                # The neighbouring Crew entries survive the two-line deletion.
+                self.assertIn("CREW_DASHBOARD_ORIGIN", env)
+                self.assertIn("FEATURE_SYSTEM_DASHBOARD_ENABLED", env)
+
+    def test_an_absent_or_malformed_parameter_falls_back_to_the_code_default(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            for raw in ("", "None", "twenty"):
+                with self.subTest(renderer=renderer, raw=raw):
+                    self.assertEqual(self._render(renderer, raw)["UVICORN_WS_PING_INTERVAL"], "25")
+
+
+class AgentCoreMemoryRenderGuardTests(unittest.TestCase):
+    """Both renderers refuse a partial AgentCore memory target (#7901).
+
+    agentcore_recall() raises "memory target unconfigured" when some but not all of
+    the four values are set, so the renderers fail the deploy instead of rolling out
+    an outage. The namespace key is decrypted and never printed.
+    """
+
+    PLAIN = {
+        "/adp/test/gateway/agentcore-memory-id": "mem-1",
+        "/adp/test/gateway/agentcore-memory-strategy-id": "strat-1",
+        "/adp/test/gateway/agentcore-memory-region": "us-east-1",
+    }
+    KEY_PARAMETER = "/adp/test/gateway/agentcore-namespace-key"
+
+    def _deploy_all_block(self):
+        source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
+        start = source.index("  # Crew proxy tuning and checkpoints (#7902)")
+        end = source.index("  SECRET_APPLY_RESULT=$(kubectl create secret", start)
+        return source[start:end]
+
+    def _workflow_block(self):
+        run = _workflow_step("Ensure namespace and render K8s prerequisites")
+        start = run.index("# Crew proxy tuning and checkpoints (#7902)")
+        end = run.index('sed -e "s|__AWS_REGION__|', start)
+        return run[start:end]
+
+    def _run(self, renderer, plain, key):
+        cases = "".join(f'    "{name}") echo "{value}" ;;\n' for name, value in plain.items())
+        lookup = f'''lookup() {{
+  case "$1" in
+{cases}    *) echo "${{2:-}}" ;;
+  esac
+}}
+'''
+        getter = "_get_ssm" if renderer == "deploy-all.sh" else "get_ssm"
+        prefix = f'''set -euo pipefail
+ENVIRONMENT=test
+AWS_REGION=us-east-1
+{lookup}
+{getter}() {{ lookup "$@"; }}
+aws() {{ [ -n "$KEY" ] || return 1; echo "$KEY"; }}
+fail() {{ echo "$*" >&2; exit 1; }}
+'''
+        block = self._deploy_all_block() if renderer == "deploy-all.sh" else self._workflow_block()
+        suffix = ('\nprintf "memory_id=%s key_set=%s\\n" "$ADP_AGENTCORE_MEMORY_ID" '
+                  '"$([ -n "$ADP_AGENTCORE_NAMESPACE_KEY" ] && echo yes || echo no)"\n')
+        return subprocess.run(["/bin/bash", "-c", prefix + block + suffix], cwd=ROOT, text=True,
+                              capture_output=True, env=dict(os.environ, KEY=key))
+
+    def test_all_four_values_render_and_the_key_is_never_printed(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                result = self._run(renderer, self.PLAIN, "ab" * 32)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("memory_id=mem-1 key_set=yes", result.stdout)
+                self.assertNotIn("ab" * 32, result.stdout + result.stderr)
+
+    def test_no_values_render_an_empty_target_without_failing(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                result = self._run(renderer, {}, "")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("memory_id= key_set=no", result.stdout)
+
+    def test_a_partial_target_fails_the_render(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer, missing="namespace-key"):
+                result = self._run(renderer, self.PLAIN, "")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("partially configured (3/4", result.stdout + result.stderr)
+            with self.subTest(renderer=renderer, missing="plain-parameters"):
+                result = self._run(renderer, {}, "ab" * 32)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("partially configured (1/4", result.stdout + result.stderr)
+                self.assertNotIn("ab" * 32, result.stdout + result.stderr)
+
+    def test_a_memory_region_other_than_the_gateway_region_fails_the_render(self):
+        plain = dict(self.PLAIN, **{"/adp/test/gateway/agentcore-memory-region": "eu-west-1"})
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                result = self._run(renderer, plain, "ab" * 32)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("differs from the gateway region us-east-1", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

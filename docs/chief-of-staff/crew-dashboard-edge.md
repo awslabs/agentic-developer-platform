@@ -69,7 +69,17 @@ stream is idle (`modules/gateway/src/crew/keepalive.py`):
 `CREW_PROXY_KEEPALIVE_SECONDS` sets the interval (default 25, `0` disables).
 Keep it below 60 in CloudFront mode; ALB mode also benefits from it against
 intermediaries with shorter idle limits. The infrastructure publishes the value
-as `/adp/<env>/gateway/crew-proxy-keepalive-seconds` (`crew_proxy_keepalive_seconds`).
+as `/adp/<env>/gateway/crew-proxy-keepalive-seconds` (`crew_proxy_keepalive_seconds`),
+and both gateway renderers (`platform/scripts/deploy-all.sh` Step 4,
+`.github/workflows/gateway-deploy.yml`) read it on every deploy into the
+ConfigMap's `CREW_PROXY_KEEPALIVE_SECONDS` and the Deployment's
+`UVICORN_WS_PING_INTERVAL`; at `0` the uvicorn variable is removed from the
+manifest rather than set to `0`, which uvicorn would treat as a tight ping loop.
+`crew-proxy-max-conn-per-user` (`CREW_PROXY_MAX_CONN_PER_USER`, default 20) and
+the checkpoint parameters from `crew-checkpoints.tf` (`ADP_CREW_CHECKPOINTS_ENABLED`,
+`ADP_CREW_CHECKPOINT_BUCKET`, `ADP_CREW_CHECKPOINT_RETENTION_SECONDS`) are rendered
+the same way, so flipping `crew_dashboard_enabled` / `crew_checkpoints_enabled` and
+re-running the deploy is all an operator does.
 
 ## Handoff: how the browser acquires the Crew session cookie
 
