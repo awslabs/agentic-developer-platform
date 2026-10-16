@@ -15,6 +15,60 @@ AWS_EC2_METADATA_DISABLED=true AWS_ACCESS_KEY_ID=testing AWS_SECRET_ACCESS_KEY=t
 
 These checks use local DynamoDB emulation and mocked AgentCore responses. Passing tests do **not** prove service propagation, cloud pricing or deployed isolation.
 
+## Provisioning the memory as code (#7901)
+
+The memory target is declared in `modules/gateway/infra/agentcore-memory.tf` and is
+created by the ordinary gateway-infra apply (`platform/scripts/deploy-all.sh` Step 3,
+fresh or `--update`). No GitHub Actions environment and no console steps are involved.
+
+1. In `environments/<env>/modules/gateway.tfvars`, uncomment `agentcore_memory_enabled = true`
+   (optionally `agentcore_memory_event_expiry_days`, 3-365, default 90, and
+   `agentcore_memory_strategy_type`, `SEMANTIC` default or `USER_PREFERENCE`). The
+   committed dev file leaves the switch off; flipping it is the operator's decision
+   and #7217's target selection, not a repository default.
+2. Apply. Terraform creates, only while the switch is on:
+   - AgentCore memory `adp_<env>_gateway_user_memory` with one long-term strategy whose
+     namespace template is `/adp/owners/{actorId}`. This matches
+     `AgentCoreRecall.owner_namespace()` (`/adp/owners/<hmac>`) and the `actorId` every
+     `CreateEvent` sends, so extracted records land where recall and management look.
+   - A memory execution role (`bedrock-agentcore.amazonaws.com`, `bedrock:InvokeModel*` on
+     foundation models) for extraction.
+   - `aws_iam_role_policy` on the gateway service role with exactly the five data-plane
+     actions the code calls (`CreateEvent`, `RetrieveMemoryRecords`, `ListMemoryRecords`,
+     `GetMemoryRecord`, `DeleteMemoryRecord`), scoped to that memory's ARN.
+   - SSM parameters: `/adp/<env>/gateway/agentcore-memory-id`, `.../agentcore-memory-strategy-id`,
+     `.../agentcore-memory-region` (String) and `.../agentcore-namespace-key`
+     (SecureString, `alias/adp-<env>-gateway-secrets`, 32 random bytes as hex from
+     `random_bytes`; never printed by Terraform outputs).
+3. Record `terraform output agentcore_memory_id` / `agentcore_memory_strategy_id` privately
+   in #7217's evidence. Do not publish them here.
+
+Turning the switch off destroys the memory and every extracted record; turning it on again
+mints a new namespace key, so earlier records become unreachable by design. Never rotate the
+key by hand for the same reason. `modules/gateway/tests/infra/test_agentcore_memory_iac.py`
+pins the gating, the namespace template, the SecureString/KMS requirement and the exact
+action set (derived from the code's `client.<method>(` call sites).
+
+### Renderer wiring (not yet implemented)
+
+The IaC puts the values in SSM; the two renderers must still pass them to the pod. Until
+they do, all four variables are empty and `agentcore_recall()` reports memory disabled
+(not an outage). A partial set is an outage (`memory target unconfigured`), so wire all
+four in the same change:
+
+| Env var | Source parameter | Where it lands |
+|---|---|---|
+| `ADP_AGENTCORE_MEMORY_ID` | `/adp/<env>/gateway/agentcore-memory-id` (`aws ssm get-parameter`) | ConfigMap `bedrockgateway-config` (`modules/gateway/k8s/configmap.yaml`, `__ADP_AGENTCORE_MEMORY_ID__` placeholder rendered by deploy-all.sh Step 4 and gateway-deploy.yml) |
+| `ADP_AGENTCORE_MEMORY_STRATEGY_ID` | `/adp/<env>/gateway/agentcore-memory-strategy-id` | ConfigMap, same way |
+| `ADP_AGENTCORE_MEMORY_REGION` | `/adp/<env>/gateway/agentcore-memory-region` | ConfigMap, same way; must equal the pod's `AWS_REGION` or the gateway refuses recall |
+| `ADP_AGENTCORE_NAMESPACE_KEY` | `/adp/<env>/gateway/agentcore-namespace-key` read with `--with-decryption` | Secret `bedrockgateway-secrets` (`--from-literal=agentcore-namespace-key=...` in deploy-all.sh's `SECRET_APPLY_RESULT` block and gateway-deploy.yml's equivalent), projected in `deployment.yaml` via `secretKeyRef` with `optional: true`; never the ConfigMap, never an inline `value:` |
+
+The renderer runs with the deployer's credentials, which can decrypt the SecureString
+through the account-root statement on `aws_kms_key.secrets`. If a future change makes
+the gateway read the key at runtime instead, the gateway service role would additionally
+need `ssm:GetParameter` on that parameter ARN and `kms:Decrypt` on `aws_kms_key.secrets`;
+the shipped IaC does not grant either, on purpose.
+
 ## Live observation, only after #7217 approval
 
 All requests below require the authenticated gateway session owned by the test user; callers do not provide AgentCore memory ID, namespace, actor or strategy. Record the deployed revision, time window, selected private target and cleanup receipt in #7217's protected evidence. Use fixture text without personal data.

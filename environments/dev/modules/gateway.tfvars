@@ -160,3 +160,15 @@ task_api_lambda_invoke_arn    = "arn:aws:apigateway:us-east-1:lambda:path/2015-0
 
 # Match the protected worker and gateway dispatch protocol.
 orchestration_agent_authority_enabled = true
+
+# Gateway-owned shared AgentCore user memory (#7901; code from #7210 / PR #7547).
+# This is the OPERATOR'S switch: uncommenting it makes the next gateway-infra apply
+# (deploy-all.sh Step 3) create the AgentCore memory, its extraction strategy, the
+# gateway IAM grant and the SSM parameters agentcore_recall() expects
+# (modules/gateway/infra/agentcore-memory.tf). It is deliberately off in the
+# committed file: #7217 owns binding a live target, and the renderers must pass
+# ADP_AGENTCORE_* through before the pod uses it. Turning it off again destroys
+# the memory and every extracted record.
+# agentcore_memory_enabled = true
+# agentcore_memory_event_expiry_days = 90   # raw events; 3-365
+# agentcore_memory_strategy_type     = "SEMANTIC"  # or USER_PREFERENCE
