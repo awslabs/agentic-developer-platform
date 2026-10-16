@@ -36,6 +36,7 @@ import logging
 import re
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -119,6 +120,10 @@ _BLOB_MODE = "100644"
 _EXECUTABLE_MODE = "100755"
 _SYMLINK_MODE = "120000"
 ALLOWED_FILE_MODES = frozenset({_BLOB_MODE, _EXECUTABLE_MODE, _SYMLINK_MODE})
+
+
+class ProviderBranchRulesUnavailableError(OperationRefusedError):
+    """GitHub explicitly says branch rules are unavailable on this repository plan."""
 
 
 class ProviderNotFoundError(OperationRefusedError):
@@ -306,6 +311,16 @@ class GitHubProvider:
         if response.status_code >= 500 or response.status_code == 429:
             raise ProviderUnavailableError(f"provider is unavailable for {method} {path}")
         if response.status_code in (401, 403):
+            rules_path = f"/repos/{self.repo}/rules/branches/{quote(self.assignment.default_branch, safe='')}?per_page=100"
+            if response.status_code == 403 and method == "GET" and path == rules_path:
+                try:
+                    payload = response.json()
+                except ValueError:
+                    payload = None
+                if isinstance(payload, dict) and payload.get("message") == (
+                    "Upgrade to GitHub Pro or make this repository public to enable this feature."
+                ):
+                    raise ProviderBranchRulesUnavailableError("branch rules unavailable on repository plan")
             if response.status_code == 403 and method == "PUT" and path.endswith("/merge"):
                 try:
                     payload = response.json()
