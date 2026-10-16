@@ -37,7 +37,12 @@ from src.shared.schemas.auth import TokenContext
 
 @pytest.fixture
 def dashboard(monkeypatch):
-    monkeypatch.setenv("CREW_DASHBOARD_ORIGIN", "https://crew.example.test")
+    return build_dashboard(monkeypatch)
+
+
+def build_dashboard(monkeypatch, origin="https://crew.example.test"):
+    """Gateway app with the Crew host mounted for `origin`; `dashboard` uses the default same-site host."""
+    monkeypatch.setenv("CREW_DASHBOARD_ORIGIN", origin)
     monkeypatch.setenv("CREW_PROXY_ENABLED", "true")
     resolved = []
     upstream = []

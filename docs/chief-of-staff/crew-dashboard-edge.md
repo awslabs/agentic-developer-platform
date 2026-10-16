@@ -1,4 +1,4 @@
-# Crew dashboard edge (issues #7205, #7902)
+# Crew dashboard edge (issues #7205, #7902) and first-party handoff
 
 Crew uses a dedicated HTTPS origin rather than a path below the ADP frontend.
 The gateway infrastructure offers two shapes for that origin, selected with
@@ -9,7 +9,7 @@ Crew proxy selects the dashboard by the request's `Host` header.
 
 | Mode | `crew_dashboard_edge` | Needs | Edge resources | Idle streams |
 |---|---|---|---|---|
-| ALB (#7205) | `"alb"` (default) | public Route 53 zone, hostname, frontend custom domain in the same zone | public ALB (own ingress class), DNS-validated ACM certificate, Route 53 alias | 300 s ALB idle timeout |
+| ALB (#7205) | `"alb"` (default) | public Route 53 zone, hostname, frontend custom domain in the same zone (still enforced by a plan-time precondition; the handoff below no longer depends on it, so relaxing that check is a follow-up) | public ALB (own ingress class), DNS-validated ACM certificate, Route 53 alias | 300 s ALB idle timeout |
 | CloudFront (#7902) | `"cloudfront"` | nothing public: reuses the frontend's VPC origin to the internal gateway ALB | one distribution on its own `*.cloudfront.net` name | 60 s origin read timeout, kept alive by the proxy's 25 s keepalive |
 
 The existing CloudFront frontend and `/api` routes remain separate in both modes.
@@ -71,21 +71,70 @@ Keep it below 60 in CloudFront mode; ALB mode also benefits from it against
 intermediaries with shorter idle limits. The infrastructure publishes the value
 as `/adp/<env>/gateway/crew-proxy-keepalive-seconds` (`crew_proxy_keepalive_seconds`).
 
-### Caveat: cross-site handoff on default domains
+## Handoff: how the browser acquires the Crew session cookie
 
-The frontend opens Crew by a CORS `fetch` to `https://<crew-origin>/crew/handoff`
-(`modules/gateway/frontend/src/services/crewDashboard.ts`), and the response sets
-the `adp_crew` cookie with `SameSite=Lax`. Browsers accept a `Lax` cookie from a
-cross-origin response only when the request is same-site; ALB mode guarantees
-that through its "frontend custom domain in the same zone" precondition.
-`cloudfront.net` is a public suffix, so a Crew distribution is cross-site to
-every frontend, including another `*.cloudfront.net` name: the cookie is
-dropped and the top-level navigation to `/?token=…` answers 409
-`crew_handoff_required`. Enabling CloudFront mode for users therefore needs the
-handoff to set the cookie during a top-level navigation to the Crew origin
-(for example a short-lived signed handoff ticket exchanged on that request).
-That change is tracked from #7902's prerequisites and is not part of the edge
-itself; do not flip the mode on for users before it lands.
+The Crew host (`modules/gateway/src/crew/dashboard.py`) admits a request only
+when it carries the `adp_crew` cookie: a signed binding of the ADP identity to
+the exact active lease (target kind, reference, generation), `Secure`,
+`HttpOnly`, `SameSite=Lax`, host-only. Setting that cookie from the ADP frontend
+is the hard part when the two origins are **cross-site**. `cloudfront.net` is a
+public suffix, so a CloudFront Crew edge is cross-site to every frontend,
+including another `*.cloudfront.net` name, and browsers drop a `SameSite=Lax`
+cookie delivered by a cross-site fetch response. An earlier version of the
+frontend did exactly that (a CORS `fetch` to `/crew/handoff`) and would have
+seen 409 `crew_handoff_required` on the following navigation; ALB mode only
+avoided it by requiring the frontend to share the Crew zone.
+
+The handoff therefore runs as two first-party steps, in both edge modes:
+
+1. **Ticket (ADP origin, same-site to the frontend).** The frontend
+   (`frontend/src/services/crewDashboard.ts`) calls
+   `POST /crew/handoff-ticket` on the ADP API with its bearer token. The gateway
+   (`src/crew/proxy.py`) checks chat membership and the active lease and returns
+   `{"handoff_url": "https://<crew-origin>/crew/handoff?ticket=<ticket>", "expires_in": 60}`.
+   The ticket (`src/crew/handoff_tickets.py`) is an HMAC-signed claim set bound
+   to tenant, user, target kind, target reference and lease generation, with a
+   random nonce and a 60-second lifetime. The frontend accepts the URL only if it
+   is on the configured Crew origin, has path `/crew/handoff` and exactly one
+   `ticket` parameter; nothing is ever fetched from the Crew origin by the page.
+2. **Redemption (Crew origin, top-level navigation).** The frontend navigates
+   the reserved tab (or the current window) to that URL. The Crew host verifies
+   the signature and expiry, refuses any second query parameter, burns the nonce
+   in Redis (`SET NX`, keyed by tenant, user and nonce), re-checks membership and
+   that the lease is still active and identical to the ticket's claims, mints the
+   Kiro Crew login link through the custody listener as before, writes the
+   `crew_dashboard_handoff` audit row, and answers `302` to
+   `https://<crew-origin>/?token=<link>` with `Set-Cookie: adp_crew=…`. Because
+   the request is a top-level navigation, the cookie is first-party even when the
+   frontend is cross-site. The redirect is same-site to the Crew origin, so the
+   `Lax` cookie accompanies it and every later dashboard request and WebSocket
+   upgrade. (`SameSite=Strict` would not: the redirected request still belongs to
+   a navigation initiated from the ADP origin.)
+
+Refusals are all `4xx` with `Cache-Control: no-store` and never set a cookie:
+`401 crew_handoff_refused` for a malformed, tampered, expired, replayed or
+duplicated ticket; `404` when the ticket's owner has no Crew or is not a chat
+member; `409 lease_fenced` when the lease has moved on or the ticket names a
+different target; `503 crew_handoff_unavailable` when the single-use registry is
+unreachable (fail closed). A ticket is accepted only on `/crew/handoff`; it is
+never an identity for dashboard paths or the WebSocket. The bearer variant of
+`/crew/handoff` (JSON `redirect_url` for `Accept: application/json`, `302`
+otherwise) stays for same-site callers and older frontends.
+
+The ticket travels in the query string of one navigation, so the gateway's
+request loggers redact `ticket` (and the Kiro `token`) to `[redacted]`
+(`src/shared/middleware/logging_middleware.py`, `src/admin/middleware.py`);
+the redirect carries `Referrer-Policy: no-referrer`. Residual exposure: the
+ASGI server's own access log (uvicorn, enabled by the image CMD) prints request
+lines including query strings. A logged ticket is single-use and already burned
+by the time it is written, and it expires within 60 seconds, but operators who
+ship container stdout to a shared sink should treat that log as sensitive, as
+they already must for the existing `/?token=` line.
+
+`CREW_DASHBOARD_ORIGIN` is also the only accepted WebSocket `Origin`
+(`src/crew/websocket.py`), so in CloudFront mode the upgrade from the dashboard
+page on `https://<distribution-id>.cloudfront.net` is accepted and one from the
+frontend distribution, or any other site, is refused with `403`.
 
 ## Activation and recovery
 

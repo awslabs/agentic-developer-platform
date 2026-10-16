@@ -11,6 +11,7 @@ from starlette.types import ASGIApp
 
 from src.admin.models import RequestLog
 from src.shared.database import get_session_factory
+from src.shared.middleware.logging_middleware import redacted_query_items
 
 logger = logging.getLogger(__name__)
 
@@ -121,8 +122,8 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         # Get user agent
         user_agent = request.headers.get("user-agent")
 
-        # Get query params (sanitized)
-        query_params = dict(request.query_params) if request.query_params else None
+        # Get query params (sanitized: credential-bearing keys are redacted)
+        query_params = dict(redacted_query_items(request)) if request.query_params else None
 
         # Log the request asynchronously
         await self._log_request(

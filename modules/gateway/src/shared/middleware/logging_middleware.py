@@ -160,6 +160,20 @@ def _extract_request_id(headers: list) -> str | None:
     return None
 
 
+# Query parameters that carry a credential and must never reach a log line: the
+# Crew handoff ticket (#7902) and the Kiro Crew login link it redirects to.
+SENSITIVE_QUERY_KEYS = frozenset({"ticket", "token"})
+REDACTED = "[redacted]"
+
+
+def redacted_query_items(request: Request) -> list[tuple[str, str]]:
+    return [(key, REDACTED if key.lower() in SENSITIVE_QUERY_KEYS else value) for key, value in request.query_params.multi_items()]
+
+
+def redacted_query_string(request: Request) -> str:
+    return "&".join(f"{key}={value}" for key, value in redacted_query_items(request))
+
+
 def _log_request_start(request: Request) -> None:
     extra = {
         "event": "request_start",
@@ -168,7 +182,7 @@ def _log_request_start(request: Request) -> None:
     }
     if request.scope.get("state", {}).get("client_request_id"):
         extra["client_request_id"] = request.scope["state"]["client_request_id"]
-    query = str(request.query_params) if request.query_params else None
+    query = redacted_query_string(request) if request.query_params else None
     if query:
         extra["query_string"] = query
     user_agent = request.headers.get("User-Agent")

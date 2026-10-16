@@ -5,8 +5,10 @@ import os
 import time
 from datetime import UTC, datetime
 from typing import Annotated
+from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +17,7 @@ from src.agentauth.chat_authority import current_chat_member
 from src.auth.dependencies import get_current_user
 from src.cloud_desktop.host_identity import current_host
 from src.cloud_desktop.routes import ActivityRequest, accept_box_activity
+from src.crew.handoff_tickets import HANDOFF_TICKET_LIFETIME_SECONDS, mint_handoff_ticket
 from src.crew.inventory import CrewExecutorInventory
 from src.crew.targets import (
     CrewLeaseFencedError,
@@ -174,6 +177,41 @@ async def active_crew_target(
 @router.get("/crew/target", response_model=ResolvedCrewTarget)
 async def resolve_crew_target(target: Annotated[ResolvedCrewTarget, Depends(active_crew_target)]) -> ResolvedCrewTarget:
     return target
+
+
+def crew_handoff_origin() -> str:
+    """The configured Crew dashboard origin, or 404 when the host proxy is not enabled."""
+    origin = urlsplit(os.environ.get("CREW_DASHBOARD_ORIGIN", ""))
+    if (
+        os.environ.get("CREW_PROXY_ENABLED", "false").lower() != "true"
+        or origin.scheme != "https"
+        or not origin.hostname
+        or origin.port is not None
+        or origin.path not in ("", "/")
+        or origin.query
+        or origin.fragment
+    ):
+        raise HTTPException(404, detail={"error": "not_found"})
+    return f"https://{origin.netloc}"
+
+
+@router.post("/crew/handoff-ticket")
+async def crew_handoff_ticket(
+    origin: Annotated[str, Depends(crew_handoff_origin)],
+    owner: Annotated[CrewOwner, Depends(current_crew_owner)],
+    target: Annotated[ResolvedCrewTarget, Depends(active_crew_target)],
+):
+    """Mint the single-use ticket the frontend carries on its top-level navigation to the Crew host (#7902).
+
+    The ADP origin is same-site to the frontend, so this authenticated call always works; the
+    Crew host then sets `adp_crew` as a first-party cookie while redeeming the ticket.
+    """
+    now = int(time.time())
+    ticket = mint_handoff_ticket(owner, target, now=now)
+    return JSONResponse(
+        {"handoff_url": f"{origin}/crew/handoff?ticket={quote(ticket, safe='')}", "expires_in": HANDOFF_TICKET_LIFETIME_SECONDS},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 class CrewEnsureRequest(BaseModel):

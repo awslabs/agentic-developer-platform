@@ -1,26 +1,34 @@
+import { apiClient } from './api';
 import { getAccessToken } from './auth';
 
+const TICKET = /^[A-Za-z0-9_.-]{16,4096}$/;
+
+/**
+ * Resolve the URL the browser must navigate to (top-level) to open the Crew dashboard.
+ *
+ * The Crew origin may be cross-site to this frontend (for example a `*.cloudfront.net`
+ * edge, #7902), where a cookie set on a CORS fetch response is dropped by the browser.
+ * So the credential exchange happens in two first-party steps: this function asks the
+ * ADP origin (same-site, bearer-authenticated) for a short-lived single-use ticket, and
+ * the caller then performs a real navigation to `https://<crew-origin>/crew/handoff?ticket=…`,
+ * whose response sets `adp_crew` as a first-party cookie and redirects into Kiro Crew.
+ * No request is ever sent from this page to the Crew origin.
+ */
 export async function resolveCrewDashboardDestination(handoffUrl: string): Promise<string> {
-  const token = getAccessToken();
-  if (!token) throw new Error('Sign in to open your Crew dashboard.');
+  if (!getAccessToken()) throw new Error('Sign in to open your Crew dashboard.');
   const handoff = new URL(handoffUrl);
   if (handoff.protocol !== 'https:' || handoff.username || handoff.password ||
       handoff.pathname !== '/crew/handoff' || handoff.search || handoff.hash) {
     throw new Error('Invalid Crew host');
   }
-  const response = await fetch(handoff.href, {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    credentials: 'include', redirect: 'error', cache: 'no-store', mode: 'cors',
-  });
-  if (!response.ok || response.redirected) throw new Error('Crew handoff unavailable');
-  const body: unknown = await response.json();
-  if (!body || typeof body !== 'object' || !('redirect_url' in body) ||
-      typeof body.redirect_url !== 'string') throw new Error('Invalid Crew handoff');
-  const destination = new URL(body.redirect_url);
-  if (destination.origin !== handoff.origin || destination.pathname !== '/' ||
+  const body: unknown = await apiClient.post('/crew/handoff-ticket', {});
+  if (!body || typeof body !== 'object' || !('handoff_url' in body) ||
+      typeof body.handoff_url !== 'string') throw new Error('Invalid Crew handoff');
+  const destination = new URL(body.handoff_url);
+  if (destination.origin !== handoff.origin || destination.pathname !== '/crew/handoff' ||
       destination.username || destination.password || destination.hash ||
       Array.from(destination.searchParams.keys()).length !== 1 ||
-      !/^[A-Za-z0-9_.-]{16,4096}$/.test(destination.searchParams.get('token') ?? '')) {
+      !TICKET.test(destination.searchParams.get('ticket') ?? '')) {
     throw new Error('Invalid Crew destination');
   }
   return destination.href;

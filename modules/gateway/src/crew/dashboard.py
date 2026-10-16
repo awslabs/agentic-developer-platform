@@ -28,6 +28,7 @@ from src.crew.connections import (
     crew_connection_registry,
 )
 from src.crew.handoff import crew_host_client, mint_crew_link
+from src.crew.handoff_tickets import HandoffTicketUnavailableError, consume_handoff_ticket, verify_handoff_ticket
 from src.crew.keepalive import is_event_stream, keepalive_seconds, keepalive_stream
 from src.crew.path_policy import require_dashboard_path
 from src.crew.proxy import active_crew_target, current_crew_owner, get_target_resolver
@@ -46,9 +47,59 @@ def crew_proxy_enabled() -> None:
         raise HTTPException(404, detail={"error": "not_found"})
 
 
+def _bind_identity(connection: HTTPConnection, identity: TokenContext) -> TokenContext:
+    connection.state.token_context = identity
+    connection.state.user_id = identity.user_id
+    connection.state.org_id = identity.org_id
+    connection.state.team_id = identity.team_id
+    connection.state.department_id = identity.department_id
+    return identity
+
+
+def _refuse_handoff_ticket() -> HTTPException:
+    return HTTPException(401, detail={"error": "crew_handoff_refused"}, headers={"Cache-Control": "no-store"})
+
+
+def presented_handoff_ticket(connection: HTTPConnection) -> str | None:
+    """The single `ticket` query value on a top-level `/crew/handoff` navigation, or None for the bearer path."""
+    if connection.scope["type"] != "http" or connection.url.path != "/crew/handoff":
+        return None
+    tickets = connection.query_params.getlist("ticket")
+    if not tickets:
+        return None
+    if len(tickets) != 1 or len(connection.query_params.multi_items()) != 1:
+        raise _refuse_handoff_ticket()
+    return tickets[0]
+
+
+def handoff_ticket_claims(ticket: str, *, now: int) -> dict:
+    try:
+        return verify_handoff_ticket(ticket, now=now)
+    except ValueError:
+        raise _refuse_handoff_ticket() from None
+
+
 async def crew_identity(connection: HTTPConnection) -> TokenContext:
     request_scope = connection.scope if connection.scope["type"] == "http" else {**connection.scope, "type": "http"}
     authorization = connection.headers.get("authorization")
+    ticket = presented_handoff_ticket(connection)
+    if ticket is not None:
+        # First-party redemption (#7902): the ticket was minted by the ADP origin for an
+        # authenticated session, so it is the identity for this one navigation. Neither a
+        # bearer token nor the adp_crew cookie is consulted.
+        claims = handoff_ticket_claims(ticket, now=int(time.time()))
+        return _bind_identity(
+            connection,
+            TokenContext(
+                user_id=claims["user"],
+                org_id=claims["tenant"],
+                team_id="",
+                department_id="",
+                account_type="human",
+                auth_source="crew_handoff_ticket",
+                expires_at=datetime.fromtimestamp(claims["expires"], UTC),
+            ),
+        )
     if authorization or connection.url.path == "/crew/handoff":
         return await get_current_user(Request(request_scope), authorization=authorization)
     ticket = connection.cookies.get("adp_crew")
@@ -60,21 +111,18 @@ async def crew_identity(connection: HTTPConnection) -> TokenContext:
         raise HTTPException(401, detail={"error": "crew_session_refused"}, headers={"Cache-Control": "no-store"}) from None
     if not claims["tenant"] or not claims["user"] or claims["expires"] <= int(time.time()):
         raise HTTPException(401, detail={"error": "crew_session_refused"}, headers={"Cache-Control": "no-store"})
-    identity = TokenContext(
-        user_id=claims["user"],
-        org_id=claims["tenant"],
-        team_id="",
-        department_id="",
-        account_type="human",
-        auth_source="crew_cookie",
-        expires_at=datetime.fromtimestamp(claims["expires"], UTC),
+    return _bind_identity(
+        connection,
+        TokenContext(
+            user_id=claims["user"],
+            org_id=claims["tenant"],
+            team_id="",
+            department_id="",
+            account_type="human",
+            auth_source="crew_cookie",
+            expires_at=datetime.fromtimestamp(claims["expires"], UTC),
+        ),
     )
-    connection.state.token_context = identity
-    connection.state.user_id = identity.user_id
-    connection.state.org_id = identity.org_id
-    connection.state.team_id = identity.team_id
-    connection.state.department_id = identity.department_id
-    return identity
 
 
 async def crew_access(
@@ -348,9 +396,27 @@ def create_crew_dashboard() -> FastAPI:
         db: Annotated[AsyncSession, Depends(get_db)],
         resolver: Annotated[CrewTargetResolver, Depends(get_target_resolver)],
     ):
+        now = int(time.time())
+        ticket = presented_handoff_ticket(request)
+        claims = handoff_ticket_claims(ticket, now=now) if ticket is not None else None
+        if claims is not None:
+            if claims["tenant"] != identity.org_id or claims["user"] != identity.user_id:
+                raise _refuse_handoff_ticket()
+            # Burn the nonce before any further work so a replayed ticket never reaches the
+            # custody mint, even when the first presentation is still in flight.
+            try:
+                if not await consume_handoff_ticket(claims, now=now):
+                    raise _refuse_handoff_ticket()
+            except HandoffTicketUnavailableError:
+                raise HTTPException(503, detail={"error": "crew_handoff_unavailable"}, headers={"Cache-Control": "no-store"}) from None
         owner = await current_crew_owner(identity, db)
         target = await active_crew_target(owner, resolver)
-        now = int(time.time())
+        if claims is not None and (
+            claims["target_kind"] != target.lease.target_kind
+            or claims["target_ref"] != target.lease.target_ref
+            or claims["generation"] != target.lease.generation
+        ):
+            raise HTTPException(409, detail={"error": "lease_fenced"}, headers={"Cache-Control": "no-store"})
         link = await mint_crew_link(owner, target, now=now)
         try:
             db.add(
@@ -366,10 +432,12 @@ def create_crew_dashboard() -> FastAPI:
             await db.rollback()
             raise HTTPException(503, detail={"error": "crew_handoff_unavailable"}) from None
         destination = f"{os.environ['CREW_DASHBOARD_ORIGIN'].rstrip('/')}/?token={quote(link, safe='')}"
-        if "application/json" in request.headers.get("accept", "").lower():
+        if claims is None and "application/json" in request.headers.get("accept", "").lower():
             response = JSONResponse({"redirect_url": destination}, headers={"Cache-Control": "no-store"})
         else:
-            response = RedirectResponse(destination, status_code=302, headers={"Cache-Control": "no-store"})
+            # A top-level navigation lands here, so this Set-Cookie is first-party even when the
+            # ADP frontend is cross-site; the redirect then continues to the Kiro Crew login link.
+            response = RedirectResponse(destination, status_code=302, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         response.set_cookie(
             "adp_crew",
             mint_crew_ticket(owner, target, now=now),
