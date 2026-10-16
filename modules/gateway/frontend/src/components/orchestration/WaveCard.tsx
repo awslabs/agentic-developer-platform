@@ -22,10 +22,11 @@ interface WaveCardProps {
    * exactly as before.
    */
   renderExecution?: (node: GraphNode) => React.ReactNode;
+  renderActivityStatus?: (node: GraphNode) => React.ReactNode;
   interactive?: boolean;
 }
 
-export function WaveCard({ epicRef, wave, graph, expanded, onToggle, renderExecution, interactive = true }: WaveCardProps) {
+export function WaveCard({ epicRef, wave, graph, expanded, onToggle, renderExecution, renderActivityStatus, interactive = true }: WaveCardProps) {
   const dependencyLabel = (epic: string, ref: string) => graph.wave_metadata?.find((item) => item.epic_ref === epic && item.wave_ref === ref)?.title || waveLabel(ref);
   const counts = countByDisplayState(wave.nodes);
   const stories = countStories(wave.nodes);
@@ -49,6 +50,7 @@ export function WaveCard({ epicRef, wave, graph, expanded, onToggle, renderExecu
       dependencyWaveTitle={(dependency) => dependencyLabel(dependency.epic_ref, dependency.wave_ref)}
       controls={interactive ? <GateControls node={node} flowId={graph.flow_id} /> : undefined}
       execution={renderExecution?.(node)}
+      activityStatus={renderActivityStatus?.(node)}
     />
   );
 

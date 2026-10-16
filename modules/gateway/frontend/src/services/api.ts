@@ -18,7 +18,7 @@ export class ApiClient {
     this.getToken = getter;
   }
 
-  private async handleResponse<T>(response: Response): Promise<T> {
+  private async handleResponse<T>(response: Response, preserveSessionOnUnauthorized = false): Promise<T> {
     if (!response.ok) {
       let errorData: ApiError;
       try {
@@ -30,7 +30,7 @@ export class ApiClient {
         };
       }
 
-      if (response.status === 401) {
+      if (response.status === 401 && !preserveSessionOnUnauthorized) {
         // Clear tokens and redirect to login
         clearTokens();
         window.location.href = '/login';
@@ -66,7 +66,7 @@ export class ApiClient {
   }
 
   async request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
-    const { method = 'GET', headers = {}, body, signal } = options;
+    const { method = 'GET', headers = {}, body, signal, preserveSessionOnUnauthorized } = options;
 
     const token = this.getToken();
     const requestHeaders: Record<string, string> = {
@@ -91,11 +91,11 @@ export class ApiClient {
 
     // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf — browser-side fetch of own API base; SSRF is not a client-side vulnerability
     const response = await fetch(`${this.baseUrl}${endpoint}`, config);
-    return this.handleResponse<T>(response);
+    return this.handleResponse<T>(response, preserveSessionOnUnauthorized);
   }
 
-  async get<T>(endpoint: string, signal?: AbortSignal): Promise<T> {
-    return this.request<T>(endpoint, { method: 'GET', signal });
+  async get<T>(endpoint: string, signal?: AbortSignal, preserveSessionOnUnauthorized = false): Promise<T> {
+    return this.request<T>(endpoint, { method: 'GET', signal, preserveSessionOnUnauthorized });
   }
 
   async post<T>(endpoint: string, body?: unknown, signal?: AbortSignal): Promise<T> {

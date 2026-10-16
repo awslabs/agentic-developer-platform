@@ -1,0 +1,305 @@
+{
+  "version": 2,
+  "issue": 7774,
+  "updated_at": "2026-10-16T21:17:01.284Z",
+  "node_address": "delivery-flow-performance-7771-v2/epic-7771/integration/progressive-ui",
+  "flow_id": "48b2733b-2439-435e-9ec0-0aee526d5c16",
+  "plan": [
+    {
+      "id": "graph-first",
+      "title": "Display the delivery plan before story activity finishes",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "freshness",
+      "title": "Keep activity accurate when the viewing context changes",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "compatibility",
+      "title": "Keep legacy graphs usable and contain activity failures",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 3,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Render the core graph independently of progressive activity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/GraphView.tsx",
+        "modules/gateway/frontend/src/hooks/useFlowGraph.ts"
+      ],
+      "note": "Prior completion preserved; not changed during shard-8 investigation.",
+      "planStep": {
+        "id": "graph-first",
+        "title": "Display the delivery plan before story activity finishes"
+      },
+      "commits": [
+        "0b59ac4"
+      ],
+      "started_at": "2026-10-16T19:45:28.879Z",
+      "finished_at": "2026-10-16T20:03:54.588Z",
+      "run_id": "orch:309e1c9a-e111-5506-981e-b80cf76d8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; not changed during shard-8 investigation."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Fetch only visible expanded story activity in bounded batches",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/hooks/useFlowActivity.ts",
+        "modules/gateway/frontend/src/services/orchestration.ts",
+        "modules/gateway/frontend/src/types/orchestration.ts"
+      ],
+      "note": "Prior completion preserved; batching behavior was not changed.",
+      "planStep": {
+        "id": "graph-first",
+        "title": "Display the delivery plan before story activity finishes"
+      },
+      "started_at": "2026-10-16T20:03:54.588Z",
+      "finished_at": "2026-10-16T20:03:54.588Z",
+      "run_id": "orch:309e1c9a-e111-5506-981e-b80cf76d8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; batching behavior was not changed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run component and browser-fixture graph-before-activity assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/GraphView.test.tsx",
+        "modules/gateway/frontend/tests/e2e/flow-read-performance.spec.ts"
+      ],
+      "note": "Prior component and historical browser evidence preserved; not rerun in this continuation.",
+      "planStep": {
+        "id": "graph-first",
+        "title": "Display the delivery plan before story activity finishes"
+      },
+      "commits": [
+        "7c955ec"
+      ],
+      "started_at": "2026-10-16T20:03:54.588Z",
+      "finished_at": "2026-10-16T20:03:54.588Z",
+      "run_id": "orch:309e1c9a-e111-5506-981e-b80cf76d8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior component and historical browser evidence preserved; not rerun in this continuation."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Scope activity to principal, flow, node, attempt and run identity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/hooks/useFlowGraph.ts",
+        "modules/gateway/frontend/src/hooks/useFlowActivity.ts"
+      ],
+      "note": "Prior completion preserved; identity and cancellation behavior was not changed.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Keep activity accurate when the viewing context changes"
+      },
+      "commits": [
+        "77d5c88"
+      ],
+      "started_at": "2026-10-16T20:03:54.588Z",
+      "finished_at": "2026-10-16T20:09:43.917Z",
+      "run_id": "orch:309e1c9a-e111-5506-981e-b80cf76d8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; identity and cancellation behavior was not changed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run navigation, workspace, attempt and refresh browser-fixture assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/flow-read-performance.spec.ts"
+      ],
+      "note": "Historical completion preserved, not newly verified; the current browser rerun remains unavailable.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Keep activity accurate when the viewing context changes"
+      },
+      "commits": [
+        "9f1cc18"
+      ],
+      "started_at": "2026-10-16T20:09:43.917Z",
+      "finished_at": "2026-10-16T20:09:43.917Z",
+      "run_id": "orch:309e1c9a-e111-5506-981e-b80cf76d8612",
+      "attempt": 1,
+      "checkpoint_note": "Historical completion preserved, not newly verified; the current browser rerun remains unavailable."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run late-response and obsolete-request cancellation regression",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/GraphView.test.tsx"
+      ],
+      "note": "Passing component evidence from the preceding repair preserved; not rerun in this continuation.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Keep activity accurate when the viewing context changes"
+      },
+      "commits": [
+        "28c17c7"
+      ],
+      "started_at": "2026-10-16T20:09:43.917Z",
+      "finished_at": "2026-10-16T20:09:43.917Z",
+      "run_id": "orch:309e1c9a-e111-5506-981e-b80cf76d8612",
+      "attempt": 1,
+      "checkpoint_note": "Passing component evidence from the preceding repair preserved; not rerun in this continuation."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Show local unavailable and retry states without changing core graph authority",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/GraphView.tsx",
+        "modules/gateway/frontend/src/hooks/useFlowActivity.ts",
+        "modules/gateway/frontend/src/services/api.ts"
+      ],
+      "note": "The preceding null/false response repair is present in f6150e228; no further frontend change was justified.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Keep legacy graphs usable and contain activity failures"
+      },
+      "commits": [
+        "3b3e728"
+      ],
+      "started_at": "2026-10-16T20:09:43.917Z",
+      "finished_at": "2026-10-16T20:12:33.947Z",
+      "run_id": "orch:309e1c9a-e111-5506-981e-b80cf76d8612",
+      "attempt": 1,
+      "checkpoint_note": "The preceding null/false response repair is present in f6150e228; no further frontend change was justified."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run compatibility and error-state component assertions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/GraphView.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/api.test.ts"
+      ],
+      "note": "Prior regression evidence preserved: null/false failures reproduced before repair and passed afterward. Supplied current-head Frontend Unit Tests check is successful.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Keep legacy graphs usable and contain activity failures"
+      },
+      "commits": [
+        "471fbc5"
+      ],
+      "started_at": "2026-10-16T20:12:33.947Z",
+      "finished_at": "2026-10-16T20:12:33.947Z",
+      "run_id": "orch:309e1c9a-e111-5506-981e-b80cf76d8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression evidence preserved: null/false failures reproduced before repair and passed afterward. Supplied current-head Frontend Unit Tests check is successful."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Connect compatibility behavior to the graph page entry point",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/GraphView.tsx"
+      ],
+      "note": "Prior implementation and component verification preserved.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Keep legacy graphs usable and contain activity failures"
+      },
+      "commits": [
+        "18bf686"
+      ],
+      "started_at": "2026-10-16T20:12:33.947Z",
+      "finished_at": "2026-10-16T20:19:49.907Z",
+      "run_id": "orch:309e1c9a-e111-5506-981e-b80cf76d8612",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and component verification preserved."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run browser-fixture activity-error-and-legacy scenario",
+      "status": "in_progress",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/flow-read-performance.spec.ts",
+        "docs/performance/delivery-flow-performance-7771/evaluation-command-manifest.json"
+      ],
+      "note": "Literal null/false HTTP-body regression remains pending browser execution. The prior local attempt lacked libglib-2.0.so.0; the supplied Delivery Flow Browser Checks result is skipped, not passed.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Keep legacy graphs usable and contain activity failures"
+      },
+      "commits": [
+        "6d2fc2b"
+      ],
+      "started_at": "2026-10-16T20:37:13.675Z",
+      "finished_at": null,
+      "run_id": "9adee49a-f048-5102-9e2a-b110d8f8fc01",
+      "attempt": 2,
+      "checkpoint_note": "Literal null/false HTTP-body regression remains pending browser execution. The prior local attempt lacked libglib-2.0.so.0; the supplied Delivery Flow Browser Checks result is skipped, not passed."
+    }
+  ]
+}

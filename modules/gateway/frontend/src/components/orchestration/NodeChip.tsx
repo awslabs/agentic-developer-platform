@@ -45,6 +45,7 @@ export interface NodeChipProps {
    * `controls`: no query, no permission check, no client here.
    */
   execution?: React.ReactNode;
+  activityStatus?: React.ReactNode;
 }
 
 /**
@@ -68,7 +69,7 @@ function reasonBadge(node: GraphNode): string | null {
   return null;
 }
 
-export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTitle, controls, execution }: NodeChipProps) {
+export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTitle, controls, execution, activityStatus }: NodeChipProps) {
   const evaluationHold = node.kind === 'eval' && ['admission', 'evidence_wait'].includes(node.delivery_progress?.stage ?? '');
   const display = evaluationHold ? 'stalled' : toDisplayState(node);
   const current = isCurrentPosition(node);
@@ -161,6 +162,7 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
             </div>
           )}
           {node.kind === 'story' && <StoryJourney node={node} execution={execution} />}
+          {node.kind === 'story' && activityStatus && <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">{activityStatus}</p>}
           {node.configuration_problem && !evaluationHold && <p className="mt-1 text-sm text-amber-700">{node.configuration_problem}</p>}
           {resultSummary && !node.binding_hold && !node.delivery_progress && <p className="mt-1 text-sm">{resultSummary}</p>}
           <div className="mt-1 flex flex-wrap gap-3 text-xs">

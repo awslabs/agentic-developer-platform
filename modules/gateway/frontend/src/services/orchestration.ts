@@ -12,6 +12,7 @@
 import { apiClient, buildQueryString } from './api';
 import type {
   FlowExecution,
+  FlowActivity,
   FlowExecutionParams,
   FlowGraph,
   FlowList,
@@ -74,8 +75,14 @@ export async function acceptAmendment(
  * A `flow_id` belonging to another org returns 404, not 403 — a 403 would confirm
  * the id exists somewhere and let a caller enumerate flows by status code.
  */
-export async function getFlowGraph(flowId: string): Promise<FlowGraph> {
-  return apiClient.get<FlowGraph>(`/orchestration/flows/${encodeURIComponent(flowId)}`);
+export async function getFlowGraph(flowId: string, signal?: AbortSignal): Promise<FlowGraph> {
+  return apiClient.get<FlowGraph>(`/orchestration/flows/${encodeURIComponent(flowId)}?include_activity=false`, signal);
+}
+
+export async function getFlowActivity(flowId: string, nodeIds: string[], signal?: AbortSignal): Promise<FlowActivity> {
+  const params = new URLSearchParams();
+  nodeIds.forEach((nodeId) => params.append('node_ids', nodeId));
+  return apiClient.get<FlowActivity>(`/orchestration/flows/${encodeURIComponent(flowId)}/activity?${params}`, signal, true);
 }
 
 /**

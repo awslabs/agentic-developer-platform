@@ -7,6 +7,7 @@ import { openGates, shortTime } from '@/utils/openGates';
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useFlowGraph } from '@/hooks/useFlowGraph';
+import { useFlowActivity } from '@/hooks/useFlowActivity';
 import { useFlowExecution } from '@/hooks/useFlowExecution';
 import { countByDisplayState } from '@/utils/nodeState';
 import { countStories } from '@/utils/storyCounts';
@@ -26,6 +27,18 @@ export function GraphView() {
   const { flowId } = useParams<{ flowId: string }>();
   const [expandedWaves, setExpandedWaves] = useState<Record<string, boolean>>({});
   const { data, isPending, isError, error, dataUpdatedAt, isFetching } = useFlowGraph(flowId);
+  const activeGraphNodes = data?.nodes.filter((node) => node.state !== 'superseded') ?? [];
+  const epics = data ? groupIntoEpics({ ...data, nodes: activeGraphNodes }) : [];
+  const waves = epics.flatMap((epic) => epic.waves.map((wave) => ({ epicRef: epic.epicRef, wave })));
+  const firstUnfinished = waves.find(({ wave }) => wave.nodes.some((node) => node.state !== 'passed'));
+  const waveKey = (epicRef: string, waveRef: string) => JSON.stringify([flowId, epicRef, waveRef]);
+  const waveExpanded = (epicRef: string, wave: typeof waves[number]['wave']) => {
+    const needsAttention = wave.nodes.some((node) => ['running', 'awaiting_merge', 'awaiting_gate', 'rejected_at_gate', 'failed', 'halted'].includes(node.state) || node.stalled);
+    return expandedWaves[waveKey(epicRef, wave.waveRef)] ?? (needsAttention || (firstUnfinished?.epicRef === epicRef && firstUnfinished.wave.waveRef === wave.waveRef));
+  };
+  const visibleNodes = waves.flatMap(({ epicRef, wave }) => waveExpanded(epicRef, wave)
+    ? wave.nodes.filter((node) => node.kind === 'story') : []);
+  const activity = useFlowActivity(flowId, data, visibleNodes, dataUpdatedAt);
   // The delivery ledger (issue #5145), queried once for the whole flow and handed
   // down — never per node, which on a long flow would be one request per chip.
   // Deliberately a separate query from the graph: a ledger read failing must not
@@ -50,7 +63,7 @@ export function GraphView() {
     );
   }
 
-  if (isError || !data) {
+  if (isError || !data || data.flow_id !== flowId) {
     // Deliberately not an empty graph. "No nodes" tells an operator "no work
     // left", which is a different and more misleading answer than "not found" —
     // and a cross-tenant or deleted flow_id 404s here.
@@ -68,14 +81,21 @@ export function GraphView() {
 
   const counts = countByDisplayState(data.nodes);
   const segmented = Object.values(counts).reduce((sum, n) => sum + n, 0);
-  const activeNodes = data.nodes.filter((node) => node.state !== 'superseded');
+  const activeNodes = activeGraphNodes;
   const stories = countStories(activeNodes);
   const historicalNodes = data.nodes.filter((node) => node.state === 'superseded');
-  const epics = groupIntoEpics({ ...data, nodes: activeNodes });
   const changesRequested = activeNodes.filter((node) => node.state === 'rejected_at_gate');
-  const waves = epics.flatMap((epic) => epic.waves.map((wave) => ({ epicRef: epic.epicRef, wave })));
-  const firstUnfinished = waves.find(({ wave }) => wave.nodes.some((node) => node.state !== 'passed'));
-  const waveKey = (epicRef: string, waveRef: string) => JSON.stringify([flowId, epicRef, waveRef]);
+  const displayGraph = data.activity_included === false ? {
+    ...data,
+    nodes: data.nodes.map((node) => {
+      const item = activity.item(node);
+      return item && activity.status(node) !== 'unavailable'
+        ? { ...node, activity: item.execution_history?.activity ?? null, execution_history: item.execution_history }
+        : node;
+    }),
+  } : data;
+  const displayEpics = data.activity_included === false
+    ? groupIntoEpics({ ...displayGraph, nodes: displayGraph.nodes.filter((node) => node.state !== 'superseded') }) : epics;
   // Rendered only once the ledger read has returned. Before that the journey shows
   // exactly what it shows today: an absence panel here would claim "no execution
   // record" — which means the flow predates the ledger — about a flow whose record
@@ -211,7 +231,7 @@ export function GraphView() {
         </div>
       )}
 
-      {epics.map((epic) => (
+      {displayEpics.map((epic) => (
         <section
           key={epic.epicRef}
           data-testid={`epic-${epic.epicRef}`}
@@ -225,17 +245,22 @@ export function GraphView() {
           {epic.description && <p className="max-w-4xl whitespace-pre-line text-sm leading-relaxed text-gray-600 dark:text-gray-300">{epic.description}</p>}
           {epic.waves.map((wave) => {
             const key = waveKey(epic.epicRef, wave.waveRef);
-            const needsAttention = wave.nodes.some((node) => ['running', 'awaiting_merge', 'awaiting_gate', 'rejected_at_gate', 'failed', 'halted'].includes(node.state) || node.stalled);
-            const expanded = expandedWaves[key] ?? (needsAttention || firstUnfinished?.wave === wave);
+            const expanded = waveExpanded(epic.epicRef, wave);
             return (
               <WaveCard
                 key={key}
                 epicRef={epic.epicRef}
                 wave={wave}
-                graph={data}
+                graph={displayGraph}
                 expanded={expanded}
                 onToggle={() => setExpandedWaves((current) => ({ ...current, [key]: !expanded }))}
                 renderExecution={renderExecution}
+                renderActivityStatus={data.activity_included === false ? (node) => {
+                  const status = activity.status(node);
+                  return status === 'loading' ? <span data-testid={`activity-loading-${node.id}`}>Loading activity…</span>
+                    : status === 'unavailable' ? <span role="status" data-testid={`activity-unavailable-${node.id}`}>Activity unavailable; delivery status still comes from the plan. <button type="button" className="underline" onClick={() => activity.retry(node)}>Retry activity</button></span>
+                      : status === 'not_started' ? <span data-testid={`activity-not-started-${node.id}`}>Activity not started</span> : null;
+                } : undefined}
               />
             );
           })}

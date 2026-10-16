@@ -29,6 +29,7 @@ import type {
 vi.mock('@/services/orchestration', () => ({
   getFlowGraph: vi.fn(),
   getFlowExecution: vi.fn(),
+  getFlowActivity: vi.fn(),
   approveGate: vi.fn(),
   rejectGate: vi.fn(),
   resumeNode: vi.fn(),
@@ -37,6 +38,9 @@ vi.mock('@/services/orchestration', () => ({
 
 vi.mock('@/hooks/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: () => false }),
+}));
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'reader', orgId: 'tenant-a', role: 'member' }, isLoading: false }),
 }));
 
 import { getFlowGraph, getFlowExecution } from '@/services/orchestration';

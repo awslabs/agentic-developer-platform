@@ -65,7 +65,7 @@ async function meaningfulGraph(page: Page, coreResponse: Promise<unknown>, timeo
 
 test('meaningful core graph renders before delayed execution enrichment', async ({ page }) => {
   await installAuthAndRoutes(page);
-  const coreResponse = page.waitForResponse(response => response.url().endsWith(`/orchestration/flows/${flowId}`)).then(response => response.json());
+  const coreResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/orchestration/flows/${flowId}`)).then(response => response.json());
   let received!: () => void;
   let release!: () => void;
   const enrichmentRequested = new Promise<void>(resolve => { received = resolve; });
@@ -93,7 +93,7 @@ test('a missing core response does not count as meaningful graph content', async
   let release!: () => void;
   const coreRequested = new Promise<void>(resolve => { received = resolve; });
   const coreReleased = new Promise<void>(resolve => { release = resolve; });
-  await page.route(`**/api/orchestration/flows/${flowId}`, async route => {
+  await page.route(`**/api/orchestration/flows/${flowId}?*`, async route => {
     received();
     await coreReleased;
     await route.fulfill({ json: graph });
@@ -110,7 +110,7 @@ test('a missing core response does not count as meaningful graph content', async
 
 test('a foreign graph identity cannot satisfy the expected-content check', async ({ page }) => {
   await installAuthAndRoutes(page, { ...graph, flow_id: 'foreign-flow' });
-  const coreResponse = page.waitForResponse(response => response.url().endsWith(`/orchestration/flows/${flowId}`)).then(response => response.json());
+  const coreResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(`/orchestration/flows/${flowId}`)).then(response => response.json());
   await page.goto(`/flows/${flowId}`);
   expect(await meaningfulGraph(page, coreResponse, 5_000)).toBe(false);
 });

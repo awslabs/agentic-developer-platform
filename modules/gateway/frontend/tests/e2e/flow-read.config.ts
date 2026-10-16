@@ -2,7 +2,7 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'flow-read.spec.ts',
+  testMatch: ['flow-read.spec.ts', 'flow-read-performance.spec.ts'],
   workers: 1,
   retries: 0,
   timeout: 30_000,

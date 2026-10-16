@@ -25,6 +25,8 @@
  */
 
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { useAuth } from '@/hooks/useAuth';
+import { Permission } from '@/types';
 import { getFlowGraph } from '@/services/orchestration';
 import type { FlowGraph } from '@/types/orchestration';
 
@@ -35,16 +37,25 @@ import type { FlowGraph } from '@/types/orchestration';
  */
 export const FLOW_GRAPH_REFETCH_INTERVAL_MS = 30_000;
 
+export function useFlowScope() {
+  const { user, isLoading, hasPermission } = useAuth();
+  return isLoading || !user ? null : [user.id, user.orgId, user.deptId, user.teamId, user.role,
+    [...(user.permissions ?? [])].sort(), hasPermission?.(Permission.PLAN_APPROVE), hasPermission?.(Permission.PLAN_DRAFT)] as const;
+}
+
 export function useFlowGraph(flowId: string | undefined) {
+  const scope = useFlowScope();
   return useQuery<FlowGraph>({
-    queryKey: ['orchestration', 'flow-graph', flowId],
-    queryFn: () => getFlowGraph(flowId as string),
-    enabled: Boolean(flowId),
+    queryKey: ['orchestration', 'flow-graph', scope, flowId],
+    queryFn: ({ signal }) => getFlowGraph(flowId as string, signal),
+    enabled: Boolean(flowId && scope),
     refetchInterval: FLOW_GRAPH_REFETCH_INTERVAL_MS,
     // An operator who tabs away to GitHub and back expects current state on
     // arrival, not on the next tick. `'always'` refetches even while fresh —
     // plain `true` defers to `staleTime` and would do nothing here.
     refetchOnWindowFocus: 'always',
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[2] && JSON.stringify(previousQuery.queryKey[2]) === JSON.stringify(scope) &&
+      previousQuery.queryKey[3] === flowId ? keepPreviousData(previous) : undefined,
   });
 }

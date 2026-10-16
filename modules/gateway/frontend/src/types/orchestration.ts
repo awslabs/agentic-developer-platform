@@ -416,6 +416,7 @@ export interface WaveMetadata {
 }
 
 export interface FlowGraph {
+  activity_included?: boolean;
   archived_at?: string | null;
   execution_window?: ExecutionWindow | null;
   wave_metadata?: WaveMetadata[];
@@ -442,6 +443,20 @@ export interface FlowGraph {
    * whose payload omits the key entirely, type-checks unchanged.
    */
   execution_policy?: PolicySummary | null;
+}
+
+export interface FlowActivityItem {
+  node_id: string;
+  attempt: number;
+  run_id: string | null;
+  availability: 'available' | 'unavailable' | 'not_started';
+  execution_history: StoryExecution | null;
+}
+
+export interface FlowActivity {
+  flow_id: string;
+  observed_at: string;
+  items: FlowActivityItem[];
 }
 
 // ---------------------------------------------------------------------------

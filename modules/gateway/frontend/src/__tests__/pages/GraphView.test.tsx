@@ -12,11 +12,13 @@ vi.mock('@/components/budget/BudgetEnforcementControl', () => ({ BudgetEnforceme
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, within, act, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import GraphView from '@/pages/GraphView';
 import type { FlowGraph, GraphNode, NodeEngineState } from '@/types/orchestration';
+
+const authFixture = vi.hoisted(() => ({ orgId: 'tenant-a' }));
 
 vi.mock('@/services/orchestration', () => ({
   getFlowGraph: vi.fn(),
@@ -34,6 +36,7 @@ vi.mock('@/services/orchestration', () => ({
   // Declared rather than omitted: an absent export would make the hook throw
   // instead of simply having no data, which is a different code path.
   getFlowExecution: vi.fn(),
+  getFlowActivity: vi.fn(),
 }));
 
 // Without a permission the controls render nothing, which is the correct
@@ -41,10 +44,14 @@ vi.mock('@/services/orchestration', () => ({
 vi.mock('@/hooks/usePermissions', () => ({
   usePermissions: () => ({ hasPermission: () => false }),
 }));
+vi.mock('@/hooks/useAuth', () => ({
+  useAuth: () => ({ user: { id: 'reader', orgId: authFixture.orgId, role: 'member' }, isLoading: false }),
+}));
 
-import { getFlowGraph, getFlowExecution } from '@/services/orchestration';
+import { getFlowGraph, getFlowExecution, getFlowActivity } from '@/services/orchestration';
 
 const mockGetFlowGraph = getFlowGraph as ReturnType<typeof vi.fn>;
+const mockGetFlowActivity = getFlowActivity as ReturnType<typeof vi.fn>;
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -82,7 +89,7 @@ function makeGraph(overrides: Partial<FlowGraph> = {}): FlowGraph {
 }
 
 /** A fresh client per test. `retry: false` so an error test fails on the first try. */
-function renderGraph() {
+function renderGraph(navigation = false) {
   const client = new QueryClient({
     defaultOptions: {
       queries: {
@@ -94,24 +101,206 @@ function renderGraph() {
       },
     },
   });
-  return render(
+  const view = () => (
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={['/flows/flow-1']}>
+        {navigation && <Link to="/flows/flow-2">Switch flow</Link>}
         <Routes>
           <Route path="/flows/:flowId" element={<GraphView />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>
   );
+  const result = render(view());
+  return { ...result, client, rerenderGraph: () => result.rerender(view()) };
 }
 
 beforeEach(() => {
+  authFixture.orgId = 'tenant-a';
   vi.clearAllMocks();
+  mockGetFlowActivity.mockImplementation(() => new Promise(() => {}));
   mockGetFlowGraph.mockResolvedValue(makeGraph());
   // A failing ledger read is the baseline for this suite, and it doubles as an
   // assertion by construction: every test below still passes, which is what
   // "a ledger failure must not blank the plan" means in practice.
   (getFlowExecution as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('no ledger in this suite'));
+});
+
+it.each([undefined, true])('AC-03 uses the returned enriched graph when activity_included is %s', async (marker) => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: marker,
+    nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'existing-run',
+      execution_history: { run_id: 'existing-run', activity: null, runs: [], history_complete: false },
+    })],
+  }));
+  renderGraph();
+  expect(await screen.findByText('Story A')).toBeVisible();
+  expect(mockGetFlowGraph).toHaveBeenCalledTimes(1);
+  expect(mockGetFlowActivity).not.toHaveBeenCalled();
+  expect(document.querySelector('a[href*="existing-run"]')).not.toBeNull();
+  expect(screen.queryByTestId('activity-loading-id-story-a')).not.toBeInTheDocument();
+});
+
+it.each(['404', '401', '403', '422', 'timeout'])('AC-03 keeps core visible when activity fails with %s', async (failure) => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: false,
+    nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'current-run' })],
+  }));
+  mockGetFlowActivity.mockRejectedValue(new Error(failure));
+  const { client } = renderGraph();
+  expect(await screen.findByTestId('activity-unavailable-id-story-a')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Delivery loop' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Retry activity' })).toBeEnabled();
+  expect(screen.getByTestId('node-story-a')).not.toHaveAttribute('data-display-state', 'complete');
+  await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
+  expect(mockGetFlowActivity).toHaveBeenCalledTimes(1);
+  expect(mockGetFlowGraph).toHaveBeenCalledTimes(2);
+});
+
+it('AC-03 retries one unavailable activity item only after an explicit click', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: false,
+    nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'current-run' })],
+  }));
+  mockGetFlowActivity.mockResolvedValueOnce({ flow_id: 'flow-1', items: [{
+    node_id: 'id-story-a', attempt: 1, run_id: 'current-run', availability: 'unavailable', execution_history: null,
+  }] }).mockResolvedValueOnce({ flow_id: 'flow-1', items: [{
+    node_id: 'id-story-a', attempt: 1, run_id: 'current-run', availability: 'available',
+    execution_history: { run_id: 'current-run', activity: null, runs: [], history_complete: false },
+  }] });
+  renderGraph();
+  expect(await screen.findByTestId('activity-unavailable-id-story-a')).toBeVisible();
+  expect(mockGetFlowActivity).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry activity' }));
+  await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByTestId('activity-unavailable-id-story-a')).not.toBeInTheDocument());
+  expect(screen.getByRole('heading', { name: 'Delivery loop' })).toBeVisible();
+  expect(screen.getByTestId('node-story-a')).not.toHaveAttribute('data-display-state', 'complete');
+});
+
+it.each([null, false, { flow_id: 'flow-1', items: null }, { flow_id: 'flow-1', items: [{ node_id: 'other-node' }] }])(
+  'AC-03 treats malformed activity %j as local unavailability with bounded retry', async (response) => {
+    mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: false }));
+    mockGetFlowActivity.mockResolvedValue(response);
+    const { client } = renderGraph();
+    expect(await screen.findByTestId('activity-unavailable-id-story-a')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Delivery loop' })).toBeVisible();
+    expect(screen.queryByTestId('activity-loading-id-story-a')).not.toBeInTheDocument();
+    expect(screen.getByTestId('node-story-a')).not.toHaveAttribute('data-display-state', 'complete');
+    expect(mockGetFlowGraph).toHaveBeenCalledTimes(1);
+    expect(mockGetFlowActivity).toHaveBeenCalledTimes(1);
+    await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
+    expect(mockGetFlowActivity).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry activity' }));
+    await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(2));
+    expect(await screen.findByTestId('activity-unavailable-id-story-a')).toBeVisible();
+    await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
+    expect(mockGetFlowActivity).toHaveBeenCalledTimes(2);
+    mockGetFlowActivity.mockResolvedValue({ flow_id: 'flow-1', items: [{
+      node_id: 'id-story-a', attempt: 0, run_id: null, availability: 'not_started', execution_history: null,
+    }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry activity' }));
+    expect(await screen.findByTestId('activity-not-started-id-story-a')).toBeVisible();
+    expect(mockGetFlowActivity).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole('heading', { name: 'Delivery loop' })).toBeVisible();
+  },
+);
+
+it('AC-02 aborts old activity and ignores its late response after flow navigation', async () => {
+  mockGetFlowGraph.mockImplementation((id: string) => Promise.resolve(id === 'flow-1'
+    ? makeGraph({ activity_included: false, nodes: [makeNode({ state: 'running', attempts: 1, run_id: 'old-run' })] })
+    : makeGraph({ flow_id: 'flow-2', title: 'Second graph', activity_included: true })));
+  let releaseOld!: (value: unknown) => void;
+  mockGetFlowActivity.mockReturnValue(new Promise((resolve) => { releaseOld = resolve; }));
+  renderGraph(true);
+  await screen.findByTestId('activity-loading-id-story-a');
+  await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(1));
+  const oldSignal = mockGetFlowActivity.mock.calls[0][2] as AbortSignal;
+  fireEvent.click(screen.getByRole('link', { name: 'Switch flow' }));
+  await screen.findByRole('heading', { name: 'Second graph' });
+  expect(oldSignal.aborted).toBe(true);
+  await act(async () => { releaseOld({ flow_id: 'flow-1', items: [{ node_id: 'id-story-a', attempt: 1,
+    run_id: 'old-run', availability: 'available', execution_history: { run_id: 'old-run', activity: null, runs: [], history_complete: true } }] }); });
+  expect(screen.getByRole('heading', { name: 'Second graph' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'View run' })).not.toBeInTheDocument();
+});
+
+it('AC-02 never shows the old workspace graph while the new workspace loads', async () => {
+  let releaseWorkspace!: (value: FlowGraph) => void;
+  mockGetFlowGraph.mockImplementation(() => authFixture.orgId === 'tenant-a'
+    ? Promise.resolve(makeGraph({ title: 'Workspace A', activity_included: false }))
+    : new Promise<FlowGraph>((resolve) => { releaseWorkspace = resolve; }));
+  const view = renderGraph();
+  expect(await screen.findByRole('heading', { name: 'Workspace A' })).toBeVisible();
+  await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(1));
+  const oldSignal = mockGetFlowActivity.mock.calls[0][2] as AbortSignal;
+  act(() => { authFixture.orgId = 'tenant-b'; view.rerenderGraph(); });
+  await waitFor(() => expect(mockGetFlowGraph).toHaveBeenCalledTimes(2));
+  expect(screen.getByTestId('graph-loading')).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Workspace A' })).not.toBeInTheDocument();
+  expect(oldSignal.aborted).toBe(true);
+  await act(async () => { releaseWorkspace(makeGraph({ title: 'Workspace B' })); });
+  expect(await screen.findByRole('heading', { name: 'Workspace B' })).toBeVisible();
+});
+
+it('AC-02 rejects late old-attempt activity after a same-flow core refresh', async () => {
+  let attempt = 1;
+  mockGetFlowGraph.mockImplementation(() => Promise.resolve(makeGraph({ activity_included: false,
+    nodes: [makeNode({ state: 'running', attempts: attempt, run_id: attempt === 1 ? 'old-run' : 'new-run' })],
+  })));
+  let releaseOld!: (value: unknown) => void;
+  mockGetFlowActivity.mockImplementationOnce(() => new Promise((resolve) => { releaseOld = resolve; }));
+  mockGetFlowActivity.mockImplementationOnce(() => Promise.resolve({ flow_id: 'flow-1', items: [{
+    node_id: 'id-story-a', attempt: 1, run_id: 'old-run', availability: 'available',
+    execution_history: { run_id: 'old-run', activity: null, runs: [], history_complete: true },
+  }] }));
+  const { client } = renderGraph();
+  await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(1));
+  const oldSignal = mockGetFlowActivity.mock.calls[0][2] as AbortSignal;
+  attempt = 2;
+  await act(async () => { await client.invalidateQueries({ queryKey: ['orchestration', 'flow-graph'] }); });
+  await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(2));
+  expect(oldSignal.aborted).toBe(true);
+  await act(async () => { releaseOld({ flow_id: 'flow-1', items: [{ node_id: 'id-story-a', attempt: 1,
+    run_id: 'old-run', availability: 'available', execution_history: { run_id: 'old-run', activity: null, runs: [], history_complete: true } }] }); });
+  expect(screen.getByTestId('node-attempts-story-a')).toHaveTextContent('2 attempts');
+  expect(await screen.findByTestId('activity-unavailable-id-story-a')).toBeVisible();
+  expect(document.querySelector('a[href*="old-run"]')).toBeNull();
+});
+
+it('AC-01 renders core and controls before activity and excludes collapsed wave stories', async () => {
+  mockGetFlowGraph.mockResolvedValue(makeGraph({
+    activity_included: false,
+    nodes: [makeNode(), makeNode({ id: 'id-story-b', node_ref: 'story-b', title: 'Collapsed story', wave_ref: 'wave-2', state: 'passed' })],
+  }));
+  renderGraph();
+  expect(await screen.findByText('Story A')).toBeInTheDocument();
+  expect(screen.getByTestId('node-story-a')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Expand all waves' })).toBeInTheDocument();
+  expect(screen.queryByTestId('graph-loading')).not.toBeInTheDocument();
+  expect(screen.getByTestId('activity-loading-id-story-a')).toBeInTheDocument();
+  await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(1));
+  expect(mockGetFlowActivity.mock.calls[0][1]).toEqual(['id-story-a']);
+  expect(screen.getByTestId('activity-loading-id-story-b')).not.toBeVisible();
+});
+
+it('AC-01 runs at most one 20-story batch at a time for an expanded wave', async () => {
+  const stories = Array.from({ length: 21 }, (_, index) => makeNode({
+    id: `id-story-${String(index).padStart(2, '0')}`,
+    node_ref: `story-${String(index).padStart(2, '0')}`,
+  }));
+  mockGetFlowGraph.mockResolvedValue(makeGraph({ activity_included: false, nodes: stories }));
+  let releaseFirst: (() => void) | undefined;
+  mockGetFlowActivity.mockImplementation((_flowId: string, ids: string[]) => new Promise((resolve) => {
+    const finish = () => resolve({ flow_id: 'flow-1', observed_at: '2026-01-01T00:00:00Z', items: ids.map((id) => ({
+      node_id: id, attempt: 0, run_id: null, availability: 'not_started', execution_history: null,
+    })) });
+    if (ids.length === 20) releaseFirst = finish;
+    else finish();
+  }));
+  renderGraph();
+  await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(1));
+  expect(mockGetFlowActivity.mock.calls[0][1]).toEqual(stories.slice(0, 20).map((node) => node.id));
+  await act(async () => { releaseFirst?.(); });
+  await waitFor(() => expect(mockGetFlowActivity).toHaveBeenCalledTimes(2));
+  expect(mockGetFlowActivity.mock.calls[1][1]).toEqual([stories[20].id]);
 });
 
 it('shows archive state and recovery guidance on the graph after archiving', async () => {
@@ -774,7 +963,8 @@ describe('source-level guarantees', () => {
 
   it('uses the named keepPreviousData import, not the v4 boolean', () => {
     const source = readCode('hooks/useFlowGraph.ts');
-    expect(source).toMatch(/placeholderData:\s*keepPreviousData/);
+    expect(source).toMatch(/placeholderData:\s*\(previous, previousQuery\)/);
+    expect(source).toMatch(/keepPreviousData\(previous\)/);
     // `keepPreviousData: true` is accepted silently and does nothing on 5.62.0.
     expect(source).not.toMatch(/keepPreviousData:\s*true/);
   });

@@ -18,7 +18,7 @@ vi.mock('@/services/api', () => ({
   },
 }));
 
-import { listFlows, getFlowGraph, getGatePlanPreview, approveGate, rejectGate, acceptAmendment, editAmendment, previewAmendment } from '@/services/orchestration';
+import { listFlows, getFlowGraph, getFlowActivity, getGatePlanPreview, approveGate, rejectGate, acceptAmendment, editAmendment, previewAmendment } from '@/services/orchestration';
 import { apiClient } from '@/services/api';
 
 const mockGet = apiClient.get as ReturnType<typeof vi.fn>;
@@ -35,13 +35,13 @@ describe('getFlowGraph', () => {
     // the SPA fallback and returns HTML with a 200 rather than an error.
     await getFlowGraph('flow-abc');
 
-    expect(mockGet).toHaveBeenCalledWith('/orchestration/flows/flow-abc');
+    expect(mockGet).toHaveBeenCalledWith('/orchestration/flows/flow-abc?include_activity=false', undefined);
   });
 
   it('encodes the flow id so a hostile id cannot alter the path', async () => {
     await getFlowGraph('../admin/secrets');
 
-    expect(mockGet).toHaveBeenCalledWith('/orchestration/flows/..%2Fadmin%2Fsecrets');
+    expect(mockGet).toHaveBeenCalledWith('/orchestration/flows/..%2Fadmin%2Fsecrets?include_activity=false', undefined);
   });
 
   it('returns the payload unchanged', async () => {
@@ -50,6 +50,14 @@ describe('getFlowGraph', () => {
 
     await expect(getFlowGraph('flow-1')).resolves.toBe(payload);
   });
+});
+
+it('requests a bounded activity batch with repeated node_ids and a forwarded abort signal', async () => {
+  const controller = new AbortController();
+  await getFlowActivity('flow-1', ['story-a', 'story-b'], controller.signal);
+  expect(mockGet).toHaveBeenCalledWith(
+    '/orchestration/flows/flow-1/activity?node_ids=story-a&node_ids=story-b', controller.signal, true,
+  );
 });
 
 

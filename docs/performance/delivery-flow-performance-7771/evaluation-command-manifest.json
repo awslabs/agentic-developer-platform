@@ -19,6 +19,36 @@
       },
       "limitations": "PostgreSQL selectors require ADP_TEST_POSTGRES_URL pointing at an already authorized isolated PostgreSQL test database with CREATE SCHEMA rights; they skip when unset. Each fixture creates and drops only its own temporary schema. Local SQLite WAL and mocked setup checks do not establish PostgreSQL acceptance."
     },
+    "7774": {
+      "issue": 7774,
+      "scope": "Local frontend fixtures only; no backend, cloud resources, dispatch or live acceptance.",
+      "prerequisites": "Run npm ci --include=dev in modules/gateway/frontend. The test host must have Playwright Chromium and its OS libraries/fonts; the existing flow-read.config.ts starts a local preview server.",
+      "vitest_command_prefix": "cd modules/gateway/frontend && npx vitest run",
+      "playwright_command_prefix": "cd modules/gateway/frontend && npx playwright test",
+      "cases": [
+        {
+          "scenario_id": "MOD-018-F001-S001",
+          "acceptance_ids": ["AC-01"],
+          "vitest_selectors": ["src/__tests__/pages/GraphView.test.tsx -t AC-01", "src/__tests__/services/orchestration.test.ts"],
+          "playwright_selectors": ["tests/e2e/flow-read-performance.spec.ts --config tests/e2e/flow-read.config.ts --grep test_graph_before_activity"],
+          "assertions": "Core graph and controls render before held activity; collapsed stories do not request activity, and expanded story batches have at most 20 IDs."
+        },
+        {
+          "scenario_id": "MOD-018-F001-S005",
+          "acceptance_ids": ["AC-02"],
+          "vitest_selectors": ["src/__tests__/pages/GraphView.test.tsx -t AC-02"],
+          "playwright_selectors": ["tests/e2e/flow-read-performance.spec.ts --config tests/e2e/flow-read.config.ts --grep 'test_navigation_cancels_stale_activity|test_workspace_scope_cancels_activity|test_attempt_refresh_keeps_graph'"],
+          "assertions": "Navigation aborts old requests, workspace or attempt changes cannot display stale activity, and same-flow refresh keeps the graph visible."
+        },
+        {
+          "scenario_id": "SCN-01",
+          "acceptance_ids": ["AC-03"],
+          "vitest_selectors": ["src/__tests__/pages/GraphView.test.tsx -t AC-03", "src/__tests__/services/api.test.ts", "src/__tests__/services/orchestration.test.ts"],
+          "playwright_selectors": ["tests/e2e/flow-read-performance.spec.ts --config tests/e2e/flow-read.config.ts --grep test_activity_error_and_legacy"],
+          "assertions": "Activity errors stay local without automatic retries or false completion; an explicit retry requeues once, and absent/true legacy markers use the enriched core response without extra calls."
+        }
+      ]
+    },
     "7773": {
       "schema_version": 1,
       "issue": 7773,
