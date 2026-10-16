@@ -391,11 +391,28 @@ async def _load_due(
     """
     positive_statuses = sorted(status.value for status in set(ExecutionStatus) - set(TERMINAL_EXECUTION_STATUSES))
     phase_values = sorted(phase.value for phase in phases)
+    # load_execution refuses these stale ownership rows. Exclude them before
+    # both limits: otherwise they monopolize the tenant/row scan on every tick,
+    # and valid later work is never reached. Keep the full authority recheck
+    # below and before effects; this predicate neither settles nor adopts a row.
+    held_claim = (
+        select(OrchestrationWorkClaim.id)
+        .where(
+            OrchestrationWorkClaim.id == OrchestrationExecution.claim_id,
+            OrchestrationWorkClaim.org_id == OrchestrationExecution.org_id,
+            OrchestrationWorkClaim.owner_kind == OwnerKind.ENGINE_FLOW.value,
+            OrchestrationWorkClaim.owner_ref == OrchestrationExecution.flow_id,
+            OrchestrationWorkClaim.state == ClaimState.HELD.value,
+            OrchestrationWorkClaim.generation == OrchestrationExecution.claim_generation,
+        )
+        .exists()
+    )
     async with factory() as session:
         oldest_due = func.min(OrchestrationExecution.next_check_at).label("oldest_due")
         org_rows = await session.execute(
             select(OrchestrationExecution.org_id, oldest_due)
             .where(
+                held_claim,
                 OrchestrationExecution.status.in_(positive_statuses),
                 OrchestrationExecution.phase.in_(phase_values),
                 OrchestrationExecution.accepted_plan_version > 0,
@@ -415,6 +432,7 @@ async def _load_due(
                     select(OrchestrationExecution)
                     .where(
                         OrchestrationExecution.org_id == org_id,
+                        held_claim,
                         OrchestrationExecution.status.in_(positive_statuses),
                         OrchestrationExecution.phase.in_(phase_values),
                         OrchestrationExecution.accepted_plan_version > 0,
