@@ -1,4 +1,7 @@
-import { InClusterSandboxPodApi, SUPERVISOR_POD_EXPRESSION } from './sandbox-launcher';
+import {
+  InClusterSandboxPodApi, SUPERVISOR_POD_EXPRESSION, SANDBOX_ADMISSION_FINGERPRINT, CREW_ADMISSION_FINGERPRINT,
+  sandboxAdmissionFingerprint,
+} from './sandbox-launcher';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type NetworkPolicySpec } from './sandbox-gateway-network';
@@ -89,6 +92,42 @@ test('launch requires admission, default deny, exact gateway egress and a dedica
   expect(api.calls).toContain('POST /api/v1/namespaces/adp-gateway-agents/pods');
   expect(api.calls.filter(call => call.startsWith('GET '))).toHaveLength(9);
   expect(api.calls.at(-1)).toBe('POST /api/v1/namespaces/adp-gateway-agents/pods');
+});
+
+test('pinned admission fingerprints are computed from the checked-in policy manifests', () => {
+  expect(sandboxAdmissionFingerprint(sandboxAdmission.spec)).toBe(SANDBOX_ADMISSION_FINGERPRINT);
+  expect(sandboxAdmissionFingerprint(crewAdmission.spec)).toBe(CREW_ADMISSION_FINGERPRINT);
+});
+
+// Kubernetes 1.35 reads policies and bindings applied without selectors back with
+// objectSelector/namespaceSelector set to {}; older servers omit the fields entirely.
+test.each([
+  { name: 'empty objects (Kubernetes 1.35 GET)', selector: {} },
+  { name: 'null', selector: null },
+])('accepts policy and binding selectors the API server defaulted to $name', async ({ selector }) => {
+  const state = controls();
+  for (const policy of [state.admission, state.supervisorAdmission, state.crewAdmission]) {
+    Object.assign(policy.spec.matchConstraints, { objectSelector: selector, namespaceSelector: selector, matchPolicy: 'Equivalent' });
+  }
+  for (const binding of [state.binding, state.supervisorBinding, state.crewBinding]) {
+    Object.assign(binding.spec.matchResources, { objectSelector: selector, matchPolicy: 'Equivalent' });
+  }
+  const api = new FakeApi(state);
+  await api.create(template);
+  await api.create(crewTemplate);
+  expect(api.calls.filter(call => call.startsWith('POST '))).toHaveLength(2);
+});
+
+test.each([
+  { name: 'object selector with labels', selector: { matchLabels: { app: 'not-crew' } } },
+  { name: 'object selector with an empty matchLabels key', selector: { matchLabels: {} } },
+  { name: 'object selector with matchExpressions', selector: { matchExpressions: [{ key: 'adp.io/crew-pod', operator: 'DoesNotExist' }] } },
+])('refuses a Crew admission policy whose $name narrows the match', async ({ selector }) => {
+  const state = controls();
+  state.crewAdmission.spec.matchConstraints.objectSelector = selector;
+  const api = new FakeApi(state);
+  await expect(api.create(crewTemplate)).rejects.toThrow('Chat Crew admission is not configured');
+  expect(api.calls).not.toContain('POST /api/v1/namespaces/adp-gateway-agents/pods');
 });
 
 test('Crew creation requires both pinned admission templates before POST', async () => {
@@ -206,6 +245,11 @@ test.each([
   { name: 'sandbox admission skips pod updates', mutate: (state: Controls) => { state.admission.spec.matchConstraints.resourceRules[0].operations = ['CREATE']; } },
   { name: 'sandbox admission excludes sandbox pods', mutate: (state: Controls) => { state.admission.spec.matchConstraints.excludeResourceRules = [{ apiGroups: [''], apiVersions: ['v1'], operations: ['CREATE'], resources: ['pods'] }]; } },
   { name: 'binding selectors omit sandbox pods', mutate: (state: Controls) => { (state.binding.spec.matchResources as Record<string, unknown>).objectSelector = { matchLabels: { app: 'not-sandbox' } }; } },
+  { name: 'binding object selector has an empty matchLabels key', mutate: (state: Controls) => { (state.binding.spec.matchResources as Record<string, unknown>).objectSelector = { matchLabels: {} }; } },
+  { name: 'sandbox admission namespace selector narrows the match', mutate: (state: Controls) => { state.admission.spec.matchConstraints.namespaceSelector = { matchLabels: { 'kubernetes.io/metadata.name': 'other' } }; } },
+  { name: 'sandbox admission object selector narrows the match', mutate: (state: Controls) => { state.admission.spec.matchConstraints.objectSelector = { matchExpressions: [{ key: 'adp.io/chat-sandbox', operator: 'DoesNotExist' }] }; } },
+  { name: 'supervisor admission object selector has keys', mutate: (state: Controls) => { Object.assign(state.supervisorAdmission.spec.matchConstraints, { objectSelector: { matchLabels: {} } }); } },
+  { name: 'supervisor admission namespace selector narrows the match', mutate: (state: Controls) => { Object.assign(state.supervisorAdmission.spec.matchConstraints, { namespaceSelector: { matchLabels: { 'kubernetes.io/metadata.name': 'other' } } }); } },
   { name: 'supervisor binding selectors omit supervisor pods', mutate: (state: Controls) => { (state.supervisorBinding.spec.matchResources as Record<string, unknown>).objectSelector = { matchLabels: { app: 'not-sandbox' } }; } },
   { name: 'sandbox admission excludes its service account', mutate: (state: Controls) => { state.admission.spec.matchConditions.push({ name: 'skip', expression: 'false' }); } },
   { name: 'sandbox admission permits foreign identities', mutate: (state: Controls) => { state.admission.spec.validations[0].expression = 'true'; } },

@@ -1,7 +1,10 @@
 // celcheck compiles every CEL expression of the ValidatingAdmissionPolicy
 // objects found in the given manifests with the same compiler, environment and
-// variable declarations the kube-apiserver uses (k8s.io/apiserver). It exits
-// non-zero when any expression fails to compile, printing the apiserver error.
+// variable declarations the kube-apiserver uses (k8s.io/apiserver), then
+// type-checks the validations against the OpenAPI schema of every matched kind
+// exactly as the apiserver's policy status controller does (the warnings it
+// would publish to status.typeChecking are failures here). It exits non-zero
+// when any expression fails either step, printing the apiserver error.
 package main
 
 import (
@@ -10,13 +13,20 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	v1 "k8s.io/api/admissionregistration/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	plugincel "k8s.io/apiserver/pkg/admission/plugin/cel"
 	"k8s.io/apiserver/pkg/admission/plugin/policy/validating"
 	"k8s.io/apiserver/pkg/admission/plugin/webhook/matchconditions"
 	"k8s.io/apiserver/pkg/cel/environment"
+	"k8s.io/apiserver/pkg/cel/openapi/resolver"
+	clientscheme "k8s.io/client-go/kubernetes/scheme"
+	generatedopenapi "k8s.io/kubernetes/pkg/generated/openapi"
 	sigsyaml "sigs.k8s.io/yaml"
 )
 
@@ -40,10 +50,10 @@ func main() {
 		os.Exit(1)
 	}
 	if failed > 0 {
-		fmt.Fprintf(os.Stderr, "%d expression(s) failed to compile\n", failed)
+		fmt.Fprintf(os.Stderr, "%d expression(s) failed to compile or type-check\n", failed)
 		os.Exit(1)
 	}
-	fmt.Printf("OK: %d policies compiled\n", policies)
+	fmt.Printf("OK: %d policies compiled and type-checked\n", policies)
 }
 
 func checkFile(path string) (int, []error) {
@@ -75,8 +85,64 @@ func checkFile(path string) (int, []error) {
 		}
 		found++
 		errs = append(errs, compilePolicy(&policy)...)
+		errs = append(errs, typeCheckPolicy(&policy)...)
 	}
 	return found, errs
+}
+
+// typeChecker mirrors the apiserver's ValidatingAdmissionPolicy status controller
+// (k8s.io/apiserver/pkg/admission/plugin/policy/validating/typechecking.go): the
+// built-in OpenAPI definitions the kube-apiserver serves become CEL declarations
+// for every kind the policy's resourceRules match, and spec.validations[*] are
+// checked against them. Fields the schema cannot type (for example
+// resource.Quantity, published as oneOf string|number) are absent from those
+// declarations and surface as "undefined field".
+func typeChecker() *validating.TypeChecker {
+	mapper := meta.NewDefaultRESTMapper(nil)
+	for gvk := range clientscheme.Scheme.AllKnownTypes() {
+		if gvk.Version == runtime.APIVersionInternal || strings.HasSuffix(gvk.Kind, "List") || strings.HasSuffix(gvk.Kind, "Options") {
+			continue
+		}
+		mapper.Add(gvk, meta.RESTScopeNamespace)
+	}
+	return &validating.TypeChecker{
+		SchemaResolver: resolver.NewDefinitionsSchemaResolver(generatedopenapi.GetOpenAPIDefinitions, clientscheme.Scheme),
+		RestMapper:     mapper,
+	}
+}
+
+// typeCheckPolicy fails when a resourceRule names no built-in kind (the apiserver
+// would silently skip type checking) or when the apiserver would publish a
+// status.typeChecking warning for any validation.
+func typeCheckPolicy(policy *v1.ValidatingAdmissionPolicy) []error {
+	checker := typeChecker()
+	var kinds []schema.GroupVersionKind
+	for _, rule := range policy.Spec.MatchConstraints.ResourceRules {
+		for _, group := range rule.APIGroups {
+			for _, version := range rule.APIVersions {
+				for _, resource := range rule.Resources {
+					resolved, err := checker.RestMapper.KindsFor(schema.GroupVersionResource{Group: group, Version: version, Resource: resource})
+					if err != nil {
+						return []error{fmt.Errorf("%s: no built-in kind for %s/%s %s: %w", policy.Name, group, version, resource, err)}
+					}
+					kinds = append(kinds, resolved...)
+				}
+			}
+		}
+	}
+	if len(kinds) == 0 {
+		return []error{fmt.Errorf("%s: matchConstraints.resourceRules match no built-in kind to type-check against", policy.Name)}
+	}
+	var errs []error
+	for _, warning := range checker.Check(policy) {
+		errs = append(errs, fmt.Errorf("%s %s (type check): %s", policy.Name, warning.FieldRef, strings.TrimSpace(warning.Warning)))
+	}
+	if len(errs) == 0 {
+		for i := range policy.Spec.Validations {
+			fmt.Printf("ok   %s spec.validations[%d].expression (type check against %v)\n", policy.Name, i, kinds)
+		}
+	}
+	return errs
 }
 
 // compilePolicy mirrors k8s.io/apiserver/pkg/admission/plugin/policy/validating.compilePolicy

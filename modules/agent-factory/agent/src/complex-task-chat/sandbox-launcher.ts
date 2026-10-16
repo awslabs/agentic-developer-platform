@@ -135,8 +135,10 @@ export async function withSandboxPod<Result>(
   }
 }
 
-const SANDBOX_ADMISSION_FINGERPRINT = '307a06b1d4401570bfced5fb7f0f6fd26575150028cf6edaad7aa5aa85641515';
-const CREW_ADMISSION_FINGERPRINT = '5ab2e5f678e317b0fc20b004147a324d533bba5b2742976dc42d79c5b41a59de';
+// Pinned by sandbox-network-controls.test.ts against k8s/chat-sandbox-admission.yaml and
+// k8s/chat-crew-pod-admission.yaml; recompute with sandboxAdmissionFingerprint() after editing a policy.
+export const SANDBOX_ADMISSION_FINGERPRINT = '31deec422078a54213c84552f3234a00331502adcf513a74f9653bde4131c89b';
+export const CREW_ADMISSION_FINGERPRINT = '12e345614a58dec7c8059f4e41031f86a64d8b415590a28d5ed96797cfb9b6ce';
 
 export function sandboxAdmissionFingerprint(spec: KubernetesControl['spec']): string {
   const normalized = (expression?: string) => expression?.replace(/\s+/g, ' ').trim() ?? '';
@@ -194,11 +196,21 @@ function selectsSandbox(selector: PolicySelector | undefined, labels: Record<str
   });
 }
 
+/**
+ * A policy or binding applied without an object/namespace selector is read back from the
+ * API server as `{}` (Kubernetes 1.35 defaults the empty LabelSelector) or with the field
+ * absent (older servers). Both select everything; only a selector with keys narrows the match.
+ */
+export function isUnsetSelector(selector: unknown): boolean {
+  if (selector == null) return true;
+  return typeof selector === 'object' && !Array.isArray(selector) && Object.keys(selector).length === 0;
+}
+
 function matchesSandboxNamespace(binding: KubernetesControl | undefined): boolean {
   const resources = binding?.spec?.matchResources;
   return isDeepStrictEqual(resources?.namespaceSelector, {
     matchLabels: { 'kubernetes.io/metadata.name': NAMESPACE },
-  }) && resources?.objectSelector == null &&
+  }) && isUnsetSelector(resources?.objectSelector) &&
     (resources?.resourceRules?.length ?? 0) === 0 &&
     (resources?.excludeResourceRules?.length ?? 0) === 0;
 }
@@ -250,16 +262,16 @@ export class InClusterSandboxPodApi implements SandboxPodApi {
       admission?.spec?.failurePolicy !== 'Fail' ||
       sandboxAdmissionFingerprint(admission?.spec) !== SANDBOX_ADMISSION_FINGERPRINT ||
       (admission?.spec?.matchConstraints?.excludeResourceRules?.length ?? 0) !== 0 ||
-      admission?.spec?.matchConstraints?.objectSelector != null ||
-      admission?.spec?.matchConstraints?.namespaceSelector != null ||
+      !isUnsetSelector(admission?.spec?.matchConstraints?.objectSelector) ||
+      !isUnsetSelector(admission?.spec?.matchConstraints?.namespaceSelector) ||
       admission?.spec?.matchConditions?.[0]?.name !== 'chat-sandbox-only' ||
       !admission?.spec?.matchConditions?.[0]?.expression?.includes('adp-chat-sandbox') ||
       !admission?.spec?.matchConditions?.[0]?.expression?.includes('adp.io/chat-sandbox') ||
       binding?.spec?.policyName !== 'adp-chat-sandbox-template' ||
       supervisorAdmission?.spec?.failurePolicy !== 'Fail' ||
       (supervisorAdmission?.spec?.matchConstraints?.excludeResourceRules?.length ?? 0) !== 0 ||
-      supervisorAdmission?.spec?.matchConstraints?.objectSelector != null ||
-      supervisorAdmission?.spec?.matchConstraints?.namespaceSelector != null ||
+      !isUnsetSelector(supervisorAdmission?.spec?.matchConstraints?.objectSelector) ||
+      !isUnsetSelector(supervisorAdmission?.spec?.matchConstraints?.namespaceSelector) ||
       !isDeepStrictEqual(supervisorAdmission?.spec?.matchConstraints?.resourceRules, [{
         apiGroups: [''], apiVersions: ['v1'], operations: ['CREATE', 'UPDATE', 'DELETE'], resources: ['pods'], scope: 'Namespaced',
       }]) ||
@@ -302,8 +314,8 @@ export class InClusterSandboxPodApi implements SandboxPodApi {
     if (policy?.spec?.failurePolicy !== 'Fail' ||
         sandboxAdmissionFingerprint(policy.spec) !== CREW_ADMISSION_FINGERPRINT ||
         (policy.spec.matchConstraints?.excludeResourceRules?.length ?? 0) !== 0 ||
-        policy.spec.matchConstraints?.objectSelector != null ||
-        policy.spec.matchConstraints?.namespaceSelector != null ||
+        !isUnsetSelector(policy.spec.matchConstraints?.objectSelector) ||
+        !isUnsetSelector(policy.spec.matchConstraints?.namespaceSelector) ||
         binding?.spec?.policyName !== 'adp-crew-pod-template' ||
         !isDeepStrictEqual(binding.spec.validationActions, ['Deny']) ||
         !matchesSandboxNamespace(binding)) {

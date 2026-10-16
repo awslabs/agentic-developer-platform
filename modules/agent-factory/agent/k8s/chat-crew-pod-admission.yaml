@@ -50,13 +50,18 @@ spec:
         object.spec.securityContext.fsGroup == 10001 &&
         object.spec.securityContext.seccompProfile.type == 'RuntimeDefault'
       message: Chat Crew pod pod security context must be restricted
+    # resource.Quantity has no CEL type in the apiserver's Pod schema (OpenAPI oneOf
+    # string|number), so the type checker drops those fields and a direct reference is
+    # reported in status.typeChecking as "undefined field". Read them through dyn() and
+    # compare as quantities (Kubernetes CEL quantity library).
     - expression: >-
         size(object.spec.volumes) == 4 &&
         object.spec.volumes.exists_one(volume, volume.name == 'gateway-ca' && has(volume.configMap) &&
           volume.configMap.name.matches('^chat-sandbox-gateway-ca-[a-f0-9]{16}$') &&
           volume.configMap.defaultMode == 292 &&
           size(volume.configMap.items) == 1 && volume.configMap.items[0].key == 'ca.crt' && volume.configMap.items[0].path == 'ca.crt') &&
-        object.spec.volumes.exists_one(v, v.name == 'scratch' && has(v.emptyDir) && v.emptyDir.sizeLimit == '2Gi') &&
+        object.spec.volumes.exists_one(v, v.name == 'scratch' && has(v.emptyDir) && has(dyn(v.emptyDir).sizeLimit) &&
+          quantity(dyn(v.emptyDir).sizeLimit) == quantity('2Gi')) &&
         object.spec.volumes.exists_one(v, v.name == 'crew-home' && has(v.persistentVolumeClaim) &&
           v.persistentVolumeClaim.claimName == 'crew-home-' + object.metadata.labels['adp.io/owner-key'] &&
           (!has(v.persistentVolumeClaim.readOnly) || v.persistentVolumeClaim.readOnly == false)) &&
@@ -77,13 +82,19 @@ spec:
         !has(object.spec.containers[0].args) &&
         !has(object.spec.containers[0].envFrom)
       message: Chat Crew pod image and entrypoint must be pinned
+    # resource.Quantity has no CEL type in the apiserver's Pod schema (OpenAPI oneOf
+    # string|number), so the type checker drops those fields and a direct reference is
+    # reported in status.typeChecking as "undefined field". Read them through dyn() and
+    # compare as quantities (Kubernetes CEL quantity library).
     - expression: >-
-        object.spec.containers[0].resources.requests.cpu == '500m' &&
-        object.spec.containers[0].resources.requests.memory == '1Gi' &&
-        object.spec.containers[0].resources.requests['ephemeral-storage'] == '256Mi' &&
-        object.spec.containers[0].resources.limits.cpu == '2' &&
-        object.spec.containers[0].resources.limits.memory == '6Gi' &&
-        object.spec.containers[0].resources.limits['ephemeral-storage'] == '4Gi'
+        has(dyn(object.spec.containers[0].resources).requests) &&
+        has(dyn(object.spec.containers[0].resources).limits) &&
+        quantity(dyn(object.spec.containers[0].resources).requests.cpu) == quantity('500m') &&
+        quantity(dyn(object.spec.containers[0].resources).requests.memory) == quantity('1Gi') &&
+        quantity(dyn(object.spec.containers[0].resources).requests['ephemeral-storage']) == quantity('256Mi') &&
+        quantity(dyn(object.spec.containers[0].resources).limits.cpu) == quantity('2') &&
+        quantity(dyn(object.spec.containers[0].resources).limits.memory) == quantity('6Gi') &&
+        quantity(dyn(object.spec.containers[0].resources).limits['ephemeral-storage']) == quantity('4Gi')
       message: Crew pod resources must stay within the reviewed budget
     - expression: >-
         (object.spec.containers[0].env.exists(e, e.name == 'ADP_EXECUTOR' && e.value == 'kirocrew') ?

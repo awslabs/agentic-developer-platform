@@ -7,9 +7,17 @@ from the request (``object...``) is rejected when the policy is applied:
 ``expected type 'string' but found 'dyn'``. ``deploy-chat-scaledjob.sh`` failed on
 exactly that construct in ``adp-crew-checkpoint-helper-template``.
 
-These tests keep the construct out of every policy and, when a Go toolchain is on
-PATH, compile each expression with the real apiserver compiler (``celcheck/``).
-Without Go, run the same check through Docker from this directory::
+The apiserver also type-checks ``spec.validations`` against the OpenAPI schema of
+every matched kind and publishes the result to ``status.typeChecking``. Fields it
+cannot type are dropped from the CEL declaration: ``resource.Quantity`` (``oneOf``
+string|number, no ``type``) is one, so ``v.emptyDir.sizeLimit == '512Mi'`` or
+``resources.requests.cpu == '500m'`` is reported as ``undefined field`` (observed on
+EKS 1.35 for every chat/Crew pod policy). The policies read those fields through
+``dyn()`` and compare with the CEL quantity library instead.
+
+These tests keep both constructs out of every policy and, when a Go toolchain is on
+PATH, compile and type-check each expression with the real apiserver code
+(``celcheck/``). Without Go, run the same check through Docker from this directory::
 
     docker run --rm -v "$PWD/celcheck:/src" -v "$PWD/../../agent/k8s:/k8s:ro" -w /src \
       golang:1.25-bookworm sh -c 'go run . /k8s/*.yaml'
@@ -28,6 +36,8 @@ import yaml
 
 K8S = Path(__file__).resolve().parents[2] / "agent/k8s"
 CELCHECK = Path(__file__).resolve().parent / "celcheck"
+QUANTITY_FIXTURE = Path(__file__).resolve().parent / "fixtures/quantity_string_comparison.vap.yaml"
+QUANTITY_FIELD = re.compile(r"\.(sizeLimit|requests|limits)\b")
 CONSTANT = re.compile(r"""^\s*('[^']*'|"[^"]*"|-?\d+(\.\d+)?[uU]?|true|false|null)\s*$""")
 
 
@@ -108,6 +118,25 @@ def mixed_literals(expression: str) -> list[str]:
     return mixed
 
 
+def quantity_reads_without_dyn(expression: str) -> list[str]:
+    """Reads of Quantity-typed Pod fields whose receiver is not wrapped in ``dyn(...)``."""
+    direct = []
+    for match in QUANTITY_FIELD.finditer(expression):
+        before = expression[:match.start()]
+        if before.endswith(")"):
+            depth, index = 0, len(before) - 1
+            while index >= 0:
+                depth += {")": 1, "(": -1}.get(before[index], 0)
+                if depth == 0:
+                    break
+                index -= 1
+            if before[:index].endswith("dyn"):
+                continue
+        receiver = re.search(r"[\w\[\]'./-]*$", before).group()
+        direct.append(receiver + match.group())
+    return direct
+
+
 def test_literal_scanner_flags_the_construct_the_apiserver_rejected():
     rejected = ("x[0].labelSelector.matchLabels ==\n  {'adp.io/crew-pod': 'true', "
                 "'adp.io/owner-key': object.metadata.labels['adp.io/owner-key']} &&\n!has(x[0].namespaces)")
@@ -118,6 +147,23 @@ def test_literal_scanner_flags_the_construct_the_apiserver_rejected():
     assert mixed_literals(accepted) == []
     assert aggregate_literals(accepted) == ["['A', 'B']", "['/app/x']", "{'a': 'b'}",
                                             "{'a': string(object.metadata.labels['k'])}"]
+
+
+def test_quantity_scanner_flags_the_reads_the_apiserver_cannot_type():
+    policy, = policy_documents(QUANTITY_FIXTURE)
+    flagged = [quantity_reads_without_dyn(rule["expression"]) for rule in policy["spec"]["validations"]]
+    assert flagged == [["v.emptyDir.sizeLimit"],
+                       ["object.spec.containers[0].resources.requests",
+                        "object.spec.containers[0].resources.limits"]]
+    accepted = ("has(dyn(v.emptyDir).sizeLimit) && quantity(dyn(v.emptyDir).sizeLimit) == quantity('512Mi') && "
+                "quantity(dyn(object.spec.containers[0].resources).requests['ephemeral-storage']) == quantity('256Mi')")
+    assert quantity_reads_without_dyn(accepted) == []
+
+
+@pytest.mark.parametrize("path", POLICY_FILES, ids=lambda path: path.name)
+def test_policy_quantity_fields_are_read_through_dyn(path):
+    for location, expression in policy_expressions(path):
+        assert quantity_reads_without_dyn(expression) == [], location
 
 
 @pytest.mark.parametrize("path", POLICY_FILES, ids=lambda path: path.name)
@@ -167,4 +213,19 @@ def test_policy_expressions_compile_with_the_apiserver_compiler():
     result = subprocess.run(["go", "run", ".", *map(str, POLICY_FILES)], cwd=CELCHECK,
                             capture_output=True, text=True, timeout=900, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f"OK: {len(POLICY_FILES)} policies compiled" in result.stdout
+    assert f"OK: {len(POLICY_FILES)} policies compiled and type-checked" in result.stdout
+    assert result.stdout.count("(type check against [/v1, Kind=Pod])") == sum(
+        len(doc["spec"]["validations"]) for path in POLICY_FILES for doc in policy_documents(path)
+        if doc["spec"]["matchConstraints"]["resourceRules"][0]["resources"] == ["pods"])
+
+
+@pytest.mark.skipif(shutil.which("go") is None,
+                    reason="Go toolchain unavailable; run celcheck through Docker (module docstring)")
+def test_celcheck_reports_quantity_string_comparisons_as_type_errors():
+    result = subprocess.run(["go", "run", ".", str(QUANTITY_FIXTURE)], cwd=CELCHECK,
+                            capture_output=True, text=True, timeout=900, check=False)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "spec.validations[0].expression (type check): /v1, Kind=Pod: ERROR: <input>:1:87: undefined field 'sizeLimit'" in result.stderr
+    assert "spec.validations[1].expression (type check): /v1, Kind=Pod: ERROR: <input>:1:36: undefined field 'requests'" in result.stderr
+    assert "undefined field 'limits'" in result.stderr
+    assert "2 expression(s) failed to compile or type-check" in result.stderr

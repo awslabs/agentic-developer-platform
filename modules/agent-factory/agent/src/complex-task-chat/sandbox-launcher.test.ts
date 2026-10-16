@@ -1,4 +1,4 @@
-import { withSandboxPod, InClusterSandboxPodApi, type SandboxPodApi } from './sandbox-launcher';
+import { withSandboxPod, InClusterSandboxPodApi, isUnsetSelector, type SandboxPodApi } from './sandbox-launcher';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
 import { gatewayBinding } from './sandbox-gateway.fixture';
 
@@ -109,4 +109,15 @@ test('refuses deletion outside its namespace or without a pinned UID', async () 
   const pods = new InClusterSandboxPodApi();
   await expect(pods.remove('other-tenant', identity.uid)).rejects.toThrow('created name and UID');
   await expect(pods.remove(identity.name, '../other-pod')).rejects.toThrow('created name and UID');
+});
+
+test.each([undefined, null, {}])('treats an absent or API-server-defaulted selector %p as unset', selector => {
+  expect(isUnsetSelector(selector)).toBe(true);
+});
+
+test.each([
+  { matchLabels: {} }, { matchExpressions: [] }, { matchLabels: { app: 'other' } },
+  { matchExpressions: [{ key: 'adp.io/chat-sandbox', operator: 'DoesNotExist' }] }, [], 'all', 0,
+])('treats a selector with keys or of another shape %p as narrowing', selector => {
+  expect(isUnsetSelector(selector)).toBe(false);
 });

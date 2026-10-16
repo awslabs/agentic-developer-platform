@@ -69,13 +69,18 @@ spec:
           t.labelSelector.matchLabels['adp.io/owner-key'] == object.metadata.labels['adp.io/owner-key'] &&
           !has(t.namespaces) && !has(t.namespaceSelector))
       message: Helper must share the owner Crew pod's node for the EBS volume
+    # resource.Quantity has no CEL type in the apiserver's Pod schema (OpenAPI oneOf
+    # string|number), so the type checker drops those fields and a direct reference is
+    # reported in status.typeChecking as "undefined field". Read them through dyn() and
+    # compare as quantities (Kubernetes CEL quantity library).
     - expression: >-
         size(object.spec.volumes) == 4 &&
         object.spec.volumes.exists_one(v, v.name == 'gateway-ca' && has(v.configMap) &&
           v.configMap.name.matches('^chat-sandbox-gateway-ca-[a-f0-9]{16}$') &&
           v.configMap.defaultMode == 292 && size(v.configMap.items) == 1 &&
           v.configMap.items[0].key == 'ca.crt' && v.configMap.items[0].path == 'ca.crt') &&
-        object.spec.volumes.exists_one(v, v.name == 'scratch' && has(v.emptyDir) && v.emptyDir.sizeLimit == '512Mi') &&
+        object.spec.volumes.exists_one(v, v.name == 'scratch' && has(v.emptyDir) && has(dyn(v.emptyDir).sizeLimit) &&
+          quantity(dyn(v.emptyDir).sizeLimit) == quantity('512Mi')) &&
         object.spec.volumes.exists_one(v, v.name == 'crew-home' && has(v.persistentVolumeClaim) &&
           v.persistentVolumeClaim.claimName == 'crew-home-' + object.metadata.labels['adp.io/owner-key'] &&
           v.persistentVolumeClaim.readOnly == true) &&
