@@ -452,7 +452,7 @@ def validate(
         # #6048 advances it to 038 for explicit cluster grant scopes.
         # #6127 advances it to 043 for current workspace grant-change evidence.
         require(
-            head == "054_unstarted_bootstrap",
+            head == "055_sso_provider_ownership",
             "release schema must include credential-reference, replay-safe create, and workspace operation state",
         )
         sources = lock.get("image_sources", {})

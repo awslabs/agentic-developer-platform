@@ -602,7 +602,7 @@ async def test_named_tenant_and_principal_grant_cases(case, client, monkeypatch)
         for producer.active, producer.enabled in ((False, True), (True, False)):
             response = await client.get(path, headers=headers)
             assert response.status_code == 403
-            assert response.json()["detail"] == "current ADP identity required"
+            assert response.json()["detail"] == "not authorized for this workspace"
         assert producer.calls == 3
         allowed = response.status_code == 200
     assert allowed is case["allow"]

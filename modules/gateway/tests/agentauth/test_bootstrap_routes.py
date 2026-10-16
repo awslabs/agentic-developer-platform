@@ -532,10 +532,15 @@ def broker_harness(store, kubernetes, monkeypatch):
     runtime = AgentRuntime(store=store, workloads=kubernetes[0], env=ENV)
     lease = runtime.bootstrap(BootstrapRequest(invocation_id="run-a", envelope_digest=envelope_digest(envelope)), "pod-token")
     monkeypatch.setattr("src.agentauth.routes.get_agent_runtime", lambda: runtime)
-    monkeypatch.setattr("src.shared.config.get_settings", lambda: SimpleNamespace(webhook_events_table="broker-events"))
+    monkeypatch.setattr(
+        "src.shared.config.get_settings",
+        lambda: SimpleNamespace(webhook_events_table="broker-events", bedrock_routing_credential_cache_size=256),
+    )
     identity = SimpleNamespace(
         scope="internal",
         user_id="shared-worker",
+        agent_registry_id="shared-worker",
+        org_id="tenant",
         credential_scopes=[
             "credential:list",
             "credential:proxy",

@@ -28,6 +28,7 @@ from fastapi import FastAPI, Request, Response
 
 from .acl import (
     CallerPrincipal,
+    PostgresACLStore,
     SearchHit,
     extract_caller_principal,
     filter_results,
@@ -664,12 +665,24 @@ async def _dispatch_tool(
     # Gate 1: the ACL store must be live for any verb that authorises against
     # it. No store → no reads (#5658), checked before any backend call.
     if name in ACL_ENFORCED_VERBS and state.acl_store is None:
+        if name == "secure":
+            repo = arguments.get("repo")
+            record_acl_denial(
+                caller=extract_caller_principal(headers),
+                requested=[repo] if isinstance(repo, str) and repo else [],
+                reason="acl_store_unavailable",
+            )
         return _acl_unavailable_response(name)
 
-    # Resolve project scope for retrieval verbs (search/understand/impact/browse)
+    if name == "secure":
+        return await _handle_secure(
+            arguments,
+            extract_caller_principal(headers),
+            acl_store=state.acl_store,
+        )
+
     project_scope = _resolve_project_scope(arguments, caller)
     if isinstance(project_scope, dict):
-        # Error dict — return immediately
         return project_scope
 
     if name == "search":
@@ -684,9 +697,6 @@ async def _dispatch_tool(
         return await _handle_remember(arguments, headers)
     elif name == "experience":
         return await _handle_experience(arguments, headers)
-    elif name == "secure":
-        return await _handle_secure(arguments, caller, project_scope, headers=headers)
-
     # Unreachable: DISPATCH_VERBS is validated above. Kept as a fail-closed
     # backstop so a verb added to the table but not to this chain returns an
     # error rather than falling through to None.
@@ -1175,9 +1185,8 @@ async def _handle_experience(arguments: dict[str, Any], headers: dict[str, str])
 async def _handle_secure(
     arguments: dict[str, Any],
     caller: CallerPrincipal | None,
-    project_scope: ProjectScope | None = None,
     *,
-    headers: dict[str, str] | None = None,
+    acl_store: PostgresACLStore | None,
 ) -> dict[str, Any]:
     """Handle the secure verb: vulnerability identification, planning, verification.
 
@@ -1247,7 +1256,7 @@ async def _handle_secure(
             severity_min=severity_min,
             reachable_only=reachable_only,
             db_pool=state.db_pool,
-            acl_store=state.acl_store,
+            acl_store=acl_store,
             caller=caller,
             zoekt_backend=state.zoekt,
             neptune_driver=state.neptune_driver,
@@ -1260,7 +1269,7 @@ async def _handle_secure(
             cve=cve,
             repo=repo,
             db_pool=state.db_pool,
-            acl_store=state.acl_store,
+            acl_store=acl_store,
             caller=caller,
             zoekt_backend=state.zoekt,
             neptune_driver=state.neptune_driver,
@@ -1274,7 +1283,7 @@ async def _handle_secure(
             repo=repo or "",
             db_pool=state.db_pool,
             caller=caller,
-            acl_store=state.acl_store,
+            acl_store=acl_store,
         )
 
     return {"error": f"Unhandled action: {action}", "code": "internal_error"}

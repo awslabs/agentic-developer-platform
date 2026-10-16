@@ -16,7 +16,7 @@ it cannot overwrite a previous record. Evidence expires in one hour. Publish onl
 when compatible runtimes and fresh recovery decision are ready, after all original
 execution deadlines plus the 900-second session guard. Retain the receipt.
 
-Deploy Harness schema 16 and domain revision `054_unstarted_bootstrap` with compatible
+Deploy Harness schema 16 and domain revision `055_sso_provider_ownership` with compatible
 Gateway/scheduler, API and paid worker in coordinated maintenance. Match packaged
 sources and installed worker bindings, rotate the workspace provider binding through
 the supported owner path, validate it, then verify every serving process before

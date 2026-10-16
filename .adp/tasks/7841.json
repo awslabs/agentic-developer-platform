@@ -1,0 +1,1048 @@
+{
+  "version": 2,
+  "issue": 7841,
+  "updated_at": "2026-10-16T16:03:02.287Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Protect credential metadata with verified tenant and principal authority",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Keep legitimate producers and executors working without granting global access",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P3",
+      "title": "Catch unprotected internal routes before they reach tenant data",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P4",
+      "title": "Prevent external identity providers from choosing organization authority",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "P5",
+      "title": "Preserve provider ownership and shared-client settings through SSO changes",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c2",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-t3",
+        "AC-05-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "P6",
+      "title": "Issue and admit organization tokens only for current platform membership",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-c2",
+        "AC-06-c-wire",
+        "AC-06-t1",
+        "AC-06-t2",
+        "AC-06-t3",
+        "AC-06-t4",
+        "AC-06-t5"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P7",
+      "title": "Make private repository names indistinguishable from unknown names",
+      "status": "done",
+      "taskIds": [
+        "AC-07-c1",
+        "AC-07-c-wire",
+        "AC-07-t1",
+        "AC-07-t2",
+        "AC-07-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P8",
+      "title": "Deliver reviewed code and leave live acceptance to authorized owners",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-08-c1",
+        "AC-08-t1",
+        "AC-08-t2",
+        "AC-08-t3"
+      ],
+      "completed": 2,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Bind both metadata routes to verified caller and tenant authority",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Protect credential metadata with verified tenant and principal authority"
+      },
+      "commits": [
+        "21c6566"
+      ],
+      "started_at": "2026-10-16T07:17:29.553Z",
+      "finished_at": "2026-10-16T07:44:59.441Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Pass verified authority into evidence and revocation helpers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Protect credential metadata with verified tenant and principal authority"
+      },
+      "commits": [
+        "baa799f"
+      ],
+      "started_at": "2026-10-16T07:44:59.441Z",
+      "finished_at": "2026-10-16T07:44:59.441Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run Gateway request and database tests with own, foreign, and absent credentials",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Inherited status; affected Gateway tests passed on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Protect credential metadata with verified tenant and principal authority"
+      },
+      "started_at": "2026-10-16T07:44:59.441Z",
+      "finished_at": "2026-10-16T07:44:59.441Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; affected Gateway tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Test missing authority and unavailable identity stores fail closed",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Inherited status; affected Gateway tests passed on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Protect credential metadata with verified tenant and principal authority"
+      },
+      "started_at": "2026-10-16T07:44:59.441Z",
+      "finished_at": "2026-10-16T07:44:59.441Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; affected Gateway tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Authorize producer evidence with current human, workspace, and domain binding",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep legitimate producers and executors working without granting global access"
+      },
+      "commits": [
+        "c11d13e"
+      ],
+      "started_at": "2026-10-16T07:44:59.441Z",
+      "finished_at": "2026-10-16T07:51:03.322Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind executor and explicitly delegated service reads to stored operations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep legitimate producers and executors working without granting global access"
+      },
+      "commits": [
+        "36b6861"
+      ],
+      "started_at": "2026-10-16T07:51:03.322Z",
+      "finished_at": "2026-10-16T07:57:20.882Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Connect signed Superplane evidence consumer to verified producer response contract",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep legitimate producers and executors working without granting global access"
+      },
+      "commits": [
+        "635d5c7"
+      ],
+      "started_at": "2026-10-16T07:57:20.882Z",
+      "finished_at": "2026-10-16T08:04:56.258Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run signed producer and executor integration fixtures with distinct domain and ADP IDs",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Inherited status; Gateway producer and PostgreSQL executor/vault selections passed. External services remain simulated.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep legitimate producers and executors working without granting global access"
+      },
+      "commits": [
+        "efb9646",
+        "e3ad974"
+      ],
+      "started_at": "2026-10-16T08:04:56.258Z",
+      "finished_at": "2026-10-16T08:15:25.642Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; Gateway producer and PostgreSQL executor/vault selections passed. External services remain simulated."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test revoked grants, incomplete delegation, and legitimate caller non-regression",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Inherited status; selected refusal and PostgreSQL executor/vault regressions passed. Full scenario acceptance is not newly certified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep legitimate producers and executors working without granting global access"
+      },
+      "commits": [
+        "bc7f61d"
+      ],
+      "started_at": "2026-10-16T08:15:25.642Z",
+      "finished_at": "2026-10-16T08:21:11.565Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; selected refusal and PostgreSQL executor/vault regressions passed. Full scenario acceptance is not newly certified."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Classify mounted internal routes by their actual verifier and tenant-helper boundary",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P3",
+        "title": "Catch unprotected internal routes before they reach tenant data"
+      },
+      "commits": [
+        "bd95114"
+      ],
+      "started_at": "2026-10-16T08:21:11.565Z",
+      "finished_at": "2026-10-16T08:28:42.668Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run mounted-route integration guard and deliberate unclassified-route failure fixture",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Mounted-route authority manifest tests passed on the prepared merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Catch unprotected internal routes before they reach tenant data"
+      },
+      "started_at": "2026-10-16T08:28:42.668Z",
+      "finished_at": "2026-10-16T08:28:42.668Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Mounted-route authority manifest tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test sibling-route and named-exemption denial regressions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Inherited status; selected manifest and metadata denial tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Catch unprotected internal routes before they reach tenant data"
+      },
+      "commits": [
+        "c831b74"
+      ],
+      "started_at": "2026-10-16T08:28:42.668Z",
+      "finished_at": "2026-10-16T08:35:05.798Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; selected manifest and metadata denial tests passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Remove provider authority mappings and validate privately allowed HTTPS origins",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent external identity providers from choosing organization authority"
+      },
+      "commits": [
+        "4086683"
+      ],
+      "started_at": "2026-10-16T08:35:05.798Z",
+      "finished_at": "2026-10-16T08:40:13.255Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run SAML and OIDC schema/SDK unit fixtures with approved synthetic origin",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent external identity providers from choosing organization authority"
+      },
+      "started_at": "2026-10-16T08:40:13.255Z",
+      "finished_at": "2026-10-16T08:40:13.255Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject unsafe issuer, metadata, type, and requester-controlled allowlist inputs before SDK calls",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prevent external identity providers from choosing organization authority"
+      },
+      "started_at": "2026-10-16T08:40:13.255Z",
+      "finished_at": "2026-10-16T08:40:13.255Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Persist exact provider ownership with additive migration and legacy reconciliation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve provider ownership and shared-client settings through SSO changes"
+      },
+      "commits": [
+        "c74b529"
+      ],
+      "started_at": "2026-10-16T08:40:13.255Z",
+      "finished_at": "2026-10-16T08:51:12.222Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-05-c2",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Serialize shared-client updates and preserve security settings across retries and failures",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve provider ownership and shared-client settings through SSO changes"
+      },
+      "commits": [
+        "fd6acba"
+      ],
+      "started_at": "2026-10-16T08:51:12.222Z",
+      "finished_at": "2026-10-16T08:57:23.713Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run migrated-database ownership and provider-retry integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c2"
+      ],
+      "files": [],
+      "note": "Inherited status; SSO PostgreSQL fixtures were not rerun in this merge batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve provider ownership and shared-client settings through SSO changes"
+      },
+      "commits": [
+        "3b2eb78",
+        "9208fe9",
+        "a9c872e"
+      ],
+      "started_at": "2026-10-16T08:57:23.713Z",
+      "finished_at": "2026-10-16T10:12:05.358Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; SSO PostgreSQL fixtures were not rerun in this merge batch."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Test concurrent shared-client changes, partial SDK failure, and secure migration recovery",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c2"
+      ],
+      "files": [],
+      "note": "Inherited status; SSO concurrency fixtures were not rerun in this merge batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve provider ownership and shared-client settings through SSO changes"
+      },
+      "commits": [
+        "8197987"
+      ],
+      "started_at": "2026-10-16T10:12:05.358Z",
+      "finished_at": "2026-10-16T10:38:11.903Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; SSO concurrency fixtures were not rerun in this merge batch."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Project token authority from protected user record and scope its read permission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Issue and admit organization tokens only for current platform membership"
+      },
+      "commits": [
+        "904e073"
+      ],
+      "started_at": "2026-10-16T10:38:11.903Z",
+      "finished_at": "2026-10-16T10:50:25.326Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-06-c2",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Require current subject membership before constructing tenant-bound domain principal",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Issue and admit organization tokens only for current platform membership"
+      },
+      "commits": [
+        "381696f"
+      ],
+      "started_at": "2026-10-16T10:50:25.326Z",
+      "finished_at": "2026-10-16T11:04:07.960Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-06-c-wire",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Connect selected-tenant projection to current-identity admission and workspace selection",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P6",
+        "title": "Issue and admit organization tokens only for current platform membership"
+      },
+      "commits": [
+        "21fa527"
+      ],
+      "started_at": "2026-10-16T11:04:07.960Z",
+      "finished_at": "2026-10-16T11:09:47.153Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run native, federated, refresh, switch, onboarding, and M2M token fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Issue and admit organization tokens only for current platform membership"
+      },
+      "commits": [
+        "59bd0a9"
+      ],
+      "started_at": "2026-10-16T11:09:47.153Z",
+      "finished_at": "2026-10-16T11:12:44.737Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run multi-org membership and failed-authority domain admission fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c2",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Issue and admit organization tokens only for current platform membership"
+      },
+      "commits": [
+        "c5b3759"
+      ],
+      "started_at": "2026-10-16T11:12:44.737Z",
+      "finished_at": "2026-10-16T11:19:15.973Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Authorize canonical repository set before identify and plan query catalog",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P7",
+        "title": "Make private repository names indistinguishable from unknown names"
+      },
+      "commits": [
+        "e24e37a"
+      ],
+      "started_at": "2026-10-16T11:19:15.973Z",
+      "finished_at": "2026-10-16T11:23:34.193Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-07-c-wire",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Pass server-resolved caller and ACL store through identify and plan dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited status; unchanged.",
+      "planStep": {
+        "id": "P7",
+        "title": "Make private repository names indistinguishable from unknown names"
+      },
+      "commits": [
+        "c1e61dc"
+      ],
+      "started_at": "2026-10-16T11:23:34.193Z",
+      "finished_at": "2026-10-16T11:28:22.213Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; unchanged."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Run full-envelope comparison and forbidden-query trace tests with synthetic repositories",
+      "status": "done",
+      "covers": [
+        "AC-07-c1",
+        "AC-07-c-wire"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P7",
+        "title": "Make private repository names indistinguishable from unknown names"
+      },
+      "started_at": "2026-10-16T11:28:22.213Z",
+      "finished_at": "2026-10-16T11:28:22.213Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-07-t2",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Test ACL unavailability, denial audit, and allowed-repository diagnostics",
+      "status": "done",
+      "covers": [
+        "AC-07-c1",
+        "AC-07-c-wire"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P7",
+        "title": "Make private repository names indistinguishable from unknown names"
+      },
+      "commits": [
+        "2479cdb"
+      ],
+      "started_at": "2026-10-16T11:28:22.213Z",
+      "finished_at": "2026-10-16T11:30:41.502Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-08-c1",
+      "kind": "code",
+      "criterion": "AC-08",
+      "title": "Document secure rollout, reconciliation, and recovery handoff without private evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/security/tenant-boundaries-7841/README.md",
+        "docs/security/tenant-boundaries-7841/rollout-handoff.md"
+      ],
+      "note": "Inherited status; documents unchanged by this batch.",
+      "planStep": {
+        "id": "P8",
+        "title": "Deliver reviewed code and leave live acceptance to authorized owners"
+      },
+      "commits": [
+        "164a58d"
+      ],
+      "started_at": "2026-10-16T11:30:41.502Z",
+      "finished_at": "2026-10-16T11:34:00.131Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; documents unchanged by this batch."
+    },
+    {
+      "id": "AC-08-t1",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Run final-head component suites, migration/recovery checks, and public-document scan",
+      "status": "in_progress",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "Prepared-merge checks passed: 536 Gateway boundary/integration tests, 56 deployment/migration-prerequisite tests, public-document scan and whitespace checks. Full final-head component validation and required CI remain controller-owned and pending.",
+      "planStep": {
+        "id": "P8",
+        "title": "Deliver reviewed code and leave live acceptance to authorized owners"
+      },
+      "started_at": "2026-10-16T16:03:02.287Z",
+      "finished_at": null,
+      "run_id": "52ecd20e-8006-59b5-8ba6-12e18c6f702b",
+      "attempt": 2,
+      "checkpoint_note": "Prepared-merge checks passed: 536 Gateway boundary/integration tests, 56 deployment/migration-prerequisite tests, public-document scan and whitespace checks. Full final-head component validation and required CI remain controller-owned and pending."
+    },
+    {
+      "id": "AC-08-t2",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Verify deployed two-tenant staging behavior and cleanup",
+      "status": "blocked",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: authorized identity/infrastructure owners and operations must deploy; the designated evaluator owns S-12, private evidence and cleanup. Outside this merge-repair batch.",
+      "planStep": {
+        "id": "P8",
+        "title": "Deliver reviewed code and leave live acceptance to authorized owners"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: authorized identity/infrastructure owners and operations must deploy; the designated evaluator owns S-12, private evidence and cleanup. Outside this merge-repair batch."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run mounted producer authority and offline signed-adapter fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Inherited status; selected Gateway fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep legitimate producers and executors working without granting global access"
+      },
+      "started_at": "2026-10-16T07:51:03.322Z",
+      "finished_at": "2026-10-16T07:51:03.322Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; selected Gateway fixtures passed."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run operation-bound executor and cross-tenant service request fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Inherited status; selected Gateway fixtures passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep legitimate producers and executors working without granting global access"
+      },
+      "started_at": "2026-10-16T07:57:20.882Z",
+      "finished_at": "2026-10-16T07:57:20.882Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; selected Gateway fixtures passed."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run signed Gateway owner-mapping and Superplane consumer fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Inherited status; standalone Superplane consumer suite was not rerun in this merge batch.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep legitimate producers and executors working without granting global access"
+      },
+      "started_at": "2026-10-16T08:04:56.258Z",
+      "finished_at": "2026-10-16T08:04:56.258Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; standalone Superplane consumer suite was not rerun in this merge batch."
+    },
+    {
+      "id": "AC-05-t3",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run exact-owner, legacy-reconciliation and additive-migration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve provider ownership and shared-client settings through SSO changes"
+      },
+      "started_at": "2026-10-16T08:51:12.222Z",
+      "finished_at": "2026-10-16T08:51:12.222Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-05-t4",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run shared-client snapshot, lock and partial-SDK retry fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c2"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve provider ownership and shared-client settings through SSO changes"
+      },
+      "started_at": "2026-10-16T08:57:23.713Z",
+      "finished_at": "2026-10-16T08:57:23.713Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-06-t3",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run protected-record dual-token, refusal, M2M isolation and scoped-IAM fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Issue and admit organization tokens only for current platform membership"
+      },
+      "commits": [
+        "eafe074"
+      ],
+      "started_at": "2026-10-16T10:50:25.326Z",
+      "finished_at": "2026-10-16T10:50:25.326Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-06-t4",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run mapped-tenant, revoked-membership, reader-outage and legacy-local-member route fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c2"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Issue and admit organization tokens only for current platform membership"
+      },
+      "started_at": "2026-10-16T11:04:07.960Z",
+      "finished_at": "2026-10-16T11:04:07.960Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-06-t5",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Run workspace-switch, protected-token projection and current-identity producer integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P6",
+        "title": "Issue and admit organization tokens only for current platform membership"
+      },
+      "started_at": "2026-10-16T11:09:47.153Z",
+      "finished_at": "2026-10-16T11:09:47.153Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-07-t3",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Run early canonical ownership and scoped catalogue SQL fixtures",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [],
+      "note": "Inherited status; not rerun in this merge batch.",
+      "planStep": {
+        "id": "P7",
+        "title": "Make private repository names indistinguishable from unknown names"
+      },
+      "started_at": "2026-10-16T11:23:34.193Z",
+      "finished_at": "2026-10-16T11:23:34.193Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status; not rerun in this merge batch."
+    },
+    {
+      "id": "AC-08-t3",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Check public-safe handoff, inventory and documentation links",
+      "status": "done",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [
+        "docs/security/tenant-boundaries-7841/README.md",
+        "docs/security/tenant-boundaries-7841/rollout-handoff.md"
+      ],
+      "note": "Inherited status. Public-document scan rerun: 1,547 files, zero findings. Inventory and link checks were not repeated.",
+      "planStep": {
+        "id": "P8",
+        "title": "Deliver reviewed code and leave live acceptance to authorized owners"
+      },
+      "started_at": "2026-10-16T11:34:00.131Z",
+      "finished_at": "2026-10-16T11:34:00.131Z",
+      "run_id": "4cf2fa4d-b347-5bcc-a9bf-50bbfd9d789a",
+      "attempt": 1,
+      "checkpoint_note": "Inherited status. Public-document scan rerun: 1,547 files, zero findings. Inventory and link checks were not repeated."
+    }
+  ]
+}

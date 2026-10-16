@@ -59,7 +59,14 @@ async def current_human_identity(db: AsyncSession, *, subject: str, adp_org_id: 
         raise HTTPException(403, "current identity refused") from None
     except SQLAlchemyError:
         raise HTTPException(503, "current identity membership unavailable") from None
-    if user is None or membership is None or membership.revoked_at is not None or user.is_shadow or user.user_kind != "human":
+    if (
+        user is None
+        or membership is None
+        or membership.revoked_at is not None
+        or membership.is_active is not True
+        or user.is_shadow
+        or user.user_kind != "human"
+    ):
         raise HTTPException(403, "current identity refused")
     return {
         "version": 1,
