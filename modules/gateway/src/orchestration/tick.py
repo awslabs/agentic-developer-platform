@@ -574,7 +574,8 @@ async def run_tick(session: AsyncSession) -> TickReport:
     while report.nodes_examined < _ITEM_BACKSTOP:
         remaining = _ITEM_BACKSTOP - report.nodes_examined
         try:
-            page = await _fetch_candidate_page(session, after_id=after_id, limit=min(_PAGE_SIZE, remaining))
+            async with session.begin_nested():
+                page = await _fetch_candidate_page(session, after_id=after_id, limit=min(_PAGE_SIZE, remaining))
         except Exception:
             # A page we cannot read is a real failure, not an empty page.
             # Returning success here would be the silent stall (R-NF3).
@@ -589,8 +590,14 @@ async def run_tick(session: AsyncSession) -> TickReport:
 
         for candidate in page:
             report.record(candidate.org_id, "nodes_examined")
+            node_report = TickReport()
             try:
-                await _advance_node(session, candidate, report)
+                # A PostgreSQL statement failure aborts its transaction. Catching
+                # the exception alone poisons every later node and the caller's
+                # commit. Keep both partial writes and their counters local until
+                # this node's savepoint has succeeded.
+                async with session.begin_nested():
+                    await _advance_node(session, candidate, node_report)
             except Exception:
                 # Per-node containment: log, count, force non-success, keep going.
                 logger.exception(
@@ -599,6 +606,11 @@ async def run_tick(session: AsyncSession) -> TickReport:
                     candidate.org_id,
                 )
                 report.record(candidate.org_id, "errors")
+            else:
+                for org_id, counts in node_report.per_org.items():
+                    for key, amount in counts.items():
+                        report.record(org_id, key, amount)
+                report.blocked |= node_report.blocked
 
         after_id = page[-1].node_id
 
