@@ -7,6 +7,7 @@ type Config = {
   frontend_url: string;
   auth_file: string;
   list_flow_ids: string[];
+  list_query?: string;
   graph_flow_id: string;
   graph_title: string;
   graph_node_ids: string[];
@@ -90,6 +91,8 @@ async function navigate(browser: Browser, operation: Attempt['operation'], reade
         return route.fulfill({ json: { org_id: 'fixture-tenant-a', permissions: [] } });
       }
       if (path.endsWith('/orchestration/flows')) {
+        expect(new URL(route.request().url()).searchParams.get('q') ?? '').toBe(config.list_query ?? 'fixture-flow');
+        expect(new URL(route.request().url()).searchParams.get('limit')).toBe('25');
         const flows = config.list_flow_ids.map(id => ({
           id, slug: id, title: 'Fixture flow', status: 'queued', total_nodes: 2,
           waves: [], wave_count: 0, current_wave_ref: null,
@@ -153,7 +156,7 @@ async function navigate(browser: Browser, operation: Attempt['operation'], reade
   let classification = 'ok';
   let meaningfulSeconds: number | null = null;
   try {
-    const address = operation === 'list' ? '/flows?q=fixture-flow' : `/flows/${encodeURIComponent(config.graph_flow_id)}`;
+    const address = operation === 'list' ? `/flows?q=${encodeURIComponent(config.list_query ?? 'fixture-flow')}` : `/flows/${encodeURIComponent(config.graph_flow_id)}`;
     started = performance.now();
     await page.goto(address, { waitUntil: 'domcontentloaded', timeout: Math.min(15_000, Math.max(1, deadline - Date.now())) });
     await meaningful(page, operation);

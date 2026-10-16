@@ -47,6 +47,7 @@
       "prerequisites": {
         "target": "isolated synthetic fixture, private authorized API/browser configuration and current auth; never production load certification",
         "config": "FLOW_READ_PRIVATE_CONFIG names a private JSON file with frontend_url, api_base_url, auth_file, list_flow_ids, graph_flow_id, graph_title, graph_node_ids, graph_node_refs and graph_edges",
+        "selection": "Optional list_query defaults to fixture-flow; an empty string selects the unfiltered authorized workspace. API and browser both select the first 25-row page. Pin expected identities before the run; empty lists are invalid. Real-workspace comparisons remain distinct from controlled fixture results.",
         "auth_file": "private JSON access_token, id_token and future expiry_ms; never include credentials in the manifest or published evidence",
         "results": "FLOW_READ_EVIDENCE_DIR names an existing private directory; run-before and run-after do not exist yet",
         "abort": "send SIGINT to the owned benchmark process after its ownership.json exists; the command records an incomplete result and drains its browser client"

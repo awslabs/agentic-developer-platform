@@ -19,6 +19,7 @@ class ApiExpectation:
     graph_flow_id: str
     graph_node_ids: tuple[str, ...]
     graph_edges: tuple[tuple[str, str], ...] = ()
+    list_query: str = "fixture-flow"
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,7 @@ async def sample_api(
             if operation == "list":
                 response = await client.get(
                     "/orchestration/flows",
-                    params={"q": "fixture-flow", "sort": "created", "limit": 20, "offset": 0},
+                    params={"q": expected.list_query, "sort": "created", "limit": 25, "offset": 0},
                     timeout=REQUEST_TIMEOUT_SECONDS,
                 )
             else:

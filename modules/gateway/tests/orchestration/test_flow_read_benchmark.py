@@ -645,3 +645,21 @@ def test_scn_02_manifest_pins_recovery_commands_and_protected_evidence():
     assert "FlowsList.test.tsx" in frontend["unit"]
     assert "flow-read.config.ts" in frontend["controlled_browser"]
     assert "flow-read-benchmark.config.ts" in frontend["sampler"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", ["", "real flow & agents"])
+async def test_real_workspace_selection_is_explicit_and_still_checks_content(query):
+    from dataclasses import replace
+
+    expected = replace(EXPECTED, list_query=query)
+
+    def handler(request):
+        assert request.url.params["q"] == query
+        assert request.url.params["limit"] == "25"
+        return httpx.Response(200, json={"flows": [{"id": "foreign-flow"}]})
+
+    async with httpx.AsyncClient(base_url="https://example.invalid", transport=httpx.MockTransport(handler)) as client:
+        result = await sample_api(client, expected, operation="list", reader=0, sample=1)
+    assert result.classification == "content_violation"
+    assert not result.success

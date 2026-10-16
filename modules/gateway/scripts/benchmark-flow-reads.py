@@ -173,11 +173,13 @@ def load_configuration(path: Path):
                 "graph_node_ids", "graph_node_refs", "graph_edges")
     if any(not config.get(field) for field in required[:8]) or "graph_edges" not in config:
         raise ValueError("private configuration must specify both URLs, auth file and nonempty expected list/graph content")
+    if not isinstance(config.get("list_query", "fixture-flow"), str):
+        raise ValueError("list_query must be a string; use an empty string for the unfiltered page")
     auth = json.loads(Path(config["auth_file"]).read_text())
     if not auth.get("access_token") or not auth.get("id_token") or auth.get("expiry_ms", 0) <= time.time() * 1000:
         raise ValueError("a current private access and ID token are required")
     expected = ApiExpectation(tuple(config["list_flow_ids"]), config["graph_flow_id"], tuple(config["graph_node_ids"]),
-                              tuple(tuple(edge) for edge in config["graph_edges"]))
+                              tuple(tuple(edge) for edge in config["graph_edges"]), config.get("list_query", "fixture-flow"))
     safe_config = {key: value for key, value in config.items() if key not in ("frontend_url", "api_base_url", "auth_file")}
     return config, auth, expected, hashlib.sha256(json.dumps(safe_config, sort_keys=True).encode()).hexdigest()
 
@@ -192,7 +194,7 @@ async def run_benchmark(config_path: Path, output: Path, manifest: Path | None =
         "source_revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=GATEWAY, text=True).strip(),
         "config_revision": config_revision,
         "fixture_revision": hashlib.sha256((GATEWAY / "tests/orchestration/flow_read_fixture.py").read_bytes()).hexdigest(),
-        "selection": {"list": {"q": "fixture-flow", "sort": "created", "limit": 20, "offset": 0},
+        "selection": {"list": {"q": expected.list_query, "sort": "created", "limit": 25, "offset": 0},
                       "graph": "private configured flow", "readers": [1, 5], "api_samples_per_operation": 100,
                       "browser_navigations_per_page": 20, "request_timeout_seconds": 15,
                       "attempt_limit": MAX_ATTEMPTS, "active_limit_seconds": MAX_ACTIVE_SECONDS,
