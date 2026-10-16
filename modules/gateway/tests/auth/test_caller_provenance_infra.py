@@ -75,13 +75,16 @@ class TestDynamicMachineClientRegistryWiring:
         assert AGENT_CLIENTS_PLACEHOLDER in deploy_all
 
     def test_gateway_role_can_read_the_registry_table(self):
-        main = GATEWAY_INFRA_MAIN.read_text()
-        policy_start = main.index('resource "aws_iam_role_policy" "gateway_identity_index"')
-        policy_end = main.index('\nresource "', policy_start + 1)
-        policy = main[policy_start:policy_end]
+        # The identity-index grants live in the consolidated identity managed
+        # policy, attached to the gateway service role (#7944).
+        source = (GATEWAY_INFRA_MAIN.parent / "gateway-role-policies.tf").read_text()
+        policy_start = source.index("gateway_role_identity_statements = concat(")
+        policy_end = source.index("gateway_role_data_statements = concat(", policy_start)
+        policy = source[policy_start:policy_end]
+        attachment = source[source.index('resource "aws_iam_role_policy_attachment" "gateway_role"') :]
 
         normalized_policy = re.sub(r"\s+", " ", policy)
-        assert "role = local.gateway_service_irsa_role_name" in normalized_policy
+        assert re.search(r"role\s+= local\.gateway_service_irsa_role_name", attachment[: attachment.index("\n}\n")])
         assert 'Sid = "AgentClientRegistryRead"' in normalized_policy
         assert 'Action = ["dynamodb:GetItem"]' in normalized_policy
         assert "Resource = [module.cognito.agent_clients_table_arn]" in normalized_policy

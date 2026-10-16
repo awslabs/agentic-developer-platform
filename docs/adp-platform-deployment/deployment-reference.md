@@ -987,6 +987,89 @@ deploy-all.sh Step 4 runs `modules/gateway/scripts/migrate-before-rollout.py` ag
 release image before the Deployment changes, the same as `gateway-deploy.yml`; a failed
 migration leaves the previous release serving.
 
+### Gateway service role IAM budget
+
+`adp-<env>-role-gateway-service` (created by `platform/infra/modules/eks/main.tf`) is
+written to by four stacks, and IAM caps it at **10,240 characters of inline policy in
+aggregate** and **20 attached managed policies** (the account quota is already at the
+20 maximum). On dev the inline aggregate reached 10,144 bytes across 14 inline
+policies and every gateway apply that touched one failed with
+`LimitExceeded: Maximum policy size of 10240 bytes exceeded`.
+
+The gateway module no longer puts inline policies on the role. Its grants are three
+customer managed policies declared in `modules/gateway/infra/gateway-role-policies.tf`
+(same statements, same Sids, same resources and conditions as the retired inline
+policies):
+
+| Policy | Carries | Size (dev / worst case) |
+|---|---|---|
+| `adp-<env>-policy-gateway-identity` | Cognito read + lifecycle (`CognitoReadUsers`, `CognitoIdentityLifecycle`, `CognitoMachineClientLifecycle`, `CognitoCliLoginMint`), identity-index and user-identity-index tables, user-scoped AgentCore OAuth, agent client credentials | 3,234 / 3,353 of 6,144 |
+| `adp-<env>-policy-gateway-data` | Vault secrets + their CMK, CFN template bucket, chat-log / Comprehend / X-Ray sinks, RDS and ElastiCache IAM auth, ingestion queue | 2,895 / 3,168 of 6,144 |
+| `adp-<env>-policy-gateway-agents` | Mantle / pool model invocation, tool catalogue (was `bedrockgw-<env>-gateway-tools-catalogue-read`), run transcripts, crew run bindings and checkpoints, AgentCore memory | 1,255 / 2,495 of 6,144 |
+
+`modules/gateway/tests/infra/test_gateway_role_iam_budget.py` renders these documents
+and the other stacks' inline grants from the `.tf` source and fails when a managed
+policy passes 6,144 characters, the inline aggregate passes 8,192, or the attachments
+every stack declares can exceed 20.
+
+**Who uses the budget after the cutover (dev).** Inline, 3,449 of 10,240 characters:
+`platform/infra` (`adp-<env>-policy-gateway-{bedrock,sts,irsa-logs,ssm-read,dynamodb}`)
+and `webhook-ingress` (`adp-<env>-policy-gateway-{activity-read,agent-authority,agent-self-write,service-approval}`).
+Attached, 19 declared + 1 live-only of 20: gateway 4 (`identity`, `data`, `agents`,
+`task-api`), `platform/automation-infra` 1 (`deployment-evidence-read`), agent-factory 4
+(`intake`, `chat-{pending,response,completion}`), webhook-ingress 3 (`authorized-dispatch`,
+`task-source`, `task-storage` — declared, not yet attached on dev), Superplane 7
+(`gateway-domain-operations`, `superplane-gateway-route-read`,
+`superplane-provider-authority` and **one `adp-<env>-spp-<hash>-gateway-access` per
+domain provider — four on dev**), plus the live-only `adp-dev-authority-probe-20260920`
+(unknown ownership; do not delete). That is the quota with zero headroom: the next
+attachment anywhere needs the Superplane per-provider policies consolidated into one
+(saves three slots) or the Task API policy folded into `agents` (saves one).
+
+**Upgrading an environment that still has the inline policies.** Two complete passes,
+so the role never loses a permission mid-apply; `deploy-all.sh --update` Step 3 runs
+them automatically and the manual sequence is:
+
+```bash
+ROLE=adp-dev-role-gateway-service
+# 0. Pass 1 attaches three policies. The role holds 18 on dev, so free one slot first:
+#    the hand-created adp-dev-tools-catalogue-read duplicates the gateway's
+#    bedrockgw-dev-gateway-tools-catalogue-read. Confirm, then detach ONLY the duplicate.
+aws iam get-policy-version --policy-arn arn:aws:iam::$ACCOUNT_ID:policy/adp-dev-tools-catalogue-read \
+  --version-id "$(aws iam get-policy --policy-arn arn:aws:iam::$ACCOUNT_ID:policy/adp-dev-tools-catalogue-read --query Policy.DefaultVersionId --output text)" \
+  --query PolicyVersion.Document
+aws iam detach-role-policy --role-name $ROLE --policy-arn arn:aws:iam::$ACCOUNT_ID:policy/adp-dev-tools-catalogue-read
+
+# 1. Capture the live inline documents and decide the phase (reads only; exits 2 with the
+#    attachment list if the quota still cannot take pass 1).
+python3 modules/gateway/scripts/gateway-role-policy-cutover.py --environment dev --region us-east-1 \
+  --output /tmp/gateway-role-cutover.tfvars.json        # prints: cutover | retire | complete
+
+# 2. Pass 1 (only when it printed "cutover"): create + attach the managed policies, keep
+#    every live inline policy byte-for-byte (no PutRolePolicy at the limit).
+cd modules/gateway/infra
+terraform apply -var-file=../../../environments/dev/modules/gateway.tfvars \
+  -var-file=/tmp/gateway-role-cutover.tfvars.json -auto-approve
+aws iam list-attached-role-policies --role-name $ROLE --query 'AttachedPolicies[?starts_with(PolicyName,`adp-dev-policy-gateway-`)].PolicyName'
+
+# 3. Pass 2: defaults. Destroys the retained bedrockgw-dev-* inline policies, the retired
+#    bedrockgw-dev-gateway-tools-catalogue-read attachment/policy and the never-attached
+#    bedrockgw-dev-policy-gateway-cognito-lifecycle. With deploy-all.sh --update these
+#    destroys are routine only when the attached replacement contains every retired
+#    statement (platform/scripts/upgrade-plan-policy.py, gateway_role_policy_consolidation).
+terraform apply -var-file=../../../environments/dev/modules/gateway.tfvars -auto-approve
+
+# 4. Verify: no bedrockgw-dev-* inline policy remains and the aggregate is small.
+aws iam list-role-policies --role-name $ROLE
+```
+
+Pass 1 maps each live inline policy onto `aws_iam_role_policy.gateway_role_legacy["<suffix>"]`
+through `moved` blocks (keyed by the suffix of its `bedrockgw-<env>-[policy-]gateway-<suffix>`
+name), so nothing is imported by hand and pass 2 is an ordinary destroy. A fresh
+environment never sets the cutover variables and gets only the three managed policies.
+If pass 2 is interrupted, re-running it is safe: the managed policies are already attached
+and the gate re-evaluates each remaining destroy.
+
 ## When it breaks
 
 Items marked *(fixed on `main`)* only bite on older checkouts.

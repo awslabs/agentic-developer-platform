@@ -515,6 +515,33 @@ migrate_gateway_before_rollout() {
     || fail "Gateway schema migration failed; the previous release keeps serving"
 }
 
+# Helper: gateway service role IAM budget (#7944). The gateway module's grants on
+# adp-<env>-role-gateway-service are three consolidated managed policies. An
+# environment that still carries the old inline policies gets an extra complete
+# saved-plan pass before the normal gateway apply, so the role never loses a
+# permission: pass 1 attaches the managed policies while every live inline policy
+# is retained byte-for-byte (no PutRolePolicy at the limit); the normal pass then
+# retires them under the superset gate in upgrade-plan-policy.py. The helper
+# script only reads the role; it exits 2 when the attachment quota cannot take
+# pass 1 and names what to detach. Arguments: the same plan args the following
+# gateway apply uses (ALB vars, engine digest).
+gateway_role_policy_cutover() {
+  local CUTOVER="$UPGRADE_RUN_DIR/gateway-role-policy-cutover.tfvars.json" PHASE
+  PHASE=$(python3 "$ROOT_DIR/modules/gateway/scripts/gateway-role-policy-cutover.py" \
+    --environment "$ENVIRONMENT" --region "$AWS_REGION" --output "$CUTOVER") \
+    || fail "Cannot prepare the gateway service role policy cutover (see docs/adp-platform-deployment/deployment-reference.md, 'Gateway service role IAM budget')"
+  case "$PHASE" in
+    cutover)
+      step "Step 3a/11: Gateway service role policy cutover (pass 1: attach consolidated policies, retain inline)"
+      terraform_update_apply "gateway" "$GATEWAY_UPDATE_VAR_FILE" "$@" -var-file="$CUTOVER"
+      ok "Consolidated gateway-role policies attached; the next pass retires the legacy grants"
+      ;;
+    retire) echo "Gateway service role: consolidated policies attached; this pass retires the legacy grants" ;;
+    complete) ;;
+    *) fail "Invalid gateway service role cutover phase: $PHASE" ;;
+  esac
+}
+
 # Helper: run a CodeBuild job (project must already exist via Terraform)
 # =============================================================================
 # Uses codebuild-run.sh which uploads source to a per-build-unique S3 key
@@ -1065,6 +1092,11 @@ PYENGINE
     ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" bash "$SCRIPT_DIR/wire-gateway-alb.sh" \
       || fail "Cannot discover existing gateway load balancers"
     gateway_alb_vars
+    # Gateway service role IAM budget (#7944): an environment that still carries
+    # the retired inline policies gets pass 1 of the cutover first (see the
+    # gateway_role_policy_cutover helper); this apply then retires them.
+    gateway_role_policy_cutover "${GATEWAY_ALB_ARGS[@]}" \
+      -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST"
     terraform_update_apply "gateway" "$GATEWAY_UPDATE_VAR_FILE" "${GATEWAY_ALB_ARGS[@]}" \
       -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST"
   else

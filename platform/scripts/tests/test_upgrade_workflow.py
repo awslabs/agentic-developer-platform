@@ -140,6 +140,7 @@ bash() { :; }
 gateway_alb_vars() { GATEWAY_ALB_ARGS=(-var preserved-albs); }
 terraform_update_apply() { printf '%s\\n' "$*" >> "$CALLS"; }
 tf_adopt_existing() { :; }
+gateway_role_policy_cutover() { :; }
 '''
         for failure in (False, True):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:

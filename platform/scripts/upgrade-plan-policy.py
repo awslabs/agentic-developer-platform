@@ -281,6 +281,122 @@ def agent_factory_retirement(resource, plan, account):
     return False
 
 
+GATEWAY_ROLE_POLICY_GROUPS = ("identity", "data", "agents")
+
+
+def _statement_list(value):
+    if value is None:
+        return []
+    return list(value) if isinstance(value, list) else [value]
+
+
+def _statement_covered(replacement, retired):
+    """A retired statement survives when the replacement carries it unchanged (actions may only grow)."""
+    for candidate in replacement.get("Statement", []):
+        if not isinstance(candidate, dict) or candidate.get("Effect") != "Allow":
+            continue
+        if retired.get("Sid") and candidate.get("Sid") != retired["Sid"]:
+            continue
+        if sorted(_statement_list(candidate.get("Resource"))) != sorted(_statement_list(retired.get("Resource"))):
+            continue
+        if candidate.get("Condition") != retired.get("Condition"):
+            continue
+        if set(_statement_list(retired.get("Action"))) <= set(_statement_list(candidate.get("Action"))):
+            return True
+    return False
+
+
+def gateway_role_policy_consolidation(resource, plan, account):
+    """Retire a gateway-role grant only once its consolidated replacement is attached (#7944).
+
+    modules/gateway/infra/gateway-role-policies.tf replaces this module's inline
+    policies and its two separate managed policies with adp-<env>-policy-gateway-
+    {identity,data,agents}. Pass 2 of that cutover destroys the retained legacy
+    grants. Each destroy is routine only when a consolidated policy is already
+    attached to the gateway role (policy and attachment both no-op in this plan)
+    and contains every retired statement: same Sid where one exists, Effect
+    Allow, identical Resource and Condition, and at least the same Actions. Any
+    other difference keeps the destroy gate closed.
+    """
+    change = resource["change"]
+    before = change.get("before") or {}
+    if change["actions"] != ["delete"] or change.get("after") is not None:
+        return False
+    environment = plan.get("variables", {}).get("environment", {}).get("value")
+    if environment not in ("dev", "staging", "prod") or not re.fullmatch(r"[0-9]{12}", account or ""):
+        return False
+    gateway_role = f"adp-{environment}-role-gateway-service"
+    address = resource["address"]
+    kind = resource.get("type")
+    retired_managed = {
+        "aws_iam_policy.gateway_tools_catalogue_read[0]": f"bedrockgw-{environment}-gateway-tools-catalogue-read",
+        "aws_iam_policy.gateway_cognito_lifecycle[0]": f"bedrockgw-{environment}-policy-gateway-cognito-lifecycle",
+    }
+    if kind == "aws_iam_role_policy":
+        legacy = re.fullmatch(r'aws_iam_role_policy\.gateway_role_legacy\["([a-z0-9-]+)"\]', address)
+        if (not legacy or before.get("role") != gateway_role
+                or not re.fullmatch(rf"bedrockgw-{environment}-(?:policy-)?gateway-{re.escape(legacy.group(1))}", before.get("name") or "")
+                or before.get("id") != f"{gateway_role}:{before.get('name')}"):
+            return False
+        source = before
+    elif kind == "aws_iam_policy":
+        if address not in retired_managed or before.get("name") != retired_managed[address]:
+            return False
+        if before.get("arn") != f"arn:aws:iam::{account}:policy/{before['name']}":
+            return False
+        source = before
+    elif kind == "aws_iam_role_policy_attachment":
+        if address != "aws_iam_role_policy_attachment.gateway_tools_catalogue_read[0]" or before.get("role") != gateway_role:
+            return False
+        policy = next((item for item in plan["resource_changes"]
+                       if item["address"] == "aws_iam_policy.gateway_tools_catalogue_read[0]"), None)
+        if not policy or policy["change"]["actions"] != ["delete"]:
+            return False
+        source = policy["change"].get("before") or {}
+        if source.get("arn") != before.get("policy_arn") or source.get("name") != retired_managed[policy["address"]]:
+            return False
+    else:
+        return False
+    try:
+        document = json.loads(source["policy"])
+    except (ValueError, TypeError, KeyError):
+        return False
+    statements = document.get("Statement")
+    if (document.get("Version") != "2012-10-17" or not isinstance(statements, list) or not statements
+            or any(not isinstance(item, dict) or item.get("Effect") != "Allow" for item in statements)):
+        return False
+
+    replacements = []
+    for group in GATEWAY_ROLE_POLICY_GROUPS:
+        name = f"adp-{environment}-policy-gateway-{group}"
+        managed = next((item for item in plan["resource_changes"]
+                        if item["address"] == f'aws_iam_policy.gateway_role["{group}"]'), None)
+        attachment = next((item for item in plan["resource_changes"]
+                           if item["address"] == f'aws_iam_role_policy_attachment.gateway_role["{group}"]'), None)
+        if (not managed or not attachment or managed["change"]["actions"] not in (["no-op"], ["update"])
+                or attachment["change"]["actions"] != ["no-op"]):
+            continue
+        managed_before = managed["change"].get("before") or {}
+        attached_before = attachment["change"].get("before") or {}
+        if (managed_before.get("name") != name
+                or managed_before.get("arn") != f"arn:aws:iam::{account}:policy/{name}"
+                or attached_before.get("role") != gateway_role
+                or attached_before.get("policy_arn") != managed_before["arn"]):
+            continue
+        documents = [managed_before.get("policy")]
+        if managed["change"]["actions"] == ["update"]:
+            documents.append((managed["change"].get("after") or {}).get("policy"))
+        try:
+            replacements.append([json.loads(item) for item in documents])
+        except (ValueError, TypeError):
+            continue
+    if not replacements:
+        return False
+    return all(any(all(_statement_covered(version, statement) for version in versions)
+                   for versions in replacements)
+               for statement in statements)
+
+
 def routine(resource, module, account, plan):
     change = resource["change"]
     before, after = change.get("before") or {}, change.get("after") or {}
@@ -289,6 +405,8 @@ def routine(resource, module, account, plan):
     if module == "webhook-ingress" and retired_internal_key_mirror(resource, plan, account):
         return True
     if module == "agent-factory" and agent_factory_retirement(resource, plan, account):
+        return True
+    if module in ("gateway", "gateway-alb-wire", "gateway-final") and gateway_role_policy_consolidation(resource, plan, account):
         return True
     if module == "platform" and address == "null_resource.aggressive_packer_nodepool":
         # This marker has no destroy provisioner. Its delete-first replacement

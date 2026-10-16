@@ -169,31 +169,25 @@ resource "aws_bedrockagentcore_memory_strategy" "gateway_user_memory" {
 # agentcore_processing.py / agentcore_management.py / agentcore_migration.py
 # create_event; agentcore_management.py list_memory_records, get_memory_record,
 # delete_memory_record. tests/infra/test_agentcore_memory_iac.py derives this set
-# from the code and fails if the two drift.
+# from the code and fails if the two drift. The statement reaches the role
+# through the consolidated agents policy in gateway-role-policies.tf
+# (aws_iam_policy.gateway_role["agents"]); it is empty while the switch is off.
 # -----------------------------------------------------------------------------
-resource "aws_iam_role_policy" "gateway_agentcore_memory" {
-  count = local.agentcore_memory_count
-
-  name = "${local.name_prefix}-gateway-agentcore-memory"
-  role = local.gateway_service_irsa_role_name
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid    = "GatewayOwnedMemoryDataPlane"
-        Effect = "Allow"
-        Action = [
-          "bedrock-agentcore:CreateEvent",
-          "bedrock-agentcore:RetrieveMemoryRecords",
-          "bedrock-agentcore:ListMemoryRecords",
-          "bedrock-agentcore:GetMemoryRecord",
-          "bedrock-agentcore:DeleteMemoryRecord"
-        ]
-        Resource = [aws_bedrockagentcore_memory.gateway_user_memory[0].arn]
-      }
-    ]
-  })
+locals {
+  gateway_agentcore_memory_statements = local.agentcore_memory_count == 1 ? [
+    {
+      Sid    = "GatewayOwnedMemoryDataPlane"
+      Effect = "Allow"
+      Action = [
+        "bedrock-agentcore:CreateEvent",
+        "bedrock-agentcore:RetrieveMemoryRecords",
+        "bedrock-agentcore:ListMemoryRecords",
+        "bedrock-agentcore:GetMemoryRecord",
+        "bedrock-agentcore:DeleteMemoryRecord"
+      ]
+      Resource = [aws_bedrockagentcore_memory.gateway_user_memory[0].arn]
+    }
+  ] : []
 }
 
 # -----------------------------------------------------------------------------

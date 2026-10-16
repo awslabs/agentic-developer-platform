@@ -58,6 +58,14 @@ def _block(kind: str, address: str) -> str:
     return blocks[address]
 
 
+def _agentcore_grant() -> str:
+    """The gateway's data-plane statement list (a local consumed by gateway-role-policies.tf)."""
+    text = MEMORY_TF.read_text()
+    start = text.index("gateway_agentcore_memory_statements = ")
+    end = text.index("] : []", start)
+    return text[start:end]
+
+
 def _code_data_plane_actions() -> set[str]:
     """IAM actions implied by every bedrock-agentcore client call in the gateway code."""
     methods: set[str] = set()
@@ -86,7 +94,7 @@ class TestEverythingIsBehindTheSwitch:
 
 class TestTheGatewayGrantMatchesTheCode:
     def test_policy_actions_are_exactly_the_calls_the_code_makes(self):
-        policy = _block("resource", "aws_iam_role_policy.gateway_agentcore_memory")
+        policy = _agentcore_grant()
         declared = set(re.findall(r'"(bedrock-agentcore:[A-Za-z]+)"', policy))
         expected = _code_data_plane_actions()
         assert declared == expected, f"policy {sorted(declared)} != code {sorted(expected)}"
@@ -99,14 +107,20 @@ class TestTheGatewayGrantMatchesTheCode:
         }, "the code's bedrock-agentcore call set changed; review the grant and this pin together"
 
     def test_policy_has_no_wildcard_action_or_resource(self):
-        policy = _block("resource", "aws_iam_role_policy.gateway_agentcore_memory")
+        policy = _agentcore_grant()
         assert '"bedrock-agentcore:*"' not in policy
         assert not re.search(r'Resource\s*=\s*"\*"', policy)
         assert "aws_bedrockagentcore_memory.gateway_user_memory[0].arn" in policy, "the grant must be scoped to the memory ARN"
 
     def test_policy_attaches_to_the_gateway_service_role(self):
-        policy = _block("resource", "aws_iam_role_policy.gateway_agentcore_memory")
-        assert "role = local.gateway_service_irsa_role_name" in policy
+        """The grant is switch-gated and rides in the consolidated agents managed policy (#7944)."""
+        policy = _agentcore_grant()
+        assert policy.startswith("gateway_agentcore_memory_statements = local.agentcore_memory_count == 1 ? [")
+        role_policies = (MEMORY_TF.parent / "gateway-role-policies.tf").read_text()
+        start = role_policies.index("gateway_role_agents_statements = concat(")
+        agents = role_policies[start : role_policies.index("gateway_role_policy_statements = {")]
+        assert "local.gateway_agentcore_memory_statements," in agents
+        assert 'resource "aws_iam_role_policy_attachment" "gateway_role"' in role_policies
 
 
 class TestTheStrategyMatchesOwnerNamespaces:

@@ -86,6 +86,23 @@ class ConfigTests(unittest.TestCase):
             'instances': [{'attributes': {'policy': json.dumps(policy)}}]}]}
         self.assertEqual(state.release_settings(fixture, 'gateway'), {
             'enable_agent_context_sqs': True, 'agent_context_ingestion_queue_arn': queue})
+        # #7944: the same statement now rides in the consolidated data managed policy,
+        # and sits under the pass-1 legacy carrier mid-cutover; both yield the queue.
+        # The other consolidated groups carry no ingestion statement and infer nothing.
+        other = {'Statement': [{'Sid': 'CognitoReadUsers', 'Effect': 'Allow', 'Action': ['cognito-idp:ListUsers'],
+                                'Resource': 'arn:aws:cognito-idp:us-east-1:925091290508:userpool/us-east-1_abc'}]}
+        for kind, name, key in (('aws_iam_policy', 'gateway_role', 'data'),
+                                ('aws_iam_role_policy', 'gateway_role_legacy', 'ingestion-sqs-publish')):
+            consolidated = {'resources': [
+                {'mode': 'managed', 'type': kind, 'name': name,
+                 'instances': [{'index_key': key, 'attributes': {'policy': json.dumps(policy)}},
+                               {'index_key': 'identity', 'attributes': {'policy': json.dumps(other)}}]}]}
+            with self.subTest(kind=kind):
+                self.assertEqual(state.release_settings(consolidated, 'gateway'), {
+                    'enable_agent_context_sqs': True, 'agent_context_ingestion_queue_arn': queue})
+        self.assertNotIn('enable_agent_context_sqs', state.release_settings({'resources': [
+            {'mode': 'managed', 'type': 'aws_iam_policy', 'name': 'gateway_role',
+             'instances': [{'index_key': 'identity', 'attributes': {'policy': json.dumps(other)}}]}]}, 'gateway'))
         # Explicit retained settings take precedence over legacy inference.
         fixture['outputs'] = {'release_configuration': {'value': {'enable_agent_context_sqs': False}}}
         self.assertEqual(state.release_settings(fixture, 'gateway'), {'enable_agent_context_sqs': False})

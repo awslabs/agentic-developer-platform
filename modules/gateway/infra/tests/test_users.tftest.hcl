@@ -45,7 +45,12 @@ run "dev_explicit_test_users_allowed" {
     create_test_users = true
   }
   plan_options {
-    target = [aws_iam_role_policy.gateway_cognito_read]
+    # A root resource that depends on module.cognito (and therefore on
+    # var.create_test_users) with no other remote-state inputs. The former
+    # target, the gateway_cognito_read inline policy, moved into the
+    # consolidated identity managed policy (#7944), whose for_each closure
+    # would pull in every gateway dependency.
+    target = [aws_ssm_parameter.cognito_user_pool_id]
   }
 }
 run "prod_test_users_rejected_at_gateway_boundary" {
@@ -55,7 +60,12 @@ run "prod_test_users_rejected_at_gateway_boundary" {
     create_test_users = true
   }
   plan_options {
-    target = [aws_iam_role_policy.gateway_cognito_read]
+    # A root resource that depends on module.cognito (and therefore on
+    # var.create_test_users) with no other remote-state inputs. The former
+    # target, the gateway_cognito_read inline policy, moved into the
+    # consolidated identity managed policy (#7944), whose for_each closure
+    # would pull in every gateway dependency.
+    target = [aws_ssm_parameter.cognito_user_pool_id]
   }
   expect_failures = [var.create_test_users]
 }
@@ -66,7 +76,12 @@ run "staging_test_users_rejected_at_gateway_boundary" {
     create_test_users = true
   }
   plan_options {
-    target = [aws_iam_role_policy.gateway_cognito_read]
+    # A root resource that depends on module.cognito (and therefore on
+    # var.create_test_users) with no other remote-state inputs. The former
+    # target, the gateway_cognito_read inline policy, moved into the
+    # consolidated identity managed policy (#7944), whose for_each closure
+    # would pull in every gateway dependency.
+    target = [aws_ssm_parameter.cognito_user_pool_id]
   }
   # Gateway currently also rejects staging as an environment independently.
   expect_failures = [var.environment]

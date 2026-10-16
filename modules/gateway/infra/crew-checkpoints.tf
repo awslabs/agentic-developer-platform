@@ -140,39 +140,34 @@ resource "aws_s3_bucket_policy" "crew_checkpoints" {
 
 # Exactly the operations checkpoint_objects.py performs, on the prefix it uses:
 # get_bucket_versioning; presigned put_object (with SHA-256 checksum) and
-# get_object by VersionId; head_object / delete_object by VersionId.
-resource "aws_iam_role_policy" "gateway_crew_checkpoints_s3" {
-  count = var.crew_checkpoints_enabled ? 1 : 0
-  name  = "${local.name_prefix}-policy-gateway-crew-checkpoints-s3"
-  role  = local.gateway_service_irsa_role_name
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = concat(
-      [
-        {
-          Sid      = "CrewCheckpointBucket"
-          Effect   = "Allow"
-          Action   = ["s3:GetBucketVersioning", "s3:GetBucketLocation"]
-          Resource = aws_s3_bucket.crew_checkpoints[0].arn
-        },
-        {
-          Sid      = "CrewCheckpointObjects"
-          Effect   = "Allow"
-          Action   = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion", "s3:DeleteObjectVersion"]
-          Resource = "${aws_s3_bucket.crew_checkpoints[0].arn}/${local.crew_checkpoint_prefix}*"
-        },
-      ],
-      var.crew_checkpoint_kms_key_arn != "" ? [
-        {
-          Sid      = "CrewCheckpointKms"
-          Effect   = "Allow"
-          Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
-          Resource = var.crew_checkpoint_kms_key_arn
-        },
-      ] : []
-    )
-  })
+# get_object by VersionId; head_object / delete_object by VersionId. Granted to
+# the gateway service role through the consolidated agents policy in
+# gateway-role-policies.tf (aws_iam_policy.gateway_role["agents"]).
+locals {
+  gateway_crew_checkpoint_statements = var.crew_checkpoints_enabled ? concat(
+    [
+      {
+        Sid      = "CrewCheckpointBucket"
+        Effect   = "Allow"
+        Action   = ["s3:GetBucketVersioning", "s3:GetBucketLocation"]
+        Resource = aws_s3_bucket.crew_checkpoints[0].arn
+      },
+      {
+        Sid      = "CrewCheckpointObjects"
+        Effect   = "Allow"
+        Action   = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion", "s3:DeleteObjectVersion"]
+        Resource = "${aws_s3_bucket.crew_checkpoints[0].arn}/${local.crew_checkpoint_prefix}*"
+      },
+    ],
+    var.crew_checkpoint_kms_key_arn != "" ? [
+      {
+        Sid      = "CrewCheckpointKms"
+        Effect   = "Allow"
+        Action   = ["kms:GenerateDataKey", "kms:Decrypt"]
+        Resource = var.crew_checkpoint_kms_key_arn
+      },
+    ] : []
+  ) : []
 }
 
 # Read by the deployment renderers (gateway-deploy.yml / deploy-all.sh) into
@@ -197,5 +192,5 @@ resource "aws_ssm_parameter" "crew_checkpoint_bucket" {
   type  = "String"
   value = aws_s3_bucket.crew_checkpoints[0].bucket
 
-  depends_on = [aws_s3_bucket_versioning.crew_checkpoints, aws_iam_role_policy.gateway_crew_checkpoints_s3]
+  depends_on = [aws_s3_bucket_versioning.crew_checkpoints, aws_iam_role_policy_attachment.gateway_role]
 }

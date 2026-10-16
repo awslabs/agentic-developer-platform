@@ -133,6 +133,153 @@ class PlanPolicyTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(policy.evaluate(bad, "agent-factory", "123456789012")["blocked"], [retired["address"]])
 
+    def gateway_role_plan(self, retired, groups=None):
+        """Pass 2 of the gateway-role cutover (#7944): consolidated policies attached, legacy grant retired."""
+        gateway = "adp-dev-role-gateway-service"
+        groups = groups if groups is not None else self.gateway_role_groups()
+        changes = [retired]
+        for group, statements in groups.items():
+            name = f"adp-dev-policy-gateway-{group}"
+            arn = "arn:aws:iam::123456789012:policy/" + name
+            managed = {"name": name, "arn": arn, "policy": json.dumps({"Version": "2012-10-17", "Statement": statements})}
+            attached = {"role": gateway, "policy_arn": arn}
+            changes.append(change(f'aws_iam_policy.gateway_role["{group}"]', "aws_iam_policy", managed, managed, ("no-op",)))
+            changes.append(change(f'aws_iam_role_policy_attachment.gateway_role["{group}"]', "aws_iam_role_policy_attachment",
+                                  attached, attached, ("no-op",)))
+        return {"variables": {"environment": {"value": "dev"}, "aws_region": {"value": "us-east-1"}}, "resource_changes": changes}
+
+    @staticmethod
+    def gateway_role_groups():
+        pool = "arn:aws:cognito-idp:us-east-1:123456789012:userpool/us-east-1_AbCdEfGhI"
+        kms = "arn:aws:kms:us-east-1:123456789012:key/271615d4-2e8f-4b9d-af44-33427bf8e38d"
+        return {
+            "identity": [
+                {"Sid": "CognitoReadUsers", "Effect": "Allow", "Resource": pool,
+                 "Action": ["cognito-idp:ListUsers", "cognito-idp:ListGroups", "cognito-idp:ListUsersInGroup",
+                            "cognito-idp:AdminGetUser", "cognito-idp:AdminUpdateUserAttributes"]},
+                {"Sid": "CognitoIdentityLifecycle", "Effect": "Allow", "Resource": pool, "Action": ["cognito-idp:AdminCreateUser"]},
+                {"Sid": "UserIdentityIndexAccess", "Effect": "Allow", "Action": ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:DeleteItem"],
+                 "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-user-identity-index"},
+                {"Sid": "DynamoDBKMSAccess", "Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"], "Resource": [kms]},
+            ],
+            "data": [
+                {"Sid": "CfnTemplateList", "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::bedrockgw-dev-frontend-123456789012",
+                 "Condition": {"StringLike": {"s3:prefix": ["cfn-templates/*"]}}},
+            ],
+            "agents": [
+                {"Sid": "ToolsCatalogueListGateways", "Effect": "Allow", "Action": ["bedrock-agentcore:ListGateways"], "Resource": "*"},
+                {"Sid": "ToolsCatalogueReadTargets", "Effect": "Allow", "Resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/*",
+                 "Action": ["bedrock-agentcore:GetGateway", "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:GetGatewayTarget"]},
+                {"Sid": "CrewRunBindingKms", "Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"], "Resource": [kms]},
+            ],
+        }
+
+    def test_gateway_legacy_inline_retirement_requires_attached_consolidated_superset(self):
+        gateway = "adp-dev-role-gateway-service"
+        name = "bedrockgw-dev-policy-gateway-user-identity-index"
+        kms = "arn:aws:kms:us-east-1:123456789012:key/271615d4-2e8f-4b9d-af44-33427bf8e38d"
+        old = [
+            {"Sid": "UserIdentityIndexAccess", "Effect": "Allow", "Action": ["dynamodb:PutItem", "dynamodb:GetItem", "dynamodb:DeleteItem"],
+             "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-user-identity-index"},
+            {"Sid": "DynamoDBKMSAccess", "Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"], "Resource": [kms]},
+        ]
+        doc = lambda statements: json.dumps({"Version": "2012-10-17", "Statement": statements})
+        retired = change('aws_iam_role_policy.gateway_role_legacy["user-identity-index"]', "aws_iam_role_policy",
+                         {"role": gateway, "name": name, "id": gateway + ":" + name, "policy": doc(old)}, None, ("delete",))
+        for module in ("gateway", "gateway-alb-wire", "gateway-final"):
+            self.assertEqual(policy.evaluate(self.gateway_role_plan(retired), module, "123456789012")["routine"], [retired["address"]], module)
+        self.assertEqual(policy.evaluate(self.gateway_role_plan(retired), "agent-factory", "123456789012")["blocked"], [retired["address"]])
+        # Statements without a Sid (the old crew-run-binding shape) match on content.
+        unnamed = copy.deepcopy(retired)
+        unnamed["change"]["before"]["name"] = "bedrockgw-dev-gateway-crew-run-binding"
+        unnamed["change"]["before"]["id"] = gateway + ":bedrockgw-dev-gateway-crew-run-binding"
+        unnamed["address"] = 'aws_iam_role_policy.gateway_role_legacy["crew-run-binding"]'
+        unnamed["change"]["before"]["policy"] = doc([{"Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"], "Resource": [kms]}])
+        self.assertEqual(policy.evaluate(self.gateway_role_plan(unnamed), "gateway", "123456789012")["routine"], [unnamed["address"]])
+        # The replacement may be mid-update as long as both versions still carry the statement.
+        updating = self.gateway_role_plan(retired)
+        identity = next(item for item in updating["resource_changes"] if item["address"] == 'aws_iam_policy.gateway_role["identity"]')
+        identity["change"]["actions"] = ["update"]
+        identity["change"]["after"] = dict(identity["change"]["before"], description="wider")
+        self.assertEqual(policy.evaluate(updating, "gateway", "123456789012")["routine"], [retired["address"]])
+        widened_after = json.loads(identity["change"]["after"]["policy"])
+        widened_after["Statement"] = [s for s in widened_after["Statement"] if s["Sid"] != "UserIdentityIndexAccess"]
+        identity["change"]["after"]["policy"] = json.dumps(widened_after)
+        self.assertEqual(policy.evaluate(updating, "gateway", "123456789012")["blocked"], [retired["address"]])
+        for key in ("attachment missing", "policy still creating", "attachment on another role", "statement dropped",
+                    "action removed", "resource changed", "condition added", "sid renamed", "wrong policy name"):
+            groups = self.gateway_role_groups()
+            bad_retired = copy.deepcopy(retired)
+            if key == "statement dropped":
+                groups["identity"] = [s for s in groups["identity"] if s["Sid"] != "UserIdentityIndexAccess"]
+            elif key == "action removed":
+                groups["identity"][2]["Action"] = ["dynamodb:PutItem", "dynamodb:GetItem"]
+            elif key == "resource changed":
+                groups["identity"][2]["Resource"] = "arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-other"
+            elif key == "condition added":
+                groups["identity"][2]["Condition"] = {"StringEquals": {"aws:PrincipalTag/test": "required"}}
+            elif key == "sid renamed":
+                groups["identity"][2]["Sid"] = "UserIdentityIndexAccessV2"
+            elif key == "wrong policy name":
+                bad_retired["change"]["before"]["name"] = "bedrockgw-dev-policy-gateway-identity-index"
+                bad_retired["change"]["before"]["id"] = gateway + ":bedrockgw-dev-policy-gateway-identity-index"
+            bad = self.gateway_role_plan(bad_retired, groups)
+            if key == "attachment missing":
+                bad["resource_changes"] = [c for c in bad["resource_changes"] if c["address"] != 'aws_iam_role_policy_attachment.gateway_role["identity"]']
+            elif key == "policy still creating":
+                next(c for c in bad["resource_changes"] if c["address"] == 'aws_iam_policy.gateway_role["identity"]')["change"]["actions"] = ["create"]
+            elif key == "attachment on another role":
+                next(c for c in bad["resource_changes"] if c["address"] == 'aws_iam_role_policy_attachment.gateway_role["identity"]')["change"]["before"]["role"] = "adp-dev-role-other"
+            with self.subTest(key=key):
+                self.assertEqual(policy.evaluate(bad, "gateway", "123456789012")["blocked"], [bad_retired["address"]])
+        # Other inline policies on the same role (platform / webhook-ingress) are never this rule's business.
+        foreign = copy.deepcopy(retired)
+        foreign["address"] = "aws_iam_role_policy.gateway_activity_read"
+        foreign["change"]["before"].update({"name": "adp-dev-policy-gateway-activity-read", "id": gateway + ":adp-dev-policy-gateway-activity-read"})
+        self.assertEqual(policy.evaluate(self.gateway_role_plan(foreign), "gateway", "123456789012")["blocked"], [foreign["address"]])
+
+    def test_gateway_retired_managed_policies_follow_the_same_gate(self):
+        gateway = "adp-dev-role-gateway-service"
+        name = "bedrockgw-dev-gateway-tools-catalogue-read"
+        arn = "arn:aws:iam::123456789012:policy/" + name
+        catalogue = [
+            {"Effect": "Allow", "Action": ["bedrock-agentcore:ListGateways"], "Resource": "*"},
+            {"Effect": "Allow", "Action": ["bedrock-agentcore:GetGateway", "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:GetGatewayTarget"],
+             "Resource": "arn:aws:bedrock-agentcore:us-east-1:123456789012:gateway/*"},
+        ]
+        managed = change("aws_iam_policy.gateway_tools_catalogue_read[0]", "aws_iam_policy",
+                         {"name": name, "arn": arn, "policy": json.dumps({"Version": "2012-10-17", "Statement": catalogue})}, None, ("delete",))
+        attachment = change("aws_iam_role_policy_attachment.gateway_tools_catalogue_read[0]", "aws_iam_role_policy_attachment",
+                            {"role": gateway, "policy_arn": arn}, None, ("delete",))
+        plan = self.gateway_role_plan(managed)
+        plan["resource_changes"].insert(1, attachment)
+        result = policy.evaluate(plan, "gateway", "123456789012")
+        self.assertEqual(result["routine"], [managed["address"], attachment["address"]])
+        self.assertEqual(result["blocked"], [])
+        # The attachment is only routine together with its policy's retirement.
+        alone = self.gateway_role_plan(attachment)
+        self.assertEqual(policy.evaluate(alone, "gateway", "123456789012")["blocked"], [attachment["address"]])
+        # A narrower replacement blocks both.
+        groups = self.gateway_role_groups()
+        groups["agents"] = [s for s in groups["agents"] if s["Sid"] != "ToolsCatalogueReadTargets"]
+        narrow = self.gateway_role_plan(managed, groups)
+        narrow["resource_changes"].insert(1, attachment)
+        self.assertEqual(policy.evaluate(narrow, "gateway", "123456789012")["blocked"], [managed["address"], attachment["address"]])
+        # The never-attached cognito-lifecycle policy retires once identity carries its statements.
+        lifecycle_name = "bedrockgw-dev-policy-gateway-cognito-lifecycle"
+        lifecycle = change("aws_iam_policy.gateway_cognito_lifecycle[0]", "aws_iam_policy",
+                           {"name": lifecycle_name, "arn": "arn:aws:iam::123456789012:policy/" + lifecycle_name,
+                            "policy": json.dumps({"Version": "2012-10-17", "Statement": [
+                                {"Sid": "CognitoIdentityLifecycle", "Effect": "Allow", "Action": ["cognito-idp:AdminCreateUser"],
+                                 "Resource": "arn:aws:cognito-idp:us-east-1:123456789012:userpool/us-east-1_AbCdEfGhI"}]})},
+                           None, ("delete",))
+        self.assertEqual(policy.evaluate(self.gateway_role_plan(lifecycle), "gateway", "123456789012")["routine"], [lifecycle["address"]])
+        other = copy.deepcopy(lifecycle)
+        other["address"] = "aws_iam_policy.gateway_task_api[0]"
+        other["change"]["before"]["name"] = "adp-dev-policy-gateway-task-api"
+        other["change"]["before"]["arn"] = "arn:aws:iam::123456789012:policy/adp-dev-policy-gateway-task-api"
+        self.assertEqual(policy.evaluate(self.gateway_role_plan(other), "gateway", "123456789012")["blocked"], [other["address"]])
+
     def test_api_revision_is_routine_only_with_same_api_and_create_before_delete(self):
         r = change("module.api_gateway[0].aws_api_gateway_deployment.main", "aws_api_gateway_deployment",
                    {"rest_api_id": "existing"}, {"rest_api_id": "existing"}, ("create", "delete"))
