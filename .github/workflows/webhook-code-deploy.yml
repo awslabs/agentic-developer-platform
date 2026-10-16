@@ -67,3 +67,11 @@ jobs:
           path: ${{ runner.temp }}/webhook-${{ github.run_id }}/receipt.json
           if-no-files-found: warn
           retention-days: 14
+
+  verify-webhooks:
+    name: Verify deployed webhook contracts and fleet
+    needs: deploy-code
+    uses: ./.github/workflows/gitlab-integration-tests.yml
+    permissions:
+      contents: read
+      id-token: write

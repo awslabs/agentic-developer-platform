@@ -196,3 +196,11 @@ def test_code_only_release_uses_dedicated_reusable_workflow():
     child = yaml.safe_load((ROOT / ".github/workflows/webhook-code-deploy.yml").read_text())
     assert "workflow_call" in child.get("on", child.get(True))
     assert workflow["concurrency"]["group"] != child["concurrency"]["group"]
+
+
+def test_scoped_delivery_requires_live_webhook_verification():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/webhook-code-deploy.yml").read_text())
+    verification = workflow["jobs"]["verify-webhooks"]
+    assert verification["needs"] == "deploy-code"
+    assert verification["uses"] == "./.github/workflows/gitlab-integration-tests.yml"
+    assert not verification.get("continue-on-error", False)
