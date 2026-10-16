@@ -66,10 +66,13 @@ class Lambda:
         self.digest = "old-digest"
         self.fail_update = False
         self.readback_drift = False
+        self.reads = 0
 
     def get_function_configuration(self, **kwargs):
         assert kwargs["FunctionName"] == FUNCTION
+        self.reads += 1
         return {
+            "ResponseMetadata": {"RequestId": f"request-{self.reads}", "HTTPStatusCode": 200},
             "Role": self.role,
             "RevisionId": self.revision,
             "CodeSha256": "drift"

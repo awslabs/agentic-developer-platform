@@ -125,6 +125,7 @@ def configuration_digest(configuration):
         "CodeSha256", "CodeSize", "RevisionId", "LastModified",
         "LastUpdateStatus", "LastUpdateStatusReason", "LastUpdateStatusReasonCode",
         "State", "StateReason", "StateReasonCode", "RuntimeVersionConfig",
+        "ResponseMetadata",  # SDK request IDs/headers are transport metadata.
     }
     return hashlib.sha256(encode({k: v for k, v in configuration.items() if k not in volatile})).hexdigest()
 
