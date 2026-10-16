@@ -4,8 +4,14 @@
 # ReplicaSets, Pods and Service and probes /health through the API server's scoped
 # service proxy. Granted live on 2026-10-15 for the tools flow L1 chain and codified
 # here (#7870); the agent-context counterpart lives in
-# modules/agent-context/manifests/ingestion-rbac.yaml. Applied by gateway-deploy.yml
-# into ${NAMESPACE} (the manifest loop supplies -n), so no namespace is set here.
+# modules/agent-context/manifests/ingestion-rbac.yaml.
+#
+# NOT applied by gateway-deploy.yml. Its manifest loop only applies k8s/*.yaml, and
+# this file lives one level down on purpose: the gateway trusted-deployment role may
+# not grant services/proxy it does not hold itself (Kubernetes RBAC escalation
+# prevention), so applying this from the deploy workflow fails the whole deploy
+# (gateway-deploy run 38847007493, 2026-10-16). A cluster administrator applies it:
+#   kubectl apply -n adp-gateway -f modules/gateway/k8s/rbac/runtime-verifier.yaml
 # The group name is per environment and, like deployment.yaml, this file is the dev
 # rendering; other environments need their own access entry before this binding
 # means anything.
