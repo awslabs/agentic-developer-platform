@@ -940,6 +940,47 @@ curl -s "https://${CF}/api/health"   # {"status":"healthy"} — assert the BODY;
 
 ---
 
+## Operator-set configuration a new environment must not miss
+
+Everything below is declared in code; this list exists because each item was once
+set by hand on dev and would silently be absent in a fresh environment.
+
+### GitHub Actions environment variables (set per environment in the repository)
+
+| Environment | Variable | Value (dev) | Used by |
+|---|---|---|---|
+| `adp-chat-deploy-<env>` | `ADP_DEPLOY_ROLE_ARN` | `arn:aws:iam::<account>:role/adp-<env>-chat-trusted-deployment` | `chat-agent-deploy.yml` |
+| `adp-chat-deploy-<env>` | `GATEWAY_HTTPS_ORIGIN` | the gateway's public HTTPS origin, e.g. `https://<cloudfront-domain>` | `deploy-chat-scaledjob.sh` |
+| `adp-chat-deploy-<env>` | `ADP_CHAT_MODEL_POLICY_ENABLED` | `true` once producers and workers are registered (design note 5425) | `deploy-chat-scaledjob.sh` |
+| `adp-context-deploy-<env>` | `ADP_DEPLOY_ROLE_ARN` | `…/adp-<env>-context-trusted-deployment` | `agent-context-deploy.yml` |
+| `adp-deploy-<env>` | `ADP_DEPLOY_ROLE_ARN` | `…/<name_prefix>-trusted-deployment` (platform/automation-infra `aws_iam_role.deployment`) | `agent-factory-infra-plan.yml` / `-apply.yml` |
+
+The roles themselves are created by `platform/automation-infra` (private tfvars); the
+variable only names them. A workflow that stops with "Missing ADP_DEPLOY_ROLE_ARN in
+the job protected environment" is missing the row above, not the role.
+
+### Chief-of-Staff surfaces (#7197)
+
+| What | Where it is declared | Rendered by |
+|---|---|---|
+| `feature-chat`, `feature-assistant-ui`, `feature-crew-dashboard`, `crew-proxy-enabled`, `chat-authority-worker-images` SSM parameters | `modules/gateway/infra/chief-of-staff-flags.tf`, values in `environments/<env>/modules/gateway.tfvars` | `gateway-deploy.yml` and `deploy-all.sh` into `FEATURE_CHAT_ENABLED`, `FEATURE_ASSISTANT_UI_ENABLED`, `FEATURE_CREW_DASHBOARD`, `CREW_PROXY_ENABLED` |
+| `crew-dashboard-origin` and the Crew public edge | `modules/gateway/infra/crew-dashboard.tf` behind `crew_dashboard_enabled` (hostname and zone in private tfvars) | same renderers into `CREW_DASHBOARD_ORIGIN` |
+| Gateway chat queue access: IAM policies `adp-<env>-policy-gateway-chat-{pending,response,completion}` and SSM `/adp/<env>/agent-gateway/{chat-input-queue-url,response-queue-url,sessions-table,context-table}` | `modules/agent-factory/infra/gateway-chat-*-access.tf`, `gateway-intake-access.tf` | `gateway-deploy.yml` into `ADP_CHAT_*` / `BG_INTAKE_*` |
+| Chat supervisor/worker roles, sandbox service accounts, chat ScaledJob | `modules/agent-factory/infra` (`chat-*.tf`), applied by `agent-factory-infra-apply.yml`; workloads by `chat-agent-deploy.yml` | — |
+
+### Orchestration runtime verifier access
+
+| What | Where it is declared |
+|---|---|
+| EKS access entry mapping the connection role (e.g. `ADP-Agent-<env>-platform`) to group `adp:runtime-verifier-<env>` | `platform/automation-infra/runtime-verifier-access.tf` (`runtime_verifier_principal_arn`) |
+| Role `adp-runtime-verifier` in `adp-gateway` | `modules/agent-factory/infra/runtime-verifier-rbac.tf` |
+| Role `adp-runtime-verifier` in `agent-context` | `modules/agent-context/manifests/ingestion-rbac.yaml` (applied by `agent-context-deploy.yml`) |
+| Role `door-identity-keys-read` in `adp-agents` for group `adp:trusted-deployment` | `modules/agent-factory/webhook-ingress/infra/door-identity-rbac.tf` |
+| Agent worker memory (12Gi, #7769) | `environments/<env>/modules/webhook-ingress.tfvars` (`agent_worker_memory_*`) |
+
+Each Terraform file names the `terraform import` for objects that already exist on
+dev from the hand-applied originals.
+
 ## When it breaks
 
 Items marked *(fixed on `main`)* only bite on older checkouts.

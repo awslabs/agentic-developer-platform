@@ -131,6 +131,13 @@ persona_model_probe_external_id = "adp-platform:316dd12b-70c0-4f00-9efc-e55a7a91
 # Saved persona preferences resolve before dispatch; worker authority stays independent.
 persona_model_mapping_enabled = true
 
+# Chief-of-Staff surfaces (#7197): chat and the assistant UI are on in dev; the Crew
+# edge stays off until a hostname and zone are supplied (crew_dashboard_enabled).
+feature_chat_enabled         = true
+feature_assistant_ui_enabled = true
+# The chat worker image served by adp-gateway-agents/chat-agent-worker.
+chat_authority_worker_images = ["sha256:58e3b93bb4d6bbaba6733b01a767a97b6b6ca94772315145c0f107ccc6548ed6"]
+
 # Operator-activated Task API bindings; acceptance evidence is recorded separately.
 task_api_prerequisites_enabled = true
 task_api_artifact_bucket_name  = "adp-dev-chat-artifacts-879318057152"

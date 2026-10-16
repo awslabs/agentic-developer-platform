@@ -1,0 +1,57 @@
+"""Chief-of-Staff surfaces are configured per environment, in code, in every renderer (#7197).
+
+FEATURE_CHAT_ENABLED was a committed literal and the assistant/Crew flags were unset,
+so the delivered chat, assistant and Crew surfaces could not be enabled on dev
+without editing the manifest, and a new environment would miss them entirely. The
+flags now flow: gateway infra Terraform (SSM parameter, value from tfvars) ->
+gateway-deploy.yml / deploy-all.sh (read + render) -> deployment.yaml placeholder.
+"""
+
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+DEPLOYMENT = REPO_ROOT / "modules/gateway/k8s/deployment.yaml"
+WORKFLOW = REPO_ROOT / ".github/workflows/gateway-deploy.yml"
+DEPLOY_ALL = REPO_ROOT / "platform/scripts/deploy-all.sh"
+INFRA = REPO_ROOT / "modules/gateway/infra/chief-of-staff-flags.tf"
+DEV_TFVARS = REPO_ROOT / "environments/dev/modules/gateway.tfvars"
+
+FLAGS = {
+    "FEATURE_CHAT_ENABLED": "feature-chat",
+    "FEATURE_ASSISTANT_UI_ENABLED": "feature-assistant-ui",
+    "FEATURE_CREW_DASHBOARD": "feature-crew-dashboard",
+    "CREW_PROXY_ENABLED": "crew-proxy-enabled",
+    "CREW_DASHBOARD_ORIGIN": "crew-dashboard-origin",
+}
+
+
+@pytest.mark.parametrize("env_var", sorted(FLAGS))
+def test_manifest_uses_a_rendered_value_not_a_cross_environment_literal(env_var):
+    active = [line.strip() for line in DEPLOYMENT.read_text().splitlines() if line.strip().startswith(("- name:", "value:"))]
+    index = active.index(f"- name: {env_var}")
+    assert active[index + 1] == f'value: "__{env_var}__"'
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+@pytest.mark.parametrize("env_var", sorted(FLAGS))
+def test_both_renderers_read_the_same_parameter_and_render_it(renderer, env_var):
+    source = renderer.read_text()
+    assert f'"/adp/${{ENVIRONMENT}}/gateway/{FLAGS[env_var]}"' in source, f"{renderer.name} must read {FLAGS[env_var]}"
+    assert f"s|__{env_var}__|${{{env_var}}}|g" in source, f"{renderer.name} must render __{env_var}__"
+
+
+@pytest.mark.parametrize(
+    "parameter", ["feature-chat", "feature-assistant-ui", "feature-crew-dashboard", "crew-proxy-enabled", "chat-authority-worker-images"]
+)
+def test_gateway_infra_declares_the_parameter(parameter):
+    """A new environment gets the parameter from Terraform, not from an operator's shell."""
+    assert f'"/adp/${{var.environment}}/gateway/{parameter}"' in INFRA.read_text()
+
+
+def test_dev_turns_chat_and_assistant_on_in_tfvars_not_by_hand():
+    source = DEV_TFVARS.read_text()
+    assert "feature_chat_enabled         = true" in source
+    assert "feature_assistant_ui_enabled = true" in source
+    assert "chat_authority_worker_images = [" in source

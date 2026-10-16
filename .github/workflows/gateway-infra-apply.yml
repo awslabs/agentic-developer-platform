@@ -217,6 +217,21 @@ jobs:
           # On accounts where the scaledjob-worker entry was hand-seeded before
           # PR #3116 added it to IaC, terraform create fails with
           # ConditionalCheckFailedException. Import it into state instead.
+          # Chief-of-Staff flag parameters (#7197) were first set by an operator on dev;
+          # adopt any that already exist so the declared value takes over instead of
+          # failing with ParameterAlreadyExists. A fresh environment has none.
+          for pair in \
+            "aws_ssm_parameter.feature_chat=/adp/${TF_VAR_environment:-dev}/gateway/feature-chat" \
+            "aws_ssm_parameter.feature_assistant_ui=/adp/${TF_VAR_environment:-dev}/gateway/feature-assistant-ui" \
+            "aws_ssm_parameter.feature_crew_dashboard=/adp/${TF_VAR_environment:-dev}/gateway/feature-crew-dashboard" \
+            "aws_ssm_parameter.crew_proxy_enabled=/adp/${TF_VAR_environment:-dev}/gateway/crew-proxy-enabled" \
+            "aws_ssm_parameter.chat_authority_worker_images=/adp/${TF_VAR_environment:-dev}/gateway/chat-authority-worker-images"; do
+            ADDR="${pair%%=*}"; PARAM="${pair#*=}"
+            if ! terraform state show "$ADDR" >/dev/null 2>&1 && aws ssm get-parameter --name "$PARAM" --region "$AWS_REGION" >/dev/null 2>&1; then
+              echo "Importing existing $PARAM into $ADDR..."
+              terraform import -var-file="../../../${{ env.VAR_FILE }}" "$ADDR" "$PARAM" || echo "Import failed — continuing (will retry on next apply)"
+            fi
+          done
           TABLE_NAME="bedrockgw-${TF_VAR_environment:-dev}-agent-registry"
           RESOURCE_ADDR='module.lambda_authorizer[0].aws_dynamodb_table_item.scaledjob_worker'
           if ! terraform state show "$RESOURCE_ADDR" >/dev/null 2>&1; then

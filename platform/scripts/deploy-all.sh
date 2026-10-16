@@ -1328,6 +1328,16 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   FEATURE_AGENT_CONTROL_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-control" "false")
   FEATURE_NEW_UI_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-new-ui" "false")
   FEATURE_AGENT_MODELS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-models" "$PERSONA_MODEL_MAPPING_ENABLED")
+  # Chief-of-Staff surfaces (#7197): same parameters as gateway-deploy.yml; absent => off.
+  FEATURE_CHAT_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-chat" "false")
+  FEATURE_ASSISTANT_UI_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-assistant-ui" "false")
+  FEATURE_CREW_DASHBOARD=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-crew-dashboard" "false")
+  CREW_PROXY_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-proxy-enabled" "false")
+  CREW_DASHBOARD_ORIGIN=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/crew-dashboard-origin" "")
+  for _name in FEATURE_CHAT_ENABLED FEATURE_ASSISTANT_UI_ENABLED FEATURE_CREW_DASHBOARD CREW_PROXY_ENABLED; do
+    if [ -z "${!_name}" ] || [ "${!_name}" = "None" ]; then printf -v "$_name" '%s' "false"; fi
+  done
+  if [ "$CREW_DASHBOARD_ORIGIN" = "None" ]; then CREW_DASHBOARD_ORIGIN=""; fi
   GATEWAY_DEPLOYMENT_REPLICAS=$(gateway_deployment_replicas "$UPDATE_MODE") \
     || fail "Cannot read gateway replica count; refusing to reset upgrade capacity"
   DEPLOYMENT_APPLY_RESULT=$(sed -e "s|^  replicas: .*|  replicas: ${GATEWAY_DEPLOYMENT_REPLICAS}|" \
@@ -1339,6 +1349,11 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
       -e "s|__FEATURE_AGENT_CONTROL_ENABLED__|${FEATURE_AGENT_CONTROL_ENABLED}|g" \
       -e "s|__FEATURE_NEW_UI_ENABLED__|${FEATURE_NEW_UI_ENABLED}|g" \
       -e "s|__FEATURE_AGENT_MODELS_ENABLED__|${FEATURE_AGENT_MODELS_ENABLED}|g" \
+      -e "s|__FEATURE_CHAT_ENABLED__|${FEATURE_CHAT_ENABLED}|g" \
+      -e "s|__FEATURE_ASSISTANT_UI_ENABLED__|${FEATURE_ASSISTANT_UI_ENABLED}|g" \
+      -e "s|__FEATURE_CREW_DASHBOARD__|${FEATURE_CREW_DASHBOARD}|g" \
+      -e "s|__CREW_PROXY_ENABLED__|${CREW_PROXY_ENABLED}|g" \
+      -e "s|__CREW_DASHBOARD_ORIGIN__|${CREW_DASHBOARD_ORIGIN}|g" \
       -e "s|REPLACE_WITH_GATEWAY_IMAGE|${GATEWAY_IMAGE}|g" \
       k8s/deployment.yaml | kubectl apply -f - -n adp-gateway)
   echo "$DEPLOYMENT_APPLY_RESULT"
