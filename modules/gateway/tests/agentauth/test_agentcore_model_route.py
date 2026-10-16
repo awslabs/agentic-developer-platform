@@ -260,7 +260,8 @@ async def test_recall_outage_degradation_preserves_stream_response(bound, mailbo
 
 
 async def test_recall_client_setup_timeout_has_no_false_empty_coverage(bound, mailbox, monkeypatch):
-    import time
+    import asyncio
+    import threading
 
     table = bound.runtime[2]
     key = {"PK": "session#session-a", "SK": "header"}
@@ -270,17 +271,25 @@ async def test_recall_client_setup_timeout_has_no_false_empty_coverage(bound, ma
     monkeypatch.setattr(chat_model, "RECALL_TIMEOUT_SECONDS", 0.15)
     adapter = Mock()
 
+    release_factory = threading.Event()
+    factory_completed = threading.Event()
+
     def slow_factory():
-        time.sleep(0.8)
+        assert release_factory.wait(timeout=10), "Test did not release recall setup"
+        factory_completed.set()
         return adapter
 
     monkeypatch.setattr(chat_model, "agentcore_recall", slow_factory)
-    started = time.monotonic()
-    response = await invoke(bound, bound.run_id)
-    assert response.status_code == 200, response.text
-    assert response.headers["X-ADP-Memory-Coverage"] == "unavailable"
-    assert time.monotonic() - started < 0.65
-    adapter.retrieve.assert_not_called()
+    try:
+        # Prove the request completes while setup is still blocked. A tight
+        # wall-clock comparison also measures unrelated CI/fixture contention.
+        response = await asyncio.wait_for(invoke(bound, bound.run_id), timeout=5)
+        assert response.status_code == 200, response.text
+        assert response.headers["X-ADP-Memory-Coverage"] == "unavailable"
+        assert not factory_completed.is_set()
+        adapter.retrieve.assert_not_called()
+    finally:
+        release_factory.set()
 
 
 async def test_deleted_owner_memory_is_not_relearned_from_old_crew_model_prompt(bound, mailbox, monkeypatch):
