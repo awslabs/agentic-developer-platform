@@ -66,6 +66,32 @@ def test_revision_guard_runs_before_checkout_and_rejects_moved_definition(name):
         assert (result.returncode != 0) == bool(expected), result.stderr
 
 
+@pytest.mark.parametrize("name", ["gateway-deploy.yml", "run-gateway-migrations.yml"])
+@pytest.mark.parametrize("variant", ["valid", "moved_definition", "missing_source", "malformed", "suffix", "shell"])
+def test_gateway_revision_guard_accepts_engine_attempt_identity_only_with_pinned_revisions(name, variant):
+    from src.orchestration.dispatch_pass import attempt_run_id
+
+    correlation = attempt_run_id("fixture-deployment-node", 1)
+    source, definition, actual = "b" * 40, "a" * 40, "a" * 40
+    if variant == "moved_definition":
+        actual = "d" * 40
+    elif variant == "missing_source":
+        source = ""
+    elif variant == "malformed":
+        correlation = "orch:not-a-uuid"
+    elif variant == "suffix":
+        correlation += "extra"
+    elif variant == "shell":
+        correlation = "$(echo untrusted)"
+    guard = next(iter(workflow(name)["jobs"].values()))["steps"][0]
+    result = subprocess.run(
+        ["/bin/bash", "-c", guard["run"]],
+        env={"ADP_SOURCE": source, "ADP_DEFINITION": definition, "ADP_CORRELATION": correlation, "ACTUAL_DEFINITION": actual},
+        capture_output=True,
+    )
+    assert (result.returncode == 0) is (variant == "valid"), result.stderr
+
+
 def test_source_revision_reaches_every_checkout_and_build_tag():
     document = workflow("gateway-deploy.yml")
     for job in document["jobs"].values():
