@@ -1231,6 +1231,10 @@ module "orchestration_tick" {
   shared_worker_continuation_enabled = try(local.worker_runtime_wiring.shared_worker_continuation_enabled, false)
   shared_worker_role_arn             = try(local.worker_runtime_wiring.shared_worker_role_arn, "")
   run_report_key_parameter           = try(local.worker_runtime_wiring.run_report_key_parameter, "")
+  # Match the existing gateway/worker run-log bucket naming contract. The tick
+  # revalidates signed review documents before it accepts a completed PR merge.
+  agent_run_logs_bucket_name = var.orchestration_agent_authority_enabled || try(local.worker_runtime_wiring.shared_run_reporting_enabled, false) ? "adp-${var.environment}-agent-run-logs-${data.aws_caller_identity.current.account_id}" : ""
+
   persona_model_mapping_enabled      = var.persona_model_mapping_enabled
   agent_authority_prepared           = var.orchestration_agent_authority_prepared && local.worker_events_table != "" && local.worker_events_key != ""
   agent_authority_resources = {
