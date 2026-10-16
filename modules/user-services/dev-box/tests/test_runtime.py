@@ -365,7 +365,7 @@ def enable_host_policies(provider, *, gateway=True):
         provider.manifest["gateway_execute_arn"] = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
         provider.iam.policies["approved-model-route-only"] = {"Statement": [{
             "Effect": "Allow", "Action": ["execute-api:Invoke"],
-            "Resource": f"{provider.manifest['gateway_execute_arn']}/POST/agent/model/*/invoke",
+            "Resource": [f"{provider.manifest['gateway_execute_arn']}/POST/agent/model/*/invoke", f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/model-token/refresh", f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-restore/context", f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-restore/grant", f"{provider.manifest['gateway_execute_arn']}/POST/agent/crew/host-restore/release"],
         }]}
     sign(provider.manifest)
 

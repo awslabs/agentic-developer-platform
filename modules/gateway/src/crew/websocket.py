@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, WebSocket
@@ -24,7 +25,7 @@ def crew_websocket_connect(uri: str, **kwargs):
     return connect(uri, **kwargs)
 
 
-async def forward_crew_websocket(websocket: WebSocket, target: ResolvedCrewTarget) -> None:
+async def forward_crew_websocket(websocket: WebSocket, target: ResolvedCrewTarget, on_activity: Callable[[], Awaitable[None]] | None = None) -> None:
     origins = websocket.headers.getlist("origin")
     if len(origins) > 1 or (origins and origins[0] != os.environ["CREW_DASHBOARD_ORIGIN"].rstrip("/")):
         await websocket.send_denial_response(JSONResponse({"error": "crew_origin_denied"}, status_code=403))
@@ -40,12 +41,12 @@ async def forward_crew_websocket(websocket: WebSocket, target: ResolvedCrewTarge
         return
 
     try:
-        await _relay_websocket(websocket, target, lease)
+        await _relay_websocket(websocket, target, lease, on_activity)
     finally:
         await lease.release()
 
 
-async def _relay_websocket(websocket: WebSocket, target: ResolvedCrewTarget, lease) -> None:
+async def _relay_websocket(websocket: WebSocket, target: ResolvedCrewTarget, lease, on_activity: Callable[[], Awaitable[None]] | None = None) -> None:
     endpoint = urlsplit(target.endpoint)
     dashboard = urlsplit(os.environ["CREW_DASHBOARD_ORIGIN"])
     query = websocket.scope.get("query_string", b"")
@@ -72,7 +73,7 @@ async def _relay_websocket(websocket: WebSocket, target: ResolvedCrewTarget, lea
             additional_headers=headers,
             subprotocols=websocket.scope.get("subprotocols") or None,
             proxy=None,
-            **({"ssl": crew_host_context(), "server_hostname": endpoint.hostname} if target.lease.target_kind == "ec2-instance" else {}),
+            **({"ssl": await crew_host_context(target), "server_hostname": endpoint.hostname} if target.lease.target_kind == "ec2-instance" else {}),
         ) as upstream:
             await websocket.accept(subprotocol=upstream.subprotocol)
 
@@ -81,6 +82,8 @@ async def _relay_websocket(websocket: WebSocket, target: ResolvedCrewTarget, lea
                     message = await websocket.receive()
                     if message["type"] == "websocket.disconnect":
                         return
+                    if on_activity is not None and (message.get("text") is not None or message.get("bytes") is not None):
+                        await on_activity()
                     if message.get("text") is not None:
                         await upstream.send(message["text"])
                     elif message.get("bytes") is not None:

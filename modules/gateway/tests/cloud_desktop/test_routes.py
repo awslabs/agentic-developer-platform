@@ -14,9 +14,10 @@ from sqlalchemy.pool import StaticPool
 
 from src.auth.middleware import get_current_user_context
 from src.cloud_desktop.routes import router
+from src.crew.inventory import CrewExecutorInventory
 from src.shared.database import get_db
 from src.shared.models.base import Base
-from src.shared.models.crew_executor import CrewExecutor
+from src.shared.models.crew_executor import CrewExecutor, CrewOwnerGeneration
 from src.shared.models.dev_box import (
     DevBox,
     DevBoxAccessSession,
@@ -63,6 +64,7 @@ async def database(monkeypatch):
         DevBoxPolicy.__table__,
         DevBoxTemplate.__table__,
         CrewExecutor.__table__,
+        CrewOwnerGeneration.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
@@ -158,6 +160,36 @@ def client(factory, caller, *, raise_server_exceptions=False):
 
 def create(http, key="setup-1", profile="crew"):
     return http.post("/cloud-desktops", headers={"Idempotency-Key": key}, json={"template": "assistant", "profile": profile})
+
+
+@pytest.mark.asyncio
+async def test_pod_and_box_share_generation_through_provision_and_retire(database):
+    inventory = CrewExecutorInventory(database)
+    pod = await inventory.ensure(tenant_id="one", user_id="alice")
+    assert pod.generation == 1
+    http = client(database, context("alice-sub"))
+    admitted = create(http, key="after-pod")
+    assert admitted.status_code == 202, admitted.text
+    async with database() as db:
+        box = await db.get(DevBox, admitted.json()["desktop_id"])
+        assert box.machine_generation == 2
+        assert (await db.get(CrewOwnerGeneration, ("one", "alice"))).generation == 2
+        assert (await db.get(CrewExecutor, pod.id)).generation == 1
+        box.status = box.observed_state = "running"
+        operation = await db.get(DevBoxOperation, admitted.json()["operation_id"])
+        operation.status = "succeeded"
+        await db.commit()
+    retired = http.post(f"/cloud-desktops/{box.id}/release", headers={"Idempotency-Key": "retire"}, json={"workspace_retention": "retain"})
+    assert retired.status_code == 202, retired.text
+    async with database() as db:
+        assert (await db.get(CrewOwnerGeneration, ("one", "alice"))).generation == 3
+        assert (await db.get(DevBox, box.id)).machine_generation == 2
+        (await db.get(CrewExecutor, pod.id)).state = "deleted"
+        await db.commit()
+    next_pod = await inventory.ensure(tenant_id="one", user_id="alice")
+    assert next_pod.generation == 4
+    assert (await inventory.ensure(tenant_id="one", user_id="alice")).id == next_pod.id
+    assert (await inventory.ensure(tenant_id="two", user_id="other")).generation == 1
 
 
 @pytest.mark.asyncio
@@ -275,6 +307,7 @@ async def concurrent_database(tmp_path, monkeypatch):
         DevBoxPolicy.__table__,
         DevBoxTemplate.__table__,
         CrewExecutor.__table__,
+        CrewOwnerGeneration.__table__,
         DevBox.__table__,
         DevBoxInstance.__table__,
         DevBoxDevice.__table__,
@@ -766,6 +799,67 @@ async def test_host_activity_and_assistant_busy_timeout_are_independent(database
     async with database() as db:
         events = list((await db.scalars(select(DevBoxEvent.event_type))).all())
         assert "assistant_busy_timeout" in events
+
+
+@pytest.mark.asyncio
+async def test_owner_heartbeat_preserves_developer_activity_and_explicit_consolidation(database):
+    http = client(database, context("alice-sub"))
+    setup, _ = await admitted_running_instance(database, http)
+    path = f"/cloud-desktops/{setup['desktop_id']}/activity"
+    assert http.post(path, json={"kind": "host", "consolidation_complete": True}).status_code == 422
+    assert http.post(path, json={"kind": "assistant", "busy": True, "consolidation_complete": True}).status_code == 422
+    assert client(database, context("other-sub", "two")).post(path, json={"kind": "host"}).status_code == 404
+    assert http.post(path, json={"kind": "host"}).status_code == 202
+    async with database() as db:
+        developer_at = (await db.get(DevBox, setup["desktop_id"])).last_activity_at
+    assert http.post(path, json={"kind": "assistant", "busy": True, "consolidation_complete": False}).status_code == 202
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        assert box.last_activity_at == developer_at
+        assert box.assistant_consolidated_at is None and box.assistant_busy_until_at is not None
+    assert http.post(path, json={"kind": "assistant", "busy": False}).status_code == 202
+    async with database() as db:
+        assert (await db.get(DevBox, setup["desktop_id"])).assistant_consolidated_at is None
+    assert http.post(path, json={"kind": "assistant", "busy": False, "consolidation_complete": True}).status_code == 202
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        assert box.last_activity_at == developer_at
+        assert box.assistant_consolidated_at is not None and box.assistant_busy_until_at is None
+
+
+@pytest.mark.asyncio
+async def test_idle_stop_waits_for_both_authenticated_activity_times(database, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.worker import schedule_stops
+
+    http = client(database, context("alice-sub"))
+    setup, _ = await admitted_running_instance(database, http)
+    path = f"/cloud-desktops/{setup['desktop_id']}/activity"
+    assert http.post(path, json={"kind": "assistant", "busy": False, "consolidation_complete": True}).status_code == 202
+    assert http.post(path, json={"kind": "host"}).status_code == 202
+    now = datetime.now(UTC)
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        box.created_at = now - timedelta(minutes=30)
+        box.assistant_activity_at = now - timedelta(minutes=20)
+        await db.commit()
+    assert await schedule_stops(database, "test-deployment", now=now) == 0
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        box.last_activity_at = now - timedelta(minutes=20)
+        box.assistant_activity_at = now
+        await db.commit()
+    assert await schedule_stops(database, "test-deployment", now=now) == 0
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        box.assistant_activity_at = now - timedelta(minutes=20)
+        await db.commit()
+    assert await schedule_stops(database, "test-deployment", now=now) == 1
+    async with database() as db:
+        box = await db.get(DevBox, setup["desktop_id"])
+        assert box.desired_state == "stopped"
+        operation = await db.scalar(select(DevBoxOperation).where(DevBoxOperation.box_id == box.id, DevBoxOperation.action == "stop"))
+        assert operation and operation.status == "pending"
 
 
 @pytest.mark.asyncio
@@ -1404,6 +1498,8 @@ async def test_owned_encrypted_workspace_survives_stop_start_and_replacement(dat
     replaced = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "replace-disk"})
     assert replaced.status_code == 202
     assert http.get(f"/cloud-desktops/{identifier}").json()["machine_generation"] == 2
+    async with database() as db:
+        assert (await db.get(CrewOwnerGeneration, ("one", "alice"))).generation == 2
     ec2.lose_response = False
     await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-two")
     assert http.get(f"/cloud-desktops/{identifier}/operations/{replaced.json()['operation_id']}").json()["status"] == "succeeded"
@@ -2001,6 +2097,8 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
     from moto import mock_aws
 
     from src.agentauth.chat_crew_run import CrewRunStore
+    from src.crew.model_token import mint_model_token
+    from src.crew.targets import CrewLease, CrewOwner, ResolvedCrewTarget
     from src.proxy import service as proxy_service
     from src.proxy.bedrock_principal import resolve_routing_principal
     from src.shared.models.usage import UsageLog
@@ -2110,6 +2208,35 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
         async with database() as db:
             run_id = (await db.scalar(select(DevBoxAccessSession))).provider_session_ref
         assert run_id
+        row = guest_store.read_run(run_id)
+        owner_scope = CrewOwner("one", "alice")
+        endpoint = "https://10.4.0.3:8443"
+        target = ResolvedCrewTarget(
+            endpoint,
+            CrewLease(
+                tenant_id="one",
+                user_id="alice",
+                target_kind="ec2-instance",
+                target_ref="approved-box",
+                generation=1,
+                expires_at=int(row["lease_expires_at"]),
+                endpoint=endpoint,
+            ),
+            "ready",
+            host_run_id=run_id,
+            host_instance_ref="i-0123456789abcdef0",
+            host_fingerprint="a" * 64,
+        )
+
+        async def resolve(_owner, *, now):
+            assert _owner == owner_scope
+            return target
+
+        monkeypatch.setattr("src.crew.proxy.get_target_resolver", lambda: SimpleNamespace(resolve=resolve))
+        monkeypatch.setattr("src.agentauth.chat_crew_run.current_crew_store", lambda: guest_store)
+        monkeypatch.setattr("src.crew.handoff.current_crew_store", lambda: guest_store)
+        monkeypatch.setattr("src.crew.model_token._secret", lambda: b"fictional-test-signing-key")
+        model_token = await mint_model_token(owner_scope, target, now=int(datetime.now(UTC).timestamp()))
         async with database() as db:
             saved = await db.scalar(select(DevBoxAccessSession))
             assert saved.provider_session_ref == run_id
@@ -2153,7 +2280,7 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
                     request_id="host-turn",
                 )
                 assert recorded
-                return {"owner_id": owner_id}
+                return {"owner_id": owner_id, "usage": {"input_tokens": 4, "output_tokens": 2}}
 
         app = FastAPI()
         app.include_router(model_router)
@@ -2170,11 +2297,12 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
         app.dependency_overrides[get_proxy_service] = lambda: ProviderSubstitute()
         monkeypatch.setattr("src.proxy.routes.get_chat_logging_service", lambda: SimpleNamespace(log_chat_async=lambda **_kwargs: None))
         gateway = TestClient(app)
-        denied = gateway.post("/bedrock/invoke", json={"model": "example-model"}, headers={"x-agent-runid": run_id})
+        headers = {"x-agent-runid": run_id, "x-adp-crew-model-token": model_token}
+        denied = gateway.post("/bedrock/invoke", json={"model": "example-model"}, headers=headers)
         assert denied.status_code == 403
-        model_reply = gateway.post("/model/example-model/invoke", json={"messages": []}, headers={"x-agent-runid": run_id})
+        model_reply = gateway.post("/model/example-model/invoke", json={"messages": []}, headers=headers)
         assert model_reply.status_code == 200, model_reply.text
-        assert model_reply.json() == {"owner_id": "alice"}
+        assert model_reply.json()["owner_id"] == "alice"
         async with database() as db:
             usage = (await db.scalars(select(UsageLog))).one()
             assert (usage.org_id, usage.root_human_id, usage.agent_run_id) == ("one", "alice", run_id)
@@ -2185,7 +2313,7 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
             UpdateExpression="SET executor_scope = :scope",
             ExpressionAttributeValues={":scope": "user"},
         )
-        refused = gateway.post("/model/example-model/invoke", json={"messages": []}, headers={"x-agent-runid": run_id})
+        refused = gateway.post("/model/example-model/invoke", json={"messages": []}, headers=headers)
         assert refused.status_code == 403
         table.update_item(
             Key={"event_id": run_id, "arrived_at": row["arrived_at"]},
@@ -2195,7 +2323,7 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
         async with database() as db:
             await db.execute(update(DevBox).where(DevBox.id == "approved-box").values(machine_generation=2))
             await db.commit()
-        stale = gateway.post("/model/example-model/invoke", json={"messages": []}, headers={"x-agent-runid": run_id})
+        stale = gateway.post("/model/example-model/invoke", json={"messages": []}, headers=headers)
         assert stale.status_code == 403
         async with database() as db:
             await db.execute(update(DevBox).where(DevBox.id == "approved-box").values(machine_generation=1))
@@ -2206,7 +2334,7 @@ async def test_controller_attests_approved_host_and_gateway_resolves_its_run(dat
             lease_generation=1,
             expected_run_id=run_id,
         )
-        revoked = gateway.post("/model/example-model/invoke", json={"messages": []}, headers={"x-agent-runid": run_id})
+        revoked = gateway.post("/model/example-model/invoke", json={"messages": []}, headers=headers)
         assert revoked.status_code == 403
         async with database() as db:
             assert (await db.scalars(select(UsageLog))).one().agent_run_id == run_id

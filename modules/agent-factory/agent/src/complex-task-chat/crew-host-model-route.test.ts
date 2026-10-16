@@ -7,23 +7,72 @@ const credentials = async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey
 
 describe('signed Crew host model forwarding', () => {
   const send = jest.fn<ReturnType<typeof fetch>, Parameters<typeof fetch>>();
-  beforeEach(() => send.mockReset().mockResolvedValue(new Response(JSON.stringify({ content: [] }), { status: 200 })));
+  beforeEach(() => send.mockReset().mockImplementation(async url => String(url).includes('/model-token/refresh')
+    ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ content: [] }), { status: 200 })));
 
   const options = (currentRun: () => string = () => runId) => ({
-    gatewayUrl, region: 'us-east-1', modelId: 'us.anthropic.example-v1:0', runId, currentRun, credentials, send,
+    gatewayUrl, region: 'us-east-1', modelId: 'us.anthropic.example-v1:0', runId, currentRun, credentials, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', send,
   });
 
   it('signs the approved nonstreaming model path and current run with instance credentials', async () => {
     expect(await invokeCrewHostModel(options(), body)).toEqual({ content: [] });
-    expect(send).toHaveBeenCalledTimes(1);
-    const [url, init] = send.mock.calls[0];
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(send.mock.calls[0][0]).toBe(`${gatewayUrl}/agent/crew/model-token/refresh`);
+    expect((send.mock.calls[0][1]?.headers as Record<string, string>).authorization).toContain('Credential=TESTACCESSKEY/');
+    const started = send.mock.calls[1][1];
+    expect(started?.body).toBe(JSON.stringify({ busy: true, consolidation_complete: false }));
+    expect((started?.headers as Record<string, string>)['x-adp-crew-model-token']).toBe('eyJ0ZXN0IjoidG9rZW4ifQ.signature');
+    expect(send.mock.calls[3][1]?.body).toBe(JSON.stringify({ busy: false, consolidation_complete: false }));
+    const [url, init] = send.mock.calls[2];
     expect(url).toBe(`${gatewayUrl}/agent/model/us.anthropic.example-v1%3A0/invoke`);
     expect(init?.body).toBe(JSON.stringify(body));
     const headers = init?.headers as Record<string, string>;
     expect(headers['x-agent-runid']).toBe(runId);
+    expect(headers['x-adp-crew-model-token']).toBe('eyJ0ZXN0IjoidG9rZW4ifQ.signature');
     expect(headers.authorization).toContain('Credential=TESTACCESSKEY/');
     expect(headers.authorization).toContain('x-agent-runid');
     expect(headers['x-amz-security-token']).toBe('synthetic-session');
+  });
+
+  it('renews a token-backed busy heartbeat during a long model call', async () => {
+    jest.useFakeTimers();
+    try {
+      let finish!: (value: Response) => void;
+      send.mockImplementation(async url => String(url).includes('/model-token/refresh')
+        ? new Response(null, { status: 204 }) : new Promise<Response>(resolve => { finish = resolve; }));
+      const ongoing = invokeCrewHostModel(options(), body);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(send).toHaveBeenCalledTimes(3);
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(send).toHaveBeenCalledTimes(5);
+      expect(send.mock.calls[4][1]?.body).toBe(JSON.stringify({ busy: true, consolidation_complete: false }));
+      finish(new Response(JSON.stringify({ content: [] }), { status: 200 }));
+      expect(await ongoing).toEqual({ content: [] });
+      expect(send.mock.calls[5][1]?.body).toBe(JSON.stringify({ busy: false, consolidation_complete: false }));
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('aborts the model call when a renewal is refused without reporting idle', async () => {
+    jest.useFakeTimers();
+    try {
+      send.mockImplementation(async (url, init) => {
+        if (String(url).includes('/model-token/refresh')) return new Response(null, {
+          status: init?.body === JSON.stringify({ busy: true, consolidation_complete: false }) && send.mock.calls.length > 3 ? 403 : 204,
+        });
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('model call aborted')));
+        });
+      });
+      const ongoing = invokeCrewHostModel(options(), body);
+      const refusal = expect(ongoing).rejects.toThrow('refused (403)');
+      await jest.advanceTimersByTimeAsync(0);
+      expect(send).toHaveBeenCalledTimes(3);
+      await jest.advanceTimersByTimeAsync(30_000);
+      await refusal;
+      expect(send).toHaveBeenCalledTimes(5);
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(send).toHaveBeenCalledTimes(5);
+    } finally { jest.useRealTimers(); }
   });
 
   it.each([
@@ -50,7 +99,7 @@ describe('signed Crew host model forwarding', () => {
     let current = runId;
     send.mockReset().mockImplementation(async () => {
       current = 'revoked';
-      return new Response(JSON.stringify({ content: [] }), { status: 200 });
+      return new Response(null, { status: 204 });
     });
     await expect(invokeCrewHostModel(options(() => current), body)).rejects.toThrow('fenced');
     expect(send).toHaveBeenCalledTimes(1);

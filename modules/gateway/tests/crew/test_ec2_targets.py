@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from src.cloud_desktop.host_identity import store_host_fingerprint
 from src.crew.inventory import CrewExecutorInventory, CrewLeaseFencedError
 from src.crew.targets import CrewOwner, Ec2InstanceTarget
 from src.shared.models.crew_executor import CrewExecutor
@@ -118,6 +119,7 @@ async def target(tmp_path):
                 observed_state="running",
                 readiness_class="crew_ready",
                 private_address="10.4.0.3",
+                certificate_fingerprint="a" * 64,
                 provider_instance_id="i-example",
             )
         )
@@ -153,12 +155,124 @@ async def target(tmp_path):
         await engine.dispose()
 
 
+async def test_authenticated_dashboard_write_updates_developer_activity(target, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+
+    from src.crew import dashboard, proxy
+    from src.crew import websocket as websocket_module
+    from src.crew.dashboard import install_crew_dashboard
+    from src.crew.tickets import mint_crew_ticket
+    from src.shared.database import get_db
+    from src.shared.models.dev_box import DevBoxOperation
+    from tests.crew.test_dashboard import FakeCrewWebSocket
+
+    resolver, table, factory = target
+    async with factory.kw["bind"].begin() as connection:
+        await connection.run_sync(DevBoxOperation.__table__.create, checkfirst=True)
+    current = await resolver.resolve(CrewOwner("tenant-a", "user-a"), now=NOW)
+    monkeypatch.setenv("CREW_DASHBOARD_ORIGIN", "https://crew.example.test")
+    monkeypatch.setenv("CREW_PROXY_ENABLED", "true")
+    monkeypatch.setenv("BG_DEV_BOX_DEPLOYMENT_ID", "dep-a")
+    monkeypatch.setattr(proxy, "_get_context_table", lambda: table)
+    monkeypatch.setattr(proxy, "get_session_factory", lambda: factory)
+
+    async def forward(*_args):
+        return JSONResponse({"forwarded": True})
+
+    async def db():
+        async with factory() as session:
+            yield session
+
+    app = FastAPI()
+    install_crew_dashboard(app)
+    host_app = app.router.routes[0].app
+    host_app.dependency_overrides[get_db] = db
+    monkeypatch.setattr(dashboard, "crew_rate_and_connection", forward)
+
+    class Rate:
+        async def release_concurrent(self, _identity):
+            pass
+
+    class Lease:
+        def remaining(self):
+            return 45
+
+        async def renew(self):
+            return True
+
+        async def release(self):
+            pass
+
+    class Registry:
+        async def acquire(self, _tenant, _owner):
+            return Lease()
+
+    async def admit(_service, _identity):
+        return None
+
+    monkeypatch.setattr(dashboard, "crew_rate_service", lambda _connection: Rate())
+    monkeypatch.setattr(dashboard, "admit_crew_rate", admit)
+    monkeypatch.setattr(websocket_module, "crew_connection_registry", Registry)
+    monkeypatch.setattr(websocket_module, "crew_websocket_connect", lambda *args, **kwargs: FakeCrewWebSocket())
+
+    async def host_context(_target):
+        return None
+
+    monkeypatch.setattr(websocket_module, "crew_host_context", host_context)
+    cookie = mint_crew_ticket(CrewOwner("tenant-a", "user-a"), current, now=NOW)
+    with TestClient(app, base_url="https://crew.example.test") as client:
+        assert client.get("/api/chat/slots", headers={"Cookie": f"adp_crew={cookie}"}).status_code == 200
+        async with factory() as session:
+            assert (await session.get(DevBox, "box-a")).last_activity_at is None
+        assert client.post("/api/chat/slots", headers={"Cookie": f"adp_crew={cookie}"}).status_code == 200
+        async with factory() as session:
+            box = await session.get(DevBox, "box-a")
+            assert box.last_activity_at is not None
+            box.last_activity_at = None
+            await session.commit()
+        with client.websocket_connect("ws://crew.example.test/api/live", headers={"Cookie": f"adp_crew={cookie}"}) as browser:
+            browser.send_text("developer-action")
+            assert browser.receive_text() == "developer-action"
+            browser.send_text("close")
+            with pytest.raises(WebSocketDisconnect):
+                browser.receive_text()
+    async with factory() as session:
+        assert (await session.get(DevBox, "box-a")).last_activity_at is not None
+
+
+async def test_current_dashboard_write_records_only_current_box_activity(target):
+    from fastapi import HTTPException
+
+    from src.crew.dashboard import record_crew_developer_activity
+    from src.shared.models.dev_box import DevBoxOperation
+
+    resolver, table, factory = target
+    async with factory.kw["bind"].begin() as connection:
+        await connection.run_sync(DevBoxOperation.__table__.create, checkfirst=True)
+    current = await resolver.resolve(CrewOwner("tenant-a", "user-a"), now=NOW)
+    async with factory.begin() as session:
+        assert (await session.get(DevBox, "box-a")).last_activity_at is None
+        await record_crew_developer_activity(session, current)
+    async with factory() as session:
+        assert (await session.get(DevBox, "box-a")).last_activity_at is not None
+    async with factory.begin() as session:
+        (await session.get(DevBox, "box-a")).machine_generation = 2
+    async with factory() as session:
+        with pytest.raises(HTTPException) as refused:
+            await record_crew_developer_activity(session, current)
+        assert refused.value.status_code == 409
+
+
 async def test_current_owner_resolves_only_registered_private_host(target):
     resolver, table, _ = target
     result = await resolver.resolve(CrewOwner("tenant-a", "user-a"), now=NOW)
     assert result.endpoint == "https://10.4.0.3:8443"
     assert result.lease.target_ref == "box-a" and result.health == "ready"
     assert result.host_run_id == "run-a" and result.host_instance_ref == "i-example"
+    assert result.host_fingerprint == "a" * 64
     assert table.reads == [{"Key": {"PK": "crew#tenant-a#user-a", "SK": "executor"}, "ConsistentRead": True}]
 
 
@@ -381,3 +495,29 @@ async def test_host_cannot_be_ended_by_pod_lifecycle(target):
     routed = OwnerTargetResolver(CrewExecutorInventory(factory), table, deployment_id="dep-a")
     with pytest.raises(CrewLeaseFencedError, match="target_not_allowed"):
         await routed.end(CrewOwner("tenant-a", "user-a"), generation=1)
+
+
+async def test_attested_fingerprint_binds_only_current_generation(target):
+    _, _, factory = target
+    scope = dict(box_id="box-a", generation=1, provider_instance_id="i-example", user_id="user-a", org_id="tenant-a", deployment_id="dep-a")
+    async with factory.begin() as session:
+        assert await store_host_fingerprint(session, **scope, fingerprint="a" * 64)
+        assert await store_host_fingerprint(session, **scope, fingerprint="a" * 64)
+        assert not await store_host_fingerprint(session, **scope, fingerprint="b" * 64)
+        assert not await store_host_fingerprint(session, **scope, fingerprint="secret")
+        assert not await store_host_fingerprint(session, **{**scope, "user_id": "other"}, fingerprint="a" * 64)
+        assert not await store_host_fingerprint(session, **{**scope, "generation": 2}, fingerprint="a" * 64)
+        assert (await session.get(DevBoxInstance, "instance-a")).certificate_fingerprint == "a" * 64
+    async with factory.begin() as session:
+        box = await session.get(DevBox, "box-a")
+        box.machine_generation = 2
+    async with factory.begin() as session:
+        assert not await store_host_fingerprint(session, **scope, fingerprint="a" * 64)
+
+
+async def test_missing_host_fingerprint_cannot_resolve(target):
+    resolver, _, factory = target
+    async with factory.begin() as session:
+        (await session.get(DevBoxInstance, "instance-a")).certificate_fingerprint = None
+    with pytest.raises(CrewLeaseFencedError):
+        await resolver.resolve(CrewOwner("tenant-a", "user-a"), now=NOW)

@@ -274,6 +274,15 @@ def test_controller_carries_only_approved_image_profile_revision():
 
     seal()
     assert validate_release(manifest, outputs, "example-deployment").profile_revision == "crew-r1"
+    manifest["gateway_execute_arn"] = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
+    seal()
+    with pytest.raises(ValueError, match="gateway bootstrap is not pinned"):
+        validate_release(manifest, outputs, "example-deployment")
+    manifest["crew_model_id"] = "us.anthropic.example-v1:0"
+    seal()
+    assert validate_release(manifest, outputs, "example-deployment").crew_model_id == manifest["crew_model_id"]
+    manifest.pop("gateway_execute_arn")
+    manifest.pop("crew_model_id")
     manifest.pop("crew_profile_revision")
     seal()
     with pytest.raises(ValueError, match="profile is not pinned"):

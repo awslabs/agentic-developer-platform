@@ -45,3 +45,12 @@ class CrewExecutor(Base):
     last_stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     idle_policy: Mapped[str | None] = mapped_column(String(255))
     approved_by: Mapped[str | None] = mapped_column(String(255))
+
+
+class CrewOwnerGeneration(Base):
+    __tablename__ = "crew_owner_generations"
+    __table_args__ = (CheckConstraint("generation >= 0", name="ck_crew_owner_generation"),)
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

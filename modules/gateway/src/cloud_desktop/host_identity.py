@@ -1,5 +1,6 @@
 """Server-recorded ownership of the current assistant host generation."""
 
+import re
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -120,3 +121,39 @@ async def current_host(
             DevBoxInstance.observed_state == "running",
         )
     )
+
+
+async def store_host_fingerprint(
+    db: AsyncSession,
+    *,
+    box_id: str,
+    generation: int,
+    provider_instance_id: str,
+    user_id: str,
+    org_id: str,
+    deployment_id: str,
+    fingerprint: str,
+) -> bool:
+    """Record an attested box fingerprint once; the caller must attest its source."""
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
+        return False
+    box = await db.scalar(select(DevBox).where(DevBox.id == box_id).with_for_update())
+    if box is None or box.machine_generation != generation or box.profile != "crew":
+        return False
+    host = await current_host(
+        db,
+        box_id=box_id,
+        generation=generation,
+        provider_instance_id=provider_instance_id,
+        user_id=user_id,
+        org_id=org_id,
+        deployment_id=deployment_id,
+    )
+    if host is None or not host.private_address:
+        return False
+    instance = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.id == host.id).with_for_update())
+    if instance is None or instance.certificate_fingerprint not in (None, fingerprint):
+        return False
+    instance.certificate_fingerprint = fingerprint
+    await db.flush()
+    return True

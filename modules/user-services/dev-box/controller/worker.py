@@ -29,7 +29,9 @@ from src.shared.models.onboarding import TenantMembership
 
 from controller.cleanup import reconcile_release
 from controller.identity import (
-    reconcile_enrollment, reconcile_expired_host_key, reconcile_host_key, reconcile_revoked_host_ingress, renew_host_run,
+    reconcile_enrollment, reconcile_expired_host_key, reconcile_host_fingerprint, reconcile_host_key,
+    reconcile_host_readiness,
+    reconcile_revoked_host_ingress, renew_host_run,
 )
 from controller.launch import LaunchTemplate, reconcile_setup
 from controller.state import reconcile_state
@@ -63,11 +65,12 @@ async def schedule_stops(session_factory, deployment_id, *, now=None, run_store=
             if lease_end is None and policy and policy.max_lease_minutes and policy.max_lease_minutes > 0:
                 lease_end = aware(box.created_at) + timedelta(minutes=policy.max_lease_minutes)
             lease_expired = lease_end is not None and lease_end <= now
-            latest = max(aware(value) for value in (
-                box.created_at, box.last_activity_at, box.assistant_activity_at,
-            ) if value is not None)
+            developer_at = aware(box.last_activity_at or box.created_at)
+            assistant_at = aware(box.assistant_activity_at or box.created_at)
+            latest = max(developer_at, assistant_at)
             idle = (policy is not None and policy.idle_stop_minutes is not None and policy.idle_stop_minutes > 0
-                    and latest + timedelta(minutes=policy.idle_stop_minutes) <= now
+                    and developer_at + timedelta(minutes=policy.idle_stop_minutes) <= now
+                    and assistant_at + timedelta(minutes=policy.idle_stop_minutes) <= now
                     and (box.assistant_busy_until_at is None or aware(box.assistant_busy_until_at) <= now))
             if not lease_expired and not idle:
                 await db.rollback()
@@ -169,6 +172,9 @@ def validate_release(manifest, outputs, deployment_id):
         raise ValueError("Controller template differs from deployed infrastructure")
     if manifest.get("dashboard_enabled") and not manifest.get("crew_profile_revision"):
         raise ValueError("Controller Crew profile is not pinned")
+    if manifest.get("gateway_execute_arn") and (not manifest.get("crew_profile_revision")
+                                               or not manifest.get("crew_model_id")):
+        raise ValueError("Controller Crew gateway bootstrap is not pinned")
     return LaunchTemplate(
         template_id=outputs["launch_template_id"]["value"],
         version=str(outputs["launch_template_version"]["value"]),
@@ -180,6 +186,8 @@ def validate_release(manifest, outputs, deployment_id):
         kms_key_arn=manifest["kms_key_arn"],
         profile_revision=manifest.get("crew_profile_revision"),
         source_revision=manifest["source_revision"],
+        gateway_execute_arn=manifest.get("gateway_execute_arn"),
+        crew_model_id=manifest.get("crew_model_id"),
     )
 
 
@@ -350,6 +358,17 @@ async def scan_once(
             )).all())
         for instance_id in host_ids:
             await reconcile_host_key(session_factory, ec2, ssm, instance_id, launch_template=launch_template)
+        async with session_factory() as db:
+            unpinned_ids = list((await db.scalars(
+                select(DevBoxInstance.id).join(DevBox, DevBox.id == DevBoxInstance.box_id).where(
+                    DevBox.deployment_id == deployment_id, DevBox.profile == "crew",
+                    DevBox.status == "running", DevBox.desired_state == "running",
+                    DevBox.machine_generation == DevBoxInstance.machine_generation,
+                    DevBoxInstance.certificate_fingerprint.is_(None),
+                ).limit(8)
+            )).all())
+        for instance_id in unpinned_ids:
+            await reconcile_host_fingerprint(session_factory, ec2, ssm, instance_id, launch_template=launch_template)
     async with session_factory() as db:
         devices = list(
             (
@@ -368,6 +387,19 @@ async def scan_once(
     for device_id in devices:
         if run_store.host_role_arn:
             await reconcile_enrollment(session_factory, ec2, ssm, run_store, device_id, launch_template=launch_template)
+    if run_store.host_role_arn and launch_template and launch_template.profile_revision:
+        async with session_factory() as db:
+            pending_ids = list((await db.scalars(
+                select(DevBoxInstance.id).join(DevBox, DevBox.id == DevBoxInstance.box_id).where(
+                    DevBox.deployment_id == deployment_id,
+                    DevBox.profile == "crew", DevBox.auth_readiness == "pending",
+                    DevBox.status == "running", DevBox.desired_state == "running",
+                    DevBox.machine_generation == DevBoxInstance.machine_generation,
+                    DevBoxInstance.certificate_fingerprint.is_not(None),
+                ).limit(8)
+            )).all())
+        for instance_id in pending_ids:
+            await reconcile_host_readiness(session_factory, ec2, ssm, run_store, instance_id, launch_template=launch_template)
     async with session_factory() as db:
         renewals = list(
             (

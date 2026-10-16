@@ -88,7 +88,7 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
         policy = iam.get_role_policy(RoleName=guest, PolicyName="approved-model-route-only")["PolicyDocument"]
         require(policy.get("Statement") == [{
             "Effect": "Allow", "Action": ["execute-api:Invoke"],
-            "Resource": f"{gateway_arn}/POST/agent/model/*/invoke",
+            "Resource": [f"{gateway_arn}/POST/agent/model/*/invoke", f"{gateway_arn}/POST/agent/crew/model-token/refresh", f"{gateway_arn}/POST/agent/crew/host-restore/context", f"{gateway_arn}/POST/agent/crew/host-restore/grant", f"{gateway_arn}/POST/agent/crew/host-restore/release"],
         }], "guest gateway route scope mismatch")
     controller_attached = iam.list_attached_role_policies(RoleName=controller)
     require(not controller_attached.get("IsTruncated") and not controller_attached.get("AttachedPolicies"),

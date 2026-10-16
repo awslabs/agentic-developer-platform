@@ -31,6 +31,8 @@ class LaunchTemplate:
     kms_key_arn: str | None = None
     profile_revision: str | None = None
     source_revision: str | None = None
+    gateway_execute_arn: str | None = None
+    crew_model_id: str | None = None
 
 
 def ownership_tags(box, operation):

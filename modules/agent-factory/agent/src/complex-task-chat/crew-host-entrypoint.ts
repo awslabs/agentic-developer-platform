@@ -69,7 +69,7 @@ export async function runCrewHostDashboard(authorityFile = HOST_AUTHORITY, ready
     dashboardVerificationKeys: async () => current().keys,
   };
   return startCrewHostDashboard(client, initial.runId, {
-    privateIP: initial.privateIP, gatewayFingerprint: initial.gatewayFingerprint,
+    privateIP: initial.privateIP, generation: initial.generation, gatewayFingerprint: initial.gatewayFingerprint,
     certificate: readFileSync('/run/adp/crew-host/server.pem'),
     key: readFileSync('/run/adp/crew-host/server.key'),
     gatewayCA: readFileSync('/run/adp/crew-host/client-ca.pem'),

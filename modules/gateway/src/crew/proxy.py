@@ -1,16 +1,20 @@
 """Authenticated Crew target lookup for proxy consumers."""
 
+import asyncio
 import os
 import time
+from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.agentauth.chat_authority import current_chat_member
 from src.auth.dependencies import get_current_user
+from src.cloud_desktop.host_identity import current_host
+from src.cloud_desktop.routes import ActivityRequest, accept_box_activity
 from src.crew.inventory import CrewExecutorInventory
 from src.crew.targets import (
     CrewLeaseFencedError,
@@ -23,11 +27,110 @@ from src.crew.targets import (
 )
 from src.features.routes import _is_enabled, _is_enabled_strict
 from src.orchestration.intake_wiring import _get_context_table
+from src.proxy.routes import get_token_context, set_agent_run_id_from_header
 from src.shared.database import get_db, get_session_factory
+from src.shared.models.dev_box import DevBox
 from src.shared.models.organization import Organization
 from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(tags=["crew"])
+
+
+class HostActivity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    busy: bool | None = None
+    consolidation_complete: bool | None = None
+
+
+@router.post("/crew/model-token/refresh", status_code=204)
+async def refresh_crew_model_token(
+    context: Annotated[TokenContext, Depends(get_token_context)],
+    run_id: Annotated[str | None, Depends(set_agent_run_id_from_header)],
+    heartbeat: HostActivity = Body(default_factory=HostActivity),
+    model_token: str | None = Header(default=None, alias="X-Adp-Crew-Model-Token"),
+):
+    from src.crew.handoff import deliver_model_token
+
+    if context.auth_source != "iam" or context.account_type != "service" or not context._dev_box_instance_id or not run_id:
+        raise HTTPException(403, detail={"error": "crew_model_credential_denied"})
+    from src.agentauth.chat_crew_run import current_crew_store
+
+    row = await asyncio.to_thread(current_crew_store().read_run, run_id)
+    if row is None or row.get("target_kind") != "ec2-instance":
+        raise HTTPException(403, detail={"error": "crew_model_credential_denied"})
+    owner = CrewOwner(row["tenant_id"], row["user_id"])
+    try:
+        target = await get_target_resolver().resolve(owner, now=int(time.time()))
+    except (CrewTargetMissingError, CrewLeaseFencedError):
+        raise HTTPException(409, detail={"error": "lease_fenced"}) from None
+    if target.host_run_id != run_id or target.host_instance_ref != context._dev_box_instance_id:
+        raise HTTPException(403, detail={"error": "crew_model_credential_denied"})
+    if heartbeat.busy is not None:
+        if heartbeat.consolidation_complete is None or (heartbeat.busy and heartbeat.consolidation_complete):
+            raise HTTPException(422, detail={"error": "invalid_crew_activity"})
+        from src.crew.model_token import verify_model_token
+
+        claims = await verify_model_token(model_token or "", target, now=int(time.time()))
+        if claims["run"] != run_id:
+            raise HTTPException(403, detail={"error": "crew_model_credential_denied"})
+        async with get_session_factory()() as db:
+            box = await db.scalar(
+                select(DevBox)
+                .where(
+                    DevBox.id == row["session_id"],
+                    DevBox.user_id == owner.user_id,
+                    DevBox.org_id == owner.tenant_id,
+                    DevBox.deployment_id == row.get("deployment_id"),
+                    DevBox.machine_generation == row["lease_generation"],
+                    DevBox.profile == "crew",
+                    DevBox.auth_readiness == "ready",
+                )
+                .with_for_update()
+            )
+            if (
+                box is None
+                or await current_host(
+                    db,
+                    box_id=box.id,
+                    generation=box.machine_generation,
+                    provider_instance_id=context._dev_box_instance_id,
+                    user_id=box.user_id,
+                    org_id=box.org_id,
+                    deployment_id=box.deployment_id,
+                    run_id=run_id,
+                )
+                is None
+            ):
+                raise HTTPException(409, detail={"error": "lease_fenced"})
+            await accept_box_activity(
+                db,
+                box,
+                ActivityRequest(
+                    kind="assistant",
+                    busy=heartbeat.busy,
+                    consolidation_complete=heartbeat.consolidation_complete,
+                ),
+                datetime.now(UTC),
+            )
+            await deliver_model_token(owner, target, now=int(time.time()))
+            await db.commit()
+        return
+    elif heartbeat.consolidation_complete is not None:
+        raise HTTPException(422, detail={"error": "invalid_crew_activity"})
+    await deliver_model_token(owner, target, now=int(time.time()))
+
+
+@router.get("/crew/model-usage/{run_id}")
+async def crew_model_receipts(
+    run_id: str,
+    identity: Annotated[TokenContext, Depends(get_current_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    from src.agentauth.chat_crew_run import current_crew_store
+    from src.crew.model_usage import CrewModelUsage
+
+    return await CrewModelUsage(current_crew_store()).receipts(run_id, identity, db)
 
 
 def get_target_resolver() -> CrewTargetResolver:

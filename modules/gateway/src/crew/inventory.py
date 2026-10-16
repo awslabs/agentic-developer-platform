@@ -10,6 +10,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from src.crew.generation import advance_owner_generation, lock_owner_generation
 from src.shared.models.crew_executor import CrewExecutor
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ class CrewExecutorInventory:
         return await session.scalar(select(CrewExecutor).where(*predicate))
 
     @staticmethod
-    async def bind_host(session, box) -> CrewExecutor:
+    async def bind_host(session, box, *, retire_pod=None) -> CrewExecutor:
         if (
             not box.id
             or not box.org_id
@@ -89,6 +90,20 @@ class CrewExecutorInventory:
             )
         ).all()
         active = next((row for row in rows if row.state != "deleted"), None)
+        if active is not None and active.target_kind == "eks-pod" and active.generation < box.machine_generation:
+            if (
+                retire_pod is None
+                or active.lease_generation not in (None, active.generation)
+                or (active.state == "ready" and active.lease_generation != active.generation)
+            ):
+                raise CrewLeaseFencedError("pod handoff requires current owner authority")
+            await retire_pod(active)
+            active.state = "deleted"
+            active.target_ref = None
+            active.lease_generation = None
+            active.lease_expires_at = None
+            await session.flush()
+            active = None
         if active is not None:
             if (
                 active.target_kind != "ec2-instance"
@@ -125,18 +140,17 @@ class CrewExecutorInventory:
                     owner_key = f"{len(tenant_id)}:{tenant_id}{user_id}".encode()
                     lock_id = int.from_bytes(hashlib.sha256(owner_key).digest()[:8], "big", signed=True)
                     await session.execute(select(func.pg_advisory_xact_lock(lock_id)))
-                generation = await session.scalar(
-                    select(func.coalesce(func.max(CrewExecutor.generation), 0) + 1).where(
-                        CrewExecutor.tenant_id == tenant_id, CrewExecutor.user_id == user_id
-                    )
+                cursor = await lock_owner_generation(session, tenant_id, user_id)
+                row = await session.scalar(select(CrewExecutor).where(*active))
+                if row is not None:
+                    return row
+                generation = advance_owner_generation(cursor)
+                previous_checkpoint_id = await session.scalar(
+                    select(CrewExecutor.latest_verified_checkpoint_id)
+                    .where(CrewExecutor.tenant_id == tenant_id, CrewExecutor.user_id == user_id)
+                    .order_by(CrewExecutor.generation.desc())
+                    .limit(1)
                 )
-                previous_checkpoint_id = None
-                if generation > 1:
-                    previous_checkpoint_id = await session.scalar(
-                        select(CrewExecutor.latest_verified_checkpoint_id).where(
-                            CrewExecutor.tenant_id == tenant_id, CrewExecutor.user_id == user_id, CrewExecutor.generation == generation - 1
-                        )
-                    )
                 insert = pg_insert if dialect == "postgresql" else sqlite_insert
                 statement = (
                     insert(CrewExecutor)

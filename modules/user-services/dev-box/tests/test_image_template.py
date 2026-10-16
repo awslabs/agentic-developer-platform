@@ -75,8 +75,14 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
     source = (IMAGE_DIR / "crew.pkr.hcl").read_text()
     for required in ("source_ami", "source_revision", "image_revision", "profile_revision",
                      "crew_bundle_path", "crew_manifest_path", '"${path.root}/install_crew.py"',
-                     '"${path.root}/write_enrollment.py"',
-                     "install -m 0700 -o root -g root /tmp/adp-write-enrollment.py",
+                         '"${path.root}/write_enrollment.py"',
+                         '"${path.root}/verify_crew_ready.py"',
+                         "install -m 0700 -o root -g root /tmp/adp-write-enrollment.py",
+                         "install -m 0700 -o root -g root /tmp/adp-write-host-certificate.py",
+                         "install -m 0700 -o root -g root /tmp/adp-verify-crew-ready.py",
+                         "install -m 0700 -o root -g root /tmp/adp-restore-crew-host.py",
+                         "install -m 0700 -o root -g root /tmp/adp-renew-crew-host.py",
+                         "install -m 0600 -o root -g root /tmp/adp-crew-checkpoint.py",
                      "--expected-source-revision ${var.source_revision}",
                      "--expected-profile-revision ${var.profile_revision}",
                      '"adp:profile-revision" = var.profile_revision',
@@ -87,5 +93,5 @@ def test_crew_image_uses_only_pinned_local_profile_artifacts():
     for forbidden in ("user_data", "api_key", "secret_access_key", "curl ", "wget ",
                       "0.0.0.0/0", "bedrock:"):
         assert forbidden not in source.lower()
-    assert source.count('provisioner "file"') == 4
+    assert source.count('provisioner "file"') == 9
     assert 'post-processor "manifest"' in source

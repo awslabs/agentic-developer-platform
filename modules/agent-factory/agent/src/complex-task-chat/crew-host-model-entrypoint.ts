@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { constants, closeSync, fstatSync, lstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { statSync } from 'node:fs';
 import { defaultProvider } from '@aws-sdk/credential-provider-node';
 import { z } from 'zod';
 import { startCrewModelAdapter } from './crew-model-adapter';
@@ -26,6 +27,28 @@ export function currentCrewHostModel(configFile = '/run/adp/crew-model.json',
     region, gatewayUrl: `https://${api}.execute-api.${region}.amazonaws.com/${stage}` };
 }
 
+export function currentCrewModelToken(runId: string, generation: number,
+  tokenFile = '/run/adp/crew-host/model-token/token.json', now = Math.floor(Date.now() / 1000), trustedUid = 0) {
+  const directory = statSync(dirname(tokenFile));
+  if (!directory.isDirectory() || directory.uid !== trustedUid || (directory.mode & 0o007) !== 0) {
+    throw new Error('Untrusted Crew model token directory');
+  }
+  const handle = openSync(tokenFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const info = fstatSync(handle);
+    if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0) {
+      throw new Error('Untrusted Crew model token file');
+    }
+    const value = z.object({ run_id: z.string().uuid(), lease_generation: z.number().int().positive(),
+      token: z.string().regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/).max(2048),
+      expires_at: z.number().int().positive() }).strict().parse(JSON.parse(readFileSync(handle, 'utf8')));
+    if (value.run_id !== runId || value.lease_generation !== generation || value.expires_at <= now) {
+      throw new Error('Crew model token expired or replaced');
+    }
+    return value.token;
+  } finally { closeSync(handle); }
+}
+
 export function verifyCrewHostModelProfile(home: string, modelId: string) {
   if (lstatSync(home).isSymbolicLink() || realpathSync(join(home, '.kiro', 'agents')) !==
       join(realpathSync(home), '.kiro', 'agents')) throw new Error('Untrusted Crew model profile path');
@@ -49,6 +72,7 @@ export function verifyCrewHostModelProfile(home: string, modelId: string) {
 export async function startCrewHostModel(options: {
   config?: () => ReturnType<typeof currentCrewHostModel>;
   credentials?: ReturnType<typeof defaultProvider>;
+  modelToken?: () => Promise<string>;
   launch?: (environment: NodeJS.ProcessEnv, args: string[]) => ChildProcess;
   send?: typeof fetch;
   verifyProfile?: (home: string, modelId: string) => string;
@@ -63,7 +87,9 @@ export async function startCrewHostModel(options: {
     return current.runId;
   };
   const credentials = options.credentials ?? defaultProvider({ maxRetries: 0, timeout: 1000 });
-  const adapter = await startCrewModelAdapter(crewHostModelClient({ ...initial, currentRun, credentials, send: options.send }), initial.modelId);
+  const modelToken = () => Promise.resolve(currentCrewModelToken(currentRun(), currentCrewHostAuthority().generation));
+  const adapter = await startCrewModelAdapter(crewHostModelClient({ ...initial, currentRun, credentials,
+    modelToken: options.modelToken ?? modelToken, send: options.send }), initial.modelId);
   try {
     currentRun();
     const environment: NodeJS.ProcessEnv = {

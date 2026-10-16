@@ -62,10 +62,10 @@ run "approved_host_gateway" {
       {
         Effect   = "Allow"
         Action   = ["execute-api:Invoke"]
-        Resource = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke"
+        Resource = ["arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/model/*/invoke", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/model-token/refresh", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/context", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/grant", "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev/POST/agent/crew/host-restore/release"]
       }
     ]
-    error_message = "The guest can only invoke the approved gateway model route, not Bedrock or other API routes."
+    error_message = "The guest can only invoke the approved gateway model, token refresh, and host restore routes, not Bedrock or other API routes."
   }
   assert {
     condition = jsondecode(aws_iam_role_policy.controller_run_registry[0].policy).Statement == [

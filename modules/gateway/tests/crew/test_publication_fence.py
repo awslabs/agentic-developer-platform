@@ -31,9 +31,9 @@ async def test_owner_and_generation_survive_replacement_without_cross_owner_publ
             await inventory.lock_current_generation(session, binding, now=101)
         await session.execute(update(CrewExecutor).where(CrewExecutor.tenant_id == owner.tenant_id).values(state="deleted"))
     replacement = await resolver.ensure(owner)
-    assert replacement.id != original_id and replacement.generation == 2
-    table.item["crewLease"].update(target_ref="pod-new", generation=2, expires_at=400)
-    await resolver.record_ready(owner, generation=2, pod_uid="pod-new", now=101)
+    assert replacement.id != original_id and replacement.generation == 3
+    table.item["crewLease"].update(target_ref="pod-new", generation=3, expires_at=400)
+    await resolver.record_ready(owner, generation=3, pod_uid="pod-new", now=101)
     other_owner = CrewOwner("tenant-b", "user-b")
     other = await resolver.ensure(other_owner)
     table.item.update(tenantId="tenant-b", ownerUserId="user-b")
@@ -48,12 +48,12 @@ async def test_owner_and_generation_survive_replacement_without_cross_owner_publ
             await inventory.lock_current_generation(session, CrewRunBinding(tenant_id="tenant-b", user_id="user-b", generation=1), now=102)
         ).id == other.id
         assert (
-            await inventory.lock_current_generation(session, CrewRunBinding(tenant_id="tenant-a", user_id="user-a", generation=2), now=102)
+            await inventory.lock_current_generation(session, CrewRunBinding(tenant_id="tenant-a", user_id="user-a", generation=3), now=102)
         ).id == replacement.id
     async with factory() as session:
         assert (await session.execute(text("SELECT * FROM publications"))).all() == [("tenant-a", "user-a", 1)]
         rows = (await session.scalars(select(CrewExecutor).where(CrewExecutor.tenant_id == "tenant-a"))).all()
-        assert len(rows) == 2 and {row.generation for row in rows} == {1, 2}
+        assert len(rows) == 2 and {row.generation for row in rows} == {1, 3}
 
 
 async def test_control_db_fence_waits_for_publication_transaction(target):

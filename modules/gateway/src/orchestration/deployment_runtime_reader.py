@@ -632,7 +632,12 @@ class PilotRuntimeReader:
                     {
                         "Effect": "Allow",
                         "Action": ["execute-api:Invoke"],
-                        "Resource": f"{receipt.gateway_execute_arn}/POST/agent/model/*/invoke",
+                        "Resource": [
+                            f"{receipt.gateway_execute_arn}/POST/agent/model/*/invoke",
+                            f"{receipt.gateway_execute_arn}/POST/agent/crew/model-token/refresh",
+                            f"{receipt.gateway_execute_arn}/POST/agent/crew/host-restore/grant",
+                            f"{receipt.gateway_execute_arn}/POST/agent/crew/host-restore/release",
+                        ],
                     }
                 ],
                 "deployment_dev_box_gateway_policy_changed",

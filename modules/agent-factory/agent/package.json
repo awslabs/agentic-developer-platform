@@ -8,6 +8,7 @@
     "build:sandbox": "esbuild src/complex-task-chat/sandbox-entrypoint.ts --bundle --platform=node --target=node22 --format=cjs --packages=external --outfile=dist/chat-sandbox-entrypoint.js",
     "build:host-dashboard": "esbuild src/complex-task-chat/crew-host-entrypoint.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/crew-host-dashboard.js",
     "build:host-model": "esbuild src/complex-task-chat/crew-host-model-entrypoint.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/crew-host-model.js",
+    "build:host-bootstrap": "esbuild src/complex-task-chat/crew-host-bootstrap.ts --bundle --platform=node --target=node22 --format=cjs --outfile=dist/crew-host-bootstrap.js",
     "start": "node dist/index.js",
     "dev": "ts-node src/index.ts",
     "probe:invocability": "node dist/invocability-probe/index.js",

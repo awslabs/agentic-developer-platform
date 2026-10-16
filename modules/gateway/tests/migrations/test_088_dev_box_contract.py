@@ -40,10 +40,10 @@ def test_dev_box_migration_constraints_and_rollback(pg_url):
                 "dev_box_access_sessions",
             } <= set(inspector.get_table_names())
             later_columns = {
-                "dev_box_instances": {"enrollment_public_key"},
+                "dev_box_instances": {"enrollment_public_key", "certificate_fingerprint"},
                 "dev_box_devices": {"sealed_enrollment"},
                 "dev_box_operations": {"retention_choice"},
-                "dev_boxes": {"assistant_activity_at", "assistant_busy_until_at"},
+                "dev_boxes": {"assistant_activity_at", "assistant_busy_until_at", "assistant_consolidated_at"},
                 "dev_box_policies": {
                     "max_storage_gb",
                     "max_running_hours",

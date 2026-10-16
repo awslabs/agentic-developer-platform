@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth.middleware import get_current_user_context
 from src.cloud_desktop.capacity import check_capacity
 from src.cloud_desktop.status import infrastructure_status
+from src.crew.generation import advance_owner_generation, lock_owner_generation
 from src.shared.database import get_db
 from src.shared.identity.workspaces import workspace_user
 from src.shared.models.base import new_uuid
@@ -67,6 +68,7 @@ class ActivityRequest(BaseModel):
 
     kind: Literal["host", "assistant"]
     busy: bool = False
+    consolidation_complete: bool | None = None
 
 
 class OperationResponse(BaseModel):
@@ -299,6 +301,7 @@ async def setup(
     if existing:
         raise HTTPException(409, "A desktop is already reserved for this owner")
     await check_capacity(db, policy, deployment, new_box=True, requested_disk_gb=template.disk_gb)
+    generation = advance_owner_generation(await lock_owner_generation(db, context.org_id, user_id))
     box = DevBox(
         id=new_uuid(),
         user_id=user_id,
@@ -310,7 +313,7 @@ async def setup(
         status="requested",
         desired_state="running",
         observed_state="unknown",
-        machine_generation=1,
+        machine_generation=generation,
         last_activity_at=datetime.now(UTC),
         lease_expires_at=datetime.now(UTC) + timedelta(minutes=policy.max_lease_minutes),
     )
@@ -560,10 +563,11 @@ async def approve_host_enrollment(
         auth_epoch=0,
     )
     db.add(device)
+    from src.crew.host_lease import retire_pod_lease
     from src.crew.inventory import CrewExecutorInventory, CrewLeaseFencedError
 
     try:
-        await CrewExecutorInventory.bind_host(db, box)
+        await CrewExecutorInventory.bind_host(db, box, retire_pod=retire_pod_lease)
         await db.commit()
     except (IntegrityError, CrewLeaseFencedError):
         await db.rollback()
@@ -659,14 +663,7 @@ async def get_operation(
     return receipt(operation)
 
 
-@router.post("/{desktop_id}/activity", status_code=status.HTTP_202_ACCEPTED)
-async def report_activity(
-    desktop_id: str, request: ActivityRequest, context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)
-):
-    deployment = deployment_id()
-    user_id = await owner(db, context)
-    box = await owned_box(db, desktop_id, user_id, context.org_id, deployment, lock=True)
-    now = datetime.now(UTC)
+async def accept_box_activity(db: AsyncSession, box: DevBox, request: ActivityRequest, now: datetime) -> None:
     if box.lease_expires_at and box.lease_expires_at.replace(tzinfo=UTC) <= now:
         raise HTTPException(409, "Desktop lease expired")
     pending = await db.scalar(
@@ -687,10 +684,25 @@ async def report_activity(
         pending.error_class = "superseded_by_activity"
         box.desired_state = "running"
     if request.kind == "host":
+        if request.busy or request.consolidation_complete is not None:
+            raise HTTPException(422, "Developer activity cannot report assistant state")
         box.last_activity_at = now
     else:
+        if request.busy and request.consolidation_complete:
+            raise HTTPException(422, "Busy assistant cannot report consolidation complete")
         box.assistant_activity_at = now
         box.assistant_busy_until_at = now + timedelta(minutes=15) if request.busy else None
+        box.assistant_consolidated_at = now if request.consolidation_complete is True else None
+
+
+@router.post("/{desktop_id}/activity", status_code=status.HTTP_202_ACCEPTED)
+async def report_activity(
+    desktop_id: str, request: ActivityRequest, context: TokenContext = Depends(get_current_user_context), db: AsyncSession = Depends(get_db)
+):
+    deployment = deployment_id()
+    user_id = await owner(db, context)
+    box = await owned_box(db, desktop_id, user_id, context.org_id, deployment, lock=True)
+    await accept_box_activity(db, box, request, datetime.now(UTC))
     await db.commit()
     return {"contract_version": 1, "accepted": True}
 
@@ -744,7 +756,7 @@ async def change_state(
         from src.cloud_desktop.host_fencing import fence_host
 
         await fence_host(db, box)
-        box.machine_generation += 1
+        box.machine_generation = advance_owner_generation(await lock_owner_generation(db, context.org_id, user_id))
         box.observed_state = "unknown"
         box.status = "requested"
     if action == "release" and request.workspace_retention == "delete":
@@ -752,6 +764,8 @@ async def change_state(
         for resource in resources:
             if resource.retention_state == "retained":
                 resource.retention_state = "delete_requested"
+    if action == "release":
+        advance_owner_generation(await lock_owner_generation(db, context.org_id, user_id))
     box.desired_state = {"start": "running", "stop": "stopped", "replace": "running", "release": "released"}[action]
     return receipt(
         await save_operation(

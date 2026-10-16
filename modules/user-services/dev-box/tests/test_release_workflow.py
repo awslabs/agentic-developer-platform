@@ -163,5 +163,6 @@ def test_dashboard_profile_revision_is_release_input_before_image_verification()
     workflow = yaml.safe_load((WORKFLOWS / "dev-box-deploy.yml").read_text())
     steps = workflow["jobs"]["deploy"]["steps"]
     assert steps[2]["env"]["DEV_BOX_CREW_PROFILE_REVISION"] == "${{ vars.ADP_DEV_BOX_CREW_PROFILE_REVISION || '' }}"
+    assert steps[2]["env"]["DEV_BOX_CREW_MODEL_ID"] == "${{ vars.ADP_DEV_BOX_CREW_MODEL_ID || '' }}"
     assert "release.py --from-env" in steps[2]["run"]
     assert "runtime.py" in steps[4]["run"]

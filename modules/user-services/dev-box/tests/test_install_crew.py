@@ -16,7 +16,7 @@ INSTALLER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(INSTALLER)
 
 REQUIRED = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
-            "clients/node_modules/.bin/claude-agent-acp", "default-agent.json",
+            "clients/node_modules/.bin/claude-agent-acp", "default-agent.json", "host/crew-host-bootstrap.js",
             "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
             "host/crew-host-dashboard.js", "host/crew-host-model.js")
 
@@ -69,7 +69,7 @@ def test_installs_owner_service_once_and_reruns_without_touching_workspace(tmp_p
     host_unit = (units / "adp-crew-host.service").read_text()
     assert "Requires=adp-crew.service" in host_unit
     assert "ConditionPathExists=/run/adp/crew-host.json" in host_unit
-    assert "ConditionPathExists=/run/adp/crew-host/server.key" in host_unit
+    assert "ExecStartPre=+/usr/bin/python3 /opt/adp/crew/write_host_certificate.py" in host_unit
     assert "ReadWritePaths=/mnt/crew" in host_unit and "ReadOnlyPaths=/run/adp" in host_unit
     assert "ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-dashboard.js" in host_unit
 
@@ -151,7 +151,7 @@ def test_failed_daemon_reload_restores_previous_units_and_current_profile(tmp_pa
     assert (prefix / "current").readlink() == Path("crew-r2")
 
 
-@pytest.mark.parametrize("missing", ["host/node", "host/crew-host-dashboard.js", "host/crew-host-model.js"])
+@pytest.mark.parametrize("missing", ["host/node", "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js"])
 def test_missing_pinned_host_transport_is_not_published(tmp_path, missing):
     archive, manifest = bundle(tmp_path, paths=tuple(path for path in REQUIRED if path != missing))
     with pytest.raises(ValueError, match="incomplete"):

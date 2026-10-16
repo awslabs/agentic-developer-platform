@@ -81,6 +81,31 @@ build {
   }
 
   provisioner "file" {
+    source      = "${path.root}/write_host_certificate.py"
+    destination = "/tmp/adp-write-host-certificate.py"
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/verify_crew_ready.py"
+    destination = "/tmp/adp-verify-crew-ready.py"
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/renew_crew_host.py"
+    destination = "/tmp/adp-renew-crew-host.py"
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/restore_crew_host.py"
+    destination = "/tmp/adp-restore-crew-host.py"
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/../../../agent-factory/agent/scripts/crew_checkpoint.py"
+    destination = "/tmp/adp-crew-checkpoint.py"
+  }
+
+  provisioner "file" {
     source      = var.crew_manifest_path
     destination = "/tmp/adp-crew-profile.json"
   }
@@ -95,8 +120,18 @@ build {
       "sudo python3 /tmp/adp-install-crew.py --manifest /tmp/adp-crew-profile.json --bundle /tmp/adp-crew.tar.gz --expected-source-revision ${var.source_revision} --expected-profile-revision ${var.profile_revision}",
       "openssl version >/dev/null",
       "sudo install -m 0700 -o root -g root /tmp/adp-write-enrollment.py /opt/adp/crew/write_enrollment.py",
+      "sudo install -m 0700 -o root -g root /tmp/adp-write-host-certificate.py /opt/adp/crew/write_host_certificate.py",
+      "sudo install -m 0700 -o root -g root /tmp/adp-verify-crew-ready.py /opt/adp/crew/verify_crew_ready.py",
+      "sudo install -m 0700 -o root -g root /tmp/adp-restore-crew-host.py /opt/adp/crew/restore_crew_host.py",
+      "sudo install -m 0700 -o root -g root /tmp/adp-renew-crew-host.py /opt/adp/crew/renew_crew_host.py",
+      "sudo install -m 0600 -o root -g root /tmp/adp-crew-checkpoint.py /opt/adp/crew/crew_checkpoint.py",
       "sudo unlink /tmp/adp-install-crew.py",
       "sudo unlink /tmp/adp-write-enrollment.py",
+      "sudo unlink /tmp/adp-write-host-certificate.py",
+      "sudo unlink /tmp/adp-verify-crew-ready.py",
+      "sudo unlink /tmp/adp-restore-crew-host.py",
+      "sudo unlink /tmp/adp-renew-crew-host.py",
+      "sudo unlink /tmp/adp-crew-checkpoint.py",
       "sudo unlink /tmp/adp-crew-profile.json",
       "sudo unlink /tmp/adp-crew.tar.gz"
     ]

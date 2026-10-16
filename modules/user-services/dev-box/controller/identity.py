@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import hashlib
+import json
 import re
 import shlex
 from datetime import UTC, datetime, timedelta
@@ -11,7 +12,9 @@ from decimal import Decimal
 from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import select
 
-from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed
+from src.cloud_desktop.host_identity import current_host, ec2_crew_allowed, store_host_fingerprint
+from src.shared.models.crew_checkpoint import CrewCheckpoint
+from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import (
     DevBox,
     DevBoxAccessSession,
@@ -21,7 +24,7 @@ from src.shared.models.dev_box import (
 )
 from src.shared.models.onboarding import TenantMembership
 
-from controller.launch import ownership_tags
+from controller.launch import ownership_tags, private_host_address
 from controller.state import owned_instance
 
 ATTESTATION_TIMEOUT_SECONDS = 30
@@ -35,8 +38,8 @@ def crew_profile_command(profile_revision, source_revision):
         "profile=json.loads((current/'profile.json').read_text()); "
         "required=('/etc/systemd/system/adp-crew.service', "
         "'/etc/systemd/system/adp-crew-host.service', "
-        "'/opt/adp/crew/current/venv/bin/kirocrew', "
-        "'/opt/adp/crew/current/host/crew-host-dashboard.js', '/opt/adp/crew/current/host/crew-host-model.js'); "
+        "'/opt/adp/crew/current/venv/bin/kirocrew', '/opt/adp/crew/renew_crew_host.py', "
+        "'/opt/adp/crew/current/host/crew-host-dashboard.js', '/opt/adp/crew/current/host/crew-host-model.js', '/opt/adp/crew/current/host/crew-host-bootstrap.js'); "
         "sys.exit(not (current.is_symlink() and current.readlink()==Path(sys.argv[1]) "
         "and profile.get('revision')==sys.argv[1] "
         "and profile.get('source_revision')==sys.argv[2] "
@@ -125,6 +128,192 @@ async def reconcile_host_key(session_factory, ec2, ssm, instance_id, *, launch_t
                                       deployment_id=box.deployment_id) is None):
             return False
         instance.enrollment_public_key = public_key.encode("ascii")
+        await db.commit()
+        return True
+
+
+async def reconcile_host_fingerprint(session_factory, ec2, ssm, instance_id, *, launch_template):
+    if not launch_template or not launch_template.profile_revision or not launch_template.source_revision:
+        return False
+    async with session_factory() as db:
+        instance = await db.get(DevBoxInstance, instance_id)
+        box = await db.get(DevBox, instance.box_id) if instance else None
+        if (box is None or box.profile != "crew" or instance.certificate_fingerprint
+                or not release_image_matches(box, instance, launch_template)
+                or not await ec2_crew_allowed(db, box.org_id)
+                or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                      provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
+                                      org_id=box.org_id, deployment_id=box.deployment_id) is None):
+            return False
+        try:
+            observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
+        except ValueError:
+            return False
+        address = private_host_address(observed)
+        if (observed.get("State", {}).get("Name") != "running"
+                or observed.get("ImageId") != launch_template.image_id
+                or not address or address != instance.private_address):
+            return False
+        command = await asyncio.to_thread(
+            ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
+            Parameters={"commands": [
+                f"set -e; {crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+                f" && python3 /opt/adp/crew/write_host_certificate.py --private-ip {shlex.quote(address)}"
+                f" --generation {box.machine_generation} --fingerprint",
+            ]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
+        )
+        try:
+            async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
+                while True:
+                    try:
+                        result = await asyncio.to_thread(
+                            ssm.get_command_invocation, CommandId=command["Command"]["CommandId"],
+                            InstanceId=instance.provider_instance_id,
+                        )
+                    except ClientError as error:
+                        if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
+                            raise
+                    else:
+                        if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
+                            break
+                    await asyncio.sleep(ATTESTATION_POLL_SECONDS)
+        except TimeoutError:
+            return False
+        output = result.get("StandardOutputContent", "")
+        if result.get("Status") != "Success" or not re.fullmatch(r"crew-profile-ok\n[0-9a-f]{64}\n", output):
+            return False
+        if not await store_host_fingerprint(
+            db, box_id=box.id, generation=box.machine_generation, provider_instance_id=instance.provider_instance_id,
+            user_id=box.user_id, org_id=box.org_id, deployment_id=box.deployment_id, fingerprint=output.splitlines()[1],
+        ):
+            return False
+        await db.commit()
+        return True
+
+
+async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id, *, launch_template):
+    if (not launch_template or not launch_template.profile_revision or not launch_template.source_revision
+            or not launch_template.gateway_execute_arn or not launch_template.crew_model_id):
+        return False
+    async with session_factory() as db:
+        instance = await db.get(DevBoxInstance, instance_id)
+        box = await db.get(DevBox, instance.box_id) if instance else None
+        if (box is None or box.profile != "crew" or box.auth_readiness != "pending"
+                or not instance.certificate_fingerprint
+                or not release_image_matches(box, instance, launch_template)
+                or not await ec2_crew_allowed(db, box.org_id)):
+            return False
+        access = await db.scalar(select(DevBoxAccessSession).where(
+            DevBoxAccessSession.box_id == box.id,
+            DevBoxAccessSession.user_id == box.user_id,
+            DevBoxAccessSession.org_id == box.org_id,
+            DevBoxAccessSession.deployment_id == box.deployment_id,
+            DevBoxAccessSession.machine_generation == box.machine_generation,
+            DevBoxAccessSession.terminated_at.is_(None),
+            DevBoxAccessSession.expires_at > datetime.now(UTC),
+        ))
+        executor = await db.scalar(select(CrewExecutor).where(
+            CrewExecutor.tenant_id == box.org_id, CrewExecutor.user_id == box.user_id,
+            CrewExecutor.target_kind == "ec2-instance", CrewExecutor.dev_box_id == box.id,
+            CrewExecutor.generation == box.machine_generation,
+            CrewExecutor.state == "provisioning",
+        ))
+        checkpoint = await db.get(CrewCheckpoint, executor.latest_verified_checkpoint_id) if executor and executor.latest_verified_checkpoint_id else None
+        device = await db.get(DevBoxDevice, access.device_id) if access else None
+        if (access is None or not access.provider_session_ref or device is None
+                or device.revoked_at or device.machine_generation != box.machine_generation
+                or not device.enrollment_consumed_at or executor is None
+                or checkpoint is None or checkpoint.status != "verified" or checkpoint.restore_pins
+                or checkpoint.tenant_id != box.org_id or checkpoint.user_id != box.user_id
+                or checkpoint.owner_key != executor.owner_key
+                or not checkpoint.manifest_sha256 or not checkpoint.manifest_version_id
+                or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                      provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
+                                      org_id=box.org_id, deployment_id=box.deployment_id) is None):
+            return False
+        now = datetime.now(UTC)
+        run = await asyncio.to_thread(store.read_run, access.provider_session_ref)
+        if (run is None or run.get("status") != "provisioning"
+                or run.get("tenant_id") != box.org_id or run.get("user_id") != box.user_id
+                or run.get("session_id") != box.id or run.get("lease_generation") != box.machine_generation
+                or run.get("target_ref") != instance.provider_instance_id
+                or run.get("deployment_id") != box.deployment_id
+                or int(run.get("lease_expires_at", 0)) <= int(now.timestamp())):
+            return False
+        try:
+            observed = await asyncio.to_thread(owned_instance, ec2, instance.provider_instance_id, ownership_tags(box, box))
+        except ValueError:
+            return False
+        address = private_host_address(observed)
+        if (observed.get("State", {}).get("Name") != "running"
+                or observed.get("ImageId") != launch_template.image_id
+                or not address or address != instance.private_address):
+            return False
+        scope = {
+            "run_id": access.provider_session_ref, "tenant_id": box.org_id, "user_id": box.user_id,
+            "box_id": box.id, "instance_ref": instance.provider_instance_id, "private_ip": address,
+            "profile_revision": launch_template.profile_revision, "lease_generation": box.machine_generation,
+            "restore_manifest_version": checkpoint.sequence, "checkpoint_id": checkpoint.id,
+            "manifest_sha256": checkpoint.manifest_sha256,
+        }
+        public_scope = {key: value for key, value in scope.items() if key != "run_id"}
+        public_scope["run_id_sha256"] = hashlib.sha256(scope["run_id"].encode()).hexdigest()
+        bootstrap = (
+            "/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-bootstrap.js"
+            f" --gateway-arn {shlex.quote(launch_template.gateway_execute_arn)}"
+            f" --model-id {shlex.quote(launch_template.crew_model_id)}"
+        )
+        command_text = (
+            f"{crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+            f" && (test -e /run/adp/crew-ready || {bootstrap})"
+            f" && python3 /opt/adp/crew/verify_crew_ready.py --scope {shlex.quote(json.dumps(public_scope))}"
+        )
+        command = await asyncio.to_thread(
+            ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
+            Parameters={"commands": [command_text]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
+        )
+        try:
+            async with asyncio.timeout(240):
+                while True:
+                    try:
+                        result = await asyncio.to_thread(
+                            ssm.get_command_invocation, CommandId=command["Command"]["CommandId"],
+                            InstanceId=instance.provider_instance_id,
+                        )
+                    except ClientError as error:
+                        if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
+                            raise
+                    else:
+                        if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
+                            break
+                    await asyncio.sleep(ATTESTATION_POLL_SECONDS)
+        except TimeoutError:
+            return False
+        if (result.get("Status") != "Success" or result.get("StandardOutputContent") not in
+                ("crew-profile-ok\ncrew-ready-ok\n", "crew-profile-ok\ncrew-bootstrap-ok\ncrew-ready-ok\n")):
+            return False
+        await db.refresh(box)
+        await db.refresh(instance)
+        await db.refresh(access)
+        await db.refresh(executor)
+        await db.refresh(checkpoint)
+        await db.refresh(device)
+        if (box.auth_readiness != "pending" or instance.readiness_class == "host_fenced"
+                or checkpoint.status != "verified" or checkpoint.restore_pins
+                or checkpoint.manifest_sha256 != scope["manifest_sha256"]
+                or executor.state != "provisioning" or executor.generation != box.machine_generation
+                or executor.target_kind != "ec2-instance" or executor.dev_box_id != box.id
+                or executor.latest_verified_checkpoint_id != checkpoint.id
+                or access.provider_session_ref != scope["run_id"]
+                or device.revoked_at or device.machine_generation != box.machine_generation
+                or access.terminated_at or access.expires_at.replace(tzinfo=access.expires_at.tzinfo or UTC) <= datetime.now(UTC)
+                or not await ec2_crew_allowed(db, box.org_id)
+                or await current_host(db, box_id=box.id, generation=box.machine_generation,
+                                      provider_instance_id=instance.provider_instance_id, user_id=box.user_id,
+                                      org_id=box.org_id, deployment_id=box.deployment_id) is None):
+            return False
+        box.auth_readiness = "ready"
+        instance.readiness_class = "crew_ready"
         await db.commit()
         return True
 
@@ -702,6 +891,37 @@ async def renew_host_run(session_factory, ec2, ssm, store, access_session_id, *,
             lease_expires_at=int(new_expiry.timestamp()),
             now=int(now.timestamp()),
         )
+        if launch_template and launch_template.gateway_execute_arn and launch_template.profile_revision:
+            run_digest = hashlib.sha256(session.provider_session_ref.encode()).hexdigest()
+            renew_command = (
+                f"{crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+                f" && python3 /opt/adp/crew/renew_crew_host.py --run-sha256 {run_digest}"
+                f" --generation {box.machine_generation} --expires-at {int(new_expiry.timestamp())}"
+            )
+            command = await asyncio.to_thread(
+                ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
+                Parameters={"commands": [renew_command]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
+            )
+            try:
+                async with asyncio.timeout(ATTESTATION_TIMEOUT_SECONDS):
+                    while True:
+                        try:
+                            result = await asyncio.to_thread(
+                                ssm.get_command_invocation, CommandId=command["Command"]["CommandId"],
+                                InstanceId=instance.provider_instance_id,
+                            )
+                        except ClientError as error:
+                            if error.response.get("Error", {}).get("Code") != "InvocationDoesNotExist":
+                                raise
+                        else:
+                            if result.get("Status") not in {"Pending", "InProgress", "Delayed"}:
+                                break
+                        await asyncio.sleep(ATTESTATION_POLL_SECONDS)
+            except TimeoutError:
+                return False
+            if (result.get("Status") != "Success" or
+                    result.get("StandardOutputContent") != "crew-profile-ok\ncrew-lease-ok\n"):
+                return False
         session.expires_at = new_expiry
         await db.commit()
         return True

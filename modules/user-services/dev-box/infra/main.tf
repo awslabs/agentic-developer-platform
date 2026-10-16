@@ -124,7 +124,7 @@ resource "aws_iam_role_policy" "guest_gateway" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["execute-api:Invoke"]
-      Resource = "${var.gateway_execute_arn}/POST/agent/model/*/invoke"
+      Resource = ["${var.gateway_execute_arn}/POST/agent/model/*/invoke", "${var.gateway_execute_arn}/POST/agent/crew/model-token/refresh", "${var.gateway_execute_arn}/POST/agent/crew/host-restore/context", "${var.gateway_execute_arn}/POST/agent/crew/host-restore/grant", "${var.gateway_execute_arn}/POST/agent/crew/host-restore/release"]
     }]
   })
   lifecycle {

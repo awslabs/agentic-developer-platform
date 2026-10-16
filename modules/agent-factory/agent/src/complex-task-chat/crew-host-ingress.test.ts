@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, sign, X509Certificate } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request as requestHttps } from 'node:https';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -94,6 +94,8 @@ test('gateway mTLS reaches the dashboard and signed custody; foreign and fenced 
     const host = certificate(directory, 'host', false, 'IP:127.0.0.1');
     const gateway = certificate(directory, 'gateway', false);
     const other = certificate(directory, 'other', false);
+    const tokenDirectory = join(directory, 'model-token');
+    mkdirSync(tokenDirectory, { mode: 0o700 });
     const dashboardPort = await listen(dashboard);
     let generation = 2;
     const mint = jest.fn(async () => 'token_123456789012345678901234');
@@ -102,14 +104,22 @@ test('gateway mTLS reaches the dashboard and signed custody; foreign and fenced 
     ingress = await startCrewHostDashboard(client, runId, { privateIP: '10.4.0.3', certificate: host.certificate,
       key: host.key, gatewayCA: root.certificate,
       gatewayFingerprint: createHash('sha256').update(new X509Certificate(gateway.certificate).raw).digest('hex'),
-      dashboardPort, listenPort: 0, isCurrent: () => current }, mint, (server, port) => server.listen(port, '127.0.0.1'), () => now);
+      dashboardPort, listenPort: 0, isCurrent: () => current, generation: 2, tokenDirectory }, mint, (server, port) => server.listen(port, '127.0.0.1'), () => now);
     const port = (ingress.address() as { port: number }).port;
     expect(await upstream(port, root.certificate, gateway, '/')).toEqual({ status: 200, body: 'private-dashboard' });
     expect((await upstream(port, root.certificate, other, '/')).status).toBe(403);
+    const credential = Buffer.from(JSON.stringify({ run_id: runId, lease_generation: 2,
+      token: 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', expires_at: Math.floor(Date.now() / 1000) + 40 }));
+    expect((await upstream(port, root.certificate, gateway, '/model-token', credential)).status).toBe(204);
+    expect(JSON.parse(readFileSync(join(tokenDirectory, 'token.json'), 'utf8')).token).toBe('eyJ0ZXN0IjoidG9rZW4ifQ.signature');
+    expect((await upstream(port, root.certificate, other, '/model-token', credential)).status).toBe(403);
+    expect((await upstream(port, root.certificate, gateway, '/model-token', Buffer.from(JSON.stringify({
+      ...JSON.parse(credential.toString()), lease_generation: 3 })))).status).toBe(403);
     expect(await upgrade(port, root.certificate, gateway)).toBe(101);
     await expect(upgrade(port, root.certificate, other)).rejects.toThrow();
     expect(upgrades).toEqual(['/api/live']);
     current = false;
+    expect((await upstream(port, root.certificate, gateway, '/model-token', credential)).status).toBe(403);
     expect((await upstream(port, root.certificate, gateway, '/')).status).toBe(403);
     await expect(upgrade(port, root.certificate, gateway)).rejects.toThrow();
     current = true;

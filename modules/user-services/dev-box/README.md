@@ -292,7 +292,8 @@ Claude clients, default agent, embedding model, and private guest transport;
 the tarball must contain `venv/bin/kirocrew`, both client executables under
 `clients/node_modules/.bin`, `default-agent.json`,
 `models/qwen3-embedding-0.6b-q8_0.gguf`, a pinned `host/node`, and the bundled
-`host/crew-host-dashboard.js` built by `npm run build:host-dashboard` in the
+`host/crew-host-dashboard.js` built by `npm run build:host-dashboard` and
+`host/crew-host-bootstrap.js` built by `npm run build:host-bootstrap` in the
 agent package. The release
 owner must supply the approved bundle and profile to the selected host; an
 arbitrary guest manifest or unverified image is not approval. The installer
@@ -353,8 +354,10 @@ owner workspace or unpinned network download is part of the image. The Dev Box
 release must select and verify this derived image before an owner machine uses
 it. The deployment workflow does **not** build it: the release operator must
 supply the approved derived image ID and `ADP_DEV_BOX_CREW_PROFILE_REVISION`
-when enabling dashboard ingress. Release admission rejects a missing profile
-pin and readback rejects an AMI whose profile tag differs from that pin. Image
+when enabling dashboard ingress. When the run registry and gateway route are
+selected, the release operator must also set the public
+`ADP_DEV_BOX_CREW_MODEL_ID` to the approved gateway model (not a guest secret).
+Release admission rejects a missing profile or model pin and readback rejects an AMI whose profile tag differs from that pin. Image
 installation alone does not start Crew or make it `crew_ready`. The
 controller checks the selected host's installed profile revision, source
 revision, required service files and possession of the matching root-only
@@ -363,9 +366,14 @@ renewing a pinned host run. That check does not establish that the
 service is running or that owner data has been restored. Pinned host enrollment
 prepares an inactive run and keeps gateway and model routing pending until those
 checks can establish readiness. Enrollment does not activate that run.
-The run store can atomically activate the prepared host run and its lease marker
-only for the same live owner, instance, deployment and generation; the verified
-restore and health path must call that transition before making the host ready.
+The run store atomically activates the prepared host run and its lease marker
+only for the same live owner, instance, deployment and generation. The controller
+requests authenticated on-box discovery and exact-version restore using only the
+public gateway ARN and model ID in SSM; it passes a hash of the run ID (never
+the run ID or restore grant) to read back the root-owned restore receipt and
+running service health before admitting the host. An owned host refreshes its
+local lease expiry after the registry renewal is confirmed; a failed renewal
+leaves the old expiry in place and fails closed.
 Retrying enrollment on the same machine fences an old run only when both the
 recorded access session and the run registry lease have expired; an apparently
 expired database session cannot displace a still-live run. A retry needs a newly
@@ -378,13 +386,15 @@ verified restore receipts before starting the service and registering readiness.
 The installer also writes `adp-crew-host.service`, which runs the bundled guest
 HTTPS proxy as `agent` only after the Crew service and `/run/adp/crew-ready`
 are present. Starting it additionally needs root-managed `/run/adp/crew-host.json`
-and readable host certificate, private key and gateway-client CA files in
-`/run/adp/crew-host/`. The host receipt must bind the current run, owner,
+and a gateway-client CA file in `/run/adp/crew-host/`. The host creates its
+self-signed private-IP certificate and key locally at the current machine
+generation; only its certificate fingerprint is read by the attested controller
+and stored against that generation. The gateway verifies that pin before
+sending dashboard traffic. The private key never leaves the box. The host receipt must bind the current run, owner,
 logical box, instance, generation, profile revision and restored manifest
 version to `/run/adp/crew-ready`. The guest checks those bindings on every new
 request and verifies the gateway's client-certificate fingerprint and signed
 mint envelope; a missing or stale receipt fails closed. No certificate or
-signing secret is embedded in the profile. The shared host controller must
-install the approved bundle, furnish the scoped receipt and certificate
-material, and set database `crew_ready` only after verified restore and service
-health; the offline installer does not assert those steps happened.
+signing secret is embedded in the profile. The controller sets database `crew_ready` only after the on-box exact-version
+restore, trusted gateway client CA publication, receipt readback and service
+health succeed; the offline installer does not assert those steps happened.

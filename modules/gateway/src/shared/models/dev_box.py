@@ -90,6 +90,7 @@ class DevBox(Base):
     auth_readiness: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown", server_default="unknown")
     last_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     assistant_activity_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assistant_consolidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     assistant_busy_until_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -129,6 +130,7 @@ class DevBoxInstance(ScopedBoxRecord, Base):
     readiness_class: Mapped[str | None] = mapped_column(String(64))
     error_class: Mapped[str | None] = mapped_column(String(64))
     enrollment_public_key: Mapped[bytes | None] = mapped_column(LargeBinary)
+    certificate_fingerprint: Mapped[str | None] = mapped_column(String(64))
 
 
 class DevBoxResource(ScopedBoxRecord, Base):

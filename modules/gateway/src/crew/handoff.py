@@ -1,9 +1,9 @@
 """One-time Crew link minting against an owner-bound private custody listener."""
 
 import asyncio
+import hashlib
 import ipaddress
 import json
-import os
 import re
 import ssl
 from datetime import UTC, datetime
@@ -15,6 +15,7 @@ from fastapi import HTTPException
 
 from src.agentauth.chat_crew_run import current_crew_store
 from src.agentauth.envelope import EnvelopeError, sign_envelope
+from src.crew.host_client_identity import gateway_client_identity
 from src.crew.targets import CrewOwner, ResolvedCrewTarget
 
 
@@ -22,22 +23,79 @@ def custody_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(trust_env=False, timeout=5)
 
 
-def crew_host_context() -> ssl.SSLContext:
-    ca_file = os.environ.get("ADP_CREW_HOST_CA_FILE")
-    client_certificate = os.environ.get("ADP_CREW_HOST_CLIENT_CERT_FILE")
-    client_key = os.environ.get("ADP_CREW_HOST_CLIENT_KEY_FILE")
-    if not all((ca_file, client_certificate, client_key)):
+async def crew_host_context(target: ResolvedCrewTarget) -> ssl.SSLContext:
+    expected = target.host_fingerprint
+    if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise HTTPException(503, detail={"error": "crew_host_trust_unavailable"})
     try:
-        context = ssl.create_default_context(cafile=ca_file)
-        context.load_cert_chain(certfile=client_certificate, keyfile=client_key)
+        client_identity = gateway_client_identity()
+        endpoint = urlsplit(target.endpoint)
+        address = ipaddress.IPv4Address(endpoint.hostname or "")
+        if (
+            endpoint.scheme != "https"
+            or endpoint.port != 8443
+            or not any(address in ipaddress.ip_network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+        ):
+            raise ValueError("invalid host endpoint")
+        bootstrap = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        bootstrap.check_hostname = False
+        bootstrap.verify_mode = ssl.CERT_NONE
+        bootstrap.load_cert_chain(certfile=client_identity.certificate_file, keyfile=client_identity.private_key_file)
+        reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(str(address), 8443, ssl=bootstrap, server_hostname=str(address)),
+            timeout=5,
+        )
+        try:
+            peer = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
+            if not peer or hashlib.sha256(peer).hexdigest() != expected:
+                raise ValueError("host certificate pin mismatch")
+        finally:
+            writer.close()
+            await writer.wait_closed()
+        context = ssl.create_default_context(cadata=ssl.DER_cert_to_PEM_cert(peer))
+        context.load_cert_chain(certfile=client_identity.certificate_file, keyfile=client_identity.private_key_file)
         return context
-    except (OSError, ssl.SSLError):
+    except (OSError, ValueError, ssl.SSLError, TimeoutError):
         raise HTTPException(503, detail={"error": "crew_host_trust_unavailable"}) from None
 
 
-def crew_host_client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=crew_host_context(), trust_env=False, timeout=5)
+async def crew_host_client(target: ResolvedCrewTarget) -> httpx.AsyncClient:
+    return httpx.AsyncClient(verify=await crew_host_context(target), trust_env=False, timeout=5)
+
+
+async def deliver_model_token(owner: CrewOwner, target: ResolvedCrewTarget, *, now: int) -> None:
+    from src.crew.model_token import mint_model_token
+
+    if target.lease.target_kind != "ec2-instance":
+        raise HTTPException(409, detail={"error": "lease_fenced"})
+    run_id = await active_crew_run(owner, target, now=now)
+    token = await mint_model_token(owner, target, now=now)
+    endpoint = urlsplit(target.endpoint)
+    if (
+        endpoint.scheme != "https"
+        or endpoint.port != 8443
+        or endpoint.path not in ("", "/")
+        or endpoint.query
+        or endpoint.fragment
+        or endpoint.username
+        or endpoint.password
+    ):
+        raise HTTPException(503, detail={"error": "crew_model_delivery_unavailable"})
+    try:
+        async with await crew_host_client(target) as client:
+            response = await client.post(
+                f"https://{endpoint.hostname}:8443/model-token",
+                json={
+                    "run_id": run_id,
+                    "lease_generation": target.lease.generation,
+                    "token": token,
+                    "expires_at": min(now + 60, target.lease.expires_at),
+                },
+            )
+    except httpx.HTTPError:
+        raise HTTPException(503, detail={"error": "crew_model_delivery_unavailable"}) from None
+    if response.status_code != 204:
+        raise HTTPException(503, detail={"error": "crew_model_delivery_unavailable"})
 
 
 async def active_crew_run(owner: CrewOwner, target: ResolvedCrewTarget, *, now: int) -> str:
@@ -138,7 +196,7 @@ async def mint_crew_link(owner: CrewOwner, target: ResolvedCrewTarget, *, now: i
     host = target.lease.target_kind == "ec2-instance"
     mint_url = f"https://{address}:8443/mint" if host else f"http://{address}:5477/mint"
     try:
-        async with crew_host_client() if host else custody_client() as client:
+        async with (await crew_host_client(target)) if host else custody_client() as client:
             response = await client.post(
                 mint_url,
                 content=body,
@@ -165,4 +223,6 @@ async def mint_crew_link(owner: CrewOwner, target: ResolvedCrewTarget, *, now: i
             raise ValueError("invalid custody response")
     except (KeyError, TypeError, ValueError):
         raise HTTPException(503, detail={"error": "crew_mint_unavailable"}) from None
+    if host:
+        await deliver_model_token(owner, target, now=now)
     return token

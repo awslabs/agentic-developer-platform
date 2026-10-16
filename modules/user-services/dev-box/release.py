@@ -23,7 +23,7 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
         "private_subnet_id", "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
         "deployment_id", "kms_key_arn", "dashboard_enabled",
     }
-    if not required.issubset(dispatch) or set(dispatch) - (required | {"run_table_arn", "gateway_execute_arn", "crew_profile_revision"}):
+    if not required.issubset(dispatch) or set(dispatch) - (required | {"run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id"}):
         raise ValueError("missing or unexpected release context")
     source = _matches(dispatch["adp_source_revision"], r"[0-9a-f]{40}", "source revision")
     definition = _matches(dispatch["adp_definition_revision"], r"[0-9a-f]{40}", "definition revision")
@@ -105,11 +105,18 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
     if gateway_arn:
         if not run_table_arn:
             raise ValueError("gateway route requires the approved run table")
+        if not profile_revision:
+            raise ValueError("gateway route requires an approved Crew profile")
         manifest["gateway_execute_arn"] = _matches(
             gateway_arn,
             rf"arn:aws:execute-api:{region}:{account}:[a-z0-9]+/[A-Za-z0-9_-]+",
             "approved model gateway",
         )
+        manifest["crew_model_id"] = _matches(
+            dispatch.get("crew_model_id", ""), r"[A-Za-z0-9_.:-]{1,256}", "approved Crew model",
+        )
+    elif dispatch.get("crew_model_id"):
+        raise ValueError("Crew model requires the approved gateway")
     canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":"))
     manifest["manifest_sha256"] = hashlib.sha256(canonical.encode()).hexdigest()
     return manifest
@@ -129,7 +136,7 @@ def main() -> None:
               "customer_account_id", "environment", "region", "image_id", "image_revision",
               "template_revision", "instance_size", "workspace_disk_gb", "allowed_sizes", "max_disk_gb", "infra_sha256", "module_sha256", "private_subnet_id",
               "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
-              "deployment_id", "kms_key_arn", "dashboard_enabled", "run_table_arn", "gateway_execute_arn", "crew_profile_revision")
+              "deployment_id", "kms_key_arn", "dashboard_enabled", "run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id")
     dispatch = ({field: os.environ.get("DEV_BOX_" + field.upper(), "") for field in fields}
                 if arguments.from_env else json.loads(arguments.dispatch.read_text()))
     if arguments.from_env:

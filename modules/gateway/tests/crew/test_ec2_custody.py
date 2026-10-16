@@ -31,21 +31,26 @@ def host():
     )
 
 
-def test_ec2_custody_requires_configured_trust(monkeypatch, tmp_path):
+async def test_ec2_custody_requires_configured_trust(monkeypatch, tmp_path, host):
+    from types import SimpleNamespace
+
+    from src.crew import host_client_identity
+
+    monkeypatch.setattr(host_client_identity, "get_settings", lambda: SimpleNamespace(token_secret_key=""))
     monkeypatch.delenv("ADP_CREW_HOST_CA_FILE", raising=False)
     monkeypatch.delenv("ADP_CREW_HOST_CLIENT_CERT_FILE", raising=False)
     monkeypatch.delenv("ADP_CREW_HOST_CLIENT_KEY_FILE", raising=False)
     with pytest.raises(HTTPException) as missing:
-        handoff.crew_host_client()
+        await handoff.crew_host_client(host)
     assert missing.value.status_code == 503
     monkeypatch.setenv("ADP_CREW_HOST_CA_FILE", str(tmp_path / "untrusted.pem"))
     with pytest.raises(HTTPException) as missing_client:
-        handoff.crew_host_client()
+        await handoff.crew_host_client(host)
     assert missing_client.value.status_code == 503
     monkeypatch.setenv("ADP_CREW_HOST_CLIENT_CERT_FILE", str(tmp_path / "client.pem"))
     monkeypatch.setenv("ADP_CREW_HOST_CLIENT_KEY_FILE", str(tmp_path / "client-key.pem"))
     with pytest.raises(HTTPException) as absent:
-        handoff.crew_host_client()
+        await handoff.crew_host_client(host)
     assert absent.value.status_code == 503
 
 
@@ -54,6 +59,12 @@ async def test_ec2_custody_mints_through_private_https_only(host, monkeypatch):
     run_id = "00000000-0000-4000-8000-000000000001"
     monkeypatch.setattr(handoff, "active_crew_run", lambda *_args, **_kwargs: _run(run_id))
     monkeypatch.setattr(handoff, "sign_envelope", lambda **_kwargs: "signed-by-gateway")
+    delivered = []
+
+    async def deliver(owner, target, *, now):
+        delivered.append((owner, target, now))
+
+    monkeypatch.setattr(handoff, "deliver_model_token", deliver)
 
     def minted(request):
         captured.append(request)
@@ -66,14 +77,10 @@ async def test_ec2_custody_mints_through_private_https_only(host, monkeypatch):
             },
         )
 
-    monkeypatch.setattr(
-        handoff,
-        "crew_host_client",
-        lambda: httpx.AsyncClient(
-            transport=httpx.MockTransport(minted),
-            trust_env=False,
-        ),
-    )
+    async def mock_host_client(_target):
+        return httpx.AsyncClient(transport=httpx.MockTransport(minted), trust_env=False)
+
+    monkeypatch.setattr(handoff, "crew_host_client", mock_host_client)
     assert (
         await handoff.mint_crew_link(CrewOwner("tenant-a", "user-a"), host, now=int(datetime.now(UTC).timestamp())) == "minted_link_token_for_owner"
     )
@@ -81,13 +88,14 @@ async def test_ec2_custody_mints_through_private_https_only(host, monkeypatch):
     assert str(request.url) == "https://10.4.0.3:8443/mint"
     assert request.headers["x-adp-crew-signature"] == "signed-by-gateway"
     assert json.loads(request.content)["run_id"] == run_id
+    assert len(delivered) == 1 and delivered[0][1] is host
 
 
 @pytest.mark.parametrize("endpoint", ["http://10.4.0.3:8443", "https://10.4.0.3:5477", "https://203.0.113.1:8443", "https://127.0.0.1:8443"])
 async def test_ec2_custody_refuses_untrusted_network_endpoints(endpoint, host, monkeypatch):
     monkeypatch.setattr(handoff, "active_crew_run", lambda *_args, **_kwargs: _run("run-a"))
     monkeypatch.setattr(handoff, "sign_envelope", lambda **_kwargs: "signed-by-gateway")
-    monkeypatch.setattr(handoff, "crew_host_client", lambda: pytest.fail("never dial untrusted endpoint"))
+    monkeypatch.setattr(handoff, "crew_host_client", lambda _target: pytest.fail("never dial untrusted endpoint"))
     target = ResolvedCrewTarget(endpoint, host.lease.model_copy(update={"endpoint": endpoint}), "ready")
     with pytest.raises(HTTPException) as denied:
         await handoff.mint_crew_link(CrewOwner("tenant-a", "user-a"), target, now=int(datetime.now(UTC).timestamp()))
@@ -174,3 +182,66 @@ async def test_host_mint_binding_uses_attested_session_not_pod_owner_marker(host
         assert keys == []
     else:
         assert keys == [{"Key": {"event_id": "crew-lease#tenant-a#box-a#2", "arrived_at": "crew"}, "ConsistentRead": True}]
+
+
+async def test_current_host_certificate_is_pinned_before_any_http_request(host, tmp_path, monkeypatch):
+    import asyncio
+    import hashlib
+    import ssl
+    import subprocess
+
+    certificate, key = tmp_path / "box.pem", tmp_path / "box.key"
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-sha256",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=crew",
+            "-addext",
+            "subjectAltName=IP:10.4.0.3",
+            "-keyout",
+            str(key),
+            "-out",
+            str(certificate),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    fingerprint = hashlib.sha256(ssl.PEM_cert_to_DER_cert(certificate.read_text())).hexdigest()
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(str(certificate), str(key))
+
+    async def close_connection(_reader, writer):
+        writer.close()
+
+    server = await asyncio.start_server(close_connection, "127.0.0.1", 0, ssl=server_context)
+    port = server.sockets[0].getsockname()[1]
+    original_connect = asyncio.open_connection
+
+    async def local_connect(_host, _port, **kwargs):
+        return await original_connect("127.0.0.1", port, **kwargs)
+
+    monkeypatch.setattr(handoff.asyncio, "open_connection", local_connect)
+    monkeypatch.setenv("ADP_CREW_HOST_CLIENT_CERT_FILE", str(certificate))
+    monkeypatch.setenv("ADP_CREW_HOST_CLIENT_KEY_FILE", str(key))
+    try:
+        current = replace(host, host_fingerprint=fingerprint)
+        context = await handoff.crew_host_context(current)
+        assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+        reader, writer = await original_connect("127.0.0.1", port, ssl=context, server_hostname="10.4.0.3")
+        assert reader is not None
+        writer.close()
+        await writer.wait_closed()
+        with pytest.raises(HTTPException) as denied:
+            await handoff.crew_host_context(replace(current, host_fingerprint="f" * 64))
+        assert denied.value.status_code == 503
+    finally:
+        server.close()
+        await server.wait_closed()

@@ -1757,14 +1757,10 @@ def test_dashboard_cookie_is_bound_to_target_kind_and_box(dashboard, monkeypatch
         forwarded.append((request.url.host, request.headers.get("cookie")))
         return httpx.Response(200, json={"host": "current"})
 
-    monkeypatch.setattr(
-        dashboard_module,
-        "crew_host_client",
-        lambda: httpx.AsyncClient(
-            transport=httpx.MockTransport(host_gateway),
-            trust_env=False,
-        ),
-    )
+    async def mock_host_client(_target):
+        return httpx.AsyncClient(transport=httpx.MockTransport(host_gateway), trust_env=False)
+
+    monkeypatch.setattr(dashboard_module, "crew_host_client", mock_host_client)
     with TestClient(app, base_url="https://crew.example.test") as client:
         for cookie in (signed_cookie(), signed_cookie(generation=2), signed_cookie(target_kind="ec2-instance", target_ref="box-b")):
             response = client.get("/api/chat/slots", headers={"Cookie": cookie})
@@ -1792,6 +1788,7 @@ def test_ec2_owner_handoff_mints_and_forwards_through_current_host(dashboard, mo
     custody_requests = []
     forwarded = []
     signatures = []
+    deliveries = []
 
     class HostResolver:
         async def resolve(self, owner: CrewOwner, *, now: int):
@@ -1844,14 +1841,16 @@ def test_ec2_owner_handoff_mints_and_forwards_through_current_host(dashboard, mo
     monkeypatch.setattr(dashboard_module, "get_current_user", verified_user)
     monkeypatch.setattr(handoff_module, "active_crew_run", active_run)
     monkeypatch.setattr(handoff_module, "sign_envelope", sign)
-    monkeypatch.setattr(
-        handoff_module,
-        "crew_host_client",
-        lambda: httpx.AsyncClient(
-            transport=httpx.MockTransport(host),
-            trust_env=False,
-        ),
-    )
+
+    async def deliver(owner, target, *, now):
+        deliveries.append((owner, target))
+
+    monkeypatch.setattr(handoff_module, "deliver_model_token", deliver)
+
+    async def mock_host_client(_target):
+        return httpx.AsyncClient(transport=httpx.MockTransport(host), trust_env=False)
+
+    monkeypatch.setattr(handoff_module, "crew_host_client", mock_host_client)
     monkeypatch.setattr(dashboard_module, "crew_host_client", handoff_module.crew_host_client)
 
     with TestClient(app, base_url="https://crew.example.test") as client:
@@ -1872,6 +1871,7 @@ def test_ec2_owner_handoff_mints_and_forwards_through_current_host(dashboard, mo
     assert [owner.user_id for owner in resolved] == ["user-b", "user-a", "user-a"]
     assert not upstream
     assert len(custody_requests) == 1 and custody_requests[0].url.path == "/mint"
+    assert len(deliveries) == 1 and deliveries[0][0] == CrewOwner("tenant-a", "user-a")
     assert custody_requests[0].headers["x-adp-crew-signature"] == "signed-by-gateway"
     body = json.loads(custody_requests[0].content)
     assert (body["run_id"], body["lease_generation"], body["user_id"]) == (run_id, 2, "user-a")
@@ -1917,7 +1917,11 @@ def test_ec2_websocket_uses_pinned_host_tls_and_owner_ticket(dashboard, monkeypa
 
     host_app.dependency_overrides[get_target_resolver] = lambda: HostResolver()
     monkeypatch.setattr(websocket_module, "crew_connection_registry", Registry)
-    monkeypatch.setattr(websocket_module, "crew_host_context", lambda: tls_context)
+
+    async def mock_tls(_target):
+        return tls_context
+
+    monkeypatch.setattr(websocket_module, "crew_host_context", mock_tls)
     monkeypatch.setattr(websocket_module, "crew_websocket_connect", connect)
     with TestClient(app, base_url="https://crew.example.test") as client:
         with client.websocket_connect(
@@ -1934,7 +1938,7 @@ def test_ec2_websocket_uses_pinned_host_tls_and_owner_ticket(dashboard, monkeypa
     assert kwargs["host"] == "10.4.0.3" and kwargs["port"] == 8443
     assert kwargs["ssl"] is tls_context and kwargs["server_hostname"] == "10.4.0.3"
 
-    def missing_trust():
+    async def missing_trust(_target):
         raise HTTPException(503, detail={"error": "crew_host_trust_unavailable"})
 
     monkeypatch.setattr(websocket_module, "crew_host_context", missing_trust)

@@ -16,7 +16,8 @@ from src.crew.inventory import CrewExecutorInventory
 from src.crew.proxy import current_crew_owner, get_target_resolver, router
 from src.crew.targets import CrewLeaseFencedError, CrewOwner, CrewTargetPolicy, EksPodTarget, ResolvedCrewTarget
 from src.shared.database import get_db
-from src.shared.models.crew_executor import CrewExecutor
+from src.shared.models.crew_executor import CrewExecutor, CrewOwnerGeneration
+from src.shared.models.dev_box import DevBox
 from src.shared.schemas.auth import TokenContext
 
 
@@ -35,6 +36,8 @@ async def target(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'target.sqlite'}")
     async with engine.begin() as connection:
         await connection.run_sync(CrewExecutor.__table__.create)
+        await connection.run_sync(CrewOwnerGeneration.__table__.create)
+        await connection.run_sync(DevBox.__table__.create)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     table = LeaseTable()
     resolver = EksPodTarget(CrewExecutorInventory(factory), table)
@@ -150,10 +153,16 @@ async def test_fenced_lease_returns_proxy_409(target):
 async def test_end_fences_current_generation_and_not_replacement(target):
     resolver, owner, _, factory = target
     assert await resolver.end(owner, generation=2) is False
+    async with factory() as session:
+        assert (await session.get(CrewOwnerGeneration, (owner.tenant_id, owner.user_id))).generation == 1
     assert await resolver.end(owner, generation=1) is True
     async with factory() as session:
         row = await session.scalar(select(CrewExecutor).where(CrewExecutor.tenant_id == owner.tenant_id))
         assert row.state == "ending" and row.lease_generation is None and row.lease_expires_at is None
+        assert (await session.get(CrewOwnerGeneration, (owner.tenant_id, owner.user_id))).generation == 2
+    assert await resolver.end(owner, generation=1) is False
+    async with factory() as session:
+        assert (await session.get(CrewOwnerGeneration, (owner.tenant_id, owner.user_id))).generation == 2
     with pytest.raises(CrewLeaseFencedError):
         await resolver.resolve(owner, now=100)
 

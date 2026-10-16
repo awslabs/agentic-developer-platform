@@ -7,16 +7,19 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import boto3
 import pytest
+from boto3.dynamodb.conditions import Key
 from moto import mock_aws
 from sqlalchemy import func, select
 
 from src.agentauth.chat_crew_run import CrewRunStore
+from src.shared.models.crew_checkpoint import CrewCheckpoint
 from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxDevice, DevBoxInstance
 from src.shared.models.organization import Organization
@@ -31,10 +34,442 @@ from controller.identity import (  # noqa: E402
     deliver_sealed_enrollment,
     reconcile_enrollment,
     reconcile_expired_host_key,
+    reconcile_host_fingerprint,
     reconcile_host_key,
+    reconcile_host_readiness,
     renew_host_run,
 )
 from image.write_enrollment import generate_key  # noqa: E402
+
+
+@pytest.fixture
+async def pending_host(approved, run_store):
+    factory, approval, _ = approved
+    async with factory.kw["bind"].begin() as connection:
+        await connection.run_sync(CrewCheckpoint.__table__.create, checkfirst=True)
+    now = int(time.time())
+    run_id = run_store.mint(
+        tenant_id="one",
+        user_id="alice",
+        session_id="host-box",
+        lease_generation=1,
+        lease_expires_at=now + 300,
+        target_kind="ec2-instance",
+        target_ref="i-0123456789abcdef0",
+        deployment_id="test-deployment",
+        provisioning=True,
+        now=now,
+    )
+    async with factory.begin() as db:
+        box = await db.get(DevBox, "host-box")
+        box.auth_readiness = "pending"
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.image_ref = "ami-approved"
+        instance.private_address = "10.4.0.3"
+        instance.certificate_fingerprint = "a" * 64
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        device.enrollment_consumed_at = datetime.now(UTC)
+        db.add(
+            DevBoxAccessSession(
+                box_id=box.id,
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=1,
+                device_id=device.id,
+                provider_session_ref=run_id,
+                expires_at=datetime.now(UTC) + timedelta(minutes=5),
+            )
+        )
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+        executor.owner_key = "a" * 52
+        executor.target_kind = "ec2-instance"
+        executor.state = "provisioning"
+        executor.dev_box_id = box.id
+        executor.latest_verified_checkpoint_id = "verified-one"
+        await db.flush()
+        db.add(
+            CrewCheckpoint(
+                id="verified-one",
+                executor_id=executor.id,
+                tenant_id="one",
+                user_id="alice",
+                owner_key="a" * 52,
+                target_kind="eks-pod",
+                generation=1,
+                sequence=7,
+                idempotency_key="prior",
+                status="verified",
+                manifest_sha256="b" * 64,
+                manifest_version_id="v7",
+                crew_version="0.8.0",
+                archive_bucket="fixture-bucket",
+                archive_key=f"crew-checkpoints/{'a' * 52}/verified-one/archive",
+                archive_version_id="v7",
+                archive_sha256="c" * 64,
+                archive_size=100,
+                manifest_bucket="fixture-bucket",
+                manifest_key=f"crew-checkpoints/{'a' * 52}/verified-one/manifest",
+                manifest_size=50,
+            )
+        )
+    return factory, run_store, run_id
+
+
+@pytest.mark.asyncio
+async def test_current_instance_discovers_only_its_provisioning_run_without_ssm(pending_host, monkeypatch):
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, run_id = pending_host
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    monkeypatch.setattr(routes, "gateway_client_identity", lambda: SimpleNamespace(certificate="public-cert", fingerprint="f" * 64))
+
+    async def public_keys():
+        return JSONResponse({"keys": {"test": "public-key"}})
+
+    monkeypatch.setattr(routes, "model_policy_keys", public_keys)
+    caller = {"arn": "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"}
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: caller["arn"])
+    request = Request({"type": "http", "method": "POST", "path": "/agent/crew/host-restore/context", "headers": []})
+    identity = worker_context()
+    identity.requires_host_identity = True
+    store = CrewCheckpointStore(factory)
+    response = await routes.host_restore_context(request, identity, store)
+    result = json.loads(response.body)
+    assert response.headers["cache-control"] == "no-store"
+    assert result.pop("lease_expires_at") > int(time.time())
+    assert result == {
+        "run_id": run_id,
+        "tenant_id": "one",
+        "user_id": "alice",
+        "box_id": "host-box",
+        "instance_ref": "i-0123456789abcdef0",
+        "private_ip": "10.4.0.3",
+        "lease_generation": 1,
+        "checkpoint_id": "verified-one",
+        "manifest_sha256": "b" * 64,
+        "restore_manifest_version": 7,
+        "deployment_id": "test-deployment",
+        "client_certificate": "public-cert",
+        "gateway_fingerprint": "f" * 64,
+        "verification_keys": {"test": "public-key"},
+    }
+    assert "restore_token" not in result and "private_key" not in result
+    caller["arn"] = "arn:aws:sts::000000000000:assumed-role/other/i-0123456789abcdef0"
+    with pytest.raises(HTTPException) as wrong_role:
+        await routes.host_restore_context(request, identity, store)
+    assert wrong_role.value.status_code == 403
+    caller["arn"] = "arn:aws:sts::000000000000:assumed-role/guest/i-aaaaaaaaaaaaaaaaa"
+    with pytest.raises(HTTPException) as wrong_instance:
+        await routes.host_restore_context(request, identity, store)
+    assert wrong_instance.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_mounted_host_context_requires_verified_iam_caller(pending_host, monkeypatch):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from starlette.responses import JSONResponse
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, run_id = pending_host
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    monkeypatch.setattr(routes, "gateway_client_identity", lambda: SimpleNamespace(certificate="public-cert", fingerprint="f" * 64))
+
+    async def public_keys():
+        return JSONResponse({"keys": {"test": "public-key"}})
+
+    monkeypatch.setattr(routes, "model_policy_keys", public_keys)
+    caller = {"arn": "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"}
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: caller["arn"])
+    identity = worker_context()
+    identity.requires_host_identity = True
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.enabled] = lambda: None
+    app.dependency_overrides[routes.get_store] = lambda: CrewCheckpointStore(factory)
+    app.dependency_overrides[routes.get_token_context] = lambda: identity
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        admitted = await client.post("/agent/crew/host-restore/context")
+        assert admitted.status_code == 200
+        assert admitted.json()["run_id"] == run_id
+        caller["arn"] = None
+        denied = await client.post("/agent/crew/host-restore/context")
+        assert denied.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retire", ["generation", "access", "executor"])
+async def test_retired_host_cannot_discover_run(pending_host, monkeypatch, retire):
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_store import CrewCheckpointStore
+
+    factory, run_store, _ = pending_host
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0")
+    async with factory.begin() as db:
+        if retire == "generation":
+            box = await db.get(DevBox, "host-box")
+            box.machine_generation = 2
+        elif retire == "access":
+            access = await db.scalar(select(DevBoxAccessSession))
+            access.terminated_at = datetime.now(UTC)
+        else:
+            executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+            executor.generation = 2
+    request = Request({"type": "http", "method": "POST", "path": "/agent/crew/host-restore/context", "headers": []})
+    identity = worker_context()
+    identity.requires_host_identity = True
+    with pytest.raises(HTTPException) as denied:
+        await routes.host_restore_context(request, identity, CrewCheckpointStore(factory))
+    assert denied.value.status_code in (403, 409)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "proof,stale",
+    [
+        ("crew-profile-ok\ncrew-ready-ok\n", None),
+        ("crew-profile-ok\ncrew-bootstrap-ok\ncrew-ready-ok\n", None),
+        ("", None),
+        ("crew-profile-ok\ncrew-ready-ok\n", "box"),
+        ("crew-profile-ok\ncrew-ready-ok\n", "executor"),
+    ],
+)
+async def test_controller_promotes_only_verified_current_host_readback(pending_host, proof, stale):
+    from controller.launch import LaunchTemplate
+
+    factory, run_store, run_id = pending_host
+
+    class Owned(Instance):
+        def describe_instances(self, **kwargs):
+            data = super().describe_instances(**kwargs)
+            data["Reservations"][0]["Instances"][0]["PrivateIpAddress"] = "10.4.0.3"
+            return data
+
+    class Proof:
+        def send_command(self, **kwargs):
+            assert kwargs["CloudWatchOutputConfig"] == {"CloudWatchOutputEnabled": False}
+            shell = kwargs["Parameters"]["commands"][0]
+            assert subprocess.run(["bash", "-n", "-c", shell], capture_output=True).returncode == 0
+            assert run_id not in shell and "--gateway-arn" in shell and "--model-id" in shell
+            assert "crew-host-bootstrap.js" in shell and "test -e /run/adp/crew-ready ||" in shell
+            command = shlex.split(shell)
+            scope = json.loads(command[-1])
+            assert scope["run_id_sha256"] == hashlib.sha256(run_id.encode()).hexdigest()
+            assert scope["restore_manifest_version"] == 7
+            assert scope["manifest_sha256"] == "b" * 64 and scope["lease_generation"] == 1
+            return {"Command": {"CommandId": "ready-readback"}}
+
+        def get_command_invocation(self, **kwargs):
+            assert kwargs == {"CommandId": "ready-readback", "InstanceId": "i-0123456789abcdef0"}
+            if stale:
+                import asyncio
+
+                async def retire():
+                    async with factory.begin() as db:
+                        if stale == "box":
+                            box = await db.get(DevBox, "host-box")
+                            box.machine_generation = 2
+                        else:
+                            executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.user_id == "alice"))
+                            executor.generation = 2
+
+                asyncio.run(retire())
+            return {"Status": "Success", "StandardOutputContent": proof}
+
+    template = LaunchTemplate(
+        "lt-example",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev",
+        crew_model_id="us.anthropic.example-v1:0",
+    )
+    is_ready = proof in ("crew-profile-ok\ncrew-ready-ok\n", "crew-profile-ok\ncrew-bootstrap-ok\ncrew-ready-ok\n") and not stale
+    assert (
+        await reconcile_host_readiness(
+            factory,
+            Owned(image_id="ami-approved"),
+            Proof(),
+            run_store,
+            (await _host_instance_id(factory)),
+            launch_template=template,
+        )
+        is is_ready
+    )
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        assert (box.auth_readiness == "ready") is is_ready
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verified", [False, True])
+async def test_authenticated_host_restore_readback_precedes_owner_lease(pending_host, monkeypatch, verified):
+    from controller.launch import LaunchTemplate
+
+    from src.crew.inventory import CrewExecutorInventory
+    from src.crew.targets import CrewLeaseFencedError, CrewOwner, OwnerTargetResolver
+
+    factory, run_store, run_id = pending_host
+    table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName="bootstrap-lease-fixture",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
+    )
+    monkeypatch.setattr("src.crew.host_lease.current_crew_store", lambda: run_store)
+    monkeypatch.setattr("src.orchestration.intake_wiring._get_context_table", lambda: table)
+    owner = CrewOwner("one", "alice")
+    resolver = OwnerTargetResolver(CrewExecutorInventory(factory), table, deployment_id="test-deployment")
+    with pytest.raises(CrewLeaseFencedError):
+        await resolver.resolve(owner, now=int(time.time()))
+
+    class Owned(Instance):
+        def describe_instances(self, **arguments):
+            data = super().describe_instances(**arguments)
+            data["Reservations"][0]["Instances"][0]["PrivateIpAddress"] = "10.4.0.3"
+            return data
+
+    class Readback:
+        def send_command(self, **arguments):
+            command = arguments["Parameters"]["commands"][0]
+            assert "crew-host-bootstrap.js" in command and "--gateway-arn" in command
+            assert run_id not in command
+            assert json.loads(shlex.split(command)[-1])["run_id_sha256"] == hashlib.sha256(run_id.encode()).hexdigest()
+            assert subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode == 0
+            return {"Command": {"CommandId": "restore-readback"}}
+
+        def get_command_invocation(self, **_arguments):
+            return {
+                "Status": "Success" if verified else "Failed",
+                "StandardOutputContent": "crew-profile-ok\ncrew-bootstrap-ok\ncrew-ready-ok\n" if verified else "",
+            }
+
+    template = LaunchTemplate(
+        "lt-example",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev",
+        crew_model_id="us.anthropic.example-v1:0",
+    )
+    result = await reconcile_host_readiness(
+        factory, Owned(image_id="ami-approved"), Readback(), run_store, await _host_instance_id(factory), launch_template=template
+    )
+    assert result is verified
+    if verified:
+        target = await resolver.resolve(owner, now=int(time.time()))
+        assert target.host_run_id == run_id and target.lease.generation == 1
+        assert run_store.read_run(run_id)["status"] == "active"
+    else:
+        with pytest.raises(CrewLeaseFencedError):
+            await resolver.resolve(owner, now=int(time.time()))
+        assert run_store.read_run(run_id)["status"] == "provisioning"
+    async with factory() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+        assert await db.scalar(select(func.count(CrewExecutor.id))) == 1
+
+
+async def _host_instance_id(factory):
+    async with factory() as db:
+        return await db.scalar(select(DevBoxInstance.id))
+
+
+@pytest.mark.asyncio
+async def test_provisioning_host_receives_only_its_pinned_restore_grant(pending_host, monkeypatch):
+    from fastapi import FastAPI, HTTPException
+    from httpx import ASGITransport, AsyncClient
+    from starlette.requests import Request
+
+    from src.crew import checkpoint_routes as routes
+    from src.crew.checkpoint_objects import VersionedCheckpointObjects
+    from src.crew.checkpoint_store import CrewCheckpointStore
+    from tests.crew.test_checkpoint_objects import S3Fixture
+
+    factory, run_store, run_id = pending_host
+    monkeypatch.setattr(routes, "current_crew_store", lambda: run_store)
+    caller = {"arn": "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"}
+    monkeypatch.setattr(routes, "verified_caller_identity", lambda _request: caller["arn"])
+    request = Request({"type": "http", "method": "POST", "path": "/agent/crew/host-restore/grant", "headers": [(b"x-agent-runid", run_id.encode())]})
+    context = worker_context()
+    context.requires_host_identity = True
+    store = CrewCheckpointStore(factory)
+    storage = VersionedCheckpointObjects(S3Fixture(), "fixture-bucket")
+    body = routes.HostRestoreGrant(checkpoint_id="verified-one")
+
+    caller["arn"] = "arn:aws:sts::000000000000:assumed-role/guest/i-aaaaaaaaaaaaaaaaa"
+    with pytest.raises(HTTPException) as foreign:
+        await routes.host_restore_grant(request, body, context, store, storage)
+    assert foreign.value.status_code == 403
+    caller["arn"] = "arn:aws:sts::000000000000:assumed-role/other/i-0123456789abcdef0"
+    with pytest.raises(HTTPException) as wrong_role:
+        await routes.host_restore_grant(request, body, context, store, storage)
+    assert wrong_role.value.status_code == 403
+    async with factory() as db:
+        assert (await db.get(CrewCheckpoint, "verified-one")).restore_pins == 0
+    caller["arn"] = "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"
+    granted = await routes.host_restore_grant(request, body, context, store, storage)
+    grant = json.loads(granted.body)
+    assert granted.headers["cache-control"] == "no-store"
+    assert grant["manifest_version"] == 7
+    assert grant["objects"]["manifest"]["version_id"] == "v7"
+    async with factory() as db:
+        assert (await db.get(CrewCheckpoint, "verified-one")).restore_pins == 1
+    with pytest.raises(HTTPException) as replay:
+        await routes.host_restore_grant(request, body, context, store, storage)
+    assert replay.value.status_code == 409
+    with pytest.raises(HTTPException) as wrong_token:
+        await routes.host_restore_release(request, routes.HostRestoreRelease(checkpoint_id="verified-one", restore_token="x" * 40), context, store)
+    assert wrong_token.value.status_code == 404
+    released = await routes.host_restore_release(
+        request, routes.HostRestoreRelease(checkpoint_id="verified-one", restore_token=grant["restore_token"]), context, store
+    )
+    assert json.loads(released.body)["status"] == "released"
+    async with factory() as db:
+        assert (await db.get(CrewCheckpoint, "verified-one")).restore_pins == 0
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.enabled] = lambda: None
+    app.dependency_overrides[routes.get_token_context] = lambda: context
+    app.dependency_overrides[routes.get_store] = lambda: store
+    app.dependency_overrides[routes.get_objects] = lambda: storage
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://gateway.fixture") as client:
+        mounted = await client.post("/agent/crew/host-restore/grant", headers={"X-Agent-RunId": run_id}, json={"checkpoint_id": "verified-one"})
+        assert mounted.status_code == 200
+        mounted_release = await client.post(
+            "/agent/crew/host-restore/release",
+            headers={"X-Agent-RunId": run_id},
+            json={
+                "checkpoint_id": "verified-one",
+                "restore_token": mounted.json()["restore_token"],
+            },
+        )
+        assert mounted_release.status_code == 200
+    async with factory.begin() as db:
+        box = await db.get(DevBox, "host-box")
+        box.machine_generation = 2
+    with pytest.raises(HTTPException) as retired:
+        await routes.host_restore_grant(request, body, context, store, storage)
+    assert retired.value.status_code == 409
+    async with factory() as db:
+        assert (await db.get(CrewCheckpoint, "verified-one")).restore_pins == 0
 
 
 class Instance:
@@ -847,6 +1282,41 @@ async def active_host(approved, run_store, monkeypatch):
     return factory, run_store, run_id
 
 
+async def prepare_host_model_token(monkeypatch, store, run_id):
+    from src.crew.model_token import mint_model_token
+    from src.crew.targets import CrewLease, CrewOwner, ResolvedCrewTarget
+
+    row = store.read_run(run_id)
+    owner = CrewOwner(row["tenant_id"], row["user_id"])
+    endpoint = "https://10.4.0.3:8443"
+    target = ResolvedCrewTarget(
+        endpoint,
+        CrewLease(
+            tenant_id=owner.tenant_id,
+            user_id=owner.user_id,
+            target_kind="ec2-instance",
+            target_ref=row["session_id"],
+            generation=int(row["lease_generation"]),
+            expires_at=int(row["lease_expires_at"]),
+            endpoint=endpoint,
+        ),
+        "ready",
+        host_run_id=run_id,
+        host_instance_ref=row["target_ref"],
+        host_fingerprint="a" * 64,
+    )
+
+    async def resolve(selected_owner, *, now):
+        assert selected_owner == owner
+        return target
+
+    monkeypatch.setattr("src.crew.proxy.get_target_resolver", lambda: SimpleNamespace(resolve=resolve))
+    monkeypatch.setattr("src.crew.handoff.current_crew_store", lambda: store)
+    monkeypatch.setattr("src.agentauth.chat_crew_run.current_crew_store", lambda: store)
+    monkeypatch.setattr("src.crew.model_token._secret", lambda: b"fictional-test-signing-key")
+    return await mint_model_token(owner, target, now=int(time.time())), owner, target
+
+
 def worker_context():
     from src.shared.schemas.auth import TokenContext
 
@@ -1337,7 +1807,7 @@ async def test_registered_guest_cannot_select_a_foreign_non_host_run(active_host
                 except BedrockRoutingIdentityError as exc:
                     raise HTTPException(403, "Run not authorized") from exc
             routed.append(owner)
-            return {"content": [{"text": "reply"}]}
+            return {"content": [{"text": "reply"}], "usage": {"input_tokens": 1, "output_tokens": 1}}
 
     app = FastAPI()
     app.add_middleware(TokenContextMiddleware)
@@ -1366,7 +1836,8 @@ async def test_registered_guest_cannot_select_a_foreign_non_host_run(active_host
         UpdateExpression="SET host_role_arn = :role",
         ExpressionAttributeValues={":role": entry["role_arn"]},
     )
-    own = http.post("/model/approved-model/invoke", headers={**headers, "X-Agent-RunId": host_run_id}, json={})
+    token, _, _ = await prepare_host_model_token(monkeypatch, store, host_run_id)
+    own = http.post("/model/approved-model/invoke", headers={**headers, "X-Agent-RunId": host_run_id, "X-Adp-Crew-Model-Token": token}, json={})
     assert own.status_code == (200 if guest_state == "active" else 403), own.text
     assert routed == (["alice"] if guest_state == "active" else [])
     routed.clear()
@@ -1506,14 +1977,23 @@ async def test_host_model_route_requires_its_verified_instance_and_scrubs_audit(
     from fastapi import FastAPI, Request
     from fastapi.testclient import TestClient
 
+    from src.crew.proxy import router as crew_router
     from src.proxy.bedrock_principal import BedrockRoutingIdentityError, resolve_routing_principal
     from src.proxy.routes import get_proxy_service, get_token_context, router
 
-    factory, _, run_id = active_host
+    factory, store, run_id = active_host
+    token, owner, target = await prepare_host_model_token(monkeypatch, store, run_id)
     caller = [None]
     monkeypatch.setattr("src.auth.caller_provenance.verified_caller_identity", lambda _request: caller[0])
     app = FastAPI()
     app.include_router(router)
+    app.include_router(crew_router)
+    delivered = []
+
+    async def deliver(selected_owner, selected_target, *, now):
+        delivered.append((selected_owner, selected_target))
+
+    monkeypatch.setattr("src.crew.handoff.deliver_model_token", deliver)
     calls = []
     logs = []
 
@@ -1528,7 +2008,7 @@ async def test_host_model_route_requires_its_verified_instance_and_scrubs_audit(
             async with factory() as db:
                 assert (await resolve_routing_principal(db, identity, agent_run_id=agent_run_id))[1] == "alice"
             calls.append((model_id, body))
-            return {"content": [{"text": "reply"}]}
+            return {"content": [{"text": "reply"}], "usage": {"input_tokens": 2, "output_tokens": 1}}
 
     app.dependency_overrides[get_token_context] = authenticated
     app.dependency_overrides[get_proxy_service] = Service
@@ -1540,7 +2020,7 @@ async def test_host_model_route_requires_its_verified_instance_and_scrubs_audit(
     monkeypatch.setattr("src.proxy.routes.get_chat_logging_service", Audit)
     http = TestClient(app)
     request = {"messages": [{"role": "user", "content": "test"}]}
-    headers = {"X-Agent-RunId": run_id, "Authorization": "sensitive-signature"}
+    headers = {"X-Agent-RunId": run_id, "Authorization": "sensitive-signature", "X-Adp-Crew-Model-Token": token}
     for actor in (
         None,
         "arn:aws:sts::000000000000:assumed-role/guest/i-11111111111111111",
@@ -1550,18 +2030,23 @@ async def test_host_model_route_requires_its_verified_instance_and_scrubs_audit(
         caller[0] = actor
         refused = http.post("/model/approved-model/invoke", json=request, headers=headers)
         assert refused.status_code == 403, refused.text
+        assert http.post("/crew/model-token/refresh", headers=headers).status_code == 403
         assert run_id not in refused.text and "i-0123456789abcdef0" not in refused.text
     assert not calls and not logs
 
     caller[0] = "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"
+    assert http.post("/crew/model-token/refresh", headers=headers).status_code == 204
+    assert delivered == [(owner, target)]
     permitted = http.post("/model/approved-model/invoke", json=request, headers=headers)
     assert permitted.status_code == 200, permitted.text
     assert calls == [("approved-model", request)]
+    receipts = store.table.query(KeyConditionExpression=Key("event_id").eq(f"crew-model#{run_id}"))["Items"]
+    assert len(receipts) == 1 and receipts[0]["status"] == "confirmed"
     assert len(logs) == 1
     assert logs[0]["headers"] is None
     assert logs[0]["request_body"] == logs[0]["response_body"] == {}
     assert run_id not in str(logs[0]) and "sensitive-signature" not in str(logs[0])
-    assert run_id not in caplog.text and "sensitive-signature" not in caplog.text
+    assert run_id not in caplog.text and "sensitive-signature" not in caplog.text and token not in caplog.text
 
     async with factory() as db:
         wrong = worker_context()
@@ -1569,6 +2054,77 @@ async def test_host_model_route_requires_its_verified_instance_and_scrubs_audit(
         with pytest.raises(BedrockRoutingIdentityError) as refused:
             await resolve_routing_principal(db, wrong, agent_run_id=run_id)
         assert refused.value.details["reason"] == "host_fenced"
+
+    store.revoke_for_lease(
+        tenant_id=owner.tenant_id, session_id=target.lease.target_ref, lease_generation=target.lease.generation, expected_run_id=run_id
+    )
+    denied = http.post("/model/approved-model/invoke", json=request, headers=headers)
+    assert denied.status_code in (401, 403, 409)
+    assert http.post("/crew/model-token/refresh", headers=headers).status_code in (401, 403, 409)
+    assert delivered == [(owner, target)]
+    assert calls == [("approved-model", request)]
+    assert len(store.table.query(KeyConditionExpression=Key("event_id").eq(f"crew-model#{run_id}"))["Items"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_signed_current_host_reports_assistant_heartbeat_and_consolidation(active_host, monkeypatch):
+    import asyncio
+
+    from fastapi import FastAPI, Request
+    from fastapi.testclient import TestClient
+
+    from src.crew.proxy import get_token_context
+    from src.crew.proxy import router as crew_router
+
+    factory, store, run_id = active_host
+    model_token, owner, target = await prepare_host_model_token(monkeypatch, store, run_id)
+    async with factory.begin() as db:
+        box = await db.get(DevBox, "host-box")
+        box.auth_readiness = "ready"
+        instance = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.box_id == box.id))
+        instance.observed_state = "running"
+    monkeypatch.setattr("src.crew.proxy.get_session_factory", lambda: factory)
+    monkeypatch.setattr("src.crew.handoff.deliver_model_token", lambda *_args, **_kwargs: asyncio.sleep(0))
+    caller = [None]
+    monkeypatch.setattr("src.auth.caller_provenance.verified_caller_identity", lambda _request: caller[0])
+    app = FastAPI()
+    app.include_router(crew_router)
+
+    async def authenticated(request: Request):
+        request.state.token_context = worker_context()
+        request.state.token_context._dev_box_instance_id = None
+        request.state.token_context._dev_box_role_arn = None
+        return request.state.token_context
+
+    app.dependency_overrides[get_token_context] = authenticated
+    http = TestClient(app)
+    headers = {"X-Agent-RunId": run_id, "Authorization": "fictional-signature"}
+    path = "/crew/model-token/refresh"
+    busy = {"busy": True, "consolidation_complete": False}
+    assert http.post(path, json=busy, headers=headers).status_code == 403
+    headers["X-Adp-Crew-Model-Token"] = model_token
+    caller[0] = "arn:aws:sts::000000000000:assumed-role/other/i-0123456789abcdef0"
+    assert http.post(path, json=busy, headers=headers).status_code == 403
+    caller[0] = "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"
+    assert http.post(path, json=busy, headers={"X-Agent-RunId": run_id, "Authorization": "fictional-signature"}).status_code == 401
+    assert http.post(path, json={"busy": True, "consolidation_complete": True}, headers=headers).status_code == 422
+    assert http.post(path, json=busy, headers=headers).status_code == 204
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        assert box.assistant_activity_at and box.assistant_busy_until_at
+        assert box.assistant_consolidated_at is None
+        assert box.last_activity_at is None or box.last_activity_at < box.assistant_activity_at
+    assert http.post(path, json={"busy": False, "consolidation_complete": True}, headers=headers).status_code == 204
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        assert box.assistant_consolidated_at and box.assistant_busy_until_at is None
+    store.revoke_for_lease(
+        tenant_id=owner.tenant_id, session_id=target.lease.target_ref, lease_generation=target.lease.generation, expected_run_id=run_id
+    )
+    assert http.post(path, json=busy, headers=headers).status_code in (401, 403, 409)
+    async with factory() as db:
+        box = await db.get(DevBox, "host-box")
+        assert box.assistant_consolidated_at and box.assistant_busy_until_at is None
 
 
 @pytest.mark.asyncio
@@ -1633,12 +2189,14 @@ async def test_existing_ec2_harness_checks_mounted_host_identity_and_fencing(app
         async def invoke_model(self, _model_id, _body, identity, *, agent_run_id, **_kwargs):
             async with factory() as db:
                 principal, human = await resolve_routing_principal(db, identity, agent_run_id=agent_run_id)
-            return {"root_human_id": human, "tenant_id": principal.org_id}
+            return {"root_human_id": human, "tenant_id": principal.org_id, "usage": {"input_tokens": 1, "output_tokens": 1}}
 
     app.dependency_overrides[get_token_context] = authenticated
     app.dependency_overrides[get_proxy_service] = Model
     monkeypatch.setattr("src.proxy.routes.get_chat_logging_service", lambda: type("Audit", (), {"log_chat_async": lambda *_args, **_kwargs: None})())
     model = TestClient(app)
+
+    model_token = [None]
 
     class Probe:
         def public_key_digest(self, _actor, _box_id):
@@ -1646,7 +2204,9 @@ async def test_existing_ec2_harness_checks_mounted_host_identity_and_fencing(app
 
         def attest(self, _actor, _box_id, device_id, challenge):
             digest = hashlib.sha256(challenge.encode()).hexdigest()
-            return asyncio.run(reconcile_enrollment(factory, Instance(), InstanceProof(challenge_digest=digest), run_store, device_id))
+            result = asyncio.run(reconcile_enrollment(factory, Instance(), InstanceProof(challenge_digest=digest), run_store, device_id))
+            model_token[0], _, _ = asyncio.run(prepare_host_model_token(monkeypatch, run_store, result))
+            return result
 
         def invoke(self, _actor, _box_id, run_id, variant):
             caller[0] = "arn:aws:sts::000000000000:assumed-role/guest/i-0123456789abcdef0"
@@ -1661,7 +2221,7 @@ async def test_existing_ec2_harness_checks_mounted_host_identity_and_fencing(app
                 return 403, {}
             elif variant == "other_route":
                 path = "/bedrock/invoke"
-            response = model.post(path, json={"messages": []}, headers={"X-Agent-RunId": run_id})
+            response = model.post(path, json={"messages": []}, headers={"X-Agent-RunId": run_id, "X-Adp-Crew-Model-Token": model_token[0]})
             return response.status_code, response.json()
 
     probe = Probe()
@@ -1875,8 +2435,10 @@ def test_installed_profile_readback_checks_source_and_required_services(tmp_path
     (prefix / "current").symlink_to("crew-r1")
     (revision / "profile.json").write_text(json.dumps({"revision": "crew-r1", "source_revision": "a" * 40}))
     (revision / "venv/bin/kirocrew").touch()
+    (prefix / "renew_crew_host.py").touch()
     (revision / "host/crew-host-dashboard.js").touch()
     (revision / "host/crew-host-model.js").touch()
+    (revision / "host/crew-host-bootstrap.js").touch()
     for name in ("adp-crew.service", "adp-crew-host.service"):
         (unit_dir / name).touch()
     command = crew_profile_command("crew-r1", "a" * 40).replace("/opt/adp/crew", str(prefix)).replace("/etc/systemd/system", str(unit_dir))
@@ -1941,6 +2503,61 @@ async def test_pinned_host_run_renewal_requires_installed_profile(active_host):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("successful", [False, True])
+async def test_renewed_current_host_extends_local_authority_only_after_scoped_readback(active_host, successful):
+    from controller.launch import LaunchTemplate
+
+    factory, store, run_id = active_host
+    async with factory.begin() as db:
+        session = await db.scalar(select(DevBoxAccessSession))
+        session.expires_at = datetime.now(UTC) + timedelta(seconds=40)
+        session_id = session.id
+        old_expiry = session.expires_at.replace(tzinfo=None)
+        instance = await db.get(DevBoxInstance, (await db.get(DevBoxDevice, session.device_id)).instance_id)
+        instance.image_ref = "ami-approved"
+
+    class RenewalProof(InstanceProof):
+        renewal_command = None
+
+        def send_command(self, **arguments):
+            command = arguments["Parameters"]["commands"][0]
+            if "renew_crew_host.py" not in command:
+                return super().send_command(**arguments)
+            self.renewal_command = command
+            assert run_id not in command
+            assert hashlib.sha256(run_id.encode()).hexdigest() in command
+            assert "--generation 1" in command and "--expires-at" in command
+            assert subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode == 0
+            return {"Command": {"CommandId": "lease-renewal"}}
+
+        def get_command_invocation(self, **arguments):
+            if arguments["CommandId"] != "lease-renewal":
+                return super().get_command_invocation(**arguments)
+            return {
+                "Status": "Success" if successful else "Failed",
+                "StandardOutputContent": "crew-profile-ok\ncrew-lease-ok\n" if successful else "",
+            }
+
+    witness = RenewalProof(challenge_digest=await _stored_challenge_digest(factory), profile_proof="crew-profile-ok\ncrew-key-ok\n")
+    template = LaunchTemplate(
+        "lt-example",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev",
+        crew_model_id="us.anthropic.example-v1:0",
+    )
+    assert await renew_host_run(factory, Instance(image_id="ami-approved"), witness, store, session_id, launch_template=template) is successful
+    assert witness.renewal_command is not None
+    async with factory() as db:
+        session = await db.get(DevBoxAccessSession, session_id)
+        assert (session.expires_at > old_expiry) is successful
+
+
+@pytest.mark.asyncio
 async def test_profile_mismatch_prevents_host_run_renewal(active_host):
     from controller.identity import renew_host_run
     from controller.launch import LaunchTemplate
@@ -1981,6 +2598,349 @@ async def test_explicit_owner_enrollment_binds_one_inert_canonical_executor(appr
         assert await db.scalar(select(func.count(CrewExecutor.id))) == 1
         executor = await db.scalar(select(CrewExecutor))
         assert executor.dev_box_id == "host-box" and executor.generation == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("from_pod", (False, True))
+@pytest.mark.parametrize("conflicting_lease", (False, True))
+async def test_verified_current_host_publishes_owner_lease_once(approved, run_store, monkeypatch, conflicting_lease, from_pod):
+    from controller.launch import LaunchTemplate
+
+    from src.crew.inventory import CrewExecutorInventory
+    from src.crew.targets import CrewLeaseFencedError, CrewOwner, OwnerTargetResolver
+
+    factory, approval, url = approved
+    generation = 2 if from_pod else 1
+    instance_ref = "i-0123456789abcdef1" if from_pod else "i-0123456789abcdef0"
+    context_table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName="host-lease-fixture",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
+    )
+    async with factory.kw["bind"].begin() as connection:
+        await connection.run_sync(CrewCheckpoint.__table__.create, checkfirst=True)
+    monkeypatch.setattr("src.crew.host_lease.current_crew_store", lambda: run_store)
+    monkeypatch.setattr("src.orchestration.intake_wiring._get_context_table", lambda: context_table)
+    if from_pod:
+        pod_run = run_store.mint(
+            tenant_id="one",
+            user_id="alice",
+            session_id="pod-session",
+            lease_generation=1,
+            lease_expires_at=int(time.time()) + 300,
+            target_kind="eks-pod",
+            target_ref="pod-name",
+            executor_scope="user",
+            now=int(time.time()),
+        )
+        run_row = run_store.read_run(pod_run)
+        run_store.table.update_item(
+            Key={"event_id": pod_run, "arrived_at": run_row["arrived_at"]},
+            UpdateExpression="SET pod_uid = :uid",
+            ExpressionAttributeValues={":uid": "pod-uid"},
+        )
+        run_store.table.update_item(
+            Key={"event_id": "crew-owner#one#alice", "arrived_at": "crew"},
+            UpdateExpression="SET pod_uid = :uid",
+            ExpressionAttributeValues={":uid": "pod-uid"},
+        )
+        context_table.put_item(
+            Item={
+                "PK": "crew#one#alice",
+                "SK": "executor",
+                "tenantId": "one",
+                "ownerUserId": "alice",
+                "crewLeaseState": "ready",
+                "crewLease": {
+                    "tenant_id": "one",
+                    "user_id": "alice",
+                    "target_kind": "eks-pod",
+                    "target_ref": "pod-uid",
+                    "generation": 1,
+                    "expires_at": int(time.time()) + 300,
+                    "endpoint": "http://10.4.0.2:5476",
+                },
+            }
+        )
+        async with factory.begin() as db:
+            previous = await db.scalar(select(CrewExecutor))
+            previous.target_kind = "eks-pod"
+            previous.dev_box_id = None
+            previous.state = "ready"
+            previous.target_ref = "pod-uid"
+            previous.lease_generation = 1
+            previous.lease_expires_at = int(time.time()) + 300
+            box = await db.get(DevBox, "host-box")
+            box.machine_generation = generation
+            old_device = await db.get(DevBoxDevice, approval["device_id"])
+            old_device.revoked_at = datetime.now(UTC)
+            db.add(
+                DevBoxInstance(
+                    box_id="host-box",
+                    user_id="alice",
+                    org_id="one",
+                    deployment_id="test-deployment",
+                    machine_generation=generation,
+                    provider_instance_id=instance_ref,
+                    template_revision="r1",
+                    observed_state="running",
+                    enrollment_public_key=b"new observed key",
+                )
+            )
+        enrolled = client(factory, context("alice-sub")).post(
+            url,
+            json={"public_key_digest": hashlib.sha256(b"new observed key").hexdigest()},
+        )
+        assert enrolled.status_code == 201, enrolled.text
+        assert run_store.read_run(pod_run) is None
+        assert "Item" not in context_table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})
+        approval = enrolled.json()
+    now = int(time.time())
+    run_id = run_store.mint(
+        tenant_id="one",
+        user_id="alice",
+        session_id="host-box",
+        lease_generation=generation,
+        lease_expires_at=now + 300,
+        target_kind="ec2-instance",
+        target_ref=instance_ref,
+        deployment_id="test-deployment",
+        provisioning=True,
+        now=now,
+    )
+    async with factory.begin() as db:
+        box = await db.get(DevBox, "host-box")
+        box.auth_readiness = "pending"
+        instance = await db.scalar(select(DevBoxInstance).where(DevBoxInstance.machine_generation == generation))
+        instance.private_address = "10.4.0.3"
+        instance.image_ref = "ami-approved"
+        instance.certificate_fingerprint = "a" * 64
+        device = await db.get(DevBoxDevice, approval["device_id"])
+        device.enrollment_consumed_at = datetime.now(UTC)
+        db.add(
+            DevBoxAccessSession(
+                box_id=box.id,
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=generation,
+                device_id=device.id,
+                provider_session_ref=run_id,
+                expires_at=datetime.now(UTC) + timedelta(minutes=5),
+            )
+        )
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.generation == generation))
+        executor.owner_key = "a" * 52
+        executor.latest_verified_checkpoint_id = f"verified-{generation}"
+        db.add(
+            CrewCheckpoint(
+                id=f"verified-{generation}",
+                executor_id=executor.id,
+                tenant_id="one",
+                user_id="alice",
+                owner_key=executor.owner_key,
+                target_kind="eks-pod",
+                generation=generation - 1 or 1,
+                sequence=7,
+                idempotency_key="prior",
+                status="verified",
+                manifest_sha256="b" * 64,
+                manifest_version_id="v7",
+                crew_version="0.8.0",
+                archive_bucket="fixture-bucket",
+                archive_key=f"crew-checkpoints/{executor.owner_key}/verified-{generation}/archive",
+                archive_version_id="v7",
+                archive_sha256="c" * 64,
+                archive_size=100,
+                manifest_bucket="fixture-bucket",
+                manifest_key=f"crew-checkpoints/{executor.owner_key}/verified-{generation}/manifest",
+                manifest_size=50,
+            )
+        )
+
+    class ReadyProvider(Instance):
+        def describe_instances(self, **arguments):
+            assert arguments["InstanceIds"] == [instance_ref]
+            tags = {
+                "adp:component": "dev-box",
+                "adp:deployment-id": "test-deployment",
+                "adp:owner-id": "alice",
+                "adp:box-id": "host-box",
+                "adp:generation": str(generation),
+            }
+            return {
+                "Reservations": [
+                    {
+                        "Instances": [
+                            {
+                                "InstanceId": instance_ref,
+                                "ImageId": "ami-approved",
+                                "State": {"Name": "running"},
+                                "PrivateIpAddress": "10.4.0.3",
+                                "Tags": [{"Key": key, "Value": value} for key, value in tags.items()],
+                            }
+                        ]
+                    }
+                ]
+            }
+
+    class Readback:
+        def send_command(self, **arguments):
+            command = arguments["Parameters"]["commands"][0]
+            assert "crew-host-bootstrap.js" in command and run_id not in command
+            assert json.loads(shlex.split(command)[-1])["run_id_sha256"] == hashlib.sha256(run_id.encode()).hexdigest()
+            return {"Command": {"CommandId": "verified-restore"}}
+
+        def get_command_invocation(self, **_arguments):
+            return {"Status": "Success", "StandardOutputContent": "crew-profile-ok\ncrew-bootstrap-ok\ncrew-ready-ok\n"}
+
+    template = LaunchTemplate(
+        "lt-example",
+        "4",
+        "us-east-1",
+        image_id="ami-approved",
+        revision="r1",
+        profile_revision="crew-r1",
+        source_revision="a" * 40,
+        gateway_execute_arn="arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev",
+        crew_model_id="us.anthropic.example-v1:0",
+    )
+    assert await reconcile_host_readiness(factory, ReadyProvider(), Readback(), run_store, instance.id, launch_template=template)
+    monkeypatch.setattr("src.crew.host_lease.current_crew_store", lambda: run_store)
+    resolver = OwnerTargetResolver(CrewExecutorInventory(factory), context_table, deployment_id="test-deployment")
+    owner = CrewOwner("one", "alice")
+    if conflicting_lease:
+        context_table.put_item(
+            Item={
+                "PK": "crew#one#alice",
+                "SK": "executor",
+                "tenantId": "one",
+                "ownerUserId": "alice",
+                "crewLeaseState": "ready",
+                "crewLease": {"generation": generation - 1, "expires_at": now + 300},
+            }
+        )
+        with pytest.raises(CrewLeaseFencedError):
+            await resolver.resolve(owner, now=now)
+        assert run_store.read_run(run_id)["status"] == "provisioning"
+        return
+    target = await resolver.resolve(owner, now=now)
+    assert target.lease.generation == generation and target.lease.target_ref == "host-box"
+    assert target.host_run_id == run_id and target.host_fingerprint == "a" * 64
+    assert run_store.read_run(run_id)["status"] == "active"
+    assert (await resolver.resolve(owner, now=now)).endpoint == "https://10.4.0.3:8443"
+    async with factory() as db:
+        executor = await db.scalar(select(CrewExecutor).where(CrewExecutor.generation == generation))
+        assert (executor.state, executor.generation, executor.lease_generation) == ("ready", generation, generation)
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+        assert await db.scalar(select(func.count(CrewExecutor.id))) == generation
+    lease = context_table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})["Item"]
+    assert lease["crewLeaseState"] == "ready"
+    assert lease["crewLease"]["generation"] == generation
+
+    async with factory.begin() as db:
+        box = await db.get(DevBox, "host-box")
+        box.machine_generation = generation + 1
+    with pytest.raises(CrewLeaseFencedError):
+        await resolver.resolve(owner, now=now)
+    assert context_table.get_item(Key={"PK": "crew#one#alice", "SK": "executor"})["Item"] == lease
+
+
+@pytest.mark.asyncio
+async def test_unready_host_cannot_publish_owner_lease(approved, run_store, monkeypatch):
+    from src.crew.host_lease import publish_host_lease
+    from src.crew.targets import CrewLeaseFencedError, CrewOwner
+
+    factory, _, _ = approved
+    now = int(time.time())
+    context_table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName="conflicting-host-lease",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
+    )
+    context_table.put_item(
+        Item={
+            "PK": "crew#one#alice",
+            "SK": "executor",
+            "tenantId": "one",
+            "ownerUserId": "alice",
+            "crewLeaseState": "ready",
+            "crewLease": {"generation": 1, "expires_at": now + 300},
+        }
+    )
+    monkeypatch.setattr("src.crew.host_lease.current_crew_store", lambda: run_store)
+    with pytest.raises(CrewLeaseFencedError):
+        await publish_host_lease(factory, context_table, CrewOwner("one", "alice"), "test-deployment", now)
+    async with factory() as db:
+        executor = await db.scalar(select(CrewExecutor))
+        assert executor.state == "provisioning" and executor.lease_generation is None
+
+
+@pytest.mark.asyncio
+async def test_changed_pod_lease_prevents_owner_handoff(approved, run_store, monkeypatch):
+    factory, approval, url = approved
+    table = boto3.resource("dynamodb", region_name="us-east-1").create_table(
+        TableName="changed-pod-owner-lease",
+        BillingMode="PAY_PER_REQUEST",
+        KeySchema=[{"AttributeName": "PK", "KeyType": "HASH"}, {"AttributeName": "SK", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "PK", "AttributeType": "S"}, {"AttributeName": "SK", "AttributeType": "S"}],
+    )
+    table.put_item(
+        Item={
+            "PK": "crew#one#alice",
+            "SK": "executor",
+            "tenantId": "one",
+            "ownerUserId": "alice",
+            "crewLeaseState": "ready",
+            "crewLease": {
+                "tenant_id": "one",
+                "user_id": "alice",
+                "target_kind": "eks-pod",
+                "target_ref": "pod-uid",
+                "generation": 3,
+                "expires_at": int(time.time()) + 300,
+                "endpoint": "http://10.4.0.2:5476",
+            },
+        }
+    )
+    monkeypatch.setattr("src.crew.host_lease.current_crew_store", lambda: run_store)
+    monkeypatch.setattr("src.orchestration.intake_wiring._get_context_table", lambda: table)
+    async with factory.begin() as db:
+        pod = await db.scalar(select(CrewExecutor))
+        pod.target_kind = "eks-pod"
+        pod.dev_box_id = None
+        pod.state = "ready"
+        pod.target_ref = "pod-uid"
+        pod.lease_generation = 1
+        pod.lease_expires_at = int(time.time()) + 300
+        box = await db.get(DevBox, "host-box")
+        box.machine_generation = 2
+        old_device = await db.get(DevBoxDevice, approval["device_id"])
+        old_device.revoked_at = datetime.now(UTC)
+        db.add(
+            DevBoxInstance(
+                box_id=box.id,
+                user_id="alice",
+                org_id="one",
+                deployment_id="test-deployment",
+                machine_generation=2,
+                provider_instance_id="i-0123456789abcdef1",
+                template_revision="r1",
+                observed_state="running",
+                enrollment_public_key=b"new observed key",
+            )
+        )
+    result = client(factory, context("alice-sub")).post(
+        url,
+        json={"public_key_digest": hashlib.sha256(b"new observed key").hexdigest()},
+    )
+    assert result.status_code == 409
+    async with factory() as db:
+        assert await db.scalar(select(func.count(DevBox.id))) == 1
+        assert await db.scalar(select(func.count(CrewExecutor.id))) == 1
+        assert (await db.scalar(select(CrewExecutor))).state == "ready"
 
 
 @pytest.mark.asyncio
@@ -2041,3 +3001,47 @@ async def test_host_enrollment_inherits_pod_checkpoint_only_at_newer_box_generat
         assert rows[1].dev_box_id == "host-box"
         assert rows[1].latest_verified_checkpoint_id == "verified-pod-capture"
         assert rows[1].lease_generation is None
+
+
+async def test_controller_attests_box_then_stores_only_public_fingerprint(approved):
+    from controller.launch import LaunchTemplate
+
+    factory, _, _ = approved
+    async with factory.begin() as db:
+        instance = await db.scalar(select(DevBoxInstance))
+        instance.private_address = "10.4.0.3"
+        instance.image_ref = "ami-approved"
+        instance_id = instance.id
+
+    class OwnedBox(Instance):
+        def describe_instances(self, **kwargs):
+            response = super().describe_instances(**kwargs)
+            response["Reservations"][0]["Instances"][0]["PrivateIpAddress"] = "10.4.0.3"
+            return response
+
+    class PublicFingerprint:
+        def __init__(self):
+            self.requests = []
+
+        def send_command(self, **kwargs):
+            self.requests.append(kwargs)
+            return {"Command": {"CommandId": "certificate-proof"}}
+
+        def get_command_invocation(self, **kwargs):
+            return {"Status": "Success", "StandardOutputContent": "crew-profile-ok\n" + "a" * 64 + "\n"}
+
+    witness = PublicFingerprint()
+    template = LaunchTemplate(
+        "lt-example", "4", "us-east-1", image_id="ami-approved", revision="r1", profile_revision="crew-r1", source_revision="a" * 40
+    )
+    assert await reconcile_host_fingerprint(factory, OwnedBox(image_id="ami-approved"), witness, instance_id, launch_template=template)
+    assert len(witness.requests) == 1
+    command = witness.requests[0]["Parameters"]["commands"][0]
+    assert "--private-ip 10.4.0.3 --generation 1 --fingerprint" in command
+    assert "server.key" not in command and "server.pem" not in command
+    async with factory() as db:
+        assert (await db.get(DevBoxInstance, instance_id)).certificate_fingerprint == "a" * 64
+    async with factory.begin() as db:
+        (await db.get(DevBox, "host-box")).machine_generation = 2
+    assert not await reconcile_host_fingerprint(factory, OwnedBox(image_id="ami-approved"), witness, instance_id, launch_template=template)
+    assert len(witness.requests) == 1

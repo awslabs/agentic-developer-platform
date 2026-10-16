@@ -1,0 +1,961 @@
+{
+  "version": 2,
+  "issue": 7799,
+  "updated_at": "2026-10-16T00:24:16.708Z",
+  "node_address": "cos-runtime-7197/epic-7197/targets/ec2-target-wires",
+  "flow_id": "9a67bcca-0cb1-4fe1-aa20-ff5b834e45e5",
+  "plan": [
+    {
+      "id": "P01",
+      "title": "Trust only the owner's current box when connecting",
+      "status": "done",
+      "taskIds": [
+        "COS-S15B-AC01-c1",
+        "COS-S15B-AC01-c2",
+        "COS-S15B-AC01-c-wire",
+        "COS-S15B-AC01-t1",
+        "COS-S15B-AC01-t2",
+        "COS-S15B-AC01-t3",
+        "COS-S15B-AC01-t4",
+        "COS-S15B-AC01-t5"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P02",
+      "title": "Keep guest model calls attributable and revocable",
+      "status": "done",
+      "taskIds": [
+        "COS-S15B-AC02-c1",
+        "COS-S15B-AC02-c2",
+        "COS-S15B-AC02-c-wire",
+        "COS-S15B-AC02-t1",
+        "COS-S15B-AC02-t2",
+        "COS-S15B-AC02-t3",
+        "COS-S15B-AC02-t4"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P03",
+      "title": "Activate one owner box with a shared generation and lease",
+      "status": "done",
+      "taskIds": [
+        "COS-S15B-AC03-c1",
+        "COS-S15B-AC03-c-wire",
+        "COS-S15B-AC03-t1",
+        "COS-S15B-AC03-t2",
+        "COS-S15B-AC03-t3",
+        "COS-S15B-AC03-c2",
+        "COS-S15B-AC03-t4",
+        "COS-S15B-AC03-c3",
+        "COS-S15B-AC03-t5",
+        "COS-S15B-AC03-t6"
+      ],
+      "completed": 10,
+      "total": 10
+    },
+    {
+      "id": "P04",
+      "title": "Keep the box running while its developer or assistant is active",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S15B-AC04-c1",
+        "COS-S15B-AC04-c-wire",
+        "COS-S15B-AC04-t1",
+        "COS-S15B-AC04-t2",
+        "COS-S15B-AC04-t3",
+        "COS-S15B-AC04-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "P05",
+      "title": "Hand live lifecycle evidence to the platform operator",
+      "status": "blocked",
+      "taskIds": [
+        "COS-S15B-L01-c1",
+        "COS-S15B-L01-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "P06",
+      "title": "Restore the required gateway lint check without changing behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "COS-S15B-CI-lint"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "P07",
+      "title": "Restore lifecycle validation while preserving schema and rollback guarantees",
+      "status": "done",
+      "taskIds": [
+        "COS-S15B-CI-module"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "P08",
+      "title": "Restore infrastructure validation while preserving least-privilege guest access",
+      "status": "done",
+      "taskIds": [
+        "COS-S15B-CI-infra"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "COS-S15B-AC01-c1",
+      "kind": "code",
+      "criterion": "COS-S15B-AC01",
+      "title": "Generate box-local certificate and publish only its fingerprint",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation unchanged in this Terraform-test repair.",
+      "planStep": {
+        "id": "P01",
+        "title": "Trust only the owner's current box when connecting"
+      },
+      "commits": [
+        "08783a2"
+      ],
+      "started_at": "2026-10-15T20:27:56.828Z",
+      "finished_at": "2026-10-15T20:31:05.465Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation unchanged in this Terraform-test repair."
+    },
+    {
+      "id": "COS-S15B-AC01-c2",
+      "kind": "code",
+      "criterion": "COS-S15B-AC01",
+      "title": "Store certificate fingerprint for the current machine generation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and migration-verification evidence retained; unchanged.",
+      "planStep": {
+        "id": "P01",
+        "title": "Trust only the owner's current box when connecting"
+      },
+      "commits": [
+        "60f5567"
+      ],
+      "started_at": "2026-10-15T20:31:05.465Z",
+      "finished_at": "2026-10-15T20:33:49.674Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and migration-verification evidence retained; unchanged."
+    },
+    {
+      "id": "COS-S15B-AC01-c-wire",
+      "kind": "code",
+      "criterion": "COS-S15B-AC01",
+      "title": "Pin gateway host connections to the enrolled fingerprint",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation and custody/TLS evidence retained; unchanged.",
+      "planStep": {
+        "id": "P01",
+        "title": "Trust only the owner's current box when connecting"
+      },
+      "commits": [
+        "87d87d0"
+      ],
+      "started_at": "2026-10-15T20:33:49.674Z",
+      "finished_at": "2026-10-15T20:41:19.888Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and custody/TLS evidence retained; unchanged."
+    },
+    {
+      "id": "COS-S15B-AC01-t1",
+      "kind": "test",
+      "criterion": "COS-S15B-AC01",
+      "title": "Run controller and gateway simulated-current-host fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC01-c1",
+        "COS-S15B-AC01-c2",
+        "COS-S15B-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; not rerun in this Terraform-test batch.",
+      "planStep": {
+        "id": "P01",
+        "title": "Trust only the owner's current box when connecting"
+      },
+      "started_at": "2026-10-15T20:41:19.888Z",
+      "finished_at": "2026-10-15T20:41:19.888Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; not rerun in this Terraform-test batch."
+    },
+    {
+      "id": "COS-S15B-AC01-t2",
+      "kind": "test",
+      "criterion": "COS-S15B-AC01",
+      "title": "Reject mismatched fingerprints in gateway fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_ec2_custody.py"
+      ],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P01",
+        "title": "Trust only the owner's current box when connecting"
+      },
+      "started_at": "2026-10-15T20:41:19.888Z",
+      "finished_at": "2026-10-15T20:41:19.888Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC01-t3",
+      "kind": "test",
+      "criterion": "COS-S15B-AC01",
+      "title": "Reject retired host generations in gateway fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC01-c2",
+        "COS-S15B-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P01",
+        "title": "Trust only the owner's current box when connecting"
+      },
+      "started_at": "2026-10-15T20:41:19.888Z",
+      "finished_at": "2026-10-15T20:41:19.888Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC02-c1",
+      "kind": "code",
+      "criterion": "COS-S15B-AC02",
+      "title": "Mint and refresh short-lived owner/run/generation-bound tokens",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; token implementation unchanged.",
+      "planStep": {
+        "id": "P02",
+        "title": "Keep guest model calls attributable and revocable"
+      },
+      "commits": [
+        "f8882c8"
+      ],
+      "started_at": "2026-10-15T20:41:19.888Z",
+      "finished_at": "2026-10-15T20:43:12.561Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; token implementation unchanged."
+    },
+    {
+      "id": "COS-S15B-AC02-c2",
+      "kind": "code",
+      "criterion": "COS-S15B-AC02",
+      "title": "Authorize guest model calls and store run-scoped usage receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; usage implementation unchanged.",
+      "planStep": {
+        "id": "P02",
+        "title": "Keep guest model calls attributable and revocable"
+      },
+      "commits": [
+        "c5b32ac"
+      ],
+      "started_at": "2026-10-15T20:43:12.561Z",
+      "finished_at": "2026-10-15T20:46:02.188Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; usage implementation unchanged."
+    },
+    {
+      "id": "COS-S15B-AC02-c-wire",
+      "kind": "code",
+      "criterion": "COS-S15B-AC02",
+      "title": "Wire credential refresh and revocation into guest and gateway routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. Terraform now verifies the exact approved model, refresh, and restore route set; production permissions were not modified.",
+      "planStep": {
+        "id": "P02",
+        "title": "Keep guest model calls attributable and revocable"
+      },
+      "commits": [
+        "77afc68"
+      ],
+      "started_at": "2026-10-15T20:46:02.188Z",
+      "finished_at": "2026-10-15T21:11:26.378Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Terraform now verifies the exact approved model, refresh, and restore route set; production permissions were not modified."
+    },
+    {
+      "id": "COS-S15B-AC02-t1",
+      "kind": "test",
+      "criterion": "COS-S15B-AC02",
+      "title": "Run gateway fixture for attributed guest usage and owner-scoped receipt",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC02-c1",
+        "COS-S15B-AC02-c2",
+        "COS-S15B-AC02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_model_usage.py"
+      ],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P02",
+        "title": "Keep guest model calls attributable and revocable"
+      },
+      "started_at": "2026-10-15T21:11:26.378Z",
+      "finished_at": "2026-10-15T21:11:26.378Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC02-t2",
+      "kind": "test",
+      "criterion": "COS-S15B-AC02",
+      "title": "Deny revoked-run model retry without writing usage in gateway fixture",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC02-c1",
+        "COS-S15B-AC02-c2",
+        "COS-S15B-AC02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_model_usage.py"
+      ],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P02",
+        "title": "Keep guest model calls attributable and revocable"
+      },
+      "started_at": "2026-10-15T21:11:26.378Z",
+      "finished_at": "2026-10-15T21:11:26.378Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC03-c1",
+      "kind": "code",
+      "criterion": "COS-S15B-AC03",
+      "title": "Advance one owner-wide generation through box and pod transitions",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; generation implementation unchanged.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "commits": [
+        "15ec011"
+      ],
+      "started_at": "2026-10-15T21:11:26.378Z",
+      "finished_at": "2026-10-15T21:22:32.788Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; generation implementation unchanged."
+    },
+    {
+      "id": "COS-S15B-AC03-c-wire",
+      "kind": "code",
+      "criterion": "COS-S15B-AC03",
+      "title": "Activate owner-scoped enrollment and matching executor lease",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. Terraform permission assertions now include the installed host-bootstrap restore endpoints without broadening production IAM.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "commits": [
+        "b7e19e6",
+        "9c23e76",
+        "031bb9e",
+        "8053dde",
+        "62180d2",
+        "d8e2622",
+        "454c488",
+        "fd889f3",
+        "ab9841b"
+      ],
+      "started_at": "2026-10-15T21:22:32.788Z",
+      "finished_at": "2026-10-15T22:45:30.842Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Terraform permission assertions now include the installed host-bootstrap restore endpoints without broadening production IAM."
+    },
+    {
+      "id": "COS-S15B-AC03-t1",
+      "kind": "test",
+      "criterion": "COS-S15B-AC03",
+      "title": "Run controller fixture for pod N to admitted box N+1 and lease activation",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC03-c1",
+        "COS-S15B-AC03-c2",
+        "COS-S15B-AC03-c3",
+        "COS-S15B-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing controller/enrollment evidence retained; not rerun. No live deployment tested.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "started_at": "2026-10-15T22:45:30.842Z",
+      "finished_at": "2026-10-15T22:45:30.842Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing controller/enrollment evidence retained; not rerun. No live deployment tested."
+    },
+    {
+      "id": "COS-S15B-AC03-t2",
+      "kind": "test",
+      "criterion": "COS-S15B-AC03",
+      "title": "Deny stale generation and shadow-box creation in controller fixture",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC03-c1",
+        "COS-S15B-AC03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "commits": [
+        "2a8d1f7",
+        "6c68904"
+      ],
+      "started_at": "2026-10-15T22:45:30.842Z",
+      "finished_at": "2026-10-15T22:45:30.842Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC04-c1",
+      "kind": "code",
+      "criterion": "COS-S15B-AC04",
+      "title": "Accept authenticated assistant and developer activity heartbeats",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion and schema repair retained; heartbeat behavior unchanged.",
+      "planStep": {
+        "id": "P04",
+        "title": "Keep the box running while its developer or assistant is active"
+      },
+      "commits": [
+        "666830b"
+      ],
+      "started_at": "2026-10-15T22:45:30.842Z",
+      "finished_at": "2026-10-15T22:53:48.146Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and schema repair retained; heartbeat behavior unchanged."
+    },
+    {
+      "id": "COS-S15B-AC04-c-wire",
+      "kind": "code",
+      "criterion": "COS-S15B-AC04",
+      "title": "Use both activity times to guard controller idle stop",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; idle-stop protections unchanged.",
+      "planStep": {
+        "id": "P04",
+        "title": "Keep the box running while its developer or assistant is active"
+      },
+      "commits": [
+        "e276e67"
+      ],
+      "started_at": "2026-10-15T22:53:48.146Z",
+      "finished_at": "2026-10-15T23:09:16.397Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; idle-stop protections unchanged."
+    },
+    {
+      "id": "COS-S15B-AC04-t1",
+      "kind": "test",
+      "criterion": "COS-S15B-AC04",
+      "title": "Keep box with recent developer activity in controller fixture",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC04-c1",
+        "COS-S15B-AC04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P04",
+        "title": "Keep the box running while its developer or assistant is active"
+      },
+      "started_at": "2026-10-15T23:09:16.397Z",
+      "finished_at": "2026-10-15T23:09:16.397Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC04-t2",
+      "kind": "test",
+      "criterion": "COS-S15B-AC04",
+      "title": "Permit stop only when both activities are old in controller fixture",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC04-c1",
+        "COS-S15B-AC04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P04",
+        "title": "Keep the box running while its developer or assistant is active"
+      },
+      "started_at": "2026-10-15T23:09:16.397Z",
+      "finished_at": "2026-10-15T23:09:16.397Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-L01-c1",
+      "kind": "code",
+      "criterion": "COS-S15B-L01",
+      "title": "Confirm merged implementation is available for live lifecycle validation",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unfinished status retained. Publication, required CI, and merge belong to the controller; deployment belongs to the platform operator under #7217.",
+      "planStep": {
+        "id": "P05",
+        "title": "Hand live lifecycle evidence to the platform operator"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unfinished status retained. Publication, required CI, and merge belong to the controller; deployment belongs to the platform operator under #7217."
+    },
+    {
+      "id": "COS-S15B-L01-t1",
+      "kind": "test",
+      "criterion": "COS-S15B-L01",
+      "title": "Observe deployed idle stop, retained-disk cost and cleanup",
+      "status": "blocked",
+      "covers": [
+        "COS-S15B-L01-c1"
+      ],
+      "files": [],
+      "note": "Unfinished status retained. The platform operator owns post-merge live verification under #7217; no live work was performed.",
+      "planStep": {
+        "id": "P05",
+        "title": "Hand live lifecycle evidence to the platform operator"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unfinished status retained. The platform operator owns post-merge live verification under #7217; no live work was performed."
+    },
+    {
+      "id": "COS-S15B-AC01-t4",
+      "kind": "test",
+      "criterion": "COS-S15B-AC01",
+      "title": "Run on-box private-key and IP-SAN certificate fixture",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC01-c1"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_write_host_certificate.py"
+      ],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P01",
+        "title": "Trust only the owner's current box when connecting"
+      },
+      "started_at": "2026-10-15T20:31:05.465Z",
+      "finished_at": "2026-10-15T20:31:05.465Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC01-t5",
+      "kind": "test",
+      "criterion": "COS-S15B-AC01",
+      "title": "Run current-generation fingerprint storage and migration fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC01-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_101_crew_host_fingerprint.py"
+      ],
+      "note": "Prior fingerprint and historical/current schema verification retained; not rerun.",
+      "planStep": {
+        "id": "P01",
+        "title": "Trust only the owner's current box when connecting"
+      },
+      "started_at": "2026-10-15T20:33:49.674Z",
+      "finished_at": "2026-10-15T20:33:49.674Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior fingerprint and historical/current schema verification retained; not rerun."
+    },
+    {
+      "id": "COS-S15B-AC02-t3",
+      "kind": "test",
+      "criterion": "COS-S15B-AC02",
+      "title": "Run gateway unit fixtures for token scope, refresh, expiry and revocation",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_model_token.py"
+      ],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P02",
+        "title": "Keep guest model calls attributable and revocable"
+      },
+      "started_at": "2026-10-15T20:43:12.561Z",
+      "finished_at": "2026-10-15T20:43:12.561Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC02-t4",
+      "kind": "test",
+      "criterion": "COS-S15B-AC02",
+      "title": "Run gateway emulator fixture for receipt reservation and owner/admin isolation",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_model_usage.py"
+      ],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P02",
+        "title": "Keep guest model calls attributable and revocable"
+      },
+      "started_at": "2026-10-15T20:46:02.188Z",
+      "finished_at": "2026-10-15T20:46:02.188Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC03-t3",
+      "kind": "test",
+      "criterion": "COS-S15B-AC03",
+      "title": "Run owner-generation transition and migration fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_102_crew_owner_generation.py"
+      ],
+      "note": "Prior passing migration and rollback evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "started_at": "2026-10-15T21:22:32.788Z",
+      "finished_at": "2026-10-15T21:22:32.788Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing migration and rollback evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC03-c2",
+      "kind": "code",
+      "criterion": "COS-S15B-AC03",
+      "title": "Restore the selected checkpoint on the box before claiming readiness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; installed restore behavior unchanged.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "started_at": "2026-10-15T22:13:20.842Z",
+      "finished_at": "2026-10-15T22:13:20.842Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; installed restore behavior unchanged."
+    },
+    {
+      "id": "COS-S15B-AC03-t4",
+      "kind": "test",
+      "criterion": "COS-S15B-AC03",
+      "title": "Run on-box exact-version restore and fail-closed readiness fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC03-c2"
+      ],
+      "files": [
+        "modules/user-services/dev-box/tests/test_restore_crew_host.py",
+        "modules/user-services/dev-box/tests/test_verify_crew_ready.py"
+      ],
+      "note": "Prior passing evidence retained; unchanged on-box fixtures were not rerun.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "started_at": "2026-10-15T22:13:20.842Z",
+      "finished_at": "2026-10-15T22:13:20.842Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged on-box fixtures were not rerun."
+    },
+    {
+      "id": "COS-S15B-AC03-c3",
+      "kind": "code",
+      "criterion": "COS-S15B-AC03",
+      "title": "Discover the current host's run and checkpoint through IAM identity",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained. Source inspection confirms the bootstrap client uses the three restore operations now represented in the exact Terraform assertion.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "commits": [
+        "2753a31"
+      ],
+      "started_at": "2026-10-15T22:18:06.804Z",
+      "finished_at": "2026-10-15T22:18:06.804Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Source inspection confirms the bootstrap client uses the three restore operations now represented in the exact Terraform assertion."
+    },
+    {
+      "id": "COS-S15B-AC03-t5",
+      "kind": "test",
+      "criterion": "COS-S15B-AC03",
+      "title": "Run mounted IAM host-discovery and retired-generation gateway fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC03-c3"
+      ],
+      "files": [
+        "modules/gateway/tests/cloud_desktop/test_host_enrollment.py"
+      ],
+      "note": "Prior passing lifecycle-run evidence retained; not rerun.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "started_at": "2026-10-15T22:18:06.804Z",
+      "finished_at": "2026-10-15T22:18:06.804Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing lifecycle-run evidence retained; not rerun."
+    },
+    {
+      "id": "COS-S15B-AC03-t6",
+      "kind": "test",
+      "criterion": "COS-S15B-AC03",
+      "title": "Run gateway client-certificate stability and real mutual-TLS fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/crew/test_host_client_identity.py"
+      ],
+      "note": "Prior passing evidence retained; unchanged and not rerun.",
+      "planStep": {
+        "id": "P03",
+        "title": "Activate one owner box with a shared generation and lease"
+      },
+      "started_at": "2026-10-15T22:23:15.697Z",
+      "finished_at": "2026-10-15T22:23:15.697Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing evidence retained; unchanged and not rerun."
+    },
+    {
+      "id": "COS-S15B-AC04-t3",
+      "kind": "test",
+      "criterion": "COS-S15B-AC04",
+      "title": "Run owner and signed-current-host heartbeat fixtures",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC04-c1"
+      ],
+      "files": [],
+      "note": "Prior heartbeat and WebSocket evidence retained; unchanged suites were not rerun.",
+      "planStep": {
+        "id": "P04",
+        "title": "Keep the box running while its developer or assistant is active"
+      },
+      "started_at": "2026-10-15T22:53:48.146Z",
+      "finished_at": "2026-10-15T22:53:48.146Z",
+      "run_id": "orch:c5ff8d24-0ea4-58c6-a43e-73093b68f1e0",
+      "attempt": 1,
+      "checkpoint_note": "Prior heartbeat and WebSocket evidence retained; unchanged suites were not rerun."
+    },
+    {
+      "id": "COS-S15B-AC04-t4",
+      "kind": "test",
+      "criterion": "COS-S15B-AC04",
+      "title": "Run full complex-task-chat regression suite after independent supervisor fixture repair",
+      "status": "blocked",
+      "covers": [
+        "COS-S15B-AC04-c-wire"
+      ],
+      "files": [
+        "modules/agent-factory/agent/src/complex-task-chat/chat-supervisor.test.ts"
+      ],
+      "note": "Unfinished status retained. #7815 owns the independently tracked fixture issue. The full Node suite was not rerun and the ownership guard was not weakened.",
+      "planStep": {
+        "id": "P04",
+        "title": "Keep the box running while its developer or assistant is active"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unfinished status retained. #7815 owns the independently tracked fixture issue. The full Node suite was not rerun and the ownership guard was not weakened."
+    },
+    {
+      "id": "COS-S15B-CI-lint",
+      "kind": "code",
+      "criterion": "Required gateway Lint check",
+      "title": "Restore the required gateway lint check without changing behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/cloud_desktop/host_identity.py",
+        "modules/gateway/src/crew/checkpoint_routes.py",
+        "modules/gateway/src/crew/dashboard.py",
+        "modules/gateway/src/crew/generation.py",
+        "modules/gateway/src/crew/handoff.py",
+        "modules/gateway/src/crew/host_client_identity.py",
+        "modules/gateway/src/crew/inventory.py",
+        "modules/gateway/src/crew/model_token.py",
+        "modules/gateway/src/crew/model_usage.py",
+        "modules/gateway/src/crew/proxy.py",
+        "modules/gateway/src/crew/targets.py",
+        "modules/gateway/src/crew/websocket.py",
+        "modules/gateway/src/proxy/routes.py",
+        "modules/gateway/tests/cloud_desktop/test_host_enrollment.py",
+        "modules/gateway/tests/cloud_desktop/test_routes.py",
+        "modules/gateway/tests/crew/test_dashboard.py",
+        "modules/gateway/tests/crew/test_ec2_custody.py",
+        "modules/gateway/tests/crew/test_ec2_targets.py",
+        "modules/gateway/tests/crew/test_host_client_identity.py",
+        "modules/gateway/tests/crew/test_model_token.py",
+        "modules/gateway/tests/crew/test_model_usage.py",
+        "modules/gateway/tests/migrations/test_101_crew_host_fingerprint.py",
+        "modules/gateway/tests/migrations/test_102_crew_owner_generation.py",
+        "modules/gateway/tests/orchestration/test_deployment_dev_box_runtime.py"
+      ],
+      "note": "Prior repair retained. The controller-supplied observation reports Lint success at head 7a3aaa5. No Python files changed in this batch.",
+      "planStep": {
+        "id": "P06",
+        "title": "Restore the required gateway lint check without changing behavior"
+      },
+      "started_at": "2026-10-15T23:59:58.483Z",
+      "finished_at": "2026-10-15T23:59:58.483Z",
+      "run_id": "260f9622-aa4f-54f2-8a85-32a117fc6e46",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. The controller-supplied observation reports Lint success at head 7a3aaa5. No Python files changed in this batch."
+    },
+    {
+      "id": "COS-S15B-CI-module",
+      "kind": "test",
+      "criterion": "Required Dev Box module check",
+      "title": "Keep historical and current schema assertions correct after the new migrations",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC01-c2",
+        "COS-S15B-AC04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/migrations/test_088_dev_box_contract.py"
+      ],
+      "note": "Prior repair retained in 7a3aaa5, with three focused migration tests, 228 lifecycle tests, 451 harness tests, and 59 base-provider tests previously passing. Those unchanged tests were not rerun in this Terraform-only batch.",
+      "planStep": {
+        "id": "P07",
+        "title": "Restore lifecycle validation while preserving schema and rollback guarantees"
+      },
+      "started_at": "2026-10-16T00:14:42.211Z",
+      "finished_at": "2026-10-16T00:14:42.211Z",
+      "run_id": "260f9622-aa4f-54f2-8a85-32a117fc6e46",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained in 7a3aaa5, with three focused migration tests, 228 lifecycle tests, 451 harness tests, and 59 base-provider tests previously passing. Those unchanged tests were not rerun in this Terraform-only batch."
+    },
+    {
+      "id": "COS-S15B-CI-infra",
+      "kind": "test",
+      "criterion": "Required Dev Box module infrastructure check",
+      "title": "Validate the exact guest gateway permissions for model and restore flows",
+      "status": "done",
+      "covers": [
+        "COS-S15B-AC02-c-wire",
+        "COS-S15B-AC03-c-wire"
+      ],
+      "files": [
+        "modules/user-services/dev-box/infra/tests/foundation.tftest.hcl"
+      ],
+      "note": "Mechanical repair: reproduced five passing mock-provider scenarios and one failure with Terraform 1.9.8, then added the three approved host-restore endpoints to the exact expected policy and corrected its error message. Production IAM remains unchanged. Terraform formatting and validation pass; all six mock scenarios and 13 image-policy fixtures pass. Publication and required CI remain controller-",
+      "planStep": {
+        "id": "P08",
+        "title": "Restore infrastructure validation while preserving least-privilege guest access"
+      },
+      "started_at": "2026-10-16T00:24:16.708Z",
+      "finished_at": "2026-10-16T00:24:16.708Z",
+      "run_id": "260f9622-aa4f-54f2-8a85-32a117fc6e46",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair: reproduced five passing mock-provider scenarios and one failure with Terraform 1.9.8, then added the three approved host-restore endpoints to the exact expected policy and corrected its error message. Production IAM remains unchanged. Terraform formatting and validation pass; all six mock scenarios and 13 image-policy fixtures pass. Publication and required CI remain controller-"
+    }
+  ]
+}

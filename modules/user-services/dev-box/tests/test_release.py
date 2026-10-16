@@ -123,8 +123,11 @@ def test_guest_gateway_grant_requires_exact_selected_api_and_registry(dispatch):
     selected = "arn:aws:execute-api:us-east-1:000000000000:exampleapi/dev"
     dispatch["run_table_arn"] = "arn:aws:dynamodb:us-east-1:000000000000:table/example-runs"
     dispatch["gateway_execute_arn"] = selected
+    dispatch["crew_profile_revision"] = "crew-r1"
+    dispatch["crew_model_id"] = "us.anthropic.example-v1:0"
     manifest = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
     assert manifest["gateway_execute_arn"] == selected
+    assert manifest["crew_model_id"] == "us.anthropic.example-v1:0"
     for candidate in (
         "arn:aws:execute-api:us-east-1:111111111111:exampleapi/dev",
         "arn:aws:execute-api:us-west-2:000000000000:exampleapi/dev",
@@ -135,6 +138,11 @@ def test_guest_gateway_grant_requires_exact_selected_api_and_registry(dispatch):
         with pytest.raises(ValueError, match="approved model gateway"):
             MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
     dispatch["gateway_execute_arn"] = selected
+    for invalid in ("", "bad/id", "a" * 257):
+        dispatch["crew_model_id"] = invalid
+        with pytest.raises(ValueError, match="approved Crew model"):
+            MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    dispatch["crew_model_id"] = "us.anthropic.example-v1:0"
     dispatch.pop("run_table_arn")
     with pytest.raises(ValueError, match="approved run table"):
         MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)

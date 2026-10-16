@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import select, update
 
 from src.cloud_desktop.host_identity import current_host
+from src.crew.generation import advance_owner_generation, lock_owner_generation
 from src.crew.inventory import CrewExecutorInventory, CrewLeaseFencedError
 from src.shared.models.crew_executor import CrewExecutor
 from src.shared.models.dev_box import DevBox, DevBoxAccessSession, DevBoxDevice, DevBoxInstance
@@ -76,6 +78,7 @@ class ResolvedCrewTarget:
     health: str
     host_run_id: str | None = None
     host_instance_ref: str | None = None
+    host_fingerprint: str | None = None
 
 
 class CrewTargetResolver(Protocol):
@@ -169,6 +172,7 @@ class EksPodTarget:
 
     async def end(self, owner: CrewOwner, *, generation: int) -> bool:
         async with self.inventory.session_factory.begin() as session:
+            cursor = await lock_owner_generation(session, owner.tenant_id, owner.user_id)
             result = await session.execute(
                 update(CrewExecutor)
                 .where(
@@ -179,6 +183,8 @@ class EksPodTarget:
                 )
                 .values(state="ending", lease_generation=None, lease_expires_at=None)
             )
+            if result.rowcount == 1:
+                advance_owner_generation(cursor)
             return result.rowcount == 1
 
 
@@ -285,7 +291,12 @@ class Ec2InstanceTarget:
                 deployment_id=self.deployment_id,
                 run_id=active.provider_session_ref,
             )
-            if host is None or host.id != instance.id:
+            if (
+                host is None
+                or host.id != instance.id
+                or not isinstance(host.certificate_fingerprint, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", host.certificate_fingerprint)
+            ):
                 raise CrewLeaseFencedError("lease_fenced")
         try:
             address = ipaddress.IPv4Address(instance.private_address)
@@ -309,6 +320,7 @@ class Ec2InstanceTarget:
             health="ready",
             host_run_id=active.provider_session_ref,
             host_instance_ref=instance.provider_instance_id,
+            host_fingerprint=instance.certificate_fingerprint,
         )
 
 
@@ -331,6 +343,13 @@ class OwnerTargetResolver:
     async def resolve(self, owner: CrewOwner, *, now: int) -> ResolvedCrewTarget:
         kind = await self._target_kind(owner)
         if kind == "ec2-instance":
+            try:
+                return await self.host.resolve(owner, now=now)
+            except CrewLeaseFencedError:
+                pass
+            from src.crew.host_lease import publish_host_lease
+
+            await publish_host_lease(self.inventory.session_factory, self.host.lease_table, owner, self.host.deployment_id, now)
             return await self.host.resolve(owner, now=now)
         if kind == "eks-pod":
             return await self.pod.resolve(owner, now=now)

@@ -206,7 +206,7 @@ async def set_agent_run_id_from_header(request: Request) -> str | None:
             raise HTTPException(503, "Host run verification unavailable") from exc
         if restricted_host and (row is None or row.get("kind") != "crew" or row.get("target_kind") != "ec2-instance"):
             raise HTTPException(403, "Host run is not authorized")
-        if route is not None and route.path != "/model/{model_id}/invoke":
+        if route is not None and route.path not in ("/model/{model_id}/invoke", "/crew/model-token/refresh"):
             if row is None or row.get("target_kind") == "ec2-instance":
                 raise HTTPException(403, "Host run is not authorized for this model route")
         if row is not None and row.get("target_kind") == "ec2-instance":
@@ -858,21 +858,46 @@ async def invoke_model_by_path(
             # route-dependency contextvar does NOT survive to _log_usage across the
             # service-call boundary, so agent_run_id was NULL on 100% of rows even
             # though the header arrives and the dependency (#1781) sets it.
-            response = await _invoke_with_failure_logging(
-                proxy_service.invoke_model(
-                    model_id,
-                    body,
+            async def invoke_provider():
+                return await _invoke_with_failure_logging(
+                    proxy_service.invoke_model(
+                        model_id,
+                        body,
+                        context,
+                        stream=False,
+                        request_id=request_id,
+                        agent_run_id=_agent_run_id,
+                        pricing_capture=pricing_capture,
+                    ),
+                    request,
                     context,
-                    stream=False,
-                    request_id=request_id,
-                    agent_run_id=_agent_run_id,
-                    pricing_capture=pricing_capture,
-                ),
-                request,
-                context,
-                pricing_capture,
-                request_body_copy,
-            )
+                    pricing_capture,
+                    request_body_copy,
+                )
+
+            if context._dev_box_instance_id:
+                from src.agentauth.chat_crew_run import current_crew_store
+                from src.crew.model_usage import CrewModelUsage
+                from src.crew.proxy import get_target_resolver
+                from src.crew.targets import CrewOwner
+
+                run_store = current_crew_store()
+                row = await asyncio.to_thread(run_store.read_run, _agent_run_id)
+                if row is None or row.get("target_kind") != "ec2-instance":
+                    raise HTTPException(403, "Host run is not authorized")
+                owner = CrewOwner(row["tenant_id"], row["user_id"])
+                target = await get_target_resolver().resolve(owner, now=int(time.time()))
+                if target.host_run_id != _agent_run_id or target.host_instance_ref != context._dev_box_instance_id:
+                    raise HTTPException(403, "Host run is not authorized")
+                response = await CrewModelUsage(run_store).invoke(
+                    request.headers.get("x-adp-crew-model-token", ""),
+                    target,
+                    model_id,
+                    invoke_provider,
+                    now=int(time.time()),
+                )
+            else:
+                response = await invoke_provider()
         bedrock_ms = timings.get("bedrock")
 
         logger.info(

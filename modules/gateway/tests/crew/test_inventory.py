@@ -9,7 +9,8 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.crew.inventory import CrewExecutorInventory
-from src.shared.models.crew_executor import CrewExecutor
+from src.shared.models.crew_executor import CrewExecutor, CrewOwnerGeneration
+from src.shared.models.dev_box import DevBox
 
 
 @pytest.fixture
@@ -17,6 +18,8 @@ async def inventory(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'crew.sqlite'}", connect_args={"timeout": 10})
     async with engine.begin() as connection:
         await connection.run_sync(CrewExecutor.__table__.create)
+        await connection.run_sync(CrewOwnerGeneration.__table__.create)
+        await connection.run_sync(DevBox.__table__.create)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     try:
         yield CrewExecutorInventory(factory), factory
@@ -84,14 +87,17 @@ async def test_postgres_owner_lock_uses_a_bindable_integer_not_text():
     session.begin.return_value.__aenter__.return_value = session
     session.bind.dialect.name = "postgresql"
     executor = CrewExecutor(id="example", tenant_id="tenant-a", user_id="user-a", generation=1)
-    session.scalar.side_effect = [1, executor]
+    cursor = CrewOwnerGeneration(tenant_id="tenant-a", user_id="user-a", generation=0)
+    session.scalar.side_effect = [cursor, None, None, None, None, executor]
     factory = MagicMock(return_value=session)
     assert await CrewExecutorInventory(factory).ensure(tenant_id="tenant-a", user_id="user-a") is executor
     lock_statement = session.execute.call_args_list[0].args[0]
     values = lock_statement.compile(dialect=postgresql.dialect()).params.values()
     assert len(tuple(values)) == 1
     assert all(isinstance(value, int) and not isinstance(value, bool) for value in values)
-    insert_statement = session.execute.call_args_list[1].args[0]
+    cursor_statement = session.execute.call_args_list[1].args[0]
+    assert "ON CONFLICT (tenant_id, user_id) DO NOTHING" in str(cursor_statement.compile(dialect=postgresql.dialect()))
+    insert_statement = session.execute.call_args_list[2].args[0]
     compiled = insert_statement.compile(dialect=postgresql.dialect())
     assert "ON CONFLICT (tenant_id, user_id) WHERE state <> 'deleted' DO NOTHING" in str(compiled)
     assert "state_1" not in compiled.params

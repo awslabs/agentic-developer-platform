@@ -45,8 +45,6 @@ After=adp-crew.service
 Requires=adp-crew.service
 ConditionPathExists=/run/adp/crew-ready
 ConditionPathExists=/run/adp/crew-host.json
-ConditionPathExists=/run/adp/crew-host/server.pem
-ConditionPathExists=/run/adp/crew-host/server.key
 ConditionPathExists=/run/adp/crew-host/client-ca.pem
 
 [Service]
@@ -54,12 +52,13 @@ User=agent
 Group=agent
 WorkingDirectory=/mnt/crew
 Environment=HOME=/mnt/crew
+ExecStartPre=+/usr/bin/python3 /opt/adp/crew/write_host_certificate.py
 ExecStart=/opt/adp/crew/current/host/node /opt/adp/crew/current/host/crew-host-dashboard.js
 Restart=on-failure
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=/mnt/crew
+ReadWritePaths=/mnt/crew /run/adp/crew-host/model-token
 ReadOnlyPaths=/run/adp
 
 [Install]
@@ -103,7 +102,7 @@ def _unpack(bundle: Path, destination: Path) -> None:
     required = ("venv/bin/kirocrew", "clients/node_modules/.bin/claude",
                 "clients/node_modules/.bin/claude-agent-acp", "default-agent.json",
                 "models/qwen3-embedding-0.6b-q8_0.gguf", "host/node",
-                "host/crew-host-dashboard.js", "host/crew-host-model.js")
+                "host/crew-host-dashboard.js", "host/crew-host-model.js", "host/crew-host-bootstrap.js")
     if any(not (destination / path).is_file() for path in required):
         raise ValueError("Crew bundle is incomplete")
 

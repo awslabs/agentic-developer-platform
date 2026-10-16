@@ -10,6 +10,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, WebSocket
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
@@ -17,6 +18,8 @@ from starlette.requests import HTTPConnection, Request
 from starlette.routing import Host
 
 from src.auth.dependencies import get_current_user
+from src.cloud_desktop.host_identity import current_host
+from src.cloud_desktop.routes import ActivityRequest, accept_box_activity
 from src.crew.admission import admit_crew_rate, crew_rate_service
 from src.crew.connections import (
     RENEW_SECONDS,
@@ -33,6 +36,7 @@ from src.crew.websocket import forward_crew_websocket
 from src.ratelimit.service import RateLimitService
 from src.shared.database import get_db
 from src.shared.models.audit import AuditLog
+from src.shared.models.dev_box import DevBox
 from src.shared.schemas.auth import TokenContext
 
 
@@ -169,7 +173,7 @@ async def forward_crew_http(request: Request, target: ResolvedCrewTarget) -> Res
             "x-forwarded-for": request.client.host if request.client else "",
         }
     )
-    client = crew_host_client() if target.lease.target_kind == "ec2-instance" else crew_http_client()
+    client = await crew_host_client(target) if target.lease.target_kind == "ec2-instance" else crew_http_client()
     upstream = None
 
     async def close_upstream() -> None:
@@ -292,6 +296,38 @@ async def crew_rate_and_connection(request: Request, target: ResolvedCrewTarget,
     return CrewLeasedResponse(request, target, lease, service, identity)
 
 
+async def record_crew_developer_activity(db: AsyncSession, target: ResolvedCrewTarget) -> None:
+    if target.lease.target_kind != "ec2-instance":
+        return
+    box = await db.scalar(
+        select(DevBox)
+        .where(
+            DevBox.id == target.lease.target_ref,
+            DevBox.user_id == target.lease.user_id,
+            DevBox.org_id == target.lease.tenant_id,
+            DevBox.machine_generation == target.lease.generation,
+        )
+        .with_for_update()
+    )
+    if (
+        box is None
+        or await current_host(
+            db,
+            box_id=box.id,
+            generation=box.machine_generation,
+            provider_instance_id=target.host_instance_ref,
+            user_id=box.user_id,
+            org_id=box.org_id,
+            deployment_id=box.deployment_id,
+            run_id=target.host_run_id,
+        )
+        is None
+    ):
+        raise HTTPException(409, detail={"error": "lease_fenced"})
+    await accept_box_activity(db, box, ActivityRequest(kind="host"), datetime.now(UTC))
+    await db.commit()
+
+
 def create_crew_dashboard() -> FastAPI:
     dashboard = FastAPI()
 
@@ -346,7 +382,10 @@ def create_crew_dashboard() -> FastAPI:
         request: Request,
         target: Annotated[ResolvedCrewTarget, Depends(crew_access)],
         identity: Annotated[TokenContext, Depends(crew_identity)],
+        db: Annotated[AsyncSession, Depends(get_db)],
     ):
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            await record_crew_developer_activity(db, target)
         return await crew_rate_and_connection(request, target, identity)
 
     @dashboard.websocket("/")
@@ -355,11 +394,19 @@ def create_crew_dashboard() -> FastAPI:
         websocket: WebSocket,
         target: Annotated[ResolvedCrewTarget, Depends(crew_access)],
         identity: Annotated[TokenContext, Depends(crew_identity)],
+        db: Annotated[AsyncSession, Depends(get_db)],
     ):
         service = crew_rate_service(websocket)
         await admit_crew_rate(service, identity)
         try:
-            await forward_crew_websocket(websocket, target)
+            if target.lease.target_kind == "ec2-instance":
+
+                async def on_activity():
+                    await record_crew_developer_activity(db, target)
+
+                await forward_crew_websocket(websocket, target, on_activity=on_activity)
+            else:
+                await forward_crew_websocket(websocket, target)
         finally:
             await service.release_concurrent(identity)
 

@@ -17,7 +17,8 @@ from src.crew.checkpoint_store import CrewCheckpointStore
 from src.crew.proxy import current_crew_owner
 from src.crew.targets import CrewOwner
 from src.shared.models.crew_checkpoint import CrewCheckpoint
-from src.shared.models.crew_executor import CrewExecutor
+from src.shared.models.crew_executor import CrewExecutor, CrewOwnerGeneration
+from src.shared.models.dev_box import DevBox
 from tests.crew.test_checkpoint_objects import S3Fixture, fixture
 
 
@@ -26,6 +27,8 @@ async def context(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'checkpoint.sqlite'}")
     async with engine.begin() as connection:
         await connection.run_sync(CrewExecutor.__table__.create)
+        await connection.run_sync(CrewOwnerGeneration.__table__.create)
+        await connection.run_sync(DevBox.__table__.create)
         await connection.run_sync(CrewCheckpoint.__table__.create)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory.begin() as session:

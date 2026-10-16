@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
-import { currentCrewHostModel, startCrewHostModel, verifyCrewHostModelProfile } from './crew-host-model-entrypoint';
+import { currentCrewHostModel, currentCrewModelToken, startCrewHostModel, verifyCrewHostModelProfile } from './crew-host-model-entrypoint';
 import type { currentCrewHostAuthority } from './crew-host-entrypoint';
 
 const runId = '11111111-2222-4333-8444-555555555555';
@@ -33,7 +33,8 @@ it('accepts only root-managed model policy matching the verified current host re
 
 it('boots Crew with only an ephemeral loopback key and refuses model calls after rotation', async () => {
   let active = true;
-  const send = jest.fn(async () => new Response(JSON.stringify({ content: [{ type: 'text', text: 'yes' }],
+  const send = jest.fn(async (url: string | URL | Request) => String(url).includes('/model-token/refresh')
+    ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ content: [{ type: 'text', text: 'yes' }],
     stop_reason: 'end_turn', usage: { input_tokens: 2, output_tokens: 1 } })));
   let environment: NodeJS.ProcessEnv = {};
   let command: string[] = [];
@@ -42,7 +43,7 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
     if (!active) throw new Error('rotated');
     return { runId, modelId, region: 'us-east-1', gatewayUrl };
   }, credentials: async () => ({ accessKeyId: 'TESTACCESSKEY', secretAccessKey: 'synthetic', sessionToken: 'temporary' }),
-  send, verifyProfile: () => modelId, launch: (env, args) => { environment = env; command = args; return child; } });
+  send, modelToken: async () => 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', verifyProfile: () => modelId, launch: (env, args) => { environment = env; command = args; return child; } });
   try {
     expect(environment.ANTHROPIC_BASE_URL).toBe(supervisor.adapter.baseUrl);
     expect(environment.ANTHROPIC_API_KEY).toBe(supervisor.adapter.secret);
@@ -53,10 +54,10 @@ it('boots Crew with only an ephemeral loopback key and refuses model calls after
       headers: { 'content-type': 'application/json', 'x-api-key': supervisor.adapter.secret },
       body: JSON.stringify({ model: modelId, max_tokens: 20, messages: [{ role: 'user', content: 'hello' }] }) });
     expect((await invoke()).status).toBe(200);
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(4);
     active = false;
     expect((await invoke()).status).toBe(403);
-    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(4);
   } finally { await supervisor.close(); }
   expect(child.kill).toHaveBeenCalledWith('SIGTERM');
 });
@@ -87,4 +88,25 @@ it('refuses an unverified profile or a switched model instead of invoking a fall
       expect(() => verifyCrewHostModelProfile(home, modelId)).toThrow('Untrusted');
     } finally { rmSync(external, { recursive: true, force: true }); }
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test('host model reads only the current private token and rejects expired or foreign runs', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'crew-token-'));
+  const tokenFile = join(directory, 'token.json');
+  try {
+    const payload = { run_id: runId, lease_generation: 2,
+      token: 'eyJ0ZXN0IjoidG9rZW4ifQ.signature', expires_at: 1_800_000_060 };
+    writeFileSync(tokenFile, JSON.stringify(payload), { mode: 0o600 });
+    const read = (id = runId, generation = 2, now = 1_800_000_000) =>
+      currentCrewModelToken(id, generation, tokenFile, now, process.getuid!());
+    expect(read()).toBe(payload.token);
+    expect(() => read('00000000-0000-4000-8000-000000000000')).toThrow();
+    expect(() => read(runId, 3)).toThrow();
+    expect(() => read(runId, 2, payload.expires_at)).toThrow();
+    chmodSync(tokenFile, 0o644);
+    expect(read).toThrow('Untrusted');
+    rmSync(tokenFile);
+    symlinkSync(join(directory, 'elsewhere'), tokenFile);
+    expect(read).toThrow();
+  } finally { rmSync(directory, { recursive: true, force: true }); }
 });

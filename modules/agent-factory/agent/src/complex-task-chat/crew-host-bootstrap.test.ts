@@ -1,0 +1,73 @@
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { chmodSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { bootstrapCrewHost, publishCrewHostScope } from './crew-host-bootstrap';
+
+const gatewayExecuteArn = 'arn:aws:execute-api:us-east-1:000000000000:abcdefghij/prod';
+const runId = '00000000-0000-4000-8000-000000000001';
+const instanceRef = 'i-0123456789abcdef0';
+const credentials = async () => ({ accessKeyId: 'example', secretAccessKey: 'example', sessionToken: 'temporary' });
+
+const temporary = mkdtempSync(join(tmpdir(), 'crew-client-'));
+let certificate = '';
+try {
+  const file = join(temporary, 'client.pem');
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=crew-client', '-keyout', join(temporary, 'client.key'), '-out', file], { stdio: 'ignore' });
+  certificate = readFileSync(file, 'utf8');
+} finally { rmSync(temporary, { recursive: true, force: true }); }
+
+const fingerprint = createHash('sha256').update(Buffer.from(certificate.split('-----BEGIN CERTIFICATE-----')[1]
+  .split('-----END CERTIFICATE-----')[0].replace(/\s+/g, ''), 'base64')).digest('hex');
+const scope = { run_id: runId, tenant_id: 'tenant', user_id: 'owner', box_id: 'box', instance_ref: instanceRef,
+  private_ip: '10.2.3.4', lease_generation: 2, lease_expires_at: 4_000_000_000,
+  checkpoint_id: 'checkpoint', manifest_sha256: 'a'.repeat(64), restore_manifest_version: 7,
+  deployment_id: 'deployment', client_certificate: certificate, gateway_fingerprint: fingerprint,
+  verification_keys: { current: 'public-key' } };
+
+test('only public bootstrap material is readable by the agent and an existing scope cannot be replaced', () => {
+  const root = mkdtempSync(join(tmpdir(), 'crew-public-'));
+  try {
+    chmodSync(root, 0o700);
+    const trust = join(root, 'crew-host');
+    mkdirSync(trust, { mode: 0o750 });
+    writeFileSync(join(trust, 'server.key'), 'private-on-box', { mode: 0o640 });
+    publishCrewHostScope(scope, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1', root, lstatSync(root).uid);
+    expect(lstatSync(root).mode & 0o777).toBe(0o750);
+    for (const file of [join(root, 'crew-host.json'), join(root, 'crew-model.json'), join(trust, 'client-ca.pem')]) {
+      expect(lstatSync(file).mode & 0o777).toBe(0o640);
+      expect(readFileSync(file, 'utf8')).not.toContain('PRIVATE KEY');
+    }
+    expect(JSON.parse(readFileSync(join(root, 'crew-host.json'), 'utf8'))).toMatchObject({
+      run_id: runId, lease_generation: 2, profile_revision: 'profile-r1', gateway_fingerprint: fingerprint,
+    });
+    expect(() => publishCrewHostScope(scope, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1', root,
+      lstatSync(root).uid)).toThrow();
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('selected scope and grant reach the restorer, and the pin is released', async () => {
+  const grant = { id: 'checkpoint', restore_token: 'a'.repeat(32), crew_version: '0.8.0', schema_version: 1,
+    manifest_version: 7, objects: { archive: {}, manifest: {} } };
+  const send = jest.fn(async (url) => new Response(JSON.stringify(String(url).endsWith('/context') ? scope
+    : String(url).endsWith('/grant') ? grant : { id: 'checkpoint', status: 'released' }))) as unknown as typeof fetch;
+  const publish = jest.fn();
+  const restore = jest.fn();
+  await bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
+    credentials, send, currentInstance: async () => instanceRef, profile: () => 'profile-r1', publish, restore,
+  });
+  expect(publish).toHaveBeenCalledWith(scope, gatewayExecuteArn, 'us.anthropic.example-v1:0', 'profile-r1');
+  expect(restore).toHaveBeenCalledWith({ scope: {
+    run_id: runId, tenant_id: 'tenant', user_id: 'owner', box_id: 'box', instance_ref: instanceRef,
+    private_ip: '10.2.3.4', profile_revision: 'profile-r1', lease_generation: 2,
+    restore_manifest_version: 7, checkpoint_id: 'checkpoint', manifest_sha256: 'a'.repeat(64),
+  }, grant, model_id: 'us.anthropic.example-v1:0' });
+  expect(jest.mocked(send).mock.calls.map(([url]) => String(url).split('/').pop())).toEqual(['context', 'grant', 'release']);
+  await expect(bootstrapCrewHost(gatewayExecuteArn, 'us.anthropic.example-v1:0', {
+    credentials, send, currentInstance: async () => 'i-aaaaaaaaaaaaaaaaa', profile: () => 'profile-r1', publish, restore,
+  })).rejects.toThrow('identity mismatch');
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(restore).toHaveBeenCalledTimes(1);
+});
