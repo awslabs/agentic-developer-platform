@@ -288,8 +288,23 @@ spec:
             # Set to "false" to hide a module's nav links + routes in the UI.
             # The active entries below reflect the dev deployment's gated modules;
             # removing an entry re-enables that module (fail-open default).
+            # Chief-of-Staff surfaces (#7197): chat, the assistant UI and the Crew
+            # dashboard are enabled one environment at a time from
+            # /adp/<env>/gateway/feature-chat, feature-assistant-ui,
+            # feature-crew-dashboard, crew-proxy-enabled and crew-dashboard-origin
+            # (the last written by gateway infra when crew_dashboard_enabled). Absent
+            # parameter => "false" / "", so a committed literal never arms an
+            # environment; the API resolves assistant_ui and crew_dashboard strictly.
             - name: FEATURE_CHAT_ENABLED
-              value: "false"
+              value: "__FEATURE_CHAT_ENABLED__"
+            - name: FEATURE_ASSISTANT_UI_ENABLED
+              value: "__FEATURE_ASSISTANT_UI_ENABLED__"
+            - name: FEATURE_CREW_DASHBOARD
+              value: "__FEATURE_CREW_DASHBOARD__"
+            - name: CREW_PROXY_ENABLED
+              value: "__CREW_PROXY_ENABLED__"
+            - name: CREW_DASHBOARD_ORIGIN
+              value: "__CREW_DASHBOARD_ORIGIN__"
             - name: FEATURE_SYSTEM_DASHBOARD_ENABLED
               value: "false"
             - name: FEATURE_LOGS_ENABLED
