@@ -142,6 +142,12 @@ class EffectResult:
     retry_at: datetime | None = None
     detail: str | None = None
     settlement: TransactionMutation | None = None
+    # A typed refusal can leave an intent pending without a worker running.
+    block: BlockRecord | None = None
+
+    def __post_init__(self) -> None:
+        if self.block is not None and self.outcome is EffectOutcome.SUCCEEDED:
+            raise ValueError("a successful effect cannot carry a block")
 
 
 @dataclass(frozen=True)
@@ -702,8 +708,10 @@ async def _record_and_advance(
                 deadline_at=observation.record.deadline_at,
                 progress_note=progress_note,
             ),
+            block=effect_result.block,
+            pending_action_key=observation.record.pending_action_key if effect_result.block is not None else None,
         )
-        if advanced.kind is not OutcomeKind.APPLIED or advanced.record is None:
+        if advanced.kind not in {OutcomeKind.APPLIED, OutcomeKind.BLOCKED} or advanced.record is None:
             await session.rollback()
             return advanced
         if effect_result.settlement is not None:
@@ -1252,6 +1260,9 @@ async def _process_one(
         report.effects_failed += 1
     else:
         report.effects_uncertain += 1
+    if effect_result.block is not None:
+        report.blocked += 1
+        report.bump(initial.org_id, "blocked")
     report.advanced += 1
 
 

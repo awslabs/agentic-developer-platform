@@ -250,6 +250,8 @@ async def tick(ctx, *, checkpoint=None, runner_ceiling=8, clock=None, force=True
                 advance=PhaseAdvance(
                     phase=loaded_record.phase, status=loaded_record.status, expected_revision=loaded_record.revision, next_check_at=datetime.now(UTC)
                 ),
+                block=loaded_record.block,
+                pending_action_key=loaded_record.pending_action_key,
             )
             await db.commit()
     handler = ReviewCycleHandler(ctx.factory, ctx.service)
@@ -1201,6 +1203,53 @@ async def test_retry_lineage_refuses_missing_revoked_or_changed_parent(cycle, ch
     with pytest.raises(CycleBlockedError, match="retry_parent_unverifiable"):
         await ctx.service.retry_parent(ORG, raw, grant)
     assert len(ctx.calls) == 1
+
+
+@pytest.mark.parametrize("reason", ["spend_limit_exceeded", "budget_unavailable"])
+async def test_budget_refusal_is_visible_and_retries_same_intent_after_recovery(cycle, reason):
+    from src.orchestration.delivery_progress import node_progress
+    from src.orchestration.execution_policy import DenyReason
+
+    cycle.reserve.return_value = Decision.block(DenyReason(reason), "private provider detail")
+    first = await tick(cycle)
+    row, claim, node, actions = await state(cycle)
+    assert first.blocked == 1
+    assert row.status == "blocked" and row.block_code == "budget_exhausted"
+    assert row.block_owner in {"flow-owner", "platform-operator"}
+    assert row.block_required_input and "private provider detail" not in row.block_detail
+    assert row.pending_action_key == actions[0].operation_key
+    assert row.next_check_at is not None and not cycle.calls
+    progress = node_progress(node=node, binding=cycle.binding, dispatch={}, result={}, execution=row, policy_enabled=True, plan_version=1)
+    assert progress.blocker == "budget_exhausted" and progress.automation == "blocked"
+    assert progress.next_action == row.block_required_input
+    assert "Reviewing the current PR head" not in progress.detail
+    first_key = row.pending_action_key
+    await tick(cycle)
+    row, _, _, actions = await state(cycle)
+    assert row.status == "blocked" and row.pending_action_key == first_key
+    assert len(actions) == 1 and not cycle.calls
+    cycle.reserve.return_value = Decision.permit("budget restored")
+    assert (await tick(cycle)).effects_succeeded == 1
+    row, _, _, actions = await state(cycle)
+    assert row.block_code is None and row.status != "blocked"
+    assert len(actions) == 1
+    assert len(cycle.calls) == 1
+    assert cycle.calls[0]["message_id"] == continuation_run_id(first_key)
+    async with cycle.factory() as db:
+        from src.orchestration.stage_attempts import stage_attempts
+
+        assert await stage_attempts(db, org_id=ORG, node_id=node.id, action=Action.REVIEW) == 1
+
+
+async def test_nonbudget_admission_refusal_does_not_display_budget_hold(cycle):
+    from src.orchestration.execution_policy import DenyReason
+
+    cycle.reserve.return_value = Decision.block(DenyReason.CONCURRENCY_LIMIT_EXCEEDED, "busy")
+    await tick(cycle)
+    row, _, _, actions = await state(cycle)
+    assert row.block_code is None
+    assert row.progress_note == "concurrency_limit_exceeded"
+    assert row.pending_action_key == actions[0].operation_key and not cycle.calls
 
 
 async def test_budget_delayed_review_gets_fresh_startup_clock(cycle):

@@ -48,6 +48,18 @@ class CycleBlockedError(Exception):
 
 
 def block(reason: str, code: BlockCode = BlockCode.DEPENDENCY_UNSATISFIED) -> BlockRecord:
+    if code is BlockCode.BUDGET_EXHAUSTED:
+        from .admission_diagnostics import description
+
+        owner, detail, required_input = description(reason)
+        if reason == "spend_limit_exceeded":
+            detail = "Review or repair is blocked by budget. The next worker cannot start."
+            required_input = (
+                "Review spend and outstanding reservations against the flow, run, chain and daily limits. "
+                "Increase the limiting budget through its budget controls, or wait for reservations to settle. "
+                "The engine will recheck admission automatically."
+            )
+        return BlockRecord(code=code, owner=owner, detail=detail, required_input=required_input)
     required_input = {
         "worker_dispatch_unpublished": (
             "Worker dispatch has no protected execution record. The engine will replay a saved dispatch; "
@@ -546,7 +558,11 @@ class ReviewCycleHandler:
         try:
             services = self.services or await cycle_services(self.factory, context)
         except CycleBlockedError as error:
-            return EffectResult(EffectOutcome.UNCERTAIN, detail=error.reason)
+            return EffectResult(
+                EffectOutcome.UNCERTAIN,
+                detail=error.reason,
+                block=block(error.reason, error.code) if error.code is BlockCode.BUDGET_EXHAUSTED else None,
+            )
         return await services.dispatch(context, effect)
 
 

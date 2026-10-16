@@ -10,6 +10,7 @@ const stageLabels: Record<string, string> = {
   historical_delivery: 'Historical delivery', continuation: 'Delivery continuation', complete: 'Complete',
 };
 const blockerLabels: Record<string, string> = {
+  budget_exhausted: 'Budget is blocking this step',
   ci_failed: 'CI failed', ci_pending: 'CI is running', ci_missing: 'Successful CI is unverified',
   changes_requested: 'Review requested changes', review_stale: 'Review applies to an older commit',
   review_required: 'Current commit needs approval', review_unverified: 'Review evidence is unverified',
@@ -81,7 +82,7 @@ export function StoryJourney({ node, execution }: { node: GraphNode; execution?:
   return (
     <div className="mt-2" data-testid={`story-journey-${node.node_ref}`}>
       <p className="text-sm font-medium text-blue-700 dark:text-blue-300" data-testid={`node-stage-${node.node_ref}`}>
-        {progress ? stageLabels[progress.stage] ?? words(progress.stage) : headline}
+        {progress?.blocker === 'budget_exhausted' ? `${stageLabels[progress.stage] ?? words(progress.stage)} blocked by budget` : progress ? stageLabels[progress.stage] ?? words(progress.stage) : headline}
       </p>
       {progress && <DeliveryDiagnosis progress={progress} />}
       <ol aria-label="Story journey" className="mt-3 space-y-2 border-l border-gray-200 pl-3 dark:border-gray-700">

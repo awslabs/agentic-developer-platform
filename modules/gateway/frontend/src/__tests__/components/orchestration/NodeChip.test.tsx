@@ -279,6 +279,30 @@ describe('actionable delivery status', () => {
     expect(screen.queryByText('Old diagnosis')).not.toBeInTheDocument();
   });
 
+  it('makes an unfunded review visible and clears the hold after admission', () => {
+    const held: GraphNode = { ...story, state: 'running', display_state: 'stalled', delivery_progress: {
+      ...diagnostic, stage: 'awaiting_review', actor: 'flow-owner', automation: 'blocked',
+      blocker: 'budget_exhausted', blockers: ['budget_exhausted'],
+      detail: 'Review or repair is blocked by budget. The next worker cannot start.',
+      next_action: 'Review spend and outstanding reservations against the flow, run, chain and daily limits.',
+      scheduled_action: 'Reconcile this execution', next_check_at: '2026-09-21T00:05:00Z',
+    } };
+    const view = render(card(held));
+    expect(screen.getByTestId('node-stage-u1')).toHaveTextContent('Review blocked by budget');
+    expect(screen.getByTestId('node-reason-u1')).toHaveTextContent('Budget blocked');
+    expect(screen.getByTestId('node-u1')).toHaveAttribute('data-display-state', 'stalled');
+    expect(screen.getByText(held.delivery_progress!.next_action!)).toBeVisible();
+    expect(screen.getByText('Scheduled check:')).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'View review run' })).not.toBeInTheDocument();
+    view.rerender(card({ ...held, display_state: 'in_progress', activity: review, delivery_progress: {
+      ...held.delivery_progress!, actor: 'reviewer', automation: 'engine', blocker: null, blockers: [],
+      detail: 'Reviewing the current PR head in a distinct execution.', next_action: 'Reconcile the recorded delivery stage.',
+    } }));
+    expect(screen.getByTestId('node-stage-u1')).toHaveTextContent(/^Review$/);
+    expect(screen.queryByText('Budget blocked')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View review run' })).toBeVisible();
+  });
+
   it('shows only a recorded controller check and removes it on a stale-execution refresh', () => {
     const due = '2026-09-21T00:05:00Z';
     const view = render(card({ ...story, delivery_progress: {

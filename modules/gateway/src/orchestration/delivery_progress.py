@@ -413,7 +413,7 @@ def node_progress(
             next_action=execution.block_required_input or ("Reconcile the recorded delivery stage." if not terminal else None),
             scheduled_action="Reconcile this execution" if due else None,
             next_check_at=due,
-            automation="engine" if not terminal else "not_applicable",
+            automation="blocked" if execution.block_code else "engine" if not terminal else "not_applicable",
             observed_at=execution.progressed_at.isoformat() if execution.progressed_at else None,
         )
     raw = result.get("delivery_progress")

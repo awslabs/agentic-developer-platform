@@ -33,7 +33,7 @@ from .genesis import resolve_engine_genesis
 from .models import OrchestrationAction, OrchestrationDecision, OrchestrationFlow, OrchestrationNode, OrchestrationWorkClaim
 from .policy_admission import SpendObservation, authorize_node_dispatch, load_in_force_policy, resolve_authorization_context
 from .pr_bindings import active_binding_for_node, binding_scope_matches
-from .review_cycle import DISPATCH_KIND, CycleBlockedError, CycleObservation
+from .review_cycle import DISPATCH_KIND, CycleBlockedError, CycleObservation, block
 from .run_store import EngineRunStore
 from .stage_attempts import stage_attempts
 from .startup_recovery import attested_review_startup, is_retryable_bootstrap_failure
@@ -300,7 +300,12 @@ class ReviewCycleServices:
                 continuing_node=True,
             )
             if not admission.permitted:
-                raise CycleBlockedError(admission.reason.value, BlockCode.BUDGET_EXHAUSTED)
+                code = (
+                    BlockCode.BUDGET_EXHAUSTED
+                    if "spend" in admission.reason.value or "budget" in admission.reason.value
+                    else BlockCode.AUTHORITY_UNVERIFIABLE
+                )
+                raise CycleBlockedError(admission.reason.value, code)
         return raw, grant, inputs, principal, meter
 
     async def head(self, binding):
@@ -511,9 +516,13 @@ class ReviewCycleServices:
             )
             return EffectResult(EffectOutcome.SUCCEEDED, receipt_ref=f"dispatch:{envelope['message_id']}")
         except CycleBlockedError as error:
-            # Typed conditions are picked up by observe on the next bounded tick;
-            # the intent remains recoverable and no second identity is minted.
-            return EffectResult(EffectOutcome.UNCERTAIN, detail=error.reason)
+            # A replay can refuse on every tick without observe seeing the refusal.
+            # Persist the budget hold while retaining this same recoverable intent.
+            return EffectResult(
+                EffectOutcome.UNCERTAIN,
+                detail=error.reason,
+                block=block(error.reason, error.code) if error.code is BlockCode.BUDGET_EXHAUSTED else None,
+            )
 
     async def prepare(self, context, effect):
         cfg = self.config or DispatchPassConfig.from_env()
