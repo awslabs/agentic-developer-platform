@@ -150,10 +150,14 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     )
     if approval_input:
         workflow += b"      adp_approved_revision:\n        default: ''\n"
-    definition_response = SimpleNamespace(json=lambda: {
-        "type": "file", "encoding": "base64", "size": len(workflow),
-        "content": base64.encodebytes(workflow).decode(),
-    })
+    definition_response = SimpleNamespace(
+        json=lambda: {
+            "type": "file",
+            "encoding": "base64",
+            "size": len(workflow),
+            "content": base64.encodebytes(workflow).decode(),
+        }
+    )
     verify_definition = AsyncMock(wraps=actions_routes._definition)
     provider = SimpleNamespace(
         context=AsyncMock(return_value=(context, 99, "f" * 64)),

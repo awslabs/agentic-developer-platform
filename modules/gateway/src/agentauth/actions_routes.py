@@ -128,8 +128,16 @@ async def _authority(request: Request, runtime: AgentRuntime, *, mutate: bool):
 
 
 async def _definition(
-    provider, binding, *, workflow: str, revision: str, branch: str, token: str,
-    observing_push: bool = False, head: str | None = None, for_dispatch: bool = True
+    provider,
+    binding,
+    *,
+    workflow: str,
+    revision: str,
+    branch: str,
+    token: str,
+    observing_push: bool = False,
+    head: str | None = None,
+    for_dispatch: bool = True,
 ):
     """Dispatch defaults of the pinned workflow definition, verified byte-identical at a second ref.
 
