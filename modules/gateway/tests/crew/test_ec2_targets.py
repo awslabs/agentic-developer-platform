@@ -42,7 +42,10 @@ class LeaseTable:
 
 
 @pytest.fixture
-async def target(tmp_path):
+async def target(tmp_path, monkeypatch):
+    # Collection can precede this fixture by more than the ten-minute lease
+    # lifetime in a full shard. Start leases when the test actually executes.
+    monkeypatch.setitem(globals(), "NOW", int(datetime.now(UTC).timestamp()))
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'host.sqlite'}")
     async with engine.begin() as connection:
         for model in (

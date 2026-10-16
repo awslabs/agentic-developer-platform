@@ -176,7 +176,12 @@ jobs:
       - name: Install dependencies
         run: |
           pip install pytest pytest-html pytest-timeout playwright boto3 requests
-          playwright install chromium --with-deps
+          for attempt in 1 2 3; do
+            if playwright install chromium --with-deps; then break; fi
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "::warning::Browser dependency installation failed; retrying after a package-mirror delay."
+            sleep "$((attempt * 10))"
+          done
 
       # No -x: this is an acceptance run and the per-test picture is the point,
       # so one failure must not hide the state of the remaining tests.
