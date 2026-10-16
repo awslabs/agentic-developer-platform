@@ -94,6 +94,9 @@ async def test_preserved_pairs_bulk_load_and_reuse_without_hop_queries(session):
 
     assert preserved == repeated == [(story.id, 1)]
     assert first_count == len(statements) == 3, statements
+    # The current plan can be large and must not be transferred once per run.
+    assert "orchestration_accepted_plans.plan_document" not in statements[0]
+    assert "orchestration_executions.progress_note" not in statements[0]
 
 
 async def test_changed_definition_of_an_unstarted_node_breaks_its_own_lineage_only(session):

@@ -589,8 +589,11 @@ async def test_amendment_and_increase_share_flow_lock(session, approval, monkeyp
     assert len(list(await session.scalars(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == compiled.flow_id)))) == 2
 
 
+@pytest.mark.parametrize("display", [False, True])
 @pytest.mark.parametrize("tamper", [None, "hash", "tenant", "repository", "actions"])
-async def test_four_receipts_cross_two_amendments_without_renewing_expiry(session, approval, monkeypatch, tamper):  # noqa: F811
+async def test_four_receipts_cross_two_amendments_without_renewing_expiry(session, approval, monkeypatch, tamper, display):  # noqa: F811
+    from src.orchestration.plan_lineage import PolicyDisplayLineage
+
     fixed = datetime(2030, 1, 1, tzinfo=UTC)
 
     class FrozenDatetime(datetime):
@@ -698,7 +701,9 @@ async def test_four_receipts_cross_two_amendments_without_renewing_expiry(sessio
         assert result.plan_version == version and result.receipts_dropped == []
         assert {item["kind"]: item["decision_id"] for item in result.receipts_preserved} == sources
         assert preview.receipts_preserved == result.receipts_preserved
-        effective = await load_in_force_policy(session, org_id=approval.org_id, flow_id=compiled.flow_id)
+        effective = await load_in_force_policy(
+            session, org_id=approval.org_id, flow_id=compiled.flow_id, display_lineage=PolicyDisplayLineage() if display else None
+        )
         assert effective.refusal is None
         assert effective.policy._shared_run_spend_usd == 75
         assert effective.policy.limits.max_attempts_per_node == 5
@@ -745,7 +750,9 @@ async def test_four_receipts_cross_two_amendments_without_renewing_expiry(sessio
             document["execution_policy"][field] = ["unrelated/repo" if tamper == "repository" else "evaluate"]
             intermediate.plan_document = document
         await session.flush()
-        refused = await load_in_force_policy(session, org_id=approval.org_id, flow_id=compiled.flow_id)
+        refused = await load_in_force_policy(
+            session, org_id=approval.org_id, flow_id=compiled.flow_id, display_lineage=PolicyDisplayLineage() if display else None
+        )
         assert refused.refusal is None
         assert refused.policy._shared_budget_decision_id is None
         assert refused.policy._shared_retry_decision_id is None

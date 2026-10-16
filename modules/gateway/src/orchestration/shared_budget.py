@@ -97,7 +97,7 @@ def apply_limits(policy, limits, decision_id):
     return effective
 
 
-async def effective_shared_budget(session, plan, policy):
+async def effective_shared_budget(session, plan, policy, *, display_lineage=None):
     """A budget receipt cannot confer authority outside its exact accepted plan."""
     decision = await session.scalar(
         select(OrchestrationDecision)
@@ -123,7 +123,7 @@ async def effective_shared_budget(session, plan, policy):
     if data["plan_version"] < plan.version:
         from .plan_lineage import receipt_plan
 
-        plan = await receipt_plan(session, plan, data)
+        plan = await display_lineage.receipt_plan(session, plan, data) if display_lineage is not None else await receipt_plan(session, plan, data)
         if plan is None:
             return policy  # General plan changes still require a fresh approval.
     if (
