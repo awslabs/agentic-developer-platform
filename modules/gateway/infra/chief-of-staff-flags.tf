@@ -96,6 +96,20 @@ resource "aws_ssm_parameter" "chat_crew_image_digests" {
   }
 }
 
+# The gateway's chat data plane (/internal/v1/agent/chat/data/*, which the
+# delegated supervisor and sandboxes call) answers 503 chat_data_disabled unless
+# ADP_CHAT_DATA_ENABLED=true (src/agentauth/chat_data_routes.py). Terraform seeds
+# it off; `deploy-all.sh --chat delegated` publishes true, so the value is
+# script-owned like the identities above.
+resource "aws_ssm_parameter" "chat_data_enabled" {
+  name  = "/adp/${var.environment}/gateway/chat-data-enabled"
+  type  = "String"
+  value = "false"
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
 resource "aws_ssm_parameter" "chat_worker_service_account" {
   name  = "/adp/${var.environment}/gateway/chat-worker-service-account"
   type  = "String"

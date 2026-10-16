@@ -967,6 +967,8 @@ from `--chat delegated` (see the chat rows below).
 | Model-root bindings: SSM `/adp/<env>/gateway/model-root-bindings` (producer role, chat supervisor role, tenant, personas) | `modules/gateway/infra/chief-of-staff-flags.tf` (`model_root_bindings`), values in `environments/<env>/modules/gateway.tfvars` | deploy-all.sh Step 3 (adopts, applies); Step 4 and `gateway-deploy.yml` render into `ADP_MODEL_ROOT_BINDINGS`. Empty refuses every chat turn once model policy is on. |
 | `AGENT_AUTHORITY_TABLE` | webhook-ingress SecureString `/adp/<env>/webhook-ingress/agent-authority-table` | both renderers fall back to `adp-<env>-agent-authority` when the renderer identity cannot decrypt it; an empty value disables model-root registration |
 
+| Chat data plane switch `ADP_CHAT_DATA_ENABLED`: SSM `/adp/<env>/gateway/chat-data-enabled` | `modules/gateway/infra/chief-of-staff-flags.tf` seeds `false`; `deploy-all.sh --chat delegated` publishes `true` | both renderers; off ⇒ supervisors get 503 `chat_data_disabled` and no turn is answered |
+
 ### Orchestration runtime verifier access
 
 | What | Where it is declared | Applied by |

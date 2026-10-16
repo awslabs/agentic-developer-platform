@@ -514,6 +514,8 @@ data:
   # parameters /adp/<env>/gateway/chat-{worker-service-account,sandbox-image-digests,
   # crew-image-digests}; empty digests refuse the corresponding pods.
   ADP_CHAT_WORKER_SERVICE_ACCOUNT: "__ADP_CHAT_WORKER_SERVICE_ACCOUNT__"
+  # Chat data plane for the delegated supervisor/sandboxes; off until --chat delegated.
+  ADP_CHAT_DATA_ENABLED: "__ADP_CHAT_DATA_ENABLED__"
   ADP_CHAT_SANDBOX_IMAGE_DIGESTS: "__ADP_CHAT_SANDBOX_IMAGE_DIGESTS__"
   ADP_CHAT_CREW_IMAGE_DIGESTS: "__ADP_CHAT_CREW_IMAGE_DIGESTS__"
 

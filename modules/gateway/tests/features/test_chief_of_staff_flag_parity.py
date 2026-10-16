@@ -78,3 +78,16 @@ def test_authority_table_falls_back_to_its_deterministic_name_in_both_renderers(
         assert (
             'get_authority_ssm "/adp/${ENVIRONMENT}/webhook-ingress/agent-authority-table" "adp-${ENVIRONMENT}-agent-authority"'
         ) in renderer.read_text()
+
+
+def test_chat_data_switch_is_declared_rendered_and_published_by_delegated_mode():
+    """The chat data plane answers 503 chat_data_disabled unless ADP_CHAT_DATA_ENABLED is true (dev finding 2026-10-16)."""
+    assert 'resource "aws_ssm_parameter" "chat_data_enabled"' in INFRA.read_text()
+    assert 'ADP_CHAT_DATA_ENABLED: "__ADP_CHAT_DATA_ENABLED__"' in (REPO_ROOT / "modules/gateway/k8s/configmap.yaml").read_text()
+    for renderer in (WORKFLOW, DEPLOY_ALL):
+        text = renderer.read_text()
+        assert '/adp/${ENVIRONMENT}/gateway/chat-data-enabled" "false"' in text
+        assert "s|__ADP_CHAT_DATA_ENABLED__|${ADP_CHAT_DATA_ENABLED}|g" in text
+    deploy_all = DEPLOY_ALL.read_text()
+    assert '"/adp/${ENVIRONMENT}/gateway/chat-data-enabled=true"' in deploy_all
+    assert '"ADP_CHAT_DATA_ENABLED": "true"' in deploy_all

@@ -617,6 +617,8 @@ jobs:
           BG_INTAKE_INGEST_FUNCTION=$(get_ssm "/adp/${ENVIRONMENT}/agent-gateway/ingest-function" "adp-${ENVIRONMENT}-agent-gateway-ingest")
           # Delegated chat sandbox transport: the CA ConfigMap name is published by
           # platform/scripts/apply-chat-tls.sh; empty leaves both values empty.
+          ADP_CHAT_DATA_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/chat-data-enabled" "false")
+          [ "$ADP_CHAT_DATA_ENABLED" = true ] || ADP_CHAT_DATA_ENABLED=false
           ADP_CHAT_SANDBOX_CA_CONFIGMAP=$(get_ssm "/adp/${ENVIRONMENT}/gateway/chat-sandbox-ca-configmap" "")
           [ "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" != "None" ] || ADP_CHAT_SANDBOX_CA_CONFIGMAP=""
           ADP_CHAT_DATA_URL=""
@@ -699,6 +701,7 @@ jobs:
               -e "s|__BG_INTAKE_INGEST_FUNCTION__|${BG_INTAKE_INGEST_FUNCTION}|g" \
               -e "s|__ADP_CHAT_DATA_URL__|${ADP_CHAT_DATA_URL}|g" \
               -e "s|__ADP_CHAT_SANDBOX_CA_CONFIGMAP__|${ADP_CHAT_SANDBOX_CA_CONFIGMAP}|g" \
+              -e "s|__ADP_CHAT_DATA_ENABLED__|${ADP_CHAT_DATA_ENABLED}|g" \
               modules/gateway/k8s/configmap.yaml | kubectl apply -f -
 
           # --- Create K8s Secret from Secrets Manager (Section 2) ---

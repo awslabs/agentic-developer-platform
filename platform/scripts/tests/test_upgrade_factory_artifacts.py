@@ -209,7 +209,8 @@ run_codebuild() {
                 f"ssm-put /adp/dev/gateway/chat-sandbox-image-digests=sha256:{'b' * 64}",
                 f"ssm-put /adp/dev/gateway/chat-crew-image-digests=sha256:{'b' * 64}",
                 "ssm-put /adp/dev/gateway/chat-worker-service-account=adp-chat-supervisor",
-                "patched ADP_CHAT_CREW_IMAGE_DIGESTS ADP_CHAT_DATA_URL ADP_CHAT_SANDBOX_CA_CONFIGMAP "
+                "ssm-put /adp/dev/gateway/chat-data-enabled=true",
+                "patched ADP_CHAT_CREW_IMAGE_DIGESTS ADP_CHAT_DATA_ENABLED ADP_CHAT_DATA_URL ADP_CHAT_SANDBOX_CA_CONFIGMAP "
                 "ADP_CHAT_SANDBOX_IMAGE_DIGESTS ADP_CHAT_WORKER_IMAGE_DIGESTS ADP_CHAT_WORKER_SERVICE_ACCOUNT",
                 "restart gateway",
                 "scaledjob crew=true",

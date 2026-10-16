@@ -1052,7 +1052,8 @@ PYENGINE
     "aws_ssm_parameter.chat_sandbox_image_digests=/adp/${ENVIRONMENT}/gateway/chat-sandbox-image-digests" \
     "aws_ssm_parameter.chat_crew_image_digests=/adp/${ENVIRONMENT}/gateway/chat-crew-image-digests" \
     "aws_ssm_parameter.chat_worker_service_account=/adp/${ENVIRONMENT}/gateway/chat-worker-service-account" \
-    "aws_ssm_parameter.model_root_bindings=/adp/${ENVIRONMENT}/gateway/model-root-bindings"; do
+    "aws_ssm_parameter.model_root_bindings=/adp/${ENVIRONMENT}/gateway/model-root-bindings" \
+    "aws_ssm_parameter.chat_data_enabled=/adp/${ENVIRONMENT}/gateway/chat-data-enabled"; do
     tf_adopt_existing "${pair%%=*}" "${pair#*=}" \
       aws ssm get-parameter --name "${pair#*=}" --region "$AWS_REGION" \
       -- -var-file="$GATEWAY_ADOPT_VAR_FILE" -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST"
@@ -1342,6 +1343,8 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   BG_INTAKE_INGEST_FUNCTION=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/ingest-function" "adp-${ENVIRONMENT}-agent-gateway-ingest")
   # Delegated chat sandbox transport: the CA ConfigMap name is published by
   # platform/scripts/apply-chat-tls.sh (--chat delegated); empty leaves both empty.
+  ADP_CHAT_DATA_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/chat-data-enabled" "false")
+  [ "$ADP_CHAT_DATA_ENABLED" = true ] || ADP_CHAT_DATA_ENABLED=false
   ADP_CHAT_SANDBOX_CA_CONFIGMAP=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/chat-sandbox-ca-configmap" "")
   [ "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" != "None" ] || ADP_CHAT_SANDBOX_CA_CONFIGMAP=""
   ADP_CHAT_DATA_URL=""
@@ -1413,6 +1416,7 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
       -e "s|__BG_INTAKE_INGEST_FUNCTION__|${BG_INTAKE_INGEST_FUNCTION}|g" \
       -e "s|__ADP_CHAT_DATA_URL__|${ADP_CHAT_DATA_URL}|g" \
       -e "s|__ADP_CHAT_SANDBOX_CA_CONFIGMAP__|${ADP_CHAT_SANDBOX_CA_CONFIGMAP}|g" \
+      -e "s|__ADP_CHAT_DATA_ENABLED__|${ADP_CHAT_DATA_ENABLED}|g" \
       -e "s|__ADP_TASK_API_ADMISSION_ENABLED__|${ADP_TASK_API_ADMISSION_ENABLED}|g" \
       -e "s|__ADP_TASK_API_READ_ENABLED__|${ADP_TASK_API_READ_ENABLED}|g" \
       -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
@@ -2008,7 +2012,8 @@ print(f"https://{host}{u.path.rstrip(chr(47))}" if ok else "")' "$GATEWAY_HTTPS_
       "/adp/${ENVIRONMENT}/gateway/chat-authority-worker-images=$SUPERVISOR_DIGEST" \
       "/adp/${ENVIRONMENT}/gateway/chat-sandbox-image-digests=$SANDBOX_DIGEST" \
       "/adp/${ENVIRONMENT}/gateway/chat-crew-image-digests=$SANDBOX_DIGEST" \
-      "/adp/${ENVIRONMENT}/gateway/chat-worker-service-account=adp-chat-supervisor"; do
+      "/adp/${ENVIRONMENT}/gateway/chat-worker-service-account=adp-chat-supervisor" \
+      "/adp/${ENVIRONMENT}/gateway/chat-data-enabled=true"; do
       if [ "$(_chat_ssm "${pair%%=*}")" != "${pair#*=}" ]; then
         aws ssm put-parameter --name "${pair%%=*}" --type String --value "${pair#*=}" \
           --overwrite --region "$AWS_REGION" >/dev/null || fail "Cannot publish ${pair%%=*}"
@@ -2027,6 +2032,7 @@ print(json.dumps({
     "ADP_CHAT_WORKER_SERVICE_ACCOUNT": "adp-chat-supervisor",
     "ADP_CHAT_SANDBOX_IMAGE_DIGESTS": os.environ["SANDBOX_DIGEST"],
     "ADP_CHAT_CREW_IMAGE_DIGESTS": os.environ["SANDBOX_DIGEST"],
+    "ADP_CHAT_DATA_ENABLED": "true",
 }))')
     if ! kubectl get configmap bedrockgateway-config -n adp-gateway -o json 2>/dev/null \
         | CHAT_CM_DESIRED="$CHAT_CM_DESIRED" python3 -c 'import json, os, sys
