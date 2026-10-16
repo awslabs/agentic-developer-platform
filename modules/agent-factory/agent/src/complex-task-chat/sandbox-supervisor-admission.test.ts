@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
+import { Hash } from '@smithy/hash-node';
+import { SignatureV4 } from '@smithy/signature-v4';
 import { canonicalJson } from '../invocability-probe/canonical-json';
 import { activateCrewRun, admitSandboxPod, mintCrewRun, provisionCrewLease, waitForCrewReadiness, registeredSandboxAssignment, sandboxPodExited, waitForSandboxExit, withAdmittedSandboxPod, supervisorRequest, SESSION_COMMIT_PATH } from './sandbox-supervisor-admission';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
@@ -21,6 +23,22 @@ const load = jest.fn(() => async () => ({ accessKeyId: 'TESTKEY', secretAccessKe
 const send = jest.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(receipt))) as jest.MockedFunction<typeof fetch>;
 
 beforeEach(() => { load.mockClear(); send.mockClear(); });
+
+const STAGE_URL = 'https://abc123def4.execute-api.us-east-1.amazonaws.com/dev';
+
+// Independent oracle: re-sign the observed request for execute-api with the test
+// credentials at the request's own x-amz-date; equality proves which host, path,
+// headers and body the supervisor actually signed.
+async function executeApiAuthorization(host: string, path: string, headers: Record<string, string>, body: string): Promise<string> {
+  const stamp = headers['x-amz-date'];
+  const signingDate = new Date(`${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}Z`);
+  const signed = await new SignatureV4({ credentials: { accessKeyId: 'TESTKEY', secretAccessKey: 'TESTSECRET', sessionToken: 'TESTSESSION' },
+    region: 'us-east-1', service: 'execute-api', sha256: Hash.bind(null, 'sha256') }).sign({
+    method: 'POST', protocol: 'https:', hostname: host, path, body,
+    headers: { host, 'Content-Type': 'application/json', 'X-Adp-Producer-Proof': headers['X-Adp-Producer-Proof'] },
+  }, { signingDate });
+  return signed.headers.authorization;
+}
 
 test.each(['session', 'user'].flatMap(scope => ['gateway', 'create', 'mint-response', 'create-response',
   ...(scope === 'user' ? ['activate-response', 'admit-response', 'ready-publication', 'ready-response'] : [])].map(failure => [scope, failure])))
@@ -206,12 +224,55 @@ test('signs only an exact admission body digest with temporary supervisor web id
   expect(proof.host).toBeUndefined();
   expect(proof['x-amz-content-sha256']).toBeUndefined();
   expect(JSON.stringify(request)).not.toContain('TESTSECRET');
+  // The transport itself is SigV4-signed for execute-api with the same temporary identity.
+  expect(headers['Content-Type']).toBe('application/json');
+  expect(headers.host).toBeUndefined();
+  expect(headers['x-amz-security-token']).toBe('TESTSESSION');
+  expect(headers.authorization).toContain('AWS4-HMAC-SHA256 Credential=TESTKEY/');
+  expect(headers.authorization).toContain('/us-east-1/execute-api/aws4_request');
+  expect(headers.authorization).toContain('SignedHeaders=content-type;host;x-adp-producer-proof;x-amz-content-sha256;x-amz-date;x-amz-security-token');
+  await expect(executeApiAuthorization('gateway.example.test', '/internal/v1/agent/chat/data/admit', headers, request!.body as string))
+    .resolves.toBe(headers.authorization);
+});
+
+test('reaches the gateway internal plane through the API Gateway stage URL with a stage-scoped execute-api signature', async () => {
+  const staged = { ...assignment, gatewayUrl: STAGE_URL };
+  await expect(admitSandboxPod(staged, pod, identity, send, load)).resolves.toEqual(receipt);
+  expect(load).toHaveBeenCalledTimes(1);
+  const [url, request] = send.mock.calls[0];
+  expect(url).toBe('https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent/chat/data/admit');
+  expect(request?.redirect).toBe('error');
+  const headers = request!.headers as Record<string, string>;
+  const body = request!.body as string;
+  expect(JSON.parse(body)).toEqual({ run_id: 'run-a', envelope_digest: 'a'.repeat(64), pod_name: pod.name, pod_uid: pod.uid });
+  const proof = JSON.parse(Buffer.from(headers['X-Adp-Producer-Proof'], 'base64').toString());
+  expect(proof['x-adp-work-invocation']).toBe(createHash('sha256').update(canonicalJson(JSON.parse(body))).digest('hex'));
+  expect(headers.host).toBeUndefined();
+  const host = 'abc123def4.execute-api.us-east-1.amazonaws.com';
+  await expect(executeApiAuthorization(host, '/dev/internal/v1/agent/chat/data/admit', headers, body)).resolves.toBe(headers.authorization);
+  // A signature over the unstaged path would be rejected by API Gateway; prove the oracle distinguishes it.
+  await expect(executeApiAuthorization(host, '/internal/v1/agent/chat/data/admit', headers, body)).resolves.not.toBe(headers.authorization);
+  expect(JSON.stringify(request)).not.toContain('TESTSECRET');
+});
+
+test('accepts the API Gateway stage URL for a registered assignment and refuses other staged hosts', () => {
+  const raw = '{"message_id":"run-a","session_id":"session-a","task_id":"task-a","session_generation":1}';
+  expect(registeredSandboxAssignment(raw, assignment.image, STAGE_URL).gatewayUrl).toBe(STAGE_URL);
+  for (const invalid of [`${STAGE_URL}/`, `${STAGE_URL}/agent`, 'https://gateway.example.test/dev',
+    'https://abc123def4.execute-api.us-east-1.amazonaws.com:8443/dev', 'https://ABC.execute-api.us-east-1.amazonaws.com/dev']) {
+    expect(() => registeredSandboxAssignment(raw, assignment.image, invalid)).toThrow('HTTPS origin or API Gateway stage URL');
+  }
 });
 
 test.each([
   { ...assignment, gatewayUrl: 'http://gateway.example.test' },
   { ...assignment, gatewayUrl: 'https://gateway.example.test/redirect' },
   { ...assignment, gatewayUrl: 'https://gateway.example.test@evil.example.test' },
+  { ...assignment, gatewayUrl: 'https://abc123def4.execute-api.eu-west-1.amazonaws.com/dev' },
+  { ...assignment, gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/agent' },
+  { ...assignment, gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/' },
+  { ...assignment, gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com:8443/dev' },
+  { ...assignment, gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com.evil.example.test/dev' },
   { ...assignment, envelopeDigest: 'not-a-digest' },
   { ...assignment, runId: '../other' },
   { ...assignment, sessionId: '../other' },

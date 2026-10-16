@@ -149,18 +149,29 @@ resource "aws_iam_role_policy" "chat_supervisor" {
         Resource = aws_sqs_queue.chat_agent_tasks_fifo.arn
       },
       {
+        # Every route the supervisor calls (sandbox-supervisor-admission.ts), as
+        # reached through the gateway API's AWS_IAM `/internal/{proxy+}` method:
+        # <stage>/internal/v1/agent/chat/... is forwarded to the internal-plane ALB
+        # with the path preserved. The `/agent/{proxy+}` method strips its prefix
+        # and targets the edge ALB, so `/agent/internal/...` is not the form the
+        # supervisor signs. The gateway still verifies the body-bound producer
+        # proof on each route; this grant only lets the request through API Gateway.
         Sid    = "AdmitVerifiedChatSandbox"
         Effect = "Allow"
         Action = ["execute-api:Invoke"]
         Resource = [
-          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/agent/internal/v1/agent/chat/data/admit",
-          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/agent/internal/v1/agent/chat/data/exit",
-          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/agent/internal/v1/agent/chat/data/reserve",
-          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/agent/internal/v1/agent/chat/data/resume",
-          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/agent/internal/v1/agent/chat/data/teardown",
-          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/agent/internal/v1/agent/chat/data/finalize",
-          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/agent/internal/v1/agent/chat/data/complete",
-          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/agent/internal/v1/agent/chat/data/session/commit"
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/data/reserve",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/data/admit",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/data/exit",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/data/teardown",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/data/finalize",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/data/complete",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/data/resume",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/data/session/commit",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/crew-run",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/crew-run/lease",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/crew-run/activate",
+          "arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/POST/internal/v1/agent/chat/crew-run/ready"
         ]
       },
       {

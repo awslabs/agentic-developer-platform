@@ -3,9 +3,8 @@ import { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { Hash } from '@smithy/hash-node';
 import { SignatureV4 } from '@smithy/signature-v4';
 import { canonicalJson } from '../invocability-probe/canonical-json';
-import { validateBaseUrl } from '../lib/url-guard';
 import { withSandboxPod, type SandboxPodApi, type SandboxPodIdentity } from './sandbox-launcher';
-import { sandboxCreationName, validateSandboxAssignment, type SandboxPodInput } from './sandbox-pod';
+import { sandboxCreationName, supervisorGatewayTarget, validateSandboxAssignment, type SandboxPodInput } from './sandbox-pod';
 
 type Credentials = { accessKeyId: string; secretAccessKey: string; sessionToken?: string };
 export type Admission = { run_id: string; session_id: string; lease_generation: number; session_mode?: 'ephemeral' | 'persistent' };
@@ -88,9 +87,12 @@ export async function supervisorRequest(
   load: typeof fromTokenFile,
   crewRun?: { run_id: string; lease_generation: number },
 ): Promise<unknown> {
-  const url = new URL(assignment.gatewayUrl);
-  if (validateBaseUrl(assignment.gatewayUrl) !== assignment.gatewayUrl || url.pathname !== '/' || url.search || url.hash ||
-      !RUN.test(assignment.runId) || !RUN.test(assignment.sessionId) || !DIGEST.test(assignment.envelopeDigest) ||
+  // The gateway is reached either at an https origin or through the API Gateway
+  // stage URL (https://<id>.execute-api.<region>.amazonaws.com/<stage>), whose
+  // /internal/{proxy+} route forwards /<stage>/internal/... to the gateway's
+  // internal-plane ALB with the path preserved and AWS_IAM authorization.
+  const target = supervisorGatewayTarget(assignment.gatewayUrl, identity.region);
+  if (!target || !RUN.test(assignment.runId) || !RUN.test(assignment.sessionId) || !DIGEST.test(assignment.envelopeDigest) ||
       (pod === null ? path !== RESUME_PATH && path !== RESERVE_PATH && path !== CREW_RUN_PATH :
         !/^chat-turn-[0-9a-f]{12}-[a-z0-9]{1,20}$/.test(pod.name) ||
         (assignment.verifiedCrewOwner !== undefined &&
@@ -131,14 +133,27 @@ export async function supervisorRequest(
     headers: { host: hostname, 'content-type': 'application/x-www-form-urlencoded', 'x-adp-work-invocation': digest },
   });
   if (proof.headers.authorization.includes('x-amz-content-sha256;')) throw new Error('Unsupported STS proof');
-  const headers: Record<string, string> = {};
+  const proofHeaders: Record<string, string> = {};
   for (const [key, value] of Object.entries(proof.headers)) {
-    if (key.toLowerCase() !== 'host' && key.toLowerCase() !== 'x-amz-content-sha256') headers[key.toLowerCase()] = value;
+    if (key.toLowerCase() !== 'host' && key.toLowerCase() !== 'x-amz-content-sha256') proofHeaders[key.toLowerCase()] = value;
   }
-  const response = await send(`${assignment.gatewayUrl}${path}`, {
+  // Every gateway request is additionally signed for execute-api with the same
+  // temporary identity: the API Gateway methods in front of /internal/* are
+  // AWS_IAM-authorized, and the gateway itself keeps verifying the producer
+  // proof (body digest bound) rather than this transport signature.
+  const payload = JSON.stringify(body);
+  const requestPath = `${target.basePath}${path}`;
+  const signed = await new SignatureV4({ credentials, region: identity.region, service: 'execute-api',
+    sha256: Hash.bind(null, 'sha256') }).sign({
+    method: 'POST', protocol: 'https:', hostname: target.hostname, path: requestPath, body: payload,
+    headers: { host: target.host, 'Content-Type': 'application/json',
+      'X-Adp-Producer-Proof': Buffer.from(JSON.stringify(proofHeaders)).toString('base64') },
+  });
+  const { host: _signedHost, ...requestHeaders } = signed.headers;
+  const response = await send(`${target.origin}${requestPath}`, {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
-    headers: { 'Content-Type': 'application/json', 'X-Adp-Producer-Proof': Buffer.from(JSON.stringify(headers)).toString('base64') },
-    body: JSON.stringify(body),
+    headers: requestHeaders,
+    body: payload,
   });
   if (!response.ok) {
     await response.body?.cancel();

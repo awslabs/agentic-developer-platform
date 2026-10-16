@@ -98,6 +98,14 @@ def test_renderer_binds_supervisor_identity_and_keeps_job_suspended():
     assert env["ADP_CHAT_SANDBOX_CA_CONFIGMAP"] == "chat-sandbox-gateway-ca-" + "c" * 16
 
 
+def test_renderer_accepts_the_api_gateway_stage_url_in_the_supervisor_region():
+    stage = "https://abc123def4.execute-api.us-east-1.amazonaws.com/dev"
+    result = render_job({"GATEWAY_HTTPS_ORIGIN": stage})
+    assert result.returncode == 0, result.stderr
+    env = {item["name"]: item["value"] for item in yaml.safe_load(result.stdout)["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["ADP_CHAT_DATA_URL"] == stage
+
+
 def test_renderer_refuses_mismatched_role_queue_image_or_gateway():
     invalid_assignments = (
         {"SUPERVISOR_ROLE_ARN": "arn:aws:iam::000000000000:role/adp-test-chat-worker-role"},
@@ -110,6 +118,11 @@ def test_renderer_refuses_mismatched_role_queue_image_or_gateway():
         {"GATEWAY_HTTPS_ORIGIN": "https://chat-sandbox-gateway.adp-gateway.svc:8443"},
         {"GATEWAY_HTTPS_ORIGIN": "https://chat-sandbox-gateway.adp-gateway.svc.cluster.local:8443"},
         {"GATEWAY_HTTPS_ORIGIN": "https://chat-sandbox-gateway:8443"},
+        {"GATEWAY_HTTPS_ORIGIN": "https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/agent"},
+        {"GATEWAY_HTTPS_ORIGIN": "https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/"},
+        {"GATEWAY_HTTPS_ORIGIN": "https://abc123def4.execute-api.eu-west-1.amazonaws.com/dev"},
+        {"GATEWAY_HTTPS_ORIGIN": "https://abc123def4.execute-api.us-east-1.amazonaws.com:8443/dev"},
+        {"GATEWAY_HTTPS_ORIGIN": "https://gateway.example.test/dev"},
         {"SANDBOX_CA_CONFIGMAP": ""},
         {"SANDBOX_CA_CONFIGMAP": "platform-secrets"},
         {"SUPERVISOR_IMAGE": f"registry.example.test/sandbox@sha256:{'b' * 64}"},

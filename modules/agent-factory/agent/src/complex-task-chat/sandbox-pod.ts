@@ -4,6 +4,46 @@ import { SANDBOX_CA_FILE, SANDBOX_GATEWAY_HOST, SANDBOX_GATEWAY_URL, validateGat
 
 const IMAGE = /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/;
 const RUN_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+const EXECUTE_API_HOST = /^[a-z0-9]+\.execute-api\.([a-z0-9-]+)\.amazonaws\.com$/;
+const STAGE_PATH = /^\/[A-Za-z0-9_-]+$/;
+
+/** Where supervisor requests to the gateway's internal plane are sent. */
+export type SupervisorGatewayTarget = {
+  /** scheme + host (+ port) the request is sent to */
+  origin: string;
+  /** Host header value (includes a port only on the origin form) */
+  host: string;
+  hostname: string;
+  /** '' for an origin, '/<stage>' for an API Gateway stage URL */
+  basePath: string;
+  /** region parsed from an execute-api host; undefined on the origin form */
+  region?: string;
+};
+
+/**
+ * Accept exactly two gateway URL forms, or return null:
+ *  - an https origin without path/query/credentials ("https://gateway.example.test"), or
+ *  - the API Gateway stage URL that fronts the gateway's internal plane with
+ *    IAM authorization ("https://<id>.execute-api.<region>.amazonaws.com/<stage>",
+ *    one path segment, no trailing slash, no port).
+ * When `region` is given the execute-api host must be in that region, so the
+ * caller's SigV4 scope and the API's region cannot disagree.
+ */
+export function supervisorGatewayTarget(gatewayUrl: string, region?: string): SupervisorGatewayTarget | null {
+  let url: URL;
+  try { url = new URL(gatewayUrl); } catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return null;
+  try { if (validateBaseUrl(gatewayUrl) !== url.origin) return null; } catch { return null; }
+  if (url.pathname === '/') {
+    return url.origin === gatewayUrl ? { origin: url.origin, host: url.host, hostname: url.hostname, basePath: '' } : null;
+  }
+  const host = EXECUTE_API_HOST.exec(url.hostname);
+  if (!host || url.port || !STAGE_PATH.test(url.pathname) || `${url.origin}${url.pathname}` !== gatewayUrl ||
+      (region !== undefined && host[1] !== region)) {
+    return null;
+  }
+  return { origin: url.origin, host: url.host, hostname: url.hostname, basePath: url.pathname, region: host[1] };
+}
 
 export interface SandboxPodInput {
   runId: string;
@@ -33,11 +73,10 @@ export function validateSandboxAssignment(input: SandboxPodInput): void {
       (input.crewScope !== undefined && (input.crewScope !== 'user' || input.executor !== 'kirocrew' || input.sessionMode !== 'persistent'))) {
     throw new Error('Trusted chat sandbox assignment requires a run and pinned image');
   }
-  const gateway = new URL(input.gatewayUrl);
-  if (gateway.origin !== input.gatewayUrl || gateway.pathname !== '/' || gateway.search || gateway.hash) {
-    throw new Error('Chat sandbox gateway URL must be an HTTPS origin');
-  }
   validateBaseUrl(input.gatewayUrl);
+  if (!supervisorGatewayTarget(input.gatewayUrl)) {
+    throw new Error('Chat sandbox gateway URL must be an HTTPS origin or API Gateway stage URL');
+  }
 }
 
 export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayBinding) {

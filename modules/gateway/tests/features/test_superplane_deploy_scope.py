@@ -77,8 +77,8 @@ case "$1 $2" in
       *model-root-bindings*|*arc-model-bindings*) echo '[]' ;;
       # Digest allowlists: empty means "no pinned images" (Terraform seeds " ").
       *chat-authority-worker-images*|*chat-sandbox-image-digests*|*chat-crew-image-digests*) echo "" ;;
-      # The delegated chat stage derives GATEWAY_HTTPS_ORIGIN from this parameter.
-      *gateway/frontend-url*) echo "https://gateway.example.test" ;;
+      # The delegated chat stage derives GATEWAY_HTTPS_ORIGIN (API Gateway stage URL) from this parameter.
+      *gateway/apigw-invoke-url*) echo "https://abc123def4.execute-api.us-east-1.amazonaws.com/dev" ;;
       *) echo "None" ;;
     esac ;;
 
@@ -621,7 +621,7 @@ class TestChatRolloutMode:
         assert section.index("Sandbox gateway endpoint ready") < crew < full < drain < verify
         assert ("supervisor=111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:" + "a" * 64) in section
         assert ("sandbox=111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:" + "b" * 64) in section
-        assert "origin=https://gateway.example.test" in section
+        assert "origin=https://abc123def4.execute-api.us-east-1.amazonaws.com/dev" in section
         assert "Delegated chat is live" in section
         # The decision is in the checkpoint journal.
         journal = next((Path(harness.root) / ".adp-deploy-checkpoints").glob("*.json"))

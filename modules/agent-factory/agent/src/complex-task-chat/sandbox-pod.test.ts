@@ -332,8 +332,18 @@ test.each([
   { ...assignment, gatewayUrl: 'https://gateway.example.test/private' },
   { ...assignment, gatewayUrl: 'https://user:pass@gateway.example.test' },
   { ...assignment, gatewayUrl: 'https://169.254.169.254' },
+  { ...assignment, gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/agent' },
+  { ...assignment, gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/' },
+  { ...assignment, gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com:8443/dev' },
+  { ...assignment, gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com/dev?x=1' },
 ])('rejects invalid immutable assignment %p', invalid => {
   expect(() => buildSandboxPod(invalid, gatewayBinding)).toThrow();
+});
+
+test('accepts the API Gateway stage URL as the supervisor gateway target without exposing it to the sandbox', () => {
+  const stage = 'https://abc123def4.execute-api.us-east-1.amazonaws.com/dev';
+  const rendered = buildSandboxPod({ ...assignment, gatewayUrl: stage }, gatewayBinding);
+  expect(JSON.stringify(rendered)).not.toContain('execute-api');
 });
 
 test('only a Kiro Crew pod receives the dashboard ports, origin and downward pod IP', () => {

@@ -1964,16 +1964,24 @@ PY
     [ "$SUPERVISOR_IMAGE" != "$SANDBOX_IMAGE" ] || fail "Supervisor and sandbox images must be distinct digests"
     CHAT_IMAGE="$SUPERVISOR_IMAGE"
     _chat_ssm() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text --region "$AWS_REGION" 2>/dev/null || echo ""; }
-    # The supervisor talks to the ordinary gateway: scheme + host of the frontend
-    # URL this script already publishes (Step 4), never the restricted listener.
-    GATEWAY_HTTPS_ORIGIN=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/frontend-url")
-    [ -n "$GATEWAY_HTTPS_ORIGIN" ] && [ "$GATEWAY_HTTPS_ORIGIN" != "None" ] || GATEWAY_HTTPS_ORIGIN="${FRONTEND_URL:-}"
-    GATEWAY_HTTPS_ORIGIN=$(python3 -c 'import sys
+    # The supervisor reaches the gateway's internal plane (/internal/v1/agent/chat/*)
+    # through the AWS_IAM-authorized API Gateway stage URL that gateway Terraform
+    # publishes (Step 4; output api_gateway_invoke_url is the fallback). It signs
+    # every request for execute-api with its IRSA identity. Never the CloudFront
+    # frontend origin (it only forwards /api/*, so /internal/* is an S3 403) and
+    # never the restricted sandbox listener.
+    GATEWAY_HTTPS_ORIGIN=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/apigw-invoke-url")
+    [ -n "$GATEWAY_HTTPS_ORIGIN" ] && [ "$GATEWAY_HTTPS_ORIGIN" != "None" ] \
+      || GATEWAY_HTTPS_ORIGIN=$(cd "$ROOT_DIR/modules/gateway/infra" && terraform output -raw api_gateway_invoke_url 2>/dev/null || echo "")
+    GATEWAY_HTTPS_ORIGIN=$(CHAT_REGION="$AWS_REGION" python3 -c 'import os, re, sys
 from urllib.parse import urlsplit
-u = urlsplit(sys.argv[1])
-ok = u.scheme == "https" and bool(u.hostname) and not u.username and not u.password
-print(f"https://{u.netloc}" if ok else "")' "$GATEWAY_HTTPS_ORIGIN")
-    [ -n "$GATEWAY_HTTPS_ORIGIN" ] || fail "Delegated chat needs an HTTPS frontend origin in SSM /adp/${ENVIRONMENT}/gateway/frontend-url"
+u = urlsplit(sys.argv[1].strip())
+host = u.hostname or ""
+ok = (u.scheme == "https" and not u.username and not u.password and not u.port and not u.query and not u.fragment
+      and re.fullmatch(r"[a-z0-9]+\.execute-api\." + re.escape(os.environ["CHAT_REGION"]) + r"\.amazonaws\.com", host)
+      and re.fullmatch(r"/[A-Za-z0-9_-]+/?", u.path))
+print(f"https://{host}{u.path.rstrip(chr(47))}" if ok else "")' "$GATEWAY_HTTPS_ORIGIN")
+    [ -n "$GATEWAY_HTTPS_ORIGIN" ] || fail "Delegated chat needs the gateway API stage URL (https://<id>.execute-api.${AWS_REGION}.amazonaws.com/<stage>) in SSM /adp/${ENVIRONMENT}/gateway/apigw-invoke-url or gateway infra output api_gateway_invoke_url"
     ADP_CREW_DASHBOARD_ORIGIN=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/crew-dashboard-origin")
     [ "$ADP_CREW_DASHBOARD_ORIGIN" != "None" ] || ADP_CREW_DASHBOARD_ORIGIN=""
     ADP_CREW_S3_INTERFACE_IP=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/crew-s3-interface-ip")

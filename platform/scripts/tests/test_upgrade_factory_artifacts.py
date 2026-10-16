@@ -15,7 +15,8 @@ REGISTRY = "111122223333.dkr.ecr.us-east-1.amazonaws.com"
 class FactoryArtifactsTests(unittest.TestCase):
     def run_stage(self, package_exit=0, chat_exit=0, intake_managed=True,
                   current_pentest_client="value", chat_mode="retire", chat_exception="",
-                  sandbox_digest="b" * 64, scaledjob_service_account="adp-chat-supervisor"):
+                  sandbox_digest="b" * 64, scaledjob_service_account="adp-chat-supervisor",
+                  apigw_invoke_url="https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/"):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         start = source.index(
             'if [ "$DEPLOY_FACTORY" = true ]; then\n  step "Step 10/11:'
@@ -86,7 +87,7 @@ run_codebuild() {
                 'echo \'{"PolicyDocument":{"Version":"2012-10-17","Statement":[]}}\'; exit 0; fi\n'
                 'if [ "$1 $2" = "ssm put-parameter" ]; then echo "ssm-put $4=$8" >> "$CALLS"; exit 0; fi\n'
                 'if [ "$1 $2" = "ssm get-parameter" ]; then case "$*" in '
-                '*frontend-url*) echo "https://gateway.example.test/" ;; '
+                '*apigw-invoke-url*) echo "' + apigw_invoke_url + '" ;; '
                 '*crew-dashboard-origin*) echo "https://crew.example.test" ;; '
                 '*) echo "None" ;; esac; exit 0; fi\n'
                 'case "$*" in *imageTag=sandbox-*) printf "sha256:%s\\n" "' + sandbox_digest + '"; exit 0 ;; esac\n'
@@ -214,7 +215,7 @@ run_codebuild() {
                 "scaledjob crew=true",
                 "scaledjob crew=false policy=true ns=true "
                 f"supervisor={supervisor} sandbox={sandbox} "
-                "origin=https://gateway.example.test crew_origin=https://crew.example.test",
+                "origin=https://abc123def4.execute-api.us-east-1.amazonaws.com/dev crew_origin=https://crew.example.test",
                 "chat drain --delegated",
                 "plan agent-factory policy=true",
                 "plan agent-factory policy=true",
@@ -222,6 +223,17 @@ run_codebuild() {
                 f"build adp-dev-agent-gateway tag={SHA}",
             ],
         )
+
+    def test_delegated_mode_refuses_a_gateway_url_that_is_not_the_api_stage_in_region(self):
+        for published in ("https://gateway.example.test", "https://d1g6cal2ts4iis.cloudfront.net",
+                          "https://abc123def4.execute-api.eu-west-1.amazonaws.com/dev",
+                          "https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/agent", "None"):
+            with self.subTest(published=published):
+                result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1",
+                                               apigw_invoke_url=published)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("apigw-invoke-url", result.stderr)
+                self.assertFalse(any(line.startswith("scaledjob") for line in calls))
 
     def test_delegated_mode_refuses_identical_supervisor_and_sandbox_digests(self):
         result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1",

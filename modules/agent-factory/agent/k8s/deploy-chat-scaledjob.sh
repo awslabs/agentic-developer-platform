@@ -49,7 +49,7 @@ AWS_REGION="${AWS_REGION:-us-east-1}"
 [[ "${ADP_CHAT_MODEL_POLICY_ENABLED:-false}" == true ]] || { echo 'Chat sandbox model policy must be enabled' >&2; exit 1; }
 : "${SUPERVISOR_IMAGE:?distinct supervisor image required}"
 : "${SANDBOX_IMAGE:?restricted sandbox image required}"
-: "${GATEWAY_HTTPS_ORIGIN:?ordinary gateway HTTPS origin required}"
+: "${GATEWAY_HTTPS_ORIGIN:?gateway HTTPS URL required (API Gateway stage URL https://<id>.execute-api.<region>.amazonaws.com/<stage>, or an https origin)}"
 [[ "$SUPERVISOR_IMAGE" =~ ^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/adp-chat-agent@sha256:[a-f0-9]{64}$ ]]
 [[ "$SANDBOX_IMAGE" =~ ^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/adp-chat-agent@sha256:[a-f0-9]{64}$ ]]
 [[ "$SUPERVISOR_IMAGE" != "$SANDBOX_IMAGE" ]]

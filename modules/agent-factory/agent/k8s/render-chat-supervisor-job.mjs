@@ -29,12 +29,19 @@ try {
       !new RegExp(`^/${role[2]}/[A-Za-z0-9_-]+\\.fifo$`).test(queue.pathname)) {
     throw new Error('Supervisor FIFO queue does not match its account and region');
   }
+  // The supervisor's gateway target is either an https origin or the API Gateway
+  // stage URL (https://<id>.execute-api.<region>.amazonaws.com/<stage>) whose
+  // AWS_IAM /internal/{proxy+} route fronts the gateway's internal plane. The
+  // region must be the supervisor's own (SigV4 scope); never the sandbox listener.
   const gateway = new URL(values.GATEWAY_HTTPS_ORIGIN ?? '');
-  if (gateway.protocol !== 'https:' || gateway.origin !== values.GATEWAY_HTTPS_ORIGIN ||
+  const stageUrl = new RegExp(`^[a-z0-9]+\\.execute-api\\.${values.AWS_REGION}\\.amazonaws\\.com$`).test(gateway.hostname) &&
+    /^\/[A-Za-z0-9_-]+$/.test(gateway.pathname) && !gateway.port &&
+    `${gateway.origin}${gateway.pathname}` === values.GATEWAY_HTTPS_ORIGIN;
+  if (gateway.protocol !== 'https:' || (gateway.origin !== values.GATEWAY_HTTPS_ORIGIN && !stageUrl) ||
       gateway.username || gateway.password || gateway.search || gateway.hash ||
       !/^[a-z0-9.-]+$/.test(gateway.hostname) ||
       /^chat-sandbox-gateway(?:\.|$)/.test(gateway.hostname)) {
-    throw new Error('Supervisor requires an ordinary gateway HTTPS origin');
+    throw new Error('Supervisor requires a gateway HTTPS origin or API Gateway stage URL');
   }
   if (values.CREW_DASHBOARD_ORIGIN) {
     const origin = new URL(values.CREW_DASHBOARD_ORIGIN);

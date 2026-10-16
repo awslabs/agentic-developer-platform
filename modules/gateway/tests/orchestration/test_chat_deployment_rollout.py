@@ -299,7 +299,7 @@ def test_rollout_requires_an_explicit_supervisor_gateway(tmp_path, context_env):
     env.pop("GATEWAY_HTTPS_ORIGIN")
     result = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=5)
     assert result.returncode != 0
-    assert "ordinary gateway HTTPS origin required" in result.stderr
+    assert "gateway HTTPS URL required" in result.stderr
 
 
 @pytest.mark.parametrize(

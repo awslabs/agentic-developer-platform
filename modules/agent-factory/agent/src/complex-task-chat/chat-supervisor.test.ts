@@ -74,6 +74,9 @@ test.each([
   { queueUrl: 'https://sqs.us-east-1.amazonaws.com/000000000000/chat-tasks.fifo?x=1' },
   { image: 'registry.example.test/chat:latest' },
   { gatewayUrl: 'http://gateway.example.test' },
+  { gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/agent' },
+  { gatewayUrl: 'https://abc123def4.execute-api.eu-west-1.amazonaws.com/dev' },
+  { gatewayUrl: 'https://gateway.example.test/dev' },
 ])('refuses unsafe queue, identity or pod configuration before reading: %j', async override => {
   const queue = { receive: jest.fn(async () => []), acknowledge: jest.fn() };
   await expect(runOneSupervisorDispatch({ ...settings, ...override }, queue, podApi(), send, load)).rejects.toThrow();
@@ -83,6 +86,13 @@ test.each([
 test('returns idle without creating a pod if there is no delivery', async () => {
   const api = podApi();
   await expect(runOneSupervisorDispatch(settings, { receive: async () => [], acknowledge: jest.fn() }, api, send, load)).resolves.toBe('idle');
+  expect(api.create).not.toHaveBeenCalled();
+});
+
+test('accepts the API Gateway stage URL in its own region as the gateway target', async () => {
+  const staged = { ...settings, gatewayUrl: 'https://abc123def4.execute-api.us-east-1.amazonaws.com/dev' };
+  const api = podApi();
+  await expect(runOneSupervisorDispatch(staged, { receive: async () => [], acknowledge: jest.fn() }, api, send, load)).resolves.toBe('idle');
   expect(api.create).not.toHaveBeenCalled();
 });
 

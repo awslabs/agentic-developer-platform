@@ -1,6 +1,7 @@
 import { SQSClient, ReceiveMessageCommand, DeleteMessageCommand, type Message } from '@aws-sdk/client-sqs';
 import { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { InClusterSandboxPodApi, type SandboxPodApi } from './sandbox-launcher';
+import { supervisorGatewayTarget } from './sandbox-pod';
 import { registeredSandboxAssignment, type SupervisorTiming } from './sandbox-supervisor-admission';
 import { reconcileSupervisorDelivery } from './sandbox-supervisor-completion';
 
@@ -32,6 +33,11 @@ function validateSettings(settings: Settings): void {
   }
   registeredSandboxAssignment('{"message_id":"preflight","session_id":"preflight","task_id":"preflight","session_generation":1}',
     settings.image, settings.gatewayUrl);
+  // An API Gateway stage URL must be in the supervisor's own region: that is the
+  // SigV4 scope every gateway request is signed with.
+  if (!supervisorGatewayTarget(settings.gatewayUrl, settings.region)) {
+    throw new Error('Chat supervisor requires a gateway origin or an API Gateway stage URL in its own region');
+  }
 }
 
 export function createSupervisorQueue(settings: Settings, load: typeof fromTokenFile = fromTokenFile): Queue {

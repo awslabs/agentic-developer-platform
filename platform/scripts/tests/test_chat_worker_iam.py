@@ -77,6 +77,20 @@ class ChatWorkerIamTests(unittest.TestCase):
         self.assertIn('aws_iam_role.chat_worker.arn', operator)
         self.assertNotIn('aws_iam_role.chat_supervisor.arn', operator)
 
+    def test_supervisor_may_invoke_exactly_the_internal_chat_routes_it_calls_through_the_api_stage(self):
+        policy = resource(self.chat, "aws_iam_role_policy", "chat_supervisor")
+        supervisor = (ROOT / "modules/agent-factory/agent/src/complex-task-chat/sandbox-supervisor-admission.ts").read_text()
+        called = set(re.findall(r"'(/internal/v1/agent/chat/[a-z/-]+)'", supervisor))
+        self.assertIn("/internal/v1/agent/chat/data/admit", called)
+        self.assertIn("/internal/v1/agent/chat/crew-run/ready", called)
+        granted = re.findall(r'"arn:aws:execute-api:\$\{var\.aws_region\}:\$\{data\.aws_caller_identity\.current\.account_id\}:\*/\*/(\w+)(/[^"]+)"', policy)
+        self.assertEqual({method for method, _ in granted}, {"POST"})
+        # The API's /internal/{proxy+} method preserves the path; /agent/{proxy+} strips
+        # its prefix, so a grant on /agent/internal/... never matches a signed request.
+        self.assertEqual({path for _, path in granted}, called)
+        self.assertNotIn("/POST/agent/internal/", policy)
+        self.assertNotIn('"arn:aws:execute-api:${var.aws_region}:${data.aws_caller_identity.current.account_id}:*/*/*', policy)
+
 
 if __name__ == "__main__":
     unittest.main()
