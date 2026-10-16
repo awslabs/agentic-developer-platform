@@ -58,7 +58,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .compile import (
@@ -682,6 +682,7 @@ async def _settle_superseded_lanes(session: AsyncSession, nodes: list[Orchestrat
     closed_by = f"plan amendment v{created_version}" if created_version is not None else "the claim sweep"
     settled = 0
     for node in nodes:
+        changed = False
         identity = await current_identity(session, org_id=org_id, node_id=node.id)
         if identity is None or identity.claim_id is None:
             continue
@@ -716,6 +717,7 @@ async def _settle_superseded_lanes(session: AsyncSession, nodes: list[Orchestrat
                 # right now must not reject the plan the owner just approved.
                 logger.warning("could not close the execution of superseded node %s: %s", node.id, ended.reason)
                 continue
+            changed = True
         if claim is not None and claim.state == "held":
             if claim.generation != identity.claim_generation:
                 # The issue's claim has moved on to a successor lane. The retired lane
@@ -739,7 +741,10 @@ async def _settle_superseded_lanes(session: AsyncSession, nodes: list[Orchestrat
                 if released.disposition not in {Disposition.ADMITTED, Disposition.DUPLICATE}:
                     logger.warning("could not release the work claim of superseded node %s: %s", node.id, released.reason)
                     continue
-        settled += 1
+                changed = released.disposition is Disposition.ADMITTED or changed
+        # A lane that was already closed and whose claim needed nothing is not a
+        # settlement; reporting it as one made the sweep's log lie (#7873).
+        settled += int(changed)
     return settled
 
 
@@ -755,6 +760,21 @@ async def settle_open_superseded_lanes(session: AsyncSession, *, limit: int = 50
     from .execution_state import TERMINAL_EXECUTION_STATUSES
     from .models import OrchestrationExecution
 
+    # Only the node's newest cycle is its lane: that is the row ``current_identity``
+    # resolves and the only one this pass can settle. An older-cycle row left open
+    # (claude-desktop run-qualification, 2026-10-11: cycle 3 ``runnable`` beside a
+    # concluded cycle 9) used to select the node every minute; the settlement then
+    # found its current lane already closed, counted it anyway, and every replica
+    # logged ``superseded_lanes_settled count=1`` forever (#7873).
+    latest_cycle = (
+        select(
+            OrchestrationExecution.org_id.label("org_id"),
+            OrchestrationExecution.node_id.label("node_id"),
+            func.max(OrchestrationExecution.cycle).label("cycle"),
+        )
+        .group_by(OrchestrationExecution.org_id, OrchestrationExecution.node_id)
+        .subquery()
+    )
     nodes = list(
         (
             await session.execute(
@@ -762,6 +782,12 @@ async def settle_open_superseded_lanes(session: AsyncSession, *, limit: int = 50
                 .join(
                     OrchestrationExecution,
                     (OrchestrationExecution.node_id == OrchestrationNode.id) & (OrchestrationExecution.org_id == OrchestrationNode.org_id),
+                )
+                .join(
+                    latest_cycle,
+                    (latest_cycle.c.org_id == OrchestrationExecution.org_id)
+                    & (latest_cycle.c.node_id == OrchestrationExecution.node_id)
+                    & (latest_cycle.c.cycle == OrchestrationExecution.cycle),
                 )
                 .where(
                     OrchestrationNode.state == NodeState.SUPERSEDED.value,

@@ -242,3 +242,37 @@ async def _live_story_in_the_same_org(session):
     created = await create_execution(session, identity=ExecutionIdentity(node.org_id, node.id, 1, 1, claim.id, 1), flow_id=flow.id)
     assert created.kind is OutcomeKind.APPLIED
     return node, "orch:live-run"
+
+
+async def test_an_orphan_older_cycle_row_does_not_select_a_settled_node(session, monkeypatch, caplog):
+    """#7873: only the newest cycle is the lane. An older-cycle row left open beside a
+    concluded current cycle (claude-desktop run-qualification, 2026-10-11) selected the node
+    every minute; the settlement found the current lane closed, counted it anyway, and every
+    replica logged ``superseded_lanes_settled count=1`` forever."""
+    import logging
+
+    from src.orchestration.amend import settle_open_superseded_lanes
+    from src.orchestration.execution_state import ExecutionIdentity, ExecutionPhase, OutcomeKind
+    from src.orchestration.execution_store import create_execution
+
+    monkeypatch.setattr("src.orchestration.amend.run_is_live", AsyncMock(return_value=True))
+    node, run_id = await _superseded_story(session)
+    current, claim = await _rows(session, node)
+    orphan = await create_execution(
+        session, identity=ExecutionIdentity(node.org_id, node.id, current.cycle - 1, 1, claim.id, claim.generation), flow_id=node.flow_id
+    )
+    assert orphan.kind is OutcomeKind.APPLIED and orphan.record.status == ExecutionStatus.RUNNABLE.value
+    current.status, current.phase = ExecutionStatus.CONCLUDED.value, ExecutionPhase.CONCLUDED.value
+    await session.flush()
+
+    with caplog.at_level(logging.INFO, logger="src.orchestration.amend"):
+        assert await settle_open_superseded_lanes(session) == 0
+
+    rows = (await session.scalars(select(OrchestrationExecution).where(OrchestrationExecution.node_id == node.id))).all()
+    assert {row.cycle: row.status for row in rows} == {
+        current.cycle: ExecutionStatus.CONCLUDED.value,
+        current.cycle - 1: ExecutionStatus.RUNNABLE.value,
+    }
+    await session.refresh(claim)
+    assert claim.state == "held" and claim.active_run_id == run_id
+    assert not [record for record in caplog.records if "could not" in record.getMessage()]
