@@ -132,9 +132,27 @@ persona_model_probe_external_id = "adp-platform:316dd12b-70c0-4f00-9efc-e55a7a91
 persona_model_mapping_enabled = true
 
 # Chief-of-Staff surfaces (#7197): chat and the assistant UI are on in dev; the Crew
-# edge stays off until a hostname and zone are supplied (crew_dashboard_enabled).
+# edge stays off until the operator flips it (crew_dashboard_enabled).
 feature_chat_enabled         = true
 feature_assistant_ui_enabled = true
+
+# Crew dashboard edge (#7902). Dev serves the UI from the default CloudFront name
+# and has no public Route 53 zone, so the ALB edge (crew_dashboard_hostname +
+# crew_dashboard_zone_id, #7205) cannot be used here. The CloudFront edge serves
+# Crew on a dedicated distribution's own *.cloudfront.net name through the
+# frontend's VPC origin to the internal gateway ALB; it writes
+# /adp/dev/gateway/crew-dashboard-origin for the gateway Deployment. Preconditions:
+# apply only after the ALB second pass (wire-gateway-alb.sh / gateway-infra-apply
+# inject enable_vpc_origin + internal_alb_*), leave hostname/zone empty, and read
+# docs/chief-of-staff/crew-dashboard-edge.md (cross-site handoff caveat) first.
+# The operator flips these two lines; they are deliberately OFF as committed.
+# crew_dashboard_enabled = true
+# crew_dashboard_edge    = "cloudfront"
+#
+# Crew checkpoints (#7902): creates adp-dev-crew-checkpoints-<account>, the
+# gateway grant and /adp/dev/gateway/crew-checkpoint-bucket. Off until the
+# Deployment renders ADP_CREW_CHECKPOINT_* from SSM.
+# crew_checkpoints_enabled = true
 # The chat worker image served by adp-gateway-agents/chat-agent-worker.
 chat_authority_worker_images = ["sha256:58e3b93bb4d6bbaba6733b01a767a97b6b6ca94772315145c0f107ccc6548ed6"]
 

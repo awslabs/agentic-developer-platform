@@ -18,6 +18,7 @@ from src.crew.connections import (
     crew_connection_registry,
 )
 from src.crew.handoff import crew_host_context
+from src.crew.keepalive import keepalive_seconds
 from src.crew.targets import ResolvedCrewTarget
 
 
@@ -64,6 +65,10 @@ async def _relay_websocket(websocket: WebSocket, target: ResolvedCrewTarget, lea
     }
     if cookies:
         headers["Cookie"] = "; ".join(cookies)
+    # Pod-hop keepalive: the websockets client pings the pod every interval and
+    # answers its pings itself; pings are control frames, so data ordering is
+    # untouched. The browser hop is pinged by uvicorn (see src/crew/keepalive.py).
+    keepalive = keepalive_seconds()
     try:
         async with crew_websocket_connect(
             uri,
@@ -73,6 +78,7 @@ async def _relay_websocket(websocket: WebSocket, target: ResolvedCrewTarget, lea
             additional_headers=headers,
             subprotocols=websocket.scope.get("subprotocols") or None,
             proxy=None,
+            ping_interval=keepalive or None,
             **({"ssl": await crew_host_context(target), "server_hostname": endpoint.hostname} if target.lease.target_kind == "ec2-instance" else {}),
         ) as upstream:
             await websocket.accept(subprotocol=upstream.subprotocol)

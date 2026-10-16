@@ -28,6 +28,7 @@ from src.crew.connections import (
     crew_connection_registry,
 )
 from src.crew.handoff import crew_host_client, mint_crew_link
+from src.crew.keepalive import is_event_stream, keepalive_seconds, keepalive_stream
 from src.crew.path_policy import require_dashboard_path
 from src.crew.proxy import active_crew_target, current_crew_owner, get_target_resolver
 from src.crew.targets import CrewOwner, CrewTargetResolver, ResolvedCrewTarget
@@ -219,8 +220,16 @@ async def forward_crew_http(request: Request, target: ResolvedCrewTarget) -> Res
             if upstream.is_stream_consumed:
                 yield upstream.content
             else:
-                async for chunk in upstream.aiter_raw():
-                    yield chunk
+                chunks = upstream.aiter_raw()
+                if is_event_stream(upstream.headers.get("content-type")):
+                    # Idle SSE streams get `: keepalive` comments so the edge's read
+                    # timeout (60 s behind a CloudFront VPC origin) never fires (#7902).
+                    chunks = keepalive_stream(chunks, keepalive_seconds())
+                try:
+                    async for chunk in chunks:
+                        yield chunk
+                finally:
+                    await chunks.aclose()
         finally:
             await close_upstream()
 

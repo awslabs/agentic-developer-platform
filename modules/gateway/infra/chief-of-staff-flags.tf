@@ -60,3 +60,41 @@ resource "aws_ssm_parameter" "chat_authority_worker_images" {
   type  = "String"
   value = length(var.chat_authority_worker_images) > 0 ? join(",", var.chat_authority_worker_images) : " "
 }
+
+# Crew proxy tuning (#7902). Rendered by the same renderers into
+# CREW_PROXY_KEEPALIVE_SECONDS (SSE comment / pod-hop ping interval; the browser
+# hop is uvicorn's protocol ping, UVICORN_WS_PING_INTERVAL, from the same value
+# — omit it when 0) and CREW_PROXY_MAX_CONN_PER_USER (src/crew/connections.py
+# caps it at 20). Keep the keepalive below CloudFront's 60-second VPC-origin read
+# timeout when crew_dashboard_edge = "cloudfront".
+variable "crew_proxy_keepalive_seconds" {
+  description = "Seconds of silence before the Crew proxy emits an SSE keepalive comment or pings the pod; 0 disables."
+  type        = number
+  default     = 25
+  validation {
+    condition     = var.crew_proxy_keepalive_seconds >= 0 && floor(var.crew_proxy_keepalive_seconds) == var.crew_proxy_keepalive_seconds
+    error_message = "crew_proxy_keepalive_seconds must be a whole number of seconds, 0 or more."
+  }
+}
+
+variable "crew_proxy_max_conn_per_user" {
+  description = "Concurrent Crew proxy connections admitted per user (CREW_PROXY_MAX_CONN_PER_USER); the gateway caps this at 20."
+  type        = number
+  default     = 20
+  validation {
+    condition     = var.crew_proxy_max_conn_per_user >= 1 && var.crew_proxy_max_conn_per_user <= 20
+    error_message = "crew_proxy_max_conn_per_user must be between 1 and 20."
+  }
+}
+
+resource "aws_ssm_parameter" "crew_proxy_keepalive_seconds" {
+  name  = "/adp/${var.environment}/gateway/crew-proxy-keepalive-seconds"
+  type  = "String"
+  value = tostring(var.crew_proxy_keepalive_seconds)
+}
+
+resource "aws_ssm_parameter" "crew_proxy_max_conn_per_user" {
+  name  = "/adp/${var.environment}/gateway/crew-proxy-max-conn-per-user"
+  type  = "String"
+  value = tostring(var.crew_proxy_max_conn_per_user)
+}

@@ -399,6 +399,25 @@ variable "crew_dashboard_zone_id" {
   default     = ""
 }
 
+variable "crew_dashboard_edge" {
+  type        = string
+  description = <<-EOT
+    Edge that serves the Crew dashboard when crew_dashboard_enabled (#7902).
+    "alb": dedicated public ALB with an ACM certificate and Route 53 alias on
+    crew_dashboard_hostname / crew_dashboard_zone_id (crew-dashboard.tf).
+    "cloudfront": dedicated CloudFront distribution on its own *.cloudfront.net
+    name, reusing the frontend's VPC origin to the internal gateway ALB; needs no
+    public zone and must be combined with an empty hostname and zone
+    (crew-dashboard-cloudfront.tf).
+  EOT
+  default     = "alb"
+
+  validation {
+    condition     = contains(["alb", "cloudfront"], var.crew_dashboard_edge)
+    error_message = "crew_dashboard_edge must be \"alb\" or \"cloudfront\"."
+  }
+}
+
 variable "cloudfront_waf_web_acl_arn" {
   type        = string
   description = "ARN of a WAFv2 web ACL (scope CLOUDFRONT, created in us-east-1) to associate with the frontend distribution. Empty string (the default) leaves the distribution unassociated, which is the prior behaviour."
