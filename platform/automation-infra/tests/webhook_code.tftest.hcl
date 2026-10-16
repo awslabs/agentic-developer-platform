@@ -64,7 +64,7 @@ run "webhook_code_allows_only_lambda_read_and_update" {
     error_message = "Lambda policy must grant exactly read and code-update actions."
   }
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.webhook_code_lambda[0].policy).Statement : s if s.Sid == "ReadAndUpdateAdmittedFunctions"]).Resource == ["arn:aws:lambda:us-east-1:123456789012:function:adp-test-github-webhook"]
+    condition     = one([for s in jsondecode(aws_iam_role_policy.webhook_code_lambda[0].policy).Statement : s if s.Sid == "ReadAndUpdateAdmittedFunctions"]).Resource == ["arn:aws:lambda:us-east-1:123456789012:function:adp-test-github-webhook", "arn:aws:lambda:us-east-1:123456789012:function:adp-test-github-webhook:$LATEST"]
     error_message = "Lambda policy must scope to the exact admitted function."
   }
 }
@@ -122,7 +122,7 @@ run "webhook_code_denies_other_lambda_targets" {
     webhook_code_archive_prefix = "lambda-artifacts/webhook-ingress"
   }
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.webhook_code_ceiling[0].policy).Statement : s if s.Sid == "DenyOtherLambdaTargets"]).NotResource == ["arn:aws:lambda:us-east-1:123456789012:function:adp-test-github-webhook"]
+    condition     = one([for s in jsondecode(aws_iam_role_policy.webhook_code_ceiling[0].policy).Statement : s if s.Sid == "DenyOtherLambdaTargets"]).NotResource == ["arn:aws:lambda:us-east-1:123456789012:function:adp-test-github-webhook", "arn:aws:lambda:us-east-1:123456789012:function:adp-test-github-webhook:$LATEST"]
     error_message = "Webhook-code must deny Lambda operations on any function not in the admitted set."
   }
 }
