@@ -1,0 +1,17 @@
+{
+  "issue": 7772,
+  "scope": "Local gateway read-path regressions; no external fixture or service is provisioned.",
+  "commands": {
+    "AC-01": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_bounded_lineage_queries_cover_rows_chips_waves_and_graph",
+    "SCN-01": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_bounded_multi_hop_lineage_queries",
+    "AC-02-refusals": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_lineage_refusals_do_not_grant_stalled_state tests/orchestration/test_flow_read_performance.py::test_lineage_refuses_101_hops_but_not_99_or_100",
+    "AC-02-overflow": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_candidate_overflow_does_not_poison_smaller_page_waves tests/orchestration/test_flow_read_performance.py::test_plan_receipt_overflow_refuses_tenant_but_keeps_complete_page",
+    "AC-03-snapshot": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_postgres_snapshot_sets_read_only_isolation_before_projection tests/orchestration/test_flow_read_performance.py::test_graph_ends_relational_snapshot_before_optional_activity tests/orchestration/test_flow_read_performance.py::test_concurrent_amendment_cannot_mix_rows_and_chips tests/orchestration/test_flow_read_performance.py::test_second_request_sees_committed_amendment_in_list_and_graph tests/orchestration/test_flow_read_performance.py::test_read_snapshot_preserves_empty_filtered_archived_and_paginated_lists",
+    "AC-03-postgres-concurrent": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_postgres_concurrent_amendment_on_configured_fixture",
+    "AC-01-postgres": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_postgres_bounded_lineage_queries",
+    "SCN-01-postgres": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_postgres_bounded_multi_hop_lineage",
+    "AC-02-postgres": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_postgres_lineage_refusals tests/orchestration/test_flow_read_performance.py::test_postgres_hop_boundaries tests/orchestration/test_flow_read_performance.py::test_postgres_candidate_overflow tests/orchestration/test_flow_read_performance.py::test_postgres_plan_receipt_overflow",
+    "AC-03-postgres": "cd modules/gateway && uv run --extra dev pytest -q tests/orchestration/test_flow_read_performance.py::test_postgres_concurrent_amendment_on_configured_fixture tests/orchestration/test_flow_read_performance.py::test_postgres_read_after_amendment tests/orchestration/test_flow_read_performance.py::test_postgres_list_filters"
+  },
+  "limitations": "PostgreSQL selectors require ADP_TEST_POSTGRES_URL pointing at an already authorized isolated PostgreSQL test database with CREATE SCHEMA rights; they skip when unset. Each fixture creates and drops only its own temporary schema. Local SQLite WAL and mocked setup checks do not establish PostgreSQL acceptance."
+}

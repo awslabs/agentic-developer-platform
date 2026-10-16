@@ -1,0 +1,422 @@
+{
+  "version": 2,
+  "issue": 7772,
+  "updated_at": "2026-10-16T09:45:59.534Z",
+  "node_address": "delivery-flow-performance-7771-v2/epic-7771/foundation/batch-lineage",
+  "flow_id": "48b2733b-2439-435e-9ec0-0aee526d5c16",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Verify plan history once and reuse it across flow reads",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-t2",
+        "SCN-01-t2"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "P2",
+      "title": "Keep unsafe or incomplete history from granting progress",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Keep each response consistent and refresh the next read",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Batch bounded plan-history lookups and reuse verified continuity per request",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/plan_lineage.py"
+      ],
+      "note": "Preserved by the prepared merge; revalidated through source inspection and passing lineage regressions.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify plan history once and reuse it across flow reads"
+      },
+      "commits": [
+        "2665aec"
+      ],
+      "started_at": "2026-10-16T05:28:43.257Z",
+      "finished_at": "2026-10-16T05:35:36.786Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Preserved by the prepared merge; revalidated through source inspection and passing lineage regressions."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect the request-owned resolver to list, chips, waves, and core graph",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/repository.py",
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Integration remains intact; list, graph, progress, and evaluation regressions passed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify plan history once and reuse it across flow reads"
+      },
+      "commits": [
+        "1b4642a"
+      ],
+      "started_at": "2026-10-16T05:35:36.786Z",
+      "finished_at": "2026-10-16T05:35:36.786Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Integration remains intact; list, graph, progress, and evaluation regressions passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run owned-fixture HTTP SQL-count and response-comparison integration tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Re-ran successfully on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify plan history once and reuse it across flow reads"
+      },
+      "commits": [
+        "5625ba5"
+      ],
+      "started_at": "2026-10-16T05:35:36.786Z",
+      "finished_at": "2026-10-16T05:35:36.786Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Re-ran successfully on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce lineage identity, verification, hop, and overflow refusals",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/plan_lineage.py"
+      ],
+      "note": "Refusal predicates remain intact; negative and boundary regressions passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep unsafe or incomplete history from granting progress"
+      },
+      "started_at": "2026-10-16T05:35:36.786Z",
+      "finished_at": "2026-10-16T05:38:43.997Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Refusal predicates remain intact; negative and boundary regressions passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run owned-fixture negative integration tests for invalid lineage and foreign identifiers",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Invalid lineage, foreign identifier, prerequisite, and hop-boundary tests passed.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep unsafe or incomplete history from granting progress"
+      },
+      "commits": [
+        "55b3c15"
+      ],
+      "started_at": "2026-10-16T05:38:43.997Z",
+      "finished_at": "2026-10-16T05:38:43.997Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Invalid lineage, foreign identifier, prerequisite, and hop-boundary tests passed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run separate tenant-chip and page-wave overflow refusal tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Independent tenant and page overflow tests passed on the prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep unsafe or incomplete history from granting progress"
+      },
+      "commits": [
+        "c492e37"
+      ],
+      "started_at": "2026-10-16T05:38:43.997Z",
+      "finished_at": "2026-10-16T05:38:43.997Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Independent tenant and page overflow tests passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Use one authorized repeatable-read snapshot for relational projections",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Snapshot boundaries remain intact; lifecycle and concurrent-amendment tests passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep each response consistent and refresh the next read"
+      },
+      "commits": [
+        "20b9541",
+        "5c9ecd0"
+      ],
+      "started_at": "2026-10-16T05:38:43.997Z",
+      "finished_at": "2026-10-16T05:53:04.998Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Snapshot boundaries remain intact; lifecycle and concurrent-amendment tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run amendment-during-read and next-request state-transition integration tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Concurrent-read consistency and next-request freshness regressions passed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep each response consistent and refresh the next read"
+      },
+      "commits": [
+        "8ba1a17",
+        "ba18555",
+        "ea172a3"
+      ],
+      "started_at": "2026-10-16T05:45:31.952Z",
+      "finished_at": "2026-10-16T05:53:04.998Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Concurrent-read consistency and next-request freshness regressions passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run filtered, archived, empty, and paginated list/detail route regression tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Maintained list/detail route cases passed on the prepared merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep each response consistent and refresh the next read"
+      },
+      "commits": [
+        "c7e5052"
+      ],
+      "started_at": "2026-10-16T05:43:04.271Z",
+      "finished_at": "2026-10-16T05:43:04.271Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Maintained list/detail route cases passed on the prepared merge."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Expose bounded request-wide lineage measurement on the existing read path",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/plan_lineage.py",
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Request-wide SQL measurement remains covered by passing bounded-query tests.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify plan history once and reuse it across flow reads"
+      },
+      "started_at": "2026-10-16T05:53:04.998Z",
+      "finished_at": "2026-10-16T05:53:04.998Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "Request-wide SQL measurement remains covered by passing bounded-query tests."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run fixed-fixture 20-flow, 1/10/30-hop bounded-query scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "All maintained SQLite scenario cases passed on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify plan history once and reuse it across flow reads"
+      },
+      "commits": [
+        "2047084"
+      ],
+      "started_at": "2026-10-16T05:53:04.998Z",
+      "finished_at": "2026-10-16T05:53:04.998Z",
+      "run_id": "orch:8e8a7700-2744-5cab-8a12-9d6271484b2e",
+      "attempt": 1,
+      "checkpoint_note": "All maintained SQLite scenario cases passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run bounded HTTP lineage queries on an authorized isolated PostgreSQL fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Re-ran successfully against an owned temporary local PostgreSQL instance; no live service was exercised.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify plan history once and reuse it across flow reads"
+      },
+      "started_at": null,
+      "finished_at": "2026-10-16T05:59:00.113749Z",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Re-ran successfully against an owned temporary local PostgreSQL instance; no live service was exercised."
+    },
+    {
+      "id": "SCN-01-t2",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run the 20-flow multi-hop SQL scenario on an authorized isolated PostgreSQL fixture",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "All PostgreSQL 1/10/30-hop scenario cases passed on the prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Verify plan history once and reuse it across flow reads"
+      },
+      "started_at": null,
+      "finished_at": "2026-10-16T05:59:00.113749Z",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "All PostgreSQL 1/10/30-hop scenario cases passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run refusal and separate overflow fixtures on an authorized isolated PostgreSQL database",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "All maintained PostgreSQL refusal, hop-boundary, and overflow cases passed locally.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep unsafe or incomplete history from granting progress"
+      },
+      "started_at": null,
+      "finished_at": "2026-10-16T05:59:00.113749Z",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "All maintained PostgreSQL refusal, hop-boundary, and overflow cases passed locally."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run concurrent-amendment and list consistency checks on authorized isolated PostgreSQL",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "PostgreSQL concurrent-amendment, next-request visibility, and list-filter cases passed locally.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep each response consistent and refresh the next read"
+      },
+      "started_at": null,
+      "finished_at": "2026-10-16T05:59:00.113749Z",
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "PostgreSQL concurrent-amendment, next-request visibility, and list-filter cases passed locally."
+    }
+  ]
+}

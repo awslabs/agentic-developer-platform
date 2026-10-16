@@ -5,7 +5,7 @@ from sqlalchemy import select
 from src.orchestration.amend import amend_plan
 from src.orchestration.compile import compile_proposal
 from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationNode
-from src.orchestration.plan_lineage import ancestor_plan, execution_plan_matches
+from src.orchestration.plan_lineage import PlanLineageResolver, ancestor_plan, execution_plan_matches, preserved_execution_pairs
 from tests.orchestration import test_amendment_graph_safety as graph_safety
 from tests.orchestration import test_pending_amendments as fixtures
 
@@ -64,6 +64,36 @@ async def test_preservation_is_transitive_across_several_ordinary_amendments(ses
     assert (await ancestor_plan(session, current, 1, node_id=story.id)).version == 1
     assert (await ancestor_plan(session, current, 2, node_id=story.id)).version == 2
     assert await execution_plan_matches(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=story.id, version=1, current_version=3)
+
+
+async def test_preserved_pairs_bulk_load_and_reuse_without_hop_queries(session):
+    from tests.orchestration.test_list_flows import statement_recorder
+    from tests.orchestration.test_progress_projection import execution
+
+    base = fixtures.base_proposal()
+    compiled = await compile_proposal(session, base, fixtures.approval())
+    story = await _node(session, compiled.flow_id, "story-a")
+    evaluation = await _node(session, compiled.flow_id, "eval")
+    story.state, story.attempts = "running", 1
+    await session.commit()
+    await execution(session, story, accepted_plan_version=1)
+    await amend_plan(session, flow_id=compiled.flow_id, proposal=fixtures.amended_proposal(extra_gate=False), actor=fixtures.amender())
+    await session.commit()
+    evaluation.state, evaluation.attempts = "running", 1
+    await execution(session, evaluation, accepted_plan_version=1)
+    await session.commit()
+
+    resolver = PlanLineageResolver()
+    statements, stop = statement_recorder(session)
+    try:
+        preserved = await preserved_execution_pairs(session, org_id=base.org_id, flow_ids=[compiled.flow_id], resolver=resolver)
+        first_count = len(statements)
+        repeated = await preserved_execution_pairs(session, org_id=base.org_id, flow_ids=[compiled.flow_id], resolver=resolver)
+    finally:
+        stop()
+
+    assert preserved == repeated == [(story.id, 1)]
+    assert first_count == len(statements) == 3, statements
 
 
 async def test_changed_definition_of_an_unstarted_node_breaks_its_own_lineage_only(session):

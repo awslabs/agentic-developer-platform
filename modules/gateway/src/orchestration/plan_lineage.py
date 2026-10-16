@@ -7,15 +7,45 @@ Ordinary replacement/append plans still invalidate old execution authority.
 """
 
 import json
+from dataclasses import dataclass
+from types import MappingProxyType
 
 from sqlalchemy import select
 
 from .continuation import digest
-from .models import OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationExecution, OrchestrationNode
+from .models import OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationExecution, OrchestrationFlow, OrchestrationNode
 from .proposal import split_address
 
 CONTRACT = "paused-wave-dependencies/v1"
 MAX_HOPS = 100
+
+
+@dataclass(frozen=True)
+class _LineageLookups:
+    plans_by_id: dict
+    plans_by_version: dict
+    receipts: dict
+    nodes: dict
+    flow_slugs: dict
+
+
+class PlanLineageResolver:
+    """Request-owned display facts; never use these to authorize a write."""
+
+    def __init__(self):
+        self._scopes = {}
+
+    async def preserved_pairs(self, session, *, org_id, flow_ids=None):
+        scope = (org_id, None if flow_ids is None else tuple(sorted(set(flow_ids))))
+        if scope not in self._scopes:
+            tenant_scope = self._scopes.get((org_id, None)) if flow_ids is not None else None
+            if tenant_scope is not None and tenant_scope[2]:
+                allowed_flows = set(flow_ids)
+                pairs, node_flows, _ = tenant_scope
+                self._scopes[scope] = ([pair for pair in pairs if node_flows[pair[0]] in allowed_flows], node_flows, True)
+            else:
+                self._scopes[scope] = await _load_preserved_pairs(session, org_id=org_id, flow_ids=flow_ids)
+        return self._scopes[scope][0]
 
 
 def edge_set(document):
@@ -26,7 +56,7 @@ def wave(address):
     return tuple(split_address(address)[1:3])
 
 
-async def ancestor_plan(session, plan, version, *, node_id=None):
+async def ancestor_plan(session, plan, version, *, node_id=None, _lookups=None):
     """Return the exact earlier plan only through verified preservation receipts."""
     if plan is None or type(version) is not int or version < 1 or version > plan.version:
         return None
@@ -34,7 +64,7 @@ async def ancestor_plan(session, plan, version, *, node_id=None):
         return plan  # Existing callers already enforce their node/tenant binding.
     protected = None
     if node_id is not None:
-        node = await session.get(OrchestrationNode, node_id)
+        node = _lookups.nodes.get(node_id) if _lookups is not None else await session.get(OrchestrationNode, node_id)
         if node is None or node.org_id != plan.org_id or node.flow_id != plan.flow_id:
             return None
         protected = (node.epic_ref, node.wave_ref)
@@ -51,12 +81,16 @@ async def ancestor_plan(session, plan, version, *, node_id=None):
             # Not a paused-wave receipt. An ordinary human amendment still keeps
             # this node's execution authority when it left the node's execution
             # definition and prerequisites untouched (#7535).
-            base = await _node_preserving_hop(session, plan, node_id=node_id)
+            base = await _node_preserving_hop(session, plan, node_id=node_id, _lookups=_lookups)
             if base is None:
                 return None
             plan = base
             continue
-        receipt = await session.get(OrchestrationDecision, plan.accepted_by_decision_id)
+        receipt = (
+            _lookups.receipts.get(plan.accepted_by_decision_id)
+            if _lookups is not None
+            else await session.get(OrchestrationDecision, plan.accepted_by_decision_id)
+        )
         try:
             data = json.loads(receipt.reason) if receipt else {}
             if (
@@ -73,7 +107,11 @@ async def ancestor_plan(session, plan, version, *, node_id=None):
                 or receipt.actor_id != plan.plan_document["execution_policy"]["principal_id"]
             ):
                 return None
-            base = await session.get(OrchestrationAcceptedPlan, data["base_plan_id"])
+            base = (
+                _lookups.plans_by_id.get(data["base_plan_id"])
+                if _lookups is not None
+                else await session.get(OrchestrationAcceptedPlan, data["base_plan_id"])
+            )
             if (
                 base is None
                 or base.org_id != plan.org_id
@@ -101,7 +139,7 @@ async def ancestor_plan(session, plan, version, *, node_id=None):
     return None
 
 
-async def _node_preserving_hop(session, plan, *, node_id):
+async def _node_preserving_hop(session, plan, *, node_id, _lookups=None):
     """The base of `plan` when the amendment that produced `plan` preserved `node_id`.
 
     `amend_plan` refuses to change a started node's execution definition or its
@@ -117,7 +155,11 @@ async def _node_preserving_hop(session, plan, *, node_id):
     from .amend import _execution_definition
     from .models import OrchestrationFlow
 
-    receipt = await session.get(OrchestrationDecision, plan.accepted_by_decision_id)
+    receipt = (
+        _lookups.receipts.get(plan.accepted_by_decision_id)
+        if _lookups is not None
+        else await session.get(OrchestrationDecision, plan.accepted_by_decision_id)
+    )
     if (
         receipt is None
         or receipt.org_id != plan.org_id
@@ -127,20 +169,28 @@ async def _node_preserving_hop(session, plan, *, node_id):
         or not receipt.actor_id
     ):
         return None
-    base = await session.scalar(
-        select(OrchestrationAcceptedPlan).where(
-            OrchestrationAcceptedPlan.org_id == plan.org_id,
-            OrchestrationAcceptedPlan.flow_id == plan.flow_id,
-            OrchestrationAcceptedPlan.version == plan.version - 1,
+    base = (
+        _lookups.plans_by_version.get((plan.org_id, plan.flow_id, plan.version - 1))
+        if _lookups is not None
+        else await session.scalar(
+            select(OrchestrationAcceptedPlan).where(
+                OrchestrationAcceptedPlan.org_id == plan.org_id,
+                OrchestrationAcceptedPlan.flow_id == plan.flow_id,
+                OrchestrationAcceptedPlan.version == plan.version - 1,
+            )
         )
     )
     if base is None or base.superseded_at is None or not isinstance(base.plan_document, dict) or not isinstance(plan.plan_document, dict):
         return None
-    node = await session.get(OrchestrationNode, node_id)
-    flow = await session.get(OrchestrationFlow, plan.flow_id) if node is not None else None
-    if node is None or flow is None or node.org_id != plan.org_id or node.flow_id != plan.flow_id:
+    node = _lookups.nodes.get(node_id) if _lookups is not None else await session.get(OrchestrationNode, node_id)
+    if _lookups is not None:
+        flow_slug = _lookups.flow_slugs.get((plan.org_id, plan.flow_id))
+    else:
+        flow = await session.get(OrchestrationFlow, plan.flow_id) if node is not None else None
+        flow_slug = flow.slug if flow is not None else None
+    if node is None or flow_slug is None or node.org_id != plan.org_id or node.flow_id != plan.flow_id:
         return None
-    address = f"{flow.slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}"
+    address = f"{flow_slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}"
     try:
         before = [item for item in base.plan_document.get("nodes", []) if item.get("address") == address]
         after = [item for item in plan.plan_document.get("nodes", []) if item.get("address") == address]
@@ -346,8 +396,12 @@ async def _supplement_ancestor(session, plan, version):
     return plan if plan.version == version else None
 
 
-async def preserved_execution_pairs(session, *, org_id, flow_ids=None):
+async def preserved_execution_pairs(session, *, org_id, flow_ids=None, resolver=None):
     """Bounded, verified facts for both SQL rollups and individual stage cards."""
+    return await (resolver or PlanLineageResolver()).preserved_pairs(session, org_id=org_id, flow_ids=flow_ids)
+
+
+async def _load_preserved_pairs(session, *, org_id, flow_ids=None):
     execution, plan = OrchestrationExecution, OrchestrationAcceptedPlan
     query = (
         select(execution, plan, OrchestrationNode)
@@ -362,11 +416,9 @@ async def preserved_execution_pairs(session, *, org_id, flow_ids=None):
         query = query.where(plan.flow_id.in_(flow_ids))
     records = list(await session.execute(query.limit(1001)))
     if len(records) > 1000:
-        return []  # Display never supplies authority; fail closed on excess history.
+        return ([], {}, False)  # Display never supplies authority; fail closed on excess history.
     if not records:
-        return []
-    # Keep strong references to the chain in the identity map so verification
-    # below does not issue a query per node/hop on a page of amended flows.
+        return ([], {}, True)
     lineage = list(
         await session.execute(
             select(plan, OrchestrationDecision)
@@ -376,9 +428,36 @@ async def preserved_execution_pairs(session, *, org_id, flow_ids=None):
         )
     )
     if len(lineage) > 10000:
-        return []
-    return [
-        (e.node_id, e.accepted_plan_version)
-        for e, p, _ in records
-        if await ancestor_plan(session, p, e.accepted_plan_version, node_id=e.node_id) is not None
-    ]
+        return ([], {}, False)
+    plans_by_id = {candidate.id: candidate for candidate, _ in lineage}
+    plans_by_version = {(candidate.org_id, candidate.flow_id, candidate.version): candidate for candidate, _ in lineage}
+    receipts = {receipt.id: receipt for _, receipt in lineage if receipt is not None}
+    flow_ids_with_history = {candidate.flow_id for _, candidate, _ in records}
+    flow_slugs = {
+        (org, flow_id): slug
+        for org, flow_id, slug in (
+            await session.execute(
+                select(OrchestrationFlow.org_id, OrchestrationFlow.id, OrchestrationFlow.slug).where(
+                    OrchestrationFlow.org_id == org_id, OrchestrationFlow.id.in_(flow_ids_with_history)
+                )
+            )
+        ).all()
+    }
+    lookups = _LineageLookups(
+        MappingProxyType(plans_by_id),
+        MappingProxyType(plans_by_version),
+        MappingProxyType(receipts),
+        MappingProxyType({node.id: node for _, _, node in records}),
+        MappingProxyType(flow_slugs),
+    )
+    verified = {}
+    result = []
+    for execution, current, _ in records:
+        key = (org_id, current.flow_id, execution.node_id, current.version, current.plan_hash, execution.accepted_plan_version)
+        if key not in verified:
+            verified[key] = (
+                await ancestor_plan(session, current, execution.accepted_plan_version, node_id=execution.node_id, _lookups=lookups) is not None
+            )
+        if verified[key]:
+            result.append((execution.node_id, execution.accepted_plan_version))
+    return (result, {execution.node_id: execution.flow_id for execution, _, _ in records}, True)

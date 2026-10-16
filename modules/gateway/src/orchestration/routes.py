@@ -58,6 +58,7 @@ import logging
 import os
 import re
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -65,6 +66,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.admin.access_control import AccessControl
@@ -99,6 +101,7 @@ from src.orchestration.executor_read import OperationsExecutorSummary, load_oper
 from src.orchestration.flow_controls import router as flow_controls_router
 from src.orchestration.models import DecisionKind, NodeState
 from src.orchestration.node_activity import NodeActivity, StoryExecution, load_story_execution
+from src.orchestration.plan_lineage import PlanLineageResolver
 from src.orchestration.policy_admission import load_in_force_policy
 from src.orchestration.pr_bindings import (
     BindingError,
@@ -1171,6 +1174,20 @@ def _wave_summary(wave: WaveAggregate, metadata: dict | None = None) -> WaveSumm
     )
 
 
+@asynccontextmanager
+async def _flow_read_snapshot(db: AsyncSession, *, separate_sqlite: bool = False):
+    """One PostgreSQL snapshot; SQLite fixtures retain their existing session."""
+    if db.bind.dialect.name != "postgresql" and not separate_sqlite:
+        yield db
+        return
+    async with db.bind.connect() as connection:
+        async with connection.begin():
+            if connection.dialect.name == "postgresql":
+                await connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+            async with AsyncSession(bind=connection, expire_on_commit=False) as read_db:
+                yield read_db
+
+
 @router.get("/flows", response_model=FlowListResponse)
 async def list_flows_route(
     current_user: Annotated[TokenContext, Depends(get_current_user)],
@@ -1214,22 +1231,26 @@ async def list_flows_route(
         target_org_id=current_user.org_id,
     )
 
-    repo = OrchestrationRepository(db)
+    async with _flow_read_snapshot(db) as read_db:
+        lineage_resolver = PlanLineageResolver()
+        repo = OrchestrationRepository(read_db, lineage_resolver=lineage_resolver)
 
-    page = await repo.list_flows_page_with_aggregates(
-        org_id=current_user.org_id,
-        limit=limit,
-        offset=offset,
-        q=q,
-        status=status,
-        needs_me=needs_me,
-        include_archived=include_archived,
-        sort=sort,
-    )
+        page = await repo.list_flows_page_with_aggregates(
+            org_id=current_user.org_id,
+            limit=limit,
+            offset=offset,
+            q=q,
+            status=status,
+            needs_me=needs_me,
+            include_archived=include_archived,
+            sort=sort,
+        )
 
-    flows = await _flow_summaries(db, current_user.org_id, page)
+        flows = await _flow_summaries(read_db, current_user.org_id, page)
 
-    status_counts = await repo.count_flows_by_status(org_id=current_user.org_id, include_archived=include_archived or status is FlowStatus.ARCHIVED)
+        status_counts = await repo.count_flows_by_status(
+            org_id=current_user.org_id, include_archived=include_archived or status is FlowStatus.ARCHIVED
+        )
 
     return FlowListResponse(
         flows=flows,
@@ -1498,7 +1519,22 @@ async def get_flow_graph(
         target_org_id=current_user.org_id,
     )
 
-    repo = OrchestrationRepository(db)
+    async with _flow_read_snapshot(db) as read_db:
+        response = await _flow_graph_core(db=read_db, current_user=current_user, flow_id=flow_id)
+
+    history_nodes = [node for node in response.nodes if node.kind == "story" and node.run_id and node.state not in ("pending", "ready", "superseded")]
+    executions = await load_story_execution(org_id=current_user.org_id, run_ids=[node.run_id for node in history_nodes])
+    for node in history_nodes:
+        execution = executions.get(node.run_id)
+        node.execution_history = execution
+        if node.state in ("running", "awaiting_merge"):
+            node.activity = execution.activity if execution else None
+    return response
+
+
+async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow_id: str) -> FlowGraphResponse:
+    lineage_resolver = PlanLineageResolver()
+    repo = OrchestrationRepository(db, lineage_resolver=lineage_resolver)
 
     # Org-filtered resolution before any node, edge or ledger read, so a
     # cross-tenant flow_id can never reach them.
@@ -1606,7 +1642,7 @@ async def get_flow_graph(
     graph_nodes: list[GraphNodeResponse] = []
     from .plan_lineage import preserved_execution_pairs
 
-    preserved = set(await preserved_execution_pairs(db, org_id=current_user.org_id, flow_ids=[flow_id]))
+    preserved = set(await preserved_execution_pairs(db, org_id=current_user.org_id, flow_ids=[flow_id], resolver=lineage_resolver))
     # The dispatcher refuses a READY node whose accepted contract still names inputs
     # nobody has supplied (unpinned deployment revisions, a missing connection, an
     # upstream node not yet passed). Say so on the card instead of leaving the node
@@ -1740,16 +1776,6 @@ async def get_flow_graph(
                 graph_nodes[-1].display_state = "stalled"
             if graph_nodes[-1].delivery_progress.stage in {"awaiting_gate", "evidence_wait", "admission"}:
                 graph_nodes[-1].configuration_problem = None
-
-    # Retain observed history after merge or interruption. Queued/replaced
-    # stories must not borrow a previous attempt's activity.
-    history_nodes = [node for node in graph_nodes if node.kind == "story" and node.run_id and node.state not in ("pending", "ready", "superseded")]
-    executions = await load_story_execution(org_id=current_user.org_id, run_ids=[node.run_id for node in history_nodes])
-    for node in history_nodes:
-        execution = executions.get(node.run_id)
-        node.execution_history = execution
-        if node.state in ("running", "awaiting_merge"):
-            node.activity = execution.activity if execution else None
 
     return FlowGraphResponse(
         flow_id=flow.id,

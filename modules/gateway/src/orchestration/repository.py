@@ -181,8 +181,9 @@ def _in_declared_wave_order(rollups: list[WaveAggregate], wave_metadata: list[di
 class OrchestrationRepository:
     """Tenant-scoped reads and appends over the orchestration graph tables."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, *, lineage_resolver=None) -> None:
         self._session = session
+        self._lineage_resolver = lineage_resolver
 
     # -- flows --------------------------------------------------------------
 
@@ -322,7 +323,7 @@ class OrchestrationRepository:
         """Aggregate current display buckets in SQL, without per-flow reads."""
         from .plan_lineage import preserved_execution_pairs
 
-        preserved = await preserved_execution_pairs(self._session, org_id=org_id)
+        preserved = await preserved_execution_pairs(self._session, org_id=org_id, resolver=self._lineage_resolver)
         nodes = node_progress_rows(org_id=org_id, preserved_executions=preserved)
         evaluation_story = and_(nodes.c.kind == "eval", func.trim(nodes.c.issue_ref) != "", nodes.c.state != "superseded")
         columns = [func.count().filter(nodes.c.display_state == display.value).label(display.value) for display in DisplayState]
@@ -344,7 +345,7 @@ class OrchestrationRepository:
         """The graph uses exactly the same projection as list and wave counts."""
         from .plan_lineage import preserved_execution_pairs
 
-        preserved = await preserved_execution_pairs(self._session, org_id=org_id, flow_ids=[flow_id])
+        preserved = await preserved_execution_pairs(self._session, org_id=org_id, flow_ids=[flow_id], resolver=self._lineage_resolver)
         nodes = node_progress_rows(org_id=org_id, flow_ids=[flow_id], preserved_executions=preserved)
         return dict((await self._session.execute(select(nodes.c.node_id, nodes.c.display_state))).all())
 
@@ -642,7 +643,7 @@ class OrchestrationRepository:
 
         from .plan_lineage import preserved_execution_pairs
 
-        preserved = await preserved_execution_pairs(self._session, org_id=org_id, flow_ids=flow_ids)
+        preserved = await preserved_execution_pairs(self._session, org_id=org_id, flow_ids=flow_ids, resolver=self._lineage_resolver)
         nodes = node_progress_rows(org_id=org_id, flow_ids=flow_ids, preserved_executions=preserved)
         columns = [func.count().filter(nodes.c.display_state == display.value).label(display.value) for display in DisplayState]
         stmt = (

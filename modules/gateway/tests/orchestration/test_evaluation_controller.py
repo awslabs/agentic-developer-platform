@@ -472,6 +472,8 @@ async def test_human_evaluation_presents_gate_in_one_tick_without_dispatch(evalu
         assert await db.scalar(select(OrchestrationExecution.id).where(OrchestrationExecution.node_id == ctx.eval_id)) is None
         connection = await db.connection()
         await connection.run_sync(lambda sync: UsageLog.__table__.create(sync, checkfirst=True))
+        # Graph reads use a separate repeatable-read connection; publish fixture DDL first.
+        await db.commit()
         monkeypatch.setattr("src.orchestration.routes.load_story_execution", AsyncMock(return_value={}))
         graph = await get_flow_graph(
             flow_id=node.flow_id,
