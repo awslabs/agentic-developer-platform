@@ -54,7 +54,11 @@ async def current(session, *, org_id, node_id, request, services, actor_id=None,
             .limit(101)
         )
     )
-    require(0 < len(actions) <= 100 and continuation_run_id(actions[-1].operation_key) == request.expected_run_id, "recovery_assignment_changed")
+    from .unstarted_review import retired_unstarted_dispatch
+
+    require(0 < len(actions) <= 100, "recovery_assignment_changed")
+    actions = [action for action in actions if not retired_unstarted_dispatch(action)]
+    require(bool(actions) and continuation_run_id(actions[-1].operation_key) == request.expected_run_id, "recovery_assignment_changed")
     context = RunnerContext(identity, execution, datetime.now(UTC))
     raw, _, inputs, _, _ = await services.authorize(session, context, node, binding, request.expected_run_id, Action.REVIEW)
     require(failed_review(raw), "reviewer_exit_unverified")

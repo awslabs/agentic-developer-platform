@@ -532,6 +532,108 @@ async def test_recovery_after_queue_ack_reuses_protected_execution(cycle):
         await validate_continuation_assignment(db, execution=raw, grant=grant, node=node)
 
 
+async def unstarted_intent(ctx):
+    async def crash(name, context):
+        if name == "after_intent":
+            raise RuntimeError("process exited before dispatch preparation")
+
+    assert (await tick(ctx, checkpoint=crash)).errors == 1
+    return (await state(ctx))[3][-1]
+
+
+async def test_changed_head_retires_only_unstarted_intent_and_preserves_attempts(cycle):
+    from src.orchestration.stage_attempts import stage_attempts
+    from src.orchestration.unstarted_review import retired_unstarted_dispatch
+
+    old = await unstarted_intent(cycle)
+    cycle.head = "c" * 40
+    result = await tick(cycle)
+    assert result.errors == 0 and not cycle.calls, result
+    execution, claim, node, actions = await state(cycle)
+    assert execution.pending_action_key is None
+    assert retired_unstarted_dispatch(actions[0])
+    assert claim.active_run_id == cycle.root and claim.generation == 5 and node.attempts == 1
+    assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{continuation_run_id(old.operation_key)}") is None
+    async with cycle.factory() as db:
+        assert await stage_attempts(db, org_id=ORG, node_id=node.id, action=Action.REVIEW) == 1
+    assert (await tick(cycle)).effects_succeeded == 1
+    assert len(cycle.calls) == 1
+    assert cycle.calls[0]["review_expect"]["expected_head_sha"] == cycle.head
+    assert cycle.calls[0]["message_id"] != continuation_run_id(old.operation_key)
+    execution, claim, node, actions = await state(cycle)
+    assert len(actions) == 2 and retired_unstarted_dispatch(actions[0])
+    assert execution.phase != "merge_ready" and node.attempts == 1
+
+
+async def test_changed_head_keeps_potentially_published_intent_pending(cycle):
+    async def crash(name, context):
+        if name == "after_effect":
+            raise RuntimeError("process exited after publication")
+
+    assert (await tick(cycle, checkpoint=crash)).errors == 1
+    old = (await state(cycle))[3][-1]
+    cycle.head = "c" * 40
+    result = await tick(cycle)
+    assert result.blocked == 1 and len(cycle.calls) == 1
+    execution, claim, _, actions = await state(cycle)
+    assert execution.pending_action_key == old.operation_key
+    assert actions[0].status != "failed"
+    assert claim.active_run_id == continuation_run_id(old.operation_key)
+
+
+async def test_unstarted_retirement_does_not_reset_stage_attempt_ceiling(cycle):
+    await unstarted_intent(cycle)
+    cycle.head = "c" * 40
+    assert (await tick(cycle)).errors == 0
+    async with cycle.factory() as db:
+        plan = await db.get(OrchestrationAcceptedPlan, cycle.plan.id)
+        document = json.loads(json.dumps(plan.plan_document))
+        document["execution_policy"]["limits"]["max_attempts_per_node"] = 1
+        plan.plan_document = document
+        await db.commit()
+    result = await tick(cycle)
+    assert result.blocked == 1 and not cycle.calls
+    assert len((await state(cycle))[3]) == 1
+
+
+async def test_preparation_race_rolls_back_unstarted_retirement(cycle, monkeypatch):
+    from src.orchestration.execution_runner import ObservationKind, RunnerContext
+    from src.orchestration.review_cycle import CycleObservation
+
+    old = await unstarted_intent(cycle)
+    async with cycle.factory() as db:
+        loaded = await load_execution(db, identity=cycle.identity)
+    context = RunnerContext(cycle.identity, loaded.record, datetime.now(UTC))
+    handler = ReviewCycleHandler(cycle.factory, cycle.service)
+    effect = handler.decide(
+        context,
+        CycleObservation(
+            ObservationKind.READY,
+            operation_key=old.operation_key,
+            snapshot={"replay": dict(old.detail)},
+        ),
+    ).effect
+    original = cycle.service.observe_dispatch
+
+    async def prepare_after_observation(current, action):
+        observation = await original(current, action)
+        # Simulate the other runner committing preparation after this runner's
+        # preflight. It has not provisioned a credential or published to SQS yet.
+        cycle.head = HEAD
+        await cycle.service.prepare(context, effect)
+        cycle.head = "c" * 40
+        return observation
+
+    cycle.head = "c" * 40
+    monkeypatch.setattr(cycle.service, "observe_dispatch", prepare_after_observation)
+    result = await tick(cycle)
+    assert result.errors == 1 and not cycle.calls
+    execution, claim, _, actions = await state(cycle)
+    assert execution.pending_action_key == old.operation_key
+    assert actions[0].status != "failed"
+    assert claim.active_run_id == continuation_run_id(old.operation_key)
+
+
 async def test_revocation_after_intent_is_a_typed_block_without_publication(cycle):
     async def revoke(name, context):
         if name == "after_intent":

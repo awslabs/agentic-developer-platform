@@ -450,7 +450,24 @@ class ReviewCycleServices:
                 await self.authorize(session, context, node, binding, source_run, Action(action.detail["action"]))
             elif claim.active_run_id != continuation_run_id(action.operation_key):
                 raise CycleBlockedError("active_claim_changed", BlockCode.OWNERSHIP_LOST)
-            if await self.head(binding) != action.detail["head_sha"]:
+            current_head = await self.head(binding)
+            if current_head != action.detail["head_sha"]:
+                # Preparation commits a SQL receipt and transfers the claim
+                # before it can provision or publish. Only an intent that never
+                # crossed that boundary can be retired without a worker receipt.
+                receipt = await session.get(OrchestrationDecision, receipt_id(action.operation_key))
+                if raw is None and receipt is None and claim.active_run_id == action.detail["active_run_id"]:
+                    return CycleObservation(
+                        ObservationKind.READY,
+                        snapshot={
+                            "retire_unstarted_dispatch": {
+                                "action_id": action.id,
+                                "operation_key": action.operation_key,
+                                "detail": dict(action.detail),
+                                "current_head": current_head,
+                            }
+                        },
+                    )
                 raise CycleBlockedError("head_changed_before_dispatch")
         return CycleObservation(ObservationKind.READY, operation_key=action.operation_key, snapshot={"replay": dict(action.detail)})
 

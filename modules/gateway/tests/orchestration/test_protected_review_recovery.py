@@ -102,6 +102,30 @@ async def test_recovery_rechecks_head_before_dispatch(cycle):
     assert len(cycle.calls) == 1
 
 
+async def test_owner_recovery_after_retired_intent_retains_full_attempt_history(cycle):
+    from src.orchestration.unstarted_review import retired_unstarted_dispatch
+    from tests.orchestration.test_review_cycle import unstarted_intent
+
+    req, raw = await failed(cycle)
+    req.expected_snapshot = (await call(cycle, req))["snapshot"]
+    await call(cycle, req, accept=True)
+    await unstarted_intent(cycle)
+    cycle.head = "e" * 40
+    assert (await tick(cycle)).errors == 0
+    assert retired_unstarted_dispatch((await state(cycle))[3][-1])
+    req.expected_head_sha = cycle.head
+    req.expected_snapshot = None
+    req.expected_snapshot = (await call(cycle, req))["snapshot"]
+    await call(cycle, req, accept=True)
+    assert (await tick(cycle)).effects_succeeded == 1
+    execution, claim, node, actions = await state(cycle)
+    assert len(actions) == 3  # original intent, retired intent, fresh intent
+    assert actions[-1].detail["sequence"] == 3
+    assert cycle.calls[-1]["review_cycle_input"]["remaining_attempts"] == 6
+    assert node.attempts == 1 and claim.generation == 5 and execution.phase == "awaiting_review"
+    assert cycle.store._read(f"TENANT#{ORG}", f"EXEC#{req.expected_run_id}") == raw
+
+
 async def test_existing_recovery_entrypoint_selects_protected_plan(cycle, monkeypatch):
     from src.orchestration.review_recovery import request_review_recovery
 

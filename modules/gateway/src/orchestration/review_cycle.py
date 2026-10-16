@@ -193,7 +193,10 @@ class ReviewCycleHandler:
             )
             if len(rows) > MAX_HISTORY:
                 raise CycleBlockedError("review_history_limit", BlockCode.ATTEMPTS_EXHAUSTED)
-            dispatches = [r for r in rows if r.kind == DISPATCH_KIND]
+            from .unstarted_review import retired_unstarted_dispatch
+
+            dispatch_history = [r for r in rows if r.kind == DISPATCH_KIND]
+            dispatches = [r for r in dispatch_history if not retired_unstarted_dispatch(r)]
             pending = next((r for r in dispatches if r.operation_key == context.execution.pending_action_key), None)
             # Resolve every policy/claim/grant before a provider read, and again at
             # dispatch. No cached decision licenses a new worker.
@@ -236,6 +239,7 @@ class ReviewCycleHandler:
             recover = getattr(services, "recovery_snapshot", None)
             recovered = await recover(session, context, node, binding, dispatches) if recover else None
             if recovered is not None:
+                recovered["sequence"] = len(dispatch_history) + 1
                 await services.recheck(session, context, node, binding, recovered)
                 readiness = getattr(services, "dispatch_readiness", None)
                 waiting = await readiness(session, context, node, binding, recovered["active_run_id"], Action.REVIEW) if readiness else None
@@ -259,7 +263,7 @@ class ReviewCycleHandler:
                 "provider_repository_id": binding.provider_repository_id,
                 "provider_pr_node_id": binding.provider_pr_node_id,
                 "accepted_scope": binding.accepted_scope,
-                "sequence": len(dispatches) + 1,
+                "sequence": len(dispatch_history) + 1,
             }
             latest = dispatches[-1] if dispatches else None
             repairs = [row for row in rows if row.kind == "merge_repair_request" and row.status == "succeeded"]
@@ -445,6 +449,18 @@ class ReviewCycleHandler:
                 progress_note="Worker start acknowledged; observing the current review assignment.",
             )
         snapshot = dict(getattr(observation, "snapshot", None) or {})
+        if retirement := snapshot.get("retire_unstarted_dispatch"):
+            from .unstarted_review import settle_unstarted_dispatch
+
+            async def retire(session, current):
+                await settle_unstarted_dispatch(session, current, retirement)
+
+            return HandlerDecision(
+                DecisionKind.ADVANCE,
+                phase=context.execution.phase,
+                settlement=retire,
+                progress_note="Unstarted review of an outdated head retired; its attempt remains counted. Reassessing the current head.",
+            )
         if snapshot.get("merge_ready"):
 
             async def settle(session, current):
