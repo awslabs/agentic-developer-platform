@@ -27,6 +27,8 @@ import io
 import json
 import logging
 import os
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -622,6 +624,23 @@ class ActivityService:
             is_human_rooted=item.get("is_human_rooted", True),
         )
 
+    def get_chain_bounded(
+        self,
+        correlation_id: str,
+        *,
+        tenant_id: str,
+        deadline: float,
+        cancelled: Callable[[], bool],
+    ) -> InvocationChainResponse:
+        return self.get_chain(
+            correlation_id,
+            tenant_id=tenant_id,
+            deadline=deadline,
+            cancelled=cancelled,
+            page_cap=20,
+            preserve_errors=True,
+        )
+
     def get_chain(
         self,
         correlation_id: str,
@@ -630,6 +649,10 @@ class ActivityService:
         tenant_id: str | None = None,
         depth_cap: int = _CHAIN_DEPTH_CAP,
         include_non_triggering: bool = False,
+        deadline: float | None = None,
+        cancelled: Callable[[], bool] | None = None,
+        page_cap: int | None = None,
+        preserve_errors: bool = False,
     ) -> InvocationChainResponse:
         """Retrieve all invocations sharing a correlation_id and build a tree.
 
@@ -693,8 +716,18 @@ class ActivityService:
             if filter_expr is not None:
                 query_kwargs["FilterExpression"] = filter_expr
 
+            pages_read = 0
             while True:
+                if cancelled is not None and cancelled():
+                    raise TimeoutError("chain read cancelled")
+                if deadline is not None and time.monotonic() + 2 >= deadline:
+                    raise TimeoutError("chain read deadline exceeded")
                 response = self._table.query(**query_kwargs)
+                pages_read += 1
+                if cancelled is not None and cancelled():
+                    raise TimeoutError("chain read cancelled")
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise TimeoutError("chain read deadline exceeded")
                 all_items.extend(item for item in response.get("Items", []) if _row_in_read_scope(item, user_id=user_id, tenant_id=tenant_id))
 
                 if len(all_items) >= depth_cap:
@@ -704,9 +737,14 @@ class ActivityService:
 
                 if "LastEvaluatedKey" not in response:
                     break
+                if page_cap is not None and pages_read >= page_cap:
+                    depth_capped = True
+                    break
                 query_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
 
         except ClientError as exc:
+            if preserve_errors:
+                raise
             error_code = exc.response.get("Error", {}).get("Code", "")
             # Degrade gracefully on any access/availability error (GSI missing
             # before the migration applies, IAM gap, etc.) — never surface a 500

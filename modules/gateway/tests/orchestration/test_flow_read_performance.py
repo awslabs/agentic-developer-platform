@@ -2,11 +2,12 @@
 
 # ruff: noqa: F811 -- imported pytest fixtures are requested by the tests
 
+import json
 import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import httpx
@@ -16,10 +17,18 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.orchestration.amend import amend_plan
 from src.orchestration.compile import compile_proposal
-from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationNode
+from src.orchestration.models import (
+    DecisionKind,
+    OrchestrationAcceptedPlan,
+    OrchestrationDecision,
+    OrchestrationNode,
+)
 from src.orchestration.repository import OrchestrationRepository
+from src.orchestration.state import ActorKind
 from src.shared.models.base import Base
+from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
 from tests.orchestration import test_pending_amendments as fixtures
+from tests.orchestration import test_read_api as activity_fixtures
 from tests.orchestration.test_list_flows import app_with_router, seed_flow, seed_node, session  # noqa: F401
 from tests.orchestration.test_list_flows import client_for as sync_client_for
 from tests.orchestration.test_progress_projection import execution
@@ -655,3 +664,608 @@ async def test_bounded_multi_hop_lineage_queries(session, app_with_router, hops)
     assert len(list_lineage) == 3, (hops, list_lineage)
     assert len(graph_lineage) == 3, (hops, graph_lineage)
     assert other_sql > 0
+
+
+activity_session = activity_fixtures.session
+
+
+@pytest.mark.asyncio
+async def test_core_graph_skips_activity(activity_session, activity_app_with_router, monkeypatch):
+    from src.activity.schemas import InvocationChainResponse
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    node = await activity_fixtures.seed_node(activity_session, flow, node_ref="story-a", state="running", attempts=1)
+    await OrchestrationRepository(activity_session).append_decision(
+        org_id=activity_fixtures.ORG_A,
+        flow_id=flow.id,
+        node_id=node.id,
+        kind=DecisionKind.NODE_DISPATCHED.value,
+        actor_id="service:dispatch",
+        actor_role="service",
+        actor_kind=ActorKind.SERVICE.value,
+        reason=json.dumps({"attempt": 1, "run_id": "attempt-1", "repo": "aws-e/adp", "issue": 5037}),
+    )
+    service = MagicMock()
+    service.get_chain.return_value = InvocationChainResponse(correlation_id="attempt-1", total_count=0, items=[])
+    monkeypatch.setattr("src.orchestration.node_activity._activity_service", lambda: service)
+    client = activity_fixtures.client_for(activity_app_with_router)
+
+    core = client.get(f"{activity_fixtures.route(flow.id)}?include_activity=false")
+    assert core.status_code == 200, core.text
+    body = core.json()
+    assert body["activity_included"] is False
+    assert body["nodes"][0]["attempts"] == 1
+    assert body["nodes"][0]["run_id"] == "attempt-1"
+    assert body["nodes"][0]["activity"] is None
+    assert body["nodes"][0]["execution_history"] is None
+    service.get_chain.assert_not_called()
+
+    legacy = client.get(activity_fixtures.route(flow.id))
+    assert legacy.status_code == 200, legacy.text
+    enriched = legacy.json()
+    assert enriched["activity_included"] is True
+    assert enriched["nodes"][0]["execution_history"]["run_id"] == "attempt-1"
+    service.get_chain.assert_called_once_with(correlation_id="attempt-1", tenant_id=activity_fixtures.ORG_A)
+    enriched.pop("activity_included")
+    body.pop("activity_included")
+    enriched["nodes"][0]["execution_history"] = None
+    assert enriched == body
+
+
+@pytest.mark.asyncio
+async def test_activity_deadline_and_concurrency(monkeypatch):
+    import asyncio
+    import time
+    from threading import Event, Lock
+
+    from src.activity.schemas import InvocationChainResponse
+    from src.orchestration import node_activity
+
+    started = Event()
+    release = Event()
+    lock = Lock()
+    active = 0
+    peak = 0
+
+    class Reader:
+        def get_chain_bounded(self, run_id, *, tenant_id, deadline, cancelled):
+            nonlocal active, peak
+            assert tenant_id == activity_fixtures.ORG_A
+            with lock:
+                active += 1
+                peak = max(peak, active)
+                if active == 4:
+                    started.set()
+            try:
+                assert release.wait(2)
+                return InvocationChainResponse(correlation_id=run_id, total_count=0, items=[])
+            finally:
+                with lock:
+                    active -= 1
+
+    monkeypatch.setattr(node_activity, "_bounded_activity_service", Reader)
+    run_ids = [f"run-{index}" for index in range(20)]
+    task = asyncio.create_task(
+        node_activity.load_bounded_story_execution(org_id=activity_fixtures.ORG_A, run_ids=run_ids, deadline=time.monotonic() + 3)
+    )
+    try:
+        assert await asyncio.to_thread(started.wait, 1)
+    finally:
+        release.set()
+    results = await asyncio.wait_for(task, 2)
+    assert peak == 4
+    assert list(results) == run_ids
+    assert all(execution.run_id == run_id and not execution.history_complete for run_id, execution in results.items())
+
+
+@pytest.mark.asyncio
+async def test_activity_errors_and_wrong_identity_remain_unavailable(monkeypatch):
+    import time
+
+    from botocore.exceptions import ClientError
+
+    from src.activity.schemas import InvocationChainResponse
+    from src.orchestration import node_activity
+
+    class Reader:
+        def get_chain_bounded(self, run_id, *, tenant_id, deadline, cancelled):
+            if run_id == "error":
+                raise ClientError({"Error": {"Code": "ResourceNotFoundException", "Message": "missing"}}, "Query")
+            return InvocationChainResponse(correlation_id="foreign" if run_id == "wrong" else run_id, total_count=0, items=[])
+
+    monkeypatch.setattr(node_activity, "_bounded_activity_service", Reader)
+    result = await node_activity.load_bounded_story_execution(
+        org_id=activity_fixtures.ORG_A, run_ids=["error", "wrong", "valid"], deadline=time.monotonic() + 3
+    )
+    assert result["error"] is None
+    assert result["wrong"] is None
+    assert result["valid"].run_id == "valid"
+    assert result["valid"].history_complete is False
+
+
+@pytest.mark.asyncio
+async def test_cancelled_activity_request_drains_without_scheduling_new_reads(monkeypatch):
+    import asyncio
+    import time
+    from threading import Event, Lock
+
+    from src.activity.schemas import InvocationChainResponse
+    from src.orchestration import node_activity
+
+    started = Event()
+    release = Event()
+    drained = Event()
+    lock = Lock()
+    active = 0
+    calls = 0
+
+    class Reader:
+        def get_chain_bounded(self, run_id, *, tenant_id, deadline, cancelled):
+            nonlocal active, calls
+            with lock:
+                calls += 1
+                active += 1
+                started.set()
+            try:
+                assert release.wait(2)
+                return InvocationChainResponse(correlation_id=run_id, total_count=0, items=[])
+            finally:
+                with lock:
+                    active -= 1
+                    if active == 0:
+                        drained.set()
+
+    monkeypatch.setattr(node_activity, "_bounded_activity_service", Reader)
+    task = asyncio.create_task(
+        node_activity.load_bounded_story_execution(
+            org_id=activity_fixtures.ORG_A, run_ids=[f"run-{index}" for index in range(20)], deadline=time.monotonic() + 3
+        )
+    )
+    try:
+        assert await asyncio.to_thread(started.wait, 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        calls_after_cancel = calls
+    finally:
+        release.set()
+    assert await asyncio.to_thread(drained.wait, 1)
+    assert calls == calls_after_cancel <= 4
+
+
+@pytest.mark.asyncio
+async def test_expired_activity_batch_starts_no_provider_reads(monkeypatch):
+    import time
+
+    from src.orchestration import node_activity
+
+    service = MagicMock()
+    monkeypatch.setattr(node_activity, "_bounded_activity_service", service)
+    result = await node_activity.load_bounded_story_execution(org_id=activity_fixtures.ORG_A, run_ids=["run-1"], deadline=time.monotonic() - 1)
+    assert result == {"run-1": None}
+    service.assert_not_called()
+
+
+def test_bounded_activity_reuses_private_one_attempt_clients(monkeypatch):
+    from threading import Thread, local
+
+    from src.orchestration import node_activity
+
+    monkeypatch.setattr(node_activity, "_bounded_services", local())
+    resource = object()
+    activity_session = MagicMock()
+    activity_session.resource.return_value = resource
+    monkeypatch.setattr(node_activity.boto3.session, "Session", lambda: activity_session)
+    monkeypatch.setattr(node_activity, "ActivityService", lambda dynamodb_resource: dynamodb_resource)
+    assert node_activity._bounded_activity_service() is resource
+    assert node_activity._bounded_activity_service() is resource
+    assert activity_session.resource.call_count == 1
+    worker = Thread(target=node_activity._bounded_activity_service)
+    worker.start()
+    worker.join(timeout=1)
+    assert not worker.is_alive()
+    assert activity_session.resource.call_count == 2
+    config = activity_session.resource.call_args.kwargs["config"]
+    assert config.connect_timeout == 1
+    assert config.read_timeout == 1
+    assert config.retries["total_max_attempts"] == 1
+
+
+@pytest.mark.asyncio
+async def test_activity_batch_deadline_discards_late_completion(monkeypatch):
+    import asyncio
+    import time
+    from threading import Event
+
+    from src.orchestration import node_activity
+
+    started = Event()
+    release = Event()
+    finished = Event()
+
+    def slow_read(org_id, run_id, deadline, cancelled):
+        started.set()
+        release.wait(1)
+        finished.set()
+        return node_activity.StoryExecution(run_id=run_id)
+
+    monkeypatch.setattr(node_activity, "_read_bounded_execution", slow_read)
+    task = asyncio.create_task(
+        node_activity.load_bounded_story_execution(org_id=activity_fixtures.ORG_A, run_ids=["run-1"], deadline=time.monotonic() + 0.1)
+    )
+    try:
+        assert await asyncio.to_thread(started.wait, 1)
+        result = await asyncio.wait_for(task, 1)
+        assert result == {"run-1": None}
+    finally:
+        release.set()
+    assert await asyncio.to_thread(finished.wait, 1)
+
+
+@pytest.mark.asyncio
+async def test_story_selection_requires_complete_tenant_set(activity_session):
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from src.orchestration.routes import _authorize_story_selection
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    first = await activity_fixtures.seed_node(activity_session, flow, node_ref="story-a")
+    second = await activity_fixtures.seed_node(activity_session, flow, node_ref="story-b")
+    gate = await activity_fixtures.seed_node(activity_session, flow, node_ref="gate-a", kind="gate")
+    foreign_flow = await activity_fixtures.seed_flow(activity_session, org_id=activity_fixtures.ORG_B)
+    foreign = await activity_fixtures.seed_node(activity_session, foreign_flow, node_ref="foreign-a", org_id=activity_fixtures.ORG_B)
+    principal = SimpleNamespace(org_id=activity_fixtures.ORG_A)
+
+    async def select_nodes(node_ids, flow_id=flow.id):
+        return await _authorize_story_selection(db=activity_session, current_user=principal, flow_id=flow_id, node_ids=node_ids)
+
+    assert [row.id for row in await select_nodes([second.id, first.id])] == [second.id, first.id]
+
+    for selection in (None, [], [""], [" "], [first.id, first.id], [first.id] * 21, [gate.id]):
+        with pytest.raises(HTTPException) as error:
+            await select_nodes(selection)
+        assert error.value.status_code == 422
+    for selection, selected_flow in (([first.id, "absent"], flow.id), ([first.id, foreign.id], flow.id), ([foreign.id], foreign_flow.id)):
+        with pytest.raises(HTTPException) as error:
+            await select_nodes(selection, selected_flow)
+        assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_current_binding_uses_latest_qualifying_dispatch_and_attempt(activity_session):
+    import time
+    from datetime import UTC, datetime
+
+    from sqlalchemy import event, insert
+
+    from src.orchestration.models import OrchestrationDecision
+    from src.orchestration.routes import _current_story_bindings
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    current = await activity_fixtures.seed_node(activity_session, flow, node_ref="current", state="running", attempts=2)
+    obsolete = await activity_fixtures.seed_node(activity_session, flow, node_ref="obsolete", state="running", attempts=2)
+    pending = await activity_fixtures.seed_node(activity_session, flow, node_ref="pending", state="pending", attempts=2)
+    foreign_flow = await activity_fixtures.seed_flow(activity_session, org_id=activity_fixtures.ORG_B)
+    foreign = await activity_fixtures.seed_node(activity_session, foreign_flow, node_ref="foreign", org_id=activity_fixtures.ORG_B)
+    timestamp = datetime.now(UTC)
+    entries = [
+        ("01", current, {"attempt": 1, "run_id": "old"}, activity_fixtures.ORG_A, flow.id),
+        ("02", current, {"attempt": 2, "run_id": "right"}, activity_fixtures.ORG_A, flow.id),
+        ("03", current, "{", activity_fixtures.ORG_A, flow.id),
+        ("04", obsolete, {"attempt": 2, "run_id": "stale"}, activity_fixtures.ORG_A, flow.id),
+        ("05", obsolete, {"attempt": 1, "run_id": "newer-attempt"}, activity_fixtures.ORG_A, flow.id),
+        ("06", pending, {"attempt": 2, "run_id": "not-eligible"}, activity_fixtures.ORG_A, flow.id),
+        ("07", foreign, {"attempt": 2, "run_id": "foreign"}, activity_fixtures.ORG_B, foreign_flow.id),
+    ]
+    rows = [
+        {
+            "id": f"{int(identifier):036d}",
+            "org_id": org_id,
+            "flow_id": entry_flow,
+            "node_id": node.id,
+            "kind": DecisionKind.NODE_DISPATCHED.value,
+            "actor_id": "service:dispatch",
+            "actor_role": "service",
+            "actor_kind": ActorKind.SERVICE.value,
+            "reason": json.dumps(detail) if isinstance(detail, dict) else detail,
+            "created_at": timestamp,
+        }
+        for identifier, node, detail, org_id, entry_flow in entries
+    ]
+    await activity_session.execute(insert(OrchestrationDecision.__table__), rows)
+    statements = []
+
+    def count_decision_reads(_connection, _cursor, statement, _params, _context, _executemany):
+        if "orchestration_decisions" in statement and statement.lstrip().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(activity_session.bind.sync_engine, "before_cursor_execute", count_decision_reads)
+    try:
+        bindings = await _current_story_bindings(
+            db=activity_session,
+            org_id=activity_fixtures.ORG_A,
+            flow_id=flow.id,
+            nodes=[current, obsolete, pending],
+            deadline=time.monotonic() + 3,
+        )
+    finally:
+        event.remove(activity_session.bind.sync_engine, "before_cursor_execute", count_decision_reads)
+    assert bindings == {current.id: "right", obsolete.id: None, pending.id: None}
+    assert len(statements) == 1
+    assert "LIMIT" in statements[0]
+
+
+@pytest.mark.asyncio
+async def test_current_binding_overflow_and_expired_deadline_fail_closed(activity_session):
+    import time
+    from datetime import UTC, datetime
+
+    from fastapi import HTTPException
+    from sqlalchemy import insert
+
+    from src.orchestration.models import OrchestrationDecision
+    from src.orchestration.routes import _current_story_bindings
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    node = await activity_fixtures.seed_node(activity_session, flow, node_ref="story-a", state="running", attempts=1)
+    records = [
+        {
+            "id": f"{number:036d}",
+            "org_id": activity_fixtures.ORG_A,
+            "flow_id": flow.id,
+            "node_id": node.id,
+            "kind": DecisionKind.NODE_DISPATCHED.value,
+            "actor_id": "service:dispatch",
+            "actor_role": "service",
+            "actor_kind": ActorKind.SERVICE.value,
+            "reason": json.dumps({"attempt": 1, "run_id": "old"}),
+            "created_at": datetime.now(UTC),
+        }
+        for number in range(1001)
+    ]
+    await activity_session.execute(insert(OrchestrationDecision.__table__), records)
+    for deadline in (time.monotonic() + 3, time.monotonic() - 1):
+        with pytest.raises(HTTPException) as error:
+            await _current_story_bindings(db=activity_session, org_id=activity_fixtures.ORG_A, flow_id=flow.id, nodes=[node], deadline=deadline)
+        assert error.value.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_activity_scope_and_attempt(activity_session, activity_app_with_router, monkeypatch):
+    from datetime import datetime
+    from unittest.mock import AsyncMock
+
+    from src.orchestration.node_activity import StoryExecution
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    available = await activity_fixtures.seed_node(activity_session, flow, node_ref="available", state="running", attempts=1)
+    unavailable = await activity_fixtures.seed_node(activity_session, flow, node_ref="unavailable", state="running", attempts=1)
+    changed = await activity_fixtures.seed_node(activity_session, flow, node_ref="changed", state="running", attempts=2)
+    pending = await activity_fixtures.seed_node(activity_session, flow, node_ref="pending", state="pending", attempts=1)
+    for node, run_id in ((available, "server-a"), (unavailable, "server-b"), (changed, "old"), (pending, "queued")):
+        await OrchestrationRepository(activity_session).append_decision(
+            org_id=activity_fixtures.ORG_A,
+            flow_id=flow.id,
+            node_id=node.id,
+            kind=DecisionKind.NODE_DISPATCHED.value,
+            actor_id="service:dispatch",
+            actor_role="service",
+            actor_kind=ActorKind.SERVICE.value,
+            reason=json.dumps({"attempt": 1, "run_id": run_id}),
+        )
+
+    async def provider(*, org_id, run_ids, deadline):
+        assert not activity_session.in_transaction()
+        assert org_id == activity_fixtures.ORG_A
+        assert run_ids == ["server-b", "server-a"]
+        return {"server-b": None, "server-a": StoryExecution(run_id="server-a")}
+
+    loader = AsyncMock(side_effect=provider)
+    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
+    requested = [unavailable, changed, available, pending]
+    client = activity_fixtures.client_for(activity_app_with_router)
+    response = client.get(
+        f"{activity_fixtures.route(flow.id)}/activity",
+        params=[*(("node_ids", node.id) for node in requested), ("run_id", "forged")],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"flow_id", "observed_at", "items"}
+    assert body["flow_id"] == flow.id
+    assert datetime.fromisoformat(body["observed_at"].replace("Z", "+00:00")).utcoffset().total_seconds() == 0
+    assert body["items"] == [
+        {"node_id": unavailable.id, "attempt": 1, "run_id": "server-b", "availability": "unavailable", "execution_history": None},
+        {"node_id": changed.id, "attempt": 2, "run_id": None, "availability": "not_started", "execution_history": None},
+        {
+            "node_id": available.id,
+            "attempt": 1,
+            "run_id": "server-a",
+            "availability": "available",
+            "execution_history": StoryExecution(run_id="server-a").model_dump(),
+        },
+        {"node_id": pending.id, "attempt": 1, "run_id": None, "availability": "not_started", "execution_history": None},
+    ]
+    loader.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_activity_rejects_invalid_or_foreign_selection_before_provider(activity_session, activity_app_with_router, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    story = await activity_fixtures.seed_node(activity_session, flow, node_ref="story")
+    gate = await activity_fixtures.seed_node(activity_session, flow, node_ref="gate", kind="gate")
+    foreign_flow = await activity_fixtures.seed_flow(activity_session, org_id=activity_fixtures.ORG_B)
+    foreign = await activity_fixtures.seed_node(activity_session, foreign_flow, node_ref="foreign", org_id=activity_fixtures.ORG_B)
+    loader = AsyncMock()
+    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
+    client = activity_fixtures.client_for(activity_app_with_router)
+    url = f"{activity_fixtures.route(flow.id)}/activity"
+
+    for selection in (
+        [],
+        [("node_ids", "")],
+        [("node_ids", story.id)] * 2,
+        [("node_ids", f"{number:036d}") for number in range(21)],
+        [("node_ids", gate.id)],
+    ):
+        response = client.get(url, params=selection)
+        assert response.status_code == 422, response.text
+    for selection in ([("node_ids", story.id), ("node_ids", "missing")], [("node_ids", story.id), ("node_ids", foreign.id)]):
+        response = client.get(url, params=selection)
+        assert response.status_code == 404, response.text
+    assert (
+        activity_fixtures.client_for(activity_app_with_router, org_id=activity_fixtures.ORG_B).get(url, params={"node_ids": story.id}).status_code
+        == 404
+    )
+    assert activity_fixtures.client_for(activity_app_with_router, permitted=False).get(url, params={"node_ids": story.id}).status_code == 403
+    loader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_activity_overflow_fails_without_provider_reads(activity_session, activity_app_with_router, monkeypatch):
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import insert
+
+    from src.orchestration.models import OrchestrationDecision
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    node = await activity_fixtures.seed_node(activity_session, flow, node_ref="story", state="running", attempts=1)
+    rows = [
+        {
+            "id": f"{number:036d}",
+            "org_id": activity_fixtures.ORG_A,
+            "flow_id": flow.id,
+            "node_id": node.id,
+            "kind": DecisionKind.NODE_DISPATCHED.value,
+            "actor_id": "service:dispatch",
+            "actor_role": "service",
+            "actor_kind": ActorKind.SERVICE.value,
+            "reason": json.dumps({"attempt": 1, "run_id": "run-1"}),
+            "created_at": datetime.now(UTC),
+        }
+        for number in range(1001)
+    ]
+    await activity_session.execute(insert(OrchestrationDecision.__table__), rows)
+    loader = AsyncMock()
+    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
+    response = activity_fixtures.client_for(activity_app_with_router).get(
+        f"{activity_fixtures.route(flow.id)}/activity", params={"node_ids": node.id}
+    )
+    assert response.status_code == 503, response.text
+    loader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_activity_authorization_timeout_starts_no_provider_reads(activity_session, activity_app_with_router, monkeypatch):
+    import asyncio
+    import time
+    from unittest.mock import AsyncMock
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    story = await activity_fixtures.seed_node(activity_session, flow, node_ref="story")
+    loader = AsyncMock()
+    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
+
+    async def slow_selection(**_kwargs):
+        await asyncio.sleep(6)
+
+    monkeypatch.setattr("src.orchestration.routes._authorize_story_selection", slow_selection)
+    before = time.monotonic()
+    response = activity_fixtures.client_for(activity_app_with_router).get(
+        f"{activity_fixtures.route(flow.id)}/activity", params={"node_ids": story.id}
+    )
+    assert response.status_code == 503, response.text
+    assert time.monotonic() - before <= 5.5
+    loader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_activity_http_deadline_for_twenty_mixed_stories(activity_session, activity_app_with_router, monkeypatch):
+    import time
+    from threading import Event
+
+    from src.activity.schemas import InvocationChainResponse
+    from src.orchestration import node_activity
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    nodes = []
+    for index in range(20):
+        node = await activity_fixtures.seed_node(activity_session, flow, node_ref=f"story-{index}", state="running", attempts=1)
+        nodes.append(node)
+        await OrchestrationRepository(activity_session).append_decision(
+            org_id=activity_fixtures.ORG_A,
+            flow_id=flow.id,
+            node_id=node.id,
+            kind=DecisionKind.NODE_DISPATCHED.value,
+            actor_id="service:dispatch",
+            actor_role="service",
+            actor_kind=ActorKind.SERVICE.value,
+            reason=json.dumps({"attempt": 1, "run_id": f"run-{index}"}),
+        )
+
+    release = Event()
+
+    class Reader:
+        def get_chain_bounded(self, run_id, *, tenant_id, deadline, cancelled):
+            if int(run_id.split("-")[-1]) >= 4:
+                release.wait(6)
+            return InvocationChainResponse(correlation_id=run_id, total_count=0, items=[])
+
+    monkeypatch.setattr(node_activity, "_bounded_activity_service", Reader)
+    started = time.monotonic()
+    try:
+        response = activity_fixtures.client_for(activity_app_with_router).get(
+            f"{activity_fixtures.route(flow.id)}/activity", params=[("node_ids", node.id) for node in nodes]
+        )
+    finally:
+        release.set()
+    assert time.monotonic() - started <= 5.5
+    assert response.status_code == 200, response.text
+    assert [item["node_id"] for item in response.json()["items"]] == [node.id for node in nodes]
+    assert [item["availability"] for item in response.json()["items"]] == ["available"] * 4 + ["unavailable"] * 16
+    assert all(item["execution_history"] is None for item in response.json()["items"][4:])
+
+
+@pytest.mark.asyncio
+async def test_incomplete_activity_binding_starts_no_provider_reads(activity_session, activity_app_with_router, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    story = await activity_fixtures.seed_node(activity_session, flow, node_ref="story")
+    loader = AsyncMock()
+    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
+    monkeypatch.setattr("src.orchestration.routes._current_story_bindings", AsyncMock(side_effect=HTTPException(status_code=503)))
+    response = activity_fixtures.client_for(activity_app_with_router).get(
+        f"{activity_fixtures.route(flow.id)}/activity", params={"node_ids": story.id}
+    )
+    assert response.status_code == 503, response.text
+    loader.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_activity_requires_authenticated_user_before_provider(activity_session, activity_app_with_router, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.auth.dependencies import get_current_user
+
+    flow = await activity_fixtures.seed_flow(activity_session)
+    node = await activity_fixtures.seed_node(activity_session, flow, node_ref="story")
+    loader = AsyncMock()
+    monkeypatch.setattr("src.orchestration.routes.load_bounded_story_execution", loader)
+    client = activity_fixtures.client_for(activity_app_with_router)
+    activity_app_with_router.dependency_overrides.pop(get_current_user)
+    response = client.get(f"{activity_fixtures.route(flow.id)}/activity", params={"node_ids": node.id})
+    assert response.status_code == 401, response.text
+    loader.assert_not_awaited()
+
+
+@pytest.fixture
+def activity_app_with_router(activity_session):
+    return activity_fixtures.app_with_router.__wrapped__(activity_session)

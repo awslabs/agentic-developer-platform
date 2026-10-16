@@ -1,0 +1,476 @@
+{
+  "version": 2,
+  "issue": 7773,
+  "updated_at": "2026-10-16T10:28:28.118Z",
+  "node_address": "delivery-flow-performance-7771-v2/epic-7771/foundation/activity-api",
+  "flow_id": "48b2733b-2439-435e-9ec0-0aee526d5c16",
+  "plan": [
+    {
+      "id": "core",
+      "title": "Show the complete flow graph without waiting for story activity",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "bounded",
+      "title": "Return selected story activity within a fixed deadline without disguising failures",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "identity",
+      "title": "Show only authorized activity from each story’s current committed attempt",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "evidence",
+      "title": "Make bounded-activity regression checks reproducible",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Return core graph without optional activity while preserving legacy enrichment",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Preserved unchanged; core and legacy regression tests passed in the prepared merge.",
+      "planStep": {
+        "id": "core",
+        "title": "Show the complete flow graph without waiting for story activity"
+      },
+      "commits": [
+        "493e730"
+      ],
+      "started_at": "2026-10-16T05:28:58.465Z",
+      "finished_at": "2026-10-16T05:31:30.008Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unchanged; core and legacy regression tests passed in the prepared merge."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run HTTP graph integration tests with blocked provider and legacy fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Core and legacy HTTP checks passed in this run.",
+      "planStep": {
+        "id": "core",
+        "title": "Show the complete flow graph without waiting for story activity"
+      },
+      "started_at": "2026-10-16T05:31:30.008Z",
+      "finished_at": "2026-10-16T05:31:30.008Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Core and legacy HTTP checks passed in this run."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Add error-preserving deadline-aware bounded chain reading",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/activity/service.py"
+      ],
+      "note": "Preserved unchanged; bounded and legacy reader regressions passed.",
+      "planStep": {
+        "id": "bounded",
+        "title": "Return selected story activity within a fixed deadline without disguising failures"
+      },
+      "commits": [
+        "7f907c9"
+      ],
+      "started_at": "2026-10-16T05:31:30.008Z",
+      "finished_at": "2026-10-16T05:33:18.757Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unchanged; bounded and legacy reader regressions passed."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bound concurrent provider calls and discard late or cancelled activity",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/node_activity.py"
+      ],
+      "note": "Preserved unchanged; concurrency, deadline, cancellation, and late-result regressions passed.",
+      "planStep": {
+        "id": "bounded",
+        "title": "Return selected story activity within a fixed deadline without disguising failures"
+      },
+      "commits": [
+        "19bef68"
+      ],
+      "started_at": "2026-10-16T05:33:18.757Z",
+      "finished_at": "2026-10-16T05:35:30.373Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unchanged; concurrency, deadline, cancellation, and late-result regressions passed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run clock-controlled unit tests for deadlines concurrency and pagination",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py",
+        "modules/gateway/tests/activity/test_bounded_chain.py"
+      ],
+      "note": "Relevant clock-controlled tests passed in this run.",
+      "planStep": {
+        "id": "bounded",
+        "title": "Return selected story activity within a fixed deadline without disguising failures"
+      },
+      "started_at": "2026-10-16T05:35:30.373Z",
+      "finished_at": "2026-10-16T05:35:30.373Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Relevant clock-controlled tests passed in this run."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run provider-error and cancellation-drain negative tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py",
+        "modules/gateway/tests/activity/test_bounded_chain.py"
+      ],
+      "note": "Provider-error, mismatched-identity, cancellation, and finite-drain checks passed.",
+      "planStep": {
+        "id": "bounded",
+        "title": "Return selected story activity within a fixed deadline without disguising failures"
+      },
+      "started_at": "2026-10-16T05:35:30.373Z",
+      "finished_at": "2026-10-16T05:35:30.373Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Provider-error, mismatched-identity, cancellation, and finite-drain checks passed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Validate story selection and authorize the complete tenant-scoped set",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Preserved unchanged; authorization and selection-rejection regressions passed.",
+      "planStep": {
+        "id": "identity",
+        "title": "Show only authorized activity from each story’s current committed attempt"
+      },
+      "commits": [
+        "a46a98a"
+      ],
+      "started_at": "2026-10-16T05:35:30.373Z",
+      "finished_at": "2026-10-16T05:37:14.645Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unchanged; authorization and selection-rejection regressions passed."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Resolve current committed bindings with a capped relational query",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Preserved unchanged; attempt, ordering, query-count, and overflow tests passed with SQLite fixtures.",
+      "planStep": {
+        "id": "identity",
+        "title": "Show only authorized activity from each story’s current committed attempt"
+      },
+      "commits": [
+        "9ecc29b"
+      ],
+      "started_at": "2026-10-16T05:37:14.645Z",
+      "finished_at": "2026-10-16T05:44:16.041Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unchanged; attempt, ordering, query-count, and overflow tests passed with SQLite fixtures."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Wire scoped bindings and bounded provider reader into the HTTP activity response",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/orchestration/routes.py"
+      ],
+      "note": "Preserved unchanged; activity HTTP integration and permission-inventory tests passed.",
+      "planStep": {
+        "id": "identity",
+        "title": "Show only authorized activity from each story’s current committed attempt"
+      },
+      "commits": [
+        "20d01ba",
+        "914714b"
+      ],
+      "started_at": "2026-10-16T05:44:16.041Z",
+      "finished_at": "2026-10-16T05:48:08.426Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Preserved unchanged; activity HTTP integration and permission-inventory tests passed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run two-tenant HTTP response and attempt-binding integration tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Tenant isolation, response order, attempt binding, and mixed activity HTTP checks passed.",
+      "planStep": {
+        "id": "identity",
+        "title": "Show only authorized activity from each story’s current committed attempt"
+      },
+      "started_at": "2026-10-16T05:48:08.426Z",
+      "finished_at": "2026-10-16T05:48:08.426Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Tenant isolation, response order, attempt binding, and mixed activity HTTP checks passed."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run missing duplicate non-story and forged-identifier rejection tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py",
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
+      ],
+      "note": "Authentication, permission, invalid-selection, foreign-selection, and forged-identifier checks passed.",
+      "planStep": {
+        "id": "identity",
+        "title": "Show only authorized activity from each story’s current committed attempt"
+      },
+      "commits": [
+        "f896e58"
+      ],
+      "started_at": "2026-10-16T05:48:08.426Z",
+      "finished_at": "2026-10-16T05:48:08.426Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Authentication, permission, invalid-selection, foreign-selection, and forged-identifier checks passed."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run binding-overflow and incomplete-binding zero-provider-call tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Overflow and incomplete-binding tests passed, including zero-provider-call assertions.",
+      "planStep": {
+        "id": "identity",
+        "title": "Show only authorized activity from each story’s current committed attempt"
+      },
+      "started_at": "2026-10-16T05:48:08.426Z",
+      "finished_at": "2026-10-16T05:48:08.426Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Overflow and incomplete-binding tests passed, including zero-provider-call assertions."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Record runnable bounded-activity scenario selectors in evaluation manifest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/performance/delivery-flow-performance-7771/evaluation-command-manifest.json"
+      ],
+      "note": "Prior completed status retained. Manifest unchanged by this merge; no documentation edits made.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make bounded-activity regression checks reproducible"
+      },
+      "commits": [
+        "bd8c90f"
+      ],
+      "started_at": "2026-10-16T05:48:08.426Z",
+      "finished_at": "2026-10-16T05:53:18.906Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Manifest unchanged by this merge; no documentation edits made."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run the named clock-controlled activity scenario selector",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py",
+        "modules/gateway/tests/activity/test_bounded_chain.py"
+      ],
+      "note": "Prior completed status retained. Relevant test modules passed here; root-level manifest commands and public-docs check were not rerun.",
+      "planStep": {
+        "id": "evidence",
+        "title": "Make bounded-activity regression checks reproducible"
+      },
+      "started_at": "2026-10-16T05:53:18.906Z",
+      "finished_at": "2026-10-16T05:53:18.906Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Relevant test modules passed here; root-level manifest commands and public-docs check were not rerun."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run bounded-chain tenant-filter deadline pagination and provider-error unit tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/activity/test_bounded_chain.py"
+      ],
+      "note": "Bounded-chain tests passed alongside existing activity-service regressions.",
+      "planStep": {
+        "id": "bounded",
+        "title": "Return selected story activity within a fixed deadline without disguising failures"
+      },
+      "started_at": "2026-10-16T05:33:18.757Z",
+      "finished_at": "2026-10-16T05:33:18.757Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Bounded-chain tests passed alongside existing activity-service regressions."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run complete-selection authorization helper tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Complete tenant-scoped selection and request-order checks passed.",
+      "planStep": {
+        "id": "identity",
+        "title": "Show only authorized activity from each story’s current committed attempt"
+      },
+      "started_at": "2026-10-16T05:37:14.645Z",
+      "finished_at": "2026-10-16T05:37:14.645Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Complete tenant-scoped selection and request-order checks passed."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run qualifying-dispatch ordering, attempt, overflow, and SQL-count helper tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/orchestration/test_flow_read_performance.py"
+      ],
+      "note": "Dispatch ordering, current-attempt matching, query-count, and candidate-overflow checks passed.",
+      "planStep": {
+        "id": "identity",
+        "title": "Show only authorized activity from each story’s current committed attempt"
+      },
+      "started_at": "2026-10-16T05:44:16.041Z",
+      "finished_at": "2026-10-16T05:44:16.041Z",
+      "run_id": "orch:c984de59-2aa1-5625-a532-b71707cc78b9",
+      "attempt": 1,
+      "checkpoint_note": "Dispatch ordering, current-attempt matching, query-count, and candidate-overflow checks passed."
+    }
+  ]
+}

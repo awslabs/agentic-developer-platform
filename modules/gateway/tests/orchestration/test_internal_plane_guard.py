@@ -483,6 +483,7 @@ class TestOrchestrationRouterIsOperatorPlane:
             # and reading it under a spend-read permission is the escalation the
             # sibling guard exists to stop.
             ("/orchestration/flows/{flow_id}", "GET"): "Permission.USAGE_READ",
+            ("/orchestration/flows/{flow_id}/activity", "GET"): "Permission.USAGE_READ",
             ("/orchestration/flows/{flow_id}/archive", "POST"): "Permission.PLAN_APPROVE",
             ("/orchestration/flows/{flow_id}/unarchive", "POST"): "Permission.PLAN_APPROVE",
             # Issue #5145: the delivery ledger's read model — per node and cycle,

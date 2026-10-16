@@ -8,7 +8,10 @@ transition or evidence that code has been approved or merged.
 import asyncio
 import logging
 import os
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from threading import Event, local
 from typing import Literal
 
 import boto3
@@ -127,6 +130,60 @@ async def load_story_execution(*, org_id: str, run_ids: list[str]) -> dict[str, 
             return run_id, await run_in_threadpool(_read_execution, org_id, run_id)
 
     return dict(await asyncio.gather(*(read(run_id) for run_id in dict.fromkeys(run_ids))))
+
+
+_bounded_services = local()
+
+
+def _bounded_activity_service() -> ActivityService:
+    service = getattr(_bounded_services, "service", None)
+    if service is None:
+        resource = boto3.session.Session().resource(
+            "dynamodb",
+            region_name=os.environ.get("AWS_REGION", "us-east-1"),
+            config=Config(connect_timeout=1, read_timeout=1, retries={"total_max_attempts": 1}),
+        )
+        service = ActivityService(dynamodb_resource=resource)
+        _bounded_services.service = service
+    return service
+
+
+def _read_bounded_execution(org_id: str, run_id: str, deadline: float, cancelled: Event) -> StoryExecution | None:
+    if cancelled.is_set() or time.monotonic() + 2 >= deadline:
+        return None
+    try:
+        chain = _bounded_activity_service().get_chain_bounded(run_id, tenant_id=org_id, deadline=deadline, cancelled=cancelled.is_set)
+        if cancelled.is_set() or time.monotonic() >= deadline or chain.correlation_id != run_id:
+            return None
+        return story_execution(chain)
+    except Exception:
+        logger.warning("Bounded story activity unavailable", extra={"org_id": org_id, "run_id": run_id}, exc_info=True)
+        return None
+
+
+async def load_bounded_story_execution(*, org_id: str, run_ids: list[str], deadline: float) -> dict[str, StoryExecution | None]:
+    run_ids = list(dict.fromkeys(run_ids))
+    cancelled = Event()
+    executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="story-activity")
+    futures = {}
+    try:
+        for run_id in run_ids:
+            if time.monotonic() >= deadline:
+                break
+            future = asyncio.wrap_future(executor.submit(_read_bounded_execution, org_id, run_id, deadline, cancelled))
+            futures[future] = run_id
+        done, _ = await asyncio.wait(futures, timeout=max(0, deadline - time.monotonic())) if futures else (set(), set())
+        results = {run_id: None for run_id in run_ids}
+        for future in done:
+            if not future.cancelled():
+                results[futures[future]] = future.result()
+        return results
+    finally:
+        cancelled.set()
+        for future in futures:
+            if not future.done():
+                future.cancel()
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
 async def load_story_activity(*, org_id: str, run_ids: list[str]) -> dict[str, NodeActivity | None]:

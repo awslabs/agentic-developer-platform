@@ -53,10 +53,12 @@ readable" is the guarantee amendment rests on, and a guarantee with no read path
 untestable end-to-end. It is a read, gated on the same permission.
 """
 
+import asyncio
 import json
 import logging
 import os
 import re
+import time
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -66,7 +68,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.admin.access_control import AccessControl
@@ -99,8 +101,8 @@ from src.orchestration.execution_policy import PolicySummary, summarize_policy
 from src.orchestration.execution_read import MAX_EXECUTIONS_PER_PAGE, load_flow_execution_view
 from src.orchestration.executor_read import OperationsExecutorSummary, load_operations_executor_summaries
 from src.orchestration.flow_controls import router as flow_controls_router
-from src.orchestration.models import DecisionKind, NodeState
-from src.orchestration.node_activity import NodeActivity, StoryExecution, load_story_execution
+from src.orchestration.models import DecisionKind, NodeState, OrchestrationDecision, OrchestrationNode
+from src.orchestration.node_activity import NodeActivity, StoryExecution, load_bounded_story_execution, load_story_execution
 from src.orchestration.plan_lineage import PlanLineageResolver
 from src.orchestration.policy_admission import load_in_force_policy
 from src.orchestration.pr_bindings import (
@@ -1469,6 +1471,7 @@ class FlowGraphResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     flow_id: str
+    activity_included: bool = True
     execution_paused: bool = True
     archived_at: str | None = None
     slug: str
@@ -1493,12 +1496,153 @@ class FlowGraphResponse(BaseModel):
     execution_window: dict | None = None
 
 
+async def _authorize_story_selection(
+    *,
+    db: AsyncSession,
+    current_user: TokenContext,
+    flow_id: str,
+    node_ids: list[str] | None,
+) -> list[OrchestrationNode]:
+    if not node_ids or len(node_ids) > 20 or any(not node_id.strip() for node_id in node_ids) or len(set(node_ids)) != len(node_ids):
+        raise HTTPException(status_code=422, detail="select 1 to 20 distinct nonempty story node_ids")
+
+    repo = OrchestrationRepository(db)
+    flow = await repo.get_flow(org_id=current_user.org_id, flow_id=flow_id)
+    if flow is None:
+        raise HTTPException(status_code=404, detail="orchestration flow not found")
+
+    rows = (
+        await db.scalars(
+            select(OrchestrationNode).where(
+                OrchestrationNode.org_id == current_user.org_id,
+                OrchestrationNode.flow_id == flow.id,
+                OrchestrationNode.id.in_(node_ids),
+            )
+        )
+    ).all()
+    by_id = {row.id: row for row in rows}
+    if len(by_id) != len(node_ids):
+        raise HTTPException(status_code=404, detail="story node not found")
+    if any(row.kind != "story" for row in rows):
+        raise HTTPException(status_code=422, detail="only story nodes support activity")
+    return [by_id[node_id] for node_id in node_ids]
+
+
+async def _current_story_bindings(
+    *, db: AsyncSession, org_id: str, flow_id: str, nodes: list[OrchestrationNode], deadline: float
+) -> dict[str, str | None]:
+    if time.monotonic() >= deadline:
+        raise HTTPException(status_code=503, detail="story activity binding unavailable")
+
+    tie_order = OrchestrationDecision.id
+    if db.get_bind().dialect.name == "postgresql":
+        tie_order = tie_order.collate("C")
+    rows = (
+        await db.execute(
+            select(OrchestrationDecision.node_id, OrchestrationDecision.reason)
+            .where(
+                OrchestrationDecision.org_id == org_id,
+                OrchestrationDecision.flow_id == flow_id,
+                OrchestrationDecision.node_id.in_([node.id for node in nodes]),
+                OrchestrationDecision.kind == DecisionKind.NODE_DISPATCHED.value,
+            )
+            .order_by(OrchestrationDecision.created_at.desc(), tie_order.desc())
+            .limit(1001)
+        )
+    ).all()
+    if time.monotonic() >= deadline or len(rows) > 1000:
+        raise HTTPException(status_code=503, detail="story activity binding unavailable")
+
+    latest: dict[str, dict] = {}
+    for node_id, reason in rows:
+        if node_id in latest:
+            continue
+        try:
+            detail = json.loads(reason or "{}")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(detail, dict):
+            latest[node_id] = detail
+
+    bindings = {}
+    for node in nodes:
+        detail = latest.get(node.id, {})
+        run_id = detail.get("run_id")
+        bindings[node.id] = (
+            run_id
+            if node.state not in ("pending", "ready", "superseded") and detail.get("attempt") == node.attempts and isinstance(run_id, str) and run_id
+            else None
+        )
+    return bindings
+
+
+class StoryActivityItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    node_id: str
+    attempt: int
+    run_id: str | None
+    availability: Literal["available", "unavailable", "not_started"]
+    execution_history: StoryExecution | None
+
+
+class FlowActivityResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    flow_id: str
+    observed_at: str
+    items: list[StoryActivityItem]
+
+
+@router.get("/flows/{flow_id}/activity", response_model=FlowActivityResponse)
+async def get_flow_activity(
+    flow_id: Annotated[str, Path(min_length=1, max_length=36)],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    access: Annotated[AccessControl, Depends(get_access_control)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    node_ids: Annotated[list[str] | None, Query()] = None,
+) -> FlowActivityResponse:
+    deadline = time.monotonic() + 5
+    try:
+        async with asyncio.timeout_at(deadline):
+            await access.check_permission(current_user, Permission.USAGE_READ, target_org_id=current_user.org_id)
+            nodes = await _authorize_story_selection(db=db, current_user=current_user, flow_id=flow_id, node_ids=node_ids)
+            bindings = await _current_story_bindings(db=db, org_id=current_user.org_id, flow_id=flow_id, nodes=nodes, deadline=deadline)
+            selected = [(node.id, node.attempts, bindings[node.id]) for node in nodes]
+            observed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+            await db.commit()
+    except TimeoutError as exc:
+        raise HTTPException(status_code=503, detail="story activity binding unavailable") from exc
+
+    executions = await load_bounded_story_execution(
+        org_id=current_user.org_id,
+        run_ids=[run_id for _, _, run_id in selected if run_id],
+        deadline=deadline,
+    )
+    items = []
+    for node_id, attempt, run_id in selected:
+        execution = executions.get(run_id) if run_id else None
+        if execution is not None and execution.run_id != run_id:
+            execution = None
+        items.append(
+            StoryActivityItem(
+                node_id=node_id,
+                attempt=attempt,
+                run_id=run_id,
+                availability="not_started" if run_id is None else "available" if execution is not None else "unavailable",
+                execution_history=execution,
+            )
+        )
+    return FlowActivityResponse(flow_id=flow_id, observed_at=observed_at, items=items)
+
+
 @router.get("/flows/{flow_id}", response_model=FlowGraphResponse)
 async def get_flow_graph(
     flow_id: Annotated[str, Path(min_length=1, max_length=36)],
     current_user: Annotated[TokenContext, Depends(get_current_user)],
     access: Annotated[AccessControl, Depends(get_access_control)],
     db: Annotated[AsyncSession, Depends(get_db)],
+    include_activity: bool = True,
 ) -> FlowGraphResponse:
     """The whole journey for one flow: nodes, edges, and three-valued cost.
 
@@ -1522,13 +1666,17 @@ async def get_flow_graph(
     async with _flow_read_snapshot(db) as read_db:
         response = await _flow_graph_core(db=read_db, current_user=current_user, flow_id=flow_id)
 
-    history_nodes = [node for node in response.nodes if node.kind == "story" and node.run_id and node.state not in ("pending", "ready", "superseded")]
-    executions = await load_story_execution(org_id=current_user.org_id, run_ids=[node.run_id for node in history_nodes])
-    for node in history_nodes:
-        execution = executions.get(node.run_id)
-        node.execution_history = execution
-        if node.state in ("running", "awaiting_merge"):
-            node.activity = execution.activity if execution else None
+    response.activity_included = include_activity
+    if include_activity:
+        history_nodes = [
+            node for node in response.nodes if node.kind == "story" and node.run_id and node.state not in ("pending", "ready", "superseded")
+        ]
+        executions = await load_story_execution(org_id=current_user.org_id, run_ids=[node.run_id for node in history_nodes])
+        for node in history_nodes:
+            execution = executions.get(node.run_id)
+            node.execution_history = execution
+            if node.state in ("running", "awaiting_merge"):
+                node.activity = execution.activity if execution else None
     return response
 
 
