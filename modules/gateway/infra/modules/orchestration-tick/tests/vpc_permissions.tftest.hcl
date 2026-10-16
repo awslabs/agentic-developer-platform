@@ -134,3 +134,60 @@ run "operations_enable_tick" {
     error_message = "The scheduled engine must receive the same operations opt-in."
   }
 }
+
+
+override_data {
+  target = data.aws_partition.current
+  values = { partition = "aws" }
+}
+
+run "delivery_reconciliation_can_read_tenant_app_without_command_bridge" {
+  command = plan
+  variables {
+    engine_enabled = true
+  }
+  assert {
+    condition = one([for s in jsondecode(aws_iam_role_policy.tick.policy).Statement : s if s.Sid == "EngineCommandAckCredentials"]) == jsondecode(jsonencode({
+      Sid      = "EngineCommandAckCredentials", Effect = "Allow", Action = ["secretsmanager:GetSecretValue"],
+      Resource = ["arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/tenants/*/github-app-??????"]
+    }))
+    error_message = "Engine reconciliation needs only tenant App credential reads, independently of command bridge inputs."
+  }
+}
+
+run "disabled_engine_does_not_gain_secret_access" {
+  command = plan
+  variables {
+    engine_enabled               = false
+    agent_authority_enabled      = false
+    shared_run_reporting_enabled = false
+  }
+  assert {
+    condition     = length([for s in jsondecode(aws_iam_role_policy.tick.policy).Statement : s if s.Sid == "EngineCommandAckCredentials"]) == 0
+    error_message = "An inactive engine must not gain a default secret read grant."
+  }
+}
+
+run "shared_reporting_has_delivery_credential_access" {
+  command = plan
+  variables {
+    engine_enabled               = false
+    shared_run_reporting_enabled = true
+  }
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.tick.policy).Statement : s.Resource if s.Sid == "EngineCommandAckCredentials"]) == ["arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/tenants/*/github-app-??????"]
+    error_message = "Shared delivery reporting must not depend on optional command bridge configuration."
+  }
+}
+
+run "explicit_tenant_credential_scope_is_preserved" {
+  command = plan
+  variables {
+    engine_enabled                = true
+    github_app_secret_arn_pattern = "arn:aws:secretsmanager:us-east-1:123456789012:secret:adp/dev/tenants/example/github-app-AbCdEf"
+  }
+  assert {
+    condition     = one([for s in jsondecode(aws_iam_role_policy.tick.policy).Statement : s.Resource if s.Sid == "EngineCommandAckCredentials"]) == [var.github_app_secret_arn_pattern]
+    error_message = "Explicit operator scope must not be broadened by the fallback."
+  }
+}
