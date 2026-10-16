@@ -47,6 +47,7 @@ jobs:
           set -euo pipefail
           cd "$CLEAN_SOURCE/modules/agent-factory/webhook-ingress"
           scripts/package-lambdas.sh
+          python3 scripts/check-comment-authority-package.py dist/github.zip
       - name: Establish trusted webhook-code identity
         uses: ./.github/actions/trusted-webhook-code
         with:
