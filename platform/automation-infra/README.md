@@ -512,3 +512,37 @@ Existing inputs, default-off flags, protected OIDC subjects and permissions are
 unchanged. Retain the four `moved` blocks in `skypilot-deployment.tf` so existing
 states upgrade without replacing IAM roles or EKS access. No backend transfer or
 cloud mutation is performed by the source move.
+
+## Webhook code delivery
+
+Code-only webhook pushes use the dedicated `Webhook Code Deploy` reusable
+workflow through `Webhook Ingress Deploy`. Its main-only environment is
+`adp-webhook-code-<environment>`; set `ADP_WEBHOOK_CODE_ROLE_ARN` to the
+`webhook_code_role_arn` output after live admission passes. Full infrastructure,
+mixed releases and the old workflow's manual dispatch remain subject to the
+webhook infrastructure hold. To deliver code after separate operator preparation,
+dispatch **Webhook Code Deploy** from main. Each source revision permits one
+attempt; investigate its S3 receipt before choosing a new reviewed revision.
+
+Prepare the execution ceiling with the existing operator identity. Enable
+`enable_webhook_execution_boundary`, review a saved plan targeting only
+`aws_iam_policy.webhook_execution_boundary`, then apply that exact plan. In the
+webhook root, persist `webhook_execution_boundary_arn` in the environment overlay
+and review a saved plan targeting `aws_iam_role.lambda_execution`; it must change
+only the boundary attachment. The supplied ceiling preserves the existing
+non-VPC webhook data APIs and restricts secret creation/tagging to tenant App
+secrets. A VPC-attached webhook requires a separately reviewed ENI ceiling.
+
+After attachment, populate the exact function/role/archive manifest and the
+matching `webhook_code_lambda_targets`, `webhook_code_role_boundaries` and
+`webhook_code_archive_prefix` operator inputs. Review a saved plan targeting
+`aws_iam_role.webhook_code`, `aws_iam_role_policy.webhook_code_lambda` and
+`aws_iam_role_policy.webhook_code_ceiling`. Live admission verifies the actual
+function roles and attached ceiling before creating trust. Refuse unrelated
+changes; never use these recovery inputs for an unrestricted apply. Keep remote
+state locking enabled throughout, and retain the inputs for later deployments.
+
+The code identity cannot change IAM, Lambda configuration, aliases, other
+functions or Terraform state. Delivery uses immutable S3 archive versions,
+optimistic Lambda revisions and verified code hashes. The source-bound receipt
+is retained in S3, with CI evidence uploaded through the separate evidence role.

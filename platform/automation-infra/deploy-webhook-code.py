@@ -220,6 +220,16 @@ def deploy(
     return journal.data
 
 
+def validate_execution_context(environment):
+    if not (
+        environment["GITHUB_REF"] == "refs/heads/main"
+        and environment["GITHUB_EVENT_NAME"] in {"workflow_dispatch", "workflow_call", "push"}
+    ):
+        raise AssertionError("Webhook code delivery requires main and a trusted event")
+    if environment["GITHUB_RUN_ATTEMPT"] != "1":
+        raise AssertionError("No workflow replay")
+
+
 def main():
     import boto3
     from botocore.config import Config
@@ -229,13 +239,7 @@ def main():
     parser.add_argument("--artifacts", required=True)
     parser.add_argument("--receipt", required=True)
     args = parser.parse_args()
-    if not (
-        os.environ["GITHUB_REF"] == "refs/heads/main"
-        and os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
-    ):
-        raise AssertionError()
-    if not (os.environ["GITHUB_RUN_ATTEMPT"] == "1"):
-        raise AssertionError("No workflow replay")
+    validate_execution_context(os.environ)
     manifest = json.loads(Path(args.manifest).read_text())
     validate_manifest(manifest)
     session = boto3.Session(region_name=manifest["region"])

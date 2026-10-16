@@ -214,7 +214,7 @@ def test_webhook_code_workflow_uses_dedicated_identity_and_main_guard():
     for step in steps[:oidc[0]]:
         assert not re.search(r"\b(aws|terraform|kubectl)\s", step.get("run", "")), "Cloud operation before trusted identity"
         if "uses" in step:
-            assert step["uses"].startswith("actions/checkout@") or step["uses"] == "./.github/actions/trusted-webhook-code"
+            assert step["uses"].startswith(("actions/checkout@", "actions/setup-python@")) or step["uses"] == "./.github/actions/trusted-webhook-code"
     # No sudo or untrusted input interpolation
     for step in steps:
         assert "sudo " not in step.get("run", "")
@@ -618,3 +618,28 @@ def test_superplane_automation_definitions_are_app_owned_with_state_moves():
     workflow = yaml.safe_load((ROOT / '.github/workflows/automation-trust-ci.yml').read_text())
     triggers = workflow.get('on', workflow.get(True))
     assert 'modules/domain-apps/superplane/infra/automation/**' in triggers['pull_request']['paths']
+
+
+@pytest.mark.parametrize("event,ref,attempt,accepted", [
+    ("push", "refs/heads/main", "1", True),
+    ("workflow_dispatch", "refs/heads/main", "1", True),
+    ("workflow_call", "refs/heads/main", "1", True),
+    ("pull_request", "refs/heads/main", "1", False),
+    ("pull_request_target", "refs/heads/main", "1", False),
+    ("push", "refs/heads/feature", "1", False),
+    ("push", "refs/tags/main", "1", False),
+    ("push", "refs/heads/main", "2", False),
+])
+def test_webhook_context_guard_executes_for_reusable_push(event, ref, attempt, accepted):
+    import os
+    import subprocess
+
+    action = yaml.safe_load((ROOT / ".github/actions/trusted-webhook-code/action.yml").read_text())
+    result = subprocess.run(["bash", "-c", action["runs"]["steps"][0]["run"]], env={
+        **os.environ,
+        "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_RUN_ATTEMPT": attempt,
+        "WEBHOOK_CODE_ROLE_ARN": "arn:aws:iam::123456789012:role/adp-test-trusted-webhook-code",
+        "ACTIONS_ID_TOKEN_REQUEST_URL": "https://example.invalid/token",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "test-placeholder",
+    }, capture_output=True, text=True)
+    assert (result.returncode == 0) is accepted

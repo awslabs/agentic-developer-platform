@@ -254,3 +254,22 @@ def test_bad_update_hash_stops_before_poll_or_second_mutation(setup):
         s3.objects[f"{MANIFEST['archive_prefix']}/receipts/{SHA}.json"]["body"]
     )
     assert not remote["complete"] and "update_response" not in remote["operations"][0]
+
+
+@pytest.mark.parametrize("event,ref,attempt,accepted", [
+    ("push", "refs/heads/main", "1", True),
+    ("workflow_dispatch", "refs/heads/main", "1", True),
+    ("workflow_call", "refs/heads/main", "1", True),
+    ("pull_request", "refs/heads/main", "1", False),
+    ("pull_request_target", "refs/heads/main", "1", False),
+    ("push", "refs/heads/feature", "1", False),
+    ("push", "refs/tags/main", "1", False),
+    ("push", "refs/heads/main", "2", False),
+])
+def test_driver_main_context_and_replay_guard(event, ref, attempt, accepted):
+    environment = {"GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_RUN_ATTEMPT": attempt}
+    if accepted:
+        driver.validate_execution_context(environment)
+    else:
+        with pytest.raises(AssertionError):
+            driver.validate_execution_context(environment)

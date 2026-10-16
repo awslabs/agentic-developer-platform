@@ -6,7 +6,8 @@
 # =============================================================================
 
 resource "aws_iam_role" "lambda_execution" {
-  name = "${local.name_prefix}-webhook-lambda-role"
+  name                 = "${local.name_prefix}-webhook-lambda-role"
+  permissions_boundary = var.webhook_execution_boundary_arn
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
