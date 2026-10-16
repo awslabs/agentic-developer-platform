@@ -80,7 +80,7 @@ def apply_window(policy, limit, decision_id, wall_clock=None):
     return effective
 
 
-async def effective_shared_window(session, plan, policy):
+async def effective_shared_window(session, plan, policy, *, display_lineage=None):
     decision = await session.scalar(
         select(OrchestrationDecision)
         .where(
@@ -122,7 +122,7 @@ async def effective_shared_window(session, plan, policy):
     if data["plan_version"] < plan.version:
         from .plan_lineage import receipt_plan
 
-        plan = await receipt_plan(session, plan, data)
+        plan = await display_lineage.receipt_plan(session, plan, data) if display_lineage is not None else await receipt_plan(session, plan, data)
         if plan is None:
             return policy  # General plan changes still require a fresh approval.
     original = ExecutionPolicy.model_validate(plan.plan_document["execution_policy"])

@@ -46,7 +46,7 @@ def apply_concurrency_limit(policy, limit, decision_id):
     return effective
 
 
-async def effective_shared_concurrency(session, plan, policy):
+async def effective_shared_concurrency(session, plan, policy, *, display_lineage=None):
     from .shared_window import accepted_document_hash, policy_owner_matches
 
     marker = (plan.plan_document or {}).get("execution_continuation")
@@ -78,7 +78,7 @@ async def effective_shared_concurrency(session, plan, policy):
     if data["plan_version"] < plan.version:
         from .plan_lineage import receipt_plan
 
-        plan = await receipt_plan(session, plan, data)
+        plan = await display_lineage.receipt_plan(session, plan, data) if display_lineage is not None else await receipt_plan(session, plan, data)
         if plan is None:
             return policy  # General plan changes still require a fresh approval.
     original = ExecutionPolicy.model_validate(plan.plan_document["execution_policy"])

@@ -1669,7 +1669,9 @@ async def _flow_graph_core(*, db: AsyncSession, current_user: TokenContext, flow
     # actually deciding rather than a second reading of the plan document. It resolves
     # the version currently in force, which is what makes an amendment show up here
     # without a superseded version ever being shown as current.
-    policy_inputs = await load_in_force_policy(db, org_id=current_user.org_id, flow_id=flow.id)
+    from .plan_lineage import PolicyDisplayLineage
+
+    policy_inputs = await load_in_force_policy(db, org_id=current_user.org_id, flow_id=flow.id, display_lineage=PolicyDisplayLineage())
     from .window_view import execution_window_view
 
     window_view = await execution_window_view(db, flow=flow, nodes=nodes, inputs=policy_inputs)

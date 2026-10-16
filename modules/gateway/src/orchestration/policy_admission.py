@@ -184,7 +184,7 @@ class AdmissionInputs:
     refusal: Decision | None = None
 
 
-async def load_in_force_policy(session: AsyncSession, *, org_id: str, flow_id: str) -> AdmissionInputs:
+async def load_in_force_policy(session: AsyncSession, *, org_id: str, flow_id: str, display_lineage=None) -> AdmissionInputs:
     """Read the accepted policy from the plan currently in force for this flow.
 
     Both `org_id` and `flow_id` are filtered in SQL, so a flow id belonging to
@@ -225,10 +225,10 @@ async def load_in_force_policy(session: AsyncSession, *, org_id: str, flow_id: s
         from .shared_retry import effective_shared_retry
         from .shared_window import effective_shared_window
 
-        policy = await effective_shared_budget(session, plan, ExecutionPolicy.model_validate(raw))
-        policy = await effective_shared_retry(session, plan, policy)
-        policy = await effective_shared_window(session, plan, policy)
-        policy = await effective_shared_concurrency(session, plan, policy)
+        policy = await effective_shared_budget(session, plan, ExecutionPolicy.model_validate(raw), display_lineage=display_lineage)
+        policy = await effective_shared_retry(session, plan, policy, display_lineage=display_lineage)
+        policy = await effective_shared_window(session, plan, policy, display_lineage=display_lineage)
+        policy = await effective_shared_concurrency(session, plan, policy, display_lineage=display_lineage)
         posture = await read_enforcement(session, org_id=org_id, flow_id=flow_id)
         policy._budget_enforcement_enabled = posture.enabled
         policy._budget_accounting_incomplete = posture.accounting_incomplete
