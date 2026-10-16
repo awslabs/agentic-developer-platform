@@ -118,6 +118,10 @@ class TickReport:
     pages_read: int = 0
     # True when the backstop cut the scan short — there was more work to do.
     truncated: bool = False
+    # True when another tick held the engine lock and this invocation did nothing
+    # (#7889). Overlapping ticks wait on each other's row locks until an
+    # observation outlives its budget; skipping is the correct outcome, not an error.
+    skipped_overlap: bool = False
     # Per-org counts so metrics can be dimensioned without cross-org aggregation.
     per_org: dict[str, dict[str, int]] = field(default_factory=dict)
     # node_id -> the predecessor node_ids that are holding it back. Answers

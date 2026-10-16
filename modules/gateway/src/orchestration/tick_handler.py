@@ -42,6 +42,8 @@ import logging
 import os
 from typing import Any
 
+from sqlalchemy import func, select
+
 from src.admin.persona_models.retirement import RetirementAlertReport, run_retirement_alert_pass
 from src.orchestration.dispatch_pass import DispatchPassReport, prepare_pending, publish_pending, run_dispatch_pass
 from src.orchestration.engine_commands import EngineCommandReport, flush_engine_commands, run_engine_command_pass
@@ -507,6 +509,38 @@ async def _run() -> TickReport:
     reset_engine()
 
     factory = get_session_factory()
+    async with factory() as lock_session:
+        if not await acquire_tick_lock(lock_session):
+            # Reserved concurrency 2 on a one-minute schedule with 50-90 s invocations
+            # meant two ticks routinely overlapped and waited on each other's row
+            # locks (#7889). One holder at a time; the other invocation does nothing.
+            logger.warning("orchestration tick: another tick holds the engine lock; skipping this invocation")
+            return TickReport(skipped_overlap=True)
+        try:
+            return await _run_locked(factory)
+        finally:
+            # The transaction-scoped advisory lock ends with this transaction.
+            await lock_session.rollback()
+
+
+TICK_ADVISORY_LOCK_KEY = 78890001
+
+
+async def acquire_tick_lock(session) -> bool:
+    """Try to become the one running tick; the lock lasts for this session's transaction (#7889).
+
+    Transaction-scoped on purpose: a pooled connection returned after rollback carries
+    no lock, whereas a session-level advisory lock would leak to the next borrower.
+    Advisory locks are a PostgreSQL feature; on any other dialect (the SQLite test
+    suites) there is one process and the tick simply runs.
+    """
+    bind = session.get_bind()
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        return True
+    return bool(await session.scalar(select(func.pg_try_advisory_xact_lock(TICK_ADVISORY_LOCK_KEY))))
+
+
+async def _run_locked(factory) -> TickReport:
     async with factory() as session:
         try:
             # First: what humans asked for in GitHub comments. `from_env` is
@@ -676,7 +710,10 @@ def handler(event: dict | None = None, context: object | None = None) -> dict:
         # it has to be visible in the one line the smoke check reads. Note this is
         # about *delivery*, not content — a refused or stale-declined projection is
         # a correct outcome and leaves the report successful.
-        "status": "ok"
+        # `getattr`: `_TickReportStub` in tests/orchestration/test_tick.py predates the field.
+        "status": "skipped_overlap"
+        if getattr(report, "skipped_overlap", False)
+        else "ok"
         if report.success
         and (stall_report is None or stall_report.success)
         and (dispatch_report is None or dispatch_report.success)

@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import time
+from contextvars import ContextVar
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -302,7 +304,8 @@ async def authorize(session, node, plan, spec, binding, provider, *, exclude_cur
     # This observer uses its own short-lived repository-read token, never an
     # agent's broad role. Minting must really succeed before claiming SCOPED.
     require(getattr(spec, "qualification", None) is None or node.issue_ref == str(spec.qualification.owner_issue), "cli_qualification_owner_changed")
-    await provider.token(binding)
+    async with _ProviderBudget():
+        await provider.token(binding)
     from .evaluation_authority import evaluation_inputs
 
     inputs, marker = await evaluation_inputs(session, org_id=node.org_id, flow_id=node.flow_id)
@@ -392,26 +395,47 @@ async def record(session, node, payload, *, rejection=False, before=None):
 
 
 async def observe_repository_evaluation(session, node, *, provider=None):
-    """One bounded observer after story admission; no slow read owns the tick."""
-    try:
-        async with asyncio.timeout(OBSERVATION_TIMEOUT_SECONDS):
-            async with session.begin_nested():
-                return await _observe_repository_evaluation(session, node, provider=provider)
-    except TimeoutError:
-        await session.refresh(node)
-        await record(
-            session,
-            node,
-            dict(
-                action="repository_evaluation_blocked",
-                block_code="repository_evaluation_time_budget",
-                owner="engine",
-                required_input="Complete authenticated evidence reads within the per-tick observation budget.",
-                next_action="Retry this evidence observation on a later engine tick without delaying worker admission.",
-            ),
-            rejection=True,
-        )
-        return True
+    """One bounded observer after story admission; no slow read owns the tick.
+
+    The observation budget bounds the provider's reads (`_ProviderBudget`), never the
+    database work around them. Cancelling an in-flight statement leaves the savepoint
+    invalid, and every later pass of the same tick then dies with
+    ``PendingRollbackError`` — the tick went fatal once a minute for half an hour when
+    one evaluation's reads outlived the budget (#7889).
+    """
+    async with session.begin_nested():
+        return await _observe_repository_evaluation(session, node, provider=provider)
+
+
+# One observation's provider-I/O deadline (monotonic seconds), shared by every
+# `_ProviderBudget` scope opened while it is set: the token mint inside `authorize`
+# and the evidence reads in `provider.observe` draw on the same budget, as the
+# whole-observation timeout did, without that timeout ever reaching a statement.
+_OBSERVATION_DEADLINE: ContextVar[float | None] = ContextVar("repository_evaluation_observation_deadline", default=None)
+
+
+class _ProviderBudget:
+    """``async with`` scope for provider I/O.
+
+    Over budget is a named refusal (``repository_evaluation_time_budget``), never a
+    cancelled database statement.
+    """
+
+    def __init__(self, seconds=None):
+        if seconds is None:
+            deadline = _OBSERVATION_DEADLINE.get()
+            seconds = OBSERVATION_TIMEOUT_SECONDS if deadline is None else max(0.0, deadline - time.monotonic())
+        self._timeout = asyncio.timeout(seconds)
+
+    async def __aenter__(self):
+        await self._timeout.__aenter__()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        try:
+            return await self._timeout.__aexit__(exc_type, exc, tb)
+        except TimeoutError:
+            raise CycleBlockedError("repository_evaluation_time_budget") from None
 
 
 async def block_on_required_inputs(session, node):
@@ -439,6 +463,14 @@ async def _observe_repository_evaluation(session, node, *, provider=None):
     accepted = await accepted_evaluation(session, node)
     if accepted is None or accepted[1].evidence_schema not in {"repository-evaluation/v1", "cli-live-evaluation/v1", "workflow-evaluation/v1"}:
         return False
+    budget = _OBSERVATION_DEADLINE.set(time.monotonic() + OBSERVATION_TIMEOUT_SECONDS)
+    try:
+        return await _observe_within_budget(session, node, accepted, provider=provider)
+    finally:
+        _OBSERVATION_DEADLINE.reset(budget)
+
+
+async def _observe_within_budget(session, node, accepted, *, provider=None):
     plan, spec, _ = accepted
     provider = provider or RepositoryEvidenceProvider()
     settlement = None
@@ -467,7 +499,8 @@ async def _observe_repository_evaluation(session, node, *, provider=None):
         sources = await sources_for(session, node, plan, spec)
         spec_hash = hashlib.sha256(canonical(spec.model_dump(mode="json")).encode()).hexdigest()
         snapshot_hash = hashlib.sha256(canonical(sources).encode()).hexdigest()
-        observed = await provider.observe(binding, spec, sources)
+        async with _ProviderBudget():
+            observed = await provider.observe(binding, spec, sources)
         settlement = await session.begin_nested()
         # Lock/re-read accepted state at the write boundary, including all direct
         # predecessors. An amendment or binding replacement invalidates the read.

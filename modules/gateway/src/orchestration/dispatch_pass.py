@@ -539,6 +539,31 @@ class DispatchPassReport:
         self._org(org_id)[key] += amount
 
 
+async def recover_session(session: AsyncSession, *, node_id: str) -> bool:
+    """Keep one node's failure from taking the rest of the tick down (#7889).
+
+    A failure that left the connection's transaction aborted (a cancelled statement,
+    a deadlock the savepoint could not roll back) makes every later statement raise
+    ``PendingRollbackError``. Probe once; if the session is unusable, roll it back
+    fully so later nodes and passes run. The pass's uncommitted work since the last
+    commit is lost and redone next tick — strictly better than a fatal tick every
+    minute. Returns True when a rollback was needed.
+    """
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError, PendingRollbackError
+
+    try:
+        await session.execute(text("SELECT 1"))
+        return False
+    except (PendingRollbackError, DBAPIError):
+        logger.error(
+            "orchestration dispatch: session unusable after node %s; rolling back this pass's uncommitted work so later nodes and passes continue",
+            node_id,
+        )
+        await session.rollback()
+        return True
+
+
 async def _fetch_ready_nodes(session: AsyncSession, *, limit: int) -> list[OrchestrationNode]:
     """The `ready` execution nodes this pass may dispatch, ordered by id.
 
@@ -1856,6 +1881,7 @@ async def run_dispatch_pass(
             # non-success, keep going.
             logger.exception("orchestration dispatch: failed to dispatch node %s (org %s)", node_id, org_id)
             report.record(org_id, "errors")
+            await recover_session(session, node_id=node_id)
 
     from .protected_dispatch_recovery import recover_pending_protected
     from .report_dispatch import recover_pending_reports
