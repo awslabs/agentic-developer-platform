@@ -145,6 +145,35 @@ def test_real_pytest_plugin_records_selection_and_detects_skipped_execution(tmp_
     assert (result["expected"], result["executed"], result["skipped"]) == (2, 1, 1)
 
 
+@pytest.mark.parametrize("preload_local_package", [False, True])
+def test_regression_plugin_preserves_module_test_package(tmp_path, preload_local_package):
+    package = tmp_path / "tests"
+    package.mkdir()
+    (package / "__init__.py").write_text("")
+    (package / "local_plugin.py").write_text("")
+    (package / "helper.py").write_text("VALUE = 42\n")
+    (package / "conftest.py").write_text(
+        "from .helper import VALUE\nimport pytest\n"
+        "@pytest.fixture\ndef value(): return VALUE\n"
+    )
+    (package / "test_local.py").write_text("def test_value(value): assert value == 42\n")
+    inventory = tmp_path / "inventory.json"
+    junit = tmp_path / "junit.xml"
+    command = [sys.executable, "-m", "pytest"]
+    if preload_local_package:
+        command += ["-p", "tests.local_plugin"]
+    command += ["-p", "regression_pytest", "tests", "--junitxml", str(junit), "-q"]
+    result = subprocess.run(
+        command, cwd=tmp_path, capture_output=True, text=True, timeout=30,
+        env={**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+             "PYTHONPATH": str(ROOT / ".github/scripts"),
+             "REGRESSION_INVENTORY": str(inventory)},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert report.junit(junit, inventory)["status"] == "pass"
+    assert json.loads(inventory.with_suffix(".tags.json").read_text())
+
+
 def bindings():
     return {
         "account_id": "000000000101",
