@@ -53,7 +53,11 @@ class VerifiedPod:
 def _approved_chat_sandbox(metadata: dict, spec: dict, worker: dict, image_digest: str) -> bool:
     try:
         name = metadata.get("name", "")
-        label = metadata.get("labels", {}).get("adp.io/run-hash", "")
+        labels = metadata.get("labels", {})
+        # Full sha256 digests exceed the 63-byte label limit, so the trusted template carries them
+        # as annotations; the label form is refused so no pod can present a second identity.
+        annotations = metadata.get("annotations", {})
+        run_hash = annotations.get("adp.io/run-hash", "")
         gateway_url = os.environ.get("ADP_CHAT_DATA_URL", "")
         ca_configmap = os.environ.get("ADP_CHAT_SANDBOX_CA_CONFIGMAP", "")
         aliases = spec["hostAliases"]
@@ -79,9 +83,11 @@ def _approved_chat_sandbox(metadata: dict, spec: dict, worker: dict, image_diges
         pod_security = spec["securityContext"]
         return (
             bool(re.fullmatch(r"chat-turn-[a-f0-9]{12}-[a-z0-9]{1,20}", name))
-            and re.fullmatch(r"[a-f0-9]{64}", label) is not None
-            and name.startswith(f"chat-turn-{label[:12]}-")
-            and metadata.get("labels", {}).get("adp.io/chat-sandbox") == "true"
+            and re.fullmatch(r"[a-f0-9]{64}", run_hash) is not None
+            and name.startswith(f"chat-turn-{run_hash[:12]}-")
+            and "adp.io/run-hash" not in labels
+            and "adp.io/session-hash" not in labels
+            and labels.get("adp.io/chat-sandbox") == "true"
             and gateway_url == "https://chat-sandbox-gateway.adp-gateway.svc:8443"
             and re.fullmatch(r"chat-sandbox-gateway-ca-[a-f0-9]{16}", ca_configmap) is not None
             and any(gateway_ip in IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
@@ -99,11 +105,8 @@ def _approved_chat_sandbox(metadata: dict, spec: dict, worker: dict, image_diges
             and spec.get("hostIPC", False) is False
             and spec.get("restartPolicy") == "Never"
             and (
-                (metadata.get("labels", {}).get("adp.io/session-hash") is None and spec.get("activeDeadlineSeconds") == 900)
-                or (
-                    re.fullmatch(r"[a-f0-9]{64}", metadata.get("labels", {}).get("adp.io/session-hash", "")) is not None
-                    and "activeDeadlineSeconds" not in spec
-                )
+                (annotations.get("adp.io/session-hash") is None and spec.get("activeDeadlineSeconds") == 900)
+                or (re.fullmatch(r"[a-f0-9]{64}", annotations.get("adp.io/session-hash", "")) is not None and "activeDeadlineSeconds" not in spec)
             )
             and not spec.get("initContainers")
             and not spec.get("ephemeralContainers")
@@ -171,8 +174,9 @@ def _approved_chat_sandbox(metadata: dict, spec: dict, worker: dict, image_diges
 def _approved_chat_crew(metadata: dict, spec: dict, worker: dict, image_digest: str) -> bool:
     try:
         labels = metadata["labels"]
+        annotations = metadata["annotations"]
         owner_key = labels["adp.io/owner-key"]
-        run_hash = labels["adp.io/run-hash"]
+        run_hash = annotations["adp.io/run-hash"]
         volumes = {volume["name"]: volume for volume in spec["volumes"]}
         mounts = {mount["name"]: mount for mount in worker["volumeMounts"]}
         env = {entry["name"]: entry for entry in worker["env"]}
@@ -206,7 +210,9 @@ def _approved_chat_crew(metadata: dict, spec: dict, worker: dict, image_digest: 
         return (
             re.fullmatch(r"[a-f0-9]{52}", owner_key) is not None
             and re.fullmatch(r"[a-f0-9]{64}", run_hash) is not None
-            and re.fullmatch(r"[a-f0-9]{64}", labels["adp.io/session-hash"]) is not None
+            and re.fullmatch(r"[a-f0-9]{64}", annotations["adp.io/session-hash"]) is not None
+            and "adp.io/run-hash" not in labels
+            and "adp.io/session-hash" not in labels
             and metadata["name"].startswith(f"chat-turn-{run_hash[:12]}-")
             and re.fullmatch(r"chat-turn-[a-f0-9]{12}-[a-z0-9]{1,20}", metadata["name"]) is not None
             and labels["adp.io/crew-pod"] == "true"
@@ -499,8 +505,8 @@ class KubernetesWorkloadVerifier:
                 pod_status["podIP"],
                 self._deadline(pod, headers),
                 containers[0]["imageID"].rsplit("@", 1)[-1],
-                metadata.get("labels", {}).get("adp.io/run-hash") if self._chat_sandbox or self._chat_crew else None,
-                metadata.get("labels", {}).get("adp.io/session-hash") if self._chat_sandbox or self._chat_crew else None,
+                metadata.get("annotations", {}).get("adp.io/run-hash") if self._chat_sandbox or self._chat_crew else None,
+                metadata.get("annotations", {}).get("adp.io/session-hash") if self._chat_sandbox or self._chat_crew else None,
                 metadata.get("labels", {}).get("adp.io/owner-key") if self._chat_crew else None,
             )
         except WorkloadRefusedError:
@@ -659,7 +665,7 @@ class KubernetesWorkloadVerifier:
                     return None
             terminated = workers[0].get("state", {}).get("terminated") if len(workers) == 1 else None
             if isinstance(terminated, dict) and type(terminated.get("exitCode")) is int and status.get("phase") in {"Succeeded", "Failed"}:
-                return resolved, metadata.get("labels", {}).get("adp.io/run-hash"), metadata.get("uid", "")
+                return resolved, metadata.get("annotations", {}).get("adp.io/run-hash"), metadata.get("uid", "")
             return None
         except (OSError, httpx.HTTPError, ValueError, TypeError, AttributeError):
             return None

@@ -176,7 +176,8 @@ test('creates a session-bound persistent pod only from the gateway reservation',
   const queue = { receive: async () => [{ Body: body, ReceiptHandle: 'receipt' }], acknowledge: jest.fn() };
   await runOneSupervisorDispatch(settings, queue, api, send, load);
   const created = (api.create as jest.Mock).mock.calls[0][0];
-  expect(created.metadata.labels['adp.io/session-hash']).toMatch(/^[a-f0-9]{64}$/);
+  expect(created.metadata.annotations['adp.io/session-hash']).toMatch(/^[a-f0-9]{64}$/);
+  expect(created.metadata.labels).not.toHaveProperty(['adp.io/session-hash']);
   expect(created.spec).not.toHaveProperty('activeDeadlineSeconds');
   expect(api.remove).not.toHaveBeenCalled();
   expect(send.mock.calls.some(([url]) => String(url).endsWith('/session/commit'))).toBe(true);

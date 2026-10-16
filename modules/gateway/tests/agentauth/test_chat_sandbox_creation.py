@@ -1077,7 +1077,7 @@ async def test_user_crew_admission_requires_activated_owner_and_transactional_le
     )
     crew, sandbox, state = crew_verifier
     monkeypatch.setattr(workload_checks, "NAME", pod.name)
-    state["labels"].update({"adp.io/run-hash": pod.run_hash, "adp.io/session-hash": pod.session_hash})
+    state["annotations"].update({"adp.io/run-hash": pod.run_hash, "adp.io/session-hash": pod.session_hash})
     monkeypatch.setattr(chat_data_routes, "crew_workloads", lambda: crew)
     async with db_session_factory() as db:
         executor = CrewExecutor(tenant_id="tenant", user_id="human", owner_key="a" * 52, target_kind="eks-pod", generation=1, state="provisioning")

@@ -21,11 +21,14 @@ spec:
         object.spec.serviceAccountName == 'adp-chat-sandbox' &&
         has(object.metadata.labels) && object.metadata.labels['adp.io/chat-sandbox'] == 'true' &&
         !('adp.io/crew-pod' in object.metadata.labels) &&
-        'adp.io/run-hash' in object.metadata.labels &&
-        object.metadata.labels['adp.io/run-hash'].matches('^[a-f0-9]{64}$') &&
+        !('adp.io/run-hash' in object.metadata.labels) &&
+        !('adp.io/session-hash' in object.metadata.labels) &&
+        has(object.metadata.annotations) &&
+        'adp.io/run-hash' in object.metadata.annotations &&
+        object.metadata.annotations['adp.io/run-hash'].matches('^[a-f0-9]{64}$') &&
         has(object.metadata.generateName) &&
-        object.metadata.generateName.matches('^chat-turn-[a-f0-9]{12}-$')
-      message: Chat sandbox identity and run label must match the trusted template
+        object.metadata.generateName == 'chat-turn-' + object.metadata.annotations['adp.io/run-hash'].substring(0, 12) + '-'
+      message: Chat sandbox identity and run digest annotation must match the trusted template
     - expression: >-
         object.spec.automountServiceAccountToken == false &&
         object.spec.enableServiceLinks == false &&

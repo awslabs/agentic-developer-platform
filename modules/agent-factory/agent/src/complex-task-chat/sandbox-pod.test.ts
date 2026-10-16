@@ -1,4 +1,4 @@
-import { buildSandboxPod } from './sandbox-pod';
+import { buildSandboxPod, sandboxCreationName, validateKubernetesLabels, type SandboxPodInput } from './sandbox-pod';
 import { createHash } from 'node:crypto';
 import { gatewayBinding } from './sandbox-gateway.fixture';
 import { SUPERVISOR_POD_EXPRESSION } from './sandbox-launcher';
@@ -14,7 +14,7 @@ test.each([undefined, 'ephemeral'] as const)('one-shot spec remains byte-identic
   const fixedBinding = { clusterIP: '10.100.42.17', caConfigMap: 'chat-sandbox-gateway-ca-aaaaaaaaaaaaaaaa' };
   const pod = buildSandboxPod({ ...assignment, ...(sessionMode === undefined ? {} : { sessionMode }) }, fixedBinding);
   expect(createHash('sha256').update(JSON.stringify(pod)).digest('hex')).toBe(
-    'bf22c7dc15a7a0cbc8b53af478d2295e24f0194bb22fe3a9ea5552f92beda1d9');
+    'a8d37ef291d2b403d5f1f278f159a000ee305a52f71417f58ee213458940f0c5');
 });
 
 test('selected Claude sessions use only the scratch mount and never change ephemeral pod selection', () => {
@@ -48,7 +48,8 @@ test('selected Kiro Crew sessions use only their owner-bound retained home', () 
 test('fresh pod binds the role-free account, short-lived workload token and bounded scratch', () => {
   const pod = buildSandboxPod(assignment, gatewayBinding);
   expect(pod.metadata.generateName).toMatch(/^chat-turn-[0-9a-f]{12}-$/);
-  expect(pod.metadata.labels['adp.io/run-hash']).toMatch(/^[0-9a-f]{64}$/);
+  expect(pod.metadata.annotations['adp.io/run-hash']).toMatch(/^[0-9a-f]{64}$/);
+  expect(pod.metadata.labels).not.toHaveProperty(['adp.io/run-hash']);
   expect(pod.spec.serviceAccountName).toBe('adp-chat-sandbox');
   expect(pod.spec.automountServiceAccountToken).toBe(false);
   expect(pod.spec.enableServiceLinks).toBe(false);
@@ -367,4 +368,73 @@ test('only a user-scoped Crew pod carries private listener intent', () => {
   expect(buildSandboxPod(owner, gatewayBinding).spec.containers[0].env).not.toContainEqual({ name: 'ADP_CREW_SCOPE', value: 'user' });
   expect(() => buildSandboxPod({ ...assignment, crewScope: 'user' }, gatewayBinding)).toThrow();
   expect(() => buildSandboxPod({ ...owner, executor: 'claude-code', crewScope: 'user' }, gatewayBinding)).toThrow();
+});
+
+// Kubernetes metadata rules (k8s.io/apimachinery/pkg/util/validation): a label value is at most 63
+// characters, alphanumeric at both ends with [-._A-Za-z0-9] inside (or empty); a label/annotation key
+// is an optional DNS-subdomain prefix plus a 63-character qualified name; a pod name is a DNS-1123
+// subdomain, and a generateName base is truncated to 58 characters before the 5-character suffix.
+const LABEL_VALUE = /^(?:[A-Za-z0-9](?:[-._A-Za-z0-9]{0,61}[A-Za-z0-9])?)?$/;
+const QUALIFIED_KEY = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\/)?[A-Za-z0-9](?:[-._A-Za-z0-9]{0,61}[A-Za-z0-9])?$/;
+const DNS1123_SUBDOMAIN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+const MAX_GENERATE_NAME_BASE = 58;
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+
+// Longest inputs the assignment validator admits: 128-character run and session ids, a 52-hex owner
+// key, a 36-character run binding UUID and a long pinned image reference.
+const worstCase: SandboxPodInput = {
+  runId: `${'R'.repeat(60)}:${'9'.repeat(67)}`,
+  sessionId: `${'S'.repeat(60)}.${'_'.repeat(67)}`,
+  ownerKey: 'f'.repeat(52),
+  runBindingId: 'ffffffff-ffff-4fff-bfff-ffffffffffff',
+  image: `registry.example.test/${'x'.repeat(100)}/chat-sandbox@sha256:${'f'.repeat(64)}`,
+  gatewayUrl: 'https://gateway.example.test',
+};
+
+test.each<[string, SandboxPodInput]>([
+  ['ephemeral sandbox', { ...worstCase, sessionMode: 'ephemeral' }],
+  ['reserved ephemeral sandbox', { ...worstCase, sessionMode: 'ephemeral', podName: sandboxCreationName(worstCase.runId) }],
+  ['persistent Claude Code Crew', { ...worstCase, sessionMode: 'persistent', executor: 'claude-code' }],
+  ['persistent sandbox-loop Crew', { ...worstCase, sessionMode: 'persistent', executor: 'sandbox-loop' }],
+  ['persistent Kiro Crew with dashboard', { ...worstCase, sessionMode: 'persistent', executor: 'kirocrew', crewScope: 'user',
+    dashboardOrigin: `https://${'d'.repeat(50)}.example.test` }],
+])('renders Kubernetes-valid labels and names for worst-case inputs (%s)', (_case, input) => {
+  expect(input.runId).toHaveLength(128);
+  expect(input.sessionId).toHaveLength(128);
+  const pod = buildSandboxPod(input, gatewayBinding);
+  for (const [key, value] of Object.entries(pod.metadata.labels)) {
+    expect(key).toMatch(QUALIFIED_KEY);
+    expect(value).toMatch(LABEL_VALUE);
+    expect(Buffer.byteLength(value)).toBeLessThanOrEqual(63);
+  }
+  for (const key of Object.keys(pod.metadata.annotations)) expect(key).toMatch(QUALIFIED_KEY);
+  expect(pod.metadata.generateName).toMatch(/^chat-turn-[0-9a-f]{12}-$/);
+  expect(pod.metadata.generateName.length).toBeLessThanOrEqual(MAX_GENERATE_NAME_BASE);
+  expect(`${pod.metadata.generateName}abcde`).toMatch(DNS1123_SUBDOMAIN);
+  const name = (pod.metadata as { name?: string }).name;
+  if (input.podName !== undefined) {
+    expect(name).toBe(input.podName);
+    expect(name).toMatch(DNS1123_SUBDOMAIN);
+    expect(name!.length).toBeLessThanOrEqual(63);
+  } else {
+    expect(name).toBeUndefined();
+  }
+  // The full digests travel only as annotations; the admission policies and the gateway read them there.
+  expect(pod.metadata.annotations['adp.io/run-hash']).toBe(sha256(input.runId));
+  expect(pod.metadata.labels).not.toHaveProperty(['adp.io/run-hash']);
+  expect(pod.metadata.labels).not.toHaveProperty(['adp.io/session-hash']);
+  if (input.sessionMode === 'persistent') {
+    expect(pod.metadata.annotations['adp.io/session-hash']).toBe(sha256(input.sessionId!));
+    expect(pod.metadata.labels['adp.io/owner-key']).toBe(input.ownerKey);
+  } else {
+    expect(pod.metadata.annotations).not.toHaveProperty(['adp.io/session-hash']);
+  }
+});
+
+test('a sha256 digest is refused as a label value before the API server sees it', () => {
+  expect(() => validateKubernetesLabels({ 'adp.io/run-hash': 'a'.repeat(64) })).toThrow('adp.io/run-hash is not a valid Kubernetes label value');
+  expect(() => validateKubernetesLabels({ k: '-leading-dash' })).toThrow('not a valid Kubernetes label value');
+  expect(() => validateKubernetesLabels({ k: 'trailing.' })).toThrow('not a valid Kubernetes label value');
+  expect(() => validateKubernetesLabels({ k: 'has space' })).toThrow('not a valid Kubernetes label value');
+  expect(() => validateKubernetesLabels({ 'adp.io/owner-key': 'a'.repeat(63), empty: '', 'app.kubernetes.io/name': 'chat-turn-sandbox', v: 'A-b_c.9' })).not.toThrow();
 });

@@ -6,6 +6,9 @@ const IMAGE = /^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$/;
 const RUN_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 const EXECUTE_API_HOST = /^[a-z0-9]+\.execute-api\.([a-z0-9-]+)\.amazonaws\.com$/;
 const STAGE_PATH = /^\/[A-Za-z0-9_-]+$/;
+// Kubernetes label values: at most 63 characters, alphanumeric at both ends, [-._A-Za-z0-9] inside
+// (or empty). A sha256 hex digest is 64 characters and is refused by the API server with 422.
+const LABEL_VALUE = /^(?:[A-Za-z0-9](?:[-._A-Za-z0-9]{0,61}[A-Za-z0-9])?)?$/;
 
 /** Where supervisor requests to the gateway's internal plane are sent. */
 export type SupervisorGatewayTarget = {
@@ -64,6 +67,17 @@ export function sandboxCreationName(runId: string): string {
   return `chat-turn-${runHash.slice(0, 12)}-${runHash.slice(12, 32)}`;
 }
 
+/**
+ * Refuse a pod template whose labels the API server would reject
+ * ("metadata.labels: Invalid value: ...: must be no more than 63 bytes"). Full digests belong in
+ * annotations, which have no such limit.
+ */
+export function validateKubernetesLabels(labels: Record<string, string>): void {
+  for (const [key, value] of Object.entries(labels)) {
+    if (!LABEL_VALUE.test(value)) throw new Error(`Chat pod label ${key} is not a valid Kubernetes label value`);
+  }
+}
+
 export function validateSandboxAssignment(input: SandboxPodInput): void {
   if (!RUN_ID.test(input.runId) || !IMAGE.test(input.image) || (input.podName !== undefined && input.podName !== sandboxCreationName(input.runId)) ||
       (input.sessionMode !== undefined && !['ephemeral', 'persistent'].includes(input.sessionMode)) ||
@@ -95,6 +109,19 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
     if (input.executor !== 'kirocrew' || origin.protocol !== 'https:' || origin.origin !== input.dashboardOrigin ||
         origin.pathname !== '/' || origin.search || origin.hash) throw new Error('Invalid Crew dashboard origin');
   }
+  // Labels carry only selector-sized class markers and the 52-hex owner key. The full sha256 run and
+  // session digests (64 hex) exceed the 63-byte label limit, so they travel as annotations; the
+  // admission policies and the gateway's workload verifier read them there.
+  const labels: Record<string, string> = {
+    'app.kubernetes.io/name': persistent ? 'chat-crew-pod' : 'chat-turn-sandbox',
+    ...(persistent ? { 'adp.io/crew-pod': 'true' } : { 'adp.io/chat-sandbox': 'true' }),
+    ...(persistent ? { 'adp.io/owner-key': input.ownerKey! } : {}),
+  };
+  validateKubernetesLabels(labels);
+  const annotations: Record<string, string> = {
+    'adp.io/run-hash': runHash,
+    ...(persistent ? { 'adp.io/session-hash': createHash('sha256').update(input.sessionId!).digest('hex') } : {}),
+  };
   return {
     apiVersion: 'v1',
     kind: 'Pod',
@@ -102,13 +129,8 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
       ...(input.podName === undefined ? {} : { name: input.podName }),
       namespace: 'adp-gateway-agents',
       generateName: `chat-turn-${runHash.slice(0, 12)}-`,
-      labels: {
-        'app.kubernetes.io/name': persistent ? 'chat-crew-pod' : 'chat-turn-sandbox',
-        ...(persistent ? { 'adp.io/crew-pod': 'true' } : { 'adp.io/chat-sandbox': 'true' }),
-        'adp.io/run-hash': runHash,
-        ...(input.sessionMode === 'persistent' ? { 'adp.io/session-hash': createHash('sha256').update(input.sessionId!).digest('hex') } : {}),
-        ...(persistent ? { 'adp.io/owner-key': input.ownerKey! } : {}),
-      },
+      labels,
+      annotations,
     },
     spec: {
       serviceAccountName: persistent ? 'adp-crew-pod' : 'adp-chat-sandbox',

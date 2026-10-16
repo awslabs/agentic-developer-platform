@@ -98,10 +98,12 @@ def crew_verifier(verifier):
     state["account"] = "adp-crew-pod"
     state["pod_account"] = "adp-crew-pod"
     state["labels"] = {
-        "adp.io/run-hash": "c" * 64,
-        "adp.io/session-hash": "d" * 64,
         "adp.io/owner-key": "a" * 52,
         "adp.io/crew-pod": "true",
+    }
+    state["annotations"] = {
+        "adp.io/run-hash": "c" * 64,
+        "adp.io/session-hash": "d" * 64,
     }
     spec = state["spec"]
     spec.pop("activeDeadlineSeconds")
@@ -207,7 +209,9 @@ def verifier(tmp_path, monkeypatch):
         "phase": "Running",
         "container_state": {"running": {}},
         "spec": sandbox_spec(),
-        "labels": {"adp.io/run-hash": "c" * 64, "adp.io/chat-sandbox": "true"},
+        "labels": {"adp.io/chat-sandbox": "true"},
+        # Full sha256 digests exceed the 63-byte label limit; the trusted template carries them as annotations.
+        "annotations": {"adp.io/run-hash": "c" * 64},
     }
     (tmp_path / "token").write_text("gateway-token")
     monkeypatch.setattr(workload, "_SA_DIRECTORY", tmp_path)
@@ -245,7 +249,13 @@ def verifier(tmp_path, monkeypatch):
         return httpx.Response(
             200,
             json={
-                "metadata": {"uid": "pod-uid", "name": NAME, "namespace": "adp-gateway-agents", "labels": state["labels"]},
+                "metadata": {
+                    "uid": "pod-uid",
+                    "name": NAME,
+                    "namespace": "adp-gateway-agents",
+                    "labels": state["labels"],
+                    "annotations": state["annotations"],
+                },
                 "spec": {**state["spec"], "serviceAccountName": state["pod_account"]},
                 "status": {
                     "phase": state["phase"],
@@ -272,8 +282,8 @@ def verifier(tmp_path, monkeypatch):
 def test_reserved_discovery_revalidates_running_pod_scope(verifier, changed):
     runtime, state = verifier
     state["spec"].pop("activeDeadlineSeconds")
-    state["labels"]["adp.io/session-hash"] = "d" * 64
-    expected = {"name": NAME, "run_hash": state["labels"]["adp.io/run-hash"], "image_digest": DIGEST, "session_hash": "d" * 64}
+    state["annotations"]["adp.io/session-hash"] = "d" * 64
+    expected = {"name": NAME, "run_hash": state["annotations"]["adp.io/run-hash"], "image_digest": DIGEST, "session_hash": "d" * 64}
     if changed in {"run", "session", "image"}:
         field = {"run": "run_hash", "session": "session_hash", "image": "image_digest"}[changed]
         expected[field] = "f" * 64 if changed != "image" else LEGACY_DIGEST
@@ -295,7 +305,7 @@ def test_reserved_discovery_creates_only_after_exact_absence(verifier, monkeypat
         json={"kind": "Status", "reason": "NotFound", "details": {"name": NAME if valid else "different", "kind": "pods"}},
     )
     monkeypatch.setattr(runtime._client, "get", lambda *args, **kwargs: response)
-    expected = {"name": NAME, "run_hash": state["labels"]["adp.io/run-hash"], "image_digest": DIGEST, "session_hash": "d" * 64}
+    expected = {"name": NAME, "run_hash": state["annotations"]["adp.io/run-hash"], "image_digest": DIGEST, "session_hash": "d" * 64}
     if valid:
         assert runtime.find_reserved_sandbox(**expected) is None
     else:
@@ -308,7 +318,7 @@ def test_sandbox_requires_fixed_service_account_and_distinct_image(verifier):
     pod = runtime.verify("sandbox-token")
     assert pod.service_account == "adp-chat-sandbox"
     assert pod.uid == "pod-uid"
-    assert pod.run_hash == state["labels"]["adp.io/run-hash"]
+    assert pod.run_hash == state["annotations"]["adp.io/run-hash"]
     assert runtime._digests == {DIGEST}
     state["account"] = "adp-agent"
     state["image"] = LEGACY_DIGEST
@@ -334,7 +344,7 @@ def test_persistent_sandbox_requires_session_label_when_deadline_is_omitted(veri
     state["spec"].pop("activeDeadlineSeconds")
     with pytest.raises(workload.WorkloadRefusedError):
         runtime.verify("unbound-pod")
-    state["labels"]["adp.io/session-hash"] = "a" * 64
+    state["annotations"]["adp.io/session-hash"] = "a" * 64
     assert runtime.verify("bound-pod").session_hash == "a" * 64
     state["spec"]["activeDeadlineSeconds"] = 900
     with pytest.raises(workload.WorkloadRefusedError):
@@ -359,7 +369,10 @@ def test_persistent_sandbox_requires_session_label_when_deadline_is_omitted(veri
         lambda state: state["spec"]["containers"][0]["securityContext"].update(privileged=True),
         lambda state: state["spec"]["containers"][0]["securityContext"].update(readOnlyRootFilesystem=False),
         lambda state: state["spec"]["containers"].append(deepcopy(state["spec"]["containers"][0])),
-        lambda state: state["labels"].update({"adp.io/run-hash": "a" * 64}),
+        lambda state: state["annotations"].update({"adp.io/run-hash": "a" * 64}),
+        lambda state: state["annotations"].pop("adp.io/run-hash"),
+        lambda state: state["labels"].update({"adp.io/run-hash": state["annotations"]["adp.io/run-hash"]}),
+        lambda state: state["labels"].update({"adp.io/session-hash": "d" * 63}),
     ],
     ids=[
         "host-network",
@@ -377,7 +390,10 @@ def test_persistent_sandbox_requires_session_label_when_deadline_is_omitted(veri
         "privileged",
         "writable-root",
         "sidecar",
-        "forged-run-label",
+        "forged-run-annotation",
+        "missing-run-annotation",
+        "run-digest-as-label",
+        "session-digest-as-label",
     ],
 )
 def test_valid_sandbox_token_cannot_admit_mutated_pod(verifier, mutate):
@@ -461,9 +477,9 @@ def test_sandbox_exit_requires_exact_terminated_uid_template_and_digest(verifier
     state["image"] = LEGACY_DIGEST
     assert not runtime.has_exited(name=NAME, uid="pod-uid", image_digest=DIGEST)
     state["image"] = DIGEST
-    state["labels"]["adp.io/run-hash"] = "d" * 64
+    state["annotations"]["adp.io/run-hash"] = "d" * 64
     assert not runtime.has_exited(name=NAME, uid="pod-uid", image_digest=DIGEST)
-    state["labels"]["adp.io/run-hash"] = "c" * 64
+    state["annotations"]["adp.io/run-hash"] = "c" * 64
     state["spec"]["containers"][0]["env"].append({"name": "AWS_ROLE_ARN", "value": "overbroad"})
     assert not runtime.has_exited(name=NAME, uid="pod-uid", image_digest=DIGEST)
 

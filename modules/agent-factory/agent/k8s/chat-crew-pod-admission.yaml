@@ -21,15 +21,18 @@ spec:
         object.spec.serviceAccountName == 'adp-crew-pod' &&
         has(object.metadata.labels) && object.metadata.labels['adp.io/crew-pod'] == 'true' &&
         !('adp.io/chat-sandbox' in object.metadata.labels) &&
+        !('adp.io/run-hash' in object.metadata.labels) &&
+        !('adp.io/session-hash' in object.metadata.labels) &&
         'adp.io/owner-key' in object.metadata.labels &&
         object.metadata.labels['adp.io/owner-key'].matches('^[a-f0-9]{52}$') &&
-        'adp.io/session-hash' in object.metadata.labels &&
-        object.metadata.labels['adp.io/session-hash'].matches('^[a-f0-9]{64}$') &&
-        'adp.io/run-hash' in object.metadata.labels &&
-        object.metadata.labels['adp.io/run-hash'].matches('^[a-f0-9]{64}$') &&
+        has(object.metadata.annotations) &&
+        'adp.io/session-hash' in object.metadata.annotations &&
+        object.metadata.annotations['adp.io/session-hash'].matches('^[a-f0-9]{64}$') &&
+        'adp.io/run-hash' in object.metadata.annotations &&
+        object.metadata.annotations['adp.io/run-hash'].matches('^[a-f0-9]{64}$') &&
         has(object.metadata.generateName) &&
-        object.metadata.generateName.matches('^chat-turn-[a-f0-9]{12}-$')
-      message: Chat Crew pod identity and run label must match the trusted template
+        object.metadata.generateName == 'chat-turn-' + object.metadata.annotations['adp.io/run-hash'].substring(0, 12) + '-'
+      message: Chat Crew pod identity and run digest annotation must match the trusted template
     - expression: >-
         request.userInfo.username == 'system:serviceaccount:adp-gateway-agents:adp-chat-supervisor'
       message: Only the trusted supervisor may create Crew pods

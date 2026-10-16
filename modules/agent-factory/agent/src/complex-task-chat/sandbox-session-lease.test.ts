@@ -34,6 +34,8 @@ test('persistent pod is session-labelled without a hidden one-shot deadline', ()
     image: `registry.test/chat@sha256:${'a'.repeat(64)}`, gatewayUrl: 'https://gateway.example.test' },
     gatewayBinding);
   expect(pod.spec).not.toHaveProperty('activeDeadlineSeconds');
-  expect(pod.metadata.labels['adp.io/session-hash']).toMatch(/^[a-f0-9]{64}$/);
-  expect(pod.metadata.labels['adp.io/run-hash']).toMatch(/^[a-f0-9]{64}$/);
+  expect(pod.metadata.annotations['adp.io/session-hash']).toMatch(/^[a-f0-9]{64}$/);
+  expect(pod.metadata.annotations['adp.io/run-hash']).toMatch(/^[a-f0-9]{64}$/);
+  expect(pod.metadata.labels).not.toHaveProperty(['adp.io/session-hash']);
+  expect(pod.metadata.labels).not.toHaveProperty(['adp.io/run-hash']);
 });

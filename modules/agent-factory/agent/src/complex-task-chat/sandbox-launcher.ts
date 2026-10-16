@@ -45,7 +45,7 @@ type KubernetesControl = {
 };
 
 type CreatedPod = {
-  metadata?: { name?: string; uid?: string; namespace?: string; labels?: Record<string, string> };
+  metadata?: { name?: string; uid?: string; namespace?: string; labels?: Record<string, string>; annotations?: Record<string, string> };
   spec?: Record<string, unknown>;
 };
 
@@ -88,6 +88,9 @@ export async function withSandboxPod<Result>(
     if (
       created.metadata?.namespace !== template.metadata.namespace ||
       !isDeepStrictEqual(created.metadata?.labels, template.metadata.labels) ||
+      // Run/session digests are annotations; admission may add its own (e.g. limit-ranger), so
+      // require ours to be present and unchanged rather than the whole map to be equal.
+      Object.entries(template.metadata.annotations).some(([key, value]) => created.metadata?.annotations?.[key] !== value) ||
       spec?.serviceAccountName !== expected.serviceAccountName ||
       spec.automountServiceAccountToken !== false ||
       (spec.hostNetwork ?? false) !== false || (spec.hostPID ?? false) !== false || (spec.hostIPC ?? false) !== false ||
@@ -137,8 +140,8 @@ export async function withSandboxPod<Result>(
 
 // Pinned by sandbox-network-controls.test.ts against k8s/chat-sandbox-admission.yaml and
 // k8s/chat-crew-pod-admission.yaml; recompute with sandboxAdmissionFingerprint() after editing a policy.
-export const SANDBOX_ADMISSION_FINGERPRINT = '31deec422078a54213c84552f3234a00331502adcf513a74f9653bde4131c89b';
-export const CREW_ADMISSION_FINGERPRINT = '12e345614a58dec7c8059f4e41031f86a64d8b415590a28d5ed96797cfb9b6ce';
+export const SANDBOX_ADMISSION_FINGERPRINT = 'baeefd00e70706fc7135a3422eb0725b80a3942768ca76d804ffe089c47981bb';
+export const CREW_ADMISSION_FINGERPRINT = '2514f715b23f21dc24236d68deef30509b9f27ffb00aef5c31548ece72c53aaf';
 
 export function sandboxAdmissionFingerprint(spec: KubernetesControl['spec']): string {
   const normalized = (expression?: string) => expression?.replace(/\s+/g, ' ').trim() ?? '';

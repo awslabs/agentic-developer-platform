@@ -8,7 +8,8 @@ const input = {
   gatewayUrl: 'https://gateway.example.test',
 };
 const identity = { name: `${buildSandboxPod(input, gatewayBinding).metadata.generateName}abcde`, uid: '01234567-89ab-cdef-0123-456789abcdef' };
-const metadata = { ...identity, namespace: 'adp-gateway-agents', labels: buildSandboxPod(input, gatewayBinding).metadata.labels };
+const metadata = { ...identity, namespace: 'adp-gateway-agents', labels: buildSandboxPod(input, gatewayBinding).metadata.labels,
+  annotations: buildSandboxPod(input, gatewayBinding).metadata.annotations };
 
 test('reserved creation uses only the fixed name and retains rejection of an unapproved pod', async () => {
   const assignment = { ...input, podName: sandboxCreationName(input.runId) };
@@ -59,6 +60,14 @@ test('destroys the pod when a turn fails', async () => {
   expect(pods.remove).toHaveBeenCalledWith(identity.name, identity.uid);
 });
 
+test('accepts annotations admission adds alongside the unchanged run digest', async () => {
+  const created = { metadata: { ...metadata, annotations: { ...metadata.annotations, 'kubernetes.io/limit-ranger': 'LimitRanger plugin set: cpu request for container chat-agent' } },
+    spec: buildSandboxPod(input, gatewayBinding).spec };
+  const pods = api({ create: jest.fn(async () => created) });
+  await expect(withSandboxPod(input, pods, async () => 'done')).resolves.toBe('done');
+  expect(pods.remove).toHaveBeenCalledWith(identity.name, identity.uid);
+});
+
 test('accepts Kubernetes omission of false host-namespace flags', async () => {
   const spec: Record<string, unknown> = { ...buildSandboxPod(input, gatewayBinding).spec };
   for (const field of ['hostNetwork', 'hostPID', 'hostIPC']) delete spec[field];
@@ -71,6 +80,9 @@ test.each([
   { metadata: { ...metadata, namespace: 'other-tenant' }, spec: buildSandboxPod(input, gatewayBinding).spec },
   { metadata: { ...metadata, labels: { 'adp.io/chat-sandbox': 'false' } }, spec: buildSandboxPod(input, gatewayBinding).spec },
   { metadata: { ...metadata, labels: { ...metadata.labels, 'adp.io/run-hash': 'f'.repeat(64) } }, spec: buildSandboxPod(input, gatewayBinding).spec },
+  { metadata: { ...metadata, annotations: { ...metadata.annotations, 'adp.io/run-hash': 'f'.repeat(64) } }, spec: buildSandboxPod(input, gatewayBinding).spec },
+  { metadata: { ...metadata, annotations: {} }, spec: buildSandboxPod(input, gatewayBinding).spec },
+  { metadata: { ...metadata, annotations: undefined }, spec: buildSandboxPod(input, gatewayBinding).spec },
   { metadata, spec: { ...buildSandboxPod(input, gatewayBinding).spec, terminationGracePeriodSeconds: 900 } },
   { metadata, spec: { ...buildSandboxPod(input, gatewayBinding).spec, containers: [{ ...buildSandboxPod(input, gatewayBinding).spec.containers[0], imagePullPolicy: 'Always' }] } },
   { metadata, spec: { ...buildSandboxPod(input, gatewayBinding).spec, serviceAccountName: 'adp-agent' } },
