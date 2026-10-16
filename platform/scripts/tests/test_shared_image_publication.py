@@ -137,7 +137,8 @@ elif name=='terraform':
     def test_resolver_pins_tag_and_checks_digest(self):
         script=self.module / "scripts/resolve-ecr-image.py"
         prefix="111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent"
-        for selector in (":" + SHA, "@" + DIGEST):
+        # `sandbox-<sha>` is the restricted chat sandbox variant (#7899); still SHA-pinned.
+        for selector in (":" + SHA, "@" + DIGEST, ":sandbox-" + SHA):
             result=subprocess.run(["python3",str(script),prefix+selector],env=self.env,text=True,capture_output=True)
             self.assertEqual(result.returncode,0,result.stderr)
             self.assertEqual(result.stdout.strip(),prefix+"@"+DIGEST)

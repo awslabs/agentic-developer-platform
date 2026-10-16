@@ -55,10 +55,54 @@ resource "aws_ssm_parameter" "crew_proxy_enabled" {
 
 # Read with --with-decryption by the renderers (get_authority_ssm); a String is fine
 # to read that way, and the digests are not secret.
+#
+# The deploy publishes release digests here: `deploy-all.sh --chat delegated`
+# (Step 10c, #7899) overwrites the value with the supervisor image digest after
+# resolving the build, so Terraform only seeds the parameter and never reverts
+# the published value (lifecycle ignore_changes). The tfvars value is the seed
+# for a fresh environment.
 resource "aws_ssm_parameter" "chat_authority_worker_images" {
   name  = "/adp/${var.environment}/gateway/chat-authority-worker-images"
   type  = "String"
   value = length(var.chat_authority_worker_images) > 0 ? join(",", var.chat_authority_worker_images) : " "
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
+# Delegated chat workload identities (#7899). The gateway verifies chat pods by
+# image digest per service account (src/agentauth/workload.py): the supervisor
+# through ADP_CHAT_WORKER_IMAGE_DIGESTS + ADP_CHAT_WORKER_SERVICE_ACCOUNT, sandbox
+# pods (adp-chat-sandbox) through ADP_CHAT_SANDBOX_IMAGE_DIGESTS and Crew pods
+# (adp-crew-pod) through ADP_CHAT_CREW_IMAGE_DIGESTS. Terraform seeds the three
+# parameters empty / legacy; `deploy-all.sh --chat delegated` publishes the
+# release digests and switches the worker service account to adp-chat-supervisor,
+# so the values are script-owned (ignore_changes). " " is SSM's empty value.
+resource "aws_ssm_parameter" "chat_sandbox_image_digests" {
+  name  = "/adp/${var.environment}/gateway/chat-sandbox-image-digests"
+  type  = "String"
+  value = " "
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
+resource "aws_ssm_parameter" "chat_crew_image_digests" {
+  name  = "/adp/${var.environment}/gateway/chat-crew-image-digests"
+  type  = "String"
+  value = " "
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
+resource "aws_ssm_parameter" "chat_worker_service_account" {
+  name  = "/adp/${var.environment}/gateway/chat-worker-service-account"
+  type  = "String"
+  value = "adp-agent"
+  lifecycle {
+    ignore_changes = [value]
+  }
 }
 
 # Crew proxy tuning (#7902). Rendered by the same renderers into

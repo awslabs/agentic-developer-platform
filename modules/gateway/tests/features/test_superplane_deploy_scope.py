@@ -39,6 +39,7 @@ own installer and workflows.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -58,7 +59,12 @@ _AWS_STUB = """#!/usr/bin/env bash
 # Minimal `aws` good-citizen stub. Answers only what deploy-all.sh's preamble needs.
 case "$1 $2" in
   "sts get-caller-identity") echo "111122223333" ;;
-  "ecr describe-images") echo "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;
+  "ecr describe-images")
+    # The chat sandbox variant must resolve to a digest distinct from the supervisor's.
+    case "$*" in
+      *imageTag=sandbox-*) echo "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" ;;
+      *) echo "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ;;
+    esac ;;
   "s3api head-bucket") exit 0 ;;
   "dynamodb describe-table") echo '{"Table":{}}' ;;
   "eks describe-cluster") echo "ACTIVE" ;;
@@ -69,7 +75,10 @@ case "$1 $2" in
   "ssm get-parameter")
     case "$*" in
       *model-root-bindings*|*arc-model-bindings*) echo '[]' ;;
-      *chat-authority-worker-images*) echo "" ;;
+      # Digest allowlists: empty means "no pinned images" (Terraform seeds " ").
+      *chat-authority-worker-images*|*chat-sandbox-image-digests*|*chat-crew-image-digests*) echo "" ;;
+      # The delegated chat stage derives GATEWAY_HTTPS_ORIGIN from this parameter.
+      *gateway/frontend-url*) echo "https://gateway.example.test" ;;
       *) echo "None" ;;
     esac ;;
 
@@ -89,6 +98,11 @@ _NOOP_STUB = "#!/usr/bin/env bash\ncat >/dev/null 2>&1 || true\nexit 0\n"
 _KUBECTL_STUB = """#!/usr/bin/env bash
 if [ "$1 $2 $3" = "get scaledjob agent-gateway-worker" ]; then
   echo "111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-agent-gateway@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  exit 0
+fi
+# The delegated chat stage checks the ScaledJob it applied runs as the supervisor.
+if [ "$1 $2 $3" = "get scaledjob chat-agent-worker" ]; then
+  echo "adp-chat-supervisor"
   exit 0
 fi
 cat >/dev/null 2>&1 || true
@@ -128,6 +142,9 @@ _SUB_SCRIPTS = {
     "modules/gateway/scripts/verify-restricted-admission.sh": "STUB-RESTRICTED-ADMISSION",
     "modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh": "STUB-WEBHOOK-INGRESS",
     "modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh": "STUB-DEPLOY-CHAT-SCALEDJOB",
+    # `--chat delegated` provisions the sandbox gateway TLS endpoint and captures the
+    # script's stdout as the CA ConfigMap name, so the stub prints a well-formed one.
+    "platform/scripts/apply-chat-tls.sh": "STUB-APPLY-CHAT-TLS",
     # Invoked as `bash deploy.sh` after a cd into the module, so it is a relative path.
     "modules/agent-context/deploy.sh": "STUB-AGENT-CONTEXT-DEPLOY",
 }
@@ -246,7 +263,18 @@ def harness(tmp_path):
 
     for rel, marker in _SUB_SCRIPTS.items():
         failure = 'exit "${TEST_FAIL_WEBHOOK:-0}"' if "deploy-webhook-ingress.sh" in rel else "exit 0"
-        _write_exec(root / rel, f'#!/usr/bin/env bash\necho "{marker}"\n{failure}\n')
+        body = f'#!/usr/bin/env bash\necho "{marker}"\n{failure}\n'
+        if rel.endswith("apply-chat-tls.sh"):
+            # deploy-all.sh captures stdout; the marker goes to stderr and the last
+            # stdout line is a well-formed CA ConfigMap name.
+            body = f'#!/usr/bin/env bash\necho "{marker}" >&2\necho "chat-sandbox-gateway-ca-0123456789abcdef"\nexit 0\n'
+        elif rel.endswith("deploy-chat-scaledjob.sh"):
+            report = (
+                "crew_controls_only=${ADP_CHAT_CREW_CONTROLS_ONLY:-} supervisor=${SUPERVISOR_IMAGE:-} "
+                "sandbox=${SANDBOX_IMAGE:-} origin=${GATEWAY_HTTPS_ORIGIN:-}"
+            )
+            body = f'#!/usr/bin/env bash\necho "{marker} {report}"\nexit 0\n'
+        _write_exec(root / rel, body)
 
     _write_exec(
         root / "platform" / "scripts" / "undeploy-phases.sh",
@@ -340,6 +368,8 @@ def harness(tmp_path):
             stdin=subprocess.DEVNULL if input_text is None else None,
         )
 
+    # Tests that read the checkpoint journal need the throwaway tree.
+    run.root = root
     return run
 
 
@@ -546,6 +576,70 @@ class TestDeploymentResume:
         assert changed.returncode != 0
         assert "changed" in changed.stderr
         assert "Step 1/11:" not in changed.stdout
+
+
+class TestChatRolloutMode:
+    """`--chat retire|delegated|keep-legacy` (#7899): default unchanged, delegated gated and ordered."""
+
+    def test_default_run_retires_the_legacy_worker_and_never_activates_delegated_chat(self, harness):
+        result = harness()
+        assert result.returncode == 0, result.stdout[-3000:] + result.stderr
+        section = phase_section(result.stdout, "agent_factory")
+        assert "STUB-CHAT-RETIREMENT-drain" in section
+        assert "STUB-CHAT-RETIREMENT-verify" in section
+        assert "STUB-APPLY-CHAT-TLS" not in result.stdout + result.stderr
+        assert "STUB-DEPLOY-CHAT-SCALEDJOB" not in result.stdout
+        assert "Chat mode: retire" in _strip_ansi(result.stdout)
+        assert "chat becomes unavailable" in _strip_ansi(result.stdout)
+
+    def test_delegated_without_an_exception_record_refuses_before_any_phase(self, harness):
+        result = harness("--chat", "delegated")
+        assert result.returncode != 0
+        assert "--chat-exception" in result.stdout + result.stderr
+        assert "Step 1/11" not in result.stdout
+        assert "STUB-PREFLIGHT" not in result.stdout
+        assert "STUB-CODEBUILD" not in result.stdout
+
+    @pytest.mark.parametrize("flags", [("--chat", "bogus"), ("--chat-exception", "#6937")])
+    def test_invalid_chat_options_refuse_before_any_phase(self, harness, flags):
+        result = harness(*flags)
+        assert result.returncode != 0
+        assert "Step 1/11" not in result.stdout
+
+    def test_delegated_activates_tls_and_scaledjob_before_draining_the_legacy_worker(self, harness):
+        result = harness("--chat", "delegated", "--chat-exception", "#6937-evidence-7")
+        assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-2000:]
+        out = _strip_ansi(result.stdout)
+        assert "Chat mode: delegated (qualification/exception record: #6937-evidence-7)" in out
+        section = phase_section(result.stdout, "agent_factory")
+        tls = result.stderr.index("STUB-APPLY-CHAT-TLS")
+        assert tls >= 0
+        crew = section.index("STUB-DEPLOY-CHAT-SCALEDJOB crew_controls_only=true")
+        full = section.index("STUB-DEPLOY-CHAT-SCALEDJOB crew_controls_only=false")
+        drain = section.index("STUB-CHAT-RETIREMENT-drain")
+        verify = section.index("STUB-CHAT-RETIREMENT-verify")
+        assert section.index("Sandbox gateway endpoint ready") < crew < full < drain < verify
+        assert ("supervisor=111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:" + "a" * 64) in section
+        assert ("sandbox=111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:" + "b" * 64) in section
+        assert "origin=https://gateway.example.test" in section
+        assert "Delegated chat is live" in section
+        # The decision is in the checkpoint journal.
+        journal = next((Path(harness.root) / ".adp-deploy-checkpoints").glob("*.json"))
+        notes = json.loads(journal.read_text())["notes"]
+        assert notes == {"chat-mode": "delegated", "chat-exception": "#6937-evidence-7"}
+
+    def test_keep_legacy_skips_retirement_and_warns(self, harness):
+        result = harness("--chat", "keep-legacy")
+        assert result.returncode == 0, result.stdout[-3000:] + result.stderr
+        out = _strip_ansi(result.stdout)
+        section = phase_section(result.stdout, "agent_factory")
+        assert "STUB-CHAT-RETIREMENT-prepare" in section
+        assert "STUB-CHAT-RETIREMENT-drain" not in section
+        assert "STUB-CHAT-RETIREMENT-verify" not in section
+        assert "STUB-DEPLOY-CHAT-SCALEDJOB" not in section
+        assert "legacy credentialed chat worker" in out and "remain" in out
+        journal = next((Path(harness.root) / ".adp-deploy-checkpoints").glob("*.json"))
+        assert json.loads(journal.read_text())["notes"] == {"chat-mode": "keep-legacy"}
 
 
 @pytest.mark.parametrize("flags", [(), ("--gateway-only",)])

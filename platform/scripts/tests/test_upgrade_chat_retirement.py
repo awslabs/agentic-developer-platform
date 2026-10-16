@@ -371,5 +371,135 @@ class RetirementTests(unittest.TestCase):
                 chat.prepare(session, Path(tmp), ACCOUNT, "us-east-1", "dev")
 
 
+def scaledjob(service_account):
+    return {
+        "metadata": {"name": chat.NAME, "resourceVersion": "9"},
+        "spec": {"jobTargetRef": {"template": {"spec": {"serviceAccountName": service_account}}}},
+    }
+
+
+class DelegatedModeTests(unittest.TestCase):
+    """--delegated (deploy-all.sh --chat delegated, #7899): the supervisor ScaledJob
+    reuses the legacy name and must survive retirement; legacy work must still drain."""
+
+    def lambda_session(self, policy_enabled):
+        session = Mock()
+        session.client.return_value.get_function_configuration.return_value = {
+            "State": "Active",
+            "LastUpdateStatus": "Successful",
+            "CodeSha256": "ZmFrZQ==",
+            "Environment": {"Variables": {
+                "ADP_CHAT_LEGACY_RETIRED": "true",
+                "ADP_CHAT_MODEL_POLICY_ENABLED": policy_enabled,
+            }},
+        }
+        return session
+
+    def test_delegated_ingress_requires_model_policy_enabled_and_retire_requires_disabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "ingest.zip"
+            package.write_bytes(b"fake")
+            with patch.object(chat.base64, "b64encode", return_value=b"ZmFrZQ=="):
+                for policy, delegated, accepted in (
+                    ("true", True, True), ("false", True, False),
+                    ("false", False, True), ("true", False, False),
+                ):
+                    with self.subTest(policy=policy, delegated=delegated):
+                        session = self.lambda_session(policy)
+                        if accepted:
+                            chat.require_ingress(session, "dev", package, delegated=delegated)
+                        else:
+                            with self.assertRaises(ValueError):
+                                chat.require_ingress(session, "dev", package, delegated=delegated)
+
+    def verifying_session(self):
+        session = Mock()
+        iam = session.client.return_value
+        iam.list_role_policies.return_value = {"PolicyNames": sorted(chat.CURRENT)}
+        iam.list_attached_role_policies.return_value = {"AttachedPolicies": []}
+        iam.get_role_policy.return_value = {"PolicyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [{"Effect": "Deny", "Action": sorted(chat.DENIED), "Resource": "*"}],
+        }}
+        return session
+
+    def test_verify_accepts_only_the_supervisor_scaledjob_in_delegated_mode(self):
+        session = self.verifying_session()
+        with patch.object(chat, "require_ingress") as ingress, patch.object(chat, "queue_empty") as queue, \
+             patch.object(chat, "kube", return_value=scaledjob("adp-chat-supervisor")), \
+             patch.object(chat, "work_remaining", return_value=[]):
+            result = chat.verify(session, ACCOUNT, "us-east-1", "dev", delegated=True)
+            self.assertEqual(result["status"], "delegated")
+            self.assertTrue(ingress.call_args.kwargs["delegated"])
+            queue.assert_not_called()  # the supervisor owns the shared FIFO queue now
+        for service_account in ("adp-agent", None):
+            with self.subTest(service_account=service_account), \
+                 patch.object(chat, "require_ingress"), patch.object(chat, "queue_empty"), \
+                 patch.object(chat, "kube", return_value=scaledjob(service_account)), \
+                 patch.object(chat, "work_remaining", return_value=[]):
+                with self.assertRaisesRegex(ValueError, "still exists"):
+                    chat.verify(session, ACCOUNT, "us-east-1", "dev", delegated=True)
+        # Without --delegated the supervisor ScaledJob is still a retirement failure.
+        with patch.object(chat, "require_ingress"), patch.object(chat, "queue_empty"), \
+             patch.object(chat, "kube", return_value=scaledjob("adp-chat-supervisor")), \
+             patch.object(chat, "work_remaining", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "still exists"):
+                chat.verify(session, ACCOUNT, "us-east-1", "dev")
+        with patch.object(chat, "require_ingress"), patch.object(chat, "queue_empty"), \
+             patch.object(chat, "kube", return_value=None), \
+             patch.object(chat, "work_remaining", return_value=[]):
+            with self.assertRaisesRegex(ValueError, "missing"):
+                chat.verify(session, ACCOUNT, "us-east-1", "dev", delegated=True)
+
+    def test_verify_still_fails_while_legacy_pods_run_in_delegated_mode(self):
+        with patch.object(chat, "require_ingress"), patch.object(chat, "queue_empty"), \
+             patch.object(chat, "kube", return_value=scaledjob("adp-chat-supervisor")), \
+             patch.object(chat, "work_remaining", return_value=["legacy-pod"]):
+            with self.assertRaisesRegex(ValueError, "running pods"):
+                chat.verify(self.verifying_session(), ACCOUNT, "us-east-1", "dev", delegated=True)
+
+    def test_delegated_drain_leaves_the_supervisor_scaledjob_and_waits_for_legacy_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            chat.write(p / "chat-retirement.json", {
+                "account": ACCOUNT, "region": "us-east-1", "environment": "dev",
+                "phase": "prepared", "policies": {},
+            })
+            with patch.object(chat, "require_ingress", return_value="hash") as ingress, \
+                 patch.object(chat, "queue_empty") as queue, \
+                 patch.object(chat.time, "sleep") as sleep, \
+                 patch.object(chat, "kube") as kube, \
+                 patch.object(chat.subprocess, "run") as run:
+                # One legacy (adp-agent) job is still running on the first observation.
+                kube.side_effect = [scaledjob("adp-chat-supervisor")] + [
+                    {"items": [{"metadata": {"name": "legacy"},
+                                "spec": {"template": {"spec": {"serviceAccountName": "adp-agent"}}}}]},
+                    {"items": []},
+                ] + [{"items": []}] * 6
+                chat.drain(Mock(), p, ACCOUNT, "us-east-1", "dev", delegated=True)
+                self.assertTrue(ingress.call_args.kwargs["delegated"])
+                queue.assert_not_called()
+                self.assertFalse(any(c.args[0] == "patch" for c in kube.call_args_list))
+                run.assert_not_called()  # neither paused nor deleted
+                sleep.assert_called()  # waited for the legacy pod to finish
+                self.assertEqual(json.loads((p / "chat-retirement.json").read_text())["phase"], "drained")
+
+    def test_delegated_drain_refuses_when_the_legacy_scaledjob_is_still_in_place(self):
+        with patch.object(chat, "require_ingress", return_value="hash"), \
+             patch.object(chat, "queue_empty"), \
+             patch.object(chat, "kube", return_value=scaledjob("adp-agent")), \
+             patch.object(chat.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "applied and Ready"):
+                chat.drain(Mock(), Path("/unused"), ACCOUNT, "us-east-1", "dev", delegated=True)
+            run.assert_not_called()
+
+    def test_cli_exposes_the_delegated_flag_only_for_drain_and_verify(self):
+        source = (Path(__file__).resolve().parents[1] / "upgrade-chat.py").read_text()
+        self.assertIn('"--delegated"', source)
+        self.assertIn("delegated=args.delegated", source)
+        deploy_all = (Path(__file__).resolve().parents[3] / "platform/scripts/deploy-all.sh").read_text()
+        self.assertIn("CHAT_RETIREMENT_ARGS+=(--delegated)", deploy_all)
+
+
 if __name__ == "__main__":
     unittest.main()

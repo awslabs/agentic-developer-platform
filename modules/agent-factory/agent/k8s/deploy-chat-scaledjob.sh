@@ -41,7 +41,10 @@ fi
 NAMESPACE="${NAMESPACE:-adp-gateway-agents}"
 ENVIRONMENT="${ENVIRONMENT:?environment required}"
 AWS_REGION="${AWS_REGION:-us-east-1}"
-[[ "$ENVIRONMENT" == dev && "$NAMESPACE" == adp-gateway-agents ]] || { echo 'Chat rollout is limited to the reviewed dev namespace' >&2; exit 1; }
+# Any ADP environment name may host delegated chat (deploy-all.sh --chat delegated,
+# #7899); the namespace stays fixed because every admission, network and RBAC
+# manifest below names adp-gateway-agents.
+[[ "$ENVIRONMENT" =~ ^[a-z][a-z0-9-]{1,20}$ && "$NAMESPACE" == adp-gateway-agents ]] || { echo 'Chat rollout requires a valid environment name and the reviewed adp-gateway-agents namespace' >&2; exit 1; }
 [[ "${ADP_CHAT_EXISTING_NAMESPACE_ONLY:-false}" == true ]] || { echo 'Existing namespace is required' >&2; exit 1; }
 [[ "${ADP_CHAT_MODEL_POLICY_ENABLED:-false}" == true ]] || { echo 'Chat sandbox model policy must be enabled' >&2; exit 1; }
 : "${SUPERVISOR_IMAGE:?distinct supervisor image required}"

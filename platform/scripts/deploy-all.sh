@@ -60,6 +60,9 @@ CONFIRM_DESTRUCTIVE=false
 RESUME=false
 FROM_PHASE=""
 ALLOW_KNOWN_CLAUDE_GAP=false
+# Chat rollout mode (#7899): retire (default, today's behaviour) | delegated | keep-legacy.
+CHAT_MODE="${ADP_CHAT_MODE:-retire}"
+CHAT_EXCEPTION="${ADP_CHAT_EXCEPTION:-}"
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -86,6 +89,8 @@ while [ "$#" -gt 0 ]; do
     --allow-known-claude-gap) ALLOW_KNOWN_CLAUDE_GAP=true ;;
     --update) UPDATE_MODE=true ;;
     --confirm-destructive) CONFIRM_DESTRUCTIVE=true ;;
+    --chat) CHAT_MODE="${2:?--chat requires retire, delegated or keep-legacy}"; shift ;;
+    --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; shift ;;
     --help)
       echo "Usage: $0 [OPTIONS]"
       echo ""
@@ -121,6 +126,15 @@ while [ "$#" -gt 0 ]; do
       echo ""
       echo "Build:"
       echo "  --local                Use local Docker for image builds (instead of CodeBuild)"
+      echo ""
+      echo "Chat (Step 10; ADP_CHAT_MODE / ADP_CHAT_EXCEPTION set the same values):"
+      echo "  --chat retire          Retire the legacy credentialed chat worker; chat stays unavailable (default)"
+      echo "  --chat keep-legacy     Leave the legacy credentialed chat worker running; skip retirement"
+      echo "  --chat delegated       Build supervisor + sandbox images, provision the sandbox gateway TLS"
+      echo "                         endpoint, apply the delegated ScaledJob and Crew controls, then retire"
+      echo "                         the legacy worker. Requires --chat-exception."
+      echo "  --chat-exception REF   Qualification/exception record for delegated chat (#6937 evidence ID);"
+      echo "                         recorded in the deployment journal"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -134,6 +148,40 @@ step() { echo -e "\n${BLUE}━━━ $1 ━━━${NC}\n"; }
 ok()   { echo -e "${GREEN}✓ $1${NC}"; }
 warn() { echo -e "${YELLOW}⚠ $1${NC}"; }
 fail() { echo -e "${RED}✗ $1${NC}"; exit 1; }
+
+# =============================================================================
+# Chat rollout mode (#7899) — decided before preflight, builds or any apply.
+# =============================================================================
+# retire      Today's behaviour: Step 10 drains the legacy credentialed worker
+#             (`upgrade-chat.py drain` deletes ScaledJob chat-agent-worker) and
+#             verifies it is gone. Chat is unavailable afterwards.
+# keep-legacy Leaves the legacy worker and its grants in place; no retirement step
+#             runs. The journal records that a credentialed worker remains.
+# delegated   Builds the supervisor and sandbox images, provisions the sandbox
+#             gateway TLS endpoint, applies the supervisor/sandbox ScaledJob and
+#             the Crew pod controls, and only then retires the legacy worker.
+#             Delegated chat is gated on the #6937 qualification, so the mode
+#             refuses to start without a recorded qualification/exception
+#             reference (--chat-exception), which goes into the journal.
+case "$CHAT_MODE" in
+  retire|delegated|keep-legacy) ;;
+  *) fail "--chat must be retire, delegated or keep-legacy (got: $CHAT_MODE)" ;;
+esac
+if [ "$CHAT_MODE" = delegated ]; then
+  [ -n "$CHAT_EXCEPTION" ] || fail "--chat delegated requires --chat-exception <qualification/exception record, e.g. the #6937 evidence ID>; refusing before any build"
+  [[ "$CHAT_EXCEPTION" =~ ^[A-Za-z0-9#][A-Za-z0-9#:/._@+\ -]{0,199}$ ]] || fail "--chat-exception must be a short record reference (letters, digits, spaces, #:/._@+-)"
+elif [ -n "$CHAT_EXCEPTION" ]; then
+  fail "--chat-exception is only meaningful with --chat delegated"
+fi
+# The ingest Lambda's ADP_CHAT_MODEL_POLICY_ENABLED must agree with the delegated
+# ScaledJob's requirement (true); every other mode keeps the module default.
+CHAT_MODEL_POLICY_ENABLED=false
+[ "$CHAT_MODE" != delegated ] || CHAT_MODEL_POLICY_ENABLED=true
+case "$CHAT_MODE" in
+  delegated) ok "Chat mode: delegated (qualification/exception record: $CHAT_EXCEPTION)" ;;
+  keep-legacy) warn "Chat mode: keep-legacy — the legacy credentialed chat worker will remain running" ;;
+  retire) ok "Chat mode: retire — the legacy credentialed chat worker will be retired; chat becomes unavailable" ;;
+esac
 
 if [ "${ADP_ENABLED_DOMAIN_APPS+x}" = x ]; then
   fail "ADP_ENABLED_DOMAIN_APPS is retired; deploy optional build jobs from their domain modules"
@@ -241,6 +289,11 @@ fi
 if [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
   source "$SCRIPT_DIR/deploy-checkpoints.sh"
   deploy_checkpoint_init
+  # The operator's chat decision is part of the journal for this target.
+  deploy_checkpoint note chat-mode "$CHAT_MODE" || fail "Cannot record the chat mode in the deployment journal"
+  if [ -n "$CHAT_EXCEPTION" ]; then
+    deploy_checkpoint note chat-exception "$CHAT_EXCEPTION" || fail "Cannot record the chat exception in the deployment journal"
+  fi
 fi
 
 
@@ -995,7 +1048,10 @@ PYENGINE
     "aws_ssm_parameter.feature_assistant_ui=/adp/${ENVIRONMENT}/gateway/feature-assistant-ui" \
     "aws_ssm_parameter.feature_crew_dashboard=/adp/${ENVIRONMENT}/gateway/feature-crew-dashboard" \
     "aws_ssm_parameter.crew_proxy_enabled=/adp/${ENVIRONMENT}/gateway/crew-proxy-enabled" \
-    "aws_ssm_parameter.chat_authority_worker_images=/adp/${ENVIRONMENT}/gateway/chat-authority-worker-images"; do
+    "aws_ssm_parameter.chat_authority_worker_images=/adp/${ENVIRONMENT}/gateway/chat-authority-worker-images" \
+    "aws_ssm_parameter.chat_sandbox_image_digests=/adp/${ENVIRONMENT}/gateway/chat-sandbox-image-digests" \
+    "aws_ssm_parameter.chat_crew_image_digests=/adp/${ENVIRONMENT}/gateway/chat-crew-image-digests" \
+    "aws_ssm_parameter.chat_worker_service_account=/adp/${ENVIRONMENT}/gateway/chat-worker-service-account"; do
     tf_adopt_existing "${pair%%=*}" "${pair#*=}" \
       aws ssm get-parameter --name "${pair#*=}" --region "$AWS_REGION" \
       -- -var-file="$GATEWAY_ADOPT_VAR_FILE" -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST"
@@ -1279,8 +1335,22 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   ADP_CHAT_INPUT_QUEUE_URL=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/chat-input-queue-url" "")
   BG_INTAKE_CONTEXT_TABLE=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/context-table" "adp-${ENVIRONMENT}-chat-context")
   BG_INTAKE_INGEST_FUNCTION=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/ingest-function" "adp-${ENVIRONMENT}-agent-gateway-ingest")
+  # Delegated chat sandbox transport: the CA ConfigMap name is published by
+  # platform/scripts/apply-chat-tls.sh (--chat delegated); empty leaves both empty.
+  ADP_CHAT_SANDBOX_CA_CONFIGMAP=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/chat-sandbox-ca-configmap" "")
+  [ "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" != "None" ] || ADP_CHAT_SANDBOX_CA_CONFIGMAP=""
+  ADP_CHAT_DATA_URL=""
+  [ -z "$ADP_CHAT_SANDBOX_CA_CONFIGMAP" ] || ADP_CHAT_DATA_URL="https://chat-sandbox-gateway.adp-gateway.svc:8443"
   ADP_CHAT_WORKER_IMAGE_DIGESTS_RAW=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/chat-authority-worker-images" "")
   ADP_CHAT_WORKER_IMAGE_DIGESTS_SED=$(printf '%s' "$ADP_CHAT_WORKER_IMAGE_DIGESTS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" images)
+  # Delegated chat workload identities, published by `deploy-all.sh --chat delegated`
+  # (#7899); the Terraform seeds are empty digests and the legacy adp-agent account.
+  ADP_CHAT_SANDBOX_IMAGE_DIGESTS_RAW=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/chat-sandbox-image-digests" "")
+  ADP_CHAT_SANDBOX_IMAGE_DIGESTS_SED=$(printf '%s' "$ADP_CHAT_SANDBOX_IMAGE_DIGESTS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" images)
+  ADP_CHAT_CREW_IMAGE_DIGESTS_RAW=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/chat-crew-image-digests" "")
+  ADP_CHAT_CREW_IMAGE_DIGESTS_SED=$(printf '%s' "$ADP_CHAT_CREW_IMAGE_DIGESTS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" images)
+  ADP_CHAT_WORKER_SERVICE_ACCOUNT=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/chat-worker-service-account" "adp-agent")
+  [[ "$ADP_CHAT_WORKER_SERVICE_ACCOUNT" =~ ^(adp-agent|adp-chat-supervisor)$ ]] || ADP_CHAT_WORKER_SERVICE_ACCOUNT="adp-agent"
   AGENT_AUTHORITY_KEY_ID=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-authority-key-id" "disabled")
   AGENT_TASK_SOURCE_ROLE_ARN=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-task-source-role-arn" "")
   AGENT_TASK_SOURCE_EKS_CLUSTER=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/agent-task-source-eks-cluster" "")
@@ -1336,6 +1406,8 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
       -e "s|__ADP_CHAT_INPUT_QUEUE_URL__|${ADP_CHAT_INPUT_QUEUE_URL}|g" \
       -e "s|__BG_INTAKE_CONTEXT_TABLE__|${BG_INTAKE_CONTEXT_TABLE}|g" \
       -e "s|__BG_INTAKE_INGEST_FUNCTION__|${BG_INTAKE_INGEST_FUNCTION}|g" \
+      -e "s|__ADP_CHAT_DATA_URL__|${ADP_CHAT_DATA_URL}|g" \
+      -e "s|__ADP_CHAT_SANDBOX_CA_CONFIGMAP__|${ADP_CHAT_SANDBOX_CA_CONFIGMAP}|g" \
       -e "s|__ADP_TASK_API_ADMISSION_ENABLED__|${ADP_TASK_API_ADMISSION_ENABLED}|g" \
       -e "s|__ADP_TASK_API_READ_ENABLED__|${ADP_TASK_API_READ_ENABLED}|g" \
       -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
@@ -1354,6 +1426,9 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
       -e "s|__ADP_MODEL_ROOT_BINDINGS__|${ADP_MODEL_ROOT_BINDINGS_SED}|g" \
       -e "s|__ADP_ARC_MODEL_BINDINGS__|${ADP_ARC_MODEL_BINDINGS_SED}|g" \
       -e "s|__ADP_CHAT_WORKER_IMAGE_DIGESTS__|${ADP_CHAT_WORKER_IMAGE_DIGESTS_SED}|g" \
+      -e "s|__ADP_CHAT_SANDBOX_IMAGE_DIGESTS__|${ADP_CHAT_SANDBOX_IMAGE_DIGESTS_SED}|g" \
+      -e "s|__ADP_CHAT_CREW_IMAGE_DIGESTS__|${ADP_CHAT_CREW_IMAGE_DIGESTS_SED}|g" \
+      -e "s|__ADP_CHAT_WORKER_SERVICE_ACCOUNT__|${ADP_CHAT_WORKER_SERVICE_ACCOUNT}|g" \
       -e "s|__AGENT_AUTHORITY_KEY_ID__|${AGENT_AUTHORITY_KEY_ID}|g" \
       -e "s|__AGENT_TASK_SOURCE_ROLE_ARN__|${AGENT_TASK_SOURCE_ROLE_ARN}|g" \
       -e "s|__AGENT_TASK_SOURCE_EKS_CLUSTER__|${AGENT_TASK_SOURCE_EKS_CLUSTER}|g" \
@@ -1726,6 +1801,9 @@ fi
 if deploy_phase_begin factory; then
 if [ "$DEPLOY_FACTORY" = true ]; then
   step "Step 10/11: Deploy agent-factory"
+  # Chat rollout mode is decided at startup; the stage itself defaults to retire.
+  CHAT_MODE="${CHAT_MODE:-retire}"
+  CHAT_EXCEPTION="${CHAT_EXCEPTION:-}"
   bash "$SCRIPT_DIR/build-agent-factory-lambdas.sh"
 
   # Agent factory infra runs directly — no CodeBuild needed.
@@ -1771,6 +1849,7 @@ enable_github_apps       = ${_GH_APPS_EXIST}
 enable_agent_context_rbac = ${_AC_NS_EXISTS}
 seed_agent_registry      = ${_SEED_REGISTRY}
 gateway_deployed         = true
+chat_model_policy_enabled = ${CHAT_MODEL_POLICY_ENABLED:-false}
 EOF
   else
     FACTORY_VAR_FILE="$UPGRADE_RUN_DIR/agent-factory.tfvars.json"
@@ -1785,11 +1864,20 @@ EOF
       kubectl get "${kind/_/}" adp-runtime-verifier -n adp-gateway \
       -- -var-file="$FACTORY_ADOPT_VAR_FILE"
   done
-  # Publish the unavailable-chat ingress before retiring the old identity. The
-  # helper preserves only observed grants, and never starts delegated chat.
+  # Publish the chat ingress before retiring the old identity. The helper
+  # preserves only observed grants. In `delegated` mode the ingest Lambda is
+  # applied with the model policy enabled (the delegated ScaledJob requires it)
+  # and the helper runs with --delegated so the supervisor ScaledJob that reuses
+  # the legacy name is recognised instead of deleted; otherwise it never starts
+  # delegated chat.
   export ADP_CHAT_RETIREMENT_DIR="${UPGRADE_RUN_DIR:-$(mktemp -d)}"
   CHAT_RETIREMENT_ARGS=(--directory "$ADP_CHAT_RETIREMENT_DIR" --account "$ACCOUNT_ID"
     --region "$AWS_REGION" --environment "$ENVIRONMENT")
+  CHAT_POLICY_ARGS=()
+  if [ "$CHAT_MODE" = delegated ]; then
+    CHAT_RETIREMENT_ARGS+=(--delegated)
+    CHAT_POLICY_ARGS=(-var=chat_model_policy_enabled=true)
+  fi
   python3 "$SCRIPT_DIR/upgrade-chat.py" prepare "${CHAT_RETIREMENT_ARGS[@]}"
   CHAT_RETAIN_VARS="$ADP_CHAT_RETIREMENT_DIR/chat-retirement.tfvars.json"
   if [ "$UPDATE_MODE" = true ]; then
@@ -1831,32 +1919,163 @@ Path(sys.argv[2]).write_text(json.dumps({
 }))
 PY
           terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" \
-            -var-file="$INTAKE_CUTOVER" -var-file="$CHAT_RETAIN_VARS"
+            -var-file="$INTAKE_CUTOVER" -var-file="$CHAT_RETAIN_VARS" "${CHAT_POLICY_ARGS[@]}"
         fi
         ;;
       false) ;;
       *) fail "Invalid effective agent-factory intake policy mode: $INTAKE_MANAGED" ;;
     esac
-    terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var-file="$CHAT_RETAIN_VARS"
+    terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var-file="$CHAT_RETAIN_VARS" "${CHAT_POLICY_ARGS[@]}"
   else
-    terraform apply -var-file=terraform.tfvars -var-file="$CHAT_RETAIN_VARS" -auto-approve
+    terraform apply -var-file=terraform.tfvars -var-file="$CHAT_RETAIN_VARS" "${CHAT_POLICY_ARGS[@]}" -auto-approve
   fi
-  python3 "$SCRIPT_DIR/upgrade-chat.py" drain "${CHAT_RETIREMENT_ARGS[@]}"
-  # Install the stronger denial while retaining all existing policies. The
-  # retirement gate requires it to be observed as a no-op in the removal plan.
-  if [ "$UPDATE_MODE" = true ]; then
-    terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var-file="$CHAT_RETAIN_VARS" \
-      -var=chat_legacy_upgrade_deny_ready=true
-  else
-    terraform apply -var-file=terraform.tfvars -var-file="$CHAT_RETAIN_VARS" \
-      -var=chat_legacy_upgrade_deny_ready=true -auto-approve
+
+  if [ "$CHAT_MODE" = delegated ]; then
+    # ------------------------------------------------------------------------
+    # Step 10c (delegated): activate delegated chat BEFORE retiring the legacy
+    # worker, so the environment is never left without chat (#7899 AC-01/AC-03).
+    # Both chat images are built, the sandbox gateway TLS endpoint is provisioned
+    # (apply-chat-tls.sh), the Crew pod controls and the supervisor/sandbox
+    # ScaledJob are applied (deploy-chat-scaledjob.sh), and the ScaledJob must be
+    # Ready with the supervisor service account before `drain --delegated` runs.
+    # ------------------------------------------------------------------------
+    step "Step 10c/11: Delegated chat rollout (qualification/exception record: $CHAT_EXCEPTION)"
+    if [ "$LOCAL_MODE" = true ] && docker info &>/dev/null 2>&1; then
+      SOURCE_SHA="$SOURCE_SHA" REGISTRY="$REGISTRY" AWS_REGION="$AWS_REGION" \
+        bash "$ROOT_DIR/platform/scripts/publish-local-image.sh" adp-chat-agent
+      # The restricted sandbox variant is published next to the supervisor image
+      # (CodeBuild's bs-chat-agent.yml does both; local Docker needs the second step).
+      (cd "$ROOT_DIR" && ADP_SOURCE_SHA="$SOURCE_SHA" REGISTRY="$REGISTRY" AWS_REGION="$AWS_REGION" \
+        bash modules/agent-factory/agent/scripts/publish-chat-sandbox-image.sh)
+    else
+      run_codebuild "adp-${ENVIRONMENT}-chat-agent" "codebuild/bs-chat-agent.yml" adp-chat-agent
+    fi
+    SUPERVISOR_IMAGE=$(python3 "$ROOT_DIR/platform/scripts/resolve-ecr-image.py" \
+      "${ADP_RELEASE_CHAT_AGENT_IMAGE:-$REGISTRY/adp-chat-agent:$IMAGE_TAG}") \
+      || fail "Chat supervisor release digest could not be verified"
+    SANDBOX_IMAGE=$(python3 "$ROOT_DIR/platform/scripts/resolve-ecr-image.py" \
+      "${ADP_RELEASE_CHAT_SANDBOX_IMAGE:-$REGISTRY/adp-chat-agent:sandbox-$IMAGE_TAG}") \
+      || fail "Chat sandbox release digest could not be verified"
+    [ "$SUPERVISOR_IMAGE" != "$SANDBOX_IMAGE" ] || fail "Supervisor and sandbox images must be distinct digests"
+    CHAT_IMAGE="$SUPERVISOR_IMAGE"
+    _chat_ssm() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text --region "$AWS_REGION" 2>/dev/null || echo ""; }
+    # The supervisor talks to the ordinary gateway: scheme + host of the frontend
+    # URL this script already publishes (Step 4), never the restricted listener.
+    GATEWAY_HTTPS_ORIGIN=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/frontend-url")
+    [ -n "$GATEWAY_HTTPS_ORIGIN" ] && [ "$GATEWAY_HTTPS_ORIGIN" != "None" ] || GATEWAY_HTTPS_ORIGIN="${FRONTEND_URL:-}"
+    GATEWAY_HTTPS_ORIGIN=$(python3 -c 'import sys
+from urllib.parse import urlsplit
+u = urlsplit(sys.argv[1])
+ok = u.scheme == "https" and bool(u.hostname) and not u.username and not u.password
+print(f"https://{u.netloc}" if ok else "")' "$GATEWAY_HTTPS_ORIGIN")
+    [ -n "$GATEWAY_HTTPS_ORIGIN" ] || fail "Delegated chat needs an HTTPS frontend origin in SSM /adp/${ENVIRONMENT}/gateway/frontend-url"
+    ADP_CREW_DASHBOARD_ORIGIN=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/crew-dashboard-origin")
+    [ "$ADP_CREW_DASHBOARD_ORIGIN" != "None" ] || ADP_CREW_DASHBOARD_ORIGIN=""
+    ADP_CREW_S3_INTERFACE_IP=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/crew-s3-interface-ip")
+    [ "$ADP_CREW_S3_INTERFACE_IP" != "None" ] || ADP_CREW_S3_INTERFACE_IP=""
+    kubectl create namespace adp-gateway-agents --dry-run=client -o yaml | kubectl apply -f -
+    # Sandbox gateway TLS endpoint; idempotent, publishes the CA ConfigMap name to
+    # SSM /adp/<env>/gateway/chat-sandbox-ca-configmap and prints it.
+    CHAT_SANDBOX_CA_CONFIGMAP=$(bash "$SCRIPT_DIR/apply-chat-tls.sh" --env "$ENVIRONMENT" --region "$AWS_REGION") \
+      || fail "Chat sandbox gateway TLS endpoint could not be provisioned"
+    CHAT_SANDBOX_CA_CONFIGMAP="${CHAT_SANDBOX_CA_CONFIGMAP##*$'\n'}"
+    [[ "$CHAT_SANDBOX_CA_CONFIGMAP" =~ ^chat-sandbox-gateway-ca-[a-f0-9]{16}$ ]] \
+      || fail "apply-chat-tls.sh did not report the sandbox CA ConfigMap name"
+    ok "Sandbox gateway endpoint ready; CA ConfigMap $CHAT_SANDBOX_CA_CONFIGMAP"
+    # Publish the release identities the gateway verifies chat workloads against
+    # (src/agentauth/workload.py): the supervisor by ADP_CHAT_WORKER_IMAGE_DIGESTS +
+    # ADP_CHAT_WORKER_SERVICE_ACCOUNT, sandbox pods (adp-chat-sandbox) and Crew pods
+    # (adp-crew-pod) by image digest. The Crew pod template rendered by
+    # deploy-chat-scaledjob.sh runs the sandbox image, so both get its digest.
+    # These SSM parameters are seeded by gateway Terraform and script-owned here
+    # (lifecycle ignore_changes); Step 4 renders them on every later run.
+    SUPERVISOR_DIGEST="${SUPERVISOR_IMAGE##*@}"
+    SANDBOX_DIGEST="${SANDBOX_IMAGE##*@}"
+    for pair in \
+      "/adp/${ENVIRONMENT}/gateway/chat-authority-worker-images=$SUPERVISOR_DIGEST" \
+      "/adp/${ENVIRONMENT}/gateway/chat-sandbox-image-digests=$SANDBOX_DIGEST" \
+      "/adp/${ENVIRONMENT}/gateway/chat-crew-image-digests=$SANDBOX_DIGEST" \
+      "/adp/${ENVIRONMENT}/gateway/chat-worker-service-account=adp-chat-supervisor"; do
+      if [ "$(_chat_ssm "${pair%%=*}")" != "${pair#*=}" ]; then
+        aws ssm put-parameter --name "${pair%%=*}" --type String --value "${pair#*=}" \
+          --overwrite --region "$AWS_REGION" >/dev/null || fail "Cannot publish ${pair%%=*}"
+        ok "Published ${pair%%=*}=${pair#*=}"
+      fi
+    done
+    # The ordinary gateway needs the same public values now rather than at the next
+    # Step 4 render (parity: configmap.yaml placeholders), so the new supervisor,
+    # sandbox and Crew pods are admitted as soon as the ScaledJob is applied.
+    CHAT_CM_DESIRED=$(CA_NAME="$CHAT_SANDBOX_CA_CONFIGMAP" SUPERVISOR_DIGEST="$SUPERVISOR_DIGEST" \
+      SANDBOX_DIGEST="$SANDBOX_DIGEST" python3 -c 'import json, os
+print(json.dumps({
+    "ADP_CHAT_SANDBOX_CA_CONFIGMAP": os.environ["CA_NAME"],
+    "ADP_CHAT_DATA_URL": "https://chat-sandbox-gateway.adp-gateway.svc:8443",
+    "ADP_CHAT_WORKER_IMAGE_DIGESTS": os.environ["SUPERVISOR_DIGEST"],
+    "ADP_CHAT_WORKER_SERVICE_ACCOUNT": "adp-chat-supervisor",
+    "ADP_CHAT_SANDBOX_IMAGE_DIGESTS": os.environ["SANDBOX_DIGEST"],
+    "ADP_CHAT_CREW_IMAGE_DIGESTS": os.environ["SANDBOX_DIGEST"],
+}))')
+    if ! kubectl get configmap bedrockgateway-config -n adp-gateway -o json 2>/dev/null \
+        | CHAT_CM_DESIRED="$CHAT_CM_DESIRED" python3 -c 'import json, os, sys
+desired = json.loads(os.environ["CHAT_CM_DESIRED"])
+try:
+    data = json.load(sys.stdin).get("data", {})
+except ValueError:
+    data = {}
+sys.exit(0 if all(data.get(k) == v for k, v in desired.items()) else 1)'; then
+      kubectl patch configmap bedrockgateway-config -n adp-gateway --type merge --patch "{\"data\": $CHAT_CM_DESIRED}"
+      kubectl rollout restart deployment/bedrockgateway -n adp-gateway
+      wait_for_gateway_rollout || fail "Gateway rollout failed after publishing the delegated chat identities"
+      ok "Gateway reconfigured for delegated chat (CA ConfigMap, supervisor/sandbox/Crew digests)"
+    fi
+    # Reviewed Crew pod controls first (same set chat-agent-deploy.yml applies), then
+    # the supervisor/sandbox ScaledJob. deploy-chat-scaledjob.sh re-checks every
+    # precondition (model access, Terraform outputs, Service, CA ConfigMap).
+    ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" STATE_BUCKET="$STATE_BUCKET" \
+      ADP_CREW_S3_INTERFACE_IP="$ADP_CREW_S3_INTERFACE_IP" ADP_CHAT_CREW_CONTROLS_ONLY=true \
+      bash "$ROOT_DIR/modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh" \
+      || fail "Crew pod controls could not be applied"
+    ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" STATE_BUCKET="$STATE_BUCKET" \
+      SUPERVISOR_IMAGE="$SUPERVISOR_IMAGE" SANDBOX_IMAGE="$SANDBOX_IMAGE" \
+      GATEWAY_HTTPS_ORIGIN="$GATEWAY_HTTPS_ORIGIN" ADP_CREW_DASHBOARD_ORIGIN="$ADP_CREW_DASHBOARD_ORIGIN" \
+      ADP_CHAT_EXISTING_NAMESPACE_ONLY=true ADP_CHAT_MODEL_POLICY_ENABLED=true ADP_CHAT_CREW_CONTROLS_ONLY=false \
+      bash "$ROOT_DIR/modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh" \
+      || fail "Delegated chat ScaledJob rollout failed"
+    kubectl wait --for=condition=Ready scaledjob/chat-agent-worker -n adp-gateway-agents --timeout=300s \
+      || fail "Delegated chat ScaledJob is not ready"
+    DELEGATED_SA=$(kubectl get scaledjob chat-agent-worker -n adp-gateway-agents \
+      -o jsonpath='{.spec.jobTargetRef.template.spec.serviceAccountName}')
+    [ "$DELEGATED_SA" = adp-chat-supervisor ] \
+      || fail "ScaledJob chat-agent-worker is not the delegated supervisor (service account: ${DELEGATED_SA:-none})"
+    ok "Delegated chat ScaledJob is Ready; retiring the legacy credentialed worker"
   fi
-  if [ "$UPDATE_MODE" = true ]; then
-    terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var='chat_legacy_upgrade_policies={}'
-  else
-    terraform apply -var-file=terraform.tfvars -var='chat_legacy_upgrade_policies={}' -auto-approve
-  fi
-  python3 "$SCRIPT_DIR/upgrade-chat.py" verify "${CHAT_RETIREMENT_ARGS[@]}"
+
+  case "$CHAT_MODE" in
+    retire|delegated)
+      # Legacy retirement. With --delegated the helper leaves the supervisor
+      # ScaledJob (same name, service account adp-chat-supervisor) in place and
+      # only waits for credentialed adp-agent work to finish.
+      python3 "$SCRIPT_DIR/upgrade-chat.py" drain "${CHAT_RETIREMENT_ARGS[@]}"
+      # Install the stronger denial while retaining all existing policies. The
+      # retirement gate requires it to be observed as a no-op in the removal plan.
+      if [ "$UPDATE_MODE" = true ]; then
+        terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var-file="$CHAT_RETAIN_VARS" \
+          -var=chat_legacy_upgrade_deny_ready=true "${CHAT_POLICY_ARGS[@]}"
+      else
+        terraform apply -var-file=terraform.tfvars -var-file="$CHAT_RETAIN_VARS" \
+          -var=chat_legacy_upgrade_deny_ready=true "${CHAT_POLICY_ARGS[@]}" -auto-approve
+      fi
+      if [ "$UPDATE_MODE" = true ]; then
+        terraform_update_apply "agent-factory" "$FACTORY_VAR_FILE" -var='chat_legacy_upgrade_policies={}' "${CHAT_POLICY_ARGS[@]}"
+      else
+        terraform apply -var-file=terraform.tfvars -var='chat_legacy_upgrade_policies={}' "${CHAT_POLICY_ARGS[@]}" -auto-approve
+      fi
+      python3 "$SCRIPT_DIR/upgrade-chat.py" verify "${CHAT_RETIREMENT_ARGS[@]}"
+      ;;
+    keep-legacy)
+      warn "Chat mode keep-legacy: the legacy credentialed chat worker (ScaledJob chat-agent-worker, service account adp-agent) and its IAM grants remain in place; no drain or verification ran"
+      ;;
+  esac
 
   if [ "$DEPLOY_GATEWAY" = true ] && [ "$ENVIRONMENT" = "dev" ]; then
     COGNITO_PENTEST_CLIENT_ID=$(terraform output -raw pentest_actor_client_id 2>/dev/null || echo "")
@@ -1918,22 +2137,33 @@ PY
     warn "Store GitHub App creds in Secrets Manager (see modules/agent-factory/SETUP-GUIDE.md)"
   fi
 
-  # Cache the release image without launching the retired credentialed worker.
-  # Delegated chat activation requires its separate qualification (#6937).
-  step "Step 10c/11: Cache chat release image (chat disabled pending qualification)"
-  if [ "$LOCAL_MODE" = true ] && docker info &>/dev/null 2>&1; then
-    SOURCE_SHA="$SOURCE_SHA" REGISTRY="$REGISTRY" AWS_REGION="$AWS_REGION" \
-      bash "$ROOT_DIR/platform/scripts/publish-local-image.sh" adp-chat-agent
+  if [ "$CHAT_MODE" = delegated ]; then
+    # Images were built and the ScaledJob applied before retirement (Step 10c above);
+    # keep the node cache warm for the supervisor image.
+    step "Step 10c/11: Cache delegated chat supervisor image"
   else
-    run_codebuild "adp-${ENVIRONMENT}-chat-agent" "codebuild/bs-chat-agent.yml" adp-chat-agent
+    # Cache the release image without launching the retired credentialed worker.
+    # Delegated chat activation requires its separate qualification (#6937) and
+    # `--chat delegated` with a recorded exception.
+    step "Step 10c/11: Cache chat release image (delegated chat not selected)"
+    if [ "$LOCAL_MODE" = true ] && docker info &>/dev/null 2>&1; then
+      SOURCE_SHA="$SOURCE_SHA" REGISTRY="$REGISTRY" AWS_REGION="$AWS_REGION" \
+        bash "$ROOT_DIR/platform/scripts/publish-local-image.sh" adp-chat-agent
+    else
+      run_codebuild "adp-${ENVIRONMENT}-chat-agent" "codebuild/bs-chat-agent.yml" adp-chat-agent
+    fi
+    CHAT_IMAGE=$(python3 "$ROOT_DIR/platform/scripts/resolve-ecr-image.py" \
+      "${ADP_RELEASE_CHAT_AGENT_IMAGE:-$REGISTRY/adp-chat-agent:$IMAGE_TAG}") \
+      || fail "Chat agent release digest could not be verified"
   fi
-  CHAT_IMAGE=$(python3 "$ROOT_DIR/platform/scripts/resolve-ecr-image.py" \
-    "${ADP_RELEASE_CHAT_AGENT_IMAGE:-$REGISTRY/adp-chat-agent:$IMAGE_TAG}") \
-    || fail "Chat agent release digest could not be verified"
   sed -e "s|REPLACE_WITH_AGENT_IMAGE|${CHAT_IMAGE}|g" \
     "$ROOT_DIR/modules/agent-factory/agent/k8s/image-prepull-daemonset.yaml" | kubectl apply -f -
   kubectl rollout status daemonset/chat-agent-image-prepull -n adp-gateway-agents --timeout=600s
-  ok "Chat image cached; legacy worker retired and delegated chat remains disabled"
+  case "$CHAT_MODE" in
+    delegated) ok "Delegated chat is live (supervisor $SUPERVISOR_IMAGE, sandbox $SANDBOX_IMAGE); legacy worker retired. Exception record: $CHAT_EXCEPTION" ;;
+    keep-legacy) warn "Chat image cached; the legacy credentialed chat worker remains running (keep-legacy)" ;;
+    retire) ok "Chat image cached; legacy worker retired and delegated chat remains disabled" ;;
+  esac
 else
   step "Step 10/11: Skipping agent-factory"
 fi

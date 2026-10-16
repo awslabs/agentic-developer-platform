@@ -93,6 +93,11 @@ while [[ $# -gt 0 ]]; do
     --local)         LOCAL_MODE=true; shift ;;
     --skip-agents)   SKIP_AGENTS=true; shift ;;
     --agent-factory-only) AGENT_FACTORY_ONLY=true; EXTRA_ARGS+=("$1"); shift ;;
+    # Chat rollout mode (#7899): retire (default) | delegated | keep-legacy;
+    # delegated requires the qualification/exception record reference.
+    --chat|--chat-exception)
+      [ "$#" -ge 2 ] && [ -n "$2" ] && [[ "$2" != -* ]] || { echo "$1 requires a value" >&2; exit 2; }
+      EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --dry-run)       DRY_RUN=true; shift ;;
     --anthropic-use-case)
       [ "$#" -ge 2 ] || { echo "--anthropic-use-case requires a JSON file" >&2; exit 2; }

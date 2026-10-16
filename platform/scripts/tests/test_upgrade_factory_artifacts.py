@@ -14,7 +14,8 @@ REGISTRY = "111122223333.dkr.ecr.us-east-1.amazonaws.com"
 
 class FactoryArtifactsTests(unittest.TestCase):
     def run_stage(self, package_exit=0, chat_exit=0, intake_managed=True,
-                  current_pentest_client="value"):
+                  current_pentest_client="value", chat_mode="retire", chat_exception="",
+                  sandbox_digest="b" * 64, scaledjob_service_account="adp-chat-supervisor"):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         start = source.index(
             'if [ "$DEPLOY_FACTORY" = true ]; then\n  step "Step 10/11:'
@@ -25,14 +26,31 @@ class FactoryArtifactsTests(unittest.TestCase):
 step() { :; }; ok() { :; }; warn() { :; }
 fail() { echo "$*" >&2; exit 1; }
 bash() {
+  case "$1" in
+    */apply-chat-tls.sh)
+      echo "tls env=${ENVIRONMENT} region=${AWS_REGION}" >> "$CALLS"
+      echo "chat-sandbox-gateway-ca-0123456789abcdef"; return 0 ;;
+    */deploy-chat-scaledjob.sh)
+      # Shell functions see the caller's variables; only the environment prefixed
+      # on the full-mode call is meaningful, so the controls-only call logs its mode.
+      if [ "${ADP_CHAT_CREW_CONTROLS_ONLY:-}" = true ]; then echo "scaledjob crew=true" >> "$CALLS"; else
+        echo "scaledjob crew=false policy=${ADP_CHAT_MODEL_POLICY_ENABLED:-} ns=${ADP_CHAT_EXISTING_NAMESPACE_ONLY:-} supervisor=${SUPERVISOR_IMAGE:-} sandbox=${SANDBOX_IMAGE:-} origin=${GATEWAY_HTTPS_ORIGIN:-} crew_origin=${ADP_CREW_DASHBOARD_ORIGIN:-}" >> "$CALLS"
+      fi
+      return 0 ;;
+  esac
   echo "script $(basename "$1") image=${AGENT_IMAGE:-}" >> "$CALLS"
   if [[ "$1" == */build-agent-factory-lambdas.sh ]]; then return "$PACKAGE_EXIT"; fi
 }
 python3() {
-  if [[ "$1" == */upgrade-chat.py ]]; then echo "chat $2" >> "$CALLS"; return 0; fi
+  if [[ "$1" == */upgrade-chat.py ]]; then
+    if [[ " $* " == *" --delegated "* ]]; then echo "chat $2 --delegated" >> "$CALLS"; else echo "chat $2" >> "$CALLS"; fi
+    return 0
+  fi
   command python3 "$@"
 }
-terraform_update_apply() { echo "plan $1" >> "$CALLS"; }
+terraform_update_apply() {
+  if [[ " $* " == *" -var=chat_model_policy_enabled=true "* ]]; then echo "plan $1 policy=true" >> "$CALLS"; else echo "plan $1" >> "$CALLS"; fi
+}
 tf_adopt_existing() { :; }
 terraform() {
   if [ "$1" = console ]; then echo "$INTAKE_MANAGED_TEST"; fi
@@ -41,10 +59,16 @@ terraform() {
 kubectl() {
   if [ "$1" = apply ]; then cat >/dev/null; fi
   if [ "$1" = get ]; then
-    if [ "$2" = configmap ]; then echo "$CURRENT_PENTEST_CLIENT_TEST";
+    if [[ "$*" == *ADP_CHAT_SANDBOX_CA_CONFIGMAP* ]]; then echo "";
+    elif [ "$2" = configmap ]; then echo "$CURRENT_PENTEST_CLIENT_TEST";
+    elif [ "$2 $3" = "scaledjob chat-agent-worker" ]; then echo "$SCALEDJOB_SA_TEST";
     else echo "${AGENT_IMAGE:-}"; fi
   fi
   if [ "$1 $2" = "rollout restart" ]; then echo "restart gateway" >> "$CALLS"; fi
+  if [ "$1" = patch ]; then
+    keys="$(echo "$*" | grep -o 'ADP_CHAT_[A-Z_]*' | sort -u | tr '\\n' ' ' | sed 's/ $//' || true)"
+    [ -z "$keys" ] || echo "patched $keys" >> "$CALLS"
+  fi
 }
 run_codebuild() {
   echo "build $1 tag=$IMAGE_TAG" >> "$CALLS"
@@ -60,6 +84,12 @@ run_codebuild() {
                 'echo \'{"PolicyNames":["adp-dev-policy-gateway-intake"]}\'; exit 0; fi\n'
                 'if [ "$1 $2" = "iam get-role-policy" ]; then '
                 'echo \'{"PolicyDocument":{"Version":"2012-10-17","Statement":[]}}\'; exit 0; fi\n'
+                'if [ "$1 $2" = "ssm put-parameter" ]; then echo "ssm-put $4=$8" >> "$CALLS"; exit 0; fi\n'
+                'if [ "$1 $2" = "ssm get-parameter" ]; then case "$*" in '
+                '*frontend-url*) echo "https://gateway.example.test/" ;; '
+                '*crew-dashboard-origin*) echo "https://crew.example.test" ;; '
+                '*) echo "None" ;; esac; exit 0; fi\n'
+                'case "$*" in *imageTag=sandbox-*) printf "sha256:%s\\n" "' + sandbox_digest + '"; exit 0 ;; esac\n'
                 'printf "sha256:%s\\n" "' + "a" * 64 + '"\n'
             )
             binary.chmod(0o755)
@@ -83,6 +113,9 @@ run_codebuild() {
                 CHAT_EXIT=str(chat_exit),
                 INTAKE_MANAGED_TEST=str(intake_managed).lower(),
                 CURRENT_PENTEST_CLIENT_TEST=current_pentest_client,
+                CHAT_MODE=chat_mode,
+                CHAT_EXCEPTION=chat_exception,
+                SCALEDJOB_SA_TEST=scaledjob_service_account,
                 PATH=tmp + os.pathsep + os.environ["PATH"],
             )
             result = subprocess.run(
@@ -132,6 +165,77 @@ run_codebuild() {
         result, calls = self.run_stage(chat_exit=44)
         self.assertEqual(result.returncode, 44)
         self.assertFalse(any("deploy-chat-scaledjob.sh" in line for line in calls))
+
+    def test_retire_and_keep_legacy_never_touch_delegated_chat(self):
+        for mode in ("retire", "keep-legacy"):
+            with self.subTest(mode=mode):
+                result, calls = self.run_stage(chat_mode=mode)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(any(line.startswith(("tls", "scaledjob")) for line in calls))
+                self.assertFalse(any("policy=true" in line for line in calls))
+                self.assertFalse(any("--delegated" in line for line in calls))
+
+    def test_keep_legacy_skips_drain_denial_removal_and_verification(self):
+        result, calls = self.run_stage(chat_mode="keep-legacy")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            calls,
+            [
+                "script build-agent-factory-lambdas.sh image=",
+                "chat prepare",
+                "plan agent-factory",
+                "plan agent-factory",
+                f"build adp-dev-agent-gateway tag={SHA}",
+                f"build adp-dev-chat-agent tag={SHA}",
+            ],
+        )
+
+    def test_delegated_mode_activates_the_supervisor_before_retiring_legacy_work(self):
+        result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        supervisor = f"{REGISTRY}/adp-chat-agent@{DIGEST}"
+        sandbox = f"{REGISTRY}/adp-chat-agent@sha256:{'b' * 64}"
+        self.assertEqual(
+            calls,
+            [
+                "script build-agent-factory-lambdas.sh image=",
+                "chat prepare --delegated",
+                "plan agent-factory policy=true",
+                "plan agent-factory policy=true",
+                f"build adp-dev-chat-agent tag={SHA}",
+                "tls env=dev region=us-east-1",
+                f"ssm-put /adp/dev/gateway/chat-authority-worker-images={DIGEST}",
+                f"ssm-put /adp/dev/gateway/chat-sandbox-image-digests=sha256:{'b' * 64}",
+                f"ssm-put /adp/dev/gateway/chat-crew-image-digests=sha256:{'b' * 64}",
+                "ssm-put /adp/dev/gateway/chat-worker-service-account=adp-chat-supervisor",
+                "patched ADP_CHAT_CREW_IMAGE_DIGESTS ADP_CHAT_DATA_URL ADP_CHAT_SANDBOX_CA_CONFIGMAP "
+                "ADP_CHAT_SANDBOX_IMAGE_DIGESTS ADP_CHAT_WORKER_IMAGE_DIGESTS ADP_CHAT_WORKER_SERVICE_ACCOUNT",
+                "restart gateway",
+                "scaledjob crew=true",
+                "scaledjob crew=false policy=true ns=true "
+                f"supervisor={supervisor} sandbox={sandbox} "
+                "origin=https://gateway.example.test crew_origin=https://crew.example.test",
+                "chat drain --delegated",
+                "plan agent-factory policy=true",
+                "plan agent-factory policy=true",
+                "chat verify --delegated",
+                f"build adp-dev-agent-gateway tag={SHA}",
+            ],
+        )
+
+    def test_delegated_mode_refuses_identical_supervisor_and_sandbox_digests(self):
+        result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1",
+                                       sandbox_digest="a" * 64)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("distinct", result.stderr)
+        self.assertFalse(any(line.startswith(("tls", "scaledjob", "chat drain")) for line in calls))
+
+    def test_delegated_mode_stops_before_retirement_when_the_scaledjob_is_not_delegated(self):
+        result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1",
+                                       scaledjob_service_account="adp-agent")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not the delegated supervisor", result.stderr)
+        self.assertFalse(any(line.startswith("chat drain") for line in calls))
 
 
 if __name__ == "__main__":

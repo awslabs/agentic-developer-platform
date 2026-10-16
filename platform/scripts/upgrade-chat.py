@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Ordered retirement of the legacy chat worker; never activate delegated chat."""
+"""Ordered retirement of the legacy chat worker.
+
+Without ``--delegated`` this helper never activates delegated chat: the ingress must
+already publish unavailable chat and the ScaledJob is removed. With ``--delegated``
+(deploy-all.sh ``--chat delegated``) the supervisor ScaledJob applied by
+deploy-chat-scaledjob.sh reuses the legacy name with service account
+``adp-chat-supervisor``; it is left in place and only credentialed ``adp-agent``
+work has to finish before the legacy grants are retired.
+"""
 
 import argparse
 import base64
@@ -15,6 +23,8 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = "adp-gateway-agents"
 NAME = "chat-agent-worker"
+LEGACY_SERVICE_ACCOUNT = "adp-agent"
+DELEGATED_SERVICE_ACCOUNT = "adp-chat-supervisor"
 LEGACY = {
     key: "chat-" + key
     for key in (
@@ -214,7 +224,22 @@ def prepare(session, directory, account, region, environment):
     )
 
 
-def require_ingress(session, environment, package=None):
+def scaledjob_service_account(scaled):
+    return (
+        (scaled or {})
+        .get("spec", {})
+        .get("jobTargetRef", {})
+        .get("template", {})
+        .get("spec", {})
+        .get("serviceAccountName")
+    )
+
+
+def is_delegated_scaledjob(scaled):
+    return scaledjob_service_account(scaled) == DELEGATED_SERVICE_ACCOUNT
+
+
+def require_ingress(session, environment, package=None, delegated=False):
     live = session.client("lambda").get_function_configuration(
         FunctionName=f"adp-{environment}-agent-gateway-ingest"
     )
@@ -231,10 +256,12 @@ def require_ingress(session, environment, package=None):
         or live["LastUpdateStatus"] != "Successful"
         or live["CodeSha256"] != expected
         or env.get("ADP_CHAT_LEGACY_RETIRED") != "true"
-        or env.get("ADP_CHAT_MODEL_POLICY_ENABLED") != "false"
+        or env.get("ADP_CHAT_MODEL_POLICY_ENABLED") != ("true" if delegated else "false")
     ):
         raise ValueError(
-            "Unavailable-chat ingress must be deployed before legacy retirement; delegated activation is separate"
+            "Delegated-chat ingress (model policy enabled) must be deployed before legacy retirement"
+            if delegated
+            else "Unavailable-chat ingress must be deployed before legacy retirement; delegated activation is separate"
         )
     return expected
 
@@ -257,12 +284,22 @@ def queue_empty(session, account, region, environment):
         )
 
 
-def drain(session, directory, account, region, environment):
-    expected = require_ingress(session, environment)
-    queue_empty(session, account, region, environment)
+def drain(session, directory, account, region, environment, delegated=False):
+    expected = require_ingress(session, environment, delegated=delegated)
+    # The delegated supervisor shares the FIFO queue and must keep consuming it;
+    # only the legacy identity's own jobs have to finish before its grants go.
+    if not delegated:
+        queue_empty(session, account, region, environment)
     scaled = kube(
         "get", "scaledjob", NAME, "-n", NAMESPACE, "--ignore-not-found", "-o", "json"
     )
+    if scaled and delegated and is_delegated_scaledjob(scaled):
+        print("Delegated chat ScaledJob is active; retiring only legacy work", flush=True)
+        scaled = None
+    elif scaled and delegated:
+        raise ValueError(
+            "Delegated chat ScaledJob must be applied and Ready before legacy retirement"
+        )
     if scaled:
         # Pause only admission; running jobs finish without deletion.
         patch = {
@@ -305,8 +342,9 @@ def drain(session, directory, account, region, environment):
         time.sleep(15)
     # SQS counters are approximate. Require a second empty observation after
     # quiescing, and do not delete/purge/receive any queued message.
-    time.sleep(60)
-    queue_empty(session, account, region, environment)
+    if not delegated:
+        time.sleep(60)
+        queue_empty(session, account, region, environment)
     if work_remaining():
         raise ValueError("Legacy chat work appeared during retirement")
     if scaled:
@@ -408,15 +446,19 @@ def permitted_deletion(resource, plan, account, receipt):
     )
 
 
-def verify(session, account, region, environment, package=None):
-    require_ingress(session, environment, package)
-    if kube(
+def verify(session, account, region, environment, package=None, delegated=False):
+    require_ingress(session, environment, package, delegated=delegated)
+    scaled = kube(
         "get", "scaledjob", NAME, "-n", NAMESPACE, "--ignore-not-found", "-o", "json"
-    ):
+    )
+    if scaled and not (delegated and is_delegated_scaledjob(scaled)):
         raise ValueError("Retired chat ScaledJob still exists")
+    if delegated and not scaled:
+        raise ValueError("Delegated chat ScaledJob is missing")
     if work_remaining():
         raise ValueError("Retired chat identity still has running pods")
-    queue_empty(session, account, region, environment)
+    if not delegated:
+        queue_empty(session, account, region, environment)
     iam = session.client("iam")
     role = f"adp-{environment}-chat-worker-role"
     if set(iam.list_role_policies(RoleName=role)["PolicyNames"]) != CURRENT:
@@ -428,6 +470,8 @@ def verify(session, account, region, environment, package=None):
     )["PolicyDocument"]
     if not retirement_denial(document):
         raise ValueError("Retired chat authority denial is incomplete")
+    if delegated:
+        return {"status": "delegated", "reason": "legacy_grants_retired_supervisor_active"}
     return {"status": "retired", "reason": "delegated_chat_pending_qualification_6937"}
 
 
@@ -438,11 +482,18 @@ if __name__ == "__main__":
     parser.add_argument("--account", required=True)
     parser.add_argument("--region", required=True)
     parser.add_argument("--environment", required=True)
+    parser.add_argument(
+        "--delegated",
+        action="store_true",
+        help="the delegated supervisor ScaledJob is applied; retire only legacy work",
+    )
     args = parser.parse_args()
     session = identity(args.account, args.region, args.environment)
     if args.phase == "verify":
-        print(json.dumps(verify(session, args.account, args.region, args.environment)))
+        print(json.dumps(verify(session, args.account, args.region, args.environment,
+                                delegated=args.delegated)))
+    elif args.phase == "drain":
+        drain(session, args.directory, args.account, args.region, args.environment,
+              delegated=args.delegated)
     else:
-        globals()[args.phase](
-            session, args.directory, args.account, args.region, args.environment
-        )
+        prepare(session, args.directory, args.account, args.region, args.environment)

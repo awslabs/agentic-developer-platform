@@ -126,6 +126,28 @@ For a direct source upgrade, retain its reviewed target-specific configuration:
 See [advanced upgrades](platform_upgrades.md) for module scope, retained inputs,
 plan gates and recovery. Do not rerun manual phases after a successful full install.
 
+### Chat mode
+
+Step 10 decides what happens to Chief-of-Staff chat (`--chat`, or
+`ADP_CHAT_MODE`; passed through by `deploy.sh`). The default, `--chat retire`,
+is today's behaviour: the legacy credentialed `chat-agent-worker` is drained and
+removed and chat becomes unavailable. `--chat keep-legacy` leaves that worker
+running and skips every retirement step (the journal records that a credentialed
+worker remains). `--chat delegated --chat-exception <record>` deploys delegated
+chat (supervisor + sandbox ScaledJob with Kiro Crew in the sandbox image) with
+no GitHub Actions environment: both images are built, the sandbox gateway TLS
+endpoint is provisioned (`platform/scripts/apply-chat-tls.sh`; a dev-only
+issuer is generated into Secrets Manager `adp/<env>/chat-sandbox-gateway/issuer`
+when none exists), the ScaledJob and Crew controls are applied, and the legacy
+worker is retired only after the delegated ScaledJob is Ready. Delegated chat is
+gated on the #6937 qualification, so the record reference is mandatory and is
+written to the deployment journal; the run refuses before any build without it.
+
+```bash
+./deploy.sh --aws-profile customer --env dev --region us-east-1 --update \
+  --chat delegated --chat-exception "#6937 evidence <id>"
+```
+
 ## 3. Sign in and connect GitHub
 
 Full deployment includes the gateway, frontend, broker, first administrator,

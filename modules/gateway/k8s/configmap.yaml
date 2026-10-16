@@ -506,4 +506,23 @@ data:
   ADP_ARC_MODEL_BINDINGS: "__ADP_ARC_MODEL_BINDINGS__"
   ADP_CHAT_WORKER_IMAGE_DIGESTS: "__ADP_CHAT_WORKER_IMAGE_DIGESTS__"
   ADP_CHAT_WORKER_NAMESPACE: "adp-gateway-agents"
-  ADP_CHAT_WORKER_SERVICE_ACCOUNT: "adp-agent"
+  # Chat workload identities verified by src/agentauth/workload.py (#7899). The
+  # worker service account is adp-agent for the legacy credentialed worker and
+  # adp-chat-supervisor once `deploy-all.sh --chat delegated` publishes the
+  # delegated release; sandbox (adp-chat-sandbox) and Crew (adp-crew-pod) pods are
+  # admitted only with these pinned digests. All three come from script-owned SSM
+  # parameters /adp/<env>/gateway/chat-{worker-service-account,sandbox-image-digests,
+  # crew-image-digests}; empty digests refuse the corresponding pods.
+  ADP_CHAT_WORKER_SERVICE_ACCOUNT: "__ADP_CHAT_WORKER_SERVICE_ACCOUNT__"
+  ADP_CHAT_SANDBOX_IMAGE_DIGESTS: "__ADP_CHAT_SANDBOX_IMAGE_DIGESTS__"
+  ADP_CHAT_CREW_IMAGE_DIGESTS: "__ADP_CHAT_CREW_IMAGE_DIGESTS__"
+
+  # Delegated chat sandbox transport (modules/agent-factory/infra/chat-sandbox-tls.md).
+  # The supervisor admission/exit workload checks compare sandbox pods against
+  # these two public values. platform/scripts/apply-chat-tls.sh publishes the CA
+  # ConfigMap name to SSM /adp/<env>/gateway/chat-sandbox-ca-configmap
+  # (deploy-all.sh --chat delegated); both renderers read it from there. Empty
+  # means delegated chat is not provisioned and sandbox pods are refused. When
+  # the name is set, the URL is the fixed in-cluster listener.
+  ADP_CHAT_DATA_URL: "__ADP_CHAT_DATA_URL__"
+  ADP_CHAT_SANDBOX_CA_CONFIGMAP: "__ADP_CHAT_SANDBOX_CA_CONFIGMAP__"
