@@ -71,3 +71,47 @@ def test_cost_index_upgrade_recovery_and_rollback(pg_url):
             assert cursor.fetchall() == expected
     finally:
         connection.close()
+
+
+@pytest.mark.parametrize("transaction", ["writer", "snapshot"])
+def test_concurrent_index_waits_for_short_lived_transaction(pg_url, transaction):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    upgrade(pg_url, "104_decision_display_projection")
+    writer = psycopg2.connect(pg_url)
+    observer = psycopg2.connect(pg_url)
+    observer.autocommit = True
+    try:
+        with writer.cursor() as cursor:
+            if transaction == "writer":
+                cursor.execute("LOCK TABLE usage_logs IN ROW EXCLUSIVE MODE")
+            else:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                cursor.execute("SELECT count(*) FROM usage_logs")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            migration = pool.submit(upgrade, pg_url, "105_flow_cost_covering")
+            try:
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    with observer.cursor() as cursor:
+                        cursor.execute("SELECT count(*) FROM pg_stat_progress_create_index WHERE relid='usage_logs'::regclass")
+                        if cursor.fetchone()[0]:
+                            break
+                    if migration.done():
+                        migration.result()
+                        pytest.fail("Migration completed before transaction released its snapshot/lock")
+                    time.sleep(0.05)
+                else:
+                    pytest.fail("Concurrent index did not start within the fixture deadline")
+                time.sleep(1.5)
+                assert not migration.done(), "A normal short-lived transaction must not abort the index migration"
+            finally:
+                writer.rollback()
+            migration.result(timeout=30)
+        with observer.cursor() as cursor:
+            cursor.execute("SELECT indisvalid FROM pg_index WHERE indexrelid=to_regclass(%s)", (INDEX,))
+            assert cursor.fetchone() == (True,)
+    finally:
+        writer.close()
+        observer.close()
