@@ -175,7 +175,12 @@ test('owner claim fixture rejects foreign label, foreign claim and helper write 
   const rules: string = helper.spec.validations.map((rule: any) => rule.expression).join(' ');
   expect(rules).toContain('v.persistentVolumeClaim.readOnly == true');
   expect(rules).toContain("m.mountPath == '/mnt/crew' && m.readOnly == true");
-  expect(rules).toContain("'adp.io/owner-key': object.metadata.labels['adp.io/owner-key']");
+  // The apiserver compiles CEL with homogeneous aggregate literals, so the owner key must be
+  // compared field by field rather than inside a map literal next to a string constant.
+  expect(rules).toContain("t.labelSelector.matchLabels['adp.io/owner-key'] == object.metadata.labels['adp.io/owner-key']");
+  expect(rules).toContain("t.labelSelector.matchLabels['adp.io/crew-pod'] == 'true'");
+  expect(rules).toContain('size(t.labelSelector.matchLabels) == 2');
+  expect(rules).not.toContain("{'adp.io/crew-pod'");
   expect(rules).toContain("topologyKey == 'kubernetes.io/hostname'");
 });
 

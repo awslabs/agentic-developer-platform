@@ -59,11 +59,15 @@ spec:
         !has(object.spec.affinity.nodeAffinity) && !has(object.spec.affinity.podAntiAffinity) &&
         !has(object.spec.affinity.podAffinity.preferredDuringSchedulingIgnoredDuringExecution) &&
         size(object.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution) == 1 &&
-        object.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].topologyKey == 'kubernetes.io/hostname' &&
-        object.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].labelSelector.matchLabels ==
-          {'adp.io/crew-pod': 'true', 'adp.io/owner-key': object.metadata.labels['adp.io/owner-key']} &&
-        !has(object.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].namespaces) &&
-        !has(object.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution[0].namespaceSelector)
+        object.spec.affinity.podAffinity.requiredDuringSchedulingIgnoredDuringExecution.all(t,
+          t.topologyKey == 'kubernetes.io/hostname' &&
+          has(t.labelSelector) && has(t.labelSelector.matchLabels) && !has(t.labelSelector.matchExpressions) &&
+          size(t.labelSelector.matchLabels) == 2 &&
+          'adp.io/crew-pod' in t.labelSelector.matchLabels &&
+          t.labelSelector.matchLabels['adp.io/crew-pod'] == 'true' &&
+          'adp.io/owner-key' in t.labelSelector.matchLabels &&
+          t.labelSelector.matchLabels['adp.io/owner-key'] == object.metadata.labels['adp.io/owner-key'] &&
+          !has(t.namespaces) && !has(t.namespaceSelector))
       message: Helper must share the owner Crew pod's node for the EBS volume
     - expression: >-
         size(object.spec.volumes) == 4 &&
