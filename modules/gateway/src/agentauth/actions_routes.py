@@ -128,7 +128,8 @@ async def _authority(request: Request, runtime: AgentRuntime, *, mutate: bool):
 
 
 async def _definition(
-    provider, binding, *, workflow: str, revision: str, branch: str, token: str, observing_push: bool = False, head: str | None = None
+    provider, binding, *, workflow: str, revision: str, branch: str, token: str,
+    observing_push: bool = False, head: str | None = None, for_dispatch: bool = True
 ):
     """Dispatch defaults of the pinned workflow definition, verified byte-identical at a second ref.
 
@@ -170,7 +171,7 @@ async def _definition(
         inputs = dispatch.get("inputs", {}) if isinstance(dispatch, dict) else {}
         if not isinstance(inputs, dict):
             raise OperationRefusedError("workflow inputs are invalid")
-        if "adp_approved_revision" in inputs and not observing_push:
+        if "adp_approved_revision" in inputs and for_dispatch and not observing_push:
             raise OperationRefusedError("human_approval_input")
         if not observing_push and not {"adp_correlation", "adp_source_revision", "adp_definition_revision"} <= inputs.keys():
             raise OperationRefusedError("correlated workflow inputs are unavailable")
@@ -502,6 +503,9 @@ async def _capture_correlated_run(request, runtime, *, execution, binding, raw, 
         token=token,
         observing_push=raw.get("event") == "push",
         head=head,
+        # A successful, correlated run is observed after operator deployment.
+        # Approval inputs still refuse every worker dispatch/manual rerun.
+        for_dispatch=False,
     )
     transport = await _evidence_transport(provider, binding, workflow=workflow, revision=pins["definition_revision"], token=token)
     reference = None
