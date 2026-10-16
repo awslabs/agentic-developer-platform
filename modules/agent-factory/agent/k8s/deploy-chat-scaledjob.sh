@@ -104,13 +104,23 @@ items = [
 print(json.dumps({"apiVersion": "v1", "kind": "List", "items": items}))
 PYCODE
 
-kubectl apply -f "${SCRIPT_DIR}/chat-supervisor-pod-policy.yaml"
-kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-admission.yaml"
-kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-admission.yaml"
+if [[ "${ADP_CHAT_VERIFY_EXISTING_CONTROLS:-false}" == true ]]; then
+  python3 "${SCRIPT_DIR}/../../../../platform/scripts/verify-chat-release-controls.py" \
+    "${SCRIPT_DIR}/chat-supervisor-pod-policy.yaml" \
+    "${SCRIPT_DIR}/chat-sandbox-admission.yaml" \
+    "${SCRIPT_DIR}/chat-crew-pod-admission.yaml" \
+    "${SCRIPT_DIR}/chat-supervisor-rbac.yaml"
+else
+  kubectl apply -f "${SCRIPT_DIR}/chat-supervisor-pod-policy.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-admission.yaml"
+  kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-admission.yaml"
+fi
 kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-network-policy.yaml"
 kubectl apply -f "${SCRIPT_DIR}/chat-sandbox-gateway-egress.yaml"
 kubectl apply -f "${SCRIPT_DIR}/chat-crew-pod-dashboard-ingress.yaml"
-kubectl apply -f "${SCRIPT_DIR}/chat-supervisor-rbac.yaml"
+if [[ "${ADP_CHAT_VERIFY_EXISTING_CONTROLS:-false}" != true ]]; then
+  kubectl apply -f "${SCRIPT_DIR}/chat-supervisor-rbac.yaml"
+fi
 if kubectl get job adp-chat-supervisor-once -n "$NAMESPACE" -o json > "$WORK/existing.json" 2>/dev/null; then
   python3 - "$WORK/existing.json" <<'PYCODE'
 import json, sys
