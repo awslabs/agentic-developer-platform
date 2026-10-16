@@ -285,3 +285,22 @@ def test_runtime_hold_reasons_name_cluster_read_refusals():
     } <= RUNTIME_HOLD_REASONS
     assert "deployment_door_identity_probe_failed" not in RUNTIME_HOLD_REASONS  # a Door that does not enforce is a wrong runtime
     assert "deployment_runtime_mismatch" not in RUNTIME_HOLD_REASONS
+
+
+async def test_manual_rerun_rejects_approval_input_even_for_own_failed_run(broker):
+    provider, _calls = broker
+    provider.workflow += b"      adp_approved_revision:\n        default: ''\n"
+    provider.run = {
+        "path": ".github/workflows/deploy.yml",
+        "repository": {"id": 789},
+        "event": "workflow_dispatch",
+        "display_title": "ADP deployment run-1",
+        "head_sha": "b" * 40,
+        "head_branch": "main",
+        "conclusion": "failure",
+    }
+    with pytest.raises(HTTPException) as error:
+        await actions_routes._perform(None, None, workflow=None, run_id=12, inputs={})
+    assert error.value.status_code == 403
+    assert error.value.detail == "human_approval_input"
+    assert not any(method == "POST" for method, _path, _options in provider.requests)

@@ -1,5 +1,6 @@
 """Read-only Actions routes disclose only bounded data for the bound repository."""
 
+import base64
 import io
 import zipfile
 from types import SimpleNamespace
@@ -99,7 +100,8 @@ async def test_logs_return_only_masked_64kb_tail(read_broker):
     assert "gateway-only" not in str(result)
 
 
-async def test_correlated_success_context_is_recorded_only_after_revalidation(monkeypatch):
+@pytest.mark.parametrize("approval_input", [False, True])
+async def test_correlated_success_context_is_recorded_only_after_revalidation(monkeypatch, approval_input):
     from unittest.mock import AsyncMock
 
     from src.orchestration import operations_runtime_evidence, operations_workflow_evidence
@@ -142,8 +144,25 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
         correlation="run-1",
     )
     reauthorize = AsyncMock(return_value=(issued, binding, execution))
-    verify_definition = AsyncMock(return_value={"environment": "dev"})
-    provider = SimpleNamespace(context=AsyncMock(return_value=(context, 99, "f" * 64)))
+    workflow = (
+        b"on:\n  workflow_dispatch:\n    inputs:\n      environment:\n        default: dev\n"
+        b"      adp_correlation: {}\n      adp_source_revision: {}\n      adp_definition_revision: {}\n"
+    )
+    if approval_input:
+        workflow += b"      adp_approved_revision:\n        default: ''\n"
+    definition_response = SimpleNamespace(
+        json=lambda: {
+            "type": "file",
+            "encoding": "base64",
+            "size": len(workflow),
+            "content": base64.encodebytes(workflow).decode(),
+        }
+    )
+    verify_definition = AsyncMock(wraps=actions_routes._definition)
+    provider = SimpleNamespace(
+        context=AsyncMock(return_value=(context, 99, "f" * 64)),
+        request=AsyncMock(return_value=definition_response),
+    )
     recorded = AsyncMock(return_value="action-id")
     verified = AsyncMock(return_value="runtime-id")
     session = SimpleNamespace(commit=AsyncMock())
@@ -197,6 +216,7 @@ async def test_correlated_success_context_is_recorded_only_after_revalidation(mo
     await actions_routes._capture_correlated_run(None, None, execution=execution, binding=binding, raw=run, provider=provider)
     assert recorded.await_count == 3
     assert verify_definition.await_args.kwargs["observing_push"] is True
+    assert all(call.args[1] == "GET" for call in provider.request.await_args_list)
 
 
 async def test_repaired_push_requires_current_revision_and_push_provenance(monkeypatch):
