@@ -267,6 +267,12 @@ export interface GraphNode {
     reason: string | null;
     created_at: string;
   } | null;
+  /**
+   * When the node last changed state. For an `awaiting_gate` node this is when the
+   * engine presented the gate, which is what lets a second gate in a chain read as
+   * a *new* decision rather than the one just answered.
+   */
+  updated_at?: string | null;
   cost: CostFigure;
 }
 

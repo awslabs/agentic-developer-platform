@@ -349,6 +349,26 @@ describe('a flow card', () => {
     await waitFor(() => expect(screen.getByTestId('awaiting-you')).toHaveTextContent('1 waiting on you'));
   });
 
+  it('names the wave that holds the open gate, so consecutive gates read as different decisions', async () => {
+    mockListFlows.mockResolvedValue(
+      makeList({
+        flows: [
+          makeFlow({
+            status: 'awaiting_you',
+            awaiting_gate_count: 1,
+            waves: [
+              makeWave({ wave_ref: 'wave-1', title: 'Foundation', total: 2, done: 2 }),
+              makeWave({ wave_ref: 'wave-2', title: 'Qualification', total: 3, done: 1, display_counts: { queued: 1, in_progress: 0, gate: 1, stalled: 0, complete: 1 } }),
+            ],
+          }),
+        ],
+      })
+    );
+    renderFlowsList();
+
+    await waitFor(() => expect(screen.getByTestId('awaiting-you')).toHaveTextContent('1 waiting on you · Qualification'));
+  });
+
   it('shows both calls to action when a flow is stalled AND gated', async () => {
     // `status` is first-match-wins, so this flow reports only `attention_needed` —
     // and the gate still needs answering. Surfacing only the status would drop it.

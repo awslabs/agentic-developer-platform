@@ -239,6 +239,18 @@ describe('recording a decision', () => {
     await waitFor(() => expect(mockApprove).toHaveBeenCalledWith('node-1', 'looks right', hash, undefined));
   });
 
+  it('says since when the gate has waited, and that an answered gate stays closed even if the flow asks again', async () => {
+    const user = userEvent.setup();
+    renderControls({ ...makeNode('awaiting_gate'), updated_at: '2026-10-16T06:38:00Z' });
+
+    expect(screen.getByTestId('gate-waiting-since')).toHaveTextContent('Waiting for your decision since');
+    await waitFor(() => expect(screen.getByTestId('gate-approve')).toBeEnabled());
+    await user.click(screen.getByTestId('gate-approve'));
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Approval recorded at'));
+    expect(screen.getByRole('status')).toHaveTextContent('This gate is closed. If the flow asks for another decision, that is the next gate in the chain, not this one.');
+  });
+
   it('sends no actor_kind — attribution is the session\'s to decide, not the caller\'s', async () => {
     const user = userEvent.setup();
     renderControls(makeNode('awaiting_gate'));

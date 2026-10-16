@@ -332,6 +332,35 @@ describe('AC-3: current position, and stalled/halted distinguishable from runnin
     expect(screen.getByTestId('node-a')).not.toHaveAttribute('aria-current');
   });
 
+  it('names each open gate, its wave and when it was presented, so a chained gate is not mistaken for the one just answered', async () => {
+    mockGetFlowGraph.mockResolvedValue({
+      ...makeGraph(),
+      wave_metadata: [{ epic_ref: 'epic-1', wave_ref: 'wave-1', title: 'Qualification' }],
+      nodes: [
+        makeNode({ node_ref: 'g1', kind: 'gate', title: 'Authorize live readiness', state: 'passed', updated_at: '2026-10-16T06:38:00Z' }),
+        makeNode({ node_ref: 'g2', kind: 'gate', title: 'Deploy integrated review release', state: 'awaiting_gate', updated_at: '2026-10-16T06:38:30Z' }),
+      ],
+    });
+    renderGraph();
+
+    await waitFor(() => expect(screen.getByTestId('open-gates')).toBeInTheDocument());
+    expect(screen.getByText('One decision is waiting on you')).toBeInTheDocument();
+    const item = screen.getByTestId('open-gate-g2');
+    expect(item).toHaveTextContent('Deploy integrated review release');
+    expect(item).toHaveTextContent('Qualification');
+    expect(item).toHaveTextContent('presented at');
+    expect(item.querySelector('a')).toHaveAttribute('href', '#wave-body-epic-1-wave-1-heading');
+    expect(screen.queryByTestId('open-gate-g1')).not.toBeInTheDocument();
+  });
+
+  it('shows no decision banner when nothing waits on a human', async () => {
+    mockGetFlowGraph.mockResolvedValue({ ...makeGraph(), nodes: [makeNode({ node_ref: 'a', state: 'running' })] });
+    renderGraph();
+
+    await waitFor(() => expect(screen.getByTestId('epic-epic-1')).toBeInTheDocument());
+    expect(screen.queryByTestId('open-gates')).not.toBeInTheDocument();
+  });
+
   it('treats a gate-waiting node as the current position too', async () => {
     // A flow parked on a gate has its position AT that gate; an operator asking
     // "where are we" needs that answered whether or not tokens are burning.

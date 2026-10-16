@@ -2,6 +2,7 @@ import { ExecutionWindowControl } from '@/components/orchestration/ExecutionWind
 import { BudgetEnforcementControl } from '@/components/budget/BudgetEnforcementControl';
 import { FlowExecutionControl } from '@/components/orchestration/FlowExecutionControl';
 import { FlowArchiveControl } from '@/components/orchestration/FlowArchiveControl';
+import { openGates, shortTime } from '@/utils/openGates';
 /** Delivery flow: collapsible waves with dependency-ordered parallel groups. */
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -146,6 +147,24 @@ export function GraphView() {
           total: stories.total,
         }} />
       </header>
+
+      {/* Gates chain: the engine presents the next one within a minute of an approval,
+          and it looks like the one just answered. Name the open gate, its wave and
+          when it appeared, so "waiting on you" is never mistaken for a lost decision. */}
+      {openGates(data).length > 0 && (
+        <div data-testid="open-gates">
+          <Alert variant="warning" title={openGates(data).length === 1 ? 'One decision is waiting on you' : `${openGates(data).length} decisions are waiting on you`}>
+            <ul className="list-disc pl-5">
+              {openGates(data).map(({ node, waveTitle, since }) => (
+                <li key={node.id} data-testid={`open-gate-${node.node_ref}`}>
+                  <a className="underline" href={`#wave-body-${encodeURIComponent(node.epic_ref)}-${encodeURIComponent(node.wave_ref)}-heading`}>{node.title}</a>
+                  {' '}— {waveTitle}{since ? <> · presented at <time dateTime={since}>{shortTime(since)}</time></> : null}
+                </li>
+              ))}
+            </ul>
+          </Alert>
+        </div>
+      )}
 
       {changesRequested.length > 0 && (
         <Alert variant="warning" title="Changes requested">

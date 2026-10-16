@@ -94,6 +94,11 @@ const STATUS_VARIANTS: Record<FlowStatus, 'default' | 'success' | 'warning' | 'd
   empty: 'default',
 };
 
+/** Titles (or refs) of the waves that currently hold an open gate. */
+function gatedWaves(flow: FlowSummary): string[] {
+  return flow.waves.filter((wave) => (wave.display_counts?.gate ?? 0) > 0).map((wave) => wave.title || wave.wave_ref);
+}
+
 const SORT_LABELS: Record<FlowSort, string> = {
   created: 'Newest first',
   updated: 'Recently updated',
@@ -369,6 +374,9 @@ function FlowCard({ flow }: { flow: FlowSummary }) {
               >
                 <span aria-hidden="true">🚦</span>
                 {flow.awaiting_gate_count} waiting on you
+                {/* Name the wave(s) holding the open gate: a chain of gates in one flow
+                    otherwise reads as one unanswered decision. */}
+                {gatedWaves(flow).length > 0 && <span className="font-normal"> · {gatedWaves(flow).join(', ')}</span>}
               </span>
             )}
             {flow.display_counts.stalled > 0 && (

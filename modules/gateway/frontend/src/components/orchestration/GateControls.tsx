@@ -35,6 +35,7 @@ import { usePermissions } from '@/hooks/usePermissions';
 import { useFeatures } from '@/hooks/useFeatures';
 import { Permission } from '@/types';
 import { approveGate, rejectGate, resumeNode, getGatePlanPreview } from '@/services/orchestration';
+import { shortTime } from '@/utils/openGates';
 import type { GraphNode, GateDecisionResult, ResumeResult } from '@/types/orchestration';
 import { Alert, Button, Spinner } from '@/components/ui';
 
@@ -105,7 +106,9 @@ export function GateControls({ node, flowId }: GateControlsProps) {
       setFeedback(action === 'reject'
         ? 'Changes requested. Work behind this gate is paused. No revision agent has been started.'
         : action === 'approve'
-          ? 'Approval recorded. Eligible work can start on the next engine check.'
+          // Gates chain: the engine may present the next one within a minute, and it
+          // looks like this one. Say plainly that this decision is done and closed.
+          ? `Approval recorded at ${shortTime(new Date().toISOString())}. This gate is closed. If the flow asks for another decision, that is the next gate in the chain, not this one.`
           : result.state === 'ready' && node.kind === 'gate'
             ? 'Review will reopen on the next engine check. This does not approve the gate.'
             : 'Retry requested. The engine will check this work again.');
@@ -161,6 +164,11 @@ export function GateControls({ node, flowId }: GateControlsProps) {
           onClick={() => { mutation.reset(); void preview.refetch(); }}>Reload plan preview</Button>
       </div>}
       {feedback && <p role="status" className="text-sm">{feedback}</p>}
+      {mode === 'gate' && node.updated_at && (
+        <p className="text-xs font-medium text-amber-900 dark:text-amber-200" data-testid="gate-waiting-since" title={node.updated_at}>
+          Waiting for your decision since {shortTime(node.updated_at)}.
+        </p>
+      )}
       {mode === 'gate' && (
         <p className="text-xs text-gray-600 dark:text-gray-400">
           Add a note to request changes. This pauses work behind the gate; it does not start a revision agent.
