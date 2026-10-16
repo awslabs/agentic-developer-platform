@@ -115,7 +115,7 @@ async def test_task_operation_uses_no_github_token(session, session_factory, mon
     monkeypatch.setattr("src.shared.database.get_session_factory", lambda: session_factory)
     monkeypatch.setattr("src.agentauth.github_operation_routes.installation_token", lambda **_: pytest.fail("no provider token for progress"))
     current = assignment(node)
-    authorized = SimpleNamespace(operations_repair=True, assignment=current)
+    authorized = SimpleNamespace(operations_repair=True, assignment=current, policy=SimpleNamespace(repair_paths=["docs/rollout.md"]))
 
     async def authorize():
         return authorized
@@ -124,8 +124,10 @@ async def test_task_operation_uses_no_github_token(session, session_factory, mon
         OperationRequest(operation="record_repair_task", task_stage="diagnose", task_state="in_progress"), authorized, authorize, now=None
     )
     assert result["operations_tasks"]["cycles"][0]["tasks"][0]["state"] == "in_progress"
+    assert result["operations_tasks"]["repair_paths"] == ["docs/rollout.md"]
     result = await _perform(OperationRequest(operation="read_repair_tasks"), authorized, authorize, now=None)
     assert result["operations_tasks"]["cycles"][0]["tasks"][0]["state"] == "in_progress"
+    assert result["operations_tasks"]["repair_paths"] == ["docs/rollout.md"]
     with pytest.raises(OperationRefusedError, match="operations executor"):
         await _perform(
             OperationRequest(operation="read_repair_tasks"), SimpleNamespace(operations_repair=False, assignment=current), authorize, now=None
@@ -212,3 +214,59 @@ async def test_admission_tasks_are_persisted_once_before_worker_progress(session
     assert len(tasks) == 6
     assert all(task.detail["state"] == "open" for task in tasks)
     assert (await read_operations_tasks(session, assignment(node)))["title"] == node.title
+
+
+@pytest.mark.parametrize("case", ["valid", "newer", "foreign", "oversized", "duplicate"])
+async def test_task_context_uses_only_assigned_tenant_plan_and_bounded_metadata(session, case):  # noqa: F811
+    from src.orchestration.compile import address_of
+    from src.orchestration.models import OrchestrationAcceptedPlan, OrchestrationFlow
+
+    node = await prepare(session)
+    await cycle(session, node, 1)
+    flow = await session.get(OrchestrationFlow, node.flow_id)
+    document = {
+        "address": address_of(flow.slug, node),
+        "kind": "story",
+        "title": "Accepted rollout",
+        "criteria": ["Write docs/rollout.md, then verify real deployment."],
+        "required_inputs": [
+            {
+                "name": "Operator dispatch",
+                "source": "deployment_workflow:gateway-deploy.yml",
+                "description": "Operator dispatches after verified repair merge.",
+            }
+        ],
+        "evidence_expectations": ["Runtime receipt and real smoke evidence"],
+    }
+    if case == "oversized":
+        document["criteria"] = ["x" * 17000]
+    session.add(
+        OrchestrationAcceptedPlan(
+            org_id=node.org_id if case != "foreign" else "another-tenant",
+            flow_id=node.flow_id,
+            version=1,
+            plan_hash="a" * 64,
+            plan_document={"nodes": [document, document] if case == "duplicate" else [document]},
+        )
+    )
+    if case == "newer":
+        session.add(
+            OrchestrationAcceptedPlan(
+                org_id=node.org_id,
+                flow_id=node.flow_id,
+                version=2,
+                plan_hash="b" * 64,
+                plan_document={"nodes": [{**document, "criteria": ["Different future work"]}]},
+            )
+        )
+    await session.flush()
+    result = (await read_operations_tasks(session, assignment(node)))["task_context"]
+    if case in {"foreign", "oversized", "duplicate"}:
+        assert result["available"] is False
+        assert "criteria" not in result
+    else:
+        assert result["available"] is True
+        assert result["criteria"] == document["criteria"]
+        assert result["required_inputs"] == document["required_inputs"]
+        assert result["evidence_expectations"] == document["evidence_expectations"]
+        assert result["plan_version"] == 1 and result["plan_hash"] == "a" * 64

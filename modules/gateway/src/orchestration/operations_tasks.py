@@ -1,8 +1,10 @@
 """Recoverable operations work on the node's existing execution and action ledger."""
 
+import json
+
 from sqlalchemy import select
 
-from .models import OrchestrationAction, OrchestrationExecution, OrchestrationNode
+from .models import OrchestrationAcceptedPlan, OrchestrationAction, OrchestrationExecution, OrchestrationFlow, OrchestrationNode
 
 STAGES = {
     "diagnose": "Diagnose the deployment failure",
@@ -177,6 +179,52 @@ async def record_repair_pr(session, assignment, status):
     return previous.id
 
 
+async def _task_context(session, assignment, node):
+    """Display the immutable task assigned to this attempt, never issue content.
+
+    Current effect authorization remains in the operation route. This metadata
+    neither grants permissions nor replaces repair-derived deployment pins.
+    """
+    from .compile import address_of
+    from .proposal import ProposedNode
+
+    flow = await session.scalar(
+        select(OrchestrationFlow).where(
+            OrchestrationFlow.id == node.flow_id,
+            OrchestrationFlow.org_id == assignment.tenant_id,
+        )
+    )
+    plan = await session.scalar(
+        select(OrchestrationAcceptedPlan).where(
+            OrchestrationAcceptedPlan.flow_id == node.flow_id,
+            OrchestrationAcceptedPlan.org_id == assignment.tenant_id,
+            OrchestrationAcceptedPlan.version == assignment.accepted_plan_version,
+        )
+    )
+    if flow is None or plan is None:
+        return {"available": False, "reason": "accepted_task_unavailable"}
+    matches = [
+        item for item in (plan.plan_document or {}).get("nodes", []) if isinstance(item, dict) and item.get("address") == address_of(flow.slug, node)
+    ]
+    try:
+        if len(matches) != 1:
+            raise ValueError("ambiguous task")
+        task = ProposedNode.model_validate(matches[0])
+    except ValueError:
+        return {"available": False, "reason": "accepted_task_unavailable"}
+    context = {
+        "available": True,
+        "plan_version": plan.version,
+        "plan_hash": plan.plan_hash,
+        "criteria": task.criteria,
+        "required_inputs": [item.model_dump() for item in task.required_inputs],
+        "evidence_expectations": task.evidence_expectations,
+    }
+    if len(json.dumps(context, ensure_ascii=False).encode()) > 16384:
+        return {"available": False, "reason": "accepted_task_exceeds_context_bound"}
+    return context
+
+
 async def read_operations_tasks(session, assignment):
     node, current = await _current_execution(session, assignment)
     executions = (
@@ -277,4 +325,10 @@ async def read_operations_tasks(session, assignment):
                 ],
             }
         )
-    return {"node_id": node.id, "title": node.title, "current_cycle": current.cycle, "cycles": cycles}
+    return {
+        "node_id": node.id,
+        "title": node.title,
+        "current_cycle": current.cycle,
+        "task_context": await _task_context(session, assignment, node),
+        "cycles": cycles,
+    }
