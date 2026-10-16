@@ -33,6 +33,14 @@ def test_job_uses_release_config_without_joining_service_or_starting_server():
     assert source == deployment()
 
 
+def test_job_pod_is_not_disrupted_by_node_consolidation():
+    """backoffLimit 0 means an evicted pod fails the release outright: gateway-deploy
+    38879894256 lost its migration pod to Karpenter ("Evicted pod: Underutilized")."""
+    job = script.migration_job(deployment(), "registry/gateway:reviewed", "adp-gateway", "migration-test")
+    assert job["spec"]["backoffLimit"] == 0
+    assert job["spec"]["template"]["metadata"]["annotations"]["karpenter.sh/do-not-disrupt"] == "true"
+
+
 def test_admission_verification_submits_the_rendered_job_as_server_dry_run(monkeypatch):
     calls = []
 
