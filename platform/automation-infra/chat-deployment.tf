@@ -42,10 +42,11 @@ resource "aws_iam_role_policy" "chat_deployment" {
   ] })
 }
 resource "aws_eks_access_entry" "chat_deployment" {
-  count         = var.enable_chat_deployment ? 1 : 0
-  cluster_name  = var.cluster_name
-  principal_arn = aws_iam_role.chat_deployment[0].arn
-  type          = "STANDARD"
+  kubernetes_groups = ["adp:chat-release-read"]
+  count             = var.enable_chat_deployment ? 1 : 0
+  cluster_name      = var.cluster_name
+  principal_arn     = aws_iam_role.chat_deployment[0].arn
+  type              = "STANDARD"
 }
 resource "aws_eks_access_policy_association" "chat_deployment" {
   count         = var.enable_chat_deployment ? 1 : 0
@@ -53,7 +54,7 @@ resource "aws_eks_access_policy_association" "chat_deployment" {
   principal_arn = aws_eks_access_entry.chat_deployment[0].principal_arn
   # EKS Admin excludes custom-resource APIs. The wildcard policy is confined
   # by this association's namespace scope, including KEDA release resources.
-  policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+  policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
   access_scope {
     type       = "namespace"
     namespaces = ["adp-gateway-agents"]

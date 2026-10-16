@@ -546,3 +546,23 @@ The code identity cannot change IAM, Lambda configuration, aliases, other
 functions or Terraform state. Delivery uses immutable S3 archive versions,
 optimistic Lambda revisions and verified code hashes. The source-bound receipt
 is retained in S3, with CI evidence uploaded through the separate evidence role.
+
+
+### Chat release prerequisite reads and GitLab fixture binding
+
+Install `chat-release-read-rbac.yaml` with the existing platform operator when
+upgrading the Chat release identity. Its EKS access entry joins
+`adp:chat-release-read`, which can get only the named gateway Service and the
+reviewed admission/RBAC prerequisite objects. CI sets
+`ADP_CHAT_VERIFY_EXISTING_CONTROLS=true`: it compares the existing platform
+controls with the reviewed manifests and fails on drift, while normal platform
+setup retains ownership of applying them. Release writes remain confined to the
+existing agent namespace. Missing or changed controls require operator
+reconciliation; the release identity cannot rewrite cluster security.
+
+Bind `gitlab_checks_secret_arns`, `gitlab_checks_queue_arn`, and, for encrypted
+fixtures, `gitlab_checks_kms_key_arns` in the retained operator inputs. Apply the
+reviewed `aws_iam_role_policy.gitlab_checks` policy as part of preparing the
+existing checks role. Decryption is allowed only through Secrets Manager and
+only with the inventoried secret encryption contexts. Configuration resolution
+now stops on AWS read failures rather than turning them into skipped live tests.

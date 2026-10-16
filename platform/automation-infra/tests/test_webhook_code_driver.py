@@ -221,19 +221,20 @@ def test_unbound_manifest_refused_before_any_write(setup):
     assert not s3.calls
 
 
-def test_concurrent_revision_change_prevents_completion(setup):
+def test_service_settlement_can_change_revision_with_identical_code_and_configuration(setup):
     _, _, lambdas, run = setup
     original = lambdas.get_function_configuration
 
     def changed(**kwargs):
         result = original(**kwargs)
         if lambdas.calls:
-            result["RevisionId"] = "competing-writer-revision"
+            result["RevisionId"] = "service-settled-revision"
         return result
 
     lambdas.get_function_configuration = changed
-    with pytest.raises(AssertionError, match="Concurrent revision"):
-        run()
+    result = run()
+    assert result["complete"] is True
+    assert result["operations"][0]["settled_revision"] == "service-settled-revision"
     assert len(lambdas.calls) == 1
 
 
@@ -273,3 +274,33 @@ def test_driver_main_context_and_replay_guard(event, ref, attempt, accepted):
     else:
         with pytest.raises(AssertionError):
             driver.validate_execution_context(environment)
+
+
+@pytest.mark.parametrize("field,value", [("MemorySize", 1024), ("Environment", {"Variables": {"AUTH_DISABLED": "true"}})])
+def test_configuration_drift_prevents_completion(setup, field, value):
+    _, _, lambdas, run = setup
+    original = lambdas.get_function_configuration
+    def changed(**kwargs):
+        result = original(**kwargs)
+        if lambdas.calls:
+            result[field] = value
+        return result
+    lambdas.get_function_configuration = changed
+    with pytest.raises(AssertionError, match="Configuration drift"):
+        run()
+
+
+def test_revision_must_remain_stable_after_success(setup):
+    _, _, lambdas, run = setup
+    original = lambdas.get_function_configuration
+    reads = 0
+    def changed(**kwargs):
+        nonlocal reads
+        result = original(**kwargs)
+        if lambdas.calls:
+            reads += 1
+            result["RevisionId"] = f"changing-{reads}"
+        return result
+    lambdas.get_function_configuration = changed
+    with pytest.raises(AssertionError, match="Concurrent revision change after completion"):
+        run()
