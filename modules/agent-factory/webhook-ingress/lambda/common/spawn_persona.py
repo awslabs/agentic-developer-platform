@@ -154,6 +154,20 @@ def spawn_persona(
         _emit_metric("UnknownPersonaBlocked", {"persona": persona})
         block_reason = "unknown_persona"
 
+    elif not correlation_ctx.get("is_new_chain") and (
+        not isinstance(correlation_ctx.get("chain_depth"), int)
+        or isinstance(correlation_ctx.get("chain_depth"), bool)
+        or correlation_ctx["chain_depth"] < 0
+    ):
+        block_reason = "invalid_chain_depth"
+
+    elif "credential_chain_depth" in correlation_ctx and (
+        not isinstance(correlation_ctx["credential_chain_depth"], int)
+        or isinstance(correlation_ctx["credential_chain_depth"], bool)
+        or correlation_ctx["credential_chain_depth"] < 0
+    ):
+        block_reason = "invalid_chain_depth"
+
     # --- Guards 2-5: Only apply to bot senders ---
     elif _is_bot_sender(sender):
         block = _apply_bot_guards(
@@ -639,7 +653,7 @@ def _build_envelope(
         "correlation": {
             "correlation_id": correlation_ctx.get("correlation_id", ""),
             "root_human_id": correlation_ctx.get("root_human_id", ""),
-            "is_human_rooted": correlation_ctx.get("is_human_rooted", True),
+            "is_human_rooted": correlation_ctx.get("is_human_rooted", False),
             "parent_invocation_id": correlation_ctx.get("parent_invocation_id"),
             "chain_depth": correlation_ctx.get("chain_depth", 0),
             # Issue #5365: unlike a local-only guard value, the conservative
@@ -755,16 +769,22 @@ def _compute_authorized_user_id(
         The authorized_user_id string ("" means no vault access).
     """
     is_human_rooted = correlation_ctx.get("is_human_rooted", False)
-    if not is_human_rooted:
+    if not is_human_rooted or not correlation_ctx.get("root_human_id"):
         return ""
 
     # Issue #5365: use the separately persisted conservative horizon when a
     # dispatch route supplies it. It advances and serializes across every hop,
     # so a later shallow cap depth cannot restore root-human vault authority.
     # Older producers omit it and retain their existing ``chain_depth`` policy.
-    chain_depth = correlation_ctx.get("credential_chain_depth")
-    if not isinstance(chain_depth, int) or isinstance(chain_depth, bool):
-        chain_depth = correlation_ctx.get("chain_depth", 0)
+    chain_depth = correlation_ctx.get(
+        "credential_chain_depth", correlation_ctx.get("chain_depth")
+    )
+    if not (
+        isinstance(chain_depth, int)
+        and not isinstance(chain_depth, bool)
+        and chain_depth >= 0
+    ):
+        return ""
     if chain_depth >= max_credential_chain_depth:
         return ""
 

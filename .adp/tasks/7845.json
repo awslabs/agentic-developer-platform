@@ -1,0 +1,708 @@
+{
+  "version": 2,
+  "issue": 7845,
+  "updated_at": "2026-10-16T16:12:53.135Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep run controls available only to verified repository writers",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P2",
+      "title": "Accept only current, explicit human approval and safe guidance",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P3",
+      "title": "Apply the same authority boundary to every sibling channel",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-c2",
+        "AC-05-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Admit GitHub events only for eligible signed actors",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-c-wire",
+        "AC-06-t1",
+        "AC-06-t2",
+        "AC-06-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P5",
+      "title": "Preserve truthful lineage and bounded downstream authority",
+      "status": "done",
+      "taskIds": [
+        "AC-07-c1",
+        "AC-07-t1",
+        "AC-08-c1",
+        "AC-08-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P6",
+      "title": "Catch future bypasses and prove packaged code can run",
+      "status": "done",
+      "taskIds": [
+        "AC-09-c1",
+        "AC-09-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P7",
+      "title": "Verify fixed artifacts and controls in staging under release authority",
+      "status": "blocked",
+      "taskIds": [
+        "AC-10-c1",
+        "AC-10-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Gate all monitoring verbs before effects",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: pushed in 08b3e96.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep run controls available only to verified repository writers"
+      },
+      "commits": [
+        "08b3e96"
+      ],
+      "started_at": "2026-10-16T07:18:44.684Z",
+      "finished_at": "2026-10-16T07:23:52.726Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in 08b3e96."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Test writer and denied monitoring commands",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: monitoring authority tests passed on the earlier prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep run controls available only to verified repository writers"
+      },
+      "started_at": "2026-10-16T07:23:52.726Z",
+      "finished_at": "2026-10-16T07:23:52.726Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: monitoring authority tests passed on the earlier prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bound permission decisions and fail closed",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: pushed in 10190a9.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep run controls available only to verified repository writers"
+      },
+      "commits": [
+        "10190a9"
+      ],
+      "started_at": "2026-10-16T07:23:52.726Z",
+      "finished_at": "2026-10-16T07:29:46.074Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in 10190a9."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test cache expiry, token changes and faults",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: comment-authority and cache tests passed on the earlier prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep run controls available only to verified repository writers"
+      },
+      "started_at": "2026-10-16T07:29:46.074Z",
+      "finished_at": "2026-10-16T07:29:46.074Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: comment-authority and cache tests passed on the earlier prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test monitoring pagination, deduplication and denials",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: monitoring authority tests passed on the earlier prepared merge.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep run controls available only to verified repository writers"
+      },
+      "commits": [
+        "7eeb701"
+      ],
+      "started_at": "2026-10-16T07:29:46.074Z",
+      "finished_at": "2026-10-16T07:29:46.074Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: monitoring authority tests passed on the earlier prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Bind approval to its posted request, plan and run",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: pushed in 1501f5c.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept only current, explicit human approval and safe guidance"
+      },
+      "commits": [
+        "1501f5c"
+      ],
+      "started_at": "2026-10-16T07:29:46.074Z",
+      "finished_at": "2026-10-16T07:38:56.318Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in 1501f5c."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test current writer approval and one-time release",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: ApprovalService, posted-approval and orchestrator approval tests passed on the earlier prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept only current, explicit human approval and safe guidance"
+      },
+      "commits": [
+        "622ae56"
+      ],
+      "started_at": "2026-10-16T07:38:56.318Z",
+      "finished_at": "2026-10-16T07:38:56.318Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: ApprovalService, posted-approval and orchestrator approval tests passed on the earlier prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test stale, edited, bot and unavailable approvals",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: approval denial tests passed on the earlier prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept only current, explicit human approval and safe guidance"
+      },
+      "started_at": "2026-10-16T07:38:56.318Z",
+      "finished_at": "2026-10-16T07:38:56.318Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: approval denial tests passed on the earlier prepared merge."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Fence authorized guidance in both prompts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: pushed in 06e1c53.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept only current, explicit human approval and safe guidance"
+      },
+      "commits": [
+        "06e1c53"
+      ],
+      "started_at": "2026-10-16T07:38:56.318Z",
+      "finished_at": "2026-10-16T07:49:24.681Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in 06e1c53."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Test guidance prompt shape and host effects",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: Superpower guidance, planning guidance and trust-boundary wrapping tests passed on the earlier prepared merge.",
+      "planStep": {
+        "id": "P2",
+        "title": "Accept only current, explicit human approval and safe guidance"
+      },
+      "started_at": "2026-10-16T07:49:24.681Z",
+      "finished_at": "2026-10-16T07:49:24.681Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: Superpower guidance, planning guidance and trust-boundary wrapping tests passed on the earlier prepared merge."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Gate PM startup, reassessment and health effects",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: pushed in f99c740.",
+      "planStep": {
+        "id": "P3",
+        "title": "Apply the same authority boundary to every sibling channel"
+      },
+      "commits": [
+        "f99c740"
+      ],
+      "started_at": "2026-10-16T07:49:24.681Z",
+      "finished_at": "2026-10-16T07:59:07.832Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in f99c740."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Test PM entrypoints and six health verbs",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: PM comment-decision and health authority tests passed on the earlier prepared merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Apply the same authority boundary to every sibling channel"
+      },
+      "started_at": "2026-10-16T07:59:07.832Z",
+      "finished_at": "2026-10-16T07:59:07.832Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: PM comment-decision and health authority tests passed on the earlier prepared merge."
+    },
+    {
+      "id": "AC-05-c2",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Gate legacy retry, MCP approval and hosted presence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: pushed in 69875f0.",
+      "planStep": {
+        "id": "P3",
+        "title": "Apply the same authority boundary to every sibling channel"
+      },
+      "commits": [
+        "69875f0"
+      ],
+      "started_at": "2026-10-16T07:59:07.832Z",
+      "finished_at": "2026-10-16T08:08:08.088Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in 69875f0."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Test legacy retry, MCP and hosted presence",
+      "status": "done",
+      "covers": [
+        "AC-05-c2"
+      ],
+      "files": [],
+      "note": "Carried forward: legacy retry, AgentService retry, MCP authority and AIDLC presence tests passed on the earlier prepared merge.",
+      "planStep": {
+        "id": "P3",
+        "title": "Apply the same authority boundary to every sibling channel"
+      },
+      "started_at": "2026-10-16T08:08:08.088Z",
+      "finished_at": "2026-10-16T08:08:08.088Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: legacy retry, AgentService retry, MCP authority and AIDLC presence tests passed on the earlier prepared merge."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Resolve installation-scoped evidence for the sender",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: pushed in 2033103.",
+      "planStep": {
+        "id": "P4",
+        "title": "Admit GitHub events only for eligible signed actors"
+      },
+      "commits": [
+        "2033103"
+      ],
+      "started_at": "2026-10-16T08:08:08.088Z",
+      "finished_at": "2026-10-16T08:13:20.217Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in 2033103."
+    },
+    {
+      "id": "AC-06-c-wire",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Wire admission before dispatch and engine persistence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: pushed in 4be73d7.",
+      "planStep": {
+        "id": "P4",
+        "title": "Admit GitHub events only for eligible signed actors"
+      },
+      "commits": [
+        "4be73d7"
+      ],
+      "started_at": "2026-10-16T08:13:20.217Z",
+      "finished_at": "2026-10-16T08:23:14.909Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in 4be73d7."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Test signed-sender admission across event families",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Dispatch admission tests rerun successfully during F1 repair verification.",
+      "planStep": {
+        "id": "P4",
+        "title": "Admit GitHub events only for eligible signed actors"
+      },
+      "commits": [
+        "b1d52fa"
+      ],
+      "started_at": "2026-10-16T08:23:14.909Z",
+      "finished_at": "2026-10-16T08:23:14.909Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Dispatch admission tests rerun successfully during F1 repair verification."
+    },
+    {
+      "id": "AC-06-t2",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Test actor, floor, fault and redelivery cases",
+      "status": "done",
+      "covers": [
+        "AC-06-c1",
+        "AC-06-c-wire"
+      ],
+      "files": [],
+      "note": "Admission negative and recovery tests rerun successfully during F1 repair verification.",
+      "planStep": {
+        "id": "P4",
+        "title": "Admit GitHub events only for eligible signed actors"
+      },
+      "started_at": "2026-10-16T08:23:14.909Z",
+      "finished_at": "2026-10-16T08:23:14.909Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Admission negative and recovery tests rerun successfully during F1 repair verification."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Derive human roots only from eligible lineage",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Carried forward: pushed in 845d5ad.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve truthful lineage and bounded downstream authority"
+      },
+      "commits": [
+        "845d5ad"
+      ],
+      "started_at": "2026-10-16T08:23:14.909Z",
+      "finished_at": "2026-10-16T08:33:02.417Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in 845d5ad."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Test human, bot and unknown lineage",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [],
+      "note": "Carried forward: lineage tests passed within the full Lambda suite on the earlier prepared merge.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve truthful lineage and bounded downstream authority"
+      },
+      "started_at": "2026-10-16T08:33:02.417Z",
+      "finished_at": "2026-10-16T08:33:02.417Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: lineage tests passed within the full Lambda suite on the earlier prepared merge."
+    },
+    {
+      "id": "AC-08-c1",
+      "kind": "code",
+      "criterion": "AC-08",
+      "title": "Carry provenance and depth without vault-owner fallback or reset",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/webhook-ingress/lambda/common/spawn_persona.py",
+        "modules/agent-factory/webhook-ingress/lambda/github/handler.py"
+      ],
+      "note": "Carried forward: pushed in b14aa5c.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve truthful lineage and bounded downstream authority"
+      },
+      "commits": [
+        "b14aa5c"
+      ],
+      "started_at": "2026-10-16T08:33:02.417Z",
+      "finished_at": "2026-10-16T08:39:14.972Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in b14aa5c."
+    },
+    {
+      "id": "AC-08-t1",
+      "kind": "test",
+      "criterion": "AC-08",
+      "title": "Test downstream authority, depth and service roots",
+      "status": "done",
+      "covers": [
+        "AC-08-c1"
+      ],
+      "files": [
+        "modules/agent-factory/webhook-ingress/lambda/common/tests/test_downstream_authority_7845.py"
+      ],
+      "note": "Downstream authority tests rerun successfully during F1 repair verification.",
+      "planStep": {
+        "id": "P5",
+        "title": "Preserve truthful lineage and bounded downstream authority"
+      },
+      "started_at": "2026-10-16T08:39:14.972Z",
+      "finished_at": "2026-10-16T08:39:14.972Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Downstream authority tests rerun successfully during F1 repair verification."
+    },
+    {
+      "id": "AC-09-c1",
+      "kind": "code",
+      "criterion": "AC-09",
+      "title": "Guard installed entrypoints against ungated consumers",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/webhook-ingress/lambda/github/tests/comment-consumers-7845.json",
+        "modules/agent-factory/webhook-ingress/scripts/check-comment-authority-package.py",
+        ".github/workflows/webhook-ingress-ci.yml"
+      ],
+      "note": "Carried forward: pushed in 3677aaa.",
+      "planStep": {
+        "id": "P6",
+        "title": "Catch future bypasses and prove packaged code can run"
+      },
+      "commits": [
+        "3677aaa"
+      ],
+      "started_at": "2026-10-16T08:39:14.972Z",
+      "finished_at": "2026-10-16T08:55:00.481Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Carried forward: pushed in 3677aaa."
+    },
+    {
+      "id": "AC-09-t1",
+      "kind": "test",
+      "criterion": "AC-09",
+      "title": "Test bypass guard, installed package and existing controls",
+      "status": "done",
+      "covers": [
+        "AC-09-c1"
+      ],
+      "files": [
+        "modules/agent-factory/webhook-ingress/lambda/github/tests/test_comment_consumer_guard_7845.py",
+        "modules/agent-factory/webhook-ingress/lambda/github/tests/test_handler.py",
+        "modules/agent-factory/webhook-ingress/lambda/github/tests/test_handler_identity_gates.py",
+        "modules/agent-factory/webhook-ingress/lambda/github/tests/test_handler_engine_sender_is_bot_4599.py",
+        "modules/agent-factory/webhook-ingress/lambda/github/tests/test_handler_skip_reason.py",
+        "modules/agent-factory/agent-worker-image/tests/test_model_directive_end_to_end.py"
+      ],
+      "note": "Earlier package/build evidence retained. F1 fixed locally: 28 failures reproduced, then all 28 tests passed with valid admission fixtures and exact authority-call assertions. Reporting workflow commands passed after local-environment isolation: Python 455 passed/one skipped; Node 397 passed; TypeScript compilation passed. Required CI remains controller-owned; worker-wide Jest was not rerun.",
+      "planStep": {
+        "id": "P6",
+        "title": "Catch future bypasses and prove packaged code can run"
+      },
+      "commits": [
+        "7fc24c8"
+      ],
+      "started_at": "2026-10-16T08:55:00.481Z",
+      "finished_at": "2026-10-16T08:55:00.481Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Earlier package/build evidence retained. F1 fixed locally: 28 failures reproduced, then all 28 tests passed with valid admission fixtures and exact authority-call assertions. Reporting workflow commands passed after local-environment isolation: Python 455 passed/one skipped; Node 397 passed; TypeScript compilation passed. Required CI remains controller-owned; worker-wide Jest was not rerun."
+    },
+    {
+      "id": "AC-10-c1",
+      "kind": "code",
+      "criterion": "AC-10",
+      "title": "Release fixed artifacts to authorized staging",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Unchanged: coordinator-appointed release operator owns rollout; staging target, artifact approval and fixtures remain unverified. No deployment performed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Verify fixed artifacts and controls in staging under release authority"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: coordinator-appointed release operator owns rollout; staging target, artifact approval and fixtures remain unverified. No deployment performed."
+    },
+    {
+      "id": "AC-10-t1",
+      "kind": "test",
+      "criterion": "AC-10",
+      "title": "Record live staging denials, writer controls and lineage",
+      "status": "blocked",
+      "covers": [
+        "AC-10-c1"
+      ],
+      "files": [],
+      "note": "Unchanged: release operator owns SCN-12 private receipts and cleanup after authorized staging rollout. Live acceptance was not performed.",
+      "planStep": {
+        "id": "P7",
+        "title": "Verify fixed artifacts and controls in staging under release authority"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Unchanged: release operator owns SCN-12 private receipts and cleanup after authorized staging rollout. Live acceptance was not performed."
+    },
+    {
+      "id": "AC-06-t3",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Test installation-scoped sender-evidence adapter",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Actor-authority adapter tests rerun successfully during F1 repair verification.",
+      "planStep": {
+        "id": "P4",
+        "title": "Admit GitHub events only for eligible signed actors"
+      },
+      "started_at": "2026-10-16T08:13:20.217Z",
+      "finished_at": "2026-10-16T08:13:20.217Z",
+      "run_id": "6fb2242c-8b27-50f7-a389-2b7dc5e3640f",
+      "attempt": 1,
+      "checkpoint_note": "Actor-authority adapter tests rerun successfully during F1 repair verification."
+    }
+  ]
+}

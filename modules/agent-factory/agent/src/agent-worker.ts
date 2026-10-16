@@ -166,7 +166,9 @@ import { isTruncatedStreamResult } from './stream-truncation';
 // AIDLC Presence — synthetic HUMAN_TURN on gate resume (Issue #3232, EPIC #3158).
 // Writes a synthetic audit event proving a real human answered the gate, satisfying
 // mint-presence.ts's anti-fabrication check in headless mode.
-import { mintSyntheticPresence, extractGateAnswerComment, findPendingGateStage as findPresenceGateStage } from './aidlc-presence';
+import { mintSyntheticPresence, resolveVerifiedGateAnswer, findPendingGateStage as findPresenceGateStage } from './aidlc-presence';
+import { fetchApprovalComments } from './services/posted-approval';
+import { resolveSuperpowerTriggerComment } from './utils/superpower-guidance';
 
 // ============================================================================
 // Configuration
@@ -2358,26 +2360,26 @@ async function main(): Promise<void> {
     // AIDLC Presence — synthetic HUMAN_TURN on gate resume (Issue #3232).
     // Must run BEFORE the SDK query starts so that mint-presence.ts sees the
     // event when /aidlc is invoked. Best-effort: never blocks startup.
-    if (AIDLC_ENABLED && existingComments.length > 0) {
+    if (AIDLC_ENABLED) {
       try {
         const pendingStage = findPresenceGateStage(CWD);
-        if (pendingStage) {
-          const triggerComment = extractGateAnswerComment(
-            existingComments,
-            pendingStage,
-            REPO_OWNER,
-            REPO_NAME,
-            ISSUE_NUMBER,
-          );
-          const presenceResult = mintSyntheticPresence(
-            { cwd: CWD, log },
-            triggerComment,
-          );
-          if (presenceResult.written) {
-            log('INFO', 'AIDLC presence: synthetic HUMAN_TURN written', {
-              stage: presenceResult.stage,
-              author: triggerComment?.author,
-            });
+        if (pendingStage && process.env.GITHUB_EVENT_PATH) {
+          const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')) as { sender?: { id?: number } };
+          const triggerId = resolveSuperpowerTriggerComment(event, REPO_OWNER, REPO_NAME, Number(ISSUE_NUMBER));
+          if (triggerId) {
+            const tokenProvider = () => getRuntimeGitHubToken();
+            const target = (process.env.TARGET_REPO || `${REPO_OWNER}/${REPO_NAME}`).split('/');
+            const comments = await fetchApprovalComments(REPO_OWNER, REPO_NAME, Number(ISSUE_NUMBER), await tokenProvider());
+            const triggerComment = target.length === 2 && target[0] && target[1]
+              ? await resolveVerifiedGateAnswer(comments, pendingStage, REPO_OWNER, REPO_NAME, Number(ISSUE_NUMBER),
+                triggerId, event.sender?.id, { owner: REPO_OWNER, repo: REPO_NAME,
+                  runId: process.env.ADP_MESSAGE_ID || '', tokenProvider,
+                  effectRepo: { owner: target[0], repo: target[1] } })
+              : null;
+            if (triggerComment) {
+              const presenceResult = mintSyntheticPresence({ cwd: CWD, log }, triggerComment);
+              if (presenceResult.written) log('INFO', 'AIDLC presence: verified HUMAN_TURN written', { stage: pendingStage });
+            }
           }
         }
       } catch (presenceErr) {

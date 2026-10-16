@@ -1,5 +1,7 @@
 import { withPmIssueAuthoring } from './pm-issue-authoring';
-import { hasRepositoryWritePermission } from './utils/comment-authority';
+import { CommentAuthorityCache } from './utils/comment-authority';
+import { fetchApprovalComments } from './services/posted-approval';
+import { hasPmReassessmentEvidence, resolvePmTriggerComment, selectPmDecision } from './utils/pm-comment-decisions';
 /**
  * @agent-pm - AIDLC Workflow Orchestrator
  *
@@ -18,6 +20,7 @@ import { resilientQuery } from './utils/resilientQuery';
 import { wrapUntrusted } from './utils/trust-boundary';
 import { CloudWatchLogsClient, PutLogEventsCommand, CreateLogStreamCommand } from '@aws-sdk/client-cloudwatch-logs';
 import * as fs from 'fs';
+import { randomUUID } from 'crypto';
 import * as path from 'path';
 
 // Memory module - persistent context across agent runs
@@ -125,6 +128,29 @@ const AWS_REGION = process.env.AWS_REGION || 'us-east-1';
 const USER_RESPONSE_TIMEOUT_MS = 15 * 60 * 1000;
 // How often to check for file changes (in ms) - 30 seconds
 const POLL_INTERVAL_MS = 30 * 1000;
+const PM_SESSION_START = Date.now();
+const pmAuthorityCache = new CommentAuthorityCache();
+const PM_RUN_ID = process.env.ADP_MESSAGE_ID || randomUUID();
+
+function pmAuthorityContext() {
+  const target = (process.env.TARGET_REPO || `${REPO_OWNER}/${REPO_NAME}`).split('/');
+  return {
+    owner: REPO_OWNER, repo: REPO_NAME, runId: PM_RUN_ID, cache: pmAuthorityCache,
+    effectRepo: { owner: target.length === 2 ? target[0] : '', repo: target.length === 2 ? target[1] : '' },
+    tokenProvider: async () => {
+      await refreshGitHubToken();
+      return process.env.GH_TOKEN || process.env.GITHUB_TOKEN || GH_APP_TOKEN || GITHUB_TOKEN;
+    },
+  };
+}
+
+function pmTriggerCommentId(): string | undefined {
+  if (!process.env.GITHUB_EVENT_PATH) return undefined;
+  try {
+    return resolvePmTriggerComment(JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')),
+      REPO_OWNER, REPO_NAME, Number(ISSUE_NUMBER));
+  } catch { return undefined; }
+}
 
 // Reassessment configuration - set to false to disable reassessment module
 const REASSESSMENT_ENABLED = process.env.REASSESSMENT_ENABLED !== 'false';
@@ -1729,7 +1755,7 @@ async function checkForReassessment(
       aidlcStateInfo
     );
 
-    if (context.hasExistingProgress) {
+    if (context.hasExistingProgress && hasPmReassessmentEvidence(existingState !== null, context.childIssues.length)) {
       log('INFO', `Reassessment context: ${context.childIssues.length} child issues, ${context.analysis.failedTasks.length} failed, ${context.analysis.pendingTasks.length} pending`);
       return { needsReassessment: true, context };
     }
@@ -1747,31 +1773,7 @@ async function checkForReassessment(
 async function pollForReassessmentChoice(): Promise<{ choice: UserReassessmentChoice | null; comment: string | null }> {
   const startTime = Date.now();
   const maxPolls = Math.ceil(USER_RESPONSE_TIMEOUT_MS / POLL_INTERVAL_MS);
-
-  log('INFO', `Waiting for user's reassessment choice (max ${maxPolls} polls)`);
-  console.log('\n' + '='.repeat(60));
-  console.log('Waiting for user choice...');
-  console.log('Commands: /approve, /action N, /retry #N, /skip, /custom');
-  console.log('='.repeat(60) + '\n');
-
-  // Track by timestamp instead of count (fetchIssueComments returns last 50, so count won't work)
-  let lastSeenTimestamp = new Date().toISOString();
-  try {
-    const initialComments = await fetchIssueComments(ISSUE_NUMBER, execCommand);
-    if (initialComments.length > 0) {
-      // Get the timestamp of the most recent comment
-      lastSeenTimestamp = initialComments[initialComments.length - 1].createdAt || lastSeenTimestamp;
-    }
-    log('INFO', `Initial lastSeenTimestamp: ${lastSeenTimestamp}`);
-  } catch {
-    log('WARN', 'Could not get initial comments');
-  }
-
   for (let poll = 1; poll <= maxPolls; poll++) {
-    const elapsedMinutes = Math.round((Date.now() - startTime) / 60000);
-    const remainingMinutes = Math.round((USER_RESPONSE_TIMEOUT_MS - (Date.now() - startTime)) / 60000);
-
-    // Check for repeated errors before continuing
     const errorCheck = await checkForRepeatedErrors(5);
     if (errorCheck?.shouldFail) {
       log('ERROR', 'Failing fast due to repeated errors during reassessment polling');
@@ -1782,64 +1784,20 @@ async function pollForReassessmentChoice(): Promise<{ choice: UserReassessmentCh
       }
       return { choice: null, comment: null };
     }
-
-    console.log(`Waiting for choice... ${elapsedMinutes}m elapsed, ${remainingMinutes}m remaining`);
-
     try {
-      const comments = await fetchIssueComments(ISSUE_NUMBER, execCommand);
-
-      // Find comments newer than lastSeenTimestamp
-      const newComments = comments.filter(c => c.createdAt > lastSeenTimestamp);
-
-      if (newComments.length > 0) {
-        log('INFO', `Found ${newComments.length} new comment(s) since ${lastSeenTimestamp}`);
-
-        for (const comment of newComments) {
-          // Skip bot comments
-          if (comment.author.includes('[bot]') || comment.author === 'github-actions') {
-            continue;
-          }
-
-          log('INFO', `Checking comment from ${comment.author}: ${comment.body.substring(0, 50)}...`);
-
-          // Try to parse as a reassessment command
-          const choice = parseReassessmentResponse(comment.body);
-
-          if (choice.action !== 'unknown' && await hasRepositoryWritePermission(
-            REPO_OWNER, REPO_NAME, comment.author, process.env.GITHUB_TOKEN || GITHUB_TOKEN,
-          )) {
-            log('INFO', `User choice detected: ${choice.action}`);
-            console.log(`User choice: ${choice.action}`);
-            return { choice, comment: comment.body };
-          }
-        }
-
-        // Update timestamp to latest comment
-        const latestComment = newComments[newComments.length - 1];
-        lastSeenTimestamp = latestComment.createdAt || lastSeenTimestamp;
-      }
-    } catch (err) {
-      const errorMessage = (err as Error).message;
-      log('WARN', `Poll error: ${errorMessage}`);
-      trackError(errorMessage);
-
-      // Give immediate feedback if this looks serious
-      const category = categorizeError(errorMessage);
-      if (category !== 'unknown') {
-        const pattern = errorPatterns.get(category);
-        if (pattern && pattern.count >= 2) {
-          console.log(`   ⚠️ Warning: "${category}" error occurred ${pattern.count} times`);
-        }
-      }
+      const authority = pmAuthorityContext();
+      const comments = await fetchApprovalComments(REPO_OWNER, REPO_NAME, Number(ISSUE_NUMBER), await authority.tokenProvider());
+      const selected = await selectPmDecision(comments, authority, startTime, body => {
+        const choice = parseReassessmentResponse(body);
+        return choice.action === 'unknown' ? null : choice;
+      });
+      if (selected) return { choice: selected.decision, comment: selected.comment.body };
+    } catch {
+      log('WARN', 'Reassessment choice could not be verified');
+      trackError('PM comment authority unavailable');
     }
-
-    // Wait before next poll
-    if (poll < maxPolls) {
-      await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
-    }
+    if (poll < maxPolls) await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
   }
-
-  // Timeout
   return { choice: null, comment: null };
 }
 
@@ -1918,7 +1876,7 @@ I've been triggered on issue #${ISSUE_NUMBER} which has existing progress. I nee
 
 ## CURRENT STATE
 
-**Issue**: #${ISSUE_NUMBER} - ${issue.title}
+**Issue**: #${ISSUE_NUMBER} - ${wrapUntrusted(issue.title)}
 **Phase**: ${analysis.phase}
 
 ### Task Summary
@@ -1929,25 +1887,25 @@ I've been triggered on issue #${ISSUE_NUMBER} which has existing progress. I nee
 - Pending: ${analysis.pendingTasks.length}
 
 ### Completed Tasks
-${formatTasks(analysis.completedTasks, projectBoardItems)}
+${wrapUntrusted(formatTasks(analysis.completedTasks, projectBoardItems))}
 
 ### In Progress Tasks
-${formatTasks(analysis.inProgressTasks, projectBoardItems)}
+${wrapUntrusted(formatTasks(analysis.inProgressTasks, projectBoardItems))}
 
 ### Failed Tasks
-${formatTasks(analysis.failedTasks, projectBoardItems)}
+${wrapUntrusted(formatTasks(analysis.failedTasks, projectBoardItems))}
 
 ### Blocked Tasks
-${formatTasks(analysis.blockedTasks, projectBoardItems)}
+${wrapUntrusted(formatTasks(analysis.blockedTasks, projectBoardItems))}
 
 ### Pending Tasks (ready to start)
-${formatTasks(analysis.pendingTasks, projectBoardItems)}
+${wrapUntrusted(formatTasks(analysis.pendingTasks, projectBoardItems))}
 
 ### All Project Board Items
-${boardItemsList}
+${wrapUntrusted(boardItemsList)}
 
 ### Child Issues
-${childIssuesList}
+${wrapUntrusted(childIssuesList)}
 
 ${analysis.staleBlockers.length > 0 ? `
 ### ⚠️ Stale Blockers Detected
@@ -2729,10 +2687,15 @@ async function main(): Promise<void> {
     const isResume = existingState !== null && existingState.waitingForUser;
 
     // Check if user explicitly requested monitoring mode via comment
-    const recentComments = await fetchIssueComments(ISSUE_NUMBER, execCommand);
-    const hasMonitorCommand = recentComments.some(
-      (c) => !c.author.includes('[bot]') && c.body.toLowerCase().includes('/monitor')
-    );
+    let hasMonitorCommand = false;
+    try {
+      const authority = pmAuthorityContext();
+      const comments = await fetchApprovalComments(REPO_OWNER, REPO_NAME, Number(ISSUE_NUMBER), await authority.tokenProvider());
+      hasMonitorCommand = !!(await selectPmDecision(comments, authority, PM_SESSION_START,
+        body => body.trim().toLowerCase() === '/monitor' ? true : null, pmTriggerCommentId()));
+    } catch {
+      log('WARN', 'Monitoring request could not be verified');
+    }
 
     // Check if we should go directly to monitoring mode
     if (hasMonitorCommand && existingState?.projectNumber) {
