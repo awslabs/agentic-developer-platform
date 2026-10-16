@@ -16,7 +16,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 from typing import Literal
 
-from pydantic import Field, StrictBool, model_validator
+from pydantic import Field, StrictBool, model_serializer, model_validator
 from sqlalchemy import select
 
 from .dispatch import graph_address
@@ -33,7 +33,7 @@ from .models import (
     OrchestrationNode,
 )
 from .pr_bindings import active_binding_for_node, binding_scope_matches
-from .repository_evaluation_contract import Contract, Digest, Name, PullReceipt, WorkflowReceipt, canonical, harness_digest
+from .repository_evaluation_contract import Contract, DeploymentSourceReceipt, Digest, Name, PullReceipt, WorkflowReceipt, canonical, harness_digest
 from .repository_evaluation_provider import RepositoryEvidenceProvider, require
 from .review_cycle import CycleBlockedError
 from .state import ActorKind, NodeState, transition
@@ -60,13 +60,22 @@ class RepositoryEvaluationReceipt(Contract):
     observed_at: datetime
     # Provider-specific records retain exact PR/check/run/attempt/archive identities.
     pull_requests: list[PullReceipt] = Field(max_length=160)
+    # Operations predecessors, proven by their accepted deployment receipts (#7880).
+    deployments: list[DeploymentSourceReceipt] = Field(default_factory=list, max_length=128)
     workflows: list[WorkflowReceipt] = Field(max_length=16)
     mandatory_passed: StrictBool
     live_attestation: Literal[False] = False
 
+    @model_serializer(mode="wrap")
+    def preserve_existing_receipts(self, handler):
+        document = handler(self)
+        if not self.deployments:
+            document.pop("deployments", None)
+        return document
+
     @model_validator(mode="after")
     def proof(self):
-        if not self.pull_requests and not self.workflows:
+        if not self.pull_requests and not self.workflows and not self.deployments:
             raise ValueError("evidence receipt cannot be empty")
         if self.mandatory_passed != all(item.passed for row in self.workflows for item in row.criteria):
             raise ValueError("verdict must follow mandatory criterion outcomes")
@@ -105,7 +114,13 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
     for expected in spec.predecessors:
         parent = stories[expected.address]
         binding = await active_binding_for_node(session, org_id=node.org_id, node_id=parent.id, attempt=parent.attempts)
+        if binding is None and await _operations_story(session, parent):
+            # An operate-role story delivers a deployment, not a pull request: its
+            # accepted deployment receipt is the source (#7880, TLS-X02 live-2).
+            sources.append(await deployment_source(session, node=node, parent=parent, plan=plan, spec=spec, expected=expected))
+            continue
         require(binding is not None and binding_scope_matches(binding, parent), "predecessor_binding_missing_or_changed")
+        require(expected.required_checks, "predecessor_checks_missing")
         require(
             binding.repo == spec.runner.repository and binding.provider_repository_id == spec.runner.repository_id, "predecessor_repository_changed"
         )
@@ -192,6 +207,92 @@ async def sources_for(session, node, plan, spec, *, lock=False, preview_gate_id=
         )
     sources.extend(item.model_dump() for item in spec.external_pull_requests)
     return sources
+
+
+async def _operations_story(session, parent):
+    from .accepted_node import accepted_node_contract
+
+    contract = await accepted_node_contract(session, parent)
+    executor = contract.node.executor if contract is not None else None
+    return executor is not None and executor.role == "operate"
+
+
+async def deployment_source(session, *, node, parent, plan, spec, expected):
+    """The source an operations predecessor contributes: its runtime-verified deployment.
+
+    Mirrors the merge-receipt path: the parent's current cycle must hold exactly one
+    accepted deployment (``deployment_verification`` with a scope-matching
+    ``DeploymentReceipt`` marked delivery-complete); the deployed revision stands where
+    a pull request's merge commit stands, so workflow revisions declared against this
+    predecessor and the ancestry checks keep working unchanged. Several receipts for
+    one cycle (a worker re-verified the same release) must agree on the revision.
+    """
+    from pydantic import ValidationError
+
+    from .deployment_runtime_contract import DeploymentReceipt
+
+    rows = list(
+        await session.execute(
+            select(OrchestrationAction, OrchestrationExecution)
+            .join(OrchestrationExecution, OrchestrationExecution.id == OrchestrationAction.execution_id)
+            .where(
+                OrchestrationExecution.org_id == node.org_id,
+                OrchestrationExecution.flow_id == node.flow_id,
+                OrchestrationExecution.node_id == parent.id,
+                OrchestrationExecution.cycle == parent.attempts,
+                OrchestrationExecution.accepted_plan_version <= plan.version,
+                OrchestrationAction.org_id == node.org_id,
+                OrchestrationAction.kind == "deployment_verification",
+                OrchestrationAction.status == "succeeded",
+            )
+            .limit(101)
+        )
+    )
+    require(len(rows) <= 100, "deployment_history_limit")
+    receipts = []
+    for action, execution in rows:
+        raw = (action.detail or {}).get("deployment_receipt")
+        if not isinstance(raw, dict):
+            continue
+        try:
+            receipt = DeploymentReceipt.model_validate(raw)
+        except ValidationError:
+            continue
+        require(
+            action.receipt_ref == action.operation_key
+            and receipt.org_id == node.org_id
+            and receipt.flow_id == node.flow_id
+            and receipt.node_id == parent.id
+            and receipt.execution_id == execution.id
+            and receipt.operation_key == action.operation_key
+            and receipt.accepted_plan_version == execution.accepted_plan_version
+            and receipt.cycle == parent.attempts
+            and receipt.claim_id == execution.claim_id
+            and receipt.claim_generation == execution.claim_generation
+            and receipt.delivery_complete is True
+            and not receipt.docs_only
+            and receipt.components,
+            "deployment_receipt_scope_changed",
+        )
+        receipts.append(receipt)
+    require(receipts, "predecessor_deployment_receipt_missing")
+    require(len({(item.repo, item.actual_revision) for item in receipts}) == 1, "predecessor_deployment_receipt_ambiguous")
+    receipt = max(receipts, key=lambda item: item.observed_at)
+    require(receipt.repo == spec.runner.repository, "predecessor_repository_changed")
+    return dict(
+        **({"issue_number": int(parent.issue_ref)} if getattr(spec, "qualification", None) is not None and str(parent.issue_ref).isdigit() else {}),
+        address=expected.address,
+        node_id=parent.id,
+        attempt=parent.attempts,
+        accepted_plan_version=receipt.accepted_plan_version,
+        execution_id=receipt.execution_id,
+        deployment_receipt_key=receipt.operation_key,
+        workflow_operation_keys=sorted(receipt.workflow_operation_keys),
+        components=sorted(item.component for item in receipt.components),
+        head_sha=receipt.actual_revision,
+        merge_sha=receipt.actual_revision,
+        required_checks=[item.model_dump() for item in expected.required_checks],
+    )
 
 
 async def authorize(session, node, plan, spec, binding, provider, *, exclude_current_evaluation=False):

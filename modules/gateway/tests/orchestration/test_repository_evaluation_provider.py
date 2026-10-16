@@ -842,3 +842,151 @@ async def test_s3_scan_archive_preserves_provider_and_predicate_checks(evidence,
             assert result["criteria"][0]["passed"] is (failure != "predicate")
             assert calls[0]["source_revision"] == "b" * 40
             assert calls[0]["attempt"] == 2 and calls[0]["account"] == "123456789012"
+
+
+def _deployment_source(**overrides):
+    return {
+        **dict(
+            address="flow/epic/live-2/door",
+            node_id="node-door",
+            attempt=4,
+            accepted_plan_version=52,
+            execution_id="exec-door",
+            deployment_receipt_key="operations-runtime:38851653127:1",
+            workflow_operation_keys=["operations-workflow:38851653127:1"],
+            components=["knowledge-door"],
+            head_sha="d" * 40,
+            merge_sha="d" * 40,
+            required_checks=[dict(name="Lint", app_id=15368)],
+        ),
+        **overrides,
+    }
+
+
+async def _observe_deployment(source, responses, spec=None):
+    def transport(request):
+        assert request.method == "GET" and request.url.host == "api.github.com"
+        assert request.url.path in responses, request.url.path
+        return httpx.Response(200, json=responses[request.url.path])
+
+    spec = spec or RepositoryEvaluationSpecification.model_validate(
+        dict(
+            evidence_schema="repository-evaluation/v1",
+            runner=dict(adapter="engine-repository-evidence-v1", repository="o/r", repository_id=123, harness_sha256="c" * 64),
+            predecessors=[dict(address=source["address"], required_checks=source["required_checks"])],
+        )
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        provider = RepositoryEvidenceProvider(
+            client=client, reviews=SimpleNamespace(bound_pull_request=AsyncMock(side_effect=AssertionError("no PR")))
+        )
+        provider.token = AsyncMock(return_value="test-read-only-token")
+        return await provider.observe(SimpleNamespace(org_id="org", installation_id=42, repo="o/r", provider_repository_id=123), spec, [source])
+
+
+def _deployment_responses(source, *, check_conclusion="success", check_name="Lint", commit_sha=None):
+    return {
+        "/repos/o/r": dict(id=123),
+        "/repos/o/r/commits/" + source["head_sha"]: dict(sha=commit_sha or source["head_sha"]),
+        "/repos/o/r/commits/" + source["head_sha"] + "/check-runs": dict(
+            check_runs=[dict(id=9, name=check_name, app=dict(id=15368), head_sha=source["head_sha"], status="completed", conclusion=check_conclusion)]
+        ),
+    }
+
+
+async def test_deployment_predecessor_source_verifies_the_deployed_revision_and_its_checks_without_a_pull_request():
+    """#7880: an operate-role predecessor delivered a deployment, not a PR. Its source is the
+    runtime-verified deployment receipt; the provider proves the deployed revision exists and
+    the declared checks are green on it, and never reads a pull request or a review."""
+    source = _deployment_source()
+    observed = await _observe_deployment(source, _deployment_responses(source))
+    assert observed["pull_requests"] == [] and observed["workflows"] == [] and observed["mandatory_passed"] is True
+    (deployment,) = observed["deployments"]
+    assert deployment["deployment_receipt_key"] == "operations-runtime:38851653127:1"
+    assert deployment["checks"] == [dict(name="Lint", app_id=15368, check_run_id=9, head_sha="d" * 40)]
+    assert "required_checks" not in deployment and deployment.get("pr_number") is None
+    from src.orchestration.repository_evaluation import RepositoryEvaluationReceipt
+
+    receipt = RepositoryEvaluationReceipt(
+        org_id="org",
+        flow_id="flow",
+        node_id="eval",
+        cycle=1,
+        accepted_plan_version=52,
+        accepted_plan_hash="a" * 64,
+        evaluation_policy_hash="b" * 64,
+        specification_hash="c" * 64,
+        harness_sha256="d" * 64,
+        source_snapshot_hash="e" * 64,
+        observed_at=datetime.now(UTC),
+        **observed,
+    )
+    assert receipt.deployments[0].merge_sha == "d" * 40 and receipt.model_dump(mode="json")["deployments"][0]["components"] == ["knowledge-door"]
+
+
+async def test_deployment_predecessor_source_without_declared_checks_still_needs_the_revision():
+    source = _deployment_source(required_checks=[])
+    responses = _deployment_responses(source)
+    responses.pop("/repos/o/r/commits/" + source["head_sha"] + "/check-runs")
+    spec = RepositoryEvaluationSpecification.model_validate(
+        dict(
+            evidence_schema="repository-evaluation/v1",
+            runner=dict(adapter="engine-repository-evidence-v1", repository="o/r", repository_id=123, harness_sha256="c" * 64),
+            predecessors=[dict(address=source["address"], required_checks=[])],
+        )
+    )
+    observed = await _observe_deployment(source, responses, spec=spec)
+    assert observed["deployments"][0]["checks"] == []
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (dict(commit_sha="e" * 40), "deployed_revision_missing"),
+        (dict(check_name="Other"), "required_check_missing_or_ambiguous"),
+        (dict(check_conclusion="failure"), "required_check_not_successful"),
+    ],
+)
+async def test_deployment_predecessor_source_refuses_missing_revision_or_red_checks(change, reason):
+    source = _deployment_source()
+    with pytest.raises(CycleBlockedError, match=reason):
+        await _observe_deployment(source, _deployment_responses(source, **change))
+
+
+def test_receipt_omits_deployments_when_absent_and_requires_some_evidence():
+    from src.orchestration.repository_evaluation import RepositoryEvaluationReceipt
+    from src.orchestration.repository_evaluation_contract import Predecessor
+
+    base = dict(
+        org_id="org",
+        flow_id="flow",
+        node_id="eval",
+        cycle=1,
+        accepted_plan_version=1,
+        accepted_plan_hash="a" * 64,
+        evaluation_policy_hash="b" * 64,
+        specification_hash="c" * 64,
+        harness_sha256="d" * 64,
+        source_snapshot_hash="e" * 64,
+        observed_at=datetime.now(UTC),
+        workflows=[],
+        mandatory_passed=True,
+    )
+    with pytest.raises(ValueError, match="cannot be empty"):
+        RepositoryEvaluationReceipt(**base, pull_requests=[])
+    document = RepositoryEvaluationReceipt(
+        **base,
+        pull_requests=[
+            dict(
+                pr_number=1,
+                head_sha="a" * 40,
+                merge_sha="b" * 40,
+                provider_pr_node_id="PR_1",
+                merged_at=datetime.now(UTC),
+                checks=[dict(name="Lint", app_id=15368, check_run_id=1, head_sha="a" * 40)],
+            )
+        ],
+    ).model_dump(mode="json")
+    assert "deployments" not in document  # receipts without deployment sources serialize exactly as before
+    # An operations predecessor may declare no checks; the pull-request path refuses that in sources_for.
+    assert Predecessor(address="flow/epic/w/ops").required_checks == []

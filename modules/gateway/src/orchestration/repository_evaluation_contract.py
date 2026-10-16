@@ -36,7 +36,10 @@ class Check(Contract):
 
 class Predecessor(Contract):
     address: Name
-    required_checks: list[Check] = Field(min_length=1, max_length=64)
+    # A pull-request predecessor must name at least one check (sources_for refuses
+    # otherwise); an operations predecessor is proven by its deployment receipt and
+    # may name none, or checks to verify on the deployed revision (#7880).
+    required_checks: list[Check] = Field(default_factory=list, max_length=64)
     # Bind historical owner acceptance explicitly; GitHub still verifies evidence.
     accepted_merge_decision_id: str | None = Field(default=None, min_length=1, max_length=36)
 
@@ -181,6 +184,29 @@ class PullReceipt(Contract):
     accepted_merge_at: datetime | None = None
     provider_review_state: Name | None = None
     review_acceptance: Literal["provider", "owner_acceptance", "own_snapshot_withdrawn"] | None = None
+
+
+class DeploymentSourceReceipt(Contract):
+    """An operations predecessor's evidence: the engine's own accepted deployment receipt.
+
+    An operate-role story delivers a deployment, not a pull request; its proof is the
+    runtime-verified deployment receipt (``operations-runtime:<run>:<attempt>``), whose
+    deployed revision stands where a merge commit stands for a pull-request predecessor.
+    Required checks, when declared, are verified on that revision (#7880).
+    """
+
+    address: Name
+    node_id: Name
+    attempt: Count
+    accepted_plan_version: Count
+    execution_id: Name
+    deployment_receipt_key: Name
+    workflow_operation_keys: list[Name] = Field(min_length=1, max_length=32)
+    components: list[Name] = Field(min_length=1, max_length=32)
+    head_sha: Sha
+    merge_sha: Sha
+    checks: list[CheckReceipt] = Field(default_factory=list, max_length=64)
+    issue_number: Count | None = None
 
 
 class JobReceipt(Contract):

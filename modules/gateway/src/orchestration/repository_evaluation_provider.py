@@ -151,7 +151,21 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             and getattr(review, "own_approval_on_head", None) is True
         )
         require(review.review_approved or owner_accepted or own_snapshot_withdrawn, "review_missing_or_stale")
-        checks = await self.pages(binding, f"{prefix}/commits/{source['head_sha']}/check-runs", "check_runs", filter="latest")
+        receipts = await self.required_checks(binding, source)
+        return {
+            **{key: value for key, value in source.items() if key != "required_checks"},
+            "provider_pr_node_id": pr["node_id"],
+            "merged_at": pr["merged_at"],
+            "checks": receipts,
+            "provider_review_state": getattr(review, "review_state", None),
+            "review_acceptance": "provider" if review.review_approved else "owner_acceptance" if owner_accepted else "own_snapshot_withdrawn",
+        }
+
+    async def required_checks(self, binding, source):
+        """Every declared check must be the single latest run on the source revision, completed and green."""
+        if not source["required_checks"]:
+            return []
+        checks = await self.pages(binding, f"/repos/{binding.repo}/commits/{source['head_sha']}/check-runs", "check_runs", filter="latest")
         receipts = []
         for expected in source["required_checks"]:
             matches = [check for check in checks if check.get("name") == expected["name"] and check.get("app", {}).get("id") == expected["app_id"]]
@@ -165,14 +179,14 @@ class RepositoryEvidenceProvider(WorkflowProvider):
                 "required_check_not_successful",
             )
             receipts.append(dict(name=expected["name"], app_id=expected["app_id"], check_run_id=check["id"], head_sha=source["head_sha"]))
-        return {
-            **{key: value for key, value in source.items() if key != "required_checks"},
-            "provider_pr_node_id": pr["node_id"],
-            "merged_at": pr["merged_at"],
-            "checks": receipts,
-            "provider_review_state": getattr(review, "review_state", None),
-            "review_acceptance": "provider" if review.review_approved else "owner_acceptance" if owner_accepted else "own_snapshot_withdrawn",
-        }
+        return receipts
+
+    async def deployed_revision(self, binding, source):
+        """An operations predecessor's source: the deployed revision must exist in the
+        evaluated repository, and any declared checks must be green on it (#7880)."""
+        commit = (await self.request(binding, "GET", f"/repos/{binding.repo}/commits/{source['head_sha']}", max_bytes=MAX_FILE)).json()
+        require(commit.get("sha") == source["head_sha"] == source["merge_sha"], "deployed_revision_missing")
+        return {**{key: value for key, value in source.items() if key != "required_checks"}, "checks": await self.required_checks(binding, source)}
 
     async def definition_blob(self, binding, path, revision):
         record = (await self.request(binding, "GET", f"/repos/{binding.repo}/contents/{path}", params={"ref": revision})).json()
@@ -424,6 +438,8 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             return [task.result() for task in tasks]
 
         async def pull(source):
+            if source.get("deployment_receipt_key") and source.get("pr_number") is None:
+                return await self.deployed_revision(binding, source)
             return await self.pull_request(binding, source)
 
         qualification = getattr(spec, "qualification", None)
@@ -537,4 +553,11 @@ class RepositoryEvidenceProvider(WorkflowProvider):
             )
             for item in spec.workflows
         ]
-        return dict(pull_requests=pulls, workflows=workflows, mandatory_passed=all(c["passed"] for row in workflows for c in row["criteria"]))
+        deployments = [item for item in pulls if item.get("deployment_receipt_key") and item.get("pr_number") is None]
+        pulls = [item for item in pulls if item not in deployments]
+        return dict(
+            pull_requests=pulls,
+            workflows=workflows,
+            mandatory_passed=all(c["passed"] for row in workflows for c in row["criteria"]),
+            **({"deployments": deployments} if deployments else {}),
+        )
