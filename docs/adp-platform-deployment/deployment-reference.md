@@ -1003,6 +1003,28 @@ of slots / cycle budget / attempt budget is zero or unset, naming the tfvars to 
 cycle (`disabled`, `zero_slots`, `zero_budget`, `platform_account_unconfigured`), the
 Job fails, or every claimed slot ended `refused`/`error`.
 
+**Request-shape manifest and the CronJob image pin.** A Claude probe only forwards a
+request whose normalized body digest equals the gateway's expected digest for that
+model; otherwise it ends `request_shape_mismatch`, writes no evidence and the slot's
+budget is spent for nothing. Both digests come from one checked-in manifest
+(`modules/agent-factory/agent/src/invocability-probe/request-shape-manifest.json` and
+its byte-identical copy `modules/gateway/src/admin/persona_models/request-shape-manifest.json`),
+so three things must come from the same commit: the gateway image (manifest), the
+`agent_image` digest pinned for the CronJob in `environments/<env>/modules/webhook-ingress.tfvars`
+(manifest plus the `canonical-json.ts` normalization that produces the digests), and the
+manifest itself, which must be **generated from that runtime image**, never from a
+developer machine (#7993: the 2026-09-27 manifest carried a developer host's shell,
+kernel and date and never matched a pod). Procedure and the exact `kubectl create job`
+command: `modules/agent-factory/agent/src/invocability-probe/task-probes.md`. Order
+after a normalization or SDK change: build the agent-runtime image from the merge
+commit, run the generator Job from that image, commit both manifest copies (the
+`Claude Request-Shape Manifest Drift` CI job reproduces them from the pinned SDK on a
+plain runner and fails on drift), bump `agent_image`, targeted CronJob apply,
+gateway-deploy, then `platform/scripts/run-probe-cycle.sh`. To see why a probe was
+refused, run a one-off Job copied from the CronJob template with `ADP_PROBE_PRINT_BODY=1`;
+the runner prints the canonical body of the refused request (stderr, chunked, off by
+default).
+
 **Recovery.** Chat answering 503 `probing_disabled` or `evidence_stale` means the
 evidence lapsed or was never recorded: check `kubectl -n adp-agents get cronjob
 persona-model-invocability-probe` is not suspended, that the live ConfigMap carries

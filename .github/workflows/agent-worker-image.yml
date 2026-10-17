@@ -15,6 +15,7 @@ on:
   pull_request:
     paths:
       - 'modules/agent-factory/agent/**'
+      - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
@@ -39,6 +40,7 @@ on:
   push:
     paths:
       - 'modules/agent-factory/agent/**'
+      - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
@@ -117,6 +119,65 @@ jobs:
             src/agent-worker-installation-resolution.test.ts \
             src/invocability-probe/native-runner.test.ts \
             src/invocability-probe/gateway-client.test.ts
+
+  invocability-manifest-drift:
+    name: Claude Request-Shape Manifest Drift
+    runs-on: arc-runner-org
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: modules/agent-factory/agent/package-lock.json
+      # The gateway selects the expected Claude request-shape digest from its
+      # manifest copy and the probe runner refuses any body whose digest differs,
+      # so a manifest that was not produced by the pinned SDK with the current
+      # normalization makes every Claude probe fail request_shape_mismatch and
+      # delegated chat fail closed (#7993). The generator drives the pinned SDK
+      # against a loopback-only fake Bedrock (no AWS credentials, no network)
+      # and must reproduce both committed copies byte for byte. Normalization v5
+      # removes everything host-specific (shell, kernel, date, budget, device),
+      # which is what lets a runner reproduce the runtime image's manifest.
+      - name: Generate the manifest from the pinned SDK and compare both copies
+        working-directory: modules/agent-factory/agent
+        env:
+          ADP_PROBE_PRINT_BODY: '1'
+        run: |
+          set -euo pipefail
+          npm ci --include=dev --ignore-scripts
+          npm run --silent generate:invocability-manifest > "$RUNNER_TEMP/request-shape-manifest.json" \
+            2> "$RUNNER_TEMP/generate-invocability-manifest.log"
+          cmp src/invocability-probe/request-shape-manifest.json \
+              ../../gateway/src/admin/persona_models/request-shape-manifest.json
+          if ! diff -u src/invocability-probe/request-shape-manifest.json "$RUNNER_TEMP/request-shape-manifest.json"; then
+            echo "::error::request-shape-manifest.json differs from what the pinned Claude SDK emits under" \
+                 "the current normalization. Regenerate both copies from the runtime image (see" \
+                 "src/invocability-probe/task-probes.md) instead of editing them."
+            exit 1
+          fi
+      # Pinned by path (see agent-control-ci.yml for the rationale): the
+      # normalization rules, the two-copy parity check and the bounded body
+      # diagnostics must fail the build when a file disappears.
+      - name: Run the request-shape normalization and manifest parity suites
+        working-directory: modules/agent-factory/agent
+        run: |
+          npx jest --runInBand --runTestsByPath \
+            src/invocability-probe/canonical-json.test.ts \
+            src/invocability-probe/manifest-parity.test.ts \
+            src/invocability-probe/body-debug.test.ts \
+            src/invocability-probe/runner.test.ts \
+            src/invocability-probe/capture-proxy.test.ts
+      - name: Preserve generated bodies on drift
+        if: failure()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: invocability-manifest-drift
+          path: ${{ runner.temp }}/generate-invocability-manifest.log
+          if-no-files-found: ignore
+          retention-days: 7
 
   codex-tests:
     name: Codex Adapter Unit Tests
@@ -214,7 +275,7 @@ jobs:
         run: bash platform/scripts/enable-bedrock-models.sh --verify
 
   build:
-    needs: [model-readiness, installation-boundary-tests, codex-tests, task-investigator-tests]
+    needs: [model-readiness, installation-boundary-tests, invocability-manifest-drift, codex-tests, task-investigator-tests]
     name: Build Agent Runtime Image
     if: github.ref == 'refs/heads/main' && (github.event_name != 'pull_request')
     runs-on: arc-runner-org
