@@ -10,6 +10,17 @@ ROOT = Path(__file__).resolve().parents[3]
 SHA = "b" * 40
 DIGEST = "sha256:" + "a" * 64
 REGISTRY = "111122223333.dkr.ecr.us-east-1.amazonaws.com"
+TERRAFORM_DOUBLE = """
+terraform() {
+  if [ "$1" = console ]; then
+    # Like Terraform, read the piped expression before returning its value.
+    # Exiting early can SIGPIPE printf and fail the stage under pipefail.
+    cat >/dev/null
+    echo "$INTAKE_MANAGED_TEST"
+  fi
+  if [ "$1" = output ]; then echo value; fi
+}
+"""
 
 
 class FactoryArtifactsTests(unittest.TestCase):
@@ -58,10 +69,6 @@ terraform_update_apply() {
   if [[ " $* " == *" -var=chat_model_policy_enabled=true "* ]]; then echo "plan $1 policy=true" >> "$CALLS"; else echo "plan $1" >> "$CALLS"; fi
 }
 tf_adopt_existing() { :; }
-terraform() {
-  if [ "$1" = console ]; then echo "$INTAKE_MANAGED_TEST"; fi
-  if [ "$1" = output ]; then echo value; fi
-}
 kubectl() {
   if [ "$1" = apply ]; then cat >/dev/null; fi
   if [ "$1" = get ]; then
@@ -80,7 +87,7 @@ run_codebuild() {
   echo "build $1 tag=$IMAGE_TAG" >> "$CALLS"
   if [[ "$1" == *-chat-agent ]]; then return "$CHAT_EXIT"; fi
 }
-"""
+""" + TERRAFORM_DOUBLE
         with tempfile.TemporaryDirectory() as tmp:
             calls = Path(tmp) / "calls"
             binary = Path(tmp) / "aws"
@@ -140,6 +147,21 @@ run_codebuild() {
                 capture_output=True,
             )
             return result, calls.read_text().splitlines()
+
+    def test_console_double_consumes_input_without_breaking_the_producer(self):
+        # Exceed the pipe capacity so an early-closing console fails reliably
+        # under pipefail, instead of only when CI schedules it before printf.
+        result = subprocess.run(
+            ["bash", "-c", "set -euo pipefail\nINTAKE_MANAGED_TEST=true\n"
+             + TERRAFORM_DOUBLE
+             + "printf '%4194304s\\n' var.gateway_intake_managed_policy "
+             "| terraform console -no-color | tail -n 1"],
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "true\n")
 
     def test_all_artifacts_are_published_with_distinct_worker_images(self):
         result, calls = self.run_stage()
