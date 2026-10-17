@@ -7,6 +7,9 @@ ADP provisioning or ingestion. Preview features and regional eligibility must be
 rechecked at setup. This supplements the [Context Model](README.md) and
 [Product Onboarding guide](../product-onboarding/README.md).
 
+For the updated capability-by-capability CLI, prerequisite, pricing and spike-evidence table,
+see the [frontier-agent capability catalogue](../frontier-agents/capability-catalogue.md).
+
 ## Product experience: enter shared context once
 
 A user creates a tenant-bound Product profile in ADP, connects authorized sources,
