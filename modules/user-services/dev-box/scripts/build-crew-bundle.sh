@@ -128,10 +128,16 @@ pack_stage() { # pack_stage <stage-dir>
   "$PYTHON" "$HELPER" pack --stage "$1" --output-dir "$OUTPUT_DIR" --revision "$REVISION" \
     --source-revision "$SOURCE_REVISION" --crew-version "$CREW_VERSION" --source-date-epoch "$SOURCE_DATE_EPOCH" \
     > "$OUTPUT_DIR/bundle-summary.json" || fail "packing or validating the bundle failed"
-  local sha
+  local sha summary
   sha=$(sha256sum "$OUTPUT_DIR/crew.tar.gz" | cut -d' ' -f1)
   write_bundle_env "$OUTPUT_DIR/crew.tar.gz" "$OUTPUT_DIR/profile.json" "$sha"
-  echo "build-crew-bundle.sh: bundle $OUTPUT_DIR/crew.tar.gz sha256=$sha revision=$REVISION source=${SOURCE_REVISION:0:12}"
+  summary=$("$PYTHON" - "$OUTPUT_DIR/bundle-summary.json" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+print(f"{s['size_bytes'] / 2**20:.0f} MiB compressed, {s['uncompressed_bytes'] / 2**20:.0f} MiB unpacked, {s['members']} members, pack peak RSS {s['peak_rss_mb']} MiB")
+PY
+)
+  echo "build-crew-bundle.sh: bundle $OUTPUT_DIR/crew.tar.gz sha256=$sha revision=$REVISION source=${SOURCE_REVISION:0:12} ($summary)"
 }
 
 # ---------------------------------------------------------------------------
@@ -154,13 +160,16 @@ if [ "$MODE" = codebuild ]; then
   [ -n "$PROJECT" ] && [ "$PROJECT" != "None" ] && [ "$PROJECT" != " " ] \
     || usage_error "no image builder project in ${SSM_PREFIX}/image-builder-project; apply modules/user-services/dev-box/infra/platform first"
   OVERRIDES=("name=BUNDLE_REVISION,value=${REVISION},type=PLAINTEXT" "name=SOURCE_DATE_EPOCH,value=${SOURCE_DATE_EPOCH},type=PLAINTEXT")
-  echo "build-crew-bundle.sh: project=${PROJECT} buildspec=image/bundle-buildspec.yml source=${SOURCE_REVISION} revision=${REVISION}"
+  # The project is sized for Packer (BUILD_GENERAL1_SMALL, 3 GB); two npm ci runs
+  # plus pip need more headroom, so this build alone asks for MEDIUM (7 GB).
+  COMPUTE_TYPE="${ADP_CREW_BUNDLE_COMPUTE_TYPE:-BUILD_GENERAL1_MEDIUM}"
+  echo "build-crew-bundle.sh: project=${PROJECT} buildspec=image/bundle-buildspec.yml compute=${COMPUTE_TYPE} source=${SOURCE_REVISION} revision=${REVISION}"
   if [ "$DRY_RUN" = true ]; then
     printf '  override %s\n' "${OVERRIDES[@]}"
     echo "dry-run: not starting the bundle build"
     exit 0
   fi
-  CODEBUILD_BUILDSPEC_OVERRIDE="modules/user-services/dev-box/image/bundle-buildspec.yml" \
+  CODEBUILD_BUILDSPEC_OVERRIDE="modules/user-services/dev-box/image/bundle-buildspec.yml" CODEBUILD_COMPUTE_TYPE_OVERRIDE="$COMPUTE_TYPE" \
     STATE_BUCKET="$STATE_BUCKET" AWS_REGION="$AWS_REGION" SOURCE_SHA="$SOURCE_REVISION" \
     bash "$REPO_ROOT/platform/scripts/codebuild-run.sh" "$PROJECT" "${OVERRIDES[@]}" || exit 1
   PUBLISHED_REVISION=$(aws ssm get-parameter --region "$AWS_REGION" --name "${SSM_PREFIX}/crew-bundle-revision" --query Parameter.Value --output text 2>/dev/null || true)
@@ -253,9 +262,14 @@ cp -R "$REPO_ROOT/$AGENT_DIR/src" "$WORK_DIR/agent/src"
 for artifact in crew-host-model.js crew-host-dashboard.js crew-host-bootstrap.js; do
   install -m 0644 "$WORK_DIR/agent/dist/$artifact" "$STAGE/host/$artifact"
 done
+# The agent's node_modules (~0.5 GB) and the Node distribution are build-time
+# only; free the scratch before the model lands so nothing is kept twice.
+rm -rf "$WORK_DIR/agent" "$WORK_DIR/node"
 
 echo "build-crew-bundle.sh: [6/6] embedding model"
-fetch "$EMBEDDING_MODEL_URL" "$EMBEDDING_MODEL_SHA256" "$DOWNLOADS/$EMBEDDING_MODEL_FILE"
-install -m 0644 "$DOWNLOADS/$EMBEDDING_MODEL_FILE" "$STAGE/models/$EMBEDDING_MODEL_FILE"
+# Fetched straight into the stage: no second 600 MB copy under downloads/.
+fetch "$EMBEDDING_MODEL_URL" "$EMBEDDING_MODEL_SHA256" "$STAGE/models/$EMBEDDING_MODEL_FILE"
+chmod 0644 "$STAGE/models/$EMBEDDING_MODEL_FILE"
+rm -f "$DOWNLOADS/cpython-${PYTHON_VERSION}.tar.gz" "$DOWNLOADS/node-v${NODE_VERSION}-linux-x64.tar.xz"
 
 pack_stage "$STAGE"

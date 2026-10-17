@@ -33,7 +33,7 @@ sys.exit(0)
 ZIP_SHIM = "#!/bin/sh\n# test shim: write an empty archive instead of zipping the repository\nfor a in \"$@\"; do case \"$a\" in *.zip) : > \"$a\";; esac; done\n"
 
 
-def run_codebuild(overrides, buildspec_override=None):
+def run_codebuild(overrides, buildspec_override=None, compute_override=None):
     with tempfile.TemporaryDirectory() as scratch:
         shim = Path(scratch) / "bin"
         shim.mkdir()
@@ -45,8 +45,11 @@ def run_codebuild(overrides, buildspec_override=None):
         env = {**os.environ, "PATH": f"{shim}:{os.environ['PATH']}", "AWS_SHIM_LOG": str(log), "STATE_BUCKET": "example-bucket",
                "AWS_REGION": "us-east-1", "SOURCE_SHA": "a" * 40, "POLL_INTERVAL": "0"}
         env.pop("CODEBUILD_BUILDSPEC_OVERRIDE", None)
+        env.pop("CODEBUILD_COMPUTE_TYPE_OVERRIDE", None)
         if buildspec_override:
             env["CODEBUILD_BUILDSPEC_OVERRIDE"] = buildspec_override
+        if compute_override:
+            env["CODEBUILD_COMPUTE_TYPE_OVERRIDE"] = compute_override
         result = subprocess.run(["bash", str(SCRIPT), "example-project", *overrides], env=env, capture_output=True, text=True, check=False)
         calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
         return result, calls
@@ -83,7 +86,7 @@ class CodebuildRunBuildspecOverrideTests(unittest.TestCase):
     def test_environment_overrides_stay_one_contiguous_list_with_a_buildspec_override(self):
         overrides = ["name=BUNDLE_REVISION,value=crew-20261017-abcdefabcdef,type=PLAINTEXT",
                      "name=SOURCE_DATE_EPOCH,value=1792258146,type=PLAINTEXT"]
-        result, calls = run_codebuild(overrides, "modules/user-services/dev-box/image/bundle-buildspec.yml")
+        result, calls = run_codebuild(overrides, "modules/user-services/dev-box/image/bundle-buildspec.yml", "BUILD_GENERAL1_MEDIUM")
         self.assertEqual(result.returncode, 0, result.stderr)
         argv = start_build_argv(calls)
         start = argv.index("--environment-variables-override")
@@ -93,9 +96,16 @@ class CodebuildRunBuildspecOverrideTests(unittest.TestCase):
         self.assertTrue(all(not value.startswith("--") for value in values))
         self.assertEqual(argv[start + 4], "--buildspec-override", "the buildspec override comes after the list")
         self.assertEqual(argv[start + 5], "modules/user-services/dev-box/image/bundle-buildspec.yml")
-        self.assertEqual(argv[start + 6:], ["--query", "build.id", "--output", "text"])
+        self.assertEqual(argv[start + 6:start + 8], ["--compute-type-override", "BUILD_GENERAL1_MEDIUM"], "per-build compute, not a project change")
+        self.assertEqual(argv[start + 8:], ["--query", "build.id", "--output", "text"])
         self.assertEqual(argv.count("--buildspec-override"), 1)
         self.assertNotIn(", ", " ".join(argv), "overrides are never comma-joined into one string")
+
+    def test_compute_override_must_be_a_codebuild_compute_type(self):
+        result, calls = run_codebuild(["name=X,value=1,type=PLAINTEXT"], None, "BUILD_GENERAL1_MEDIUM; rm -rf /")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("not a CodeBuild compute type", result.stderr)
+        self.assertFalse(any(call[:2] == ["codebuild", "start-build"] for call in calls))
 
     def test_without_an_override_the_vector_is_unchanged_for_the_image_build(self):
         overrides = ["name=IMAGE_REVISION,value=,type=PLAINTEXT", "name=SOURCE_AMI,value=,type=PLAINTEXT"]
@@ -103,6 +113,7 @@ class CodebuildRunBuildspecOverrideTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         argv = start_build_argv(calls)
         self.assertNotIn("--buildspec-override", argv)
+        self.assertNotIn("--compute-type-override", argv, "the Packer image build keeps the project's compute")
         start = argv.index("--environment-variables-override")
         self.assertEqual(argv[start + 1:], ["name=ADP_SOURCE_SHA,value=" + "a" * 40 + ",type=PLAINTEXT", *overrides,
                                             "--query", "build.id", "--output", "text"])

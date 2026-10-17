@@ -6,11 +6,14 @@ is accepted by image/install_crew.py's own validators and installer (AC-01).
 """
 
 import importlib.util
+import io
 import json
 import os
 import platform
+import resource
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -321,8 +324,62 @@ def test_codebuild_mode_passes_each_override_as_its_own_argument(tmp_path):
                                           "name=BUNDLE_REVISION,value=crew-r1,type=PLAINTEXT",
                                           "name=SOURCE_DATE_EPOCH,value=1792258146,type=PLAINTEXT"]
     assert start[index + 4:index + 6] == ["--buildspec-override", "modules/user-services/dev-box/image/bundle-buildspec.yml"]
+    assert start[index + 6:index + 8] == ["--compute-type-override", "BUILD_GENERAL1_MEDIUM"], "the bundle build alone gets 7 GB"
     assert "--project-name" in start and start[start.index("--project-name") + 1] == "adp-dev-dev-box-image"
     env_file = dict(line.split("=", 1) for line in (tmp_path / "out/bundle.env").read_text().splitlines())
     assert env_file["CREW_BUNDLE"] == f"s3://adp-terraform-state-000000000000/dev-box/image-inputs/{'c' * 64}/crew.tar.gz"
     assert env_file["CREW_PROFILE_REVISION"] == "crew-r1" and env_file["CREW_BUNDLE_SHA256"] == "c" * 64
     assert any(call[:2] == ["s3api", "head-object"] for call in calls)
+
+
+def crafted_bundle(tmp_path, members):
+    """A tarball written outside pack(), to exercise inspect_members on inputs pack() never produces."""
+    bundle = tmp_path / "crafted.tar.gz"
+    with tarfile.open(bundle, "w:gz") as archive:
+        for name, kind, extra in members:
+            info = tarfile.TarInfo(name)
+            if kind == "file":
+                data = b"approved"
+                info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+            else:
+                info.type = {"sym": tarfile.SYMTYPE, "link": tarfile.LNKTYPE, "chr": tarfile.CHRTYPE}[kind]
+                info.linkname = extra
+                archive.addfile(info)
+    return bundle
+
+
+def test_inspect_members_applies_the_installer_rules_without_extracting(tmp_path):
+    complete = [(member, "file", None) for member in BUNDLE.required_members()]
+    assert BUNDLE.inspect_members(crafted_bundle(tmp_path, complete))["members"] == len(complete)
+    with pytest.raises(ValueError, match="incomplete: missing host/node"):
+        BUNDLE.inspect_members(crafted_bundle(tmp_path, [m for m in complete if m[0] != "host/node"]))
+    with pytest.raises(ValueError, match="unsafe paths"):
+        BUNDLE.inspect_members(crafted_bundle(tmp_path, complete + [("venv/bin/python", "sym", "/usr/bin/python3")]))
+    with pytest.raises(ValueError, match="unsafe paths"):
+        BUNDLE.inspect_members(crafted_bundle(tmp_path, complete + [("../escape", "file", None)]))
+    with pytest.raises(ValueError, match="devices or hard links"):
+        BUNDLE.inspect_members(crafted_bundle(tmp_path, complete + [("host/node2", "link", "host/node")]))
+    with pytest.raises(ValueError, match="devices or hard links"):
+        BUNDLE.inspect_members(crafted_bundle(tmp_path, complete + [("dev/null", "chr", "")]))
+    assert not list(tmp_path.glob("crew-bundle-validate-*")), "validation never materialises the archive"
+
+
+def test_pack_and_validate_stream_a_large_member_within_a_small_memory_budget(stage, tmp_path):
+    """The second live run was OOM-killed on a 3 GB host while packing a ~1.5 GB stage."""
+    BUNDLE.normalize_venv(stage / "venv", stage, INSTALL_PREFIX)
+    large = stage / "models/qwen3-embedding-0.6b-q8_0.gguf"
+    with large.open("wb") as model:
+        model.truncate(300 * 1024 * 1024)  # sparse: 300 MiB to read and hash, no disk cost
+    before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    result = subprocess.run([sys.executable, "-I", str(SCRIPTS / "crew_bundle.py"), "pack", "--stage", str(stage), "--output-dir",
+                             str(tmp_path / "out"), "--revision", "crew-r1", "--source-revision", SOURCE, "--crew-version", "0.8.0"],
+                            capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    peak_kb = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    assert peak_kb >= before
+    summary = json.loads(result.stdout)
+    assert summary["uncompressed_bytes"] >= 300 * 1024 * 1024 and summary["size_bytes"] < 2 * 1024 * 1024
+    assert summary["peak_rss_mb"] < 256, summary
+    assert peak_kb / 1024 < 512, f"pack must stream; peak child RSS was {peak_kb / 1024:.0f} MiB"
+    assert BUNDLE.validate(tmp_path / "out/crew.tar.gz", tmp_path / "out/profile.json", expected_revision="crew-r1")["members"] == summary["members"]

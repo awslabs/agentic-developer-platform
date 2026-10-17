@@ -7,11 +7,13 @@ calls this helper to:
   normalize-venv  relocate the staged virtual environment to the installed
                   prefix (/opt/adp/crew/current) so the archive is independent
                   of the build directory,
-  pack            write crew.tar.gz deterministically (sorted members, fixed
-                  mtime, root ownership, gzip without timestamp) and the
-                  profile.json manifest that image/install_crew.py accepts,
+  pack            stream crew.tar.gz deterministically (sorted members, fixed
+                  mtime, root ownership, gzip without timestamp; never more than
+                  one chunk in memory) and the profile.json manifest that
+                  image/install_crew.py accepts,
   validate        re-check an existing bundle and manifest with the installer's
-                  own validators (the same code the Crew image build runs).
+                  manifest validator and its member rules, iterating the archive
+                  once without extracting it; reports size and peak RSS.
 
 No network access happens here; downloads and builds are the shell script's job.
 """
@@ -20,14 +22,13 @@ import argparse
 import gzip
 import hashlib
 import importlib.util
-import io
 import json
 import os
 import re
+import resource
 import stat
 import sys
 import tarfile
-import tempfile
 from pathlib import Path
 
 IMAGE_DIR = Path(__file__).resolve().parents[1] / "image"
@@ -156,8 +157,12 @@ def pack(stage: Path, output_dir: Path, *, revision: str, source_revision: str, 
     output_dir.mkdir(parents=True, exist_ok=True)
     bundle = output_dir / "crew.tar.gz"
     manifest_path = output_dir / "profile.json"
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.GNU_FORMAT) as archive:
+    # Stream member by member straight into gzip: the bundle is ~1.5 GB
+    # uncompressed and the build runs on a small CodeBuild host, so nothing
+    # larger than one 1 MiB chunk may ever be held in memory.
+    with bundle.open("wb") as target, \
+            gzip.GzipFile(fileobj=target, mode="wb", mtime=0, filename="") as compressed, \
+            tarfile.open(fileobj=compressed, mode="w", format=tarfile.GNU_FORMAT) as archive:
         for path in sorted(p for p in stage.rglob("*")):
             relative = path.relative_to(stage)
             mode = path.lstat().st_mode
@@ -185,8 +190,6 @@ def pack(stage: Path, output_dir: Path, *, revision: str, source_revision: str, 
                     archive.addfile(info, source)
             else:
                 archive.addfile(info)
-    with bundle.open("wb") as target, gzip.GzipFile(fileobj=target, mode="wb", mtime=0, filename="") as compressed:
-        compressed.write(buffer.getvalue())
     manifest = {"schema_version": 1, "revision": revision, "source_revision": source_revision,
                 "crew_version": crew_version, "bundle_sha256": _digest(bundle)}
     manifest_path.write_text(json.dumps(manifest, sort_keys=True) + "\n")
@@ -194,8 +197,47 @@ def pack(stage: Path, output_dir: Path, *, revision: str, source_revision: str, 
 
 
 # --- validate ----------------------------------------------------------------
+def inspect_members(bundle: Path) -> dict:
+    """Walk the archive once with the installer's rules, without extracting anything.
+
+    Mirrors install_crew._unpack: only files, directories and symlinks; every
+    member must pass tarfile's "data" filter (no absolute or escaping paths or
+    links); every required member must be a regular file. Returns the member
+    count and the uncompressed size.
+    """
+    files, links, count, uncompressed = set(), {}, 0, 0
+    # Random-access mode, not "r|gz": the stream reader decompresses whole input
+    # chunks, which for highly compressible data can expand to hundreds of MB at
+    # once; GzipFile seeks forward in bounded reads instead.
+    with tarfile.open(bundle, "r:gz") as archive:
+        for member in archive:
+            count += 1
+            if not (member.isfile() or member.isdir() or member.issym()):
+                raise ValueError("Crew bundle cannot contain devices or hard links")
+            try:
+                tarfile.data_filter(member, "/nonexistent-crew-root")
+            except tarfile.FilterError as error:
+                raise ValueError("Crew bundle contains unsafe paths") from error
+            if member.isfile():
+                files.add(os.path.normpath(member.name))
+                uncompressed += member.size
+            elif member.issym():
+                links[os.path.normpath(member.name)] = member.linkname
+
+    def is_file(name: str, hops: int = 8) -> bool:  # like Path.is_file() after extraction: follow symlinks
+        while hops and name in links:
+            name = os.path.normpath(os.path.join(os.path.dirname(name), links[name]))
+            hops -= 1
+        return name in files
+
+    missing = sorted(member for member in required_members() if not is_file(member))
+    if missing:
+        raise ValueError("Crew bundle is incomplete: missing " + ", ".join(missing))
+    return {"members": count, "uncompressed_bytes": uncompressed}
+
+
 def validate(bundle: Path, manifest_path: Path, *, expected_revision: str | None = None) -> dict:
-    """Run the installer's own checks (fields, digest, member set) without installing."""
+    """Run the installer's manifest checks and its member rules without installing or extracting."""
     installer = load_installer()
     manifest = json.loads(manifest_path.read_text())
     revision, checksum = installer._profile(manifest)
@@ -203,13 +245,12 @@ def validate(bundle: Path, manifest_path: Path, *, expected_revision: str | None
         raise ValueError("manifest revision differs from the requested profile revision")
     if not bundle.is_file() or _digest(bundle) != checksum:
         raise ValueError("Crew bundle checksum mismatch")
-    with tempfile.TemporaryDirectory(prefix="crew-bundle-validate-") as scratch:
-        installer._unpack(bundle, Path(scratch))
-    with tarfile.open(bundle, "r:gz") as archive:
-        members = archive.getnames()
+    inspected = inspect_members(bundle)
+    peak_rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     return {"bundle": str(bundle), "manifest": str(manifest_path), "revision": revision,
             "source_revision": manifest["source_revision"], "crew_version": manifest["crew_version"],
-            "bundle_sha256": checksum, "members": len(members), "size_bytes": bundle.stat().st_size}
+            "bundle_sha256": checksum, "members": inspected["members"], "uncompressed_bytes": inspected["uncompressed_bytes"],
+            "size_bytes": bundle.stat().st_size, "peak_rss_mb": round(peak_rss_kb / 1024, 1)}
 
 
 def diff_pins(dockerfile: Path, pins: dict) -> list:
