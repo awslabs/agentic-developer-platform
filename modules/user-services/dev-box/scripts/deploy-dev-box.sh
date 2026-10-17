@@ -344,7 +344,7 @@ else
 import json, sys
 result = json.loads(sys.stdin.read().strip().splitlines()[-1])
 assert result.get("policy_enabled") is True and result.get("template_approved") is True, result
-print(f"policy {result[\"policy\"]} ({result[\"policy_id\"]}), template {result[\"template\"]} ({result[\"template_id\"]}), crew target {result.get(\"crew_target\")}")' \
+print("policy {} ({}), template {} ({}), crew target {}".format(result["policy"], result["policy_id"], result["template"], result["template_id"], result.get("crew_target")))' \
     || fail "The seed returned without an enabled policy"
   ok "Admission rows seeded for org $POLICY_ORG_ID / deployment $DEPLOYMENT_ID"
 fi
