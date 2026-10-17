@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import logging
 import re
 from types import SimpleNamespace
@@ -32,7 +30,7 @@ from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_
 from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.workload import WorkloadRefusedError
-from src.orchestration.deployment_workflow_provider import WorkflowProvider
+from src.orchestration.deployment_workflow_provider import MAX_WORKFLOW_RESPONSE_BYTES, WorkflowProvider, decode_workflow_content
 from src.orchestration.review_cycle import CycleBlockedError
 from src.orchestration.runtime_policy import ACTIONS_OPERATION_PATH, authorize_worker_credential
 from src.shared.database import get_session_factory
@@ -148,26 +146,12 @@ async def _definition(
     path = f"/repos/{binding.repo}/contents/.github/workflows/{quote(workflow)}"
     contents = []
     for ref in (revision, head or branch):
-        response = await provider.request(binding, "GET", path, token=token, max_bytes=96_000, params={"ref": ref})
+        response = await provider.request(binding, "GET", path, token=token, max_bytes=MAX_WORKFLOW_RESPONSE_BYTES, params={"ref": ref})
         entry = response.json()
-        if (
-            not isinstance(entry, dict)
-            or entry.get("type") != "file"
-            or entry.get("encoding") != "base64"
-            or type(entry.get("size")) is not int
-            or not 0 <= entry["size"] <= 65536
-        ):
-            raise OperationRefusedError("workflow definition is unavailable")
-        content = entry.get("content")
-        if not isinstance(content, str):
-            raise OperationRefusedError("workflow definition is invalid")
         try:
-            encoded = content.encode("ascii").translate(None, b" \t\r\n\v\f")
-            raw = base64.b64decode(encoded, validate=True)
-        except (binascii.Error, UnicodeEncodeError):
-            raise OperationRefusedError("workflow definition is invalid") from None
-        if len(raw) != entry["size"]:
-            raise OperationRefusedError("workflow definition is invalid")
+            raw = decode_workflow_content(entry)
+        except ValueError as exc:
+            raise OperationRefusedError(str(exc)) from None
         try:
             document = yaml.safe_load(raw)
         except (yaml.YAMLError, UnicodeDecodeError):
@@ -402,15 +386,12 @@ async def _evidence_transport(provider, binding, *, workflow: str, revision: str
     the workflow writes, or a green deployment can never become evidence.
     """
     path = f"/repos/{binding.repo}/contents/.github/workflows/{quote(workflow)}"
-    response = await provider.request(binding, "GET", path, token=token, max_bytes=96_000, params={"ref": revision})
+    response = await provider.request(binding, "GET", path, token=token, max_bytes=MAX_WORKFLOW_RESPONSE_BYTES, params={"ref": revision})
     entry = response.json()
-    content = entry.get("content") if isinstance(entry, dict) and entry.get("encoding") == "base64" else None
-    if not isinstance(content, str):
-        raise OperationRefusedError("workflow definition is unavailable")
     try:
-        raw = base64.b64decode(content.encode("ascii").translate(None, b" \t\r\n\v\f"), validate=True)
+        raw = decode_workflow_content(entry)
         document = yaml.safe_load(raw)
-    except (binascii.Error, UnicodeEncodeError, yaml.YAMLError, UnicodeDecodeError):
+    except (ValueError, yaml.YAMLError, UnicodeDecodeError):
         raise OperationRefusedError("workflow definition is invalid") from None
     env = document.get("env", {}) if isinstance(document, dict) else {}
     transport = env.get("ADP_DEPLOYMENT_EVIDENCE_STORE", "github-artifact") if isinstance(env, dict) else "github-artifact"

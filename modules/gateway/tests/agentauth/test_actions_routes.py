@@ -108,7 +108,7 @@ async def test_dispatch_accepts_ascii_whitespace_in_base64_content(broker):
     assert result["dispatched"] is True
 
 
-@pytest.mark.parametrize("size", [-1, True, 65537])
+@pytest.mark.parametrize("size", [-1, True, 131073])
 async def test_dispatch_refuses_invalid_declared_size(broker, size):
     provider, _calls = broker
     provider.definition_overrides = {"size": size}
@@ -127,11 +127,11 @@ async def test_dispatch_refuses_decoded_size_mismatch(broker):
     assert not any(method == "POST" for method, _path, _options in provider.requests)
 
 
-@pytest.mark.parametrize("size", [65536, 65537])
+@pytest.mark.parametrize("size", [131072, 131073])
 async def test_dispatch_enforces_decoded_size_limit(broker, size):
     provider, _calls = broker
     provider.workflow += b"#" + b"x" * (size - len(provider.workflow) - 1)
-    if size == 65536:
+    if size == 131072:
         result = await actions_routes._perform(None, None, workflow="deploy.yml", run_id=None, inputs={})
         assert result["dispatched"] is True
     else:
