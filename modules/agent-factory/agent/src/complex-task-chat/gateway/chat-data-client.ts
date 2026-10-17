@@ -60,6 +60,37 @@ const acceptedTurnSchema = z.object({
 const missingArtifactErrorSchema = z.object({
   detail: z.object({ error: z.literal('chat_artifact_missing') }).strict(),
 }).strict();
+/**
+ * The signed decision body, per chat model-policy posture (#7997). `enforcing` is the
+ * fail-closed path and must be verified. `advisory` and `off` are the gateway's relaxed
+ * postures: the decision carries the matching report_only / disabled runtime posture, may be
+ * unverified, and names the rejected check (`rejection_reason`) when evidence was refused.
+ * Anything else (a bare `report_only`, an unverified `enforcing`, a mismatched runtime
+ * posture) is not a decision this sandbox may act on.
+ */
+const policyReason = z.string().regex(/^[a-z0-9_]{1,64}$/);
+const modelDecisionSchema = (runtimePosture: 'enforcing' | 'report_only' | 'disabled') => z.object({
+  runtime_posture: z.literal(runtimePosture),
+  principal_kind: z.literal('human'), principal_id: identifier,
+  invocation_id: identifier,
+  tenant_id: identifier,
+  resolved_model_id: z.string().min(1),
+}).passthrough();
+const modelPolicySchema = z.discriminatedUnion('posture', [
+  z.object({
+    posture: z.literal('enforcing'), posture_verified: z.literal(true), status: z.literal('proposed'),
+    decision: modelDecisionSchema('enforcing'),
+  }).passthrough(),
+  z.object({
+    posture: z.literal('advisory'), posture_verified: z.boolean(), status: z.literal('proposed'),
+    rejection_reason: policyReason.optional(), decision: modelDecisionSchema('report_only'),
+  }).passthrough(),
+  z.object({
+    posture: z.literal('off'), posture_verified: z.boolean(), status: z.literal('proposed'),
+    rejection_reason: policyReason.optional(), decision: modelDecisionSchema('disabled'),
+  }).passthrough(),
+]);
+export type ModelPolicyPosture = z.infer<typeof modelPolicySchema>['posture'];
 const modelReplySchema = z.object({
   result: z.object({
     nonce: z.string().regex(/^[0-9a-f]{64}$/),
@@ -67,18 +98,7 @@ const modelReplySchema = z.object({
     tenant_id: identifier,
     attempt: z.number().int().positive(),
     context: z.object({ lease_generation: z.number().int().positive() }).passthrough(),
-    model_policy: z.object({
-      posture: z.literal('enforcing'),
-      posture_verified: z.literal(true),
-      status: z.literal('proposed'),
-      decision: z.object({
-        runtime_posture: z.literal('enforcing'),
-        principal_kind: z.literal('human'), principal_id: identifier,
-        invocation_id: identifier,
-        tenant_id: identifier,
-        resolved_model_id: z.string().min(1),
-      }).passthrough(),
-    }).passthrough(),
+    model_policy: modelPolicySchema,
   }).passthrough(),
   assertion: z.string().min(1).max(8192),
 }).strict();
@@ -517,7 +537,15 @@ export class ChatDataClient {
     });
   }
 
-  async modelDecision(signal?: AbortSignal): Promise<{ modelId: string; runId: string; tenantId: string; userId: string; generation: number }> {
+  async modelDecision(signal?: AbortSignal): Promise<{
+    modelId: string; runId: string; tenantId: string; userId: string; generation: number;
+    /** The chat model-policy posture the gateway issued this decision under (#7997). */
+    posture: ModelPolicyPosture;
+    /** False for an advisory/off decision issued despite a rejected or unverified check. */
+    postureVerified: boolean;
+    /** The rejected check an advisory/off decision was issued despite, when there was one. */
+    rejectionReason?: string;
+  }> {
     return this.#withBinding(async binding => {
       if (!binding.lease_generation || !binding.attempt) throw new ChatDataError('invalid_response');
       const nonce = randomBytes(32).toString('hex');
@@ -549,8 +577,11 @@ export class ChatDataClient {
           result.model_policy.decision.tenant_id !== result.tenant_id) {
         throw new ChatDataError('denied');
       }
-      return { modelId: result.model_policy.decision.resolved_model_id, runId: binding.run_id,
-        tenantId: result.tenant_id, userId: result.model_policy.decision.principal_id, generation: binding.lease_generation };
+      const policy = result.model_policy;
+      return { modelId: policy.decision.resolved_model_id, runId: binding.run_id,
+        tenantId: result.tenant_id, userId: policy.decision.principal_id, generation: binding.lease_generation,
+        posture: policy.posture, postureVerified: policy.posture_verified,
+        ...(policy.posture !== 'enforcing' && policy.rejection_reason ? { rejectionReason: policy.rejection_reason } : {}) };
     });
   }
 

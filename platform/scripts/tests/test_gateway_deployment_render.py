@@ -292,3 +292,44 @@ sed -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \\
                 self.assertEqual(list(self._render(renderer, values).values()), ["false", "0", "0", "0", "[]", "24"])
         values["model-probe-model-allowlist"] = '["ok", 1]'
         self.assertEqual(self._render("deploy-all.sh", values)["BG_MODEL_PROBE_MODEL_ALLOWLIST"], "[]")
+
+
+class ChatModelPolicyPostureRenderTests(unittest.TestCase):
+    """Both renderers render the chat model-policy posture identically (#7997).
+
+    off | advisory | enforced pass through verbatim; an absent or unrecognised value
+    renders the default, advisory, so a typo can neither enforce nor switch off.
+    """
+
+    def _block(self, renderer):
+        if renderer == "deploy-all.sh":
+            source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
+            start = source.index("  # Model policy posture for chat (#7997)")
+            return source[start:source.index("  # Issue #3960: CIDRs", start)]
+        run = _workflow_step("Ensure namespace and render K8s prerequisites")
+        start = run.index("# Model policy posture for chat (#7997)")
+        return run[start:run.index("# Issue #3960: CIDRs", start)]
+
+    def _render(self, renderer, value):
+        getter = "_get_ssm" if renderer == "deploy-all.sh" else "get_ssm"
+        case = "" if value is None else f'    "/adp/test/gateway/chat-model-policy-posture") printf %s {shlex.quote(value)} ;;\n'
+        prefix = f"""set -euo pipefail
+ENVIRONMENT=test
+{getter}() {{ case "$1" in
+{case}    *) echo "${{2:-}}" ;;
+  esac; }}
+"""
+        suffix = """
+sed -e "s|__CHAT_MODEL_POLICY_POSTURE__|${CHAT_MODEL_POLICY_POSTURE}|g" modules/gateway/k8s/configmap.yaml | grep -E '^  BG_CHAT_MODEL_POLICY_POSTURE:'
+"""
+        result = subprocess.run(["/bin/bash", "-c", prefix + self._block(renderer) + suffix], cwd=ROOT, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return yaml.safe_load(result.stdout)["BG_CHAT_MODEL_POLICY_POSTURE"]
+
+    def test_each_posture_renders_verbatim_and_anything_else_renders_advisory(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                for value in ("off", "advisory", "enforced"):
+                    self.assertEqual(self._render(renderer, value), value)
+                for value in (None, "", "None", "Enforced", "enforcing", "report_only", "true"):
+                    self.assertEqual(self._render(renderer, value), "advisory", value)

@@ -78,6 +78,33 @@ PERSONA_DEFAULTS_SNAPSHOT_VERSION = 2
 #: mishandle the new payload, since bumping it refuses every older worker under
 #: enforcement.
 MODEL_POLICY_CONTRACT_VERSION = 1
+
+#: Admin-facing model-policy posture for chat (#7997), BG_CHAT_MODEL_POLICY_POSTURE.
+#: Distinct from the registry's per-class runtime posture: ``enforced`` keeps the
+#: fail-closed chat path, ``advisory`` still produces, signs and journals the
+#: decision but no longer refuses a turn over rejected or unverified invocability
+#: evidence, ``off`` consults no evidence at all.  Allowlist refusals
+#: (``not_permitted``) refuse in every posture.
+ChatModelPolicyPosture = Literal["off", "advisory", "enforced"]
+CHAT_MODEL_POLICY_POSTURES: tuple[ChatModelPolicyPosture, ...] = ("off", "advisory", "enforced")
+#: The runtime posture a signed chat decision carries under each chat posture: an
+#: advisory hop runs report-only, an off hop runs with enforcement disabled, and an
+#: enforced hop carries the registry's live posture (which must be ``enforcing``).
+CHAT_POSTURE_RUNTIME: dict[ChatModelPolicyPosture, str] = {"off": "disabled", "advisory": "report_only", "enforced": "enforcing"}
+#: Live-decision rejections that stay refusals under ``advisory`` and ``off``.
+CHAT_POLICY_REFUSALS = frozenset({"not_permitted"})
+
+
+def chat_model_policy_posture() -> ChatModelPolicyPosture:
+    """The configured chat posture; unreadable settings fail closed to ``enforced``."""
+    try:
+        posture = get_settings().chat_model_policy_posture
+    except Exception as exc:
+        logger.warning("Chat model policy posture unavailable; enforcing", extra={"error_type": type(exc).__name__})
+        return "enforced"
+    return posture if posture in CHAT_MODEL_POLICY_POSTURES else "enforced"
+
+
 SNAPSHOT_AUDIENCE = "adp-agent-model-policy"
 SNAPSHOT_SOURCE_LIVE = "live"
 MAX_SNAPSHOT_BYTES = 128 * 1024
@@ -659,6 +686,7 @@ async def validate_live_decision(
     snapshot: ModelPolicySnapshot,
     decision: ModelPolicyDecision,
     live: LivePosture | None = None,
+    require_evidence: bool | None = None,
 ) -> ModelPolicyDecision:
     """Re-evaluate live admission facts for one frozen per-persona choice.
 
@@ -675,6 +703,10 @@ async def validate_live_decision(
     result raises its stable PMM-03 reason (for example ``evidence_stale`` or
     ``not_invocable``), which report-only bootstrap returns as unavailable
     rather than signing a misleading proposal.
+
+    ``require_evidence=False`` (the chat ``off`` posture, #7997) keeps every
+    identity, allowlist and harness-compatibility check but reads no probe
+    evidence; ``None`` applies the persona's own rule.
     """
     try:
         settings = get_settings()
@@ -734,7 +766,7 @@ async def validate_live_decision(
     # personas. Keep live identity, policy and harness compatibility checks.
     from src.agentauth.codex_github_session import REPORT_PERSONAS
 
-    require_probe_evidence = decision.persona not in REPORT_PERSONAS
+    require_probe_evidence = decision.persona not in REPORT_PERSONAS if require_evidence is None else require_evidence
     validation = await validate_selection(
         session,
         org_id=snapshot.tenant_id,
@@ -1438,6 +1470,9 @@ def _sign_policy_decision(
     record,
     grant: DelegatedGrant,
     env: dict[str, str] | None,
+    chat_posture: ChatModelPolicyPosture | None = None,
+    rejection_reason: str | None = None,
+    evidence: dict[str, object] | None = None,
 ) -> dict:
     decision_body = canonical_json(decision.to_dict())
     assertion = sign_envelope(
@@ -1456,7 +1491,7 @@ def _sign_policy_decision(
         chain_id=snapshot.correlation_id,
         env=env,
     )
-    return {
+    response: dict[str, object] = {
         "posture": decision.runtime_posture,
         # True only because _sign_policy_decision is reached solely after the
         # per-hop live read succeeded; see apply_live_posture.
@@ -1465,6 +1500,18 @@ def _sign_policy_decision(
         "decision": decision.to_dict(),
         "assertion": assertion,
     }
+    if chat_posture in ("advisory", "off"):
+        # The chat posture names the body so the sandbox can tell an advisory
+        # decision from an enforcing one; the decision itself carries the
+        # report_only/disabled runtime posture the hop actually ran under.  A
+        # decision issued despite a rejected check says so and is not verified.
+        response["posture"] = chat_posture
+        if rejection_reason is not None:
+            response["posture_verified"] = False
+            response["rejection_reason"] = rejection_reason
+            if evidence is not None:
+                response["evidence"] = evidence
+    return response
 
 
 def _unavailable(
@@ -1560,8 +1607,19 @@ async def bootstrap_model_policy_live(
     record,
     grant: DelegatedGrant,
     env: dict[str, str] | None = None,
+    chat_posture: ChatModelPolicyPosture | None = None,
 ) -> dict:
-    """Return a signed proposal only after current per-hop admission succeeds."""
+    """Return a signed proposal only after current per-hop admission succeeds.
+
+    ``chat_posture`` (#7997) is set only by the chat decision route.  ``None``
+    and ``enforced`` keep the fail-closed behaviour.  Under ``advisory`` a live
+    decision whose validation was rejected for anything other than an allowlist
+    refusal is still signed for the persona's resolved model, marked
+    ``posture: "advisory"``, ``posture_verified: False`` with the
+    ``rejection_reason``; under ``off`` validation reads no probe evidence.  The
+    posture read, snapshot resolution and allowlist checks are unchanged, so an
+    outage or a refusal is still reported as unavailable.
+    """
     raw_execution = (
         await run_in_threadpool(
             store._read,
@@ -1612,18 +1670,48 @@ async def bootstrap_model_policy_live(
             record=record,
             live=live,
         )
-        decision = await validate_live_decision(
-            session,
-            snapshot=snapshot,
-            decision=decision,
-            live=live,
-        )
+        advisory = chat_posture in ("advisory", "off")
+        try:
+            decision = await validate_live_decision(
+                session,
+                snapshot=snapshot,
+                decision=decision,
+                live=live,
+                require_evidence=False if chat_posture == "off" else None,
+            )
+        except ModelPolicyError as exc:
+            if not advisory or exc.reason in CHAT_POLICY_REFUSALS:
+                raise
+            logger.warning(
+                "Chat model policy decision issued despite a rejected check",
+                extra={
+                    "invocation_id": record.invocation_id,
+                    "tenant_id": record.tenant_id,
+                    "persona": decision.persona,
+                    "model_id": decision.resolved_model_id,
+                    "chat_posture": chat_posture,
+                    "reason": exc.reason,
+                },
+            )
+            return _sign_policy_decision(
+                decision=replace(bind_established_posture(decision, live), runtime_posture=CHAT_POSTURE_RUNTIME[chat_posture]),
+                snapshot=snapshot,
+                record=record,
+                grant=grant,
+                env=env,
+                chat_posture=chat_posture,
+                rejection_reason=exc.reason,
+                evidence=exc.evidence,
+            )
+        if advisory:
+            decision = replace(decision, runtime_posture=CHAT_POSTURE_RUNTIME[chat_posture])
         return _sign_policy_decision(
             decision=decision,
             snapshot=snapshot,
             record=record,
             grant=grant,
             env=env,
+            chat_posture=chat_posture,
         )
     except ModelPolicyError as exc:
         return _unavailable(exc.reason, evidence=exc.evidence, live=live)

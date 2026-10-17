@@ -80,7 +80,8 @@ describe('retained Crew model authority with the real HTTP adapter and data clie
     jest.spyOn(ChatDataClient.prototype, 'modelDecision').mockImplementation(async function (this: ChatDataClient) {
       if (authority !== 'active') throw new ChatDataError('denied', 404);
       const scope = await this.sessionScope();
-      return { modelId: model(), runId: scope.run_id, generation: generation(), tenantId: 'tenant-one', userId: 'owner-one' };
+      return { modelId: model(), runId: scope.run_id, generation: generation(), tenantId: 'tenant-one', userId: 'owner-one',
+        posture: 'enforcing' as const, postureVerified: true };
     });
     jest.spyOn(SandboxDataRuntime.prototype, 'prepare').mockResolvedValue({ messages: [], protectedMessageCount: 0,
       memories: [], attachments: [], userMessage: 'Reply',

@@ -169,6 +169,9 @@ async def model(client, runtime, monkeypatch):
             "assertion": "fixture-response",
         }
     )
+    # The fixture models an enforcing decision, so the route runs under the enforced
+    # chat posture; the advisory/off postures are covered in test_chat_sandbox_model.py (#7997).
+    monkeypatch.setenv("BG_CHAT_MODEL_POLICY_POSTURE", "enforced")
     monkeypatch.setattr(chat_model, "resolved_model_response", policy)
     yield SimpleNamespace(
         service=service,

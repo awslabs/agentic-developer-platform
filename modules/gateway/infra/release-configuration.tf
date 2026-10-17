@@ -36,6 +36,7 @@ output "release_configuration" {
     model_probe_max_budget_usd_per_attempt  = var.model_probe_max_budget_usd_per_attempt
     model_probe_model_allowlist             = var.model_probe_model_allowlist
     model_probe_evidence_ttl_hours          = var.model_probe_evidence_ttl_hours
+    chat_model_policy_posture               = var.chat_model_policy_posture
     rds_allocated_storage                   = var.rds_allocated_storage
     rds_instance_class                      = var.rds_instance_class
     redis_node_type                         = var.redis_node_type

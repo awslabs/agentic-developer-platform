@@ -240,6 +240,15 @@ def is_delegated_scaledjob(scaled):
 
 
 def require_ingress(session, environment, package=None, delegated=False):
+    """The live ingest must be the packaged build in the state this mode needs.
+
+    ``ADP_CHAT_MODEL_POLICY_ENABLED`` is the delegated-chat plumbing switch (the
+    ingest roots every turn as a model root; without it and with the legacy worker
+    retired it answers "Chat is currently unavailable"), so ``--delegated`` always
+    expects ``true``. Whether a decision requires invocability evidence is the
+    gateway's separate chat posture (``chat_model_policy_posture``, #7997) and is
+    deliberately not read here.
+    """
     live = session.client("lambda").get_function_configuration(
         FunctionName=f"adp-{environment}-agent-gateway-ingest"
     )

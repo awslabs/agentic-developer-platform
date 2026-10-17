@@ -50,7 +50,15 @@ def test_both_renderers_read_the_same_parameter_and_render_it(renderer, env_var)
 
 
 @pytest.mark.parametrize(
-    "parameter", ["feature-chat", "feature-assistant-ui", "feature-crew-dashboard", "crew-proxy-enabled", "chat-authority-worker-images"]
+    "parameter",
+    [
+        "feature-chat",
+        "feature-assistant-ui",
+        "feature-crew-dashboard",
+        "crew-proxy-enabled",
+        "chat-authority-worker-images",
+        "chat-model-policy-posture",
+    ],
 )
 def test_gateway_infra_declares_the_parameter(parameter):
     """A new environment gets the parameter from Terraform, not from an operator's shell."""
@@ -298,3 +306,53 @@ def test_dev_tfvars_arm_probing_with_the_approved_spend_bound():
         assert expected in active, expected
     webhook = [" ".join(line.split()) for line in DEV_WEBHOOK_TFVARS.read_text().splitlines() if not line.lstrip().startswith("#")]
     assert "persona_model_probe_enabled = true" in webhook
+
+
+# Model policy posture for chat (#7997): one admin-facing switch, off | advisory |
+# enforced, default advisory. Same flow as every other switch: gateway infra
+# (chief-of-staff-flags.tf, value from tfvars) -> SSM -> both renderers -> ConfigMap.
+def test_chat_model_policy_posture_is_declared_with_advisory_as_the_default():
+    infra = INFRA.read_text()
+    assert 'variable "chat_model_policy_posture"' in infra
+    declaration = infra[infra.index('variable "chat_model_policy_posture"') :]
+    assert 'default     = "advisory"' in declaration[: declaration.index("}") + 1]
+    assert 'contains(["off", "advisory", "enforced"], var.chat_model_policy_posture)' in infra
+    assert 'resource "aws_ssm_parameter" "chat_model_policy_posture"' in infra
+    assert 'name  = "/adp/${var.environment}/gateway/chat-model-policy-posture"' in infra
+    assert "value = var.chat_model_policy_posture" in infra
+
+
+def test_chat_model_policy_posture_has_a_configmap_placeholder_and_no_literal():
+    configmap = CONFIGMAP.read_text()
+    assert 'BG_CHAT_MODEL_POLICY_POSTURE: "__CHAT_MODEL_POLICY_POSTURE__"' in configmap
+    active = [line.strip() for line in configmap.splitlines() if line.strip().startswith("BG_CHAT_MODEL_POLICY_POSTURE")]
+    assert active == ['BG_CHAT_MODEL_POLICY_POSTURE: "__CHAT_MODEL_POLICY_POSTURE__"']
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+def test_both_renderers_read_validate_and_render_the_chat_model_policy_posture(renderer):
+    source = renderer.read_text()
+    getter = "get_ssm" if renderer is WORKFLOW else "_get_ssm"
+    assert f'CHAT_MODEL_POLICY_POSTURE=$({getter} "/adp/${{ENVIRONMENT}}/gateway/chat-model-policy-posture" "advisory")' in source
+    assert 'case "$CHAT_MODEL_POLICY_POSTURE" in off|advisory|enforced) ;; *) CHAT_MODEL_POLICY_POSTURE="advisory" ;; esac' in source
+    assert "s|__CHAT_MODEL_POLICY_POSTURE__|${CHAT_MODEL_POLICY_POSTURE}|g" in source
+
+
+def test_chat_model_policy_posture_is_retained_across_release_upgrades():
+    assert "chat_model_policy_posture = var.chat_model_policy_posture" in " ".join(RELEASE_CONFIGURATION.read_text().split())
+    assert '"chat_model_policy_posture"' in PRESERVED_INPUTS.read_text()
+
+
+def test_dev_sets_the_chat_posture_to_advisory_in_tfvars():
+    """Owner decision 2026-10-17: the model policy is advisory for chat; enforcement stays for agent runs."""
+    active = [" ".join(line.split()) for line in DEV_TFVARS.read_text().splitlines() if not line.lstrip().startswith("#")]
+    assert 'chat_model_policy_posture = "advisory"' in active
+
+
+def test_delegated_deploy_reads_the_posture_and_requires_probing_only_when_enforced():
+    deploy_all = DEPLOY_ALL.read_text()
+    assert 'CHAT_MODEL_POLICY_POSTURE=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/chat-model-policy-posture")' in deploy_all
+    assert 'if [ "$CHAT_MODEL_POLICY_POSTURE" = enforced ]; then\n        fail "Delegated chat enforces model policy' in deploy_all
+    assert 'warn "Model invocability probing is not armed; chat model policy posture is ${CHAT_MODEL_POLICY_POSTURE}' in deploy_all
+    assert "Probing is fail-closed and REQUIRED whenever the chat model-policy posture" in CONFIGMAP.read_text()
+    assert "chat_model_policy_posture" in MODEL_PROBE_INFRA.read_text()

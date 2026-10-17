@@ -1,5 +1,5 @@
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings
@@ -396,6 +396,20 @@ class Settings(BaseSettings):
     model_probe_cycle_ttl_hours: int = Field(default=24, ge=1, le=168)
     model_probe_evidence_ttl_hours: int = Field(default=24, ge=1, le=720)
     model_probe_timeout_seconds: int = Field(default=30, ge=1, le=300)
+
+    # Model policy posture for chat (#7997): how the delegated chat decision route
+    # (/v1/chat/model/decision) treats the live model-policy decision.
+    #   enforced  - a verified, enforcing decision backed by fresh invocability
+    #               evidence is required; otherwise the turn is refused (503).
+    #   advisory  - the decision is produced, signed and journaled as today, but a
+    #               rejected or unverified evidence check (probing_disabled,
+    #               evidence_stale, ...) no longer refuses the turn: the persona's
+    #               resolved model is returned with posture "advisory",
+    #               posture_verified false and the rejection reason in the body.
+    #   off       - no invocability evidence is consulted; posture "off".
+    # Tenant/persona allowlist refusals (not_permitted) refuse in every posture.
+    # Rendered from SSM /adp/<env>/gateway/chat-model-policy-posture.
+    chat_model_policy_posture: Literal["off", "advisory", "enforced"] = "advisory"
 
     @model_validator(mode="before")
     @classmethod

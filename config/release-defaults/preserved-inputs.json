@@ -19,6 +19,7 @@
   ],
   "gateway": [
     "agent_context_ingestion_queue_arn",
+    "chat_model_policy_posture",
     "cognito_custom_domain",
     "cost_center",
     "create_test_users",

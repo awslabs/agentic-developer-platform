@@ -211,3 +211,32 @@ resource "aws_ssm_parameter" "crew_proxy_max_conn_per_user" {
   type  = "String"
   value = tostring(var.crew_proxy_max_conn_per_user)
 }
+
+# Model policy posture for chat (#7997). Rendered by both renderers into the gateway
+# ConfigMap as BG_CHAT_MODEL_POLICY_POSTURE (src/shared/config.py). Governs how
+# POST /v1/chat/model/decision treats the live model-policy decision for a
+# delegated chat turn:
+#   enforced - a verified, enforcing decision backed by fresh invocability evidence
+#              is required; without it the turn is refused (503 probing_disabled).
+#              Needs model probing armed (model-probe.tf + webhook-ingress CronJob).
+#   advisory - default. The decision is still produced, signed and journaled, but
+#              rejected or unverified evidence no longer refuses the turn: the
+#              persona's resolved model is returned marked advisory with the reason.
+#   off      - no invocability evidence is consulted.
+# Tenant/persona allowlist refusals (not_permitted) refuse in every posture, and
+# autonomous agent runs are unaffected (they keep the registry's runtime posture).
+variable "chat_model_policy_posture" {
+  description = "Chat model-policy posture (BG_CHAT_MODEL_POLICY_POSTURE): off, advisory (default) or enforced."
+  type        = string
+  default     = "advisory"
+  validation {
+    condition     = contains(["off", "advisory", "enforced"], var.chat_model_policy_posture)
+    error_message = "chat_model_policy_posture must be off, advisory or enforced."
+  }
+}
+
+resource "aws_ssm_parameter" "chat_model_policy_posture" {
+  name  = "/adp/${var.environment}/gateway/chat-model-policy-posture"
+  type  = "String"
+  value = var.chat_model_policy_posture
+}

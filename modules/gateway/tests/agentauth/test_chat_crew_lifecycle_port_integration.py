@@ -85,6 +85,9 @@ async def test_completed_turn_consolidates_before_sealing_and_idle_sigterm_uses_
         return {"result": result, "assertion": assertion}
 
     monkeypatch.setattr(chat_model, "sandbox_model_decision", model_decision)
+    # The fixture models an enforcing decision, so the route runs under the enforced
+    # chat posture; the advisory/off postures are covered in test_chat_sandbox_model.py (#7997).
+    monkeypatch.setenv("BG_CHAT_MODEL_POLICY_POSTURE", "enforced")
     monkeypatch.setattr(chat_model, "resolved_model_response", policy)
 
     async def relay(authority, launch, operation_id, authorize):

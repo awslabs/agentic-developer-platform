@@ -9,11 +9,13 @@
 # (src/shared/config.py Settings, BG_ prefix). Defaults keep probing off; the
 # probe CronJob itself is unsuspended separately by webhook-ingress
 # persona_model_probe_enabled (modules/agent-factory/webhook-ingress/infra/
-# persona-model-probe.tf). An environment that enforces model policy MUST arm
-# both, and deploy-all.sh --chat delegated refuses to roll out when it is not.
+# persona-model-probe.tf). An environment whose chat model-policy posture is
+# "enforced" (chat_model_policy_posture, chief-of-staff-flags.tf, #7997) MUST arm
+# both, and deploy-all.sh --chat delegated refuses to roll out when it is not;
+# under the default "advisory" posture the same checks only warn.
 
 variable "model_probe_enabled" {
-  description = "Admit paid invocability probe slots (BG_MODEL_PROBE_ENABLED). Required whenever delegated chat enforces model policy."
+  description = "Admit paid invocability probe slots (BG_MODEL_PROBE_ENABLED). Required whenever chat_model_policy_posture is enforced."
   type        = bool
   default     = false
 }

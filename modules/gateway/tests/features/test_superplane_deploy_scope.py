@@ -81,6 +81,8 @@ case "$1 $2" in
       *gateway/apigw-invoke-url*) echo "https://abc123def4.execute-api.us-east-1.amazonaws.com/dev" ;;
       # Model-probe controls (#7967): the delegated stage refuses unless probing is armed.
       *gateway/model-probe-enabled*) echo "${TEST_MODEL_PROBE_ENABLED:-true}" ;;
+      # Chat model-policy posture (#7997): the probing checks fail only under enforced.
+      *gateway/chat-model-policy-posture*) echo "${TEST_CHAT_MODEL_POLICY_POSTURE:-advisory}" ;;
       *gateway/model-probe-max-slots-per-cycle*) echo "24" ;;
       *gateway/model-probe-budget-usd-per-cycle*) echo "5" ;;
       *gateway/model-probe-max-budget-usd-per-attempt*) echo "0.50" ;;
@@ -641,27 +643,74 @@ class TestChatRolloutMode:
         notes = json.loads(journal.read_text())["notes"]
         assert notes == {"chat-mode": "delegated", "chat-exception": "#6937-evidence-7"}
 
-    def test_delegated_refuses_before_the_chat_build_when_model_probing_is_off(self, harness):
-        """Delegated chat enforces model policy; without probe evidence every turn is 503 probing_disabled (#7967)."""
-        result = harness("--chat", "delegated", "--chat-exception", "#6937-evidence-7", env={"TEST_MODEL_PROBE_ENABLED": "false"})
+    def test_delegated_refuses_before_the_chat_build_when_model_probing_is_off_under_enforced(self, harness):
+        """Under chat_model_policy_posture=enforced every turn without probe evidence is 503 probing_disabled (#7967)."""
+        result = harness(
+            "--chat",
+            "delegated",
+            "--chat-exception",
+            "#6937-evidence-7",
+            env={"TEST_MODEL_PROBE_ENABLED": "false", "TEST_CHAT_MODEL_POLICY_POSTURE": "enforced"},
+        )
         assert result.returncode == 1, result.stdout[-2000:]
         out = _strip_ansi(result.stdout)
-        assert "Delegated chat enforces model policy (ADP_CHAT_MODEL_POLICY_ENABLED=true) and needs invocability evidence" in out
+        assert "Chat model policy posture: enforced" in out
+        assert "Delegated chat enforces model policy (chat_model_policy_posture=enforced) and needs invocability evidence" in out
         assert "environments/dev/modules/gateway.tfvars" in out and "persona_model_probe_enabled=true in webhook-ingress.tfvars" in out
         assert "STUB-DEPLOY-CHAT-SCALEDJOB" not in out and "STUB-CHAT-RETIREMENT-drain" not in out
         assert "STUB-APPLY-CHAT-TLS" not in result.stderr
 
-    def test_delegated_tolerates_a_probe_cycle_with_nothing_to_claim_but_not_a_failed_one(self, harness):
-        nothing = harness("--chat", "delegated", "--chat-exception", "#6937-evidence-7", env={"TEST_PROBE_CYCLE_EXIT": "3"})
+    @pytest.mark.parametrize("posture", ["advisory", "off", "None"])
+    def test_delegated_warns_and_proceeds_when_model_probing_is_off_under_advisory(self, harness, posture):
+        """#7997: advisory is the default; chat answers without evidence, so the rollout continues with the plumbing on."""
+        result = harness(
+            "--chat",
+            "delegated",
+            "--chat-exception",
+            "#6937-evidence-7",
+            env={"TEST_MODEL_PROBE_ENABLED": "false", "TEST_CHAT_MODEL_POLICY_POSTURE": posture},
+        )
+        assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-2000:]
+        out = _strip_ansi(result.stdout)
+        effective = "advisory" if posture == "None" else posture
+        assert f"Chat model policy posture: {effective}" in out
+        assert f"Model invocability probing is not armed; chat model policy posture is {effective}" in out
+        assert "needs invocability evidence" not in out
+        section = phase_section(result.stdout, "agent_factory")
+        assert section.index("STUB-DEPLOY-CHAT-SCALEDJOB crew_controls_only=false") < section.index("STUB-CHAT-RETIREMENT-drain")
+        assert "Delegated chat is live" in section
+
+    def test_delegated_tolerates_a_probe_cycle_with_nothing_to_claim_but_not_a_failed_one_under_enforced(self, harness):
+        nothing = harness(
+            "--chat",
+            "delegated",
+            "--chat-exception",
+            "#6937-evidence-7",
+            env={"TEST_PROBE_CYCLE_EXIT": "3", "TEST_CHAT_MODEL_POLICY_POSTURE": "enforced"},
+        )
         assert nothing.returncode == 0, nothing.stdout[-2000:] + nothing.stderr[-1000:]
         section = phase_section(nothing.stdout, "agent_factory")
         assert "probe cycle had nothing to claim" in section
         assert section.index("STUB-RUN-PROBE-CYCLE") < section.index("STUB-CHAT-RETIREMENT-drain")
-        failed = harness("--chat", "delegated", "--chat-exception", "#6937-evidence-7", env={"TEST_PROBE_CYCLE_EXIT": "1"})
+        failed = harness(
+            "--chat",
+            "delegated",
+            "--chat-exception",
+            "#6937-evidence-7",
+            env={"TEST_PROBE_CYCLE_EXIT": "1", "TEST_CHAT_MODEL_POLICY_POSTURE": "enforced"},
+        )
         assert failed.returncode == 1
         out = _strip_ansi(failed.stdout)
-        assert "did not record proven evidence (exit 1)" in out
+        assert "did not record proven evidence (exit 1); delegated chat would refuse every turn under chat_model_policy_posture=enforced" in out
         assert "STUB-CHAT-RETIREMENT-drain" not in out
+
+    def test_delegated_only_warns_on_a_failed_probe_cycle_under_the_default_advisory_posture(self, harness):
+        result = harness("--chat", "delegated", "--chat-exception", "#6937-evidence-7", env={"TEST_PROBE_CYCLE_EXIT": "1"})
+        assert result.returncode == 0, result.stdout[-4000:] + result.stderr[-2000:]
+        section = phase_section(result.stdout, "agent_factory")
+        assert "did not record proven evidence (exit 1); chat model policy posture is advisory, so delegated chat answers without evidence" in section
+        assert section.index("STUB-RUN-PROBE-CYCLE") < section.index("STUB-CHAT-RETIREMENT-drain")
+        assert "Delegated chat is live" in section
 
     def test_keep_legacy_skips_retirement_and_warns(self, harness):
         result = harness("--chat", "keep-legacy")

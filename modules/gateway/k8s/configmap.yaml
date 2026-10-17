@@ -323,13 +323,14 @@ data:
   # /adp/{env}/gateway/model-probe-* (gateway infra model-probe.tf, values from
   # environments/<env>/modules/gateway.tfvars); an absent parameter renders the
   # fail-closed default (off, zero slots, zero budget, whole catalogue, 24 h).
-  # Probing is fail-closed and REQUIRED whenever delegated chat enforces model
-  # policy (ADP_CHAT_MODEL_POLICY_ENABLED=true): without fresh evidence every
-  # /v1/chat/model/decision is refused with probing_disabled and chat never
-  # answers. The probe CronJob (webhook-ingress persona_model_probe_enabled) must
-  # be unsuspended in the same environment; `deploy-all.sh --chat delegated`
-  # refuses to roll out while either side is off. The decision-chain mismatch
-  # that kept probing off after the 2026-10-13 window (#7596) was fixed by #7605.
+  # Probing is fail-closed and REQUIRED whenever the chat model-policy posture
+  # below is "enforced": without fresh evidence every /v1/chat/model/decision is
+  # refused with probing_disabled and chat never answers. The probe CronJob
+  # (webhook-ingress persona_model_probe_enabled) must be unsuspended in the same
+  # environment; `deploy-all.sh --chat delegated` refuses to roll out while either
+  # side is off under "enforced" and warns under "advisory"/"off". The
+  # decision-chain mismatch that kept probing off after the 2026-10-13 window
+  # (#7596) was fixed by #7605.
   BG_MODEL_PROBE_ENABLED: "__MODEL_PROBE_ENABLED__"
   BG_MODEL_PROBE_MAX_SLOTS_PER_CYCLE: "__MODEL_PROBE_MAX_SLOTS_PER_CYCLE__"
   BG_MODEL_PROBE_BUDGET_USD_PER_CYCLE: "__MODEL_PROBE_BUDGET_USD_PER_CYCLE__"
@@ -351,6 +352,14 @@ data:
   BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB: "__BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB__"
   BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS: "__BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS__"
   BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD: "__BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD__"
+  # Model policy posture for chat (#7997): off | advisory | enforced, rendered from
+  # SSM /adp/{env}/gateway/chat-model-policy-posture (gateway infra
+  # chief-of-staff-flags.tf, value from gateway.tfvars; default advisory).
+  # "enforced" is today's fail-closed chat path and needs the probe evidence above;
+  # "advisory" still signs and journals every decision but answers the turn on the
+  # persona's resolved model when the evidence check is rejected or unverified;
+  # "off" consults no evidence. not_permitted refuses in every posture.
+  BG_CHAT_MODEL_POLICY_POSTURE: "__CHAT_MODEL_POLICY_POSTURE__"
   BG_PLATFORM_BEDROCK_ACCOUNT_ID: "__PLATFORM_BEDROCK_ACCOUNT_ID__"
   # Exact platform-account role ARNs arranged by the platform administrator for
   # engine operations whose deploy/verify target lives in the platform account

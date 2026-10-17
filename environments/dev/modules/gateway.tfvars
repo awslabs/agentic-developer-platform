@@ -131,8 +131,16 @@ persona_model_probe_external_id = "adp-platform:316dd12b-70c0-4f00-9efc-e55a7a91
 # Saved persona preferences resolve before dispatch; worker authority stays independent.
 persona_model_mapping_enabled = true
 
-# Model invocability probing (#7967). Delegated chat enforces model policy and
-# fails closed without fresh evidence, so probing is REQUIRED here. Spend bound
+# Model policy posture for chat (#7997, owner decision 2026-10-17): the model
+# policy is advisory for chat. Delegated chat turns are answered on the persona's
+# resolved model even without fresh invocability evidence; the decision is still
+# signed and journaled with posture "advisory" and the rejection reason. Set
+# "enforced" only when probing below is armed and evidence is being recorded.
+chat_model_policy_posture = "advisory"
+
+# Model invocability probing (#7967). Evidence is REQUIRED only while
+# chat_model_policy_posture = "enforced" (the fail-closed chat path); it still
+# feeds agent runs and the model picker, so dev keeps it armed. Spend bound
 # approved in #7591 (<= 5 USD per daily cycle, <= 0.50 USD per attempt). The empty
 # allowlist means the whole catalogue, including the Claude models chat resolves
 # to. 48 h evidence TTL: one missed daily cycle must not take chat down. Pairs

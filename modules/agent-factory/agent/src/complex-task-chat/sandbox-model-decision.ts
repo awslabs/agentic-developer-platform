@@ -9,8 +9,19 @@ import { ChatDataClient, ChatDataError, TURN_ERROR_MESSAGE_MAX_LENGTH, type Mode
  * working indicator forever. Here the sandbox publishes a terminal failed result through
  * the same channel a normal reply uses (`turn/result`, whose terminal content becomes the
  * owner's `last_response`), then exits non-zero so the supervisor reconciles the pod.
+ *
+ * A decision the gateway issued under the `advisory` or `off` chat posture (#7997) is a
+ * decision, not a refusal: the turn runs on the resolved model. It is noted on stderr so the
+ * pod log says the turn ran on advice (the signed body and the gateway journal record it).
  */
 export type TurnModel = Awaited<ReturnType<ChatDataClient['modelDecision']>>;
+
+/** One-line pod-log note for a decision issued under a relaxed chat posture; undefined when enforcing. */
+export function modelDecisionPostureNote(model: TurnModel): string | undefined {
+  if (model.posture === 'enforcing') return undefined;
+  const evidence = model.postureVerified ? 'verified' : `unverified${model.rejectionReason ? ` (${model.rejectionReason})` : ''}`;
+  return `Model policy posture ${model.posture}: running ${model.modelId} on advice, evidence ${evidence}`;
+}
 export type ModelDecisionFailure = { reason: string; retryable: boolean };
 
 /** Retries are bounded and apply only when the gateway says the failure is transient. */
@@ -69,14 +80,20 @@ export async function decideTurnModel(
     sleep?: (ms: number) => Promise<void>;
     /** Existing transient handling for a non-policy outage (for example the gateway catching up after admission). */
     retryTransient?: (error: ChatDataError) => Promise<boolean> | boolean;
+    /** Where the advisory/off posture note goes; stderr by default. */
+    warn?: (message: string) => void;
   },
 ): Promise<TurnModel> {
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const warn = options.warn ?? ((message: string) => console.error(message));
   let policyRetries = 0;
   for (;;) {
     options.abort?.throwIfAborted();
     try {
-      return await client.modelDecision(options.signal);
+      const model = await client.modelDecision(options.signal);
+      const note = modelDecisionPostureNote(model);
+      if (note) warn(note);
+      return model;
     } catch (error) {
       options.abort?.throwIfAborted();
       if (!(error instanceof ChatDataError) || error.status === undefined) throw error;

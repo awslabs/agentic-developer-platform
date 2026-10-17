@@ -43,6 +43,7 @@ describe('fixed-template sandbox executable', () => {
     nextTurn = jest.spyOn(ChatDataClient.prototype, 'nextTurn').mockResolvedValue(accepted as Awaited<ReturnType<ChatDataClient['nextTurn']>>);
     modelDecision = jest.spyOn(ChatDataClient.prototype, 'modelDecision').mockResolvedValue({
       modelId: 'approved-model', runId: 'run-a', tenantId: 'tenant-a', userId: 'owner', generation: 1,
+      posture: 'enforcing', postureVerified: true,
     });
     sessionScope = jest.spyOn(ChatDataClient.prototype, 'sessionScope').mockResolvedValue({ run_id: 'run-a', session_id: 'session-a' });
     prepareData = jest.spyOn(SandboxDataRuntime.prototype, 'prepare').mockResolvedValue({
@@ -200,7 +201,8 @@ describe('fixed-template sandbox executable', () => {
   });
 
   it('refuses a model policy decision bound to another run', async () => {
-    modelDecision.mockResolvedValue({ modelId: 'approved-model', runId: 'run-other', tenantId: 'tenant-a', userId: 'owner', generation: 1 });
+    modelDecision.mockResolvedValue({ modelId: 'approved-model', runId: 'run-other', tenantId: 'tenant-a', userId: 'owner', generation: 1,
+      posture: 'enforcing', postureVerified: true });
     await expect(prepareSandboxTurn(env, async () => 'sandbox.workload.token')).rejects.toThrow('model scope unavailable');
   });
 
@@ -470,7 +472,8 @@ describe('fixed-template sandbox executable', () => {
       jest.spyOn(ChatDataClient.prototype, 'invokeModel').mockResolvedValue({ stopReason: 'end_turn',
         content: [{ type: 'text', text: 'done' }] } as never);
       jest.spyOn(SandboxDataRuntime.prototype, 'record').mockResolvedValue();
-      modelDecision.mockResolvedValueOnce({ modelId: 'approved-model', runId: 'run-a', tenantId: 'tenant-a', userId: 'owner', generation: 1 })
+      modelDecision.mockResolvedValueOnce({ modelId: 'approved-model', runId: 'run-a', tenantId: 'tenant-a', userId: 'owner', generation: 1,
+        posture: 'enforcing', postureVerified: true })
         .mockRejectedValue(refusal('evidence_stale'));
       await expect(startSandboxTurn(persistent)).rejects.toMatchObject({ name: 'SandboxModelDecisionError',
         failure: { reason: 'evidence_stale' } });

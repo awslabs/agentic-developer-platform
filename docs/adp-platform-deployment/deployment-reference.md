@@ -1035,17 +1035,43 @@ from `--chat delegated` (see the chat rows below).
 
 | Chat data plane switch `ADP_CHAT_DATA_ENABLED`: SSM `/adp/<env>/gateway/chat-data-enabled` | `modules/gateway/infra/chief-of-staff-flags.tf` seeds `false`; `deploy-all.sh --chat delegated` publishes `true` | both renderers; off ⇒ supervisors get 503 `chat_data_disabled` and no turn is answered |
 
-### Model invocability probing (required for delegated chat)
+### Model policy posture for chat (#7997)
 
-Delegated chat enforces model policy (`ADP_CHAT_MODEL_POLICY_ENABLED=true`, set by
-`--chat delegated`), and the gateway's model-policy plane **fails closed**: every
-`POST /v1/chat/model/decision` is refused with 503 `probing_disabled` unless fresh
-invocability evidence exists for the persona's model. Only the invocability probe
-writes that evidence. Until #7967 the probe controls were committed literals in
-`modules/gateway/k8s/configmap.yaml` (off, zero slots, zero budget) and the probe
-CronJob shipped suspended, so no environment could ever answer a delegated chat turn.
-The decision-chain mismatch that kept probing off after the 2026-10-13 window
-(#7596) was fixed by #7605; probing no longer needs to stay off.
+One admin-facing setting decides how strictly delegated chat applies the model
+policy to a human's turn. It is `chat_model_policy_posture` in
+`environments/<env>/modules/gateway.tfvars` (declared in
+`modules/gateway/infra/chief-of-staff-flags.tf`), published as SSM
+`/adp/<env>/gateway/chat-model-policy-posture` and rendered by both renderers
+(`deploy-all.sh` Step 4, `gateway-deploy.yml`) into the gateway ConfigMap as
+`BG_CHAT_MODEL_POLICY_POSTURE`. An absent or unrecognised value renders the default.
+
+| Value | What chat does | When to use it |
+|---|---|---|
+| `advisory` (**default**) | Every turn still gets a signed, journaled model-policy decision for the persona's resolved model. If the invocability evidence check is rejected or unverified (`probing_disabled`, `evidence_stale`, `not_invocable`, …) the turn is **still answered**; the decision carries `posture: "advisory"`, `posture_verified: false` and the `rejection_reason`, and the gateway logs `Chat model policy decision accepted without verified evidence`. | A platform chatting on its own account; any environment that does not run the paid daily probe. Owner decision 2026-10-17. |
+| `enforced` | Today's fail-closed path: a turn runs only on a verified, enforcing decision backed by fresh Claude invocability evidence; otherwise it is refused with 503 and the reason (`probing_disabled`, …). | Customer-connected destinations or when chat spend/compatibility must be proven before every turn. Requires the probing section below to be armed and recording evidence. |
+| `off` | The decision is produced and signed without consulting any invocability evidence (`posture: "off"`). | Troubleshooting only. |
+
+In every posture a model outside the tenant or persona allowlist stays refused
+(`not_permitted`), outages still end the turn visibly, and autonomous agent runs are
+unaffected (they keep the registry's per-class runtime posture). Changing the value:
+edit the tfvars, apply gateway infra (Step 3) and re-run a gateway deploy (Step 4 or
+`gateway-deploy.yml`); no image rebuild is needed. The delegated chat plumbing switch
+(`chat_model_policy_enabled=true` on the ingest Lambda, `ADP_CHAT_MODEL_POLICY_ENABLED=true`
+on the ScaledJob) stays on in every posture: without it the ingest answers "Chat is
+currently unavailable" and the sandbox admission policies refuse the pods.
+
+### Model invocability probing (required when the chat posture is `enforced`)
+
+Under `chat_model_policy_posture = "enforced"` the gateway's model-policy plane
+**fails closed** for chat: every `POST /v1/chat/model/decision` is refused with 503
+`probing_disabled` unless fresh invocability evidence exists for the persona's model.
+Only the invocability probe writes that evidence. Under the default `advisory`
+posture (and `off`) chat answers without it, and the evidence still feeds autonomous
+agent runs and the admin model picker. Until #7967 the probe controls were committed
+literals in `modules/gateway/k8s/configmap.yaml` (off, zero slots, zero budget) and
+the probe CronJob shipped suspended, so no environment could ever answer an enforced
+chat turn. The decision-chain mismatch that kept probing off after the 2026-10-13
+window (#7596) was fixed by #7605; probing no longer needs to stay off.
 
 | What | Where it is declared | Applied / rendered by |
 |---|---|---|
@@ -1059,9 +1085,12 @@ catalogue, and a 48 h evidence TTL so one missed daily cycle does not take chat 
 The gateway reserves the worst-case per-attempt spend before releasing credentials, so
 a cycle can never exceed `model_probe_budget_usd_per_cycle`.
 
-**Fail-closed behaviour.** `deploy-all.sh --chat delegated` refuses to proceed (before
-building any image) when `/adp/<env>/gateway/model-probe-enabled` is not `true` or any
-of slots / cycle budget / attempt budget is zero or unset, naming the tfvars to fix.
+**Fail-closed behaviour.** `deploy-all.sh --chat delegated` reads the chat posture
+first. Under `enforced` it refuses to proceed (before building any image) when
+`/adp/<env>/gateway/model-probe-enabled` is not `true` or any of slots / cycle budget /
+attempt budget is zero or unset, naming the tfvars to fix, and a failed probe cycle
+stops the rollout before the legacy worker is drained. Under `advisory`/`off` the same
+two checks only warn and the rollout continues.
 `run-probe-cycle.sh` refuses (exit 4) when the CronJob is suspended and its own
 `ADP_PERSONA_MODEL_PROBE_ENABLED` is not `true`, and exits 1 when the gateway refuses the
 cycle (`disabled`, `zero_slots`, `zero_budget`, `platform_account_unconfigured`), the
@@ -1089,15 +1118,16 @@ refused, run a one-off Job copied from the CronJob template with `ADP_PROBE_PRIN
 the runner prints the canonical body of the refused request (stderr, chunked, off by
 default).
 
-**Recovery.** Chat answering 503 `probing_disabled` or `evidence_stale` means the
-evidence lapsed or was never recorded: check `kubectl -n adp-agents get cronjob
+**Recovery.** Chat answering 503 `probing_disabled` or `evidence_stale` (only possible
+under `enforced`) means the evidence lapsed or was never recorded: check `kubectl -n adp-agents get cronjob
 persona-model-invocability-probe` is not suspended, that the live ConfigMap carries
 `BG_MODEL_PROBE_ENABLED: "true"` with non-zero slots and budgets, then run
 `ENVIRONMENT=<env> platform/scripts/run-probe-cycle.sh`. To switch probing off again,
 set `model_probe_enabled = false` (gateway tfvars) and `persona_model_probe_enabled =
 false` (webhook-ingress tfvars) and redeploy; the CronJob re-suspends and the gateway
-refuses every claim. Note that delegated chat then stops answering once the evidence
-TTL lapses.
+refuses every claim. Note that under `enforced` delegated chat then stops answering
+once the evidence TTL lapses; under `advisory` it keeps answering and journals the
+rejection reason.
 
 ### Dev Box (optional module, #7998)
 

@@ -77,30 +77,52 @@ class SelfManagedParityTests(unittest.TestCase):
         self.assertIn("--chat|--chat-exception)", launcher)
 
     def test_delegated_chat_requires_armed_model_probing_and_runs_one_cycle(self):
-        """Delegated chat enforces model policy; without probe evidence every turn is refused (#7967)."""
+        """Probe evidence is required only under chat_model_policy_posture=enforced (#7967, #7997)."""
+        posture = DEPLOY_ALL.index('CHAT_MODEL_POLICY_POSTURE=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/chat-model-policy-posture")')
         guard = DEPLOY_ALL.index('MODEL_PROBE_GUARD_ENABLED=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-enabled")')
         build = DEPLOY_ALL.index('run_codebuild "adp-${ENVIRONMENT}-chat-agent"')
-        self.assertLess(DEPLOY_ALL.index('step "Step 10c/11: Delegated chat rollout'), guard)
+        self.assertLess(DEPLOY_ALL.index('step "Step 10c/11: Delegated chat rollout'), posture)
+        self.assertLess(posture, guard, "the posture is read before the probing guard decides fail or warn")
+        self.assertIn('case "$CHAT_MODEL_POLICY_POSTURE" in off|advisory|enforced) ;; *) CHAT_MODEL_POLICY_POSTURE="advisory" ;; esac',
+                      DEPLOY_ALL[posture:guard])
         self.assertLess(guard, build, "the guard runs before any image is built")
         for parameter in ("model-probe-max-slots-per-cycle", "model-probe-budget-usd-per-cycle", "model-probe-max-budget-usd-per-attempt"):
             self.assertIn(f'_chat_ssm "/adp/${{ENVIRONMENT}}/gateway/{parameter}"', DEPLOY_ALL[guard:build])
-        self.assertIn("needs invocability evidence; set model_probe_enabled/model_probe_max_slots_per_cycle/"
-                      "model_probe_budget_usd_per_cycle/model_probe_max_budget_usd_per_attempt in "
-                      "environments/${ENVIRONMENT}/modules/gateway.tfvars and persona_model_probe_enabled=true in "
-                      "webhook-ingress.tfvars, then re-run", DEPLOY_ALL[guard:build])
+        self.assertIn('if [ "$CHAT_MODEL_POLICY_POSTURE" = enforced ]; then\n        fail "Delegated chat enforces model policy '
+                      '(chat_model_policy_posture=enforced) and needs invocability evidence; set model_probe_enabled/'
+                      'model_probe_max_slots_per_cycle/model_probe_budget_usd_per_cycle/model_probe_max_budget_usd_per_attempt in '
+                      'environments/${ENVIRONMENT}/modules/gateway.tfvars and persona_model_probe_enabled=true in '
+                      'webhook-ingress.tfvars', DEPLOY_ALL[guard:build])
+        self.assertIn('warn "Model invocability probing is not armed; chat model policy posture is ${CHAT_MODEL_POLICY_POSTURE}',
+                      DEPLOY_ALL[guard:build])
         scaledjob_ready = DEPLOY_ALL.index('[ "$DELEGATED_SA" = adp-chat-supervisor ]')
         cycle = DEPLOY_ALL.index('bash "$SCRIPT_DIR/run-probe-cycle.sh"')
         drain = DEPLOY_ALL.index('python3 "$SCRIPT_DIR/upgrade-chat.py" drain')
         self.assertLess(scaledjob_ready, cycle)
         self.assertLess(cycle, drain, "evidence is recorded before the legacy worker is drained")
         self.assertIn('3) warn "Model invocability probe cycle had nothing to claim', DEPLOY_ALL[cycle:drain])
-        self.assertIn('*) fail "Model invocability probe cycle did not record proven evidence', DEPLOY_ALL[cycle:drain])
+        self.assertIn('*) if [ "$CHAT_MODEL_POLICY_POSTURE" = enforced ]; then\n           fail "Model invocability probe cycle did not record '
+                      'proven evidence', DEPLOY_ALL[cycle:drain])
+        self.assertIn('warn "Model invocability probe cycle did not record proven evidence (exit $PROBE_CYCLE_STATUS); chat model policy '
+                      'posture is ${CHAT_MODEL_POLICY_POSTURE}', DEPLOY_ALL[cycle:drain])
         self.assertTrue(os.access(ROOT / "platform/scripts/run-probe-cycle.sh", os.X_OK))
+
+    def test_delegated_mode_keeps_the_model_policy_plumbing_on_in_every_posture(self):
+        """ADP_CHAT_MODEL_POLICY_ENABLED is the delegated-chat plumbing (model roots, decision route, sandbox
+        admission), not the evidence posture: the ingest answers "Chat is currently unavailable" without it."""
+        self.assertIn('[ "$CHAT_MODE" != delegated ] || CHAT_MODEL_POLICY_ENABLED=true', DEPLOY_ALL)
+        self.assertIn("ADP_CHAT_EXISTING_NAMESPACE_ONLY=true ADP_CHAT_MODEL_POLICY_ENABLED=true ADP_CHAT_CREW_CONTROLS_ONLY=false", DEPLOY_ALL)
+        self.assertIn("CHAT_POLICY_ARGS=(-var=chat_model_policy_enabled=true)", DEPLOY_ALL)
+        ingest = (ROOT / "modules/agent-factory/gateway/lambdas/ingest/handler.py").read_text()
+        self.assertIn('os.environ.get("ADP_CHAT_MODEL_POLICY_ENABLED", "false").lower() != "true"', ingest)
+        self.assertIn("Chat is currently unavailable", ingest)
+        scaledjob = (ROOT / "modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh").read_text()
+        self.assertIn('[[ "${ADP_CHAT_MODEL_POLICY_ENABLED:-false}" == true ]] ||', scaledjob)
+        self.assertIn("chat_model_policy_posture", scaledjob)
 
     def _run_delegated_guard(self, values):
         start = DEPLOY_ALL.index('    _chat_ssm() { aws ssm get-parameter')
-        end = DEPLOY_ALL.index('    ok "Model invocability probing is armed', start)
-        end = DEPLOY_ALL.index("\n", end) + 1
+        end = DEPLOY_ALL.index('    if [ "$LOCAL_MODE" = true ] && docker info', start)
         cases = "".join(f'    "/adp/test/gateway/{name}") echo "{value}" ;;\n' for name, value in values.items())
         prefix = f"""set -euo pipefail
 ENVIRONMENT=test
@@ -110,37 +132,71 @@ aws() {{ shift 3; case "$1" in
   esac; }}
 fail() {{ echo "FAIL: $*" >&2; exit 1; }}
 ok() {{ echo "OK: $*"; }}
+warn() {{ echo "WARN: $*"; }}
 """
         return subprocess.run(["/bin/bash", "-c", prefix + DEPLOY_ALL[start:end]], text=True, capture_output=True, cwd=ROOT)
 
-    def test_delegated_guard_fails_fast_when_probing_is_off_and_passes_when_armed(self):
-        armed = {"model-probe-enabled": "true", "model-probe-max-slots-per-cycle": "24",
-                 "model-probe-budget-usd-per-cycle": "5", "model-probe-max-budget-usd-per-attempt": "0.50"}
+    ARMED = {"model-probe-enabled": "true", "model-probe-max-slots-per-cycle": "24",
+             "model-probe-budget-usd-per-cycle": "5", "model-probe-max-budget-usd-per-attempt": "0.50"}
+    BROKEN = (("model-probe-enabled", "false"), ("model-probe-enabled", ""), ("model-probe-max-slots-per-cycle", "0"),
+              ("model-probe-budget-usd-per-cycle", "0.00"), ("model-probe-max-budget-usd-per-attempt", ""),
+              ("model-probe-max-budget-usd-per-attempt", "abc"))
+
+    def test_delegated_guard_fails_fast_when_probing_is_off_under_enforced_and_passes_when_armed(self):
+        armed = dict(self.ARMED, **{"chat-model-policy-posture": "enforced"})
         result = self._run_delegated_guard(armed)
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK: Chat model policy posture: enforced", result.stdout)
         self.assertIn("OK: Model invocability probing is armed (slots=24/cycle, budget 5 USD/cycle, 0.50 USD/attempt)", result.stdout)
-        for name, broken in (("model-probe-enabled", "false"), ("model-probe-enabled", ""), ("model-probe-max-slots-per-cycle", "0"),
-                             ("model-probe-budget-usd-per-cycle", "0.00"), ("model-probe-max-budget-usd-per-attempt", ""),
-                             ("model-probe-max-budget-usd-per-attempt", "abc")):
+        for name, broken in self.BROKEN:
             with self.subTest(parameter=name, value=broken):
                 result = self._run_delegated_guard(dict(armed, **{name: broken}))
                 self.assertEqual(result.returncode, 1, result.stdout)
-                self.assertIn("Delegated chat enforces model policy (ADP_CHAT_MODEL_POLICY_ENABLED=true) and needs invocability evidence", result.stderr)
+                self.assertIn("Delegated chat enforces model policy (chat_model_policy_posture=enforced) and needs invocability evidence",
+                              result.stderr)
                 self.assertIn("environments/test/modules/gateway.tfvars", result.stderr)
                 self.assertIn("persona_model_probe_enabled=true in webhook-ingress.tfvars", result.stderr)
+                self.assertIn('or set chat_model_policy_posture = "advisory"', result.stderr)
 
-    def test_probe_cycle_outcome_gates_the_rollout(self):
+    def test_delegated_guard_only_warns_when_probing_is_off_under_advisory_or_off(self):
+        """#7997: chat answers without evidence under advisory/off, so an unarmed probe must not stop the rollout."""
+        for posture, published in (("advisory", "advisory"), ("off", "off"), ("advisory", ""), ("advisory", "None"), ("advisory", "bogus")):
+            for name, broken in self.BROKEN:
+                with self.subTest(posture=published or "<absent>", parameter=name, value=broken):
+                    values = dict(self.ARMED, **{name: broken})
+                    if published:
+                        values["chat-model-policy-posture"] = published
+                    result = self._run_delegated_guard(values)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"OK: Chat model policy posture: {posture}", result.stdout)
+                    self.assertIn(f"WARN: Model invocability probing is not armed; chat model policy posture is {posture}, so delegated "
+                                  "chat answers without invocability evidence", result.stdout)
+                    self.assertIn("before setting the posture to enforced", result.stdout)
+                    self.assertNotIn("FAIL:", result.stderr)
+        result = self._run_delegated_guard(dict(self.ARMED, **{"chat-model-policy-posture": "advisory"}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK: Model invocability probing is armed", result.stdout)
+        self.assertNotIn("WARN:", result.stdout)
+
+    def test_probe_cycle_outcome_gates_the_rollout_only_under_enforced(self):
         start = DEPLOY_ALL.index('    ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" bash "$SCRIPT_DIR/run-probe-cycle.sh"')
         end = DEPLOY_ALL.index("    esac\n", start) + len("    esac\n")
-        for status, expected_rc, marker in ((0, 0, "OK: Model invocability probe cycle recorded proven evidence"),
-                                            (3, 0, "WARN: Model invocability probe cycle had nothing to claim"),
-                                            (1, 1, "FAIL: Model invocability probe cycle did not record proven evidence (exit 1)"),
-                                            (4, 1, "(exit 4)")):
-            with self.subTest(status=status):
+        cases = ((0, "enforced", 0, "OK: Model invocability probe cycle recorded proven evidence"),
+                 (3, "enforced", 0, "WARN: Model invocability probe cycle had nothing to claim"),
+                 (1, "enforced", 1, "FAIL: Model invocability probe cycle did not record proven evidence (exit 1)"),
+                 (4, "enforced", 1, "(exit 4); delegated chat would refuse every turn under chat_model_policy_posture=enforced"),
+                 (0, "advisory", 0, "OK: Model invocability probe cycle recorded proven evidence"),
+                 (1, "advisory", 0, "WARN: Model invocability probe cycle did not record proven evidence (exit 1); chat model policy posture "
+                                    "is advisory, so delegated chat answers without evidence"),
+                 (4, "off", 0, "WARN: Model invocability probe cycle did not record proven evidence (exit 4); chat model policy posture "
+                               "is off, so delegated chat answers without evidence"))
+        for status, posture, expected_rc, marker in cases:
+            with self.subTest(status=status, posture=posture):
                 prefix = f"""set -euo pipefail
 ENVIRONMENT=test
 AWS_REGION=us-east-1
 SCRIPT_DIR=/stub
+CHAT_MODEL_POLICY_POSTURE={posture}
 bash() {{ [ "$1" = /stub/run-probe-cycle.sh ] || exit 99; return {status}; }}
 fail() {{ echo "FAIL: $*"; exit 1; }}
 ok() {{ echo "OK: $*"; }}
@@ -149,6 +205,8 @@ warn() {{ echo "WARN: $*"; }}
                 result = subprocess.run(["/bin/bash", "-c", prefix + DEPLOY_ALL[start:end]], text=True, capture_output=True)
                 self.assertEqual(result.returncode, expected_rc, result.stderr)
                 self.assertIn(marker, result.stdout)
+                if expected_rc == 0:
+                    self.assertNotIn("FAIL:", result.stdout)
 
     def test_schema_migration_runs_before_the_deployment_is_applied(self):
         helper = DEPLOY_ALL.index("migrate_gateway_before_rollout() {")
@@ -196,7 +254,13 @@ warn() {{ echo "WARN: $*"; }}
         self.assertIn("apply-chat-tls.sh", section)
         self.assertIn("/adp/<env>/gateway/chat-sandbox-ca-configmap", section)
         self.assertIn("adp/<env>/chat-sandbox-gateway/issuer", section)
-        self.assertIn("### Model invocability probing (required for delegated chat)", section)
+        self.assertIn("### Model policy posture for chat (#7997)", section)
+        posture = section[section.index("### Model policy posture for chat"):section.index("### Model invocability probing")]
+        for item in ("chat_model_policy_posture", "/adp/<env>/gateway/chat-model-policy-posture", "BG_CHAT_MODEL_POLICY_POSTURE",
+                     "`advisory`", "`enforced`", "`off`", "not_permitted", "modules/gateway/infra/chief-of-staff-flags.tf"):
+            self.assertIn(item, posture)
+        self.assertIn("### Model invocability probing (required when the chat posture is `enforced`)", section)
+        self.assertNotIn("### Model invocability probing (required for delegated chat)", section)
         for item in ("model_probe_enabled", "model_probe_evidence_ttl_hours", "persona_model_probe_enabled",
                      "run-probe-cycle.sh", "probing_disabled", "modules/gateway/infra/model-probe.tf"):
             self.assertIn(item, section)

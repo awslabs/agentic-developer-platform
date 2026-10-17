@@ -64,7 +64,8 @@ describe('scoped model decision transport', () => {
 
   it('derives run and generation only from the exchange, then verifies the signed model selection', async () => {
     approved();
-    await expect(client.modelDecision()).resolves.toEqual({ modelId: model, runId: 'run-a', tenantId: 'tenant-a', userId: 'human', generation: 1 });
+    await expect(client.modelDecision()).resolves.toEqual({ modelId: model, runId: 'run-a', tenantId: 'tenant-a', userId: 'human', generation: 1,
+      posture: 'enforcing', postureVerified: true });
     expect(fetchMock.mock.calls[1]).toEqual(['https://gateway.example.test/v1/chat/model/decision', expect.objectContaining({
       redirect: 'error', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer synthetic.scoped.capability',
         'X-Adp-Workload-Token': 'sandbox.workload.token' },
@@ -84,6 +85,36 @@ describe('scoped model decision transport', () => {
     await expect(client.modelDecision()).rejects.toMatchObject({ code });
   });
 
+  // Chat model-policy posture (#7997): advisory and off decisions are decisions; the
+  // sandbox runs the resolved model and surfaces the posture, verification and reason.
+  const decisionUnder = (runtime_posture: string) => ({ runtime_posture, invocation_id: 'run-a', tenant_id: 'tenant-a',
+    principal_kind: 'human', principal_id: 'human', resolved_model_id: model });
+
+  it.each([
+    ['advisory', 'report_only', false, 'probing_disabled'],
+    ['advisory', 'report_only', false, 'evidence_stale'],
+    ['advisory', 'report_only', true, undefined],
+    ['off', 'disabled', true, undefined],
+    ['off', 'disabled', false, 'probing_disabled'],
+  ])('accepts a %s decision (runtime %s, verified %s, reason %s) and reports the posture', async (posture, runtime, verified, reason) => {
+    approved({ model_policy: { posture, posture_verified: verified, status: 'proposed', assertion: 'synthetic-inner-assertion',
+      ...(reason ? { rejection_reason: reason } : {}), decision: decisionUnder(runtime) } });
+    await expect(client.modelDecision()).resolves.toEqual({ modelId: model, runId: 'run-a', tenantId: 'tenant-a', userId: 'human', generation: 1,
+      posture, postureVerified: verified, ...(reason ? { rejectionReason: reason } : {}) });
+  });
+
+  it.each([
+    ['an unverified enforcing decision', { posture: 'enforcing', posture_verified: false, status: 'proposed', decision: decisionUnder('enforcing') }],
+    ['an advisory decision whose hop claims to be enforcing', { posture: 'advisory', posture_verified: true, status: 'proposed', decision: decisionUnder('enforcing') }],
+    ['an off decision whose hop claims report_only', { posture: 'off', posture_verified: true, status: 'proposed', decision: decisionUnder('report_only') }],
+    ['an advisory refusal dressed as a proposal', { posture: 'advisory', posture_verified: false, status: 'unavailable', reason: 'probing_disabled', decision: decisionUnder('report_only') }],
+    ['an advisory decision with free-text reason', { posture: 'advisory', posture_verified: false, status: 'proposed', rejection_reason: 'Traceback at db', decision: decisionUnder('report_only') }],
+    ['an unknown posture', { posture: 'permissive', posture_verified: true, status: 'proposed', decision: decisionUnder('disabled') }],
+  ])('refuses %s', async (_label, model_policy) => {
+    approved({ model_policy });
+    await expect(client.modelDecision()).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+
   it('refuses a signed decision without a human owner', async () => {
     approved({ model_policy: { posture: 'enforcing', posture_verified: true, status: 'proposed',
       decision: { runtime_posture: 'enforcing', invocation_id: 'run-a', tenant_id: 'tenant-a',
@@ -97,7 +128,8 @@ describe('scoped model decision transport', () => {
     fetchMock.mockResolvedValueOnce(json(nextLease)).mockImplementationOnce(async (_url, options) =>
       json(signedReply(JSON.parse(options!.body as string).nonce, { context: { lease_generation: 2 } })))
       .mockResolvedValueOnce(json(publishedKeys));
-    await expect(client.modelDecision()).resolves.toEqual({ modelId: model, runId: 'run-a', tenantId: 'tenant-a', userId: 'human', generation: 2 });
+    await expect(client.modelDecision()).resolves.toEqual({ modelId: model, runId: 'run-a', tenantId: 'tenant-a', userId: 'human', generation: 2,
+      posture: 'enforcing', postureVerified: true });
   });
 
   it('refuses an absent signature and a wrong verification key', async () => {

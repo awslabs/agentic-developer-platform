@@ -17,7 +17,7 @@ class FactoryArtifactsTests(unittest.TestCase):
                   current_pentest_client="value", chat_mode="retire", chat_exception="",
                   sandbox_digest="b" * 64, scaledjob_service_account="adp-chat-supervisor",
                   apigw_invoke_url="https://abc123def4.execute-api.us-east-1.amazonaws.com/dev/",
-                  model_probe_enabled="true", probe_cycle_exit=0):
+                  model_probe_enabled="true", probe_cycle_exit=0, chat_model_policy_posture="advisory"):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         start = source.index(
             'if [ "$DEPLOY_FACTORY" = true ]; then\n  step "Step 10/11:'
@@ -97,6 +97,8 @@ run_codebuild() {
                 # Model-probe controls the delegated guard reads (#7967); gateway infra
                 # publishes them from the environment's gateway tfvars.
                 '*model-probe-enabled*) echo "' + model_probe_enabled + '" ;; '
+                # Chat model-policy posture (#7997); the guard fails only under enforced.
+                '*chat-model-policy-posture*) echo "' + chat_model_policy_posture + '" ;; '
                 '*model-probe-max-slots-per-cycle*) echo "24" ;; '
                 '*model-probe-budget-usd-per-cycle*) echo "5" ;; '
                 '*model-probe-max-budget-usd-per-attempt*) echo "0.50" ;; '
@@ -263,24 +265,45 @@ run_codebuild() {
         self.assertIn("not the delegated supervisor", result.stderr)
         self.assertFalse(any(line.startswith("chat drain") for line in calls))
 
-    def test_delegated_mode_refuses_before_building_when_model_probing_is_off(self):
-        """Delegated chat enforces model policy; without probe evidence every turn is 503 probing_disabled (#7967)."""
+    def test_delegated_mode_refuses_before_building_when_model_probing_is_off_under_enforced(self):
+        """Under chat_model_policy_posture=enforced every turn without probe evidence is 503 probing_disabled (#7967)."""
         for published in ("false", "None", ""):
             with self.subTest(published=published):
                 result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1",
-                                               model_probe_enabled=published)
+                                               model_probe_enabled=published, chat_model_policy_posture="enforced")
                 self.assertEqual(result.returncode, 1)
-                self.assertIn("Delegated chat enforces model policy (ADP_CHAT_MODEL_POLICY_ENABLED=true) and needs invocability evidence",
+                self.assertIn("Delegated chat enforces model policy (chat_model_policy_posture=enforced) and needs invocability evidence",
                               result.stderr)
                 self.assertIn("environments/dev/modules/gateway.tfvars", result.stderr)
                 self.assertFalse(any(line.startswith(("build adp-dev-chat-agent", "tls", "scaledjob", "chat drain")) for line in calls))
 
-    def test_probe_cycle_without_proven_evidence_stops_before_retirement(self):
-        result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1", probe_cycle_exit=1)
+    def test_delegated_mode_proceeds_with_a_warning_when_model_probing_is_off_under_advisory(self):
+        """#7997: the default posture is advisory; chat answers without evidence, so the rollout continues.
+
+        The plumbing switch stays on (ingest chat_model_policy_enabled=true, ScaledJob
+        ADP_CHAT_MODEL_POLICY_ENABLED=true): without it the ingest refuses every turn.
+        """
+        for posture in ("advisory", "off", "None", ""):
+            with self.subTest(posture=posture):
+                result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1",
+                                               model_probe_enabled="false", chat_model_policy_posture=posture)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("plan agent-factory policy=true", calls)
+                self.assertTrue(any(line.startswith("scaledjob crew=false policy=true") for line in calls), calls)
+                self.assertIn("probe-cycle env=dev", calls)
+                self.assertIn("chat drain --delegated", calls)
+                self.assertNotIn("needs invocability evidence", result.stderr)
+
+    def test_probe_cycle_without_proven_evidence_stops_before_retirement_only_under_enforced(self):
+        result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1", probe_cycle_exit=1,
+                                       chat_model_policy_posture="enforced")
         self.assertEqual(result.returncode, 1)
         self.assertIn("did not record proven evidence (exit 1)", result.stderr)
         self.assertIn("probe-cycle env=dev", calls)
         self.assertFalse(any(line.startswith("chat drain") for line in calls))
+        result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1", probe_cycle_exit=1)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(calls.index("probe-cycle env=dev"), calls.index("chat drain --delegated"))
 
     def test_probe_cycle_with_nothing_to_claim_lets_retirement_proceed(self):
         result, calls = self.run_stage(chat_mode="delegated", chat_exception="#6937-evidence-1", probe_cycle_exit=3)

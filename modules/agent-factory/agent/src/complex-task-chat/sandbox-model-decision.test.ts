@@ -1,10 +1,11 @@
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import {
   MODEL_DECISION_RETRIES, MODEL_DECISION_RETRY_DELAY_MS, SandboxModelDecisionError,
-  decideTurnModel, modelDecisionFailureMessage, publishModelDecisionFailure,
+  decideTurnModel, modelDecisionFailureMessage, modelDecisionPostureNote, publishModelDecisionFailure,
 } from './sandbox-model-decision';
 
-const model = { modelId: 'approved-model', runId: 'run-a', tenantId: 'tenant-a', userId: 'owner', generation: 1 };
+const model = { modelId: 'approved-model', runId: 'run-a', tenantId: 'tenant-a', userId: 'owner', generation: 1,
+  posture: 'enforcing' as const, postureVerified: true };
 const refusal = (reason: string, retryable = false) => new ChatDataError('unavailable', 503, undefined, undefined,
   { error: 'chat_model_policy_unavailable', reason, retryable, persona: 'developer', model_id: null });
 const accepted = { ref: `user_${'a'.repeat(64)}`, message: { role: 'user', content: 'Review this', ts: '2026-10-04T12:00:00Z', tokens: 3, parts: [] } };
@@ -125,5 +126,55 @@ describe('refused or unavailable model-policy decision (#7968)', () => {
       [{ outcome: 'failed', error_message: expect.stringContaining('(probing_disabled)') }],
       [{ outcome: 'failed' }],
     ]);
+  });
+});
+
+describe('advisory and off chat model-policy postures (#7997)', () => {
+  let client: ChatDataClient;
+  let modelDecision: jest.SpiedFunction<ChatDataClient['modelDecision']>;
+  let submitTurnResult: jest.SpiedFunction<ChatDataClient['submitTurnResult']>;
+  const warn = jest.fn((_message: string) => undefined);
+
+  beforeEach(() => {
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test', workloadToken: async () => 'workload.token' });
+    modelDecision = jest.spyOn(ChatDataClient.prototype, 'modelDecision');
+    submitTurnResult = jest.spyOn(ChatDataClient.prototype, 'submitTurnResult').mockResolvedValue();
+    warn.mockClear();
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('runs the turn on an advisory decision issued despite rejected evidence and notes it in the pod log', async () => {
+    const advisory = { ...model, posture: 'advisory' as const, postureVerified: false, rejectionReason: 'probing_disabled' };
+    modelDecision.mockResolvedValue(advisory);
+    await expect(decideTurnModel(client, { turnAccepted: true, warn })).resolves.toEqual(advisory);
+    expect(submitTurnResult).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith('Model policy posture advisory: running approved-model on advice, evidence unverified (probing_disabled)');
+  });
+
+  it('runs the turn on a verified advisory or an off decision', async () => {
+    const verified = { ...model, posture: 'advisory' as const, postureVerified: true };
+    modelDecision.mockResolvedValueOnce(verified);
+    await expect(decideTurnModel(client, { turnAccepted: true, warn })).resolves.toEqual(verified);
+    expect(warn).toHaveBeenLastCalledWith('Model policy posture advisory: running approved-model on advice, evidence verified');
+    const off = { ...model, posture: 'off' as const, postureVerified: true };
+    modelDecision.mockResolvedValueOnce(off);
+    await expect(decideTurnModel(client, { turnAccepted: true, warn })).resolves.toEqual(off);
+    expect(warn).toHaveBeenLastCalledWith('Model policy posture off: running approved-model on advice, evidence verified');
+    expect(submitTurnResult).not.toHaveBeenCalled();
+  });
+
+  it('says nothing for an enforcing decision', async () => {
+    modelDecision.mockResolvedValue(model);
+    await expect(decideTurnModel(client, { turnAccepted: true, warn })).resolves.toEqual(model);
+    expect(warn).not.toHaveBeenCalled();
+    expect(modelDecisionPostureNote(model)).toBeUndefined();
+  });
+
+  it('keeps the terminal failure for a genuine refusal or outage under any posture', async () => {
+    modelDecision.mockRejectedValue(refusal('not_permitted'));
+    await expect(decideTurnModel(client, { turnAccepted: true, warn, sleep: async () => undefined })).rejects.toBeInstanceOf(SandboxModelDecisionError);
+    expect(submitTurnResult).toHaveBeenCalledWith({ outcome: 'failed',
+      error_message: expect.stringContaining('(not_permitted). The selected model is not permitted for this persona.') });
+    expect(warn).not.toHaveBeenCalled();
   });
 });

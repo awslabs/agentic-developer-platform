@@ -565,13 +565,31 @@ async def _agent_call(request: Request, runtime: AgentRuntime, method, *args) ->
         raise HTTPException(503, "agent authority unavailable") from None
 
 
-async def resolved_model_response(*, db, runtime, record, grant, nonce: str, client_contract: int, response_context: dict | None = None) -> dict:
-    """Sign the full fresh response after the caller proves its execution binding."""
+async def resolved_model_response(
+    *,
+    db,
+    runtime,
+    record,
+    grant,
+    nonce: str,
+    client_contract: int,
+    response_context: dict | None = None,
+    chat_posture: str | None = None,
+) -> dict:
+    """Sign the full fresh response after the caller proves its execution binding.
+
+    ``chat_posture`` (#7997) is passed only by the chat decision route.  Under
+    ``advisory``/``off`` the live policy is produced for that posture and the
+    mixed-version refusal below is skipped: it exists to stop a worker ignoring
+    an *enforcing* decision, whereas the chat route checks the body it receives
+    against the posture it asked for before any model runs.
+    """
     from src.agentauth.envelope import sign_envelope
     from src.agentauth.model_policy import MODEL_POLICY_AUDIENCE, bootstrap_model_policy_live, canonical_json
 
-    policy = await bootstrap_model_policy_live(db, store=runtime.store, record=record, grant=grant, env=runtime.env)
-    _refuse_unconsumable_model_policy(policy, client_contract=client_contract, invocation_id=record.invocation_id)
+    policy = await bootstrap_model_policy_live(db, store=runtime.store, record=record, grant=grant, env=runtime.env, chat_posture=chat_posture)
+    if chat_posture not in ("advisory", "off"):
+        _refuse_unconsumable_model_policy(policy, client_contract=client_contract, invocation_id=record.invocation_id)
     result = {
         "nonce": nonce,
         "invocation_id": record.invocation_id,

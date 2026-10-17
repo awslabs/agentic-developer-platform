@@ -37,6 +37,7 @@ from src.agentauth.chat_model_stream import MEDIA_TYPE, model_stream_response
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_user_turn import load_user_turn, verify_user_turn
 from src.agentauth.external_roots import root_store
+from src.agentauth.model_policy import CHAT_POSTURE_RUNTIME, ChatModelPolicyPosture, chat_model_policy_posture
 from src.agentauth.model_policy_keys import model_policy_keys as verification_keys
 from src.agentauth.routes import AgentRuntime, ModelDecisionRequest, ModelPolicyWithheldError, resolved_model_response
 from src.agentauth.store import AuthorityStoreError
@@ -196,20 +197,27 @@ def _policy_reason(value: object, fallback: str) -> str:
     return value if isinstance(value, str) and _POLICY_REASON.fullmatch(value) else fallback
 
 
-def _policy_refusal_reason(result: object, policy: object, decision: object) -> str:
+# The body posture the chat route expects for each configured posture (#7997): the
+# enforced path keeps the registry's live ``enforcing`` value, the two relaxed
+# postures are named as such by model_policy so the sandbox can tell them apart.
+_CHAT_POSTURE_BODY: dict[ChatModelPolicyPosture, str] = {"enforced": "enforcing", "advisory": "advisory", "off": "off"}
+
+
+def _policy_refusal_reason(result: object, policy: object, decision: object, posture: ChatModelPolicyPosture = "enforced") -> str:
     """Name the first check the live decision failed, in the order the route refuses them."""
+    enforced = posture == "enforced"
     if not isinstance(policy, dict):
         return "policy_missing"
     if policy.get("status") != "proposed":
         return _policy_reason(policy.get("reason"), "policy_unavailable")
-    if policy.get("posture_verified") is not True:
+    if enforced and policy.get("posture_verified") is not True:
         return "posture_unverified"
-    if policy.get("posture") != "enforcing":
-        return "posture_not_enforcing"
+    if policy.get("posture") != _CHAT_POSTURE_BODY[posture]:
+        return "posture_not_enforcing" if enforced else "posture_mismatch"
     if not isinstance(decision, dict):
         return "decision_missing"
-    if decision.get("runtime_posture") != "enforcing":
-        return "posture_not_enforcing"
+    if decision.get("runtime_posture") != CHAT_POSTURE_RUNTIME[posture]:
+        return "posture_not_enforcing" if enforced else "posture_mismatch"
     if not isinstance(decision.get("resolved_model_id"), str) or not decision["resolved_model_id"]:
         return "model_unresolved"
     if not policy.get("assertion") or not (isinstance(result, dict) and result.get("assertion")):
@@ -260,6 +268,8 @@ async def sandbox_model_decision(
 ) -> JSONResponse:
     authority, launch, now, _ = await _sandbox_launch(request, token, services, body.run_id, body.session_id)
     _, capabilities = services
+    # Read once per turn so the decision is produced and checked under one posture.
+    posture = chat_model_policy_posture()
     try:
         record = await run_in_threadpool(authority.store.authority.load_execution, invocation_id=launch.run_id, tenant_id=launch.tenant_id)
         grant = await run_in_threadpool(
@@ -289,6 +299,7 @@ async def sandbox_model_decision(
             nonce=body.nonce,
             client_contract=body.model_policy_contract,
             response_context={"lease_generation": launch.lease_generation},
+            chat_posture=posture,
         )
     except ModelPolicyWithheldError as exc:
         # The worker route keeps its 409; the sandbox needs the reason to end the turn visibly.
@@ -298,12 +309,19 @@ async def sandbox_model_decision(
     response = result.get("result") if isinstance(result, dict) else None
     policy = response.get("model_policy") if isinstance(response, dict) else None
     decision = policy.get("decision") if isinstance(policy, dict) else None
+    # Under ``enforced`` only a verified, enforcing decision is usable.  Under
+    # ``advisory``/``off`` (#7997) the body must still be a proposal produced for
+    # that same posture, bound to this run, tenant, owner and lease, and signed;
+    # ``posture_verified`` may be false, which is what an advisory decision issued
+    # despite a rejected invocability check looks like.  ``not_permitted`` never
+    # reaches here as a proposal in any posture (model_policy refuses it).
+    enforced = posture == "enforced"
     if (
         not isinstance(decision, dict)
-        or policy.get("posture") != "enforcing"
-        or policy.get("posture_verified") is not True
+        or policy.get("posture") != _CHAT_POSTURE_BODY[posture]
+        or (enforced and policy.get("posture_verified") is not True)
         or policy.get("status") != "proposed"
-        or decision.get("runtime_posture") != "enforcing"
+        or decision.get("runtime_posture") != CHAT_POSTURE_RUNTIME[posture]
         or decision.get("invocation_id") != launch.run_id
         or decision.get("tenant_id") != launch.tenant_id
         or decision.get("principal_kind") != "human"
@@ -318,9 +336,24 @@ async def sandbox_model_decision(
         raise await _model_policy_unavailable(
             authority,
             launch,
-            reason=_policy_refusal_reason(result, policy, decision),
+            reason=_policy_refusal_reason(result, policy, decision, posture),
             model_id=decision.get("resolved_model_id") if isinstance(decision, dict) else None,
             persona=decision.get("persona") if isinstance(decision, dict) else None,
+        )
+    if policy.get("posture_verified") is not True:
+        # The audit trail (signed response + journal) already records the decision;
+        # the log line is what AC-01 reads to see that chat answered on advice.
+        logger.warning(
+            "Chat model policy decision accepted without verified evidence",
+            extra={
+                "run_id": launch.run_id,
+                "session_id": launch.session_id,
+                "tenant_id": launch.tenant_id,
+                "persona": decision.get("persona"),
+                "model_id": decision["resolved_model_id"],
+                "chat_posture": posture,
+                "rejection_reason": _policy_reason(policy.get("rejection_reason"), "unverified"),
+            },
         )
     await run_in_threadpool(
         capabilities.verify,

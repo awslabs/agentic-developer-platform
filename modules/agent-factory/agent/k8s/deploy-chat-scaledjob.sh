@@ -46,7 +46,11 @@ AWS_REGION="${AWS_REGION:-us-east-1}"
 # manifest below names adp-gateway-agents.
 [[ "$ENVIRONMENT" =~ ^[a-z][a-z0-9-]{1,20}$ && "$NAMESPACE" == adp-gateway-agents ]] || { echo 'Chat rollout requires a valid environment name and the reviewed adp-gateway-agents namespace' >&2; exit 1; }
 [[ "${ADP_CHAT_EXISTING_NAMESPACE_ONLY:-false}" == true ]] || { echo 'Existing namespace is required' >&2; exit 1; }
-[[ "${ADP_CHAT_MODEL_POLICY_ENABLED:-false}" == true ]] || { echo 'Chat sandbox model policy must be enabled' >&2; exit 1; }
+# ADP_CHAT_MODEL_POLICY_ENABLED is the delegated-chat plumbing switch (model roots,
+# /v1/chat/model/decision, sandbox admission), not the evidence posture: whether a
+# decision requires invocability evidence is the gateway's BG_CHAT_MODEL_POLICY_POSTURE
+# (SSM /adp/<env>/gateway/chat-model-policy-posture; off | advisory | enforced, #7997).
+[[ "${ADP_CHAT_MODEL_POLICY_ENABLED:-false}" == true ]] || { echo 'Chat sandbox model policy plumbing must be enabled (ADP_CHAT_MODEL_POLICY_ENABLED=true); the evidence posture is the gateway setting chat_model_policy_posture' >&2; exit 1; }
 : "${SUPERVISOR_IMAGE:?distinct supervisor image required}"
 : "${SANDBOX_IMAGE:?restricted sandbox image required}"
 : "${GATEWAY_HTTPS_ORIGIN:?gateway HTTPS URL required (API Gateway stage URL https://<id>.execute-api.<region>.amazonaws.com/<stage>, or an https origin)}"

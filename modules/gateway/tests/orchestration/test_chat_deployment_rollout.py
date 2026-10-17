@@ -228,7 +228,7 @@ def test_rollout_fails_closed_before_cluster_mutation_without_model_policy(conte
     }
     result = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=5)
     assert result.returncode != 0
-    assert "policy must be enabled" in result.stderr
+    assert "policy plumbing must be enabled" in result.stderr
 
 
 @pytest.mark.parametrize("untrusted", [False, True])

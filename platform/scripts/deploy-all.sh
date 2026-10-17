@@ -188,7 +188,13 @@ elif [ -n "$CHAT_EXCEPTION" ]; then
   fail "--chat-exception is only meaningful with --chat delegated"
 fi
 # The ingest Lambda's ADP_CHAT_MODEL_POLICY_ENABLED must agree with the delegated
-# ScaledJob's requirement (true); every other mode keeps the module default.
+# ScaledJob's requirement (true); every other mode keeps the module default. This is
+# the delegated-chat plumbing switch (the ingest roots every turn as a model root and
+# the sandbox obtains its model from /v1/chat/model/decision; the ingest answers
+# "Chat is currently unavailable" and the sandbox admission policies refuse pods
+# without it). Whether that decision REQUIRES invocability evidence is the separate
+# chat model-policy posture, SSM /adp/<env>/gateway/chat-model-policy-posture
+# (#7997; default advisory), read in Step 10c below.
 CHAT_MODEL_POLICY_ENABLED=false
 [ "$CHAT_MODE" != delegated ] || CHAT_MODEL_POLICY_ENABLED=true
 case "$CHAT_MODE" in
@@ -1447,6 +1453,11 @@ print(json.dumps(v, separators=(",", ":")))')
   [[ "$BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS" =~ ^[0-9]+$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS="0"
   BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD=$(_get_ssm "/adp/${ENVIRONMENT}/dev-box/max-deployment-budget-usd" "0")
   [[ "$BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD" =~ ^[0-9]+(\.[0-9]{1,6})?$ ]] || BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD="0"
+  # Model policy posture for chat (#7997): off | advisory | enforced, from gateway infra
+  # chief-of-staff-flags.tf (chat_model_policy_posture in the environment's gateway
+  # tfvars). Absent or unrecognised renders the default, advisory; same in gateway-deploy.yml.
+  CHAT_MODEL_POLICY_POSTURE=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/chat-model-policy-posture" "advisory")
+  case "$CHAT_MODEL_POLICY_POSTURE" in off|advisory|enforced) ;; *) CHAT_MODEL_POLICY_POSTURE="advisory" ;; esac
 
   # Issue #3960: CIDRs the gateway may dial an in-pod control listener in.
   # This is the SSRF allowlist for the one outbound path that deliberately
@@ -1572,6 +1583,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB__|${BG_DEV_BOX_MAX_DEPLOYMENT_STORAGE_GB}|g" \
       -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS__|${BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS}|g" \
       -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD__|${BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD}|g" \
+      -e "s|__CHAT_MODEL_POLICY_POSTURE__|${CHAT_MODEL_POLICY_POSTURE}|g" \
       -e "s|__AGENT_CONTROL_CLUSTER_POD_CIDRS__|${AGENT_CONTROL_CLUSTER_POD_CIDRS}|g" \
       -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \
       -e "s|__ADP_WORK_CLAIMS_ENABLED__|${ADP_WORK_CLAIMS_ENABLED}|g" \
@@ -2141,10 +2153,16 @@ PY
     # ------------------------------------------------------------------------
     step "Step 10c/11: Delegated chat rollout (qualification/exception record: $CHAT_EXCEPTION)"
     _chat_ssm() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text --region "$AWS_REGION" 2>/dev/null || echo ""; }
-    # Delegated chat enforces model policy (ADP_CHAT_MODEL_POLICY_ENABLED=true) and
-    # the gateway refuses every /v1/chat/model/decision without fresh invocability
-    # evidence (503 probing_disabled). Only the probe writes that evidence, so stop
-    # here, before building anything, when the environment has not armed it (#7967).
+    # Chat model-policy posture (#7997; gateway infra chief-of-staff-flags.tf, Step 3,
+    # rendered into BG_CHAT_MODEL_POLICY_POSTURE in Step 4). Under "enforced" the
+    # gateway refuses every /v1/chat/model/decision without fresh invocability
+    # evidence (503 probing_disabled), and only the probe writes that evidence, so the
+    # checks below stop the rollout before building anything (#7967). Under the
+    # default "advisory" (and "off") chat answers without evidence, so the same
+    # checks only warn. Unrecognised values are treated as the default, advisory.
+    CHAT_MODEL_POLICY_POSTURE=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/chat-model-policy-posture")
+    case "$CHAT_MODEL_POLICY_POSTURE" in off|advisory|enforced) ;; *) CHAT_MODEL_POLICY_POSTURE="advisory" ;; esac
+    ok "Chat model policy posture: ${CHAT_MODEL_POLICY_POSTURE} (SSM /adp/${ENVIRONMENT}/gateway/chat-model-policy-posture)"
     # The parameters are gateway infra (model-probe.tf, Step 3) rendered into the
     # ConfigMap in Step 4; the CronJob is webhook-ingress (Step 9).
     MODEL_PROBE_GUARD_ENABLED=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-enabled")
@@ -2152,13 +2170,18 @@ PY
     MODEL_PROBE_GUARD_CYCLE_BUDGET=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-budget-usd-per-cycle")
     MODEL_PROBE_GUARD_ATTEMPT_BUDGET=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-max-budget-usd-per-attempt")
     _probe_bound_is_positive() { [[ "$1" =~ ^[0-9]+(\.[0-9]{1,6})?$ ]] && [[ "$1" =~ [1-9] ]]; }
+    MODEL_PROBE_GUARD_STATE="SSM /adp/${ENVIRONMENT}/gateway/model-probe-*: enabled=${MODEL_PROBE_GUARD_ENABLED:-unset} slots=${MODEL_PROBE_GUARD_SLOTS:-unset} budget_per_cycle=${MODEL_PROBE_GUARD_CYCLE_BUDGET:-unset} budget_per_attempt=${MODEL_PROBE_GUARD_ATTEMPT_BUDGET:-unset}"
     if [ "$MODEL_PROBE_GUARD_ENABLED" != "true" ] \
         || ! _probe_bound_is_positive "$MODEL_PROBE_GUARD_SLOTS" \
         || ! _probe_bound_is_positive "$MODEL_PROBE_GUARD_CYCLE_BUDGET" \
         || ! _probe_bound_is_positive "$MODEL_PROBE_GUARD_ATTEMPT_BUDGET"; then
-      fail "Delegated chat enforces model policy (ADP_CHAT_MODEL_POLICY_ENABLED=true) and needs invocability evidence; set model_probe_enabled/model_probe_max_slots_per_cycle/model_probe_budget_usd_per_cycle/model_probe_max_budget_usd_per_attempt in environments/${ENVIRONMENT}/modules/gateway.tfvars and persona_model_probe_enabled=true in webhook-ingress.tfvars, then re-run (SSM /adp/${ENVIRONMENT}/gateway/model-probe-*: enabled=${MODEL_PROBE_GUARD_ENABLED:-unset} slots=${MODEL_PROBE_GUARD_SLOTS:-unset} budget_per_cycle=${MODEL_PROBE_GUARD_CYCLE_BUDGET:-unset} budget_per_attempt=${MODEL_PROBE_GUARD_ATTEMPT_BUDGET:-unset})"
+      if [ "$CHAT_MODEL_POLICY_POSTURE" = enforced ]; then
+        fail "Delegated chat enforces model policy (chat_model_policy_posture=enforced) and needs invocability evidence; set model_probe_enabled/model_probe_max_slots_per_cycle/model_probe_budget_usd_per_cycle/model_probe_max_budget_usd_per_attempt in environments/${ENVIRONMENT}/modules/gateway.tfvars and persona_model_probe_enabled=true in webhook-ingress.tfvars (or set chat_model_policy_posture = \"advisory\"), then re-run (${MODEL_PROBE_GUARD_STATE})"
+      fi
+      warn "Model invocability probing is not armed; chat model policy posture is ${CHAT_MODEL_POLICY_POSTURE}, so delegated chat answers without invocability evidence (decisions are journaled as ${CHAT_MODEL_POLICY_POSTURE}). Arm model_probe_* in environments/${ENVIRONMENT}/modules/gateway.tfvars and persona_model_probe_enabled=true in webhook-ingress.tfvars before setting the posture to enforced (${MODEL_PROBE_GUARD_STATE})"
+    else
+      ok "Model invocability probing is armed (slots=${MODEL_PROBE_GUARD_SLOTS}/cycle, budget ${MODEL_PROBE_GUARD_CYCLE_BUDGET} USD/cycle, ${MODEL_PROBE_GUARD_ATTEMPT_BUDGET} USD/attempt)"
     fi
-    ok "Model invocability probing is armed (slots=${MODEL_PROBE_GUARD_SLOTS}/cycle, budget ${MODEL_PROBE_GUARD_CYCLE_BUDGET} USD/cycle, ${MODEL_PROBE_GUARD_ATTEMPT_BUDGET} USD/attempt)"
     if [ "$LOCAL_MODE" = true ] && docker info &>/dev/null 2>&1; then
       SOURCE_SHA="$SOURCE_SHA" REGISTRY="$REGISTRY" AWS_REGION="$AWS_REGION" \
         bash "$ROOT_DIR/platform/scripts/publish-local-image.sh" adp-chat-agent
@@ -2278,14 +2301,19 @@ sys.exit(0 if all(data.get(k) == v for k, v in desired.items()) else 1)'; then
     # Record invocability evidence now instead of waiting for the CronJob's next
     # scheduled tick (#7967): one cycle from cronjob/persona-model-invocability-probe
     # (webhook-ingress, Step 9). Exit 3 means nothing was claimable (every catalogue
-    # model already holds fresh evidence, or today's cycle budget is spent); any other
-    # failure means chat would refuse every turn, so the rollout stops here.
+    # model already holds fresh evidence, or today's cycle budget is spent). Any other
+    # failure means chat would refuse every turn under the enforced posture, so the
+    # rollout stops there; under advisory/off (#7997) chat answers without evidence
+    # and the failure is a warning.
     ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" bash "$SCRIPT_DIR/run-probe-cycle.sh" \
       && PROBE_CYCLE_STATUS=0 || PROBE_CYCLE_STATUS=$?
     case "$PROBE_CYCLE_STATUS" in
       0) ok "Model invocability probe cycle recorded proven evidence" ;;
       3) warn "Model invocability probe cycle had nothing to claim; existing evidence stands (see the job log above)" ;;
-      *) fail "Model invocability probe cycle did not record proven evidence (exit $PROBE_CYCLE_STATUS); delegated chat would refuse every turn" ;;
+      *) if [ "$CHAT_MODEL_POLICY_POSTURE" = enforced ]; then
+           fail "Model invocability probe cycle did not record proven evidence (exit $PROBE_CYCLE_STATUS); delegated chat would refuse every turn under chat_model_policy_posture=enforced"
+         fi
+         warn "Model invocability probe cycle did not record proven evidence (exit $PROBE_CYCLE_STATUS); chat model policy posture is ${CHAT_MODEL_POLICY_POSTURE}, so delegated chat answers without evidence (see the job log above)" ;;
     esac
     ok "Delegated chat ScaledJob is Ready; retiring the legacy credentialed worker"
   fi
