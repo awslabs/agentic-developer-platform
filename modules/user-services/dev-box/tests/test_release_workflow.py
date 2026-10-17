@@ -166,3 +166,24 @@ def test_dashboard_profile_revision_is_release_input_before_image_verification()
     assert steps[2]["env"]["DEV_BOX_CREW_MODEL_ID"] == "${{ vars.ADP_DEV_BOX_CREW_MODEL_ID || '' }}"
     assert "release.py --from-env" in steps[2]["run"]
     assert "runtime.py" in steps[4]["run"]
+
+
+def test_crew_bootstrap_pins_reach_both_the_release_context_and_terraform():
+    """#8055: the workflow passes the same Crew bootstrap inputs to release.py and to the foundation."""
+    workflow = yaml.safe_load((WORKFLOWS / "dev-box-deploy.yml").read_text())
+    steps = workflow["jobs"]["deploy"]["steps"]
+    context, apply = steps[2]["env"], steps[3]["env"]
+    assert context["DEV_BOX_CREW_BOOTSTRAP"] == apply["TF_VAR_crew_bootstrap"] == "${{ vars.ADP_DEV_BOX_CREW_BOOTSTRAP || 'image' }}"
+    for name in ("CREW_BUNDLE_S3_URI", "CREW_BUNDLE_SHA256", "CREW_SOURCE_REVISION", "CREW_PROFILE_REVISION", "CREW_MODEL_ID"):
+        assert context[f"DEV_BOX_{name}"] == apply[f"TF_VAR_{name.lower()}"] == f"${{{{ vars.ADP_DEV_BOX_{name} || '' }}}}", name
+    stage = (ROOT / "modules/user-services/dev-box/scripts/deploy-dev-box.sh").read_text()
+    for flag in ("--crew-bootstrap", "--crew-bundle-sha", "--profile-revision", "--crew-model-id"):
+        assert f"    {flag})" in stage, flag
+    for variable in ("crew_bootstrap", "crew_bundle_s3_uri", "crew_manifest_s3_uri", "crew_bundle_sha256", "crew_source_revision"):
+        assert f'-var "{variable}=' in stage, variable
+    assert '"BG_DEV_BOX_CREW_BOOTSTRAP": ("crew-bootstrap", "image")' in stage
+    assert "dev-box/image-inputs/${CREW_BUNDLE_SHA}" in stage
+    # The bundle build (#8054) owns these SSM keys; the stage reads them, the foundation never declares them.
+    assert 'ssm_or_empty "$SSM_PREFIX/crew-bundle-sha256"' in stage and 'ssm_or_empty "$SSM_PREFIX/crew-bundle-revision"' in stage
+    infra = (ROOT / "modules/user-services/dev-box/infra/self_managed.tf").read_text()
+    assert '"crew-bootstrap"' in infra and '"crew-bundle-sha256"' not in infra.split("resource \"aws_ssm_parameter\" \"stage\"", 1)[1]

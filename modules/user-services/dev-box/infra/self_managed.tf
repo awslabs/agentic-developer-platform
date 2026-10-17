@@ -233,6 +233,10 @@ locals {
     gateway_execute_arn            = local.gateway_execute_arn
     crew_profile_revision          = var.crew_profile_revision
     crew_model_id                  = var.crew_model_id
+    crew_bootstrap                 = var.crew_bootstrap
+    crew_bundle_s3_uri             = local.crew_user_data_bootstrap ? var.crew_bundle_s3_uri : ""
+    crew_bundle_sha256             = local.crew_user_data_bootstrap ? var.crew_bundle_sha256 : ""
+    crew_source_revision           = local.crew_user_data_bootstrap ? var.crew_source_revision : ""
   }
 }
 
@@ -309,6 +313,13 @@ resource "aws_ssm_parameter" "stage" {
     "source-revision"              = var.source_revision
     "crew-model-id"                = var.crew_model_id != "" ? var.crew_model_id : " "
     "ssh-grant-role-arn"           = var.gateway_principal_arn == "" ? " " : aws_iam_role.ssh_grant[0].arn
+    # Crew bootstrap mode (#8055): read by both gateway renderers into
+    # BG_DEV_BOX_CREW_BOOTSTRAP and by deploy-dev-box.sh as the default for its next run.
+    # The bundle digest and profile revision it consumes are script-owned keys the
+    # builds publish (crew-bundle-sha256 / crew-bundle-revision from
+    # image/bundle-buildspec.yml, profile-revision from image/buildspec.yml), never
+    # declared here.
+    "crew-bootstrap" = var.crew_bootstrap
   }
   name  = "${local.ssm_prefix}/${each.key}"
   type  = "String"

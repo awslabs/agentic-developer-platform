@@ -23,7 +23,9 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
         "private_subnet_id", "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
         "deployment_id", "kms_key_arn", "dashboard_enabled",
     }
-    if not required.issubset(dispatch) or set(dispatch) - (required | {"run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id"}):
+    optional = {"run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id",
+                "crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision"}
+    if not required.issubset(dispatch) or set(dispatch) - (required | optional):
         raise ValueError("missing or unexpected release context")
     source = _matches(dispatch["adp_source_revision"], r"[0-9a-f]{40}", "source revision")
     definition = _matches(dispatch["adp_definition_revision"], r"[0-9a-f]{40}", "definition revision")
@@ -94,6 +96,26 @@ def create_manifest(dispatch: dict, actual_source: str, actual_definition: str) 
     }
     if profile_revision:
         manifest["crew_profile_revision"] = profile_revision
+    # Crew bootstrap mode (#8055). Image mode writes nothing, so existing manifests and
+    # their digests are unchanged; user-data mode pins the bundle the guest installs.
+    bootstrap = dispatch.get("crew_bootstrap") or "image"
+    if bootstrap not in ("image", "user-data"):
+        raise ValueError("invalid Crew bootstrap mode")
+    bundle_inputs = ("crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision")
+    if bootstrap == "user-data":
+        if not profile_revision:
+            raise ValueError("user-data Crew bootstrap requires an approved Crew profile revision")
+        bundle_sha256 = _matches(dispatch.get("crew_bundle_sha256", ""), r"[0-9a-f]{64}", "Crew bundle digest")
+        bundle_uri = _matches(dispatch.get("crew_bundle_s3_uri", ""),
+                              r"s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/dev-box/image-inputs/[0-9a-f]{64}/crew\.tar\.gz", "Crew bundle location")
+        if f"/dev-box/image-inputs/{bundle_sha256}/" not in bundle_uri:
+            raise ValueError("Crew bundle location is not addressed by its digest")
+        manifest["crew_bootstrap"] = bootstrap
+        manifest["crew_bundle_s3_uri"] = bundle_uri
+        manifest["crew_bundle_sha256"] = bundle_sha256
+        manifest["crew_source_revision"] = _matches(dispatch.get("crew_source_revision", ""), r"[0-9a-f]{40}", "Crew source revision")
+    elif any(dispatch.get(field) for field in bundle_inputs):
+        raise ValueError("Crew bundle inputs require user-data bootstrap")
     run_table_arn = dispatch.get("run_table_arn", "")
     if run_table_arn:
         manifest["run_table_arn"] = _matches(
@@ -136,7 +158,8 @@ def main() -> None:
               "customer_account_id", "environment", "region", "image_id", "image_revision",
               "template_revision", "instance_size", "workspace_disk_gb", "allowed_sizes", "max_disk_gb", "infra_sha256", "module_sha256", "private_subnet_id",
               "gateway_security_group_id", "ssm_endpoint_security_group_id", "controller_principal_arn",
-              "deployment_id", "kms_key_arn", "dashboard_enabled", "run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id")
+              "deployment_id", "kms_key_arn", "dashboard_enabled", "run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id",
+              "crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision")
     dispatch = ({field: os.environ.get("DEV_BOX_" + field.upper(), "") for field in fields}
                 if arguments.from_env else json.loads(arguments.dispatch.read_text()))
     if arguments.from_env:

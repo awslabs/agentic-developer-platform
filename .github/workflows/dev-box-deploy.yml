@@ -85,6 +85,11 @@ jobs:
           DEV_BOX_IMAGE_REVISION: ${{ vars.ADP_DEV_BOX_IMAGE_REVISION }}
           DEV_BOX_CREW_PROFILE_REVISION: ${{ vars.ADP_DEV_BOX_CREW_PROFILE_REVISION || '' }}
           DEV_BOX_CREW_MODEL_ID: ${{ vars.ADP_DEV_BOX_CREW_MODEL_ID || '' }}
+          # Crew bootstrap (#8055): image (default) or user-data with the pinned bundle.
+          DEV_BOX_CREW_BOOTSTRAP: ${{ vars.ADP_DEV_BOX_CREW_BOOTSTRAP || 'image' }}
+          DEV_BOX_CREW_BUNDLE_S3_URI: ${{ vars.ADP_DEV_BOX_CREW_BUNDLE_S3_URI || '' }}
+          DEV_BOX_CREW_BUNDLE_SHA256: ${{ vars.ADP_DEV_BOX_CREW_BUNDLE_SHA256 || '' }}
+          DEV_BOX_CREW_SOURCE_REVISION: ${{ vars.ADP_DEV_BOX_CREW_SOURCE_REVISION || '' }}
           DEV_BOX_TEMPLATE_REVISION: ${{ vars.ADP_DEV_BOX_TEMPLATE_REVISION }}
           DEV_BOX_INSTANCE_SIZE: ${{ vars.ADP_DEV_BOX_INSTANCE_SIZE }}
           DEV_BOX_WORKSPACE_DISK_GB: ${{ vars.ADP_DEV_BOX_WORKSPACE_DISK_GB }}
@@ -138,6 +143,14 @@ jobs:
           TF_VAR_workspace_disk_gb: ${{ vars.ADP_DEV_BOX_WORKSPACE_DISK_GB }}
           TF_VAR_kms_key_arn: ${{ vars.ADP_DEV_BOX_KMS_KEY_ARN }}
           TF_VAR_dashboard_enabled: ${{ vars.ADP_DEV_BOX_DASHBOARD_ENABLED || 'false' }}
+          # Same Crew pins the release context above carries, so the applied foundation and
+          # the manifest agree (runtime.py compares them).
+          TF_VAR_crew_profile_revision: ${{ vars.ADP_DEV_BOX_CREW_PROFILE_REVISION || '' }}
+          TF_VAR_crew_model_id: ${{ vars.ADP_DEV_BOX_CREW_MODEL_ID || '' }}
+          TF_VAR_crew_bootstrap: ${{ vars.ADP_DEV_BOX_CREW_BOOTSTRAP || 'image' }}
+          TF_VAR_crew_bundle_s3_uri: ${{ vars.ADP_DEV_BOX_CREW_BUNDLE_S3_URI || '' }}
+          TF_VAR_crew_bundle_sha256: ${{ vars.ADP_DEV_BOX_CREW_BUNDLE_SHA256 || '' }}
+          TF_VAR_crew_source_revision: ${{ vars.ADP_DEV_BOX_CREW_SOURCE_REVISION || '' }}
         run: bash modules/user-services/dev-box/deploy.sh
       - name: Verify deployed image, network, IAM and release identity
         env:

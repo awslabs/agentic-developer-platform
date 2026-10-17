@@ -57,6 +57,12 @@ class LaunchTemplate:
     gateway_execute_arn: str | None = None
     crew_model_id: str | None = None
     account_id: str | None = None
+    # Crew bootstrap (#8055): "image" (profile baked into image_id) or "user-data"
+    # (installed at first boot from the pinned bundle; the host must present the
+    # bootstrap receipt for crew_bundle_sha256 before any profile check passes).
+    crew_bootstrap: str = "image"
+    crew_bundle_sha256: str | None = None
+    crew_source_revision: str | None = None
 
 
 def ownership_tags(box, operation):

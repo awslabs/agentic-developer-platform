@@ -357,6 +357,9 @@ data:
   # src/cloud_desktop/ssh_access.py assumes it for 15-minute, one-instance SSM/EC2
   # Instance Connect credentials behind `adp devbox ssh`; "" => 503 fail-closed.
   BG_DEV_BOX_SSH_GRANT_ROLE_ARN: "__BG_DEV_BOX_SSH_GRANT_ROLE_ARN__"
+  # Crew bootstrap mode (#8055): image | user-data, from /adp/<env>/dev-box/crew-bootstrap;
+  # exposed as crew_bootstrap on GET /cloud-desktops/{id}. Absent => image.
+  BG_DEV_BOX_CREW_BOOTSTRAP: "__BG_DEV_BOX_CREW_BOOTSTRAP__"
   # Model policy posture for chat (#7997): off | advisory | enforced, rendered from
   # SSM /adp/{env}/gateway/chat-model-policy-posture (gateway infra
   # chief-of-staff-flags.tf, value from gateway.tfvars; default advisory).

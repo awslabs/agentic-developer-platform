@@ -98,6 +98,15 @@ def deployment_id() -> str:
     return value
 
 
+def crew_bootstrap_mode() -> str:
+    """How the deployment's Crew profile reaches a guest (#8055): "image" (baked into the
+    AMI) or "user-data" (installed at first boot from the pinned bundle). Rendered from
+    SSM /adp/<env>/dev-box/crew-bootstrap by both gateway renderers; anything else
+    reads as the default image mode."""
+    value = os.getenv("BG_DEV_BOX_CREW_BOOTSTRAP", "image")
+    return value if value in ("image", "user-data") else "image"
+
+
 async def owner(db: AsyncSession, context: TokenContext) -> str:
     if context.account_type != "human" or not context.org_id:
         raise HTTPException(403, "An active owner membership is required")
@@ -355,6 +364,7 @@ async def box_response(db: AsyncSession, box: DevBox) -> dict:
         "profile": box.profile,
         "template": template.name if template else None,
         "lease_expires_at": box.lease_expires_at,
+        "crew_bootstrap": crew_bootstrap_mode(),
         "infrastructure_cost": await infrastructure_status(db, box),
     }
 

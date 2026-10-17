@@ -31,9 +31,26 @@ ATTESTATION_TIMEOUT_SECONDS = 30
 ATTESTATION_POLL_SECONDS = 1
 
 
-def crew_profile_command(profile_revision, source_revision):
+def crew_profile_command(profile_revision, source_revision, bundle_sha256=None):
+    """Secret-free SSM readback of the installed Crew profile.
+
+    With ``bundle_sha256`` (user-data bootstrap, #8055) the host must also present the
+    root-owned first-boot receipt /run/adp/crew-bootstrap.json recording status "ok"
+    for exactly this profile revision, source revision and bundle digest; a missing,
+    failed, foreign or writable receipt fails closed before the profile is examined.
+    """
+    receipt = "" if bundle_sha256 is None else (
+        "import os,stat; marker=Path('/run/adp/crew-bootstrap.json'); "
+        "(not marker.is_symlink() and marker.is_file()) or sys.exit(1); entry=marker.lstat(); "
+        "(stat.S_ISREG(entry.st_mode) and entry.st_uid==0 and not entry.st_mode & 0o022) or sys.exit(1); "
+        "receipt=json.loads(marker.read_text()); "
+        "(receipt.get('status')=='ok' and receipt.get('crew_bootstrap')=='user-data' "
+        "and receipt.get('profile_revision')==sys.argv[1] and receipt.get('source_revision')==sys.argv[2] "
+        "and receipt.get('bundle_sha256')==sys.argv[3]) or sys.exit(1); "
+    )
     code = (
         "import json,sys; from pathlib import Path; "
+        + receipt +
         "current=Path('/opt/adp/crew/current'); "
         "profile=json.loads((current/'profile.json').read_text()); "
         "required=('/etc/systemd/system/adp-crew.service', "
@@ -45,8 +62,26 @@ def crew_profile_command(profile_revision, source_revision):
         "and profile.get('source_revision')==sys.argv[2] "
         "and all(Path(path).is_file() for path in required)))"
     )
+    digest = "" if bundle_sha256 is None else f" {shlex.quote(bundle_sha256)}"
     return (f"python3 -c {shlex.quote(code)} {shlex.quote(profile_revision)} "
-            f"{shlex.quote(source_revision)} && printf 'crew-profile-ok\\n'")
+            f"{shlex.quote(source_revision)}{digest} && printf 'crew-profile-ok\\n'")
+
+
+def crew_source_revision(launch_template):
+    """The commit the installed profile must declare: the bundle's own source revision
+    in user-data mode (the base AMI was built from another commit), else the release's."""
+    return launch_template.crew_source_revision or launch_template.source_revision
+
+
+def host_profile_command(launch_template):
+    """The profile readback for this release's bootstrap mode; fails closed when a
+    user-data release lacks its bundle digest."""
+    if launch_template.crew_bootstrap == "user-data":
+        if not launch_template.crew_bundle_sha256:
+            return "false"
+        return crew_profile_command(launch_template.profile_revision, crew_source_revision(launch_template),
+                                    bundle_sha256=launch_template.crew_bundle_sha256)
+    return crew_profile_command(launch_template.profile_revision, crew_source_revision(launch_template))
 
 
 def crew_key_command():
@@ -87,7 +122,7 @@ async def reconcile_host_key(session_factory, ec2, ssm, instance_id, *, launch_t
             ssm.send_command,
             InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
             Parameters={"commands": [
-                crew_profile_command(launch_template.profile_revision, launch_template.source_revision),
+                host_profile_command(launch_template),
                 "python3 /opt/adp/crew/write_enrollment.py --generate-key",
                 crew_key_command(),
             ]},
@@ -157,7 +192,7 @@ async def reconcile_host_fingerprint(session_factory, ec2, ssm, instance_id, *, 
         command = await asyncio.to_thread(
             ssm.send_command, InstanceIds=[instance.provider_instance_id], DocumentName="AWS-RunShellScript",
             Parameters={"commands": [
-                f"set -e; {crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+                f"set -e; {host_profile_command(launch_template)}"
                 f" && python3 /opt/adp/crew/write_host_certificate.py --private-ip {shlex.quote(address)}"
                 f" --generation {box.machine_generation} --fingerprint",
             ]}, CloudWatchOutputConfig={"CloudWatchOutputEnabled": False},
@@ -264,7 +299,7 @@ async def reconcile_host_readiness(session_factory, ec2, ssm, store, instance_id
             f" --model-id {shlex.quote(launch_template.crew_model_id)}"
         )
         command_text = (
-            f"{crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+            f"{host_profile_command(launch_template)}"
             f" && (test -e /run/adp/crew-ready || {bootstrap})"
             f" && python3 /opt/adp/crew/verify_crew_ready.py --scope {shlex.quote(json.dumps(public_scope))}"
         )
@@ -382,7 +417,7 @@ async def deliver_sealed_enrollment(db, ec2, ssm, box, instance, device, ciphert
 
 
 async def attest_host(ec2, ssm, box, instance, device, *, expected_image_id=None,
-                      expected_profile_revision=None, expected_source_revision=None):
+                      expected_profile_revision=None, expected_source_revision=None, expected_bundle_sha256=None):
     try:
         observed = await asyncio.to_thread(
             owned_instance,
@@ -399,7 +434,8 @@ async def attest_host(ec2, ssm, box, instance, device, *, expected_image_id=None
     if expected_profile_revision is not None:
         if not expected_source_revision:
             return False
-        commands.append(crew_profile_command(expected_profile_revision, expected_source_revision))
+        commands.append(crew_profile_command(expected_profile_revision, expected_source_revision,
+                                             bundle_sha256=expected_bundle_sha256))
         commands.append(crew_key_command())
     command = await asyncio.to_thread(
         ssm.send_command,
@@ -451,10 +487,14 @@ def release_image_matches(box, instance, launch_template):
 
 async def attest_release_host(ec2, ssm, box, instance, device, launch_template):
     if launch_template and launch_template.profile_revision:
+        user_data = launch_template.crew_bootstrap == "user-data"
+        if user_data and not launch_template.crew_bundle_sha256:
+            return False
         return await attest_host(ec2, ssm, box, instance, device,
                                  expected_image_id=launch_template.image_id,
                                  expected_profile_revision=launch_template.profile_revision,
-                                 expected_source_revision=launch_template.source_revision)
+                                 expected_source_revision=crew_source_revision(launch_template),
+                                 expected_bundle_sha256=launch_template.crew_bundle_sha256 if user_data else None)
     return await attest_host(ec2, ssm, box, instance, device)
 
 
@@ -548,7 +588,7 @@ async def reconcile_expired_host_key(session_factory, ec2, ssm, store, instance_
             instance.readiness_class = None
             await db.commit()
         command_text = (
-            f"set -e; {crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+            f"set -e; {host_profile_command(launch_template)}"
             " && rm -f /run/adp/crew-ready && systemctl stop adp-crew-host.service"
             " && python3 /opt/adp/crew/write_enrollment.py --rotate-key "
             f"{hashlib.sha256(old_public).hexdigest()}"
@@ -654,7 +694,7 @@ async def reconcile_revoked_host_ingress(session_factory, ec2, ssm, store, insta
             "or authority['lease_generation']!=int(sys.argv[2]))"
         )
         command_text = (
-            f"set -e; {crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+            f"set -e; {host_profile_command(launch_template)}"
             " && if test -f /run/adp/crew-host.json; then "
             f"python3 -c {shlex.quote(check)} {run_digest} {box.machine_generation}"
             " && rm -f /run/adp/crew-ready && systemctl stop adp-crew-host.service; "
@@ -894,7 +934,7 @@ async def renew_host_run(session_factory, ec2, ssm, store, access_session_id, *,
         if launch_template and launch_template.gateway_execute_arn and launch_template.profile_revision:
             run_digest = hashlib.sha256(session.provider_session_ref.encode()).hexdigest()
             renew_command = (
-                f"{crew_profile_command(launch_template.profile_revision, launch_template.source_revision)}"
+                f"{host_profile_command(launch_template)}"
                 f" && python3 /opt/adp/crew/renew_crew_host.py --run-sha256 {run_digest}"
                 f" --generation {box.machine_generation} --expires-at {int(new_expiry.timestamp())}"
             )

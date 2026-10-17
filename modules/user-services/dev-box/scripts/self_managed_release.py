@@ -84,6 +84,11 @@ def dispatch_from_outputs(outputs: dict, *, source_revision: str, infra_sha256: 
     for key in ("run_table_arn", "gateway_execute_arn", "crew_profile_revision", "crew_model_id"):
         if context.get(key):
             dispatch[key] = context[key]
+    # Crew bootstrap (#8055): user-data mode pins the bundle the guest installs at first
+    # boot; image mode adds nothing, so the manifest digest is unchanged.
+    if context.get("crew_bootstrap") == "user-data":
+        for key in ("crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision"):
+            dispatch[key] = context.get(key) or ""
     return dispatch
 
 

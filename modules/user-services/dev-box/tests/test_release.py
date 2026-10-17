@@ -211,3 +211,52 @@ def test_permissions_accept_rules_merged_by_ec2_into_one_entry():
     assert not _permissions(duplicate, expected)
     assert not _permissions([dict(merged[0], ToPort=444)], expected)
     assert not _permissions([], expected)
+
+
+# --- Crew bootstrap modes (#8055) -------------------------------------------------
+BUNDLE_SHA = "c" * 64
+BUNDLE_URI = f"s3://adp-terraform-state-000000000000/dev-box/image-inputs/{BUNDLE_SHA}/crew.tar.gz"
+
+
+def test_image_mode_manifest_is_byte_identical_without_bootstrap_fields(dispatch):
+    before = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    dispatch["crew_bootstrap"] = "image"
+    after = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    assert before == after
+    assert not {"crew_bootstrap", "crew_bundle_s3_uri", "crew_bundle_sha256", "crew_source_revision"} & set(after)
+
+
+def test_user_data_mode_pins_profile_bundle_location_digest_and_source(dispatch):
+    dispatch.update(crew_profile_revision="crew-r1", crew_bootstrap="user-data", crew_bundle_s3_uri=BUNDLE_URI,
+                    crew_bundle_sha256=BUNDLE_SHA, crew_source_revision="f" * 40)
+    manifest = MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+    assert manifest["crew_bootstrap"] == "user-data" and manifest["crew_bundle_s3_uri"] == BUNDLE_URI
+    assert manifest["crew_bundle_sha256"] == BUNDLE_SHA and manifest["crew_source_revision"] == "f" * 40
+    assert manifest["crew_profile_revision"] == "crew-r1"
+    assert manifest == MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+
+
+@pytest.mark.parametrize(
+    "changes,message",
+    [
+        ({"crew_profile_revision": ""}, "approved Crew profile revision"),
+        ({"crew_bundle_sha256": "C" * 64}, "Crew bundle digest"),
+        ({"crew_bundle_s3_uri": "https://example.com/crew.tar.gz"}, "Crew bundle location"),
+        ({"crew_bundle_s3_uri": f"s3://adp-terraform-state-000000000000/dev-box/image-inputs/{'d' * 64}/crew.tar.gz"}, "not addressed by its digest"),
+        ({"crew_bundle_s3_uri": "s3://adp-terraform-state-000000000000/dev-box/image-inputs/latest/crew.tar.gz"}, "Crew bundle location"),
+        ({"crew_source_revision": "main"}, "Crew source revision"),
+        ({"crew_bootstrap": "ssm"}, "invalid Crew bootstrap mode"),
+    ],
+)
+def test_user_data_mode_rejects_unpinned_or_mismatched_bundle_inputs(dispatch, changes, message):
+    dispatch.update(crew_profile_revision="crew-r1", crew_bootstrap="user-data", crew_bundle_s3_uri=BUNDLE_URI,
+                    crew_bundle_sha256=BUNDLE_SHA, crew_source_revision="f" * 40)
+    dispatch.update(changes)
+    with pytest.raises(ValueError, match=message):
+        MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)
+
+
+def test_image_mode_refuses_stray_bundle_inputs(dispatch):
+    dispatch["crew_bundle_sha256"] = BUNDLE_SHA
+    with pytest.raises(ValueError, match="require user-data bootstrap"):
+        MODULE.create_manifest(dispatch, "a" * 40, "b" * 40)

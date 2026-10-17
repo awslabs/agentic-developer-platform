@@ -13,6 +13,14 @@
 #                                 interface endpoints + group, AMI CodeBuild project)
 #   [2/7] image                   reuse /adp/<env>/dev-box/image-id or build it
 #                                 (scripts/build-dev-box-image.sh) when absent or --build-image
+#         crew bootstrap (#8055)  --crew-bootstrap image (default: the Crew profile is baked
+#                                 into the AMI) or user-data (base AMI; the guest installs the
+#                                 pinned bundle at first boot from s3://<state-bucket>/dev-box/
+#                                 image-inputs/<--crew-bundle-sha>/; the stage uploads the
+#                                 root-only helpers next to it). The mode persists in SSM
+#                                 crew-bootstrap, so a re-run without flags keeps it; the
+#                                 digest and revision default to the bundle build's
+#                                 crew-bundle-sha256 / crew-bundle-revision (#8054).
 #   [3/7] foundation              terraform infra (guest/controller IAM, launch template,
 #                                 controller runtime IRSA role, SSH grant role trusted by
 #                                 the live gateway IRSA role (#8049), SSM /adp/<env>/dev-box/*)
@@ -30,6 +38,8 @@
 #   deploy-dev-box.sh [--env dev] [--region us-east-1] [--update] [--confirm-destructive]
 #                     [--build-image] [--skip-platform] [--skip-image] [--skip-foundation]
 #                     [--skip-controller] [--skip-seed] [--skip-verify] [--verify-live]
+#                     [--crew-bootstrap image|user-data] [--crew-bundle-sha <sha256>]
+#                     [--profile-revision <rev>] [--crew-model-id <id>]
 #                     [--dry-run]
 #
 # Exit codes: 0 stage complete; 1 a step failed (message names the fix);
@@ -53,6 +63,10 @@ SKIP_CONTROLLER=false
 SKIP_SEED=false
 SKIP_VERIFY=false
 VERIFY_LIVE="${ADP_DEV_BOX_VERIFY_LIVE:-auto}"
+CREW_BOOTSTRAP=""
+CREW_BUNDLE_SHA=""
+CREW_PROFILE_REVISION=""
+CREW_MODEL_ID=""
 DRY_RUN=false
 CONTROLLER_NAMESPACE_DEFAULT="adp-gateway"
 GATEWAY_NAMESPACE="adp-gateway"
@@ -71,8 +85,12 @@ while [[ $# -gt 0 ]]; do
     --skip-seed)           SKIP_SEED=true; shift ;;
     --skip-verify)         SKIP_VERIFY=true; shift ;;
     --verify-live)         VERIFY_LIVE=true; shift ;;
+    --crew-bootstrap)      CREW_BOOTSTRAP="${2:?--crew-bootstrap requires image or user-data}"; shift 2 ;;
+    --crew-bundle-sha)     CREW_BUNDLE_SHA="${2:?--crew-bundle-sha requires the bundle sha256}"; shift 2 ;;
+    --profile-revision)    CREW_PROFILE_REVISION="${2:?--profile-revision requires a value}"; shift 2 ;;
+    --crew-model-id)       CREW_MODEL_ID="${2:?--crew-model-id requires a gateway model id}"; shift 2 ;;
     --dry-run)             DRY_RUN=true; shift ;;
-    -h|--help)             sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help)             sed -n '2,44p' "$0"; exit 0 ;;
     *) echo "deploy-dev-box.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -86,6 +104,10 @@ fail() { echo -e "${RED}✗ $1${NC}" >&2; exit 1; }
 inputs_missing() { echo -e "${RED}✗ Dev Box inputs missing: $1${NC}" >&2; exit 2; }
 
 [[ "$ENVIRONMENT" =~ ^[a-z][a-z0-9-]{0,31}$ ]] || inputs_missing "--env must be a short lowercase name"
+[ -z "$CREW_BOOTSTRAP" ] || [[ "$CREW_BOOTSTRAP" =~ ^(image|user-data)$ ]] || inputs_missing "--crew-bootstrap must be image or user-data"
+[ -z "$CREW_BUNDLE_SHA" ] || [[ "$CREW_BUNDLE_SHA" =~ ^[0-9a-f]{64}$ ]] || inputs_missing "--crew-bundle-sha must be the lowercase hex sha256 of crew.tar.gz"
+[ -z "$CREW_PROFILE_REVISION" ] || [[ "$CREW_PROFILE_REVISION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || inputs_missing "--profile-revision is not a valid revision"
+[ -z "$CREW_MODEL_ID" ] || [[ "$CREW_MODEL_ID" =~ ^[A-Za-z0-9_.:-]{1,256}$ ]] || inputs_missing "--crew-model-id is not a valid gateway model id"
 ENV_DIR="$REPO_ROOT/environments/$ENVIRONMENT/modules"
 FOUNDATION_TFVARS="$ENV_DIR/dev-box.tfvars"
 PLATFORM_TFVARS="$ENV_DIR/dev-box-platform.tfvars"
@@ -205,6 +227,63 @@ if [ "$DRY_RUN" = false ]; then
   ok "Image $IMAGE_ID (revision $IMAGE_REVISION, source ${IMAGE_SOURCE_REVISION:0:12}, Crew profile ${PROFILE_REVISION:-none})"
 fi
 
+# Crew bootstrap mode (#8055): the flag, else what this environment last applied
+# (SSM crew-bootstrap, written by the foundation), else image. In user-data mode the
+# profile comes from the pinned bundle, not from the AMI: the bundle digest names the
+# S3 prefix build-crew-bundle.sh / build-dev-box-image.sh upload to, and without
+# --crew-bundle-sha / --profile-revision the stage takes the bundle the build last
+# published (SSM crew-bundle-sha256 / crew-bundle-revision, image/bundle-buildspec.yml).
+# The manifest there supplies the source revision Terraform pins, and the root-only
+# helpers user data installs are uploaded next to it from this checkout (Terraform
+# pins their digests from the same files, infra/crew_bootstrap.tf).
+[ -n "$CREW_BOOTSTRAP" ] || CREW_BOOTSTRAP=$(ssm_or_empty "$SSM_PREFIX/crew-bootstrap")
+CREW_BOOTSTRAP="${CREW_BOOTSTRAP:-image}"
+CREW_BUNDLE_URI=""; CREW_MANIFEST_URI=""; CREW_SOURCE_REVISION=""
+CREW_HELPERS=(image/install_crew.py image/write_enrollment.py image/write_host_certificate.py image/verify_crew_ready.py
+  image/restore_crew_host.py image/renew_crew_host.py ../../agent-factory/agent/scripts/crew_checkpoint.py)
+if [ "$CREW_BOOTSTRAP" = user-data ]; then
+  [ -n "$CREW_BUNDLE_SHA" ] || CREW_BUNDLE_SHA=$(ssm_or_empty "$SSM_PREFIX/crew-bundle-sha256")
+  [ -n "$CREW_PROFILE_REVISION" ] || CREW_PROFILE_REVISION=$(ssm_or_empty "$SSM_PREFIX/crew-bundle-revision")
+  [[ "$CREW_BUNDLE_SHA" =~ ^[0-9a-f]{64}$ ]] \
+    || inputs_missing "--crew-bootstrap user-data needs --crew-bundle-sha <sha256> (or a bundle published to $SSM_PREFIX/crew-bundle-sha256 by build-crew-bundle.sh): s3://$STATE_BUCKET/dev-box/image-inputs/<sha256>/crew.tar.gz"
+  [[ "$CREW_PROFILE_REVISION" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] \
+    || inputs_missing "--crew-bootstrap user-data needs --profile-revision <rev> (the profile.json revision of that bundle; build-crew-bundle.sh publishes it as $SSM_PREFIX/crew-bundle-revision)"
+  CREW_INPUT_PREFIX="s3://${STATE_BUCKET}/dev-box/image-inputs/${CREW_BUNDLE_SHA}"
+  CREW_BUNDLE_URI="$CREW_INPUT_PREFIX/crew.tar.gz"
+  CREW_MANIFEST_URI="$CREW_INPUT_PREFIX/profile.json"
+  if [ "$DRY_RUN" = true ]; then
+    CREW_SOURCE_REVISION="0000000000000000000000000000000000000000"
+    echo "dry-run: would read $CREW_MANIFEST_URI and upload ${#CREW_HELPERS[@]} helper scripts to $CREW_INPUT_PREFIX/adp/"
+  else
+    aws s3api head-object --region "$AWS_REGION" --bucket "$STATE_BUCKET" --key "dev-box/image-inputs/${CREW_BUNDLE_SHA}/crew.tar.gz" >/dev/null 2>&1 \
+      || inputs_missing "$CREW_BUNDLE_URI does not exist; upload the Crew bundle and profile.json first (#8054 build-crew-bundle.sh, or build-dev-box-image.sh --crew-bundle --crew-manifest --profile-revision)"
+    aws s3 cp --region "$AWS_REGION" --only-show-errors "$CREW_MANIFEST_URI" "$WORK_DIR/crew-profile.json" \
+      || inputs_missing "$CREW_MANIFEST_URI does not exist next to the bundle"
+    CREW_SOURCE_REVISION=$(python3 - "$WORK_DIR/crew-profile.json" "$CREW_PROFILE_REVISION" "$CREW_BUNDLE_SHA" <<'PYMANIFEST'
+import json, re, sys
+manifest = json.load(open(sys.argv[1]))
+assert manifest.get("revision") == sys.argv[2], f"profile.json revision {manifest.get('revision')!r} differs from --profile-revision {sys.argv[2]}"
+assert manifest.get("bundle_sha256") == sys.argv[3], "profile.json bundle_sha256 differs from --crew-bundle-sha"
+assert re.fullmatch(r"[0-9a-f]{40}", str(manifest.get("source_revision"))), "profile.json source_revision is not a full commit"
+print(manifest["source_revision"])
+PYMANIFEST
+) || inputs_missing "the Crew profile manifest at $CREW_MANIFEST_URI does not describe --crew-bundle-sha / --profile-revision"
+    for helper in "${CREW_HELPERS[@]}"; do
+      aws s3 cp --region "$AWS_REGION" --only-show-errors "$MODULE_ROOT/$helper" "$CREW_INPUT_PREFIX/adp/$(basename "$helper")" \
+        || fail "could not upload $(basename "$helper") to $CREW_INPUT_PREFIX/adp/ (the guest fetches it at first boot)"
+    done
+    ok "Crew helpers uploaded to $CREW_INPUT_PREFIX/adp/ (${#CREW_HELPERS[@]} files; digests pinned by Terraform)"
+  fi
+  [ -z "$PROFILE_REVISION" ] || [ "$PROFILE_REVISION" = "$CREW_PROFILE_REVISION" ] \
+    || warn "image $IMAGE_ID already carries Crew profile $PROFILE_REVISION; user-data mode installs $CREW_PROFILE_REVISION on top of it (a base AMI is the intended source)"
+  PROFILE_REVISION="$CREW_PROFILE_REVISION"
+  ok "Crew bootstrap: user-data from $CREW_BUNDLE_URI (profile $PROFILE_REVISION, source ${CREW_SOURCE_REVISION:0:12})"
+else
+  [ -z "$CREW_BUNDLE_SHA" ] && [ -z "$CREW_PROFILE_REVISION" ] \
+    || inputs_missing "--crew-bundle-sha and --profile-revision apply only with --crew-bootstrap user-data (image mode takes the profile from the AMI's profile-revision)"
+  ok "Crew bootstrap: image (profile ${PROFILE_REVISION:-none} from the AMI)"
+fi
+
 # ---------------------------------------------------------------------------
 step "[3/7] Foundation (guest/controller IAM, launch template, controller runtime, SSM)"
 FOUNDATION_DIR="$MODULE_ROOT/infra"
@@ -215,7 +294,10 @@ FOUNDATION_DIR="$MODULE_ROOT/infra"
 RELEASE_SOURCE_REVISION="${IMAGE_SOURCE_REVISION:-$SOURCE_SHA}"
 FOUNDATION_ARGS=(-var-file="$FOUNDATION_TFVARS" -var "account_id=$ACCOUNT_ID" -var "region=$AWS_REGION" -var "environment=$ENVIRONMENT"
   -var "image_id=${IMAGE_ID:-ami-00000000}" -var "image_revision=$IMAGE_REVISION" -var "source_revision=$RELEASE_SOURCE_REVISION"
-  -var "crew_profile_revision=$PROFILE_REVISION" -var "kms_key_arn=$KMS_KEY_ARN" -var "ssm_endpoint_security_group_id=$SSM_ENDPOINT_SG")
+  -var "crew_profile_revision=$PROFILE_REVISION" -var "kms_key_arn=$KMS_KEY_ARN" -var "ssm_endpoint_security_group_id=$SSM_ENDPOINT_SG"
+  -var "crew_bootstrap=$CREW_BOOTSTRAP" -var "crew_bundle_s3_uri=$CREW_BUNDLE_URI" -var "crew_manifest_s3_uri=$CREW_MANIFEST_URI"
+  -var "crew_bundle_sha256=$CREW_BUNDLE_SHA" -var "crew_source_revision=$CREW_SOURCE_REVISION")
+[ -z "$CREW_MODEL_ID" ] || FOUNDATION_ARGS+=(-var "crew_model_id=$CREW_MODEL_ID")
 if [ -z "$(tfvar "$FOUNDATION_TFVARS" controller_principal_arn)" ] && [ -z "$(tfvar "$FOUNDATION_TFVARS" eks_oidc_provider_arn)" ]; then
   OIDC_ISSUER=$(aws eks describe-cluster --name "adp-${ENVIRONMENT}-eks-cluster" --query 'cluster.identity.oidc.issuer' --output text 2>/dev/null || true)
   [ -n "$OIDC_ISSUER" ] && [ "$OIDC_ISSUER" != "None" ] || inputs_missing "cannot resolve the EKS OIDC issuer for adp-${ENVIRONMENT}-eks-cluster; set eks_oidc_provider_arn in $FOUNDATION_TFVARS"
@@ -288,6 +370,7 @@ keys = {
     "BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS": ("max-deployment-running-hours", "0"),
     "BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD": ("max-deployment-budget-usd", "0"),
     "BG_DEV_BOX_SSH_GRANT_ROLE_ARN": ("ssh-grant-role-arn", ""),
+    "BG_DEV_BOX_CREW_BOOTSTRAP": ("crew-bootstrap", "image"),
 }
 desired = {}
 for key, (name, default) in keys.items():
@@ -386,7 +469,7 @@ else
 fi
 
 echo ""
-ok "Dev Box stage complete for $ENVIRONMENT (deployment $DEPLOYMENT_ID, image $IMAGE_ID, release $RELEASE_SHA)"
+ok "Dev Box stage complete for $ENVIRONMENT (deployment $DEPLOYMENT_ID, image $IMAGE_ID, Crew bootstrap $CREW_BOOTSTRAP, release $RELEASE_SHA)"
 echo "  UI: Settings → Runtime → 'Kiro Crew on my EC2 box', then chat → 'Open my EC2 Crew'"
 echo "  Controller: kubectl -n $CONTROLLER_NAMESPACE logs deploy/dev-box-controller"
 echo "  Acceptance: $VERIFY_CMD"

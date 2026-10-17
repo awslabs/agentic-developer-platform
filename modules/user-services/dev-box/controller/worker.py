@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import socket
 import time
 from datetime import UTC, datetime, timedelta
@@ -175,6 +176,19 @@ def validate_release(manifest, outputs, deployment_id):
     if manifest.get("gateway_execute_arn") and (not manifest.get("crew_profile_revision")
                                                or not manifest.get("crew_model_id")):
         raise ValueError("Controller Crew gateway bootstrap is not pinned")
+    # Crew bootstrap mode (#8055): the manifest and the applied foundation must agree,
+    # and a user-data release must pin the bundle digest and its source revision so the
+    # on-box receipt check (identity.crew_profile_command) has something exact to compare.
+    crew_bootstrap = manifest.get("crew_bootstrap", "image")
+    if crew_bootstrap not in ("image", "user-data"):
+        raise ValueError("Controller Crew bootstrap mode is unknown")
+    if crew_bootstrap != outputs.get("crew_bootstrap", {}).get("value", "image"):
+        raise ValueError("Controller Crew bootstrap differs from deployed infrastructure")
+    if crew_bootstrap == "user-data" and (
+            not manifest.get("crew_profile_revision")
+            or not re.fullmatch(r"[0-9a-f]{64}", manifest.get("crew_bundle_sha256") or "")
+            or not re.fullmatch(r"[0-9a-f]{40}", manifest.get("crew_source_revision") or "")):
+        raise ValueError("Controller Crew user-data bootstrap is not pinned")
     return LaunchTemplate(
         template_id=outputs["launch_template_id"]["value"],
         version=str(outputs["launch_template_version"]["value"]),
@@ -189,6 +203,9 @@ def validate_release(manifest, outputs, deployment_id):
         source_revision=manifest["source_revision"],
         gateway_execute_arn=manifest.get("gateway_execute_arn"),
         crew_model_id=manifest.get("crew_model_id"),
+        crew_bootstrap=crew_bootstrap,
+        crew_bundle_sha256=manifest.get("crew_bundle_sha256") if crew_bootstrap == "user-data" else None,
+        crew_source_revision=manifest.get("crew_source_revision") if crew_bootstrap == "user-data" else None,
     )
 
 

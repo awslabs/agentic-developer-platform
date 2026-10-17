@@ -447,6 +447,62 @@ signing secret is embedded in the profile. The controller sets database `crew_re
 restore, trusted gateway client CA publication, receipt readback and service
 health succeed; the offline installer does not assert those steps happened.
 
+## Crew bootstrap modes (#8055)
+
+The Crew profile reaches a guest in one of two ways, selected by the foundation
+variable `crew_bootstrap` (`environments/<env>/modules/dev-box.tfvars`, or
+`deploy-dev-box.sh --crew-bootstrap`). Both consume the same artifact: the bundle and
+profile manifest `install_crew.py` validates, addressed by the bundle digest at
+`s3://adp-terraform-state-<account>/dev-box/image-inputs/<bundle-sha256>/{crew.tar.gz,profile.json}`
+(the prefix `build-dev-box-image.sh --crew-bundle` and the bundle producer, #8054, upload to).
+
+| | `image` (default) | `user-data` |
+|---|---|---|
+| Where the profile is installed | By `image/crew.pkr.hcl` into a derived AMI; the launch template carries **no user data** (byte-identical to the module before #8055) | At first boot of the **base AMI**, by `infra/crew-bootstrap.sh.tftpl` rendered into the launch template's user data |
+| Pins | AMI tag `adp:profile-revision`; the release manifest's `crew_profile_revision` must equal it | `crew_bundle_sha256`, `crew_bundle_s3_uri`, `crew_profile_revision`, `crew_source_revision` (the bundle's own commit — the base AMI was built from another) and the SHA-256 of every helper script, all rendered into user data |
+| Launch time | Base + nothing | + download and install of the bundle (minutes, bundle-size dependent). A **stopped box that starts again does not pay it**: cloud-init runs the script once per instance and the receipt is restored from `/var/lib/adp` by `tmpfiles.d` |
+| Immutability | The running host is the verified image | **Deviation from image immutability**: the host is base image + a content-addressed install performed at boot. Every fetched object is verified against a digest that is part of the reviewed Terraform state before use, so nothing unpinned is downloaded; the trade is that the install happens on the guest rather than in the image build |
+| Guest grants | SSM core (+ model route when pinned) | + `s3:GetObject` on `arn:aws:s3:::<state-bucket>/dev-box/image-inputs/*` (`crew-bootstrap-inputs-read`) and one 443 egress to the S3 **gateway endpoint prefix list**. The bucket is SSE-S3, so no KMS grant |
+| Controller readback | `crew_profile_command`: current link, `profile.json` revision + source revision, required files | The same check **plus** the root-owned receipt `/run/adp/crew-bootstrap.json` must record `status: ok` for exactly the pinned profile revision, source revision and bundle digest; a missing, failed, foreign or writable receipt fails closed (`controller/identity.py`, `tests/test_controller_crew_bootstrap.py`) |
+| Release readback (`runtime.py`) | Rejects any user data; AMI profile tag must match | Requires user data that pins the digest, location, both revisions, digest verification and the receipt path, and contains no secret-shaped content; accepts the base AMI (no profile tag) or an AMI carrying the same profile; requires the prefix-list egress and the scoped read grant, nothing more |
+| Use | Production-grade hosts | Fast dev iteration on the Crew bundle without an AMI build |
+
+User data carries no secrets: object paths, digests and revisions only (`AC-04`:
+`aws ec2 describe-launch-template-versions --launch-template-id <id> --versions <n>
+--query 'LaunchTemplateVersions[0].LaunchTemplateData.UserData' --output text | base64 -d`).
+The bootstrap: waits for the instance credentials (retrying `aws s3 cp`), downloads
+bundle + manifest to a root-only `/var/tmp` directory, verifies `sha256sum`, checks
+the manifest against the pins, fetches the helpers from `<prefix>/adp/` and verifies
+each digest, runs `install_crew.py --expected-source-revision --expected-profile-revision`,
+installs the same root-only helpers with the same modes as `crew.pkr.hcl`, runs a
+readiness preflight (the controller's layout check, a syntax pass over the helpers,
+`verify_crew_ready.py --help`, the two units), writes the receipt and removes its
+inputs. Nothing starts Crew; enrollment, restore and `crew_ready` remain the
+controller's job exactly as in image mode. Log: `/var/log/adp-crew-bootstrap.log`.
+
+`GET /cloud-desktops/{id}` reports the deployment's mode as `crew_bootstrap`
+(`BG_DEV_BOX_CREW_BOOTSTRAP`, rendered by both gateway renderers from SSM
+`/adp/<env>/dev-box/crew-bootstrap`; absent reads as `image`).
+
+Stage (self-managed, after the bundle exists in S3):
+
+```bash
+modules/user-services/dev-box/scripts/deploy-dev-box.sh --env dev --skip-image --skip-verify \
+  --crew-bootstrap user-data --crew-bundle-sha <sha256> --profile-revision <rev> \
+  --crew-model-id <approved gateway model id>
+# --crew-bundle-sha / --profile-revision default to the bundle build-crew-bundle.sh last
+# published (SSM crew-bundle-sha256 / crew-bundle-revision). The stage reads
+# <prefix>/profile.json for the source revision, uploads the helper scripts to
+# <prefix>/adp/, applies the foundation (new launch template version), verifies the
+# release and redeploys the controller. SSM crew-bootstrap keeps the mode for later
+# runs without flags; `--crew-bootstrap image` switches back.
+```
+
+ADP-managed: `ADP_DEV_BOX_CREW_BOOTSTRAP`, `ADP_DEV_BOX_CREW_BUNDLE_S3_URI`,
+`ADP_DEV_BOX_CREW_BUNDLE_SHA256`, `ADP_DEV_BOX_CREW_SOURCE_REVISION` environment
+variables (`.github/workflows/dev-box-deploy.yml`) feed both the release context and
+the `TF_VAR_*` set, so the manifest and the applied foundation agree.
+
 ## Self-managed deployment in the platform account (optional module)
 
 Dev Box is an **optional module**: the core platform never requires it, and an
@@ -467,6 +523,7 @@ and one call into `scripts/deploy-dev-box.sh`.
 | `scripts/verify-dev-box.py` | Live acceptance: creates the operator's box through the API, waits for `running`, checks SSM `Online`, reports Crew readiness, releases. Exit codes in the header. |
 | `infra/platform/` | Workspace KMS key, SSM interface endpoints + group, image CodeBuild project (platform VPC has none of these). |
 | `infra/` (`main.tf` + `self_managed.tf`) | The foundation, plus the controller runtime IRSA role, the policy/template values and SSM `/adp/<env>/dev-box/*`. |
+| `infra/crew_bootstrap.tf` + `infra/crew-bootstrap.sh.tftpl` | Crew bootstrap modes (#8055): `crew_bootstrap = image \| user-data`; the user-data mode's pinned first-boot script, S3 read grant and gateway-endpoint egress. |
 | `k8s/controller.yaml` | How `controller/worker.py` runs: Deployment `dev-box-controller` in `adp-gateway`, gateway image, code and release from ConfigMaps, IRSA `adp-<env>-dev-box-controller-runtime`. |
 | `.github/workflows/dev-box-deploy.yml` | The ADP-managed alternative for a customer connection (GitHub protected environment). Same foundation, same manifest. |
 

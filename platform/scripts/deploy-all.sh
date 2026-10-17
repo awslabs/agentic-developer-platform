@@ -1459,6 +1459,8 @@ print(json.dumps(v, separators=(",", ":")))')
   BG_DEV_BOX_SSH_GRANT_ROLE_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/dev-box/ssh-grant-role-arn" "")
   [ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" != "None" ] && [ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" != " " ] || BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""
   [[ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$ ]] || BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""
+  BG_DEV_BOX_CREW_BOOTSTRAP=$(_get_ssm "/adp/${ENVIRONMENT}/dev-box/crew-bootstrap" "image")
+  [[ "$BG_DEV_BOX_CREW_BOOTSTRAP" =~ ^(image|user-data)$ ]] || BG_DEV_BOX_CREW_BOOTSTRAP="image"
   # Model policy posture for chat (#7997): off | advisory | enforced, from gateway infra
   # chief-of-staff-flags.tf (chat_model_policy_posture in the environment's gateway
   # tfvars). Absent or unrecognised renders the default, advisory; same in gateway-deploy.yml.
@@ -1601,6 +1603,7 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS__|${BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS}|g" \
       -e "s|__BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD__|${BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD}|g" \
       -e "s|__BG_DEV_BOX_SSH_GRANT_ROLE_ARN__|${BG_DEV_BOX_SSH_GRANT_ROLE_ARN}|g" \
+      -e "s|__BG_DEV_BOX_CREW_BOOTSTRAP__|${BG_DEV_BOX_CREW_BOOTSTRAP}|g" \
       -e "s|__CHAT_MODEL_POLICY_POSTURE__|${CHAT_MODEL_POLICY_POSTURE}|g" \
       -e "s|__AGENT_CONTROL_CLUSTER_POD_CIDRS__|${AGENT_CONTROL_CLUSTER_POD_CIDRS}|g" \
       -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \

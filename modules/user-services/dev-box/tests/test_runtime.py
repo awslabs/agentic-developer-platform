@@ -1,5 +1,6 @@
 """Exercise the real runtime verifier against isolated EC2 and IAM substitutes."""
 
+import base64
 import hashlib
 import importlib.util
 import json
@@ -219,11 +220,19 @@ class IamFixture:
     def list_role_policies(self, **kwargs):
         self.calls.append("list_role_policies")
         if kwargs["RoleName"] == "example-guest":
-            return {"PolicyNames": ["approved-model-route-only"] if self.manifest.get("gateway_execute_arn") else []}
-        return {"PolicyNames": [name for name in self.policies if name != "approved-model-route-only"]}
+            names = ["approved-model-route-only"] if self.manifest.get("gateway_execute_arn") else []
+            if self.manifest.get("crew_bootstrap") == "user-data":
+                names.append("crew-bootstrap-inputs-read")
+            return {"PolicyNames": names}
+        return {"PolicyNames": [name for name in self.policies if name not in ("approved-model-route-only", "crew-bootstrap-inputs-read")]}
 
     def get_role_policy(self, **kwargs):
         self.calls.append("get_role_policy")
+        if kwargs["PolicyName"] == "crew-bootstrap-inputs-read" and kwargs["PolicyName"] not in self.policies:
+            bucket = self.manifest["crew_bundle_s3_uri"][len("s3://"):].split("/", 1)[0]
+            return {"PolicyDocument": {"Statement": [
+                {"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": [f"arn:aws:s3:::{bucket}/dev-box/image-inputs/*"]}
+            ]}}
         return {"PolicyDocument": self.policies[kwargs["PolicyName"]]}
 
     def get_instance_profile(self, **kwargs):
@@ -541,4 +550,154 @@ def test_dashboard_release_rejects_missing_profile_pin(provider):
     provider.ec2.images[0]["Tags"].append({"Key": "adp:profile-revision", "Value": "crew-r1"})
     sign(provider.manifest)
     with pytest.raises(RUNTIME.VerificationError, match="Crew profile AMI mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+# --- Crew bootstrap modes (#8055) -------------------------------------------------
+BUNDLE_SHA = "c" * 64
+BUNDLE_URI = f"s3://adp-terraform-state-{ACCOUNT}/dev-box/image-inputs/{BUNDLE_SHA}/crew.tar.gz"
+CREW_SOURCE = "b" * 40
+S3_PREFIX_LIST = "pl-0123456789abcdef0"
+
+
+def bootstrap_script(**overrides):
+    values = {
+        "bundle_uri": BUNDLE_URI, "sha": BUNDLE_SHA, "profile": "crew-r1", "source": CREW_SOURCE,
+        "install": 'python3 "$WORK/adp/install_crew.py" --manifest "$WORK/profile.json" --bundle "$WORK/crew.tar.gz" '
+                   '--expected-source-revision "$SOURCE_REVISION" --expected-profile-revision "$PROFILE_REVISION"',
+        "extra": "",
+    }
+    values.update(overrides)
+    return (
+        "#!/bin/bash\nset -euo pipefail\n"
+        f"export BUNDLE_URI='{values['bundle_uri']}'\nexport BUNDLE_SHA256='{values['sha']}'\n"
+        f"export PROFILE_REVISION='{values['profile']}'\nexport SOURCE_REVISION='{values['source']}'\n"
+        'echo "$BUNDLE_SHA256  $WORK/crew.tar.gz" | sha256sum -c --quiet -\n'
+        f"{values['install']}\n{values['extra']}\n"
+        "write_marker ok /run/adp/crew-bootstrap.json\n"
+    )
+
+
+def user_data_release(provider, script=None):
+    """A user-data release: base AMI (no profile tag), rendered user data, S3 egress and the read grant."""
+    provider.manifest["crew_profile_revision"] = "crew-r1"
+    provider.manifest["crew_bootstrap"] = "user-data"
+    provider.manifest["crew_bundle_s3_uri"] = BUNDLE_URI
+    provider.manifest["crew_bundle_sha256"] = BUNDLE_SHA
+    provider.manifest["crew_source_revision"] = CREW_SOURCE
+    sign(provider.manifest)
+    provider.ec2.version[0]["LaunchTemplateData"]["UserData"] = base64.b64encode((script or bootstrap_script()).encode()).decode()
+    provider.ec2.group[0]["IpPermissionsEgress"].append(
+        {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "PrefixListIds": [{"PrefixListId": S3_PREFIX_LIST}]}
+    )
+    provider.outputs["crew_bootstrap_s3_prefix_list_id"] = {"value": S3_PREFIX_LIST}
+
+
+def test_user_data_bootstrap_accepts_the_base_image_with_pinned_user_data(provider):
+    user_data_release(provider)
+    receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    assert receipt["crew_bootstrap"] == "user-data" and receipt["crew_bundle_sha256"] == BUNDLE_SHA
+    assert receipt["crew_profile_revision"] == "crew-r1"
+    assert "get_role_policy" in provider.iam.calls
+
+
+def test_user_data_bootstrap_still_accepts_an_image_carrying_the_same_profile(provider):
+    user_data_release(provider)
+    provider.ec2.images[0]["Tags"].append({"Key": "adp:profile-revision", "Value": "crew-r1"})
+    assert RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)["crew_bootstrap"] == "user-data"
+
+
+def test_user_data_bootstrap_rejects_an_image_with_another_profile(provider):
+    user_data_release(provider)
+    provider.ec2.images[0]["Tags"].append({"Key": "adp:profile-revision", "Value": "crew-r2"})
+    with pytest.raises(RUNTIME.VerificationError, match="Crew profile AMI mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+def test_image_mode_receipt_is_unchanged_and_rejects_stray_user_data_or_egress(provider):
+    receipt = RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    assert receipt["crew_bootstrap"] == "image" and receipt["crew_bundle_sha256"] is None
+    provider.ec2.version[0]["LaunchTemplateData"]["UserData"] = base64.b64encode(bootstrap_script().encode()).decode()
+    with pytest.raises(RUNTIME.VerificationError, match="user data must not contain secrets"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+    del provider.ec2.version[0]["LaunchTemplateData"]["UserData"]
+    provider.ec2.group[0]["IpPermissionsEgress"].append(
+        {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "PrefixListIds": [{"PrefixListId": S3_PREFIX_LIST}]}
+    )
+    with pytest.raises(RUNTIME.VerificationError, match="private egress mismatch"):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+@pytest.mark.parametrize(
+    "tamper,expected",
+    [
+        ("missing_user_data", "Crew user-data bootstrap is missing"),
+        ("other_digest", "does not pin the bundle digest"),
+        ("other_profile", "does not pin the profile revision"),
+        ("other_source", "does not pin the source revision"),
+        ("no_verify", "does not pin the digest verification"),
+        ("no_expected_flags", "does not pin the source revision check"),
+        ("access_key", "user data must not contain secrets"),
+        ("private_key", "user data must not contain secrets"),
+        ("missing_prefix_list_egress", "private egress mismatch"),
+        ("cidr_egress", "private egress mismatch"),
+        ("missing_read_grant", "guest inline grants mismatch"),
+        ("broad_read_grant", "guest Crew bootstrap read scope mismatch"),
+        ("missing_prefix_list_output", "missing Terraform crew_bootstrap_s3_prefix_list_id"),
+    ],
+)
+def test_user_data_bootstrap_fails_closed_on_tampered_user_data_network_or_grant(provider, tamper, expected):
+    user_data_release(provider)
+    definition = provider.ec2.version[0]["LaunchTemplateData"]
+    if tamper == "missing_user_data":
+        del definition["UserData"]
+    elif tamper == "other_digest":
+        definition["UserData"] = base64.b64encode(bootstrap_script(sha="d" * 64).encode()).decode()
+    elif tamper == "other_profile":
+        definition["UserData"] = base64.b64encode(bootstrap_script(profile="crew-r2").encode()).decode()
+    elif tamper == "other_source":
+        definition["UserData"] = base64.b64encode(bootstrap_script(source="e" * 40).encode()).decode()
+    elif tamper == "no_verify":
+        definition["UserData"] = base64.b64encode(bootstrap_script().replace("sha256sum -c", "cat").encode()).decode()
+    elif tamper == "no_expected_flags":
+        definition["UserData"] = base64.b64encode(bootstrap_script(install='python3 "$WORK/adp/install_crew.py" --manifest m --bundle b').encode()).decode()
+    elif tamper == "access_key":
+        definition["UserData"] = base64.b64encode(bootstrap_script(extra="export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE").encode()).decode()
+    elif tamper == "private_key":
+        definition["UserData"] = base64.b64encode(bootstrap_script(extra="-----BEGIN RSA PRIVATE KEY-----").encode()).decode()
+    elif tamper == "missing_prefix_list_egress":
+        provider.ec2.group[0]["IpPermissionsEgress"].pop()
+    elif tamper == "cidr_egress":
+        provider.ec2.group[0]["IpPermissionsEgress"][-1] = {"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}
+    elif tamper == "missing_read_grant":
+        provider.iam.list_role_policies = lambda **kwargs: {"PolicyNames": []}
+    elif tamper == "broad_read_grant":
+        provider.iam.policies["crew-bootstrap-inputs-read"] = {"Statement": [
+            {"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": [f"arn:aws:s3:::adp-terraform-state-{ACCOUNT}/*"]}
+        ]}
+    elif tamper == "missing_prefix_list_output":
+        del provider.outputs["crew_bootstrap_s3_prefix_list_id"]
+    with pytest.raises(RUNTIME.VerificationError, match=expected):
+        RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)
+
+
+@pytest.mark.parametrize(
+    "changes,expected",
+    [
+        ({"crew_bundle_sha256": "not-hex"}, "requires the bundle digest"),
+        ({"crew_source_revision": "short"}, "requires the bundle source revision"),
+        ({"crew_bundle_s3_uri": f"s3://adp-terraform-state-{ACCOUNT}/dev-box/image-inputs/latest/crew.tar.gz"}, "digest-addressed bundle location"),
+        ({"crew_profile_revision": None}, "requires a pinned profile"),
+        ({"crew_bootstrap": "ssm"}, "unknown Crew bootstrap mode"),
+    ],
+)
+def test_user_data_manifest_must_pin_profile_digest_location_and_source(provider, changes, expected):
+    user_data_release(provider)
+    for key, value in changes.items():
+        if value is None:
+            provider.manifest.pop(key)
+        else:
+            provider.manifest[key] = value
+    sign(provider.manifest)
+    with pytest.raises(RUNTIME.VerificationError, match=expected):
         RUNTIME.verify_release(provider.manifest, provider.outputs, provider.ec2, provider.iam)

@@ -88,9 +88,13 @@ def test_rejects_secret_or_owner_data_in_image_metadata(inputs, injected):
 def test_guest_does_not_receive_broad_cloud_or_network_grants():
     infrastructure = (IMAGE_DIR.parent / "infra" / "main.tf").read_text()
     base_image = (IMAGE_DIR / "base.pkr.hcl").read_text()
-    for forbidden in ('"0.0.0.0/0"', '"::/0"', '"bedrock:', '"ec2:*"', '"ssm:*"', 'user_data'):
+    for forbidden in ('"0.0.0.0/0"', '"::/0"', '"bedrock:', '"ec2:*"', '"ssm:*"'):
         assert forbidden not in infrastructure
         assert forbidden not in base_image
+    # The only user data the guest can receive is the Crew bootstrap (#8055), rendered by
+    # crew_bootstrap.tf and null in the default image mode (tests/crew-bootstrap.tftest.hcl).
+    assert "user_data" not in base_image
+    assert re.findall(r"user_data\b[^\n]*", infrastructure) == ["user_data = local.crew_bootstrap_user_data"]
     assert 'role       = aws_iam_role.guest.name' in infrastructure
     assert 'policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"' in infrastructure
 

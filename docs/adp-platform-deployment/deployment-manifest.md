@@ -153,6 +153,22 @@ validated façade before gateway targets and KMS, retains both state backends, a
 façade or SSM parameter. Do not use teardown as a rollback or infer live success without the
 post-deploy reviewer's transcript.
 
+## Dev Box Module (optional, self-managed stage)
+
+Deployed by `modules/user-services/dev-box/scripts/deploy-dev-box.sh` (`deploy-all.sh
+--dev-box on` / `--dev-box-only`) into `<env>/modules/dev-box{,-platform}/terraform.tfstate`;
+see the phase reference for the seven steps. Validation lines for the Crew bootstrap
+modes (#8055):
+
+| Resource | Owner | Expected verification after authorized deploy |
+|----------|-------|-----------------------------------------------|
+| SSM `/adp/<env>/dev-box/crew-bootstrap` | Foundation Terraform (`infra/self_managed.tf`) | `aws ssm get-parameter --name /adp/<env>/dev-box/crew-bootstrap --query Parameter.Value --output text` → `image` (default) or `user-data`; the gateway ConfigMap key `BG_DEV_BOX_CREW_BOOTSTRAP` carries the same value after the next gateway render |
+| Bundle inputs the stage consumed | Stage (`deploy-dev-box.sh --crew-bootstrap user-data`) | `base64 -d` of the launch template user data (below) carries `BUNDLE_SHA256=`/`PROFILE_REVISION=` equal to `--crew-bundle-sha`/`--profile-revision`, or, when omitted, to the bundle build's script-owned `/adp/<env>/dev-box/{crew-bundle-sha256,crew-bundle-revision}`; the foundation declares no copy of those keys |
+| Launch template user data | Foundation Terraform (`infra/crew_bootstrap.tf`) | image mode: `describe-launch-template-versions ... --query 'LaunchTemplateVersions[0].LaunchTemplateData.UserData'` is empty. user-data mode: `base64 -d` of it is `infra/crew-bootstrap.sh.tftpl` rendered with the S3 paths, digests and revisions only — no credential, token or key (AC-04) |
+| Guest inline policy `crew-bootstrap-inputs-read` and the 443 egress to the S3 prefix list | Foundation Terraform | present only in user-data mode; `runtime.py` (stage step 4) refuses either in image mode and refuses their absence in user-data mode |
+| On-box receipt `/run/adp/crew-bootstrap.json` | First-boot script (root) | user-data mode: `"status": "ok"` with the pinned `profile_revision`, `source_revision`, `bundle_sha256`; the controller sets `crew_ready` only after reading it over SSM together with the installed profile (AC-03) |
+| `GET /cloud-desktops/{id}` → `crew_bootstrap` | Gateway (`src/cloud_desktop/routes.py`) | equals the SSM value; absent configuration reads as `image` |
+
 ## Engineering Insights Module
 
 Module: `modules/insights/`. Terraform state key:

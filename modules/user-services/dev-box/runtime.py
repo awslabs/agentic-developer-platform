@@ -1,8 +1,10 @@
 """Read back an exact Dev Box release; health alone never establishes identity."""
 
 import argparse
+import base64
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,28 +25,88 @@ def _output(outputs: dict, name: str) -> str:
 
 
 def _permissions(permissions: list, expected: set[tuple[int, str]]) -> bool:
-    """True when the group's rules are exactly ``expected`` (port, source group) pairs.
+    """True when the group's rules are exactly ``expected`` (port, source) pairs.
 
     EC2 reports rules that share protocol and port range as ONE ``IpPermission``
     carrying several ``UserIdGroupPairs`` (the two 443 egress rules of the guest
-    group come back merged), so pairs are flattened before comparing. Any CIDR,
-    IPv6 or prefix-list source, non-TCP protocol, port range, duplicate pair or
-    unexpected pair field fails the check.
+    group come back merged), so pairs are flattened before comparing. A source is a
+    security group id or, for the S3 gateway endpoint the user-data Crew bootstrap
+    reads from (#8055), a managed prefix list id; the caller names which ones it
+    expects. Any CIDR or IPv6 source, non-TCP protocol, port range, duplicate pair
+    or unexpected pair field fails the check.
     """
     actual: list[tuple[int, str]] = []
     for permission in permissions:
         if permission.get("IpProtocol") != "tcp" or permission.get("FromPort") != permission.get("ToPort"):
             return False
-        if permission.get("IpRanges") or permission.get("Ipv6Ranges") or permission.get("PrefixListIds"):
+        if permission.get("IpRanges") or permission.get("Ipv6Ranges"):
             return False
         sources = permission.get("UserIdGroupPairs", [])
-        if not sources:
+        prefix_lists = permission.get("PrefixListIds", [])
+        if not sources and not prefix_lists:
             return False
         for source in sources:
             if set(source) - {"GroupId", "UserId", "VpcId", "Description", "VpcPeeringConnectionId", "PeeringStatus", "GroupName"}:
                 return False
             actual.append((permission["FromPort"], source.get("GroupId")))
+        for prefix_list in prefix_lists:
+            if set(prefix_list) - {"PrefixListId", "Description"}:
+                return False
+            actual.append((permission["FromPort"], prefix_list.get("PrefixListId")))
     return len(actual) == len(set(actual)) == len(expected) and set(actual) == expected
+
+
+# Patterns no first-boot script may carry; the bootstrap is reviewed source rendered
+# with object paths, digests and revisions only (crew_bootstrap.tf).
+USER_DATA_SECRET_PATTERNS = (
+    r"AKIA[0-9A-Z]{16}", r"ASIA[0-9A-Z]{16}", r"(?i)aws_secret_access_key", r"(?i)session_token",
+    r"(?i)x-amz-security-token", r"PRIVATE KEY", r"(?i)bearer ", r"(?i)api[_-]?key",
+)
+
+
+def _crew_bootstrap(manifest: dict) -> str:
+    mode = manifest.get("crew_bootstrap", "image")
+    require(mode in ("image", "user-data"), "unknown Crew bootstrap mode")
+    if mode == "user-data":
+        require(bool(manifest.get("crew_profile_revision")), "user-data Crew bootstrap requires a pinned profile")
+        require(isinstance(manifest.get("crew_bundle_sha256"), str) and re.fullmatch(r"[0-9a-f]{64}", manifest["crew_bundle_sha256"]) is not None,
+                "user-data Crew bootstrap requires the bundle digest")
+        require(isinstance(manifest.get("crew_source_revision"), str) and re.fullmatch(r"[0-9a-f]{40}", manifest["crew_source_revision"]) is not None,
+                "user-data Crew bootstrap requires the bundle source revision")
+        uri = manifest.get("crew_bundle_s3_uri")
+        require(isinstance(uri, str) and uri.startswith("s3://") and f"/dev-box/image-inputs/{manifest['crew_bundle_sha256']}/crew.tar.gz" in uri,
+                "user-data Crew bootstrap requires the digest-addressed bundle location")
+    return mode
+
+
+def _bootstrap_bucket(manifest: dict) -> str:
+    return manifest["crew_bundle_s3_uri"][len("s3://"):].split("/", 1)[0]
+
+
+def _user_data(definition: dict, manifest: dict, mode: str) -> None:
+    encoded = definition.get("UserData")
+    if mode != "user-data":
+        require(not encoded, "user data must not contain secrets")
+        return
+    require(isinstance(encoded, str) and bool(encoded), "Crew user-data bootstrap is missing from the launch template")
+    try:
+        script = base64.b64decode(encoded, validate=True).decode()
+    except (ValueError, UnicodeDecodeError) as error:
+        raise VerificationError("Crew bootstrap user data is not a rendered script") from error
+    for needle, label in (
+        (f"BUNDLE_SHA256='{manifest['crew_bundle_sha256']}'", "bundle digest"),
+        (f"BUNDLE_URI='{manifest['crew_bundle_s3_uri']}'", "bundle location"),
+        (f"PROFILE_REVISION='{manifest['crew_profile_revision']}'", "profile revision"),
+        (f"SOURCE_REVISION='{manifest['crew_source_revision']}'", "source revision"),
+        ("sha256sum -c", "digest verification"),
+        ("install_crew.py", "installer"),
+        ("--expected-source-revision", "source revision check"),
+        ("--expected-profile-revision", "profile revision check"),
+        ("/run/adp/crew-bootstrap.json", "bootstrap receipt"),
+    ):
+        require(needle in script, f"Crew bootstrap user data does not pin the {label}")
+    for pattern in USER_DATA_SECRET_PATTERNS:
+        require(re.search(pattern, script) is None, "user data must not contain secrets")
 
 
 def _role(iam, role_arn: str, principal: dict, manifest: dict) -> str:
@@ -97,7 +159,16 @@ def _iam(manifest: dict, outputs: dict, iam) -> None:
     run_table_arn = manifest.get("run_table_arn")
     require(not gateway_arn or bool(run_table_arn), "guest gateway requires run registry")
     expected_guest_policies = ["approved-model-route-only"] if gateway_arn else []
-    require(not guest_inline.get("IsTruncated") and guest_inline.get("PolicyNames") == expected_guest_policies, "guest inline grants mismatch")
+    if manifest.get("crew_bootstrap") == "user-data":
+        expected_guest_policies.append("crew-bootstrap-inputs-read")
+    require(not guest_inline.get("IsTruncated") and sorted(guest_inline.get("PolicyNames") or []) == sorted(expected_guest_policies), "guest inline grants mismatch")
+    if manifest.get("crew_bootstrap") == "user-data":
+        bootstrap_policy = iam.get_role_policy(RoleName=guest, PolicyName="crew-bootstrap-inputs-read")["PolicyDocument"]
+        require(
+            bootstrap_policy.get("Statement")
+            == [{"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": [f"arn:aws:s3:::{_bootstrap_bucket(manifest)}/dev-box/image-inputs/*"]}],
+            "guest Crew bootstrap read scope mismatch",
+        )
     if gateway_arn:
         policy = iam.get_role_policy(RoleName=guest, PolicyName="approved-model-route-only")["PolicyDocument"]
         require(
@@ -269,11 +340,15 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
         "AMI source revision mismatch",
     )
     profile_revision = manifest.get("crew_profile_revision")
+    bootstrap = _crew_bootstrap(manifest)
     if manifest["dashboard_enabled"] or profile_revision is not None:
-        require(
-            isinstance(profile_revision, str) and bool(profile_revision) and tags.get("adp:profile-revision") == profile_revision,
-            "Crew profile AMI mismatch",
-        )
+        require(isinstance(profile_revision, str) and bool(profile_revision), "Crew profile AMI mismatch")
+        if bootstrap == "user-data":
+            # The base AMI carries no profile tag; the pinned profile arrives at first boot
+            # and the controller reads the bootstrap receipt before trusting the host.
+            require(tags.get("adp:profile-revision") in (None, profile_revision), "Crew profile AMI mismatch")
+        else:
+            require(tags.get("adp:profile-revision") == profile_revision, "Crew profile AMI mismatch")
     require(
         all(mapping.get("Ebs", {}).get("Encrypted") is True for mapping in image.get("BlockDeviceMappings", []))
         and bool(image.get("BlockDeviceMappings")),
@@ -303,11 +378,15 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
         len(mappings) == 1 and mappings[0].get("Ebs", {}).get("Encrypted") is True and mappings[0]["Ebs"].get("DeleteOnTermination") is True,
         "replaceable encrypted root mismatch",
     )
-    require(not definition.get("UserData"), "user data must not contain secrets")
+    _user_data(definition, manifest, bootstrap)
     groups = ec2.describe_security_groups(GroupIds=[guest_group]).get("SecurityGroups", [])
     require(len(groups) == 1 and groups[0].get("GroupId") == guest_group, "guest security group mismatch")
     ingress = {(8443, manifest["gateway_security_group_id"])} if manifest["dashboard_enabled"] else set()
     egress = {(443, manifest["gateway_security_group_id"]), (443, manifest["ssm_endpoint_security_group_id"])}
+    if bootstrap == "user-data":
+        prefix_list = _output(outputs, "crew_bootstrap_s3_prefix_list_id")
+        require(prefix_list.startswith("pl-"), "Crew bootstrap S3 prefix list mismatch")
+        egress.add((443, prefix_list))
     require(_permissions(groups[0].get("IpPermissions", []), ingress), "dashboard ingress mismatch")
     require(_permissions(groups[0].get("IpPermissionsEgress", []), egress), "private egress mismatch")
     _iam(manifest, outputs, iam)
@@ -341,6 +420,8 @@ def verify_release(manifest: dict, outputs: dict, ec2, iam, controller=None) -> 
         "module_sha256": manifest["module_sha256"],
         "image_id": image_id,
         "crew_profile_revision": profile_revision,
+        "crew_bootstrap": bootstrap,
+        "crew_bundle_sha256": manifest.get("crew_bundle_sha256") if bootstrap == "user-data" else None,
         "launch_template_id": template_id,
         "launch_template_version": version,
         "guest_security_group_id": guest_group,

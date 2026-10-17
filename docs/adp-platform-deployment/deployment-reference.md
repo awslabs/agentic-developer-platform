@@ -1008,12 +1008,25 @@ policy's organization; the UI shows Settings → Runtime → "Kiro Crew on my EC
 and the chat "Open my EC2 Crew" action.
 
 **Known limits (dev, 2026-10-17)**: the guest reaches only the gateway group and the
-SSM endpoints (module contract). Model-route calls from the box to API Gateway need
-a pinned Crew image (`crew_profile_revision` + `crew_model_id`), which also arms the
-guest's `execute-api` grant and the dashboard ingress; until then `verify-dev-box.py`
-reports `crew_ready: false` (exit 0; `--require-crew` turns it into exit 3). The
-first Crew image release on dev (`release-crew-image.sh --apply`, #8054) is an operator
-step; its CodeBuild bundle build has not run yet at the time of writing.
+SSM endpoints (module contract; plus the S3 gateway endpoint prefix list when
+`crew_bootstrap = user-data`). Model-route calls from the box to API Gateway need
+a pinned Crew profile (`crew_profile_revision` + `crew_model_id`) — from a Crew image,
+or from the pinned bundle installed at first boot in user-data mode (#8055) — which
+also arms the guest's `execute-api` grant and the dashboard ingress; until then
+`verify-dev-box.py` reports `crew_ready: false` (exit 0; `--require-crew` turns it
+into exit 3). The first Crew image release on dev (`release-crew-image.sh --apply`,
+#8054) is an operator step; its CodeBuild bundle build has not run yet at the time of
+writing, and the user-data path consumes the same bundle it produces.
+
+**Crew bootstrap validation (user-data mode)**: `aws ssm get-parameter --name
+/adp/<env>/dev-box/crew-bootstrap` → `user-data`; `aws ec2 describe-launch-template-versions
+--launch-template-id $(aws ssm get-parameter --name /adp/<env>/dev-box/launch-template-id
+--query Parameter.Value --output text) --versions $(aws ssm get-parameter --name
+/adp/<env>/dev-box/launch-template-version --query Parameter.Value --output text)
+--query 'LaunchTemplateVersions[0].LaunchTemplateData.UserData' --output text | base64 -d`
+shows object paths, digests and revisions only (AC-04); on a box, `cat
+/run/adp/crew-bootstrap.json` records `"status": "ok"` and `/var/log/adp-crew-bootstrap.log`
+the timings (AC-03); `GET /cloud-desktops/{id}` reports `"crew_bootstrap": "user-data"`.
 
 ## Operator-set configuration a new environment must not miss
 
@@ -1150,7 +1163,8 @@ rejection reason.
 | AMI: SSM `/adp/<env>/dev-box/{image-id,image-revision,image-source-revision,base-image-id,profile-revision}` (script-owned) | `modules/user-services/dev-box/image/buildspec.yml`, `image/*.pkr.hcl` | `scripts/build-dev-box-image.sh` (stage step 2 when image-id is absent, or on demand with the Crew bundle) |
 | Foundation: guest/controller IAM, launch template, controller runtime IRSA role `adp-<env>-dev-box-controller-runtime`; SSM `/adp/<env>/dev-box/{deployment-id,max-deployment-*,policy-org-id,launch-template-*,controller-*,guest-*,run-table-arn,gateway-execute-arn,ssh-grant-role-arn,...}` | `modules/user-services/dev-box/infra` (`main.tf` + `self_managed.tf` + `ssh-grant.tf`), values in `dev-box.tfvars`; `image_id`/`source_revision`/`crew_profile_revision`/`kms_key_arn`/`ssm_endpoint_security_group_id`/`eks_oidc_provider_arn`/`rds_resource_id`/`gateway_principal_arn` resolved by the stage | stage step 3 |
 | SSH grant (#8049): role `adp-dev-box-ssh-grant-*` trusting only the gateway IRSA role, inline policy `adp-dev-box-assume-ssh-grant` on that gateway role, SSM `ssh-grant-role-arn` | `modules/user-services/dev-box/infra/ssh-grant.tf`; `gateway_principal_arn` read by the stage from `serviceaccount/gateway-service` (`dev-box-deploy.yml`: `ADP_DEV_BOX_GATEWAY_PRINCIPAL_ARN`) | stage step 3; without it `adp devbox ssh` gets 503 "Dev Box SSH access is not configured" |
-| Gateway keys `BG_DEV_BOX_DEPLOYMENT_ID`, `BG_DEV_BOX_MAX_DEPLOYMENT_{LIVE_BOXES,RUNNING_BOXES,STORAGE_GB,RUNNING_HOURS,BUDGET_USD}`, `BG_DEV_BOX_SSH_GRANT_ROLE_ARN` | ConfigMap placeholders in `modules/gateway/k8s/configmap.yaml`; parity test `modules/gateway/tests/features/test_dev_box_flag_parity.py` | Step 4 and `gateway-deploy.yml` read `/adp/<env>/dev-box/*` on every deploy (absent ⇒ `""` / `"0"`, admission disabled, SSH access 503); stage step 5 patches the live ConfigMap in the same run |
+| Gateway keys `BG_DEV_BOX_DEPLOYMENT_ID`, `BG_DEV_BOX_MAX_DEPLOYMENT_{LIVE_BOXES,RUNNING_BOXES,STORAGE_GB,RUNNING_HOURS,BUDGET_USD}`, `BG_DEV_BOX_SSH_GRANT_ROLE_ARN`, `BG_DEV_BOX_CREW_BOOTSTRAP` | ConfigMap placeholders in `modules/gateway/k8s/configmap.yaml`; parity test `modules/gateway/tests/features/test_dev_box_flag_parity.py` | Step 4 and `gateway-deploy.yml` read `/adp/<env>/dev-box/*` on every deploy (absent ⇒ `""` / `"0"` / `image`, admission disabled, SSH access 503); stage step 5 patches the live ConfigMap in the same run |
+| Crew bootstrap mode (#8055): `crew_bootstrap = image` (default; profile baked into the AMI, no user data) or `user-data` (base AMI installs the pinned bundle at first boot); SSM `/adp/<env>/dev-box/crew-bootstrap` (the digest and revision come from the bundle build's script-owned `crew-bundle-sha256` / `crew-bundle-revision`, #8054); guest grant `crew-bootstrap-inputs-read` + S3 gateway-endpoint egress in user-data mode only | `modules/user-services/dev-box/infra/crew_bootstrap.tf`, `infra/crew-bootstrap.sh.tftpl`; stage flags `--crew-bootstrap --crew-bundle-sha --profile-revision --crew-model-id` (mode persists in SSM for flag-less re-runs); workflow `ADP_DEV_BOX_CREW_*` variables | stage step 3 (new launch template version); the controller fails closed without the on-box receipt `/run/adp/crew-bootstrap.json` |
 | Controller Deployment `dev-box-controller` (namespace `adp-gateway`, SA `dev-box-controller`, gateway image, ConfigMaps `dev-box-controller-code` + `dev-box-release`) | `modules/user-services/dev-box/k8s/controller.yaml` | stage step 5 |
 | Admission rows (`dev_box_policies`, `dev_box_template_versions`) and the organization's `crew.allowed_targets` += `ec2-instance` | Terraform output `policy_spec` → `python -m src.cloud_desktop.seed` (`modules/gateway/src/cloud_desktop/seed.py`) | stage step 6, via `kubectl exec` into the gateway; never raw SQL |
 | Live acceptance (AC-01, #7223 re-run) | `modules/user-services/dev-box/scripts/verify-dev-box.py` | stage step 7 when a token is available; otherwise run it as the operator |

@@ -184,11 +184,18 @@ resource "aws_launch_template" "guest" {
     resource_type = "volume"
     tags          = local.tags
   }
-  tags = merge(local.tags, { "adp:template-revision" = var.template_revision })
+  # Crew bootstrap (#8055, crew_bootstrap.tf): null in image mode, so the template
+  # is exactly what it was; the pinned first-boot script in user-data mode.
+  user_data = local.crew_bootstrap_user_data
+  tags      = merge(local.tags, { "adp:template-revision" = var.template_revision })
   lifecycle {
     precondition {
       condition     = var.workspace_disk_gb >= 8 && var.workspace_disk_gb <= 16384
       error_message = "A bounded workspace disk is required; controller-created disks remain retained."
+    }
+    precondition {
+      condition     = !local.crew_user_data_bootstrap || local.crew_bootstrap_inputs_complete
+      error_message = "crew_bootstrap = user-data needs crew_bundle_s3_uri, crew_bundle_sha256, crew_source_revision and crew_profile_revision, with the bundle and manifest addressed under dev-box/image-inputs/<crew_bundle_sha256>/."
     }
   }
 }

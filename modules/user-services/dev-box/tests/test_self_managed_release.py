@@ -93,3 +93,31 @@ def test_cli_writes_the_manifest_and_prints_its_digest(tmp_path, capsys):
                         "--module-sha256", "e" * 64, "--output", str(target)]) == 0
     manifest = json.loads(target.read_text())
     assert capsys.readouterr().out.strip() == manifest["manifest_sha256"]
+
+
+def test_user_data_crew_bootstrap_context_pins_the_bundle_in_the_manifest():
+    bundle_sha = "c" * 64
+    uri = f"s3://adp-terraform-state-000000000000/dev-box/image-inputs/{bundle_sha}/crew.tar.gz"
+    manifest = MODULE.build_manifest(
+        outputs(crew_profile_revision="crew-r1", crew_bootstrap="user-data", crew_bundle_s3_uri=uri,
+                crew_bundle_sha256=bundle_sha, crew_source_revision="f" * 40),
+        source_revision=SOURCE, infra_sha256="d" * 64, module_sha256="e" * 64,
+    )
+    assert manifest["crew_bootstrap"] == "user-data" and manifest["crew_bundle_sha256"] == bundle_sha
+    assert manifest["crew_bundle_s3_uri"] == uri and manifest["crew_source_revision"] == "f" * 40
+    assert manifest["source_revision"] == SOURCE, "the release source (base AMI) and the bundle source are pinned separately"
+
+
+def test_image_crew_bootstrap_context_leaves_the_manifest_unchanged():
+    plain = MODULE.build_manifest(outputs(), source_revision=SOURCE, infra_sha256="d" * 64, module_sha256="e" * 64)
+    with_mode = MODULE.build_manifest(
+        outputs(crew_bootstrap="image", crew_bundle_s3_uri="", crew_bundle_sha256="", crew_source_revision=""),
+        source_revision=SOURCE, infra_sha256="d" * 64, module_sha256="e" * 64,
+    )
+    assert plain == with_mode and "crew_bootstrap" not in plain
+
+
+def test_user_data_context_without_its_pins_is_refused():
+    with pytest.raises(ValueError, match="Crew bundle digest"):
+        MODULE.build_manifest(outputs(crew_profile_revision="crew-r1", crew_bootstrap="user-data"),
+                              source_revision=SOURCE, infra_sha256="d" * 64, module_sha256="e" * 64)

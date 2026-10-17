@@ -36,6 +36,8 @@ DEV_BOX_VALUES = {
     "BG_DEV_BOX_MAX_DEPLOYMENT_RUNNING_HOURS": ("max-deployment-running-hours", "0"),
     "BG_DEV_BOX_MAX_DEPLOYMENT_BUDGET_USD": ("max-deployment-budget-usd", "0"),
     "BG_DEV_BOX_SSH_GRANT_ROLE_ARN": ("ssh-grant-role-arn", ""),
+    # #8055: how the Crew profile reaches a guest; absent => image (today's behaviour).
+    "BG_DEV_BOX_CREW_BOOTSTRAP": ("crew-bootstrap", "image"),
 }
 
 
@@ -79,6 +81,7 @@ def test_both_renderers_validate_identically_and_treat_absence_as_disabled(rende
         '[ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" != "None" ] && [ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" != " " ] || BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""' in source
     )
     assert f'[[ "$BG_DEV_BOX_SSH_GRANT_ROLE_ARN" =~ {ROLE_ARN_PATTERN} ]] || BG_DEV_BOX_SSH_GRANT_ROLE_ARN=""' in source
+    assert '[[ "$BG_DEV_BOX_CREW_BOOTSTRAP" =~ ^(image|user-data)$ ]] || BG_DEV_BOX_CREW_BOOTSTRAP="image"' in source
 
 
 @pytest.mark.parametrize("key", sorted(DEV_BOX_VALUES))
@@ -132,3 +135,18 @@ def test_gateway_fails_closed_without_the_module():
     assert "if not value.isdecimal() or int(value) <= 0:" in capacity
     assert 'raise HTTPException(403, "Dev Box deployment capacity is not configured")' in capacity
     assert 'raise HTTPException(503, "Dev Box SSH access is not configured")' in SSH_ACCESS.read_text()
+
+
+def test_gateway_reports_the_crew_bootstrap_mode_and_defaults_to_image(monkeypatch):
+    """GET /cloud-desktops/{id} exposes crew_bootstrap; an absent or foreign value reads as image."""
+    routes = ROUTES.read_text()
+    assert 'os.getenv("BG_DEV_BOX_CREW_BOOTSTRAP", "image")' in routes
+    assert '"crew_bootstrap": crew_bootstrap_mode(),' in routes
+    from src.cloud_desktop.routes import crew_bootstrap_mode
+
+    monkeypatch.delenv("BG_DEV_BOX_CREW_BOOTSTRAP", raising=False)
+    assert crew_bootstrap_mode() == "image"
+    monkeypatch.setenv("BG_DEV_BOX_CREW_BOOTSTRAP", "user-data")
+    assert crew_bootstrap_mode() == "user-data"
+    monkeypatch.setenv("BG_DEV_BOX_CREW_BOOTSTRAP", "__BG_DEV_BOX_CREW_BOOTSTRAP__")
+    assert crew_bootstrap_mode() == "image"
