@@ -80,3 +80,42 @@ describe('sandbox durable result handoff', () => {
     expect(fetchMock.mock.calls.every(([url]) => String(url).startsWith('https://gateway.example.test/v1/chat/data/'))).toBe(true);
   });
 });
+
+describe('owner-visible failure message (#7968)', () => {
+  let client: ChatDataClient;
+  let fetchMock: jest.SpiedFunction<typeof fetch>;
+  const message = 'The assistant cannot run this turn: the model policy decision was unavailable (probing_disabled). ' +
+    'Ask the platform operator to enable model invocability probing.';
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test', workloadToken: async () => 'workload.token',
+      sleep: async () => undefined });
+    fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json(binding));
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('submits the reasoned failure and verifies the gateway echoed the same text', async () => {
+    fetchMock.mockResolvedValue(json({ ...receipt, outcome: 'failed', message_id: null, error_message: message }));
+    await client.submitTurnResult({ outcome: 'failed', error_message: message });
+    expect(JSON.parse(fetchMock.mock.calls[1][1]!.body as string)).toEqual({ outcome: 'failed', error_message: message,
+      run_id: 'run-a', session_id: 'session-a' });
+  });
+
+  it.each([
+    { ...receipt, outcome: 'failed', message_id: null },
+    { ...receipt, outcome: 'failed', message_id: null, error_message: 'another story' },
+  ])('rejects a receipt that dropped or rewrote the message: %j', async echoed => {
+    fetchMock.mockResolvedValue(json(echoed));
+    await expect(client.submitTurnResult({ outcome: 'failed', error_message: message })).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+
+  it.each([{ outcome: 'failed' as const, error_message: '' }, { outcome: 'failed' as const, error_message: 'x'.repeat(1025) },
+    { outcome: 'failed' as const, error_message: 'line\u0000break' },
+    { outcome: 'completed' as const, message_id: 'msg-reply', error_message: message }])(
+    'refuses to send an unbounded or misplaced message before any request: %j', async result => {
+      await expect(client.submitTurnResult(result as never)).rejects.toMatchObject({ code: 'invalid_request' });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+});

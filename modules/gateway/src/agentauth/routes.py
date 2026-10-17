@@ -355,6 +355,20 @@ def get_agent_runtime() -> AgentRuntime:
         raise HTTPException(503, "agent authority is not configured") from None
 
 
+class ModelPolicyWithheldError(HTTPException):
+    """Run authority withheld by :func:`_refuse_unconsumable_model_policy`.
+
+    Still the 409 the worker route has always returned, with the same message:
+    the only addition is the stable policy ``reason`` so the sandbox decision
+    route can report *why* the turn cannot run instead of an anonymous conflict.
+    The reason never carries posture detail, credentials or exception text.
+    """
+
+    def __init__(self, detail: str, *, reason: str) -> None:
+        super().__init__(409, detail)
+        self.reason = reason
+
+
 def _refuse_unconsumable_model_policy(
     model_policy: dict,
     *,
@@ -402,26 +416,27 @@ def _refuse_unconsumable_model_policy(
     """
     posture = model_policy.get("posture")
     verified = model_policy.get("posture_verified") is True
+    reason = model_policy.get("reason")
     if not verified:
         logger.warning(
             "Withholding run authority: live model policy posture unverified",
-            extra={"invocation_id": invocation_id, "reason": model_policy.get("reason")},
+            extra={"invocation_id": invocation_id, "reason": reason},
         )
-        raise HTTPException(409, "model policy unavailable")
+        raise ModelPolicyWithheldError("model policy unavailable", reason=reason if isinstance(reason, str) and reason else "posture_unverified")
     if posture != "enforcing":
         return
     if model_policy.get("status") != "proposed":
         logger.warning(
             "Withholding run authority: enforcing posture with no admissible proposal",
-            extra={"invocation_id": invocation_id, "reason": model_policy.get("reason")},
+            extra={"invocation_id": invocation_id, "reason": reason},
         )
-        raise HTTPException(409, "model policy unavailable")
+        raise ModelPolicyWithheldError("model policy unavailable", reason=reason if isinstance(reason, str) and reason else "policy_unavailable")
     if client_contract is None or client_contract < MODEL_POLICY_CONTRACT_VERSION:
         logger.warning(
             "Withholding run authority: client cannot consume an enforcing decision",
             extra={"invocation_id": invocation_id, "client_contract": client_contract},
         )
-        raise HTTPException(409, "model policy contract unsupported")
+        raise ModelPolicyWithheldError("model policy contract unsupported", reason="client_contract_unsupported")
 
 
 @router.post("/bootstrap")

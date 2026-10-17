@@ -99,6 +99,39 @@ async def test_failure_can_be_recorded_without_reply_and_cannot_be_overwritten(c
     assert turn(runtime)["result_candidate"] == first.json()
 
 
+MODEL_POLICY_MESSAGE = (
+    "The assistant cannot run this turn: the model policy decision was unavailable (probing_disabled). "
+    "Ask the platform operator to enable model invocability probing."
+)
+
+
+async def test_failure_can_name_its_owner_visible_reason_and_cannot_be_rewritten(client, runtime, capability):
+    first = await commit(client, capability, error_message=MODEL_POLICY_MESSAGE)
+    assert first.status_code == 200, first.text
+    assert first.json()["outcome"] == "failed" and first.json()["message_id"] is None
+    assert first.json()["error_message"] == MODEL_POLICY_MESSAGE
+    assert turn(runtime)["result_candidate"]["error_message"] == MODEL_POLICY_MESSAGE
+    assert (await commit(client, capability, error_message=MODEL_POLICY_MESSAGE)).json() == first.json()
+    assert (await commit(client, capability, error_message="a different story")).status_code == 409
+    assert (await commit(client, capability)).status_code == 409
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"error_message": ""},
+        {"error_message": "x" * 1025},
+        {"error_message": "line\x00break"},
+        {"error_message": 7},
+        {"outcome": "completed", "message_id": "msg-reply", "error_message": "not for success"},
+    ],
+)
+async def test_error_message_is_bounded_text_for_failed_outcomes_only(client, runtime, capability, changes):
+    response = await commit(client, capability, **changes)
+    assert response.status_code == 422, response.text
+    assert "result_candidate" not in turn(runtime)
+
+
 @pytest.mark.parametrize("error_class", ["executor_not_wired", "executor_down"])
 async def test_named_crew_failure_is_fenced_and_idempotent(client, runtime, capability, error_class):
     first = await commit(client, capability, error_class=error_class)

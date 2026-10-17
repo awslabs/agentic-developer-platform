@@ -109,10 +109,14 @@ const modelReceiptSchema = z.object({
 
 export type TextModelRequest = z.infer<typeof textModelRequestSchema>;
 
+/** Owner-visible text for a failed turn (same trust level as a recorded reply); bounded like the gateway's `TurnResult.error_message`. */
+export const TURN_ERROR_MESSAGE_MAX_LENGTH = 1024;
+const turnErrorMessage = z.string().min(1).max(TURN_ERROR_MESSAGE_MAX_LENGTH).regex(/^[^\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+$/);
 const turnResultSchema = z.discriminatedUnion('outcome', [
   z.object({ outcome: z.literal('completed'), message_id: identifier,
     reply_granularity: z.literal('row').optional() }).strict(),
-  z.object({ outcome: z.literal('failed'), error_class: z.enum(['executor_not_wired', 'executor_down']).optional() }).strict(),
+  z.object({ outcome: z.literal('failed'), error_class: z.enum(['executor_not_wired', 'executor_down']).optional(),
+    error_message: turnErrorMessage.optional() }).strict(),
 ]);
 
 type Binding = z.infer<typeof bootstrapSchema>;
@@ -171,7 +175,21 @@ const capabilityErrorSchema = z.union([
   z.object({ detail: z.object({ error: capabilityReasonSchema }).strict() }).strict(),
 ]);
 type CapabilityReason = z.infer<typeof capabilityReasonSchema>;
-interface Classified { code: ErrorCode; retryAfterMs?: number; reason?: CapabilityReason }
+/**
+ * 503 body the gateway returns when the live model-policy decision for this turn was refused
+ * (`probing_disabled`, `evidence_stale`, `not_permitted`, ...) or could not be established.
+ * `retryable` is true only for a transient outage, never for a policy refusal (#7968).
+ */
+const modelPolicyRefusalSchema = z.object({
+  error: z.literal('chat_model_policy_unavailable'),
+  reason: z.string().regex(/^[a-z0-9_]{1,64}$/),
+  retryable: z.boolean(),
+  persona: z.string().max(128).nullable().optional(),
+  model_id: z.string().max(256).nullable().optional(),
+}).strict();
+const modelPolicyErrorSchema = z.object({ detail: modelPolicyRefusalSchema }).strict();
+export type ModelPolicyRefusal = z.infer<typeof modelPolicyRefusalSchema>;
+interface Classified { code: ErrorCode; retryAfterMs?: number; reason?: CapabilityReason; policy?: ModelPolicyRefusal }
 
 async function responseErrorCode(response: Response): Promise<Classified> {
   // 429 is a throttle, 5xx is a source outage; neither is a caller mistake, and
@@ -185,6 +203,10 @@ async function responseErrorCode(response: Response): Promise<Classified> {
     : response.status === 410 ? 'expired'
     : [500, 502, 503, 504].includes(response.status) ? 'unavailable'
     : 'invalid_request';
+  if (response.status === 503) {
+    const refusal = modelPolicyErrorSchema.safeParse(await boundedJsonBody(response));
+    return refusal.success ? { code: fallback, policy: refusal.data.detail } : { code: fallback };
+  }
   if (response.status !== 404 && response.status !== 401) {
     await response.body?.cancel().catch(() => undefined);
     return { code: fallback };
@@ -230,6 +252,8 @@ export class ChatDataError extends Error {
     readonly retryAfterMs?: number,
     /** Set only on a 401 the gateway attributes to the bearer capability itself. */
     readonly reason?: CapabilityReason,
+    /** Set only on a 503 whose body names a refused or unavailable model-policy decision. */
+    readonly policy?: ModelPolicyRefusal,
   ) {
     super(`Chat data ${code}${status === undefined ? '' : ` (HTTP ${status})`}`);
     this.name = 'ChatDataError';
@@ -301,7 +325,7 @@ export class ChatDataClient {
       });
       if (!response.ok) {
         const classified = await responseErrorCode(response);
-        throw new ChatDataError(classified.code, response.status, classified.retryAfterMs, classified.reason);
+        throw new ChatDataError(classified.code, response.status, classified.retryAfterMs, classified.reason, classified.policy);
       }
       if (modelStream && response.headers.get('content-type')?.split(';')[0].trim() === MODEL_STREAM_TYPE && response.body) {
         try {
@@ -478,12 +502,14 @@ export class ChatDataClient {
         lease_generation: z.number().int().positive(), sandbox_uid: identifier,
         outcome: z.enum(['completed', 'failed']), message_id: identifier.nullable(), terminal: z.literal(false),
         error_class: z.enum(['executor_not_wired', 'executor_down']).optional(),
+        error_message: turnErrorMessage.optional(),
         reply_granularity: z.literal('row').optional(),
       }).strict().safeParse(raw);
       if (!receipt.success || receipt.data.run_id !== binding.run_id || receipt.data.session_id !== binding.session_id ||
           receipt.data.attempt !== binding.attempt || receipt.data.lease_generation !== binding.lease_generation ||
           receipt.data.outcome !== parsed.data.outcome ||
           receipt.data.error_class !== (parsed.data.outcome === 'failed' ? parsed.data.error_class : undefined) ||
+          receipt.data.error_message !== (parsed.data.outcome === 'failed' ? parsed.data.error_message : undefined) ||
           receipt.data.reply_granularity !== (parsed.data.outcome === 'completed' ? parsed.data.reply_granularity : undefined) ||
           receipt.data.message_id !== (parsed.data.outcome === 'completed' ? parsed.data.message_id : null)) {
         throw new ChatDataError('invalid_response');

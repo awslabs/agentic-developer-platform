@@ -3,7 +3,9 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
+import re
 import secrets
 from datetime import UTC, datetime
 from functools import lru_cache, partial
@@ -19,7 +21,13 @@ from starlette.responses import JSONResponse, Response
 
 from src.agentauth.agentcore_recall import AgentCoreRecall, RecallUnavailableError, insert_recalled_context, recallable_user_message
 from src.agentauth.bootstrap import BootstrapRefusedError, envelope_digest
-from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatAuthorizationUnavailableError, Identifier, require_sandbox_run
+from src.agentauth.chat_capability import (
+    ChatAuthorizationRefusedError,
+    ChatAuthorizationUnavailableError,
+    ChatModelPolicyUnavailableError,
+    Identifier,
+    require_sandbox_run,
+)
 from src.agentauth.chat_data_routes import bearer, contract_errors
 from src.agentauth.chat_data_routes import runtime as sandbox_runtime
 from src.agentauth.chat_delivery import ChatDeliveryRelay
@@ -30,13 +38,15 @@ from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_user_turn import load_user_turn, verify_user_turn
 from src.agentauth.external_roots import root_store
 from src.agentauth.model_policy_keys import model_policy_keys as verification_keys
-from src.agentauth.routes import AgentRuntime, ModelDecisionRequest, resolved_model_response
+from src.agentauth.routes import AgentRuntime, ModelDecisionRequest, ModelPolicyWithheldError, resolved_model_response
 from src.agentauth.store import AuthorityStoreError
 from src.agentauth.task_runtime_routes import SdkRequest
 from src.agentauth.workload import WORKLOAD_HEADER, KubernetesWorkloadVerifier, WorkloadRefusedError
 from src.orchestration.chat_data_migration import _owns_context_row
 from src.proxy.bedrock_principal import read_routing_run
 from src.shared.database import get_db
+
+logger = logging.getLogger(__name__)
 
 
 class ChatModelRequest(ModelDecisionRequest):
@@ -167,6 +177,78 @@ async def sandbox_model_keys(
     return await verification_keys()
 
 
+# Reasons that describe a transient inability to decide (store, posture or verifier
+# outage) rather than a policy refusal. Only these invite the sandbox to retry.
+_RETRYABLE_POLICY_REASONS = frozenset(
+    {
+        "authority_store_unavailable",
+        "decision_unavailable",
+        "model_validation_unavailable",
+        "runtime_posture_unavailable",
+        "snapshot_unavailable",
+    }
+)
+_POLICY_REASON = re.compile(r"^[a-z0-9_]{1,64}$")
+
+
+def _policy_reason(value: object, fallback: str) -> str:
+    """Only a stable snake_case reason code leaves the gateway; never free text."""
+    return value if isinstance(value, str) and _POLICY_REASON.fullmatch(value) else fallback
+
+
+def _policy_refusal_reason(result: object, policy: object, decision: object) -> str:
+    """Name the first check the live decision failed, in the order the route refuses them."""
+    if not isinstance(policy, dict):
+        return "policy_missing"
+    if policy.get("status") != "proposed":
+        return _policy_reason(policy.get("reason"), "policy_unavailable")
+    if policy.get("posture_verified") is not True:
+        return "posture_unverified"
+    if policy.get("posture") != "enforcing":
+        return "posture_not_enforcing"
+    if not isinstance(decision, dict):
+        return "decision_missing"
+    if decision.get("runtime_posture") != "enforcing":
+        return "posture_not_enforcing"
+    if not isinstance(decision.get("resolved_model_id"), str) or not decision["resolved_model_id"]:
+        return "model_unresolved"
+    if not policy.get("assertion") or not (isinstance(result, dict) and result.get("assertion")):
+        return "assertion_missing"
+    return "decision_unbound"
+
+
+def _execution_persona(store, launch) -> str | None:
+    """Best-effort persona for the refusal body; a store failure here must not mask the reason."""
+    try:
+        raw = store._read(f"TENANT#{launch.tenant_id}", f"EXEC#{launch.run_id}") or {}
+        persona = raw.get("persona", {}).get("S")
+    except Exception:
+        return None
+    return persona if isinstance(persona, str) and 0 < len(persona) <= 128 else None
+
+
+async def _model_policy_unavailable(
+    authority, launch, *, reason: str, model_id: object = None, persona: object = None
+) -> ChatModelPolicyUnavailableError:
+    if not (isinstance(persona, str) and persona):
+        persona = await run_in_threadpool(_execution_persona, authority.store, launch)
+    resolved = model_id if isinstance(model_id, str) and 0 < len(model_id) <= 256 else None
+    error = ChatModelPolicyUnavailableError(reason, persona=persona, model_id=resolved, retryable=reason in _RETRYABLE_POLICY_REASONS)
+    logger.warning(
+        "Chat model policy decision unavailable",
+        extra={
+            "run_id": launch.run_id,
+            "session_id": launch.session_id,
+            "tenant_id": launch.tenant_id,
+            "persona": persona,
+            "model_id": resolved,
+            "reason": reason,
+            "retryable": error.retryable,
+        },
+    )
+    return error
+
+
 @router.post("/v1/chat/model/decision")
 @contract_errors
 async def sandbox_model_decision(
@@ -178,14 +260,17 @@ async def sandbox_model_decision(
 ) -> JSONResponse:
     authority, launch, now, _ = await _sandbox_launch(request, token, services, body.run_id, body.session_id)
     _, capabilities = services
-    record = await run_in_threadpool(authority.store.authority.load_execution, invocation_id=launch.run_id, tenant_id=launch.tenant_id)
-    grant = await run_in_threadpool(
-        authority.store.live_grant,
-        invocation_id=launch.run_id,
-        tenant_id=launch.tenant_id,
-        attempt=launch.attempt,
-        now=datetime.fromtimestamp(now, UTC),
-    )
+    try:
+        record = await run_in_threadpool(authority.store.authority.load_execution, invocation_id=launch.run_id, tenant_id=launch.tenant_id)
+        grant = await run_in_threadpool(
+            authority.store.live_grant,
+            invocation_id=launch.run_id,
+            tenant_id=launch.tenant_id,
+            attempt=launch.attempt,
+            now=datetime.fromtimestamp(now, UTC),
+        )
+    except AuthorityStoreError:
+        raise await _model_policy_unavailable(authority, launch, reason="authority_store_unavailable") from None
     if (
         record is None
         or record.current_attempt != launch.attempt
@@ -195,15 +280,21 @@ async def sandbox_model_decision(
         or grant.authority.kind != "chat_event"
     ):
         raise BootstrapRefusedError("chat model authority refused")
-    result = await resolved_model_response(
-        db=db,
-        runtime=AgentRuntime(store=authority.store, workloads=authority.workloads),
-        record=record,
-        grant=grant,
-        nonce=body.nonce,
-        client_contract=body.model_policy_contract,
-        response_context={"lease_generation": launch.lease_generation},
-    )
+    try:
+        result = await resolved_model_response(
+            db=db,
+            runtime=AgentRuntime(store=authority.store, workloads=authority.workloads),
+            record=record,
+            grant=grant,
+            nonce=body.nonce,
+            client_contract=body.model_policy_contract,
+            response_context={"lease_generation": launch.lease_generation},
+        )
+    except ModelPolicyWithheldError as exc:
+        # The worker route keeps its 409; the sandbox needs the reason to end the turn visibly.
+        raise await _model_policy_unavailable(authority, launch, reason=_policy_reason(exc.reason, "policy_unavailable")) from None
+    except AuthorityStoreError:
+        raise await _model_policy_unavailable(authority, launch, reason="authority_store_unavailable") from None
     response = result.get("result") if isinstance(result, dict) else None
     policy = response.get("model_policy") if isinstance(response, dict) else None
     decision = policy.get("decision") if isinstance(policy, dict) else None
@@ -224,7 +315,13 @@ async def sandbox_model_decision(
         or not policy.get("assertion")
         or not result.get("assertion")
     ):
-        raise ChatAuthorizationUnavailableError("chat model policy unavailable")
+        raise await _model_policy_unavailable(
+            authority,
+            launch,
+            reason=_policy_refusal_reason(result, policy, decision),
+            model_id=decision.get("resolved_model_id") if isinstance(decision, dict) else None,
+            persona=decision.get("persona") if isinstance(decision, dict) else None,
+        )
     await run_in_threadpool(
         capabilities.verify,
         token,

@@ -95,6 +95,28 @@ async def test_classified_crew_failure_reaches_owner_without_private_error_text(
     assert (await fixtures.finalization.request(client, runtime)).json() == result.json()
 
 
+async def test_reasoned_failure_reaches_owner_as_last_response_without_new_payload_fields(client, runtime, ready, transport, consumer):
+    """#7968: a refused model-policy decision ends the turn with the reason visible, through the existing failed channel."""
+    message = (
+        "The assistant cannot run this turn: the model policy decision was unavailable (probing_disabled). "
+        "Ask the platform operator to enable model invocability probing."
+    )
+    recorded = await fixtures.results.commit(client, ready, error_message=message)
+    assert recorded.status_code == 200, recorded.text
+    result = await fixtures.finalization.request(client, runtime)
+    assert result.status_code == 200, result.text
+    terminal = result.json()
+    assert terminal["outcome"] == "failed" and terminal["retryable"] is False and terminal["message_id"] is None
+    assert "error_message" not in terminal and "error_class" not in terminal
+    queued = payload(transport)
+    assert queued["status"] == "failed" and queued["text"] == message and "error_class" not in queued
+    consumer._process_response(queued)
+    frame = json.loads(consumer.ws_router._client.post_to_connection.call_args.kwargs["Data"])
+    assert frame["status"] == "failed" and frame["content"] == message and frame["terminal_delivery"] is True
+    assert session(transport)["last_response"] == message
+    assert (await fixtures.finalization.request(client, runtime)).json() == terminal
+
+
 @pytest.mark.parametrize("failure", ["queue", "missing-receipt", "receipt-write", "receipt-response"])
 async def test_uncertain_queue_handoff_retries_same_delivery_id(client, runtime, ready, transport, monkeypatch, failure):
     protected = runtime[1].store

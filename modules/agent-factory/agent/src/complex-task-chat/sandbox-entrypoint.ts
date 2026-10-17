@@ -5,6 +5,7 @@ import { executeSandboxTurn } from './sandbox-turn';
 import { withSessionHeartbeat } from './sandbox-session-heartbeat';
 import { executeSandboxQualification } from './sandbox-qualification';
 import { SANDBOX_GATEWAY_URL } from './sandbox-gateway-binding';
+import { decideTurnModel } from './sandbox-model-decision';
 
 export const BOOTSTRAP_ADMISSION_WINDOW_MS = 90_000;
 export const BOOTSTRAP_ADMISSION_ATTEMPTS = 360;
@@ -64,26 +65,26 @@ async function admittedClient(
   const timeout = AbortSignal.timeout(10_000);
   const signal = admission.signal ? AbortSignal.any([admission.signal, timeout]) : timeout;
   const modelDeadline = now() + 10_000;
-  for (;;) {
-    admission.signal?.throwIfAborted();
-    try {
-      const model = await client.modelDecision(signal);
-      if (model.runId !== scope.run_id || !model.modelId || model.generation < 1) throw new ChatDataError('scope_mismatch');
-      return { client, scope, model };
-    } catch (error) {
-      admission.signal?.throwIfAborted();
+  // The turn is not accepted yet: a refused policy decision accepts it first, records the
+  // reasoned failure, and only then exits (#7968).
+  const model = await decideTurnModel(client, {
+    turnAccepted: false, signal, abort: admission.signal, sleep,
+    retryTransient: async error => {
       const remaining = modelDeadline - now();
-      if (signal.aborted || !(error instanceof ChatDataError) || error.code !== 'unavailable' || remaining <= 0) throw error;
+      if (signal.aborted || error.code !== 'unavailable' || remaining <= 0) return false;
       await sleep(Math.min(250, remaining));
-    }
-  }
+      return true;
+    },
+  });
+  if (model.runId !== scope.run_id || !model.modelId || model.generation < 1) throw new ChatDataError('scope_mismatch');
+  return { client, scope, model };
 }
 
 async function prepareClient(client: ChatDataClient, scope: Awaited<ReturnType<ChatDataClient['sessionScope']>>,
   readyModel?: Awaited<ReturnType<ChatDataClient['modelDecision']>>) {
   if (client.qualificationRequired()) throw new ChatDataError('scope_mismatch');
   const turn = await client.nextTurn();
-  const model = readyModel ?? await client.modelDecision();
+  const model = readyModel ?? await decideTurnModel(client, { turnAccepted: true });
   if (model.runId !== scope.run_id || !model.modelId || model.generation < 1) {
     throw new Error('Chat sandbox model scope unavailable');
   }
@@ -213,7 +214,7 @@ async function executeSandboxLoop(env: NodeJS.ProcessEnv, signal?: AbortSignal, 
     const turnClient = env.ADP_EXECUTOR === 'kirocrew' && signal ? client.withSignal(signal) : client;
     const scope = await turnClient.sessionScope();
     const turn = await turnClient.nextTurn();
-    const model = await turnClient.modelDecision();
+    const model = await decideTurnModel(turnClient, { turnAccepted: true, abort: signal });
     if (model.runId !== scope.run_id || !model.modelId || model.generation < 1) throw new ChatDataError('scope_mismatch');
     const data = new SandboxDataRuntime(turnClient, scope, turn);
     prepared = { client: turnClient, turn, data, model, context: await data.prepare() };

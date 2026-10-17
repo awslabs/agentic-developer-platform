@@ -156,3 +156,39 @@ describe('scoped model decision transport', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('refused or unavailable model-policy decision body (#7968)', () => {
+  let fetchMock: jest.SpiedFunction<typeof fetch>;
+  let client: ChatDataClient;
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
+    fetchMock = jest.spyOn(globalThis, 'fetch');
+    client = new ChatDataClient({ baseUrl: 'https://gateway.example.test', workloadToken: async () => 'sandbox.workload.token' });
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('exposes the gateway reason, persona, model and retry hint on the unavailable error', async () => {
+    // The binding wrapper re-requests one unavailable answer before giving up; the refusal
+    // the sandbox finally sees is the gateway's own structured body, not an anonymous outage.
+    const detail = { error: 'chat_model_policy_unavailable', reason: 'probing_disabled', persona: 'developer', model_id: null, retryable: false };
+    fetchMock.mockResolvedValueOnce(json(binding)).mockImplementation(async () => json({ detail }, 503));
+    await expect(client.modelDecision()).rejects.toMatchObject({ code: 'unavailable', status: 503, policy: detail });
+    expect(fetchMock.mock.calls.slice(1).every(([url]) => String(url).endsWith('/v1/chat/model/decision'))).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    { detail: { error: 'chat_authority_unavailable' } },
+    { detail: { error: 'chat_model_policy_unavailable', reason: 'Traceback at db-internal', retryable: false } },
+    { detail: { error: 'chat_model_policy_unavailable', reason: 'probing_disabled', retryable: 'yes' } },
+    { detail: { error: 'chat_model_policy_unavailable', reason: 'probing_disabled', retryable: false, token: 'leak' } },
+    'not json',
+  ])('keeps an unstructured or malformed 503 as a plain outage: %j', async body => {
+    fetchMock.mockResolvedValueOnce(json(binding)).mockImplementation(async () => typeof body === 'string'
+      ? new Response(body, { status: 503, headers: { 'Content-Type': 'text/plain' } }) : json(body, 503));
+    const failure = await client.modelDecision().catch(error => error);
+    expect(failure).toMatchObject({ code: 'unavailable', status: 503 });
+    expect(failure.policy).toBeUndefined();
+  });
+});

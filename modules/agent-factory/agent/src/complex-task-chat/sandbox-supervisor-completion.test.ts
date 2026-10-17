@@ -377,3 +377,31 @@ test('never starts or acknowledges when trusted recovery is refused', async () =
   expect(state.api.create).not.toHaveBeenCalled();
   expect(state.queue.acknowledge).not.toHaveBeenCalled();
 });
+
+test('a sandbox that ended its turn with a refused model-policy decision is finalized as failed and released (#7968)', async () => {
+  const state = fixture();
+  const failedTerminal = { ...terminal, outcome: 'failed', retryable: false, accounting_status: 'not_used' };
+  const failedCompletion = { ...completion,
+    delivery_id: `chat-terminal-${createHash('sha256').update(canonicalJson(failedTerminal)).digest('hex')}` };
+  const original = state.send.getMockImplementation()!;
+  state.send.mockImplementation(async (url, request) => {
+    const operation = String(url).split('/').pop();
+    if (operation !== 'finalize' && operation !== 'complete') return original(url, request);
+    state.events.push(operation);
+    return new Response(JSON.stringify(operation === 'finalize' ? failedTerminal : failedCompletion));
+  });
+  await expect(state.run()).resolves.toBe('completed');
+  expect(state.events.slice(state.events.indexOf('exit'))).toEqual(['exit', 'delete-pod', 'teardown', 'finalize', 'complete', 'acknowledge']);
+  expect(state.api.remove).toHaveBeenCalledWith(pod.name, pod.uid);
+  expect(state.queue.acknowledge).toHaveBeenCalledWith('first-receipt');
+});
+
+test('a failed terminal whose completion receipt does not match is not acknowledged', async () => {
+  const state = fixture();
+  const failedTerminal = { ...terminal, outcome: 'failed', retryable: false, accounting_status: 'not_used' };
+  const original = state.send.getMockImplementation()!;
+  state.send.mockImplementation(async (url, request) => String(url).endsWith('/finalize')
+    ? new Response(JSON.stringify(failedTerminal)) : original(url, request));
+  await expect(state.run()).rejects.toThrow('completion receipt invalid');
+  expect(state.queue.acknowledge).not.toHaveBeenCalled();
+});

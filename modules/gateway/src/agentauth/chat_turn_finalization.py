@@ -5,6 +5,7 @@ from decimal import Decimal
 
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import BotoCoreError, ClientError
+from pydantic import ValidationError
 
 from src.agentauth.chat_admission import _encoded
 from src.agentauth.chat_authority import ChatSessionLease
@@ -14,6 +15,7 @@ from src.agentauth.chat_history_write import ChatHistoryConflictError, ChatHisto
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_teardown import ChatTeardown
 from src.agentauth.chat_terminal_delivery import prepare_terminal_delivery, terminal_delivery_digest, verify_terminal_delivery
+from src.agentauth.chat_turn_result import TurnResult
 from src.orchestration.chat_data_migration import _owns_context_row
 
 
@@ -160,6 +162,12 @@ class ChatTurnFinalizer(ChatHistoryWriter):
                 if candidate["error_class"] not in ("executor_not_wired", "executor_down"):
                     raise ChatAuthorizationRefusedError("chat result candidate changed")
                 expected["error_class"] = candidate["error_class"]
+            if candidate.get("outcome") == "failed" and "error_message" in candidate:
+                try:
+                    TurnResult.model_validate({"outcome": "failed", "error_message": candidate["error_message"]})
+                except ValidationError:
+                    raise ChatAuthorizationRefusedError("chat result candidate changed") from None
+                expected["error_message"] = candidate["error_message"]
             if "reply_granularity" in candidate:
                 if candidate.get("outcome") != "completed" or candidate["reply_granularity"] != "row":
                     raise ChatAuthorizationRefusedError("chat result candidate changed")
@@ -226,7 +234,13 @@ class ChatTurnFinalizer(ChatHistoryWriter):
             mailbox_update["ExpressionAttributeNames"]["#status"] = "status"
             mailbox_update["ExpressionAttributeValues"].update(_encoded({":outcome": outcome, ":now": now}))
             checks.append({"Update": mailbox_update})
-        delivery = prepare_terminal_delivery(execution, launch, terminal, reply)
+        # A failed turn that named its own owner-visible reason delivers that text instead of
+        # the generic sentence; the terminal itself is unchanged, so supervisor receipts and
+        # the response consumer see the same shape as before.
+        delivery_reply = reply
+        if outcome == "failed" and candidate and isinstance(candidate.get("error_message"), str):
+            delivery_reply = {"content": candidate["error_message"]}
+        delivery = prepare_terminal_delivery(execution, launch, terminal, delivery_reply)
         if delivery is not None:
             from src.agentauth.chat_event_journal import terminal_event_writes
 

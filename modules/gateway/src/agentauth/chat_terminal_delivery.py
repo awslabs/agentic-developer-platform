@@ -25,7 +25,11 @@ def prepare_terminal_delivery(execution, launch, terminal, reply):
     elif outcome == "cancelled":
         content = "This turn was cancelled."
     elif outcome == "failed":
-        content = "The assistant could not complete this turn."
+        # A sandbox that named its own owner-visible reason (for example a refused
+        # model-policy decision) replaces the generic sentence with that text.
+        content = (
+            reply["content"] if isinstance(reply, dict) and isinstance(reply.get("content"), str) else "The assistant could not complete this turn."
+        )
     elif outcome == "interrupted":
         content = (
             "This turn was interrupted before a result was saved. You can retry it."

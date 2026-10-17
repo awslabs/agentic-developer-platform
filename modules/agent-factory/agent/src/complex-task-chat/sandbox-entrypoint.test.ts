@@ -143,6 +143,7 @@ describe('fixed-template sandbox executable', () => {
       'src/complex-task-chat/sandbox-entrypoint.ts',
       'src/complex-task-chat/sandbox-gateway-binding.ts',
       'src/complex-task-chat/sandbox-gateway-network.ts',
+      'src/complex-task-chat/sandbox-model-decision.ts',
       'src/complex-task-chat/sandbox-qualification.ts',
       'src/complex-task-chat/sandbox-session-heartbeat.ts',
       'src/complex-task-chat/sandbox-turn.ts',
@@ -414,6 +415,70 @@ describe('fixed-template sandbox executable', () => {
       expect(sleep).not.toHaveBeenCalled();
     },
   );
+
+  describe('refused or unavailable model-policy decision (#7968)', () => {
+    const refusal = (reason: string, retryable = false) => new ChatDataError('unavailable', 503, undefined, undefined,
+      { error: 'chat_model_policy_unavailable', reason, retryable, persona: 'developer', model_id: null });
+    const persistent = { ...env, ADP_RUN_ID: '00000000-0000-4000-8000-000000000001',
+      ADP_CHAT_DATA_URL: 'https://chat-sandbox-gateway.adp-gateway.svc:8443' };
+
+    it('ends the owner turn with the reasoned failure instead of exiting silently', async () => {
+      modelDecision.mockRejectedValue(refusal('probing_disabled'));
+      await expect(startSandboxTurn(env)).rejects.toMatchObject({ name: 'SandboxModelDecisionError',
+        message: 'The assistant cannot run this turn: the model policy decision was unavailable (probing_disabled). ' +
+          'Ask the platform operator to enable model invocability probing.' });
+      expect(nextTurn).toHaveBeenCalledTimes(1);
+      expect(modelDecision).toHaveBeenCalledTimes(1);
+      expect(ChatDataClient.prototype.submitTurnResult).toHaveBeenCalledTimes(1);
+      expect(ChatDataClient.prototype.submitTurnResult).toHaveBeenCalledWith({ outcome: 'failed',
+        error_message: expect.stringContaining('model policy decision was unavailable (probing_disabled)') });
+      expect(prepareData).not.toHaveBeenCalled();
+    });
+
+    it('accepts the persistent owner turn before recording the refusal, without the ten-second readiness wait', async () => {
+      modelDecision.mockRejectedValue(refusal('not_permitted'));
+      let elapsed = 0;
+      const sleep = jest.fn(async (ms: number) => { elapsed += ms; });
+      await expect(prepareSandboxTurn(persistent, async () => 'sandbox.workload.token', { now: () => elapsed, sleep }))
+        .rejects.toMatchObject({ name: 'SandboxModelDecisionError', failure: { reason: 'not_permitted', retryable: false } });
+      expect(elapsed).toBe(0);
+      expect(modelDecision).toHaveBeenCalledTimes(1);
+      expect(nextTurn).toHaveBeenCalledTimes(1);
+      expect(ChatDataClient.prototype.submitTurnResult).toHaveBeenCalledWith({ outcome: 'failed',
+        error_message: expect.stringContaining('(not_permitted). The selected model is not permitted for this persona.') });
+      expect(prepareData).not.toHaveBeenCalled();
+    });
+
+    it('retries a transient refusal twice, two seconds apart, then records the retry hint', async () => {
+      modelDecision.mockRejectedValue(refusal('runtime_posture_unavailable', true));
+      let elapsed = 0;
+      const sleep = jest.fn(async (ms: number) => { elapsed += ms; });
+      await expect(prepareSandboxTurn(persistent, async () => 'sandbox.workload.token', { now: () => elapsed, sleep }))
+        .rejects.toMatchObject({ failure: { reason: 'runtime_posture_unavailable', retryable: true } });
+      expect(sleep.mock.calls).toEqual([[2_000], [2_000]]);
+      expect(modelDecision).toHaveBeenCalledTimes(3);
+      expect(ChatDataClient.prototype.submitTurnResult).toHaveBeenCalledWith({ outcome: 'failed',
+        error_message: expect.stringContaining('(runtime_posture_unavailable). Please retry in a moment.') });
+    });
+
+    it('ends a later persistent mailbox turn the same way', async () => {
+      jest.spyOn(ChatDataClient.prototype, 'sessionMode').mockResolvedValue('persistent');
+      jest.spyOn(ChatDataClient.prototype, 'renewSession').mockResolvedValue({ run_id: 'run-a', session_id: 'session-a', session_mode: 'persistent' });
+      jest.spyOn(ChatDataClient.prototype, 'nextMailboxTurn').mockResolvedValue({ sequence: 2, message_id: 'msg-2' } as never);
+      jest.spyOn(ChatDataClient.prototype, 'admitMailboxTurn').mockResolvedValue(undefined as never);
+      nextTurn.mockResolvedValue({ ...accepted, session_sequence: 1 } as Awaited<ReturnType<ChatDataClient['nextTurn']>>);
+      jest.spyOn(ChatDataClient.prototype, 'invokeModel').mockResolvedValue({ stopReason: 'end_turn',
+        content: [{ type: 'text', text: 'done' }] } as never);
+      jest.spyOn(SandboxDataRuntime.prototype, 'record').mockResolvedValue();
+      modelDecision.mockResolvedValueOnce({ modelId: 'approved-model', runId: 'run-a', tenantId: 'tenant-a', userId: 'owner', generation: 1 })
+        .mockRejectedValue(refusal('evidence_stale'));
+      await expect(startSandboxTurn(persistent)).rejects.toMatchObject({ name: 'SandboxModelDecisionError',
+        failure: { reason: 'evidence_stale' } });
+      expect(nextTurn).toHaveBeenCalledTimes(2);
+      expect(ChatDataClient.prototype.submitTurnResult).toHaveBeenLastCalledWith({ outcome: 'failed',
+        error_message: expect.stringContaining('(evidence_stale). Ask the platform operator to enable model invocability probing.') });
+    });
+  });
 
   it('expires a missing admission without ever reading model or turn data', async () => {
     sessionScope.mockRejectedValue(new ChatDataError('denied', 404));

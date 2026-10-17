@@ -53,6 +53,7 @@ from src.agentauth.chat_capability import (
     ChatAuthorizationUnavailableError,
     ChatCapabilityExpiredError,
     ChatCapabilityInvalidError,
+    ChatModelPolicyUnavailableError,
     Identifier,
 )
 from src.agentauth.chat_crew_run import CrewRunConflictError, CrewRunStore, current_crew_store
@@ -164,6 +165,10 @@ def contract_errors(function):
             raise HTTPException(404, detail={"error": "chat_artifact_missing"}, headers={"Cache-Control": "no-store"}) from None
         except ChatHistoryExpiredError:
             raise HTTPException(410, detail={"error": "chat_history_expired"}, headers={"Cache-Control": "no-store"}) from None
+        # A refused or unavailable model-policy decision is an expected policy outcome, not an
+        # anonymous outage: the body names the reason so the sandbox can end the turn visibly.
+        except ChatModelPolicyUnavailableError as error:
+            raise HTTPException(503, detail=error.detail(), headers={"Cache-Control": "no-store"}) from None
         except (ChatAuthorizationUnavailableError, WorkloadUnavailableError, AuthorityStoreError, BotoCoreError, ClientError, SQLAlchemyError):
             raise HTTPException(503, detail={"error": "chat_authority_unavailable"}, headers={"Cache-Control": "no-store"}) from None
         # Authentication failures are 401 so the sandbox knows to refresh or re-bootstrap;

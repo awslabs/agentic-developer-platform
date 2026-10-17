@@ -214,7 +214,99 @@ async def test_sandbox_decision_rejects_unsigned_lease_context(sandbox_model):
     policy.return_value["result"]["context"] = {"lease_generation": 2}
     response = await decision(client, token)
     assert response.status_code == 503
-    assert response.json()["detail"] == {"error": "chat_authority_unavailable"}
+    assert response.json()["detail"] == {
+        "error": "chat_model_policy_unavailable",
+        "reason": "decision_unbound",
+        "persona": "developer",
+        "model_id": "global.anthropic.claude-sonnet-5",
+        "retryable": False,
+    }
+
+
+def unavailable_policy(reason, *, posture="report_only", verified=True):
+    """The shape ``bootstrap_model_policy_live`` returns when the live decision is rejected."""
+    policy = {"posture": posture if verified else None, "posture_verified": verified, "status": "unavailable", "reason": reason}
+    return {"result": {"nonce": "a" * 64, "context": {"lease_generation": 1}, "model_policy": policy}, "assertion": "synthetic-response-assertion"}
+
+
+@pytest.mark.parametrize("reason", ["probing_disabled", "evidence_stale", "not_permitted", "not_invocable"])
+async def test_rejected_live_decision_names_its_policy_reason_without_a_retry_hint(sandbox_model, reason, caplog):
+    """AC-01: a refused decision is an expected policy outcome with a structured, reasoned 503."""
+    client, _, token, policy, _ = sandbox_model
+    policy.return_value = unavailable_policy(reason)
+    with caplog.at_level("WARNING", logger="src.agentauth.chat_model"):
+        refused = await decision(client, token)
+    assert refused.status_code == 503, refused.text
+    assert refused.headers["cache-control"] == "no-store"
+    assert refused.json()["detail"] == {
+        "error": "chat_model_policy_unavailable",
+        "reason": reason,
+        "persona": "developer",
+        "model_id": None,
+        "retryable": False,
+    }
+    warnings = [record for record in caplog.records if record.getMessage() == "Chat model policy decision unavailable"]
+    assert len(warnings) == 1 and warnings[0].reason == reason and warnings[0].persona == "developer"
+    assert "sandbox-token" not in caplog.text and token not in caplog.text
+
+
+@pytest.mark.parametrize("reason", ["runtime_posture_unavailable", "model_validation_unavailable", "decision_unavailable"])
+async def test_transient_decision_failure_invites_retry(sandbox_model, reason):
+    """AC-02: a store or verifier outage during the live decision carries a retry hint."""
+    client, _, token, policy, _ = sandbox_model
+    policy.return_value = unavailable_policy(reason, verified=False)
+    refused = await decision(client, token)
+    assert refused.status_code == 503, refused.text
+    assert refused.json()["detail"] == {
+        "error": "chat_model_policy_unavailable",
+        "reason": reason,
+        "persona": "developer",
+        "model_id": None,
+        "retryable": True,
+    }
+
+
+async def test_authority_store_outage_is_a_retryable_policy_unavailability(sandbox_model):
+    """AC-02: the protected store failing while the decision is produced is reported the same way, retryable."""
+    from src.agentauth.store import AuthorityStoreError
+
+    client, _, token, policy, _ = sandbox_model
+    policy.side_effect = AuthorityStoreError("store unavailable")
+    refused = await decision(client, token)
+    assert refused.status_code == 503, refused.text
+    assert refused.json()["detail"] == {
+        "error": "chat_model_policy_unavailable",
+        "reason": "authority_store_unavailable",
+        "persona": "developer",
+        "model_id": None,
+        "retryable": True,
+    }
+
+
+async def test_withheld_enforcing_policy_reports_its_reason_instead_of_an_anonymous_conflict(sandbox_model):
+    """The worker route's 409 stays a 409 for workers; the sandbox gets the reason it must show."""
+    from src.agentauth.routes import ModelPolicyWithheldError
+
+    client, _, token, policy, _ = sandbox_model
+    policy.side_effect = ModelPolicyWithheldError("model policy unavailable", reason="snapshot_missing")
+    refused = await decision(client, token)
+    assert refused.status_code == 503, refused.text
+    assert refused.json()["detail"] == {
+        "error": "chat_model_policy_unavailable",
+        "reason": "snapshot_missing",
+        "persona": "developer",
+        "model_id": None,
+        "retryable": False,
+    }
+
+
+async def test_unavailable_policy_reason_is_never_free_text(sandbox_model):
+    client, _, token, policy, _ = sandbox_model
+    policy.return_value = unavailable_policy("Traceback: psycopg2.OperationalError at host db-internal")
+    refused = await decision(client, token)
+    assert refused.status_code == 503
+    assert refused.json()["detail"]["reason"] == "policy_unavailable"
+    assert "psycopg2" not in refused.text
 
 
 async def test_sandbox_decision_rejects_missing_workload_proof(sandbox_model):
@@ -242,20 +334,20 @@ async def test_sandbox_decision_requires_model_operation(sandbox_model):
 
 
 @pytest.mark.parametrize(
-    "path,value",
+    "path,value,reason",
     [
-        (("posture",), "report_only"),
-        (("posture_verified",), False),
-        (("status",), "unavailable"),
-        (("decision", "runtime_posture"), "report_only"),
-        (("decision", "principal_kind"), "service_account"),
-        (("decision", "principal_id"), "other-human"),
-        (("decision", "tenant_id"), "other-tenant"),
-        (("decision", "resolved_model_id"), ""),
-        (("assertion",), ""),
+        (("posture",), "report_only", "posture_not_enforcing"),
+        (("posture_verified",), False, "posture_unverified"),
+        (("status",), "unavailable", "policy_unavailable"),
+        (("decision", "runtime_posture"), "report_only", "posture_not_enforcing"),
+        (("decision", "principal_kind"), "service_account", "decision_unbound"),
+        (("decision", "principal_id"), "other-human", "decision_unbound"),
+        (("decision", "tenant_id"), "other-tenant", "decision_unbound"),
+        (("decision", "resolved_model_id"), "", "model_unresolved"),
+        (("assertion",), "", "assertion_missing"),
     ],
 )
-async def test_sandbox_decision_never_falls_back_to_legacy_policy(sandbox_model, path, value):
+async def test_sandbox_decision_never_falls_back_to_legacy_policy(sandbox_model, path, value, reason):
     client, _, token, policy, _ = sandbox_model
     response = deepcopy(policy.return_value)
     target = response["result"]["model_policy"]
@@ -265,7 +357,9 @@ async def test_sandbox_decision_never_falls_back_to_legacy_policy(sandbox_model,
     policy.return_value = response
     refused = await decision(client, token)
     assert refused.status_code == 503, refused.text
-    assert refused.json()["detail"] == {"error": "chat_authority_unavailable"}
+    detail = refused.json()["detail"]
+    assert detail["error"] == "chat_model_policy_unavailable" and detail["reason"] == reason and detail["retryable"] is False
+    assert detail["persona"] == "developer"
     policy.assert_awaited_once()
 
 
