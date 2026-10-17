@@ -123,7 +123,8 @@ resource "aws_iam_role_policy" "shared_tools_deployment" {
     { Effect = "Allow", Action = ["ec2:DescribeVpcs", "ec2:DescribeSubnets", "ec2:DescribeSecurityGroups", "ec2:DescribeNetworkInterfaces"], Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = var.aws_region } } },
     ], [for permission in [
       { Effect = "Allow", Action = "apigateway:GET", Resource = ["arn:aws:apigateway:${var.aws_region}::/restapis/${var.shared_tools_legacy_rest_api_id}", "arn:aws:apigateway:${var.aws_region}::/restapis/${var.shared_tools_legacy_rest_api_id}/*"] },
-      { Effect = "Allow", Action = ["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetPolicy", "lambda:ListTags", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration"], Resource = "arn:aws:lambda:${var.aws_region}:${local.shared_account}:function:${var.shared_tools_resource_name}-browser" },
+      # The provider refreshes the latest version even for retained image functions.
+      { Effect = "Allow", Action = ["lambda:GetFunction", "lambda:GetFunctionConfiguration", "lambda:GetPolicy", "lambda:ListTags", "lambda:ListVersionsByFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration"], Resource = "arn:aws:lambda:${var.aws_region}:${local.shared_account}:function:${var.shared_tools_resource_name}-browser" },
       { Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies"], Resource = "arn:aws:iam::${local.shared_account}:role/${var.shared_tools_resource_name}-browser-gateway" },
       { Effect = "Allow", Action = ["logs:DescribeLogGroups"], Resource = "*" },
       { Effect = "Allow", Action = "logs:ListTagsForResource", Resource = [

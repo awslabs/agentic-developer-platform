@@ -37,5 +37,9 @@ resource "aws_iam_role_policy" "shared_tools_gateway" {
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Effect   = "Allow", Action = ["bedrock-agentcore:GetGateway", "bedrock-agentcore:ListGatewayTargets", "bedrock-agentcore:GetGatewayTarget", "bedrock-agentcore:UpdateGatewayTarget"],
     Resource = [var.shared_tools_websearch_gateway_arn, "${var.shared_tools_websearch_gateway_arn}/target/*"],
+    }, {
+    # Gateway refresh reads tags on the gateway itself, never its targets.
+    Effect   = "Allow", Action = "bedrock-agentcore:ListTagsForResource",
+    Resource = var.shared_tools_websearch_gateway_arn,
   }] })
 }
