@@ -1,5 +1,8 @@
 """An ordinary amendment keeps the execution authority of nodes it left untouched (#7535)."""
 
+import copy
+
+import pytest
 from sqlalchemy import select
 
 from src.orchestration.amend import amend_plan
@@ -66,7 +69,7 @@ async def test_preservation_is_transitive_across_several_ordinary_amendments(ses
     assert await execution_plan_matches(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=story.id, version=1, current_version=3)
 
 
-async def test_preserved_pairs_bulk_load_and_reuse_without_hop_queries(session):
+async def test_preserved_pairs_bulk_load_and_reuse_without_hop_queries(session, monkeypatch):
     from tests.orchestration.test_list_flows import statement_recorder
     from tests.orchestration.test_progress_projection import execution
 
@@ -83,6 +86,16 @@ async def test_preserved_pairs_bulk_load_and_reuse_without_hop_queries(session):
     await execution(session, evaluation, accepted_plan_version=1)
     await session.commit()
 
+    from src.orchestration import plan_lineage
+
+    edge_scans = []
+    original_edges = plan_lineage.edge_set
+
+    def counted_edges(document):
+        edge_scans.append(id(document))
+        return original_edges(document)
+
+    monkeypatch.setattr(plan_lineage, "edge_set", counted_edges)
     resolver = PlanLineageResolver()
     statements, stop = statement_recorder(session)
     try:
@@ -93,6 +106,7 @@ async def test_preserved_pairs_bulk_load_and_reuse_without_hop_queries(session):
         stop()
 
     assert preserved == repeated == [(story.id, 1)]
+    assert len(edge_scans) <= 2, "Index each plan once, instead of rescanning edges for every node"
     assert first_count == len(statements) == 3, statements
     # The current plan can be large and must not be transferred once per run.
     assert "orchestration_accepted_plans.plan_document" not in statements[0]
@@ -165,3 +179,50 @@ async def test_a_gate_approval_recorded_at_dispatch_keeps_authorizing_a_preserve
     assert await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=story.id, decision_id=gate.id)
     evaluation = await _node(session, compiled.flow_id, "eval")
     assert not await approval_authorizes_node(session, org_id=base.org_id, flow_id=compiled.flow_id, node_id=evaluation.id, decision_id=gate.id)
+
+
+@pytest.mark.parametrize("corruption", ["duplicate_node", "changed_edge", "foreign_receipt", "irrelevant_invalid_address"])
+async def test_display_indexes_preserve_validation_and_do_not_outlive_request(session, corruption):
+    from src.orchestration.models import OrchestrationDecision
+    from tests.orchestration.test_progress_projection import execution
+
+    base = fixtures.base_proposal()
+    compiled = await compile_proposal(session, base, fixtures.approval())
+    story = await _node(session, compiled.flow_id, "story-a")
+    story.state, story.attempts = "running", 1
+    await execution(session, story, accepted_plan_version=1)
+    await session.commit()
+    await amend_plan(session, flow_id=compiled.flow_id, proposal=fixtures.amended_proposal(extra_gate=False), actor=fixtures.amender())
+    await session.commit()
+    first = await preserved_execution_pairs(session, org_id=base.org_id, flow_ids=[compiled.flow_id])
+    assert first == [(story.id, 1)]
+    current = await _current(session, compiled.flow_id)
+    document = copy.deepcopy(current.plan_document)
+    item = next(n for n in document["nodes"] if n["address"].endswith("/story-a"))
+    if corruption == "duplicate_node":
+        document["nodes"].append(copy.deepcopy(item))
+    elif corruption == "changed_edge":
+        document["edges"].append({"from_address": "different/prerequisite", "to_address": item["address"]})
+    elif corruption == "foreign_receipt":
+        receipt = await session.get(OrchestrationDecision, current.accepted_by_decision_id)
+        foreign = OrchestrationDecision(
+            org_id="foreign-tenant",
+            flow_id=receipt.flow_id,
+            kind=receipt.kind,
+            actor_id=receipt.actor_id,
+            actor_role=receipt.actor_role,
+            actor_kind=receipt.actor_kind,
+            reason=receipt.reason,
+        )
+        session.add(foreign)
+        await session.flush()
+        current.accepted_by_decision_id = foreign.id
+    else:
+        document["nodes"].append({"address": ["not", "an", "address"]})
+    current.plan_document = document
+    await session.commit()
+    authoritative = await ancestor_plan(session, current, 1, node_id=story.id)
+    displayed = await preserved_execution_pairs(session, org_id=base.org_id, flow_ids=[compiled.flow_id])
+    expected = [(story.id, 1)] if corruption == "irrelevant_invalid_address" else []
+    assert (authoritative is not None) == bool(expected)
+    assert displayed == expected
