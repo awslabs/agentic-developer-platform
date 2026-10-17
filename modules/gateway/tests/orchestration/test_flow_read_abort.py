@@ -20,9 +20,9 @@ def alive(pid):
         return False
 
 
-@pytest.mark.parametrize("stop_reason", ["interrupt", "timeout", "launcher_exit"])
+@pytest.mark.parametrize("stop_reason", ["interrupt", "timeout", "launcher_exit", "detached_launcher_exit"])
 def test_interrupt_drains_browser_even_when_launcher_exits(tmp_path, stop_reason):
-    leader_exits = stop_reason == "launcher_exit"
+    leader_exits = stop_reason.endswith("launcher_exit")
     output = tmp_path / "run"
     output.mkdir()
     ready = tmp_path / "browser.pid"
@@ -35,6 +35,7 @@ signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if {leader_exits!r} and os.fork():
     time.sleep(.2)
     os._exit(0)
+if { (stop_reason == 'detached_launcher_exit')!r}: os.setsid()
 Path({str(ready)!r}).write_text(str(os.getpid()))
 time.sleep(3)
 p=Path({str(late)!r});p.parent.mkdir(parents=True,exist_ok=True);p.write_text('late')
@@ -60,6 +61,11 @@ async def run():
 asyncio.run(run())
 """)
     with (tmp_path / "driver.log").open("w") as log:
+        unrelated = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            env={**os.environ, "ADP_FLOW_READ_BENCHMARK_OWNER": "different-owned-run"},
+            start_new_session=True,
+        )
         process = subprocess.Popen(
             [sys.executable, str(driver)],
             env={**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"]},
@@ -82,7 +88,10 @@ asyncio.run(run())
                 process.wait(timeout=2)
             assert not alive(pid), "Launcher exit must not leave a browser writing into the workspace"
             assert not (output / "workspace").exists()
+            assert unrelated.poll() is None, "A different run's marker must never be signalled"
         finally:
+            unrelated.terminate()
+            unrelated.wait(timeout=5)
             manifest = output / "ownership.json"
             if manifest.exists():
                 group = json.loads(manifest.read_text()).get("client_pid")
