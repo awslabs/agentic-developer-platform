@@ -35,7 +35,7 @@ signal.signal(signal.SIGTERM, signal.SIG_IGN)
 if {leader_exits!r} and os.fork():
     time.sleep(.2)
     os._exit(0)
-if { (stop_reason == 'detached_launcher_exit')!r}: os.setsid()
+if {(stop_reason == "detached_launcher_exit")!r}: os.setsid()
 Path({str(ready)!r}).write_text(str(os.getpid()))
 time.sleep(3)
 p=Path({str(late)!r});p.parent.mkdir(parents=True,exist_ok=True);p.write_text('late')
