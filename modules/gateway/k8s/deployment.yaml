@@ -7,13 +7,10 @@ metadata:
     app.kubernetes.io/name: bedrockgateway
     app.kubernetes.io/part-of: bedrock-gateway
 spec:
-  # Baseline replica count; scale-out beyond this is owned by the HPA
-  # (k8s/hpa.yaml, min 2). Kept in the manifest (rather than removed, the
-  # usual HPA practice) because the deploy workflow client-side-applies this
-  # file — dropping the field would prune it and default the Deployment to 1
-  # replica for a window on every deploy. The cost of keeping it: a deploy
-  # momentarily resets scale to 2 and the HPA re-raises it within a sync
-  # period (~15s).
+  # First-install baseline; existing capacity is preserved by both maintained
+  # deployment paths. HPA owns subsequent scale decisions. Keep an explicit
+  # field during client-side apply: dropping it can prune the previous value
+  # and default the Deployment to one replica.
   replicas: 2
   strategy:
     type: RollingUpdate

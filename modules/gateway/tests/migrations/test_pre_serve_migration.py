@@ -84,7 +84,7 @@ def test_workflow_gates_serving_and_engine_updates_on_migrations():
     steps = workflow["jobs"]["deploy-backend"]["steps"]
     rollout = next(s["run"] for s in steps if s.get("name") == "Migrate schema then roll out new image")
     assert "set -euo pipefail" in rollout
-    assert rollout.index("migrate-before-rollout.py") < rollout.index("kubectl apply")
+    assert rollout.index("migrate-before-rollout.py") < rollout.index("adp-gateway-control/apply-deployment.py")
     assert next(i for i, s in enumerate(steps) if s.get("name") == "Migrate schema then roll out new image") < next(
         i for i, s in enumerate(steps) if s.get("name") == "Update the scheduled orchestration engine"
     )
