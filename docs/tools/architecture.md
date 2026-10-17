@@ -876,25 +876,104 @@ still returns the authorization-filtered catalog. The opt-in live response adds 
 digests, not raw schemas or names hidden from that user. Fixture checks cover this behavior; protected
 deployment and L2 evaluation remain separate and have not been established by these local checks.
 
-**Tools module commands (TLS-C08; deploy stages not yet all releasable).** `bash modules/tools/deploy.sh --help`
+**Tools module commands (TLS-C08; protected release handoff).** `bash modules/tools/deploy.sh --help`
 lists the stage flags. With no stage flags, the script selects `--infra`, `--tool-lambdas`,
 `--interceptor`, `--facade`, `--targets`, then `--verify`. `--plan` checks the selected stage prerequisites
 and prints their order without applying or writing the private `.adp-tools-deploy-state.json`; it is not a
 Terraform change-count report. A missing kube context, gateway internal-plane SSM parameter, or façade
 ECR repository stops a full plan before any apply. For an infrastructure-only Terraform plan, the
 protected tools-platform job passes `ADP_TOOLS_MODE=plan` to `--infra --targets`. Normal runs recheck
-Terraform; `--resume` skips only completed stages for the same account, region, environment and source
-revision. A new source starts new stage state. The file contains target identifiers and stays untracked.
+Terraform; the private journal records a stage's run and attempt **before** starting it and labels a
+successful command `command-succeeded`, not deployed. `--resume` skips an attempted stage only after a
+matching private independent-runtime receipt binds its source, target, run, attempt, private backend
+and Terraform-variable fingerprint, and runtime digests;
+set `ADP_TOOLS_STAGE_RECEIPTS_DIR` to the owner-only directory containing `manifest.json` with the
+complete reviewed stage digests and its separate owner-only stage receipts. Missing, changed, plan-only or
+partial receipts stop before another mutating stage. The coordinator independently verifies an interrupted
+stage and supplies its receipt; a different state bucket, existing key, private Terraform name or
+protected binding stops resume before skipping or mutating. No implicit retry or downgrade is permitted. Prior-format journals and
+another source must be reconciled and preserved privately instead of being overwritten. The file
+contains target identifiers and stays untracked with owner-only permissions.
+When the operator supplies a reviewed base revision through `ADP_TOOLS_RELEASE_BASE_SHA`, a plan also
+prints a `plan-only` component sequence derived from the source diff. It never dispatches a workflow
+or asserts that an image is running.
+The coordinator can supply `ADP_TOOLS_RELEASE_MANIFEST_FILE` and `ADP_TOOLS_RELEASE_RECEIPTS_FILE`
+alongside the reviewed base and source, plus `ADP_TOOLS_REPOSITORY`, to make the same plan reconcile
+observed GitHub Actions runs before any recovery dispatch. This read-only check needs Actions read
+access for the selected repository. Each private manifest maps every selected component to its pinned
+content digests; each protected receipt must bind that entire manifest and matching independent runtime
+digests to the exact workflow, source, run and attempt, account and environment. The planner reads the
+current default branch twice to refuse a racing main update and never dispatches a workflow itself.
+For a manual dispatch, the workflow's GitHub head can be newer than the reviewed deployed source:
+the selected source must match authenticated dispatch inputs or a receipt bound to the exact workflow
+head and run/attempt. The two revisions remain distinct; a later verified deployment of a newer
+source prevents implicit downgrade. It reports `reuse` only for a completed successful run with a
+matching applied receipt; missing runs,
+pending runs, plans without runtime receipts, or an incompatible newer release block recovery.
+`protected-apply-required` only identifies a possible operator action after a failed run or for a manual
+path; it does **not** authorize apply or establish that private prerequisites or existing-state ownership
+are ready. A GitHub API access denial means observation was unavailable, not that no release ran.
+The `reuse` result is a plan based on the supplied private receipt, not a live attestation: the
+protected receipt publisher and independent component readbacks must be completed before using that
+result to pin an evaluation window.
+An apparently successful gateway smoke job may have skipped token mint and both HTTP probes. The
+coordinator must restore a dedicated approved smoke-account refresh-token reference in the protected
+checks environment and verify the actual probe steps; never store a human administrator's token for CI.
+Active-login endpoint checks do not replace hosted token-mint or all-tool acceptance.
 
 `platform/scripts/deploy-all.sh --tools-only` forwards to the shared module; `--ci` adds `--plan`.
 The existing `tools-platform-deploy.yml`, `tools-interceptor-deploy.yml` and
 `tools-facade-deploy.yml` select their respective shared stages from protected main-branch runs. They
-do not grant deploy authority to a developer laptop or agent. The module currently accepts the
-platform Terraform release and the interceptor Lambda alias publisher. `--tool-lambdas`, `--facade`,
-`--verify` and administrator-only `--bootstrap-ci` stop with explicit missing-artifact messages;
-do not call their presence proof of a deployed tools platform. TLS-S05 supplies the Lambda publisher,
-TLS-S10 the façade image/Deployment, and live L1 must exercise an authenticated `tools/list` against
-the deployed gateway, not only a mocked response.
+do not grant deploy authority to a developer laptop or agent. The shared provider runs separately
+through `shared-agentcore-tools-deploy.yml` on reviewed main under its own protected deployment role.
+The state owner first enables the dedicated CodeBuild project and scoped release role using approved
+private inputs and grants the release group access only in the selected existing Browser namespace.
+The protected environment supplies the exact existing backend key, bucket and reviewed Terraform
+variables; no live backend or repository bindings belong in git. A green default `mode=plan` build
+does not publish images or establish runtime evidence. On explicit apply, the workflow verifies
+Lambda's resolved image and the ready Browser Deployment and pod image ID against built digests.
+It records source/run/attempt plus hashes of the protected configuration and applied state, then
+writes the receipt only to the approved private state bucket under
+`codebuild/artifacts/shared-agentcore-tools/<run>-<attempt>.receipt.json`. Missing or mixed runtime
+images fail without a receipt; this is not live AC-04 acceptance. The coordinator observes applicable
+automatic releases first; if no compatible shared release exists, they explicitly dispatch
+`mode=apply`.
+Provider changes require a protected platform-target dispatch after the shared apply receipt; a
+combined provider/schema push defers its automatic platform apply rather than racing the provider.
+Changed interceptor, façade/reconciler, gateway, installed clients and Door then follow their own
+reviewed push or dispatch paths. The module’s `--tool-lambdas` stage accepts only a source-bound,
+applied receipt whose Lambda and Browser runtime images match the built digests; `--verify` requires
+passing protected SCN-8068-04 live-evaluation evidence. Neither replaces independent runtime readback.
+These receipts and private rollout bindings are supplied at the coordinator-owned deployment
+boundary; until then the stages fail closed. Administrator-only `--bootstrap-ci` remains separate.
+For `SCN-8068-04`, the protected dev evaluation needs an approved private component manifest
+(`ADP_TOOLS_RELEASE_MANIFEST_JSON`) and a private independent readback module named by
+`ADP_TOOLS_RELEASE_OBSERVER_MODULE`. It matches every selected component's workflow, source,
+run/attempt and deployed digest, checks the gateway and façade against the runner's pinned images,
+and reads the complete runtime set before and after the handoff. Missing bindings or changed images
+block the case; an isolated fixture cannot claim live acceptance. The coordinator provides the
+private observer under the selected protected identity and reviews compatibility; no live target
+addresses, receipts or credential material are committed. The test window remains unqualified
+until post-deploy independent reads and bounded evaluation pass.
+
+The protected shared apply retains the nineteen pre-retirement REST/Lambda/worker-policy addresses
+in the **same existing shared state** only when the private existing-installation retention switch
+is enabled with the original API parent, stage and full worker-role ARN keys. The switch defaults off;
+the plan/apply guard compares exact addresses and route bindings against the saved prior state, and
+rejects missing identities, creation, replacement or deletion. Every refreshed retained-resource
+drift is a stop condition even if the planned action is `no-op`; the state owner independently
+reconciles routing, authorization, trust and other retained changes before a new plan. The coordinator
+separately binds opt-in read-only API and worker-role refresh grants to the existing shared release identity,
+including tag readback scoped to the existing shared and retained Browser log groups;
+only the retained Browser Lambda receives the narrowly scoped update grant. Never change the existing backend key,
+remove addresses from state or add API-stage publication to resolve a failed plan. The retained Browser
+Lambda uses a refusal-only handler, and the three historical worker policies explicitly deny invocation
+of their retired REST routes without denying the supported gateway-to-façade path. The coordinator
+must verify cleanup of legacy sessions, then have the scoped state/bootstrap owner perform the
+one-time worker-policy Allow-to-Deny migration before ordinary shared apply; the shared release
+role must not receive worker-policy administration. The protected owner also verifies retained
+resource IDs, prior state lineage and independent REST refusal after applying. A passing local plan
+or unchanged identity in source is not evidence of that authorized migration or deployed acceptance.
 
 `platform/scripts/undeploy.sh --tools-only --dry-run` plans deletion from the dedicated tools state
 key `tools/platform/<env>.tfstate` and lists state-backed resources and the matching façade Deployment,

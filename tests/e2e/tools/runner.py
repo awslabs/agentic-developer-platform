@@ -12,6 +12,7 @@ import select
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +20,10 @@ from urllib.request import urlopen
 from uuid import UUID
 from xml.etree import ElementTree
 
+from modules.tools.scripts.reconcile_release import reconcile
+from modules.tools.scripts.release_journal import decision as journal_decision, load as load_journal, prerequisites
+from modules.tools.scripts.release_scope import operator_sequence
+from modules.tools.scripts.release_window import verify_window
 from tests.e2e.tools.access_integration import access_ac01, access_ac02, access_ac03
 from tests.e2e.tools.access_scenarios import ACCESS_LIVE_FIXTURE, access_verdict, run_access_fixture
 from tests.e2e.tools.scenarios import (
@@ -57,6 +62,10 @@ SCENARIOS = tuple(
     Scenario("SCN-8065-02", ("AC-02",), "access_ac02"),
     Scenario("SCN-8065-03", ("AC-03",), "access_ac03"),
     Scenario("SCN-8065-04", ("AC-04",), "access_live"),
+    Scenario("SCN-8068-01", ("AC-01",), "release_ac01"),
+    Scenario("SCN-8068-02", ("AC-02",), "release_ac02"),
+    Scenario("SCN-8068-03", ("AC-03",), "release_ac03"),
+    Scenario("SCN-8068-04", ("AC-04",), "release_ac04"),
 )
 FIXTURES = {fixture.identifier: fixture for fixture in LIFECYCLE_FIXTURES}
 
@@ -84,6 +93,19 @@ def private_access_bindings():
         module = importlib.import_module(module_name)
         return module.driver_factory, module.observer
     except (ImportError, AttributeError):
+        return None, None
+
+
+
+def private_release_bindings():
+    module_name = os.environ.get("ADP_TOOLS_RELEASE_OBSERVER_MODULE", "")
+    path = Path(os.environ.get("ADP_TOOLS_RELEASE_MANIFEST_FILE", "/nonexistent-private-release-manifest"))
+    if not (re.fullmatch(r"tests\.e2e\.tools\.private_release_[a-z0-9_]+", module_name)
+            and path.is_file() and path.stat().st_mode & 0o077 == 0):
+        return None, None
+    try:
+        return json.loads(path.read_text()), importlib.import_module(module_name).readback
+    except (ImportError, AttributeError, ValueError):
         return None, None
 
 
@@ -337,6 +359,104 @@ def contract_ac04(client, fixture, observer, *, live=False, clock=time.monotonic
     return "pass", "independent provider requests and cleanup confirmed", result
 
 
+def release_ac01(fixture):
+    """Test release selection against an isolated independent oracle, never a live claim."""
+    if not isinstance(fixture, dict):
+        return "blocked", "isolated release fixture unavailable", {}
+    source = fixture.get("source_revision")
+    run_id = fixture.get("run_id")
+    attempt = fixture.get("run_attempt")
+    if not (isinstance(source, str) and REVISION.fullmatch(source)
+            and type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0
+            and isinstance(fixture.get("paths"), list) and isinstance(fixture.get("expected_steps"), list)
+            and fixture.get("provider_request_count") == 0):
+        return "blocked", "source, run, attempt or independent provider counter unavailable", {}
+    steps = operator_sequence(fixture["paths"])
+    observations = {"source_revision": source, "run_id": run_id, "run_attempt": attempt,
+                    "provider_request_count": 0, "steps": steps, "evidence_type": "isolated-fixture",
+                    "cleanup": {"status": "not-required", "provider_termination": "not-started"}}
+    if fixture.get("mode") != "plan" or fixture.get("claimed_runtime") is True:
+        return "fail", "a plan or unresolved dispatch cannot prove deployed runtime", observations
+    if steps != fixture["expected_steps"]:
+        return "fail", "component or workflow selection differs from independent oracle", observations
+    if any(step["component"] == "shared Lambda and Browser" and step["trigger"] != "dispatch apply"
+           for step in steps):
+        return "fail", "shared provider must use explicit protected apply", observations
+    return "pass", "selected reviewed workflows; runtime was not claimed", observations
+
+
+def release_ac02(fixture):
+    """Reconcile isolated run and receipt snapshots without dispatching a workflow."""
+    if not isinstance(fixture, dict) or fixture.get("provider_request_count") != 0:
+        return "blocked", "independent provider counter or release fixture unavailable", {}
+    try:
+        ancestors = set(tuple(pair) for pair in fixture["ancestry"])
+        result = reconcile(operator_sequence(fixture["paths"]), fixture["source_revision"],
+                           fixture["main_revision"], fixture["manifest"], fixture["runs"],
+                           fixture["receipts"], lambda older, newer: older == newer or (older, newer) in ancestors,
+                           environment=fixture["environment"], account=fixture["account"])
+        decisions = [{key: decision.get(key) for key in ("component", "action", "source_revision",
+                                                         "run_id", "run_attempt")}
+                     for decision in result["decisions"]]
+    except (KeyError, TypeError, ValueError):
+        return "blocked", "observed run, receipt or main ancestry unavailable", {}
+    observations = {"source_revision": fixture["source_revision"],
+                    "main_revision": fixture["main_revision"], "decisions": decisions,
+                    "provider_request_count": 0, "evidence_type": "isolated-fixture",
+                    "cleanup": {"status": "not-required", "provider_termination": "not-started"}}
+    if decisions != fixture.get("expected_decisions") or any(
+            decision["action"] != "reuse" for decision in decisions):
+        return "fail", "unverified, duplicate or newer incompatible release was not safely reconciled", observations
+    return "pass", "compatible observed release receipts reused without dispatch", observations
+
+
+def release_ac03(fixture):
+    """Inspect an isolated saved attempt and independently matched resume receipt."""
+    if not isinstance(fixture, dict) or fixture.get("provider_request_count") != 0:
+        return "blocked", "isolated journal and independent provider counter unavailable", {}
+    try:
+        prerequisites(fixture["selected"], fixture["bindings"])
+        journal = load_journal(fixture["journal_path"])
+        stage = fixture["resume_stage"]
+        attempt = journal["stages"][stage]
+        if (journal["source"] != fixture["source_revision"]
+                or attempt != fixture["expected_attempt"]
+                or fixture["next_stage"] in journal["stages"]):
+            return "fail", "saved attempt or untouched next stage differs from independent oracle", {}
+        action = journal_decision(fixture["journal_path"], stage, bindings=fixture["bindings"],
+                                  resume=True, receipts_dir=fixture["receipts_dir"])
+        next_action = journal_decision(fixture["journal_path"], fixture["next_stage"],
+                                       bindings=fixture["bindings"], resume=True)
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        return "blocked", str(exc), {}
+    observations = {"source_revision": journal["source"], "run_id": attempt["run_id"],
+                    "run_attempt": attempt["run_attempt"], "resume_action": action,
+                    "next_action": next_action, "evidence_type": "isolated-fixture",
+                    "provider_request_count": 0,
+                    "cleanup": {"status": "not-required", "provider_termination": "not-started"}}
+    if action != "skip" or next_action != "run":
+        return "fail", "resume skipped an unverified stage or repeated a verified one", observations
+    return "pass", "only independently receipted stages can resume", observations
+
+
+
+def release_ac04(fixture, *, readback=None, source, account, gateway_image, facade_image, live=False):
+    if live and (not isinstance(fixture, dict) or readback is None):
+        return "blocked", "Coordinator: supply the approved private component manifest and authorized independent runtime observer", {}
+    if not live:
+        if not isinstance(fixture, dict) or fixture.get("provider_request_count") != 0:
+            return "blocked", "isolated component readbacks and zero-provider-call counter unavailable", {}
+        readback = lambda phase: fixture["readbacks"][phase]
+    try:
+        observations = verify_window(fixture, readback, source=source, account=account,
+                                     gateway_image=gateway_image, facade_image=facade_image)
+    except (KeyError, TypeError, ValueError) as exc:
+        return "fail", str(exc), {}
+    observations["evidence_type"] = "independent-runtime" if live else "isolated-fixture"
+    observations["provider_request_count"] = 0 if not live else None
+    return "pass", "selected runtime images remained pinned through evaluation handoff", observations
+
+
 def verify_gateway(url):
     if not url.startswith("https://"):
         raise ValueError("HTTPS gateway required")
@@ -369,7 +489,8 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
              scenarios=SCENARIOS, client_factory=MCPClient, fault_driver_factory=None,
              provider_observer=None, access_driver_factory=None, access_observer=None,
              integration_driver_factory=None, integration_observer=None, live=False,
-             contract_fixture=None, pinned_client_factory=None):
+             contract_fixture=None, pinned_client_factory=None, release_manifest=None, release_observer=None,
+             release_source_revision=None, release_account=None):
     if not IMAGE.fullmatch(facade_image) or not IMAGE.fullmatch(gateway_image) or not REVISION.fullmatch(gateway_revision):
         raise ValueError("verified gateway and façade images and expected revision required")
     report = {"evidence_schema": "workflow-evaluation/v1", "schema_version": 1,
@@ -384,6 +505,8 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
         try:
             selected = select_scenarios(pattern, scenarios)
             report["selected_scenario_ids"] = [case.identifier for case in selected]
+            if live and any(case.action in {"release_ac01", "release_ac02", "release_ac03"} for case in selected):
+                report["live_attestation"] = False
             if live and any(case.action == "access_live" for case in selected) and len(selected) != 1:
                 raise ValueError("SCN-8065-04 must run alone to preserve the $20 test-run bound; "
                                  "qualification must enumerate every repair case and run it separately")
@@ -394,6 +517,7 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                           ([(client_name, "contract") for client_name in CLIENTS] if case.action == "contract_ac04"
                            else [("cli", "contract")] if case.action in {"contract_ac01", "contract_ac02", "contract_ac03"}
                            else [("cli", "gateway")] if case.action == "access_live"
+                           else [("operator", "release")] if case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"}
                            else matrix_cells(case.identifier))]
         for case, client_name, tool in selected_cells:
             report["scenarios"].append({"scenario_id": case.identifier,
@@ -407,13 +531,45 @@ def evaluate(pattern, output, gateway_url, gateway_revision, gateway_image, faca
                 row = report["scenarios"][-1]
                 row.update({"issue_number": int(match[1]), "local_scenario_id": "SCN-" + match[2]})
                 row["tags"].insert(1, "@story " + match[1])
-        verify_gateway(gateway_url)
+        release_only = all(case.action in {"release_ac01", "release_ac02", "release_ac03", "release_ac04"} for case in selected)
+        if not release_only:
+            verify_gateway(gateway_url)
         reserved_cost_usd = 0
-        with client_factory(command) as client:
+        with nullcontext(None) if release_only else client_factory(command) as client:
             for (case, client_name, tool), row in zip(selected_cells, report["scenarios"]):
-                if client_name == "cli" and case.action != "contract_ac04":
+                if client is not None and client_name == "cli" and case.action != "contract_ac04":
                     row["client_version"] = client.version
                 try:
+                    if case.action in {"release_ac01", "release_ac02", "release_ac03"}:
+                        row["evidence_scope"] = "repository-integration"
+                        row["cleanup"] = {"status": "not-required", "provider_termination": "not-started"}
+                        if live:
+                            row["status"] = "blocked"
+                            row["reason"] = "isolated release fixture cannot establish deployed acceptance; run it without live mode"
+                            continue
+                        handler = {"release_ac01": release_ac01, "release_ac02": release_ac02,
+                                   "release_ac03": release_ac03}[case.action]
+                        row["status"], row["reason"], row["observations"] = handler(contract_fixture)
+                        continue
+                    if case.action == "release_ac04":
+                        row["cleanup"] = {"status": "not-required", "provider_termination": "not-started"}
+                        row["evidence_scope"] = "deployed-target" if live else "repository-integration"
+                        selected_manifest = release_manifest if live else contract_fixture
+                        row["status"], row["reason"], row["observations"] = release_ac04(
+                            selected_manifest, readback=release_observer if live else None,
+                            source=release_source_revision or gateway_revision,
+                            account=release_account or (selected_manifest or {}).get("account", ""),
+                            gateway_image=gateway_image, facade_image=facade_image, live=live)
+                        if live:
+                            if row["status"] != "pass":
+                                report["live_attestation"] = False
+                            else:
+                                report["release_source_revision"] = release_manifest["source_revision"]
+                                report["account"] = row["observations"]["account"]
+                                report["environment"] = "dev"
+                                report["github_run_id"] = int(os.environ.get("GITHUB_RUN_ID", "0"))
+                                report["github_run_attempt"] = int(os.environ.get("GITHUB_RUN_ATTEMPT", "0"))
+                        continue
                     if case.action in {"access_ac01", "access_ac02", "access_ac03"}:
                         row["cleanup"] = {"status": "not-run"}
                         row["evidence_scope"] = "repository-integration"
@@ -567,9 +723,13 @@ def main(argv=None):
         parser.error("output, gateway URL, revision and image digests are required for a live run")
     live = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and os.environ.get("GITHUB_REF") == "refs/heads/main"
     access_driver_factory, access_observer = private_access_bindings() if live else (None, None)
+    release_manifest, release_observer = private_release_bindings() if live else (None, None)
     passed = evaluate(args.scenario_filter, args.output, args.gateway_url, args.gateway_revision,
                       args.gateway_image, args.facade_image, command=["modules/gateway/cli/adp", "mcp"],
-                      access_driver_factory=access_driver_factory, access_observer=access_observer, live=live)
+                      access_driver_factory=access_driver_factory, access_observer=access_observer, live=live,
+                      release_manifest=release_manifest, release_observer=release_observer,
+                      release_source_revision=os.environ.get("SOURCE_REVISION"),
+                      release_account=os.environ.get("EXPECTED_ACCOUNT"))
     return 0 if passed else 1
 
 

@@ -1,0 +1,177 @@
+mock_provider "external" {
+  mock_data "external" { defaults = { result = { verified = "true" } } }
+}
+mock_provider "aws" {
+  mock_data "aws_caller_identity" { defaults = { account_id = "123456789012" } }
+  mock_data "aws_iam_openid_connect_provider" {
+    defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+  }
+  mock_data "aws_ssm_parameter" { defaults = { value = "mock" } }
+  mock_resource "aws_iam_role" { defaults = { arn = "arn:aws:iam::123456789012:role/test" } }
+  mock_resource "aws_iam_policy" { defaults = { arn = "arn:aws:iam::123456789012:policy/test" } }
+}
+
+variables {
+  name_prefix                     = "adp-test"
+  environment                     = "test"
+  aws_region                      = "us-east-1"
+  cluster_name                    = "adp-test-eks-cluster"
+  repository                      = "example/tools"
+  build_project_names             = ["adp-test-gateway-build"]
+  enable_shared_tools_deployment  = true
+  shared_tools_state_bucket       = "fictional-tools-state"
+  shared_tools_state_key          = "existing/tools/agentcore/release.tfstate"
+  shared_tools_resource_name      = "fictional-tools"
+  shared_tools_lambda_repository  = "fictional/shared-lambda"
+  shared_tools_browser_repository = "fictional/shared-browser"
+}
+
+run "release_uses_dedicated_subject_state_and_browser_group" {
+  command = plan
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  assert {
+    condition = (
+      jsondecode(aws_iam_role.shared_tools_deployment[0].assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:example/tools:environment:adp-shared-tools-deploy-test" &&
+      toset(aws_eks_access_entry.shared_tools_deployment[0].kubernetes_groups) == toset(["adp:shared-tools-release-test"])
+    )
+    error_message = "The provider release may assume only its own protected identity and namespace group."
+  }
+  assert {
+    condition = (
+      length([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement : statement if can(index(statement.Resource, "arn:aws:s3:::fictional-tools-state/existing/tools/agentcore/release.tfstate"))]) == 1 &&
+      length([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement : statement if statement.Resource == "arn:aws:s3:::fictional-tools-state/tools/platform/test.tfstate"]) == 0
+    )
+    error_message = "Provider state is independently bound; platform state must not be writable."
+  }
+  assert {
+    condition = alltrue([for permission in [
+      ["lambda:GetPolicy", "arn:aws:lambda:us-east-1:123456789012:function:fictional-tools-shared"],
+      ["iam:ListRolePolicies", "arn:aws:iam::123456789012:role/fictional-tools-shared-lambda"],
+      ["iam:ListAttachedRolePolicies", "arn:aws:iam::123456789012:role/fictional-tools-websearch-gateway"],
+      ["dynamodb:DescribeTimeToLive", "arn:aws:dynamodb:us-east-1:123456789012:table/fictional-tools-operations"],
+      ["events:ListTargetsByRule", "arn:aws:events:us-east-1:123456789012:rule/fictional-tools-interpreter-cleanup"],
+      ["logs:DescribeLogGroups", "*"],
+      ["logs:ListTagsForResource", "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fictional-tools-shared"],
+      ] : anytrue([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
+        contains(try(tolist(statement.Action), [statement.Action]), permission[0]) &&
+        contains(try(tolist(statement.Resource), [statement.Resource]), permission[1])
+    ])])
+    error_message = "Every configured provider resource must be refreshable under its bounded read grant."
+  }
+  assert {
+    condition = alltrue([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
+      !contains(try(tolist(statement.Action), [statement.Action]), "dynamodb:DeleteTable") ||
+      toset(statement.Resource) == toset([
+        "arn:aws:dynamodb:us-east-1:123456789012:table/fictional-tools-operations",
+        "arn:aws:dynamodb:us-east-1:123456789012:table/fictional-tools-browser-operations"
+      ])
+    ])
+    error_message = "Table writes may not reach any other existing resource."
+  }
+}
+
+run "wrong_or_missing_state_blocks_release_role" {
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  command = plan
+  variables { shared_tools_state_key = "tools/platform/test.tfstate" }
+  expect_failures = [aws_iam_role.shared_tools_deployment]
+}
+
+run "release_role_is_opt_in" {
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  command = plan
+  variables { enable_shared_tools_deployment = false }
+  assert {
+    condition     = length(aws_iam_role.shared_tools_deployment) == 0
+    error_message = "No provider release identity is created before coordinator approval."
+  }
+}
+
+run "dynamodb_lock_is_only_the_approved_table" {
+  command = plan
+  variables { shared_tools_lock_table = "fictional-existing-lock" }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  assert {
+    condition = (
+      jsondecode(aws_iam_role_policy.shared_tools_state_lock[0].policy).Statement[0].Resource == "arn:aws:dynamodb:us-east-1:123456789012:table/fictional-existing-lock" &&
+      toset(jsondecode(aws_iam_role_policy.shared_tools_state_lock[0].policy).Statement[0].Action) == toset([
+        "dynamodb:DescribeTable", "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"
+      ])
+    )
+    error_message = "DynamoDB locking may access only the selected existing backend table."
+  }
+}
+
+run "legacy_retention_readback_excludes_worker_policy_writes" {
+  command = plan
+  variables {
+    shared_tools_legacy_rest_api_id      = "fictionalapi"
+    shared_tools_legacy_worker_role_arns = ["arn:aws:iam::123456789012:role/fictional-worker"]
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "fictional-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E12345678" }
+  }
+  assert {
+    condition = (
+      anytrue([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
+        contains(try(tolist(statement.Resource), [statement.Resource]), "arn:aws:iam::123456789012:role/fictional-worker") &&
+      contains(try(tolist(statement.Action), [statement.Action]), "iam:GetRolePolicy")]) &&
+      !anytrue([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
+        contains(try(tolist(statement.Resource), [statement.Resource]), "arn:aws:iam::123456789012:role/fictional-worker") &&
+      contains(try(tolist(statement.Action), [statement.Action]), "iam:PutRolePolicy")])
+    )
+    error_message = "Historical worker role refresh must never grant worker-policy writes."
+  }
+  assert {
+    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
+      contains(try(tolist(statement.Resource), [statement.Resource]), "arn:aws:apigateway:us-east-1::/restapis/fictionalapi") &&
+    contains(try(tolist(statement.Action), [statement.Action]), "apigateway:GET")])
+    error_message = "Legacy API readback must be scoped to the exact existing REST API."
+  }
+  assert {
+    condition = (
+      toset(flatten([for statement in jsondecode(aws_iam_role_policy.shared_tools_deployment[0].policy).Statement :
+        tolist(statement.Resource) if try(statement.Action, "") == "logs:ListTagsForResource"
+        ])) == toset([
+        "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fictional-tools-shared",
+        "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fictional-tools-shared:*",
+        "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fictional-tools-browser",
+        "arn:aws:logs:us-east-1:123456789012:log-group:/aws/lambda/fictional-tools-browser:*",
+      ])
+    )
+    error_message = "Log tag refresh must be limited to the selected shared and retained Browser groups."
+  }
+}

@@ -103,7 +103,23 @@ jobs:
             [[ "$digest" == "$expected" ]]
           done
           printf 'GATEWAY_IMAGE=%s\nFACADE_IMAGE=%s\n' "$gateway_image" "$facade_image" >> "$GITHUB_ENV"
+      - name: Bind the approved private release window
+        if: inputs.scenario_filter == 'SCN-8068-04'
+        env:
+          PRIVATE_RELEASE_MANIFEST: ${{ secrets.ADP_TOOLS_RELEASE_MANIFEST_JSON }}
+          PRIVATE_RELEASE_OBSERVER: ${{ vars.ADP_TOOLS_RELEASE_OBSERVER_MODULE }}
+        run: |
+          set -euo pipefail
+          [[ -n "$PRIVATE_RELEASE_MANIFEST" && "$PRIVATE_RELEASE_OBSERVER" =~ ^tests\.e2e\.tools\.private_release_[a-z0-9_]+$ ]] || {
+            echo 'Coordinator: supply the approved private component manifest and independent readback module' >&2
+            exit 2
+          }
+          umask 077
+          receipt="$RUNNER_TEMP/tools-release-window.json"
+          printf '%s' "$PRIVATE_RELEASE_MANIFEST" > "$receipt"
+          printf 'ADP_TOOLS_RELEASE_MANIFEST_FILE=%s\nADP_TOOLS_RELEASE_OBSERVER_MODULE=%s\n' "$receipt" "$PRIVATE_RELEASE_OBSERVER" >> "$GITHUB_ENV"
       - name: Import the protected test user's refresh session
+        if: inputs.scenario_filter != 'SCN-8068-04'
         env:
           EVAL_REFRESH_TOKEN: ${{ secrets.TLS_EVAL_REFRESH_TOKEN }}
         run: |
@@ -128,6 +144,7 @@ jobs:
       - name: Remove owned test-user session
         if: always()
         run: |
+          rm -f "$RUNNER_TEMP/tools-release-window.json"
           if [ -d "$RUNNER_TEMP/tools-eval-home" ]; then
             rm -rf -- "$RUNNER_TEMP/tools-eval-home"
           fi

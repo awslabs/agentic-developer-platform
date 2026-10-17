@@ -68,3 +68,36 @@ run "production_never_gets_direct_push_role" {
     error_message = "Production remains dispatch-only; no direct tools RBAC is installed."
   }
 }
+
+run "shared_provider_may_update_only_precreated_browser_objects" {
+  command = plan
+  variables {
+    shared_tools_browser_namespace     = "fictional-agents"
+    shared_tools_browser_resource_name = "fictional-shared-tools"
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "123456789012", arn = "arn:aws:iam::123456789012:user/test-deployer" }
+  }
+  assert {
+    condition = (
+      kubernetes_role_v1.shared_tools_release[0].metadata[0].namespace == "fictional-agents" &&
+      kubernetes_role_binding_v1.shared_tools_release[0].subject[0].name == "adp:shared-tools-release-dev" &&
+      toset(flatten([for rule in kubernetes_role_v1.shared_tools_release[0].rule : rule.resources])) ==
+      toset(["deployments", "serviceaccounts", "networkpolicies", "pods"]) &&
+      alltrue([for rule in kubernetes_role_v1.shared_tools_release[0].rule :
+        contains(rule.resources, "pods") ? (
+          try(length(rule.resource_names), 0) == 0 && toset(rule.verbs) == toset(["get", "list"])
+        ) : (
+          toset(rule.resource_names) == toset(["fictional-shared-tools-browser"]) &&
+          contains(rule.verbs, "get") && contains(rule.verbs, "update") && contains(rule.verbs, "patch") &&
+          !contains(rule.verbs, "create") && !contains(rule.verbs, "delete") &&
+          !contains(rule.resource_names, "agent-warm-pool") &&
+          !contains(rule.resource_names, "agent-authority-worker-sa") &&
+          !contains(rule.resource_names, "default-deny-egress")
+        )
+      ])
+    )
+    error_message = "Only the approved Browser resources may be read or updated, never created or deleted."
+  }
+}

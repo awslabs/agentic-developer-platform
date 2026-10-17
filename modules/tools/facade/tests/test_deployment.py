@@ -58,9 +58,15 @@ def test_edge_and_sigv4_agent_routes_preserve_facade_paths():
 def test_shared_tools_stack_has_no_old_api_gateway_routes():
     stack = ROOT / "modules/tools/agentcore/infra"
     sources = "\n".join(path.read_text() for path in stack.glob("*.tf"))
-    assert 'resource "aws_api_gateway_resource"' not in sources
-    assert 'resource "aws_api_gateway_integration"' not in sources
-    assert 'POST/tools/' not in sources
+    retained = (stack / "retained-legacy.tf").read_text()
+    for route in ("browser", "code_interpreter", "websearch"):
+        assert f'resource "aws_api_gateway_resource" "{route}"' in retained
+        assert f'resource "aws_api_gateway_integration" "{route}"' in retained
+        policy = retained.split(f'resource "aws_iam_role_policy" "{route}_worker"', 1)[1].split("resource ", 1)[0]
+        assert 'Effect = "Deny", Action = "execute-api:Invoke"' in policy
+        assert 'Effect = "Allow"' not in policy
+    assert 'agentcore_tools.legacy_retired.lambda_handler' in retained
+    assert 'default     = false' in (stack / "retained-legacy-variables.tf").read_text()
     assert 'ADP_TOOLS_WORKER_ROLES' not in sources
     assert 'browser_route_execution_arn' not in sources
 

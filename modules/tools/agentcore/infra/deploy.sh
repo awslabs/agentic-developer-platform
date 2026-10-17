@@ -25,7 +25,8 @@ case "$mode" in
         image_vars+=("-var=$variable=${!env_name}")
       fi
     done
-    terraform -chdir="$infra_dir" plan -input=false -var-file="$vars_file" "${image_vars[@]}" -out="$plan_file"
+    terraform -chdir="$infra_dir" plan -input=false -var-file="$vars_file" "${image_vars[@]}" -out="$plan_file" >/dev/null
+    terraform -chdir="$infra_dir" show -json "$plan_file" | python3 "$infra_dir/retained_plan.py" /dev/stdin
     terraform -chdir="$infra_dir" show -json "$plan_file" | jq -e '[.resource_changes[]? | select(.change.actions | index("delete"))] | length == 0' >/dev/null || { echo "Plan deletes or replaces resources; stop for a reviewed migration" >&2; exit 2; }
     ;;
   apply)
@@ -35,9 +36,9 @@ case "$mode" in
     terraform -chdir="$infra_dir" show -json "$plan_file" | jq -e \
       --arg account "$expected_account" --arg region "$target_region" \
       '.variables.aws_account_id.value == $account and .variables.aws_region.value == $region' >/dev/null || { echo 'Saved plan differs from confirmed account or region' >&2; exit 2; }
+    terraform -chdir="$infra_dir" show -json "$plan_file" | python3 "$infra_dir/retained_plan.py" /dev/stdin
     terraform -chdir="$infra_dir" show -json "$plan_file" | jq -e '[.resource_changes[]? | select(.change.actions | index("delete"))] | length == 0' >/dev/null || { echo "Plan deletes or replaces resources; stop for a reviewed migration" >&2; exit 2; }
-    terraform -chdir="$infra_dir" apply -input=false "$plan_file"
-    terraform -chdir="$infra_dir" output
+    terraform -chdir="$infra_dir" apply -input=false "$plan_file" >/dev/null
     echo 'Infrastructure applied. Shared API owner must deploy the reviewed API configuration before this route is live.'
     ;;
   *) exit 2 ;;

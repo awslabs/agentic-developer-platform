@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - 'modules/tools/platform/infra/**'
+      - 'modules/tools/platform/schemas/**'
       - 'modules/tools/platform/scripts/**'
       - 'modules/tools/deploy.sh'
       - 'modules/tools/orchestrate.sh'
@@ -116,6 +117,13 @@ jobs:
           test "$(git rev-parse HEAD)" = "$ADP_SELECTED_SOURCE"
           git fetch --no-tags origin "$GITHUB_SHA"
           git merge-base --is-ancestor HEAD FETCH_HEAD
+      - name: Defer cross-component pushes until protected provider apply
+        if: github.event_name == 'push'
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          python3 modules/tools/scripts/release_scope.py --guard-platform-push --base "$PREVIOUS_SHA" --source "$GITHUB_SHA"
       - name: Assume environment-scoped deployment role
         uses: ./.github/actions/trusted-deployment
         with:

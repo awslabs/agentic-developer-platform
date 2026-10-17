@@ -1,0 +1,758 @@
+{
+  "version": 2,
+  "issue": 8068,
+  "updated_at": "2026-10-17T22:19:18.995Z",
+  "node_address": "adp-tools-access-repair-8063/epic-8063/foundation/release",
+  "flow_id": "5b378bef-98e2-4130-8ace-30a44612e249",
+  "plan": [
+    {
+      "id": "release-coverage",
+      "title": "Release every affected tools component through the right protected path",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4",
+        "AC-01-c3",
+        "AC-01-t5",
+        "AC-01-t6",
+        "AC-01-t7"
+      ],
+      "completed": 11,
+      "total": 11
+    },
+    {
+      "id": "safe-recovery",
+      "title": "Reuse verified releases and avoid duplicate or older deployments",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "honest-handoff",
+      "title": "Make missing inputs and interrupted releases safe to resume",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "AC-03-t5",
+        "AC-03-t6",
+        "AC-03-t7"
+      ],
+      "completed": 7,
+      "total": 8
+    },
+    {
+      "id": "stable-evaluation",
+      "title": "Evaluate only a pinned, independently verified runtime set",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Select affected releases for schema, bootstrap and provider changes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; implementation is unchanged by the prepared merge. Release-selection regressions passed.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "commits": [
+        "9362ef2"
+      ],
+      "started_at": "2026-10-17T20:42:53.341Z",
+      "finished_at": "2026-10-17T20:45:08.991Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; implementation is unchanged by the prepared merge. Release-selection regressions passed."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Provide scoped shared-provider bootstrap and protected private configuration",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no AWS operation performed.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "commits": [
+        "595f32d"
+      ],
+      "started_at": "2026-10-17T20:45:08.991Z",
+      "finished_at": "2026-10-17T20:53:39.526Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no AWS operation performed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect protected shared apply to the operator sequence",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; operator-sequence regressions passed on the prepared merge.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "commits": [
+        "7ab876d"
+      ],
+      "started_at": "2026-10-17T20:53:39.526Z",
+      "finished_at": "2026-10-17T21:09:11.479Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; operator-sequence regressions passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run SCN-8068-01 isolated trigger and plan-versus-apply assertions",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Offline release fixtures passed on the prepared merge; not live evidence.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "started_at": "2026-10-17T21:09:11.479Z",
+      "finished_at": "2026-10-17T21:09:11.479Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Offline release fixtures passed on the prepared merge; not live evidence."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject plan-only and omitted-schema release claims",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Negative release fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "started_at": "2026-10-17T21:09:11.479Z",
+      "finished_at": "2026-10-17T21:09:11.479Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Negative release fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reconcile observed automatic releases against compatible source and runtime receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/scripts/reconcile_release.py"
+      ],
+      "note": "Prior implementation preserved; offline reconciliation regressions passed. No Actions history was queried.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Reuse verified releases and avoid duplicate or older deployments"
+      },
+      "commits": [
+        "0559678",
+        "e88a823"
+      ],
+      "started_at": "2026-10-17T21:09:11.479Z",
+      "finished_at": "2026-10-17T21:16:29.260Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; offline reconciliation regressions passed. No Actions history was queried."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run SCN-8068-02 isolated compatible-automatic-release assertions",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Offline reuse fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Reuse verified releases and avoid duplicate or older deployments"
+      },
+      "started_at": "2026-10-17T21:16:29.260Z",
+      "finished_at": "2026-10-17T21:16:29.260Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Offline reuse fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject implicit downgrade after a newer main release",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Negative recovery fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Reuse verified releases and avoid duplicate or older deployments"
+      },
+      "started_at": "2026-10-17T21:16:29.260Z",
+      "finished_at": "2026-10-17T21:16:29.260Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Negative recovery fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Validate private prerequisites and persist resumable release progress",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/scripts/release_journal.py"
+      ],
+      "note": "Prior implementation preserved; journal and subprocess regressions passed on the prepared merge.",
+      "planStep": {
+        "id": "honest-handoff",
+        "title": "Make missing inputs and interrupted releases safe to resume"
+      },
+      "commits": [
+        "3d4a758",
+        "a1486e0",
+        "99cd867",
+        "1207ff3",
+        "5ed663f",
+        "e88a823",
+        "c0819af"
+      ],
+      "started_at": "2026-10-17T21:16:29.260Z",
+      "finished_at": "2026-10-17T21:27:09.289Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; journal and subprocess regressions passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run SCN-8068-03 interrupted-release and journal-resume assertions",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Offline interruption and saved-journal fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "honest-handoff",
+        "title": "Make missing inputs and interrupted releases safe to resume"
+      },
+      "commits": [
+        "a1486e0",
+        "99cd867",
+        "1207ff3",
+        "5ed663f"
+      ],
+      "started_at": "2026-10-17T21:27:09.289Z",
+      "finished_at": "2026-10-17T21:27:09.289Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Offline interruption and saved-journal fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Report missing private binding with the exact coordinator action",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Negative binding fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "honest-handoff",
+        "title": "Make missing inputs and interrupted releases safe to resume"
+      },
+      "commits": [
+        "a1486e0",
+        "99cd867",
+        "1207ff3",
+        "5ed663f"
+      ],
+      "started_at": "2026-10-17T21:27:09.289Z",
+      "finished_at": "2026-10-17T21:27:09.289Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Negative binding fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject partial receipts and resume only verified stages",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Partial-receipt fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "honest-handoff",
+        "title": "Make missing inputs and interrupted releases safe to resume"
+      },
+      "commits": [
+        "a1486e0",
+        "99cd867",
+        "1207ff3",
+        "5ed663f"
+      ],
+      "started_at": "2026-10-17T21:27:09.289Z",
+      "finished_at": "2026-10-17T21:27:09.289Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Partial-receipt fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Publish source, state, configuration and independent runtime-image receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved; offline receipt checks passed. No deployment or live receipt was produced.",
+      "planStep": {
+        "id": "stable-evaluation",
+        "title": "Evaluate only a pinned, independently verified runtime set"
+      },
+      "commits": [
+        "1abea4f"
+      ],
+      "started_at": "2026-10-17T21:27:09.289Z",
+      "finished_at": "2026-10-17T21:36:53.142Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; offline receipt checks passed. No deployment or live receipt was produced."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect component receipts to protected evaluation and the scenario runner",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/scripts/release_window.py",
+        "modules/tools/scripts/verify_release.py",
+        "tests/e2e/tools/runner.py"
+      ],
+      "note": "Prior implementation preserved; evaluation-window and runner regressions passed on the prepared merge.",
+      "planStep": {
+        "id": "stable-evaluation",
+        "title": "Evaluate only a pinned, independently verified runtime set"
+      },
+      "commits": [
+        "20b4890",
+        "17e1e9f",
+        "c0819af"
+      ],
+      "started_at": "2026-10-17T21:36:53.142Z",
+      "finished_at": "2026-10-17T21:45:20.229Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved; evaluation-window and runner regressions passed on the prepared merge."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local SCN-8068-04 mixed-runtime rejection fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_release_window.py"
+      ],
+      "note": "Mixed-runtime rejection fixtures passed on the prepared merge; fixture evidence is not deployed acceptance.",
+      "planStep": {
+        "id": "stable-evaluation",
+        "title": "Evaluate only a pinned, independently verified runtime set"
+      },
+      "started_at": "2026-10-17T21:45:20.229Z",
+      "finished_at": "2026-10-17T21:45:20.229Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Mixed-runtime rejection fixtures passed on the prepared merge; fixture evidence is not deployed acceptance."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify deployed SCN-8068-04 with independent runtime reads",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Coordinator/operations supplies approved private bindings and authority, performs scoped migration and bounded dev rollout, verifies retained IDs, and independently reads the live runtime set. No deployed acceptance was attempted in this batch.",
+      "planStep": {
+        "id": "stable-evaluation",
+        "title": "Evaluate only a pinned, independently verified runtime set"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Coordinator/operations supplies approved private bindings and authority, performs scoped migration and bounded dev rollout, verifies retained IDs, and independently reads the live runtime set. No deployed acceptance was attempted in this batch."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Check schema, provider and bootstrap release selection",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Release-selection checks passed on the prepared merge.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "started_at": "2026-10-17T20:45:08.991Z",
+      "finished_at": "2026-10-17T20:45:08.991Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Release-selection checks passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify protected bindings and scoped roles with fixtures and mock Terraform",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior completion retained. Python bootstrap fixtures passed; Terraform mock suites were not rerun in this batch.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "started_at": "2026-10-17T20:53:39.526Z",
+      "finished_at": "2026-10-17T20:53:39.526Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Python bootstrap fixtures passed; Terraform mock suites were not rerun in this batch."
+    },
+    {
+      "id": "AC-01-c3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Retain retired resources in existing state without restoring direct worker access",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/agentcore/infra/retained-legacy.tf",
+        "modules/tools/agentcore/infra/retained_plan.py",
+        "platform/automation-infra/shared-tools-deployment.tf"
+      ],
+      "note": "Prior implementation and cb2aa10b4 repair preserved. Retention regressions passed; authorized migration and live state readback remain coordinator-owned.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "commits": [
+        "3658e61",
+        "cb2aa10"
+      ],
+      "started_at": "2026-10-17T21:45:20.229Z",
+      "finished_at": "2026-10-17T21:55:15.846Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation and cb2aa10b4 repair preserved. Retention regressions passed; authorized migration and live state readback remain coordinator-owned."
+    },
+    {
+      "id": "AC-01-t5",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify same-state ownership and inert legacy routes with isolated fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_retained_legacy.py"
+      ],
+      "note": "Retained-resource fixtures passed on the prepared merge; no live state was read.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "started_at": "2026-10-17T21:55:15.846Z",
+      "finished_at": "2026-10-17T21:55:15.846Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Retained-resource fixtures passed on the prepared merge; no live state was read."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Execute pytest journal fixtures in platform CI",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        ".github/workflows/tools-platform-ci.yml"
+      ],
+      "note": "Hosted execution remains unverified and controller-owned. Both local platform unittest and pytest checks passed on the prepared merge; local results do not complete this hosted-CI task.",
+      "planStep": {
+        "id": "honest-handoff",
+        "title": "Make missing inputs and interrupted releases safe to resume"
+      },
+      "commits": [
+        "dec13aa"
+      ],
+      "started_at": "2026-10-17T21:36:53.142Z",
+      "finished_at": null,
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Hosted execution remains unverified and controller-owned. Both local platform unittest and pytest checks passed on the prepared merge; local results do not complete this hosted-CI task."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify protected provider receipt provenance and reject missing or changed runtime images",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Offline provider receipt regressions passed on the prepared merge. Prior scoped-RBAC evidence retained; Terraform was not rerun.",
+      "planStep": {
+        "id": "stable-evaluation",
+        "title": "Evaluate only a pinned, independently verified runtime set"
+      },
+      "started_at": "2026-10-17T21:36:53.142Z",
+      "finished_at": "2026-10-17T21:36:53.142Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Offline provider receipt regressions passed on the prepared merge. Prior scoped-RBAC evidence retained; Terraform was not rerun."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject mismatched manual-dispatch sources and newer verified runtime",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "tests/e2e/tools/test_release_8068.py"
+      ],
+      "note": "Pinned-source and no-downgrade fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "safe-recovery",
+        "title": "Reuse verified releases and avoid duplicate or older deployments"
+      },
+      "started_at": "2026-10-17T21:45:20.229Z",
+      "finished_at": "2026-10-17T21:45:20.229Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Pinned-source and no-downgrade fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t5",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject backend and private-configuration drift before journal resume",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Drift and receipt/manifest mismatch fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "honest-handoff",
+        "title": "Make missing inputs and interrupted releases safe to resume"
+      },
+      "started_at": "2026-10-17T21:45:20.229Z",
+      "finished_at": "2026-10-17T21:45:20.229Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Drift and receipt/manifest mismatch fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t6",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Exercise journal CLI with real environment mappings",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_release_journal.py"
+      ],
+      "note": "Subprocess journal lifecycle and drift checks passed on the prepared merge.",
+      "planStep": {
+        "id": "honest-handoff",
+        "title": "Make missing inputs and interrupted releases safe to resume"
+      },
+      "started_at": "2026-10-17T21:55:15.846Z",
+      "finished_at": "2026-10-17T21:55:15.846Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Subprocess journal lifecycle and drift checks passed on the prepared merge."
+    },
+    {
+      "id": "AC-03-t7",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run platform CI resume fixture with matching configuration fingerprint",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/tools/platform/tests/test_release_script.py"
+      ],
+      "note": "Platform resume fixtures passed locally on the prepared merge. Hosted verification remains tracked by AC-03-t4.",
+      "planStep": {
+        "id": "honest-handoff",
+        "title": "Make missing inputs and interrupted releases safe to resume"
+      },
+      "started_at": "2026-10-17T21:55:15.846Z",
+      "finished_at": "2026-10-17T21:55:15.846Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Platform resume fixtures passed locally on the prepared merge. Hosted verification remains tracked by AC-03-t4."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject wrong-account evaluation evidence through the real verifier CLI",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "tests/e2e/tools/test_release_window.py"
+      ],
+      "note": "Positive, wrong-account, and missing-account subprocess fixtures passed on the prepared merge.",
+      "planStep": {
+        "id": "stable-evaluation",
+        "title": "Evaluate only a pinned, independently verified runtime set"
+      },
+      "started_at": "2026-10-17T21:55:15.846Z",
+      "finished_at": "2026-10-17T21:55:15.846Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Positive, wrong-account, and missing-account subprocess fixtures passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t6",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject retained routing, authorization and trust drift in no-op plans",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "modules/tools/agentcore/tests/test_retained_legacy.py"
+      ],
+      "note": "Historical-attribute drift and plan-guard subprocess regressions passed on the prepared merge.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "started_at": "2026-10-17T22:01:46.481Z",
+      "finished_at": "2026-10-17T22:01:46.481Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Historical-attribute drift and plan-guard subprocess regressions passed on the prepared merge."
+    },
+    {
+      "id": "AC-01-t7",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Verify scoped log-tag refresh permissions without worker-policy writes",
+      "status": "done",
+      "covers": [
+        "AC-01-c3"
+      ],
+      "files": [
+        "platform/automation-infra/tests/shared_tools_deployment.tftest.hcl"
+      ],
+      "note": "Prior completion at cb2aa10b4 retained; this unchanged Terraform suite was not rerun in the merge-only batch.",
+      "planStep": {
+        "id": "release-coverage",
+        "title": "Release every affected tools component through the right protected path"
+      },
+      "started_at": "2026-10-17T22:01:46.481Z",
+      "finished_at": "2026-10-17T22:01:46.481Z",
+      "run_id": "orch:9b0387b5-993e-513b-9aac-5d2b158a572f",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion at cb2aa10b4 retained; this unchanged Terraform suite was not rerun in the merge-only batch."
+    }
+  ]
+}

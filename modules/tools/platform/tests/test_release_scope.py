@@ -1,0 +1,51 @@
+import runpy
+import unittest
+from pathlib import Path
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[4]
+WORKFLOWS = ROOT / ".github/workflows"
+release_scope = runpy.run_path(str(ROOT / "modules/tools/scripts/release_scope.py"))["release_scope"]
+
+
+def workflow(name):
+    return yaml.load((WORKFLOWS / name).read_text(), Loader=yaml.BaseLoader)
+
+
+class ReleaseScopeTests(unittest.TestCase):
+    def test_schema_only_change_triggers_protected_apply_and_ci(self):
+        scope = release_scope(["modules/tools/platform/schemas/github.yaml"])
+        self.assertEqual(scope, [{"component": "platform targets", "workflow": "tools-platform-deploy.yml",
+                                  "trigger": "push apply"}])
+        for name, event in (("tools-platform-deploy.yml", "push"), ("tools-platform-ci.yml", "pull_request")):
+            self.assertIn("modules/tools/platform/schemas/**", workflow(name)["on"][event]["paths"])
+        apply = workflow("tools-platform-deploy.yml")["jobs"]["release"]["steps"]
+        self.assertTrue(any("bash modules/tools/deploy.sh --infra --targets" in step.get("run", "")
+                            for step in apply))
+
+    def test_provider_and_bootstrap_changes_do_not_claim_automatic_apply(self):
+        scope = release_scope(["modules/tools/platform/bootstrap/main.tf",
+                               "modules/tools/agentcore/agentcore_tools/handler.py"])
+        self.assertEqual([item["trigger"] for item in scope],
+                         ["protected bootstrap prerequisite", "dispatch apply"])
+        self.assertIsNone(scope[0]["workflow"])
+        shared = workflow("shared-agentcore-tools-deploy.yml")["on"]
+        self.assertNotIn("push", shared)
+        self.assertEqual(shared["workflow_dispatch"]["inputs"]["mode"]["default"], "plan")
+        self.assertIn("modules/tools/platform/bootstrap/**",
+                      workflow("tools-platform-ci.yml")["on"]["pull_request"]["paths"])
+
+    def test_change_selection_uses_real_workflows_and_rejects_traversal(self):
+        targets = release_scope(["modules/tools/facade/handler.py", "modules/gateway/cli/client.py",
+                                 "modules/agent-context/door.py", "modules/tools/facade/handler.py"])
+        self.assertEqual([item["workflow"] for item in targets],
+                         ["tools-facade-deploy.yml", "gateway-deploy.yml", "agent-context-deploy.yml"])
+        self.assertEqual(targets[-1]["trigger"], "dispatch")
+        with self.assertRaises(ValueError):
+            release_scope(["modules/tools/platform/infra/../../secrets"])
+
+
+if __name__ == "__main__":
+    unittest.main()

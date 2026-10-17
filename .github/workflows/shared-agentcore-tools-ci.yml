@@ -58,7 +58,7 @@ jobs:
         run: python -m compileall -q modules/tools/agentcore/agentcore_tools
       - uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: '1.9.8'
+          terraform_version: '1.14.6'
       - name: Validate isolated infrastructure with mock providers
         working-directory: modules/tools/agentcore/infra
         run: |

@@ -218,6 +218,8 @@ else:
             "ADP_DEFINITION_REVISION": "b" * 40,
             "ADP_CORRELATION": "c" * 64,
             "GITHUB_ACTIONS": "true",
+            "GITHUB_RUN_ID": "18",
+            "GITHUB_RUN_ATTEMPT": "2",
             "GITHUB_REF": "refs/heads/main",
             "GITHUB_WORKFLOW": "Deploy tools platform",
             "GITHUB_EVENT_NAME": "push",
@@ -437,21 +439,46 @@ else:
         command = ["bash", str(SCRIPT), "--infra"]
         first = subprocess.run(command, env=self.env, cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(first.returncode, 0, first.stderr)
-        self.assertEqual(json.loads(state.read_text())["completed"], ["infra"])
+        recorded = json.loads(state.read_text())
+        self.assertEqual(recorded["stages"]["infra"],
+                         {"status": "command-succeeded", "run_id": 18, "run_attempt": 2})
         self.assertEqual(self.tf_log.read_text().count(" apply "), 1)
         resume = subprocess.run([*command, "--resume"], env=self.env, cwd=ROOT,
                                 capture_output=True, text=True)
+        self.assertNotEqual(resume.returncode, 0)
+        self.assertIn("Coordinator: independently verify infra", resume.stderr)
+        self.assertEqual(json.loads(state.read_text()), recorded)
+        receipt_dir = self.directory / "stage-receipts"
+        receipt_dir.mkdir()
+        (receipt_dir / "infra.json").write_text(json.dumps({
+            "stage": "infra", "source_revision": self.env["ADP_SOURCE_REVISION"],
+            "account": ACCOUNT, "region": "us-east-1", "environment": "dev",
+            "run_id": 18, "run_attempt": 2, "mode": "apply",
+            "bindings_sha256": recorded["bindings_sha256"],
+            "evidence_type": "independent-runtime",
+            "expected_runtime": {"gateway": "sha256:" + "a" * 64},
+            "observed_runtime": {"gateway": "sha256:" + "a" * 64}}))
+        (receipt_dir / "infra.json").chmod(0o600)
+        (receipt_dir / "manifest.json").write_text(json.dumps({
+            "source_revision": self.env["ADP_SOURCE_REVISION"], "account": ACCOUNT,
+            "region": "us-east-1", "environment": "dev",
+            "bindings_sha256": recorded["bindings_sha256"],
+            "stages": {"infra": {"gateway": "sha256:" + "a" * 64}}}))
+        (receipt_dir / "manifest.json").chmod(0o600)
+        self.env["ADP_TOOLS_STAGE_RECEIPTS_DIR"] = str(receipt_dir)
+        resume = subprocess.run([*command, "--resume"], env=self.env, cwd=ROOT,
+                                capture_output=True, text=True)
         self.assertEqual(resume.returncode, 0, resume.stderr)
-        self.assertIn("Resuming: infra already complete", resume.stdout)
+        self.assertIn("Resuming: infra independently verified", resume.stdout)
         self.assertEqual(self.tf_log.read_text().count(" apply "), 1)
         rerun = subprocess.run(command, env=self.env, cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual(rerun.returncode, 0, rerun.stderr)
-        self.assertEqual(self.tf_log.read_text().count(" apply "), 2)
+        self.assertNotEqual(rerun.returncode, 0)
+        self.assertEqual(self.tf_log.read_text().count(" apply "), 1)
         self.env["ADP_TOOLS_ENVIRONMENT"] = "prod"
         mismatch = subprocess.run([*command, "--resume"], env=self.env, cwd=ROOT,
                                   capture_output=True, text=True)
         self.assertNotEqual(mismatch.returncode, 0)
-        self.assertIn("different target", mismatch.stderr)
+        self.assertIn("private tools state or configuration changed", mismatch.stderr)
 
     def test_no_change_plan_does_not_reapply_infrastructure(self):
         self.env["ADP_TOOLS_DEPLOY_STATE_FILE"] = str(self.directory / "deploy-state.json")
@@ -461,7 +488,8 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("0 to add, 0 to change, 0 to destroy", result.stdout)
         self.assertNotIn(" apply ", self.tf_log.read_text())
-        self.assertEqual(json.loads((self.directory / "deploy-state.json").read_text())["completed"], ["infra"])
+        self.assertEqual(json.loads((self.directory / "deploy-state.json").read_text())["stages"]["infra"]["status"],
+                         "command-succeeded")
 
     def test_stage_plan_never_applies_or_writes_state(self):
         self.env["ADP_TOOLS_DEPLOY_STATE_FILE"] = str(self.directory / "deploy-state.json")
@@ -492,7 +520,7 @@ else:
     def test_tools_only_launch_uses_shared_script_and_rejects_conflicting_scopes(self):
         launcher = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         self.assertIn('--tools-only) TOOLS_ONLY=true', launcher)
-        self.assertIn('"$AGENT_CONTEXT_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY"', launcher)
+        self.assertIn('"$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY"', launcher)
         self.assertIn('exec bash "$ROOT_DIR/modules/tools/deploy.sh" "${args[@]}"', launcher)
         help_result = subprocess.run(["bash", str(ROOT / "platform/scripts/deploy-all.sh"), "--help"],
                                      env=self.env, cwd=ROOT, capture_output=True, text=True)

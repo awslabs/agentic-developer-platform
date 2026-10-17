@@ -23,6 +23,7 @@ for argument in "$@"; do
   esac
 done
 if [[ ${#selected[@]} -eq 0 ]]; then selected=("${stages[@]}"); fi
+python3 "$root/modules/tools/scripts/release_journal.py" prerequisites "$plan" "${selected[@]}"
 : "${ADP_TOOLS_ACCOUNT_ID:?Set the confirmed target account}"
 : "${ADP_TOOLS_AWS_REGION:?Set the approved region}"
 : "${ADP_TOOLS_ENVIRONMENT:?Set dev or prod}"
@@ -60,12 +61,36 @@ for stage in "${selected[@]}"; do
   fi
 done
 
+if [[ "$plan" == false ]]; then
+  for requested in "${selected[@]}"; do
+    if [[ "$requested" == tool-lambdas ]]; then
+      [[ -f "${ADP_SHARED_TOOLS_RELEASE_RECEIPT_FILE:-}" ]] || { echo 'Coordinator: run protected shared-agentcore-tools-deploy.yml with mode=apply and supply its independent runtime receipt' >&2; exit 2; }
+      python3 "$root/modules/tools/scripts/verify_release.py" shared "$ADP_SHARED_TOOLS_RELEASE_RECEIPT_FILE" "$ADP_SOURCE_REVISION" "$ADP_TOOLS_ENVIRONMENT" "$account"
+    fi
+  done
+fi
+
 if [[ "$plan" == true ]]; then
   for stage in "${stages[@]}"; do
     for requested in "${selected[@]}"; do
       [[ "$stage" != "$requested" ]] || echo "Plan: $stage"
     done
   done
+  if [[ -n "${ADP_TOOLS_RELEASE_BASE_SHA:-}" ]]; then
+    [[ "${ADP_SOURCE_REVISION:-}" =~ ^[a-f0-9]{40}$ ]] || { echo 'Reviewed tools source required for release scope' >&2; exit 2; }
+    python3 "$root/modules/tools/scripts/release_scope.py" --base "$ADP_TOOLS_RELEASE_BASE_SHA" --source "$ADP_SOURCE_REVISION"
+  fi
+  if [[ -n "${ADP_TOOLS_RELEASE_MANIFEST_FILE:-}${ADP_TOOLS_RELEASE_RECEIPTS_FILE:-}" ]]; then
+    [[ -n "${ADP_TOOLS_RELEASE_BASE_SHA:-}" && -f "${ADP_TOOLS_RELEASE_MANIFEST_FILE:-}" &&
+       -f "${ADP_TOOLS_RELEASE_RECEIPTS_FILE:-}" && -n "${ADP_TOOLS_REPOSITORY:-${GITHUB_REPOSITORY:-}}" ]] || {
+      echo 'Coordinator: supply the reviewed base, private component manifest, runtime receipts and repository before reconciliation' >&2
+      exit 2
+    }
+    python3 "$root/modules/tools/scripts/reconcile_release.py" --repo "${ADP_TOOLS_REPOSITORY:-$GITHUB_REPOSITORY}" \
+      --base "$ADP_TOOLS_RELEASE_BASE_SHA" --source "$ADP_SOURCE_REVISION" \
+      --manifest "$ADP_TOOLS_RELEASE_MANIFEST_FILE" --receipts "$ADP_TOOLS_RELEASE_RECEIPTS_FILE" \
+      --environment "$ADP_TOOLS_ENVIRONMENT" --account "$account"
+  fi
   exit 0
 fi
 
@@ -77,28 +102,20 @@ state=${ADP_TOOLS_DEPLOY_STATE_FILE:-"$root/.adp-tools-deploy-state.json"}
 exec {state_lock}>"${state}.lock"
 flock -n "$state_lock" || { echo "Another tools deployment holds this state lock" >&2; exit 2; }
 source_sha=$ADP_SOURCE_REVISION
-if [[ -f "$state" ]]; then
-  jq -e --arg account "$account" --arg region "$ADP_TOOLS_AWS_REGION" --arg environment "$ADP_TOOLS_ENVIRONMENT" \
-    '.account == $account and .region == $region and .environment == $environment and (.completed | type == "array")' "$state" >/dev/null || { echo 'Tools deploy state belongs to a different target' >&2; exit 2; }
-  previous_source=$(jq -r '.source' "$state")
-  if [[ "$previous_source" != "$source_sha" && "$resume" == true ]]; then
-    echo 'Cannot resume tools stages from a different source revision' >&2
-    exit 2
-  fi
-fi
-if [[ ! -f "$state" || "${previous_source:-}" != "$source_sha" ]]; then
-  jq -n --arg account "$account" --arg region "$ADP_TOOLS_AWS_REGION" --arg environment "$ADP_TOOLS_ENVIRONMENT" --arg source "$source_sha" \
-    '{account:$account,region:$region,environment:$environment,source:$source,completed:[]}' > "${state}.tmp"
-  mv "${state}.tmp" "$state"
-fi
+python3 "$root/modules/tools/scripts/release_journal.py" init "$state" "$account" \
+  "$ADP_TOOLS_AWS_REGION" "$ADP_TOOLS_ENVIRONMENT" "$source_sha" "$resume"
 for stage in "${stages[@]}"; do
   wanted=false
   for requested in "${selected[@]}"; do [[ "$stage" != "$requested" ]] || wanted=true; done
   [[ "$wanted" == true ]] || continue
-  if [[ "$resume" == true ]] && jq -e --arg stage "$stage" '.completed | index($stage) != null' "$state" >/dev/null; then
-    echo "Resuming: $stage already complete"
+  stage_action=$(python3 "$root/modules/tools/scripts/release_journal.py" decision "$state" "$stage" "$resume" \
+    "${ADP_TOOLS_STAGE_RECEIPTS_DIR:-}")
+  if [[ "$stage_action" == skip ]]; then
+    echo "Resuming: $stage independently verified"
     continue
   fi
+  python3 "$root/modules/tools/scripts/release_journal.py" start "$state" "$stage" \
+    "${GITHUB_RUN_ID:-}" "${GITHUB_RUN_ATTEMPT:-}"
   case "$stage" in
     infra)
       if [[ " ${selected[*]} " == *" targets "* ]]; then
@@ -109,10 +126,11 @@ for stage in "${stages[@]}"; do
       fi ;;
     targets) bash "$root/modules/tools/deploy.sh" --infra --targets ;;
     interceptor) bash "$root/modules/tools/deploy.sh" --interceptor ;;
-    tool-lambdas) echo 'Tool Lambda publication requires the TLS-S05 deployment artifact' >&2; exit 2 ;;
+    tool-lambdas) python3 "$root/modules/tools/scripts/verify_release.py" shared "$ADP_SHARED_TOOLS_RELEASE_RECEIPT_FILE" "$source_sha" "$ADP_TOOLS_ENVIRONMENT" "$account" ;;
     facade) bash "$root/modules/tools/facade/deploy.sh" ;;
-    verify) echo 'tools/list smoke requires a deployed authenticated MCP test client' >&2; exit 2 ;;
+    verify)
+      [[ -f "${ADP_TOOLS_EVAL_RECEIPT_FILE:-}" ]] || { echo 'Coordinator: run protected tools-live-evaluation.yml and supply SCN-8068-04 evidence' >&2; exit 2; }
+      python3 "$root/modules/tools/scripts/verify_release.py" evaluation "$ADP_TOOLS_EVAL_RECEIPT_FILE" "$source_sha" "$ADP_TOOLS_ENVIRONMENT" "$account" ;;
   esac
-  jq --arg stage "$stage" '.completed |= (. - [$stage] + [$stage])' "$state" > "${state}.tmp"
-  mv "${state}.tmp" "$state"
+  python3 "$root/modules/tools/scripts/release_journal.py" finish "$state" "$stage"
 done

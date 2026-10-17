@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'modules/tools/platform/infra/**'
+      - 'modules/tools/platform/schemas/**'
       - 'modules/tools/platform/bootstrap/**'
       - 'modules/tools/platform/scripts/**'
       - 'modules/tools/platform/tests/**'
@@ -37,8 +38,9 @@ jobs:
           python-version: '3.12'
       - name: Test PR planning boundaries
         run: |
-          python -m pip install PyYAML==6.0.3
+          python -m pip install pytest==9.0.3 PyYAML==6.0.3
           python -m unittest discover -s modules/tools/platform/tests -p 'test_*.py'
+          python -m pytest -q modules/tools/platform/tests
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.14.6'

@@ -64,6 +64,14 @@ class SharedStageWorkflowTests(unittest.TestCase):
             ci = yaml.load((WORKFLOWS / ci_name).read_text(), Loader=yaml.BaseLoader)
             self.assertIn("modules/tools/orchestrate.sh", ci["on"]["pull_request"]["paths"])
 
+    def test_platform_ci_executes_pytest_journal_cases_not_just_unittest_discovery(self):
+        workflow = yaml.load((WORKFLOWS / "tools-platform-ci.yml").read_text(), Loader=yaml.BaseLoader)
+        stage = next(step for step in workflow["jobs"]["plan"]["steps"]
+                     if step.get("name") == "Test PR planning boundaries")
+        self.assertIn("pytest==9.0.3", stage["run"])
+        self.assertIn("python -m unittest discover", stage["run"])
+        self.assertIn("python -m pytest -q modules/tools/platform/tests", stage["run"])
+
     def test_facade_passes_checked_identity_and_source_to_shared_stage(self):
         workflow = yaml.load((WORKFLOWS / "tools-facade-deploy.yml").read_text(), Loader=yaml.BaseLoader)
         job = workflow["jobs"]["deploy"]

@@ -47,6 +47,10 @@ jobs:
         run: |
           python -m tests.e2e.tools.runner --lint
           python -m pytest -q tests/e2e/tools
+      - name: Check protected shared-provider runtime receipts
+        run: |
+          python -m pytest -q modules/tools/agentcore/tests/test_shared_receipt.py modules/tools/agentcore/tests/test_deploy_script.py modules/tools/agentcore/tests/test_shared_release_bootstrap.py
+
       - name: Verify façade package
         if: steps.packages.outputs.facade == 'true'
         run: |

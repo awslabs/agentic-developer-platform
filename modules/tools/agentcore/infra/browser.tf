@@ -189,3 +189,5 @@ resource "kubernetes_network_policy" "browser" {
   }
 }
 output "browser_operations_table" { value = try(aws_dynamodb_table.browser[0].name, null) }
+output "browser_deployment_name" { value = try(kubernetes_deployment.browser[0].metadata[0].name, null) }
+output "browser_deployment_namespace" { value = try(kubernetes_deployment.browser[0].metadata[0].namespace, null) }
