@@ -21,7 +21,9 @@ resource "null_resource" "tools_release_namespace" {
     CMD
   }
 
-  depends_on = [module.eks]
+  # Keep first-install authorizer propagation upstream without making a scoped
+  # RBAC plan reconcile every addon, IRSA role and workload in the EKS module.
+  depends_on = [module.eks.access_entry_ready]
 }
 
 resource "kubernetes_role_v1" "tools_release" {
@@ -83,7 +85,7 @@ resource "kubernetes_role_v1" "tools_release" {
     verbs      = ["list"]
   }
 
-  depends_on = [module.eks, null_resource.tools_release_namespace]
+  depends_on = [module.eks.access_entry_ready, null_resource.tools_release_namespace]
 }
 
 resource "kubernetes_role_binding_v1" "tools_release" {

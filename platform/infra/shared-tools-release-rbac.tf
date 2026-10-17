@@ -47,7 +47,7 @@ resource "kubernetes_role_v1" "shared_tools_release" {
     resource_names = ["${var.shared_tools_browser_resource_name}-browser"]
     verbs          = ["get", "update", "patch"]
   }
-  depends_on = [module.eks]
+  depends_on = [module.eks.access_entry_ready]
 }
 
 resource "kubernetes_role_binding_v1" "shared_tools_release" {
@@ -92,7 +92,7 @@ resource "kubernetes_role_v1" "tools_browser_observer" {
     resources  = ["pods"]
     verbs      = ["list"]
   }
-  depends_on = [module.eks]
+  depends_on = [module.eks.access_entry_ready]
 }
 
 resource "kubernetes_role_binding_v1" "tools_browser_observer" {

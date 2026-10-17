@@ -95,6 +95,27 @@ UIDs before accepting their metadata. These reads do not grant secrets, logs, ex
 changes or workload mutation. The owner deploys these Terraform changes through the existing
 reviewed-plan procedure.
 
+The RBAC resources and namespace prerequisite depend on `module.eks.access_entry_ready`.
+That output retains the operator access entry, policy association and propagation wait needed
+on a fresh install. Depending on the entire EKS module also pulls unrelated addons, runtime
+roles and policies into a targeted RBAC plan. Use the canonical platform backend and preserve
+the current owner inputs, including explicit endpoint CIDRs and additional capacity subnets.
+Target all three Roles **and all three RoleBindings**. Review every remaining dependency change;
+operator access-entry metadata may still differ, and a scoped plan does not resolve other
+platform drift. Never delete state, disable refresh or ignore drift to force an empty dependency plan.
+
+After `terraform init -backend=false` in `platform/infra`, run
+`python3 tests/test_tools_release_plan_scope.py` to inspect a real targeted Terraform
+plan with mocked providers. The credential-free platform PR job runs this same assertion.
+The test verifies fresh-install access prerequisites and excludes unrelated EKS resources.
+It does not read or change a live backend.
+
+For legacy tools identities, inspect the EKS access entry and associated access policies as well
+as Kubernetes RBAC. Install the intended group and namespaced bindings, verify group-only
+authorization, then retire any superseded edit-policy association through its existing automation
+state owner. Protected acceptance must verify the actual identity after retirement; successful
+reads while a broader legacy policy remains do not prove the intended privilege boundary.
+
 The workflow writes manifest, selectors and kubeconfig privately under `RUNNER_TEMP`, persists the
 owned kubeconfig path through `GITHUB_ENV`, and removes all three files in its `always()` cleanup.
 The scenario skips refresh-session import. Successful observations are written separately to
