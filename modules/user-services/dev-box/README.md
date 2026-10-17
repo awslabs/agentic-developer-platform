@@ -178,7 +178,15 @@ synchronous refusal (`UnauthorizedOperation`, `InvalidParameter*`,
 `InsufficientInstanceCapacity`, `MissingParameter`) launched nothing: the
 operation becomes `failed` with `error_class = provider_refused:<Code>`, a
 `launch_refused` event is recorded and the box stays `requested` with observed
-state `unknown`, so the owner may release or replace it. Any other error or an
+state `unknown`, so the owner may release or replace it. A launch EC2 accepts
+and then ends itself — inventory shows `shutting-down`/`terminated`, or
+`stopped` with a `StateReason` other than `Client.UserInitiatedShutdown` (for
+example `Client.InvalidKMSKey.InvalidState`) — is `failed` the same way with
+`error_class = provider_refused:<StateReason.Code>` (or
+`instance_terminated_at_launch` without a code), a `launch_terminated` event,
+and the instance row recorded with its provider id and observed state so the
+release path only verifies the termination. `pending` and `running`
+observations are unchanged. Any other error or an
 empty inventory read is treated as a send that may have reached EC2: the
 controller stays `unknown` and re-sends RunInstances on later ticks **with the
 same token**, which EC2 de-duplicates for 24 h, for at most

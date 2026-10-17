@@ -39,21 +39,33 @@ class FakeEC2:
         self.visible = False
         self.calls = []
         self.lose_response = True
+        self.state = "running"
+        self.state_reason = None
+        self.terminated = []
 
     def run_instances(self, **kwargs):
         self.calls.append(kwargs)
         tags = kwargs["TagSpecifications"][0]["Tags"]
         self.instance = {
             "InstanceId": "i-owned-example", "ClientToken": kwargs["ClientToken"],
-            "Tags": tags, "State": {"Name": "running"}, "PrivateIpAddress": "10.4.0.3",
+            "Tags": tags, "State": {"Name": self.state}, "PrivateIpAddress": "10.4.0.3",
         }
+        if self.state_reason:
+            self.instance["StateReason"] = dict(self.state_reason)
         if self.lose_response:
             raise ConnectionError("the provider response was lost")
         return {"Instances": [self.instance]}
 
-    def describe_instances(self, *, Filters):
-        assert any(item["Name"] == "client-token" for item in Filters)
+    def describe_instances(self, **kwargs):
+        if "InstanceIds" in kwargs:
+            found = self.instance if self.instance and self.instance["InstanceId"] in kwargs["InstanceIds"] else None
+            return {"Reservations": [{"Instances": [found]}]} if found else {"Reservations": []}
+        assert any(item["Name"] == "client-token" for item in kwargs["Filters"])
         return {"Reservations": [{"Instances": [self.instance]}]} if self.visible and self.instance else {"Reservations": []}
+
+    def terminate_instances(self, **kwargs):
+        self.terminated.extend(kwargs["InstanceIds"])
+        self.instance["State"] = {"Name": "terminated"}
 
 
 @pytest_asyncio.fixture
@@ -444,6 +456,109 @@ async def test_release_stays_unresolved_while_launch_inventory_cannot_be_read(co
     release, failed_launch, box, _, events = await read_release(controller_database)
     assert release.status == "succeeded" and box.status == "released"
     assert failed_launch.provider_request_ref == "launch-absent:" + "a" * 64 and "launch_absent" in events
+
+
+KMS_REASON = {"Code": "Client.InvalidKMSKey.InvalidState", "Message": "The KMS key provided is in an incorrect state"}
+
+
+def launched_ec2(state, state_reason=None):
+    ec2 = FakeEC2()
+    ec2.lose_response = False
+    ec2.visible = True
+    ec2.state = state
+    ec2.state_reason = state_reason
+    return ec2
+
+
+@pytest.mark.parametrize("state, state_reason, error_class", [
+    ("terminated", KMS_REASON, "provider_refused:Client.InvalidKMSKey.InvalidState"),
+    ("shutting-down", KMS_REASON, "provider_refused:Client.InvalidKMSKey.InvalidState"),
+    ("terminated", None, "instance_terminated_at_launch"),
+    ("stopped", {"Code": "Server.InternalError", "Message": "internal error"}, "provider_refused:Server.InternalError"),
+])
+@pytest.mark.asyncio
+async def test_instance_ended_by_ec2_at_launch_fails_with_its_state_reason(controller_database, caplog, state, state_reason, error_class):
+    import logging
+
+    ec2 = launched_ec2(state, state_reason)
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    with caplog.at_level(logging.INFO, logger=MODULE.__name__):
+        assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    operation, box, events = await read_operation(controller_database)
+    async with controller_database() as session:
+        instance = await session.scalar(select(DevBoxInstance))
+    assert operation.status == "failed" and operation.error_class == error_class
+    assert operation.progress == "instance_observed" and operation.provider_request_ref == "i-owned-example"
+    assert instance.provider_instance_id == "i-owned-example" and instance.observed_state == state
+    assert instance.error_class == error_class and instance.readiness_class is None
+    assert box.status == "requested" and box.observed_state == state and box.desired_state == "running"
+    assert events == ["launch_terminated"]
+    line = next(record for record in caplog.records if "operation_id=operation" in record.getMessage())
+    assert line.levelno == logging.WARNING and "status=failed" in line.getMessage()
+    if state_reason:
+        assert f"provider_code={state_reason['Code']}" in line.getMessage() and state_reason["Message"] in line.getMessage()
+    # A failed operation is no longer claimable and the machine is never launched again.
+    assert not await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-two", launch)
+    assert len(ec2.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_pending_instance_keeps_waiting_until_it_runs(controller_database):
+    ec2 = launched_ec2("pending")
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    operation, box, events = await read_operation(controller_database)
+    async with controller_database() as session:
+        instance = await session.scalar(select(DevBoxInstance))
+    assert operation.status == "pending" and operation.progress == "instance_observed" and operation.error_class is None
+    assert instance.provider_instance_id == "i-owned-example" and instance.observed_state == "pending"
+    assert box.observed_state == "pending" and events == []
+    ec2.instance["State"] = {"Name": "running"}
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-two", launch)
+    operation, box, events = await read_operation(controller_database)
+    assert operation.status == "succeeded" and box.status == "running" and box.observed_state == "running"
+    assert len(ec2.calls) == 1 and events == []
+
+
+@pytest.mark.asyncio
+async def test_owner_initiated_stop_right_after_launch_is_not_a_launch_failure(controller_database):
+    ec2 = launched_ec2("stopped", {"Code": MODULE.USER_INITIATED_SHUTDOWN, "Message": "Client.UserInitiatedShutdown"})
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    operation, box, events = await read_operation(controller_database)
+    assert operation.status == "pending" and operation.error_class is None and events == []
+    assert box.observed_state == "stopped"
+
+
+@pytest.mark.asyncio
+async def test_release_after_ec2_terminated_the_launch_skips_the_already_terminated_machine(controller_database):
+    from controller import cleanup
+
+    ec2 = launched_ec2("terminated", KMS_REASON)
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    operation, _, _ = await read_operation(controller_database)
+    assert operation.status == "failed" and operation.provider_request_ref == "i-owned-example"
+    await admit_release(controller_database)
+    assert await cleanup.reconcile_release(controller_database, ec2, "release", "worker-two", launch)
+    release, failed_launch, box, instance, events = await read_release(controller_database)
+    assert release.status == "succeeded" and release.progress == "release_verified"
+    assert box.status == "released" and box.observed_state == "released"
+    assert ec2.terminated == [] and len(ec2.calls) == 1
+    assert instance.provider_instance_id == "i-owned-example" and instance.observed_state == "terminated"
+    assert failed_launch.provider_request_ref == "i-owned-example"
+    assert events == ["launch_terminated", "instance_terminated", "release_verified"]
+    # A machine EC2 has already forgotten is handled the same way.
+    async with controller_database() as session:
+        await session.execute(DevBoxOperation.__table__.update().where(DevBoxOperation.id == "release").values(status="pending", progress="admitted"))
+        box = await session.get(DevBox, "box")
+        box.status = "requested"
+        box.observed_state = "terminated"
+        await session.commit()
+    ec2.instance = None
+    assert await cleanup.reconcile_release(controller_database, ec2, "release", "worker-three", launch)
+    release, _, box, _, _ = await read_release(controller_database)
+    assert release.status == "succeeded" and box.status == "released" and ec2.terminated == []
 
 
 @pytest.mark.asyncio

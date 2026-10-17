@@ -38,6 +38,8 @@ PROVIDER_REFUSAL_CODES = frozenset({
     "InsufficientInstanceCapacity", "MissingParameter",
 })
 PROVIDER_REFUSAL_PREFIXES = ("InvalidParameter", "Unsupported", "InvalidAMIID")
+# EC2 StateReason code for a stop the owner asked for; any other reason on a machine that never ran is a launch failure.
+USER_INITIATED_SHUTDOWN = "Client.UserInitiatedShutdown"
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,23 @@ def provider_refusal(error):
     return None
 
 
+def launch_termination(observed):
+    """Return (code, message) when EC2 ended the machine at launch (e.g. Client.InvalidKMSKey.InvalidState), else None.
+
+    #8037: RunInstances can succeed and EC2 still terminate the instance seconds later; the inventory then shows
+    `shutting-down`/`terminated` (or `stopped` with a non-owner StateReason) forever, which must not be mistaken for
+    "observed, not running yet".
+    """
+    state = observed.get("State", {}).get("Name")
+    reason = observed.get("StateReason") or {}
+    code, message = reason.get("Code"), reason.get("Message")
+    if state in ("terminated", "shutting-down"):
+        return code, message
+    if state == "stopped" and code and code != USER_INITIATED_SHUTDOWN:
+        return code, message
+    return None
+
+
 def launch_window_open(operation, retries, now):
     """True while re-sending RunInstances with operation.provider_token is both allowed and still idempotent."""
     created = operation.created_at.replace(tzinfo=UTC) if operation.created_at.tzinfo is None else operation.created_at
@@ -117,14 +136,14 @@ def record_event(db, operation, event_type):
     ))
 
 
-def log_outcome(operation, *, launched=False, provider_code=None):
+def log_outcome(operation, *, launched=False, provider_code=None, provider_message=None):
     """One structured line per tick that changed an operation, for the controller pod log."""
     logger.log(
         logging.WARNING if operation.status == "failed" else logging.INFO,
         "dev-box operation reconciled operation_id=%s box_id=%s action=%s launched=%s status=%s progress=%s "
-        "error_class=%s provider_code=%s retries=%s",
+        "error_class=%s provider_code=%s provider_message=%r retries=%s",
         operation.id, operation.box_id, operation.action, launched, operation.status, operation.progress,
-        operation.error_class, provider_code, operation.retries,
+        operation.error_class, provider_code, (provider_message or "")[:200] or None, operation.retries,
     )
 
 
@@ -243,6 +262,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
     except (OSError, BotoCoreError, ClientError):
         error = "provider_unknown"
 
+    terminated = launch_termination(observed) if observed and not error else None
     if observed and observed["State"]["Name"] == "running" and not error:
         error = await workspace(session_factory, ec2, operation_id, worker_id, claimed, observed, launch_template)
 
@@ -285,7 +305,15 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
                     current.status = "succeeded"
                     current_box.status = "running"
                 current_instance.readiness_class = "machine_ssm_online" if ssm_online else "machine_running"
-        if refused and not eligibility:
+        if terminated and not eligibility:
+            # EC2 accepted the launch and then ended the machine itself; the owner may release or replace.
+            code, _ = terminated
+            current.status = "failed"
+            current.error_class = f"provider_refused:{code}"[:64] if code else "instance_terminated_at_launch"
+            current_instance.error_class = current.error_class
+            current_instance.readiness_class = None
+            record_event(db, current, "launch_terminated")
+        elif refused and not eligibility:
             # EC2 rejected the request synchronously: nothing launched, so the owner may release or replace.
             current.status = "failed"
             current.error_class = f"provider_refused:{refused}"[:64]
@@ -302,6 +330,10 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             current.error_class = error or "launch_not_observed"
         current.lease_owner = None
         current.lease_expires_at = None
-        log_outcome(current, launched=launched, provider_code=refused)
+        log_outcome(
+            current, launched=launched,
+            provider_code=refused or (terminated and not eligibility and terminated[0]) or None,
+            provider_message=terminated[1] if terminated and not eligibility else None,
+        )
         await db.commit()
     return True
