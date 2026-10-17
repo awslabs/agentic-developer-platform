@@ -184,7 +184,10 @@ for (const readers of [1, 5]) {
       for (let sample = reader + 1; sample <= 20; sample += readers) {
         for (const operation of ['list', 'graph'] as const) {
           if (stopped || Date.now() >= deadline) return samples;
-          samples.push(await navigate(browser, operation, reader, sample));
+          const attempt = await navigate(browser, operation, reader, sample);
+          // Preserve completed samples if a runtime guard interrupts the suite.
+          appendFileSync(join(captureDir, `browser-${readers}.jsonl`), JSON.stringify(attempt) + '\n', { mode: 0o600 });
+          samples.push(attempt);
         }
       }
       return samples;

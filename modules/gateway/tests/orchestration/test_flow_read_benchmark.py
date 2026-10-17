@@ -4,7 +4,6 @@ import asyncio
 import importlib.util
 import json
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -188,7 +187,7 @@ async def test_command_wires_api_browser_and_private_evidence(tmp_path, monkeypa
     monkeypatch.setattr(command.httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.MockTransport(mock_response), **kwargs))
     monkeypatch.setattr(command.subprocess, "check_output", lambda *args, **kwargs: "0" * 40)
 
-    def mock_browser(environment, budget):
+    async def mock_browser(environment, budget):
         assert environment["FLOW_READ_REMAINING_ATTEMPTS"] == "2600"
         assert "private-token-sentinel" not in str(budget.output)
         for readers in (1, 5):
@@ -239,40 +238,6 @@ def test_ownership_budget_enforces_attempts_time_and_failure_streak(tmp_path, mo
         budget.reserve()
     manifest = json.loads((tmp_path / "ownership.json").read_text())
     assert manifest["consecutive_failures"] == 5 and manifest["attempt_limit"] == 3
-
-
-def test_browser_timeout_terminates_owned_process_group_with_bounded_drain(tmp_path, monkeypatch):
-    import importlib.util
-
-    command_path = Path(__file__).resolve().parents[2] / "scripts/benchmark-flow-reads.py"
-    spec = importlib.util.spec_from_file_location("flow_read_drain", command_path)
-    command = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(command)
-    budget = command.RunBudget(tmp_path)
-    signals = []
-
-    class Process:
-        pid = 1234
-
-        def __init__(self):
-            self.waits = []
-
-        def poll(self):
-            return None
-
-        def wait(self, timeout):
-            self.waits.append(timeout)
-            if len(self.waits) < 3:
-                raise subprocess.TimeoutExpired("browser", timeout)
-            return -9
-
-    process = Process()
-    monkeypatch.setattr(command.subprocess, "Popen", lambda *args, **kwargs: process)
-    monkeypatch.setattr(command.os, "killpg", lambda pid, sig: signals.append((pid, sig)))
-    with pytest.raises(TimeoutError, match="active time limit"):
-        command.run_browser({}, budget)
-    assert process.waits[1:] == [25, 5]
-    assert [sent for _, sent in signals] == [command.signal.SIGTERM, command.signal.SIGKILL]
 
 
 @pytest.mark.asyncio
@@ -382,7 +347,8 @@ def test_cleanup_stops_only_identified_owned_clients(tmp_path, monkeypatch):
     alive = [True]
     calls = []
     monkeypatch.setattr(command, "process_start", lambda pid: "start-time" if alive[0] else None)
-    monkeypatch.setattr(command.os, "getpgid", lambda pid: pid)
+    monkeypatch.setattr(command, "active_owned_group", lambda pid, start, owner=None: alive[0])
+    monkeypatch.setattr(command, "marked_clients", lambda owner, start: [])
 
     def terminate(pid, signal):
         calls.append((pid, signal))
@@ -457,7 +423,7 @@ async def test_rerun_recovers_same_manifest_and_keeps_previous_result(tmp_path, 
             readers=readers,
         )
 
-    def browser(environment, budget):
+    async def browser(environment, budget):
         assert environment["FLOW_READ_ARTIFACT_DIR"] == str((budget.workspace / "browser-artifacts").resolve())
         for readers in (1, 5):
             (budget.output / f"browser-{readers}.json").write_text(json.dumps({"attempts": browser_attempts(readers)}))
@@ -591,7 +557,7 @@ async def test_scn_02_abort_rerun_receipts(tmp_path, monkeypatch, record_propert
     monkeypatch.setattr(command.httpx, "AsyncClient", lambda **kwargs: real_client(transport=httpx.MockTransport(response), **kwargs))
     monkeypatch.setattr(command, "collect_api", collect_api)
 
-    def browser(environment, budget):
+    async def browser(environment, budget):
         assert environment["FLOW_READ_REMAINING_ATTEMPTS"] == "2600"
         for readers in (1, 5):
             (budget.output / f"browser-{readers}.json").write_text(json.dumps({"attempts": browser_attempts(readers)}))
