@@ -21,7 +21,7 @@ from tests.orchestration.test_shared_amendment_postgres import session  # noqa: 
 
 @pytest.mark.parametrize("hops", [1, 10, 30])
 @pytest.mark.parametrize("corruption", [None, "foreign_receipt", "missing_plan", "bad_hash"])
-async def test_policy_history_reads_are_bounded_and_match_authority(session, approval, hops, corruption):  # noqa: F811
+async def test_policy_history_reads_are_bounded_and_match_authority(session, approval, hops, corruption, monkeypatch):  # noqa: F811
     compiled = await compile_proposal(session, valid_proposal(execution_policy=_policy()), approval)
     base = await session.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == compiled.flow_id))
     policy = base.plan_document["execution_policy"]
@@ -80,6 +80,16 @@ async def test_policy_history_reads_are_bounded_and_match_authority(session, app
         base.plan_hash = "0" * 64
     await session.commit()
     authoritative = await load_in_force_policy(session, org_id=approval.org_id, flow_id=compiled.flow_id)
+    import src.orchestration.shared_budget as shared_budget
+
+    hash_calls = []
+    original_hash = shared_budget.accepted_document_hash
+
+    def counted_hash(document):
+        hash_calls.append(id(document))
+        return original_hash(document)
+
+    monkeypatch.setattr(shared_budget, "accepted_document_hash", counted_hash)
     statements, stop = statement_recorder(session)
     try:
         displayed = await load_in_force_policy(
@@ -91,6 +101,7 @@ async def test_policy_history_reads_are_bounded_and_match_authority(session, app
     finally:
         stop()
     assert len(statements) <= 10, statements
+    assert len(hash_calls) <= hops + 2, "Each historical plan must be hashed at most once per display snapshot, plus the receipt check"
     assert displayed.refusal == authoritative.refusal
     assert displayed.policy.model_dump(mode="json") == authoritative.policy.model_dump(mode="json")
     assert displayed.policy._shared_budget_decision_id == authoritative.policy._shared_budget_decision_id

@@ -7,7 +7,7 @@ Ordinary replacement/append plans still invalidate old execution authority.
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 
 from sqlalchemy import select
@@ -28,6 +28,31 @@ class _LineageLookups:
     receipts: dict
     nodes: dict
     flow_slugs: dict
+    # These lookups live only inside one read-only display snapshot. Admission
+    # never uses them; the ORM documents are not changed during that snapshot.
+    _document_hashes: dict = field(default_factory=dict)
+    _graph_indexes: dict = field(default_factory=dict)
+
+    def accepted_hash(self, plan):
+        from .shared_budget import accepted_document_hash
+
+        if plan.id not in self._document_hashes:
+            self._document_hashes[plan.id] = accepted_document_hash(plan.plan_document)
+        return self._document_hashes[plan.id]
+
+    def graph_index(self, plan):
+        if plan.id not in self._graph_indexes:
+            nodes, incoming = {}, {}
+            for item in plan.plan_document.get("nodes", []):
+                # Keep duplicates: the existing validator requires exactly one
+                # matching node, rather than silently choosing the last one.
+                address = item.get("address")
+                if isinstance(address, str):
+                    nodes.setdefault(address, []).append(item)
+            for source, target in edge_set(plan.plan_document):
+                incoming.setdefault(target, set()).add(source)
+            self._graph_indexes[plan.id] = (nodes, incoming)
+        return self._graph_indexes[plan.id]
 
 
 class PlanLineageResolver:
@@ -230,16 +255,25 @@ async def _node_preserving_hop(session, plan, *, node_id, _lookups=None):
         return None
     address = f"{flow_slug}/{node.epic_ref}/{node.wave_ref}/{node.node_ref}"
     try:
-        before = [item for item in base.plan_document.get("nodes", []) if item.get("address") == address]
-        after = [item for item in plan.plan_document.get("nodes", []) if item.get("address") == address]
+        if _lookups is None:
+            before = [item for item in base.plan_document.get("nodes", []) if item.get("address") == address]
+            after = [item for item in plan.plan_document.get("nodes", []) if item.get("address") == address]
+        else:
+            before_nodes, before_incoming = _lookups.graph_index(base)
+            after_nodes, after_incoming = _lookups.graph_index(plan)
+            before, after = before_nodes.get(address, []), after_nodes.get(address, [])
         if len(before) != 1 or len(after) != 1:
             return None
         if _execution_definition(before[0]) != _execution_definition(after[0]):
             return None
         if before[0].get("kind") != after[0].get("kind") or before[0].get("issue_ref") != after[0].get("issue_ref"):
             return None
-        incoming_before = {source for source, target in edge_set(base.plan_document) if target == address}
-        incoming_after = {source for source, target in edge_set(plan.plan_document) if target == address}
+        if _lookups is None:
+            incoming_before = {source for source, target in edge_set(base.plan_document) if target == address}
+            incoming_after = {source for source, target in edge_set(plan.plan_document) if target == address}
+        else:
+            incoming_before = before_incoming.get(address, set())
+            incoming_after = after_incoming.get(address, set())
         if incoming_before != incoming_after:
             return None
     except (KeyError, TypeError, AttributeError):
@@ -435,8 +469,8 @@ async def _supplement_ancestor(session, plan, version, *, _lookups=None):
             if (
                 before.get("org_id") != plan.org_id
                 or after.get("org_id") != plan.org_id
-                or base.plan_hash != accepted_document_hash(before)
-                or plan.plan_hash != accepted_document_hash(after)
+                or base.plan_hash != (accepted_document_hash(before) if _lookups is None else _lookups.accepted_hash(base))
+                or plan.plan_hash != (accepted_document_hash(after) if _lookups is None else _lookups.accepted_hash(plan))
                 or receipt_authority_change(before, after) is not None
             ):
                 return None
