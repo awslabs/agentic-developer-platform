@@ -1,4 +1,6 @@
-// Shared import functions let startup prepare the matching code without mounting
-// the page or fetching its data. React.lazy still owns rendering and errors.
-export const loadFlowsList = () => import('../pages/FlowsList');
-export const loadFlowGraph = () => import('../pages/GraphView');
+import { preloadedPage } from './preloadedPage';
+
+// Startup prepares code only. Onboarding and feature gates still own mounting
+// the pages and therefore starting their authenticated data reads.
+export const { load: loadFlowsList, Page: FlowsListPage } = preloadedPage(() => import('../pages/FlowsList'));
+export const { load: loadFlowGraph, Page: FlowGraphPage } = preloadedPage(() => import('../pages/GraphView'));
