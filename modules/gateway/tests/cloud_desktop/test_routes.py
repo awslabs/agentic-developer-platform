@@ -505,8 +505,10 @@ class FakeEC2:
 
     def run_instances(self, **kwargs):
         self.launches.append(kwargs)
-        self.instance = {
-            "InstanceId": "i-example-owned" if len(self.launches) == 1 else "i-example-replacement",
+        # Like EC2, a repeated RunInstances with the same ClientToken returns the existing instance.
+        existing = next((item for item in self.instances.values() if item["ClientToken"] == kwargs["ClientToken"]), None)
+        self.instance = existing or {
+            "InstanceId": "i-example-owned" if not self.instances else "i-example-replacement",
             "ClientToken": kwargs["ClientToken"],
             "Tags": kwargs["TagSpecifications"][0]["Tags"],
             "State": {"Name": "running"},
@@ -629,9 +631,11 @@ async def test_mounted_setup_worker_restart_and_operation_poll(database, monkeyp
     assert len(ec2.launches) == 1
     assert await scan_once(database, ec2, ssm, "test-deployment", launch_template, "restarted-worker") == 1
     assert http.get(operation_url).json()["status"] == "unknown"
+    # #8037: the unconfirmed launch is re-sent with the same ClientToken, so EC2 returns the same instance.
+    assert len(ec2.launches) == 2 and ec2.launches[1]["ClientToken"] == ec2.launches[0]["ClientToken"]
     ec2.visible = True
     assert await scan_once(database, ec2, ssm, "test-deployment", launch_template, "restarted-worker") == 1
-    assert len(ec2.launches) == 1
+    assert len(ec2.launches) == 2
     assert http.get(operation_url).json()["status"] == "succeeded", http.get(operation_url).json()
     assert await scan_once(database, ec2, ssm, "test-deployment", launch_template, "restarted-worker") == 0
     result = http.get(operation_url).json()
@@ -644,6 +648,106 @@ async def test_mounted_setup_worker_restart_and_operation_poll(database, monkeyp
         assert instances[0].provider_instance_id == "i-example-owned"
         assert instances[0].readiness_class == "machine_ssm_online"
     assert ssm.calls == [[{"Key": "InstanceIds", "Values": ["i-example-owned"]}]]
+
+
+async def test_refused_launch_fails_operation_and_owner_can_release(database, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3] / "user-services" / "dev-box"))
+    from controller.launch import LaunchTemplate
+    from controller.worker import scan_once
+
+    class RefusingEC2(FakeEC2):
+        def run_instances(self, **kwargs):
+            self.launches.append(kwargs)
+            raise ClientError({"Error": {"Code": "UnauthorizedOperation", "Message": "not authorized"}}, "RunInstances")
+
+    async with database() as db:
+        template = await db.get(DevBoxTemplate, "t1")
+        template.image_ref = "ami-example"
+        await db.commit()
+    http = client(database, context("alice-sub"))
+    setup = create(http).json()
+    identifier = setup["desktop_id"]
+    operation_url = f"/cloud-desktops/{identifier}/operations/{setup['operation_id']}"
+    ec2 = RefusingEC2()
+    launch_template = LaunchTemplate("lt-example", "1", "us-east-1", "ami-example", "r1", "small", 30, "kms-example")
+    assert await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-one") == 1
+    failed = http.get(operation_url).json()
+    assert failed["status"] == "failed" and failed["error_class"] == "provider_refused:UnauthorizedOperation"
+    box = http.get(f"/cloud-desktops/{identifier}").json()
+    assert box["status"] == "requested" and box["observed_state"] == "unknown" and box["desired_state"] == "running"
+    # The failed launch is not re-claimed and does not block the owner any more.
+    assert await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "worker-two") == 0
+    assert len(ec2.launches) == 1
+    release = http.post(
+        f"/cloud-desktops/{identifier}/release", headers={"Idempotency-Key": "release-refused"}, json={"workspace_retention": "retain"}
+    )
+    assert release.status_code == 202, release.text
+    assert http.get(f"/cloud-desktops/{identifier}").json()["desired_state"] == "released"
+    async with database() as db:
+        events = list(await db.scalars(select(DevBoxEvent.event_type).where(DevBoxEvent.box_id == identifier).order_by(DevBoxEvent.created_at)))
+        assert events == ["setup_admitted", "launch_refused", "release_admitted"]
+
+
+@pytest.mark.asyncio
+async def test_abandoned_unknown_launch_admits_release_but_live_or_fresh_unknown_does_not(database):
+    from src.cloud_desktop.routes import DEV_BOX_LAUNCH_RETRY_BOUND
+
+    http = client(database, context("alice-sub"))
+    setup = create(http).json()
+    identifier = setup["desktop_id"]
+    release = {"Idempotency-Key": "release-abandoned"}
+
+    async def park(**values):
+        async with database() as db:
+            operation = await db.get(DevBoxOperation, setup["operation_id"])
+            for field, value in values.items():
+                setattr(operation, field, value)
+            await db.commit()
+
+    await park(status="unknown", error_class="launch_not_observed", progress="launch_intent", retries=1, lease_owner=None, lease_expires_at=None)
+    assert http.post(f"/cloud-desktops/{identifier}/release", headers=release, json={"workspace_retention": "retain"}).status_code == 409
+    await park(retries=DEV_BOX_LAUNCH_RETRY_BOUND + 1, lease_owner="worker", lease_expires_at=datetime.now(UTC) + timedelta(seconds=60))
+    assert http.post(f"/cloud-desktops/{identifier}/release", headers=release, json={"workspace_retention": "retain"}).status_code == 409
+    await park(lease_owner=None, lease_expires_at=None)
+    # Only release and replace may supersede the abandoned launch. The replace passes the guard and is then
+    # rejected by its own later checks (capacity, verified stopped workspace), which rolls the supersession back.
+    stopped = http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "stop-abandoned"})
+    assert stopped.status_code == 409 and stopped.json()["detail"] == "A desktop operation is already active"
+    replaced = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "replace-abandoned"})
+    assert replaced.status_code in (403, 409) and replaced.json()["detail"] != "A desktop operation is already active"
+    assert http.get(f"/cloud-desktops/{identifier}/operations/{setup['operation_id']}").json()["status"] == "unknown"
+    accepted = http.post(f"/cloud-desktops/{identifier}/release", headers=release, json={"workspace_retention": "retain"})
+    assert accepted.status_code == 202 and accepted.json()["status"] == "pending"
+    superseded = http.get(f"/cloud-desktops/{identifier}/operations/{setup['operation_id']}").json()
+    assert superseded["status"] == "failed" and superseded["error_class"] == "launch_not_observed"
+    assert http.get(f"/cloud-desktops/{identifier}").json()["desired_state"] == "released"
+    async with database() as db:
+        events = list(await db.scalars(select(DevBoxEvent.event_type).where(DevBoxEvent.box_id == identifier).order_by(DevBoxEvent.created_at)))
+        assert events == ["setup_admitted", "launch_abandoned", "release_admitted"]
+        active = list(
+            await db.scalars(select(DevBoxOperation).where(DevBoxOperation.box_id == identifier, DevBoxOperation.status.in_(["pending", "unknown"])))
+        )
+        assert [operation.action for operation in active] == ["release"]
+
+
+@pytest.mark.asyncio
+async def test_unknown_launch_older_than_the_token_window_admits_release(database):
+    http = client(database, context("alice-sub"))
+    setup = create(http).json()
+    identifier = setup["desktop_id"]
+    async with database() as db:
+        operation = await db.get(DevBoxOperation, setup["operation_id"])
+        operation.status = "unknown"
+        operation.progress = "launch_intent"
+        operation.created_at = datetime.now(UTC) - timedelta(hours=23, minutes=1)
+        await db.commit()
+    assert http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "stop-old"}).status_code == 409
+    accepted = http.post(f"/cloud-desktops/{identifier}/release", headers={"Idempotency-Key": "release-old"}, json={"workspace_retention": "delete"})
+    assert accepted.status_code == 202, accepted.text
+    superseded = http.get(f"/cloud-desktops/{identifier}/operations/{setup['operation_id']}").json()
+    assert superseded["status"] == "failed" and superseded["error_class"] == "launch_abandoned"
 
 
 def test_worker_refuses_mismatched_release_and_controller_account(monkeypatch):

@@ -2,6 +2,8 @@
 
 import asyncio
 import ipaddress
+import logging
+import os
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -9,6 +11,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import or_, select, update
 from src.shared.models.base import new_uuid
 from src.shared.models.dev_box import (
+    DevBoxEvent,
     DevBoxInstance,
     DevBoxOperation,
     DevBoxTemplate,
@@ -17,6 +20,24 @@ from src.shared.models.dev_box import (
 from controller.fencing import current as current_operation
 from controller.fencing import finish, maintained_lease
 from controller.storage import prepare_replacement, workspace
+
+logger = logging.getLogger(__name__)
+
+# #8037: an unconfirmed launch is re-sent with the SAME ClientToken for at most this many claims
+# (`DevBoxOperation.retries`) and only while the token is inside EC2's 24 h idempotency window.
+# The gateway (src/cloud_desktop/routes.py) reads the same environment variable to decide when a
+# parked `unknown` launch no longer blocks release/replace; the controller code ships as a ConfigMap
+# on the gateway image, so neither side imports the other's constant.
+DEV_BOX_LAUNCH_RETRY_BOUND = int(os.environ.get("DEV_BOX_LAUNCH_RETRY_BOUND", "12"))
+DEV_BOX_LAUNCH_TOKEN_WINDOW = timedelta(hours=23)
+
+# Synchronous RunInstances error codes that mean EC2 rejected the request and launched nothing.
+# Everything else (throttling, RequestLimitExceeded, timeouts, lost responses) may have reached EC2.
+PROVIDER_REFUSAL_CODES = frozenset({
+    "UnauthorizedOperation", "InstanceLimitExceeded", "VcpuLimitExceeded",
+    "InsufficientInstanceCapacity", "MissingParameter",
+})
+PROVIDER_REFUSAL_PREFIXES = ("InvalidParameter", "Unsupported", "InvalidAMIID")
 
 
 @dataclass(frozen=True)
@@ -74,6 +95,39 @@ def inventory(ec2, operation, tags):
     return instances[0] if instances else None
 
 
+def provider_refusal(error):
+    """Return the EC2 error code when RunInstances definitely refused the launch, else None."""
+    code = error.response.get("Error", {}).get("Code") if isinstance(error, ClientError) else None
+    if code and (code in PROVIDER_REFUSAL_CODES or code.startswith(PROVIDER_REFUSAL_PREFIXES)):
+        return code
+    return None
+
+
+def launch_window_open(operation, retries, now):
+    """True while re-sending RunInstances with operation.provider_token is both allowed and still idempotent."""
+    created = operation.created_at.replace(tzinfo=UTC) if operation.created_at.tzinfo is None else operation.created_at
+    return retries <= DEV_BOX_LAUNCH_RETRY_BOUND and now - created < DEV_BOX_LAUNCH_TOKEN_WINDOW
+
+
+def record_event(db, operation, event_type):
+    db.add(DevBoxEvent(
+        id=new_uuid(), box_id=operation.box_id, user_id=operation.user_id, org_id=operation.org_id,
+        deployment_id=operation.deployment_id, machine_generation=operation.machine_generation,
+        operation_id=operation.id, event_type=event_type,
+    ))
+
+
+def log_outcome(operation, *, launched=False, provider_code=None):
+    """One structured line per tick that changed an operation, for the controller pod log."""
+    logger.log(
+        logging.WARNING if operation.status == "failed" else logging.INFO,
+        "dev-box operation reconciled operation_id=%s box_id=%s action=%s launched=%s status=%s progress=%s "
+        "error_class=%s provider_code=%s retries=%s",
+        operation.id, operation.box_id, operation.action, launched, operation.status, operation.progress,
+        operation.error_class, provider_code, operation.retries,
+    )
+
+
 async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_template, *, ssm=None, lease_seconds=60):
     """Return false if another worker owns the lease; never relaunch after an uncertain send."""
     now = datetime.now(UTC)
@@ -95,6 +149,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
         operation, box, eligibility = await current_operation(db, operation_id, worker_id, claimed)
         if eligibility:
             finish(operation, eligibility)
+            log_outcome(operation)
             await db.commit()
             return True
         template = await db.get(DevBoxTemplate, box.template_id)
@@ -107,6 +162,7 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
             operation.error_class = "invalid_launch_intent"
             operation.lease_owner = None
             operation.lease_expires_at = None
+            log_outcome(operation)
             await db.commit()
             return True
         if operation.action == "replace":
@@ -119,12 +175,20 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
                 return False
             if replacement_error or eligibility:
                 finish(operation, replacement_error or eligibility)
+                log_outcome(operation)
                 await db.commit()
                 return True
         instance = await db.scalar(
             select(DevBoxInstance).where(DevBoxInstance.box_id == box.id, DevBoxInstance.machine_generation == operation.machine_generation)
         )
         first_attempt = operation.progress == "admitted" and instance is None
+        # #8037: a launch that was sent (progress == "launch_intent") but never observed is re-sent with the
+        # SAME ClientToken. EC2 de-duplicates RunInstances on that token for 24 h, so an earlier send that did
+        # reach the provider yields the same instance instead of a second one; that token reuse is what keeps
+        # the "never relaunch after an uncertain send" guarantee. Once the retry bound or the token window
+        # has passed the launch is no longer re-sent and, if inventory is still empty, the operation fails.
+        retry_launch = operation.progress == "launch_intent" and launch_window_open(operation, claimed, now)
+        launch_exhausted = operation.progress == "launch_intent" and not retry_launch
         if instance is None:
             instance = DevBoxInstance(
                 id=new_uuid(), box_id=box.id, user_id=box.user_id, org_id=box.org_id, deployment_id=box.deployment_id,
@@ -143,24 +207,34 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
     tags = ownership_tags(box, operation)
     error = None
     observed = None
+    launched = False
+    refused = None
     try:
         observed = await asyncio.to_thread(inventory, ec2, operation, tags)
-        if observed is None and first_attempt:
+        if observed is None and (first_attempt or retry_launch):
             async with session_factory() as db:
                 _, _, eligibility = await current_operation(db, operation_id, worker_id, claimed)
                 await db.rollback()
             if eligibility:
                 raise ValueError("Launch admission changed before provider call")
             tag_list = [{"Key": key, "Value": value} for key, value in tags.items()]
-            async with maintained_lease(session_factory, operation_id, worker_id, claimed, lease_seconds):
-                await asyncio.to_thread(
-                    ec2.run_instances,
-                    ClientToken=operation.provider_token,
-                    LaunchTemplate={"LaunchTemplateId": launch_template.template_id, "Version": launch_template.version},
-                    MinCount=1, MaxCount=1,
-                    TagSpecifications=[{"ResourceType": kind, "Tags": tag_list} for kind in ("instance", "volume")],
-                )
-            observed = await asyncio.to_thread(inventory, ec2, operation, tags)
+            launched = True
+            try:
+                async with maintained_lease(session_factory, operation_id, worker_id, claimed, lease_seconds):
+                    await asyncio.to_thread(
+                        ec2.run_instances,
+                        ClientToken=operation.provider_token,
+                        LaunchTemplate={"LaunchTemplateId": launch_template.template_id, "Version": launch_template.version},
+                        MinCount=1, MaxCount=1,
+                        TagSpecifications=[{"ResourceType": kind, "Tags": tag_list} for kind in ("instance", "volume")],
+                    )
+            except ClientError as failure:
+                # Only a synchronous RunInstances error is classified: a refused describe says nothing about the launch.
+                refused = provider_refusal(failure)
+                if refused is None:
+                    raise
+            else:
+                observed = await asyncio.to_thread(inventory, ec2, operation, tags)
     except ValueError:
         error = "ambiguous_inventory"
     except (OSError, BotoCoreError, ClientError):
@@ -208,10 +282,23 @@ async def reconcile_setup(session_factory, ec2, operation_id, worker_id, launch_
                     current.status = "succeeded"
                     current_box.status = "running"
                 current_instance.readiness_class = "machine_ssm_online" if ssm_online else "machine_running"
-        if error or not observed:
+        if refused and not eligibility:
+            # EC2 rejected the request synchronously: nothing launched, so the owner may release or replace.
+            current.status = "failed"
+            current.error_class = f"provider_refused:{refused}"[:64]
+            current_box.observed_state = "unknown"
+            record_event(db, current, "launch_refused")
+        elif launch_exhausted and not error and not observed:
+            # Retry bound or token window passed and a clean inventory read still shows nothing.
+            current.status = "failed"
+            current.error_class = "launch_unconfirmed"
+            current_box.observed_state = "unknown"
+            record_event(db, current, "launch_unconfirmed")
+        elif error or not observed:
             current.status = "unknown"
             current.error_class = error or "launch_not_observed"
         current.lease_owner = None
         current.lease_expires_at = None
+        log_outcome(current, launched=launched, provider_code=refused)
         await db.commit()
     return True

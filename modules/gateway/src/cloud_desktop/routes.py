@@ -111,6 +111,24 @@ def scope(box: DevBox) -> dict:
     return dict(box_id=box.id, user_id=box.user_id, org_id=box.org_id, deployment_id=box.deployment_id, machine_generation=box.machine_generation)
 
 
+# #8037: a launch the controller has stopped retrying must not park the owner's box forever. These bounds mirror
+# controller/launch.py (modules/user-services/dev-box); both sides read the same environment variable because the
+# controller code ships as a ConfigMap on the gateway image and cannot be imported from here.
+DEV_BOX_LAUNCH_RETRY_BOUND = int(os.environ.get("DEV_BOX_LAUNCH_RETRY_BOUND", "12"))
+DEV_BOX_LAUNCH_TOKEN_WINDOW = timedelta(hours=23)
+
+
+def launch_abandoned(operation: DevBoxOperation, now: datetime) -> bool:
+    """True for an `unknown` setup/replace launch past the retry bound or token window with no live lease."""
+    if operation.status != "unknown" or operation.action not in ("setup", "replace"):
+        return False
+    lease = operation.lease_expires_at
+    if lease is not None and lease.replace(tzinfo=lease.tzinfo or UTC) > now:
+        return False
+    created = operation.created_at.replace(tzinfo=operation.created_at.tzinfo or UTC)
+    return operation.retries > DEV_BOX_LAUNCH_RETRY_BOUND or now - created >= DEV_BOX_LAUNCH_TOKEN_WINDOW
+
+
 def receipt(operation: DevBoxOperation) -> OperationResponse:
     return OperationResponse(
         desktop_id=operation.box_id,
@@ -796,9 +814,17 @@ async def change_state(
         return receipt(previous)
     if box.status == "released":
         raise HTTPException(409, "Desktop was released")
-    active = await db.scalar(select(DevBoxOperation.id).where(DevBoxOperation.box_id == box.id, DevBoxOperation.status.in_(["pending", "unknown"])))
-    if active:
-        raise HTTPException(409, "A desktop operation is already active")
+    active = await db.scalar(select(DevBoxOperation).where(DevBoxOperation.box_id == box.id, DevBoxOperation.status.in_(["pending", "unknown"])))
+    if active is not None:
+        if action not in ("release", "replace") or not launch_abandoned(active, datetime.now(UTC)):
+            raise HTTPException(409, "A desktop operation is already active")
+        # The controller fences on status, so marking the abandoned launch failed also stops any late commit.
+        active.status = "failed"
+        active.error_class = active.error_class or "launch_abandoned"
+        active.lease_owner = None
+        active.lease_expires_at = None
+        db.add(DevBoxEvent(id=new_uuid(), **scope(box), operation_id=active.id, event_type="launch_abandoned"))
+        await db.flush()
     if action in ("stop", "release"):
         from src.cloud_desktop.host_fencing import fence_host
 

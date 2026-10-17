@@ -23,9 +23,12 @@ Deletion is asynchronous. An accepted `release` sets desired state to
 `released`, leaves the observed state unchanged, and reserves the slot until
 the provider reconciler has accounted for retained disks and finalized the
 box as `released`. An unknown provider result is **not** success: an operation
-in `pending` or `unknown` blocks another mutating operation. Provider retry and
-unknown-outcome resolution belong to #7370. No admission response asserts
-`ready`, `stopped` or `deleted`.
+in `pending` or `unknown` blocks another mutating operation until the controller
+has classified the provider outcome (see "Provider outcomes" below); a `failed`
+launch, or an `unknown` launch the controller has stopped retrying, no longer
+blocks the owner's `release` or `replace`. Unknown-outcome resolution for stop,
+start and release belongs to #7370. No admission response asserts `ready`,
+`stopped` or `deleted`.
 
 Disabling admission does not hide inventory or prevent an authenticated owner
 from requesting stop or release. It denies setup and start; cleanup and
@@ -165,6 +168,29 @@ the same disk. A lost attach/detach response stays unknown until observed. Old
 instance and disk records remain available for attribution and later release.
 Host authority uses the same controller and gateway run registry rather than a
 separate guest identity table or a model key on the guest.
+
+### Provider outcomes
+
+A setup or replace launch carries one `ClientToken` (`provider_token`) for its
+whole life, and the controller classifies the RunInstances outcome (#8037). A
+synchronous refusal (`UnauthorizedOperation`, `InvalidParameter*`,
+`Unsupported*`, `InvalidAMIID*`, `InstanceLimitExceeded`, `VcpuLimitExceeded`,
+`InsufficientInstanceCapacity`, `MissingParameter`) launched nothing: the
+operation becomes `failed` with `error_class = provider_refused:<Code>`, a
+`launch_refused` event is recorded and the box stays `requested` with observed
+state `unknown`, so the owner may release or replace it. Any other error or an
+empty inventory read is treated as a send that may have reached EC2: the
+controller stays `unknown` and re-sends RunInstances on later ticks **with the
+same token**, which EC2 de-duplicates for 24 h, for at most
+`DEV_BOX_LAUNCH_RETRY_BOUND` claims (default 12) and only while the operation is
+younger than 23 h. After that bound a clean empty inventory read makes the
+operation `failed` with `error_class = launch_unconfirmed`. The gateway reads
+the same bound: a `release` or `replace` admitted against an `unknown` launch
+past the bound (and without a live lease) marks that launch `failed` and
+records `launch_abandoned`; a `pending` operation, or a fresh or leased
+`unknown` one, still returns 409. Every tick that changes an operation writes
+one structured line (`operation_id`, action, status, progress, error class,
+provider code) to the controller pod log.
 
 ## Assistant-host identity
 

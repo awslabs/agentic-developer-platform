@@ -12,6 +12,7 @@ from sqlalchemy.pool import StaticPool
 from src.shared.models.base import Base
 from src.shared.models.dev_box import (
     DevBox,
+    DevBoxEvent,
     DevBoxInstance,
     DevBoxOperation,
     DevBoxPolicy,
@@ -69,7 +70,8 @@ async def controller_database(monkeypatch):
         connection.execute("PRAGMA foreign_keys=ON")
 
     tables = [Organization.__table__, User.__table__, UserIdentity.__table__, TenantMembership.__table__, DevBoxPolicy.__table__, DevBoxTemplate.__table__,
-              DevBox.__table__, DevBoxInstance.__table__, DevBoxResource.__table__, DevBoxUsage.__table__, DevBoxOperation.__table__]
+              DevBox.__table__, DevBoxInstance.__table__, DevBoxResource.__table__, DevBoxUsage.__table__, DevBoxOperation.__table__,
+              DevBoxEvent.__table__]
     async with engine.begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -103,7 +105,7 @@ async def controller_database(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_lost_launch_response_recovers_after_restart_without_another_launch(controller_database):
+async def test_lost_launch_response_recovers_after_restart_without_a_second_instance(controller_database):
     ec2 = FakeEC2()
     launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
     assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "first-worker", launch)
@@ -115,11 +117,14 @@ async def test_lost_launch_response_recovers_after_restart_without_another_launc
         assert instance.provider_instance_id is None
         assert instance.provider_account_ref == "000000000000"
         assert instance.image_ref == "ami-example"
+    # #8037: while inventory shows nothing the launch is re-sent, but only ever with the original ClientToken,
+    # so a send that did reach EC2 is de-duplicated by the provider instead of producing a second instance.
     assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "restarted-worker", launch)
-    assert len(ec2.calls) == 1
+    assert len(ec2.calls) == 2
+    assert {call["ClientToken"] for call in ec2.calls} == {"a" * 64}
     ec2.visible = True
     assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "restarted-worker", launch)
-    assert len(ec2.calls) == 1
+    assert len(ec2.calls) == 2
     async with controller_database() as session:
         operation = await session.get(DevBoxOperation, "operation")
         instance = await session.scalar(select(DevBoxInstance))
@@ -132,6 +137,170 @@ async def test_lost_launch_response_recovers_after_restart_without_another_launc
         assert instance.readiness_class == "machine_running"
         assert box.observed_state == "running"
         assert box.auth_readiness == "unknown"
+
+
+class RefusingEC2(FakeEC2):
+    """RunInstances is rejected synchronously; nothing reaches the provider."""
+
+    def __init__(self, code="UnauthorizedOperation"):
+        super().__init__()
+        self.code = code
+
+    def run_instances(self, **kwargs):
+        from botocore.exceptions import ClientError
+
+        self.calls.append(kwargs)
+        raise ClientError({"Error": {"Code": self.code, "Message": "refused"}}, "RunInstances")
+
+
+class UnreachableEC2(FakeEC2):
+    """RunInstances times out before the request reaches the provider until `reachable` is set."""
+
+    def __init__(self):
+        super().__init__()
+        self.reachable = False
+
+    def run_instances(self, **kwargs):
+        if not self.reachable:
+            self.calls.append(kwargs)
+            raise ConnectionError("connect timeout before the provider saw the request")
+        self.lose_response = False
+        return super().run_instances(**kwargs)
+
+
+async def read_operation(controller_database):
+    async with controller_database() as session:
+        operation = await session.get(DevBoxOperation, "operation")
+        box = await session.get(DevBox, "box")
+        events = list(await session.scalars(select(DevBoxEvent.event_type).order_by(DevBoxEvent.created_at)))
+        return operation, box, events
+
+
+@pytest.mark.parametrize("code, refused", [
+    ("UnauthorizedOperation", True), ("InvalidParameterValue", True), ("InvalidParameterCombination", True),
+    ("UnsupportedOperation", True), ("InvalidAMIID.NotFound", True), ("InvalidAMIID.Malformed", True),
+    ("InstanceLimitExceeded", True), ("VcpuLimitExceeded", True), ("InsufficientInstanceCapacity", True),
+    ("MissingParameter", True),
+    ("RequestLimitExceeded", False), ("Throttling", False), ("InternalError", False), ("ServiceUnavailable", False),
+    ("IdempotentParameterMismatch", False), ("", False),
+])
+def test_provider_refusal_table_classifies_only_definite_rejections(code, refused):
+    from botocore.exceptions import ClientError
+
+    error = ClientError({"Error": {"Code": code, "Message": "x"}}, "RunInstances")
+    assert MODULE.provider_refusal(error) == (code if refused else None)
+    assert MODULE.provider_refusal(ConnectionError("not a client error")) is None
+
+
+@pytest.mark.asyncio
+async def test_refused_launch_fails_operation_once_and_leaves_box_releasable(controller_database, caplog):
+    import logging
+
+    ec2 = RefusingEC2("UnauthorizedOperation")
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    with caplog.at_level(logging.INFO, logger=MODULE.__name__):
+        assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    assert len(ec2.calls) == 1
+    operation, box, events = await read_operation(controller_database)
+    assert operation.status == "failed"
+    assert operation.error_class == "provider_refused:UnauthorizedOperation"
+    assert operation.progress == "launch_intent"
+    assert operation.lease_owner is None
+    assert box.status == "requested" and box.desired_state == "running" and box.observed_state == "unknown"
+    assert events == ["launch_refused"]
+    line = next(record for record in caplog.records if "operation_id=operation" in record.getMessage())
+    assert line.levelno == logging.WARNING
+    assert "status=failed" in line.getMessage() and "provider_code=UnauthorizedOperation" in line.getMessage()
+    # A failed operation is no longer claimable, so the controller never calls RunInstances for it again.
+    assert not await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-two", launch)
+    assert len(ec2.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_refusal_error_class_is_bounded_to_the_column_width(controller_database):
+    ec2 = RefusingEC2("InvalidParameter" + "X" * 80)
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", MODULE.LaunchTemplate("lt-example", "4", "us-east-1"))
+    operation, _, _ = await read_operation(controller_database)
+    assert operation.status == "failed"
+    assert len(operation.error_class) == 64 and operation.error_class.startswith("provider_refused:InvalidParameter")
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_launch_is_retried_with_the_same_client_token(controller_database):
+    ec2 = UnreachableEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1", account_id="000000000000")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-one", launch)
+    operation, _, _ = await read_operation(controller_database)
+    assert operation.status == "unknown" and operation.error_class == "provider_unknown" and operation.progress == "launch_intent"
+    assert len(ec2.calls) == 1
+    ec2.reachable = True
+    ec2.visible = True
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-two", launch)
+    assert len(ec2.calls) == 2
+    assert ec2.calls[1]["ClientToken"] == ec2.calls[0]["ClientToken"] == "a" * 64
+    assert ec2.calls[1]["LaunchTemplate"] == ec2.calls[0]["LaunchTemplate"]
+    operation, box, events = await read_operation(controller_database)
+    assert operation.status == "succeeded" and operation.provider_request_ref == "i-owned-example"
+    assert box.observed_state == "running"
+    assert events == []
+    assert not await MODULE.reconcile_setup(controller_database, ec2, "operation", "worker-two", launch)
+    assert len(ec2.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_launch_retry_bound_fails_operation_without_another_send(controller_database, monkeypatch):
+    monkeypatch.setattr(MODULE, "DEV_BOX_LAUNCH_RETRY_BOUND", 2)
+    ec2 = UnreachableEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1")
+    for worker in ("tick-one", "tick-two"):
+        assert await MODULE.reconcile_setup(controller_database, ec2, "operation", worker, launch)
+        operation, _, _ = await read_operation(controller_database)
+        assert operation.status == "unknown"
+    assert len(ec2.calls) == 2
+    assert {call["ClientToken"] for call in ec2.calls} == {"a" * 64}
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "tick-three", launch)
+    assert len(ec2.calls) == 2
+    operation, box, events = await read_operation(controller_database)
+    assert operation.status == "failed" and operation.error_class == "launch_unconfirmed" and operation.retries == 3
+    assert box.observed_state == "unknown" and box.desired_state == "running"
+    assert events == ["launch_unconfirmed"]
+    assert not await MODULE.reconcile_setup(controller_database, ec2, "operation", "tick-four", launch)
+
+
+@pytest.mark.asyncio
+async def test_launch_is_not_resent_outside_the_client_token_window(controller_database):
+    from datetime import UTC, datetime, timedelta
+
+    ec2 = UnreachableEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "tick-one", launch)
+    assert len(ec2.calls) == 1
+    async with controller_database() as session:
+        operation = await session.get(DevBoxOperation, "operation")
+        operation.created_at = datetime.now(UTC) - timedelta(hours=23, minutes=1)
+        await session.commit()
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "tick-two", launch)
+    assert len(ec2.calls) == 1
+    operation, _, events = await read_operation(controller_database)
+    assert operation.status == "failed" and operation.error_class == "launch_unconfirmed"
+    assert events == ["launch_unconfirmed"]
+
+
+@pytest.mark.asyncio
+async def test_exhausted_launch_stays_unknown_while_inventory_cannot_be_read(controller_database, monkeypatch):
+    monkeypatch.setattr(MODULE, "DEV_BOX_LAUNCH_RETRY_BOUND", 1)
+    ec2 = UnreachableEC2()
+    launch = MODULE.LaunchTemplate("lt-example", "4", "us-east-1")
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "tick-one", launch)
+
+    def unreadable(**kwargs):
+        raise ConnectionError("describe timed out")
+
+    ec2.describe_instances = unreadable
+    assert await MODULE.reconcile_setup(controller_database, ec2, "operation", "tick-two", launch)
+    operation, _, events = await read_operation(controller_database)
+    assert operation.status == "unknown" and operation.error_class == "provider_unknown"
+    assert len(ec2.calls) == 1 and events == []
 
 
 @pytest.mark.asyncio

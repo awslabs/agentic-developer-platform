@@ -462,6 +462,9 @@ def main():
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--outputs", type=Path, required=True)
     arguments = parser.parse_args()
+    if not logging.getLogger().handlers:
+        # #8037: operators read per-tick operation outcomes from the controller pod log.
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     manifest = json.loads(arguments.manifest.read_text())
     outputs = json.loads(arguments.outputs.read_text())
     deployment = os.environ["BG_DEV_BOX_DEPLOYMENT_ID"]
