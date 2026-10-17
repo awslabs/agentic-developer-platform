@@ -918,6 +918,54 @@ async def test_human_root_keeps_the_admissions_canonical_member_whose_home_org_d
 
 
 @pytest.mark.asyncio
+async def test_human_root_bound_to_the_tenant_member_row_keeps_it_and_the_snapshot_names_it(db_session, caplog):
+    """#8011: chat admission now binds the person's *tenant member row* (the one with
+    the team in the tenant) rather than the Cognito-index home-org row. Model policy
+    keeps that id unchanged -- the snapshot's ``principal_id`` is the tenant member
+    id -- and the home-org row never re-enters through the resolver."""
+    db_session.add_all(
+        [
+            User(id="650f093f-home", org_id="pranavsharma1000", team_id="team-home", email="owner@example.test", cognito_sub="owner-sub"),
+            _member("650f093f-home", "pranavsharma1000", is_active=True, joined_via="org_membership"),
+            _member("650f093f-home", "tenant-a"),
+            User(id="1fb07e6f-member", org_id="tenant-a", team_id="team-a", email="owner@example.test", cognito_sub=None),
+            _member("1fb07e6f-member", "tenant-a"),
+            UserIdentity(
+                user_id="1fb07e6f-member",
+                org_id="tenant-a",
+                team_id="team-a",
+                provider="cognito",
+                provider_user_id="owner-sub",
+                verification_method="org_placement",
+                verified_at=NOW,
+            ),
+            PersonaModelPolicySetting(
+                compatibility_class="claude-agent-sdk",
+                harness_contract_revision="0.3.283",
+                active_default_model_id=SONNET,
+                revision=4,
+                posture_revision=2,
+                enforcement_posture="report_only",
+            ),
+        ]
+    )
+    await db_session.flush()
+    with caplog.at_level("WARNING", logger="bedrockgateway.agentauth.model_policy"):
+        assert await _resolve_human(db_session, "1fb07e6f-member") == ("human", "1fb07e6f-member")
+        built = await build_root_snapshot(
+            db_session,
+            store=_RootStore({"authority_kind": {"S": "github_event"}, "human_id": {"S": "1fb07e6f-member"}}),
+            invocation_id="root-a",
+            tenant_id="tenant-a",
+            execution={"flow_id": {"S": "chain-a"}},
+            grant=_grant("github_event", "1fb07e6f-member"),
+            now=NOW,
+        )
+    assert (built.principal_kind, built.principal_id) == ("human", "1fb07e6f-member")
+    assert not [record for record in caplog.records if record.getMessage() == "Model policy principal re-resolved"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("membership", ["revoked", "other_tenant_only", "service_account"])
 async def test_a_supplied_users_id_without_live_membership_is_not_taken_as_canonical(db_session, membership):
     """The shortcut applies admission's own rule: a human ``users.id`` that is not a

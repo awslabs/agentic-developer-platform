@@ -534,3 +534,169 @@ async def test_chat_root_still_refuses_a_forged_intake_routing_key(root_client, 
     document["envelope"].update(INTAKE_ROUTING, owner_principal='["tenant","tenant","","human","webchat"]')
     assert (await post(root_client, document)).status_code == 403
     assert store._read("TENANT#tenant", "EXEC#root-a") is None
+
+
+# ---------------------------------------------------------------------------
+# #8011: one person, several users rows -- the launch binds the tenant member row.
+# Mirrors dev: the Cognito-index canonical row (home org "pranav", member of the
+# tenant only through tenant_memberships, no team there) and the tenant's own
+# member row (users.org_id == tenant, primary team "tenant-team"), linked either by
+# the platform's org-placement link or by a proven GitHub identity on both rows.
+# ---------------------------------------------------------------------------
+
+
+def _identity(user_id, org_id, provider, provider_user_id, method, team_id="team"):
+    return UserIdentity(
+        user_id=user_id,
+        org_id=org_id,
+        team_id=team_id,
+        provider=provider,
+        provider_user_id=provider_user_id,
+        verification_method=method,
+        verified_at=datetime.now(UTC),
+    )
+
+
+async def _seed_person_with_home_and_tenant_rows(db_session, link):
+    db_session.add_all(
+        [
+            Organization(id="pranav", name="Personal"),
+            Team(id="tenant-team", org_id="tenant", department_id="department", name="Tenant team"),
+            User(id="home-row", cognito_sub="owner-sub", org_id="pranav", team_id="team-home", email="owner@example.test"),
+            User(id="tenant-row", cognito_sub=None, org_id="tenant", team_id="tenant-team", email="owner@example.test"),
+            TeamMembership(id="tenant-row-primary", org_id="tenant", user_id="tenant-row", team_id="tenant-team", is_primary=True),
+        ]
+    )
+    await db_session.commit()
+    await _add_member(db_session, "home-row", "pranav", is_active=True, joined_via="org_membership")
+    await _add_member(db_session, "home-row", "tenant")
+    await _add_member(db_session, "tenant-row", "tenant")
+    if link == "org_placement":
+        db_session.add(_identity("tenant-row", "tenant", "cognito", "owner-sub", "org_placement", team_id="tenant-team"))
+    elif link == "github":
+        db_session.add_all(
+            [
+                _identity("home-row", "pranav", "github", "20402445", "oauth", team_id="team-home"),
+                _identity("tenant-row", "tenant", "github", "20402445", "admin_attested", team_id="tenant-team"),
+            ]
+        )
+    await db_session.commit()
+
+
+@pytest.mark.parametrize("link", ["org_placement", "github"])
+async def test_chat_root_binds_the_tenant_member_row_for_a_person_with_several_rows(root_client, store, db_session, monkeypatch, caplog, link):
+    """Dev defect (#8011): admission bound the Cognito-index row (home org, team "")
+    so every turn was refused ``task_identity_hierarchy_unavailable``. The launch,
+    the delivery, the snapshot and the owner ledger must all name the tenant member
+    row, whose team the hierarchy lookup can resolve."""
+    from src.agentauth.model_policy import parse_snapshot
+    from src.shared.models.persona_models import PersonaModelPolicySetting
+
+    monkeypatch.setenv("ADP_CHAT_DATA_ENABLED", "true")
+    await _seed_person_with_home_and_tenant_rows(db_session, link)
+    db_session.add(
+        PersonaModelPolicySetting(
+            compatibility_class="claude-agent-sdk",
+            harness_contract_revision="0.3.283",
+            enforcement_posture="report_only",
+            revision=1,
+            posture_revision=1,
+        )
+    )
+    await db_session.commit()
+    document = body(subject="owner-sub")
+    document["envelope"].update(INTAKE_ROUTING, user_id="owner-sub", owner_principal='["tenant","tenant","intake-team","owner-sub","webchat"]')
+    with caplog.at_level("INFO", logger="bedrockgateway.agentauth.external_roots"):
+        response = await post(root_client, document)
+    assert response.status_code == 200, response.text
+    envelope = response.json()["envelope"]
+    assert envelope["correlation"] == {"correlation_id": "root-a", "root_human_id": "tenant-row", "is_human_rooted": True}
+    execution = store._read("TENANT#tenant", "EXEC#root-a")
+    delivery = ChatDelivery.model_validate_json(execution["chat_delivery"]["S"])
+    assert (delivery.user_id, delivery.team_id) == ("tenant-row", "tenant-team")
+    assert delivery.owner_principal == envelope["owner_principal"] == '["tenant","tenant","intake-team","owner-sub","webchat"]'
+    # The model-policy snapshot and the principal resolver see the same tenant principal.
+    snapshot = parse_snapshot(execution["model_policy_snapshot"]["S"], execution["model_policy_snapshot_digest"]["S"])
+    assert (snapshot.principal_kind, snapshot.principal_id) == ("human", "tenant-row")
+    grant = store.live_grant(invocation_id="root-a", tenant_id="tenant", attempt=1, now=datetime.now(UTC))
+    authority = store._read("TENANT#tenant", f"AUTHORITY#{grant.authority.reference_id}")
+    assert await _resolve_principal(db_session, tenant_id="tenant", grant=grant, authority=authority) == ("human", "tenant-row")
+    # ``admit_chat`` derives the launch from the same id and lands on the same team.
+    member = await tenant_member_user(db_session, "tenant", "tenant-row")
+    assert (await primary_team_for_workspace(db_session, member, "tenant")).id == "tenant-team"
+    bound = [record for record in caplog.records if record.getMessage() == "Chat root bound to the tenant member row"]
+    assert [(record.tenant_id, record.subject, record.member_id) for record in bound] == [("tenant", "owner-sub", "tenant-row")]
+
+
+async def test_chat_root_keeps_the_login_row_when_no_identity_links_the_tenant_row(root_client, store, db_session, monkeypatch):
+    """Without proof that the tenant-local row is the same person, nothing is fused:
+    the login row that holds live membership is bound, exactly as before #8011, and
+    the hierarchy refusal downstream names the missing team instead of guessing."""
+    monkeypatch.setenv("ADP_CHAT_DATA_ENABLED", "true")
+    await _seed_person_with_home_and_tenant_rows(db_session, link=None)
+    document = body(subject="owner-sub")
+    document["envelope"].update(INTAKE_ROUTING, user_id="owner-sub", owner_principal='["tenant","tenant","intake-team","owner-sub","webchat"]')
+    response = await post(root_client, document)
+    assert response.status_code == 200, response.text
+    assert response.json()["envelope"]["correlation"]["root_human_id"] == "home-row"
+    delivery = ChatDelivery.model_validate_json(store._read("TENANT#tenant", "EXEC#root-a")["chat_delivery"]["S"])
+    assert (delivery.user_id, delivery.team_id) == ("home-row", "")
+
+
+async def test_chat_root_refuses_an_unproven_link_to_the_tenant_row(root_client, store, db_session):
+    """A self-asserted GitHub claim on the tenant row is not evidence the rows are one
+    person; binding the tenant row on its strength would let a claim pick a principal."""
+    await _seed_person_with_home_and_tenant_rows(db_session, link=None)
+    db_session.add_all(
+        [
+            _identity("home-row", "pranav", "github", "20402445", "oauth", team_id="team-home"),
+            _identity("tenant-row", "tenant", "github", "20402445", "self_asserted", team_id="tenant-team"),
+        ]
+    )
+    await db_session.commit()
+    response = await post(root_client, body(subject="owner-sub"))
+    assert response.status_code == 200, response.text
+    assert response.json()["envelope"]["correlation"]["root_human_id"] == "home-row"
+
+
+@pytest.mark.parametrize(
+    ("subject", "reason"),
+    [("visitor-sub", "chat_principal_not_tenant_member"), ("nobody-sub", "chat_principal_unknown")],
+)
+async def test_chat_root_names_why_a_person_cannot_be_bound_in_the_tenant(root_client, store, db_session, caplog, subject, reason):
+    db_session.add(User(id="visitor", cognito_sub="visitor-sub", org_id="elsewhere", team_id="team", email="visitor@example.test"))
+    await db_session.commit()
+    await _add_member(db_session, "visitor", "elsewhere", is_active=True)
+    with caplog.at_level("WARNING", logger="bedrockgateway.agentauth.external_roots"):
+        response = await post(root_client, body(subject=subject))
+    assert response.status_code == 403
+    assert response.json()["detail"] == reason
+    assert store._read("INVOCATION#root-a", "DISPATCH") is None
+    refused = [record for record in caplog.records if record.getMessage() == "Chat root principal refused"]
+    assert [(record.tenant_id, record.subject, record.reason) for record in refused] == [("tenant", subject, reason)]
+
+
+async def test_chat_root_refuses_two_linked_member_rows_in_the_same_tenant(root_client, store, db_session):
+    """Two org-local rows for one person in one tenant are a duplicate to merge, not a
+    choice admission makes silently (#8011 merge is the operator's step). A GitHub
+    id links once per org, so the second row is reached through the placement link."""
+    await _seed_person_with_home_and_tenant_rows(db_session, link="github")
+    db_session.add_all(
+        [
+            User(id="tenant-row-2", cognito_sub=None, org_id="tenant", team_id="team", email="owner@example.test"),
+            _identity("tenant-row-2", "tenant", "cognito", "owner-sub", "org_placement"),
+        ]
+    )
+    await db_session.commit()
+    await _add_member(db_session, "tenant-row-2", "tenant")
+    response = await post(root_client, body(subject="owner-sub"))
+    assert response.status_code == 403
+    assert response.json()["detail"] == "chat_principal_ambiguous"
+
+
+async def test_chat_root_still_resolves_a_single_row_human_by_their_own_users_id(root_client, store, db_session):
+    """A subject that is already a users.id (legacy intake) of a tenant-local human
+    keeps resolving to that row; single-row humans are unchanged by #8011."""
+    response = await post(root_client, body(subject="human"))
+    assert response.status_code == 200, response.text
+    assert response.json()["envelope"]["correlation"]["root_human_id"] == "human"

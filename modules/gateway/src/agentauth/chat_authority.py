@@ -14,11 +14,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import or_, select
 
 from src.agentauth.bootstrap import BootstrapRefusedError, BootstrapStore
-from src.agentauth.chat_capability import ChatCapabilityService, ChatLaunch, ChatLaunchStore, Identifier
+from src.agentauth.chat_capability import ChatAuthorizationRefusedError, ChatCapabilityService, ChatLaunch, ChatLaunchStore, Identifier
 from src.agentauth.chat_crew_run import current_crew_store
 from src.agentauth.execution import ExecutionStateError, evaluate_execution_state
 from src.agentauth.workload import KubernetesWorkloadVerifier, WorkloadRefusedError, WorkloadUnavailableError
 from src.orchestration.chat_data_migration import _owns_context_row
+from src.shared.identity.workspaces import person_user_ids
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Team, TeamMembership, User
 
@@ -64,6 +65,60 @@ async def tenant_member_user(db, tenant_id: str, user_id: str) -> User | None:
     a GitHub-login human) and never scopes a tenant lookup on these paths.
     """
     return await db.scalar(select(User).where(User.id == user_id, User.user_kind == "human", current_tenant_member(tenant_id)))
+
+
+CHAT_PRINCIPAL_UNKNOWN = "chat_principal_unknown"
+CHAT_PRINCIPAL_AMBIGUOUS = "chat_principal_ambiguous"
+CHAT_PRINCIPAL_NOT_TENANT_MEMBER = "chat_principal_not_tenant_member"
+
+
+async def tenant_member_principal(db, tenant_id: str, subject: str) -> User:
+    """The ``users`` row a delegated chat launch binds for ``subject`` in ``tenant_id``.
+
+    ``subject`` is the authenticated login the intake resolved (a Cognito sub or a
+    canonical ``users.id``). One person can own several ``users`` rows (#8011): the
+    Cognito-index canonical row has ``users.org_id`` = their *home* org (a personal
+    org for a GitHub-login human) and carries no team in the chat tenant, while the
+    tenant's own member row (the one ``GET /organizations/<tenant>/users`` lists)
+    carries the team the budget/task hierarchy needs. The Cognito-index id is a
+    login identity, not a tenant principal: binding it would hand admission,
+    ``ChatDelivery``, the model-policy snapshot and the owner ledger a principal
+    with ``team_id == ""`` and the turn is refused as
+    ``task_identity_hierarchy_unavailable`` before it reaches the provider.
+
+    Resolution, deterministic:
+
+    1. the login rows (``users.id`` or ``cognito_sub`` equal to ``subject``,
+       ``user_kind == "human"``) are fused into the person's row set with
+       ``person_user_ids`` (same login, org-placement link, proven GitHub/directory
+       identity). Two login rows that are not the same person are ambiguous and
+       refused, as before;
+    2. among the person's rows that are *current tenant members*
+       (``current_tenant_member``), the row whose ``org_id == tenant_id`` is the
+       tenant member principal; exactly one is required;
+    3. a person with no org-local row in the tenant but exactly one membership-based
+       row keeps that row (the single-row GitHub-login human, unchanged behaviour);
+    4. a person with no current member row refuses ``chat_principal_not_tenant_member``.
+
+    Raises ``ChatAuthorizationRefusedError`` with the reason as its message.
+    """
+    logins = (await db.scalars(select(User).where(User.user_kind == "human", or_(User.id == subject, User.cognito_sub == subject)))).all()
+    if not logins:
+        raise ChatAuthorizationRefusedError(CHAT_PRINCIPAL_UNKNOWN)
+    person = await person_user_ids(db, logins[0])
+    if any(login.id not in person for login in logins):
+        # A users.id equal to another human's cognito_sub names two people.
+        raise ChatAuthorizationRefusedError(CHAT_PRINCIPAL_AMBIGUOUS)
+    members = (
+        await db.scalars(select(User).where(User.id.in_(person), User.user_kind == "human", current_tenant_member(tenant_id)).order_by(User.id))
+    ).all()
+    local = [member for member in members if member.org_id == tenant_id]
+    chosen = local if local else members
+    if not chosen:
+        raise ChatAuthorizationRefusedError(CHAT_PRINCIPAL_NOT_TENANT_MEMBER)
+    if len(chosen) != 1:
+        raise ChatAuthorizationRefusedError(CHAT_PRINCIPAL_AMBIGUOUS)
+    return chosen[0]
 
 
 async def current_chat_member(db, tenant_id: str, user_id: str, team_id: str) -> bool:

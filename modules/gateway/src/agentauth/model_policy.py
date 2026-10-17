@@ -122,12 +122,18 @@ _HUMAN_ROOT_AUTHORITY_KINDS = frozenset(
 
 
 class ModelPolicyError(Exception):
-    """A snapshot or decision was unavailable or invalid."""
+    """A snapshot or decision was unavailable or invalid.
 
-    def __init__(self, reason: str, *, evidence: dict[str, object] | None = None) -> None:
-        super().__init__(reason)
+    ``reason`` is the stable machine-readable code callers match on. An optional
+    ``detail`` names the concrete condition for operators and the user-facing
+    ``error_detail`` (#8048); it appears in ``str(error)`` as ``<reason>: <detail>``.
+    """
+
+    def __init__(self, reason: str, *, evidence: dict[str, object] | None = None, detail: str | None = None) -> None:
+        super().__init__(f"{reason}: {detail}" if detail else reason)
         self.reason = reason
         self.evidence = evidence
+        self.detail = detail
 
 
 def _iso(value: datetime) -> str:
@@ -828,6 +834,11 @@ async def _resolve_human_principal(session: AsyncSession, *, tenant_id: str, sup
     ``users.id`` (a legacy root carrying a Cognito sub or username) goes through
     the resolver, and a resolution that lands on a different row is logged so
     duplicate-row drift (#8011) stays visible.
+
+    Since #8011 chat admission (``chat_authority.tenant_member_principal``) binds
+    the root to the person's *tenant member row* (``users.org_id == tenant``) rather
+    than the Cognito-index canonical row, so the supplied id already carries the
+    tenant team; this function keeps it and must not re-bind it to another row.
     """
     canonical = await session.scalar(select(User.id).where(User.id == supplied_id, User.user_kind == "human", current_tenant_member(tenant_id)))
     if canonical is not None:

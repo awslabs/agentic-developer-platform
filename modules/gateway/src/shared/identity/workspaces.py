@@ -10,6 +10,7 @@ workspace access.
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.shared.identity.person_anchor import PERSON_ANCHOR_PROVIDER_PRECEDENCE
 from src.shared.identity.verification import PROVEN_METHODS
 from src.shared.models.base import utcnow
 from src.shared.models.onboarding import TenantMembership
@@ -77,6 +78,41 @@ async def linked_user_ids(db: AsyncSession, user: User, *, username: str = "") -
         )
     )
     return {user.id, *rows.all()}
+
+
+async def person_user_ids(db: AsyncSession, user: User) -> set[str]:
+    """Every ``users.id`` provably held by the same person as ``user`` (#8011).
+
+    One person can own several ``users`` rows (GitHub onboarding, Cognito first
+    login and admin invite each create one). The rows are fused on the same
+    evidence ``budget.person_ledger.resolve_person_identity`` uses, never on email:
+
+    * the platform's own ``org_placement`` link to the row's Cognito login
+      (``linked_user_ids``; ``users.cognito_sub`` itself is unique per row);
+    * a *proven* external identity in a person-anchor namespace
+      (``PERSON_ANCHOR_PROVIDER_PRECEDENCE``: GitHub, directory) that another row
+      holds too -- the GitHub numeric id is the cross-org join key.
+
+    The result always contains ``user.id``. Which of the rows is *the* principal in
+    a given tenant is the caller's decision (``chat_authority.tenant_member_principal``).
+    """
+    ids = await linked_user_ids(db, user)
+    anchors = (
+        await db.execute(
+            select(UserIdentity.provider, UserIdentity.provider_user_id)
+            .where(
+                UserIdentity.user_id.in_(ids),
+                UserIdentity.provider.in_([provider.value for provider in PERSON_ANCHOR_PROVIDER_PRECEDENCE]),
+                UserIdentity.verification_method.in_(PROVEN_METHODS),
+            )
+            .distinct()
+        )
+    ).all()
+    if anchors:
+        same_anchor = [(UserIdentity.provider == provider) & (UserIdentity.provider_user_id == external_id) for provider, external_id in anchors]
+        shared = await db.scalars(select(UserIdentity.user_id).where(or_(*same_anchor), UserIdentity.verification_method.in_(PROVEN_METHODS)))
+        ids |= set(shared.all())
+    return ids
 
 
 async def memberships_for_login(

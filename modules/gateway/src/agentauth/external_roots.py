@@ -11,6 +11,7 @@ envelope is final: its digest is persisted before publication.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -18,12 +19,13 @@ from typing import Literal
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.bootstrap import BootstrapRefusedError, BootstrapStore, envelope_digest
-from src.agentauth.chat_authority import current_tenant_member, tenant_member_user
+from src.agentauth.chat_authority import tenant_member_principal, tenant_member_user
+from src.agentauth.chat_capability import ChatAuthorizationRefusedError
 from src.agentauth.grants import AgentAction, AuthorityReference, DelegatedGrant, TargetRelationship
 from src.agentauth.model_policy import ModelPolicyError, canonical_json, ensure_snapshot_report_only, registered_compatibility_class
 from src.agentauth.store import AuthorityStoreError
@@ -32,6 +34,8 @@ from src.shared.database import get_db
 from src.shared.identity.workspaces import primary_team_for_workspace
 from src.shared.models.organization import User
 from src.shared.models.vault import UserIdentity
+
+logger = logging.getLogger("bedrockgateway.agentauth.external_roots")
 
 
 class RootBinding(BaseModel):
@@ -87,24 +91,41 @@ def root_store() -> BootstrapStore:
 
 
 async def canonical_human(session: AsyncSession, binding: RootBinding, subject: str) -> str:
-    query = select(User).where(User.user_kind == "human")
     if binding.source == "chat":
         # WebSocket/Slack ingestion already authenticated and resolved this
-        # subject. There is no username or arbitrary external-ID fallback. The
-        # tenant is the chat workspace claim, which a GitHub-login human holds
-        # through tenant membership rather than their own users.org_id, so the
-        # binding's tenant is enforced with chat's membership rule.
-        query = query.where(or_(User.id == subject, User.cognito_sub == subject), current_tenant_member(binding.tenant_id))
-    else:
-        if not subject.isascii() or not subject.isdecimal() or int(subject) < 1:
-            raise HTTPException(403, "model root refused")
-        query = query.join(UserIdentity, UserIdentity.user_id == User.id).where(
+        # subject (the token's Cognito sub). There is no username or arbitrary
+        # external-ID fallback. The tenant is the chat workspace claim, which a
+        # GitHub-login human holds through tenant membership rather than their own
+        # users.org_id. The Cognito-index canonical row is a login identity, not a
+        # tenant principal: for a person with several users rows (#8011) it is the
+        # home-org row with no team in this tenant, so the launch binds the
+        # tenant's member row for the same person instead (one rule, shared by the
+        # delivery, the snapshot, the owner ledger and the hierarchy lookup).
+        try:
+            member = await tenant_member_principal(session, binding.tenant_id, subject)
+        except ChatAuthorizationRefusedError as refusal:
+            logger.warning("Chat root principal refused", extra={"tenant_id": binding.tenant_id, "subject": subject, "reason": str(refusal)})
+            raise HTTPException(403, str(refusal)) from None
+        if member.id != subject and member.cognito_sub != subject:
+            logger.info(
+                "Chat root bound to the tenant member row",
+                extra={"tenant_id": binding.tenant_id, "subject": subject, "member_id": member.id},
+            )
+        return member.id
+    if not subject.isascii() or not subject.isdecimal() or int(subject) < 1:
+        raise HTTPException(403, "model root refused")
+    query = (
+        select(User)
+        .join(UserIdentity, UserIdentity.user_id == User.id)
+        .where(
+            User.user_kind == "human",
             User.org_id == binding.tenant_id,
             UserIdentity.org_id == binding.tenant_id,
             UserIdentity.provider == "gitlab",
             UserIdentity.provider_user_id == f"{binding.instance}#{subject}",
             UserIdentity.verified_at.is_not(None),
         )
+    )
     users = (await session.scalars(query)).all()
     if len(users) != 1:
         raise HTTPException(403, "model root refused")
