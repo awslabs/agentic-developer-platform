@@ -971,6 +971,48 @@ from `--chat delegated` (see the chat rows below).
 
 | Chat data plane switch `ADP_CHAT_DATA_ENABLED`: SSM `/adp/<env>/gateway/chat-data-enabled` | `modules/gateway/infra/chief-of-staff-flags.tf` seeds `false`; `deploy-all.sh --chat delegated` publishes `true` | both renderers; off ⇒ supervisors get 503 `chat_data_disabled` and no turn is answered |
 
+### Model invocability probing (required for delegated chat)
+
+Delegated chat enforces model policy (`ADP_CHAT_MODEL_POLICY_ENABLED=true`, set by
+`--chat delegated`), and the gateway's model-policy plane **fails closed**: every
+`POST /v1/chat/model/decision` is refused with 503 `probing_disabled` unless fresh
+invocability evidence exists for the persona's model. Only the invocability probe
+writes that evidence. Until #7967 the probe controls were committed literals in
+`modules/gateway/k8s/configmap.yaml` (off, zero slots, zero budget) and the probe
+CronJob shipped suspended, so no environment could ever answer a delegated chat turn.
+The decision-chain mismatch that kept probing off after the 2026-10-13 window
+(#7596) was fixed by #7605; probing no longer needs to stay off.
+
+| What | Where it is declared | Applied / rendered by |
+|---|---|---|
+| Gateway probe controls: SSM `/adp/<env>/gateway/model-probe-enabled`, `model-probe-max-slots-per-cycle` (0–100), `model-probe-budget-usd-per-cycle` (decimal string), `model-probe-max-budget-usd-per-attempt` (decimal string), `model-probe-model-allowlist` (JSON array; `[]` = whole catalogue, including the Claude models chat resolves to), `model-probe-evidence-ttl-hours` (1–720) | `modules/gateway/infra/model-probe.tf` (`model_probe_enabled`, `model_probe_max_slots_per_cycle`, `model_probe_budget_usd_per_cycle`, `model_probe_max_budget_usd_per_attempt`, `model_probe_model_allowlist`, `model_probe_evidence_ttl_hours`), values in `environments/<env>/modules/gateway.tfvars`; defaults keep probing off | deploy-all.sh Step 3 applies the parameters; Step 4 and `gateway-deploy.yml` read, validate (bool / integer / decimal / JSON array of strings / integer; malformed => the fail-closed default) and render them into `BG_MODEL_PROBE_ENABLED`, `BG_MODEL_PROBE_MAX_SLOTS_PER_CYCLE`, `BG_MODEL_PROBE_BUDGET_USD_PER_CYCLE`, `BG_MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT`, `BG_MODEL_PROBE_MODEL_ALLOWLIST`, `BG_MODEL_PROBE_EVIDENCE_TTL_HOURS` on every deploy. Retained across release upgrades (`release_configuration`) |
+| Probe CronJob `persona-model-invocability-probe` in `adp-agents` (daily `17 2 * * *`, suspended while off) | `modules/agent-factory/webhook-ingress/infra/persona-model-probe.tf` behind `persona_model_probe_enabled` in `environments/<env>/modules/webhook-ingress.tfvars` | deploy-all.sh Step 9 (`deploy-webhook-ingress.sh`); targeted: `terraform apply -target=kubernetes_cron_job_v1.persona_model_probe` |
+| First probe cycle on demand | `platform/scripts/run-probe-cycle.sh` (env `ENVIRONMENT`, `NAMESPACE`=`adp-agents`, `CRONJOB`=`persona-model-invocability-probe`, `TIMEOUT_SECONDS`=900) creates a Job from the CronJob's own template, waits for Complete/Failed, prints the per-slot `[invocability-probe]` lines and the cycle summary (`completed`, `proven`/`refused`/`error`, `stoppedReason`) | deploy-all.sh Step 10c (`--chat delegated`) runs it right after the ScaledJob is Ready and before `upgrade-chat.py drain`; exit 0 = proven evidence recorded, exit 3 = nothing to claim (every catalogue model already fresh, or today's cycle spent; the deploy warns and continues), any other exit stops the rollout |
+
+**Spend bound.** Dev runs `model_probe_enabled = true`, 24 slots, `"5"` USD per daily
+cycle and `"0.50"` USD per attempt (the bound the owner approved in #7591), the whole
+catalogue, and a 48 h evidence TTL so one missed daily cycle does not take chat down.
+The gateway reserves the worst-case per-attempt spend before releasing credentials, so
+a cycle can never exceed `model_probe_budget_usd_per_cycle`.
+
+**Fail-closed behaviour.** `deploy-all.sh --chat delegated` refuses to proceed (before
+building any image) when `/adp/<env>/gateway/model-probe-enabled` is not `true` or any
+of slots / cycle budget / attempt budget is zero or unset, naming the tfvars to fix.
+`run-probe-cycle.sh` refuses (exit 4) when the CronJob is suspended and its own
+`ADP_PERSONA_MODEL_PROBE_ENABLED` is not `true`, and exits 1 when the gateway refuses the
+cycle (`disabled`, `zero_slots`, `zero_budget`, `platform_account_unconfigured`), the
+Job fails, or every claimed slot ended `refused`/`error`.
+
+**Recovery.** Chat answering 503 `probing_disabled` or `evidence_stale` means the
+evidence lapsed or was never recorded: check `kubectl -n adp-agents get cronjob
+persona-model-invocability-probe` is not suspended, that the live ConfigMap carries
+`BG_MODEL_PROBE_ENABLED: "true"` with non-zero slots and budgets, then run
+`ENVIRONMENT=<env> platform/scripts/run-probe-cycle.sh`. To switch probing off again,
+set `model_probe_enabled = false` (gateway tfvars) and `persona_model_probe_enabled =
+false` (webhook-ingress tfvars) and redeploy; the CronJob re-suspends and the gateway
+refuses every claim. Note that delegated chat then stops answering once the evidence
+TTL lapses.
+
 ### Orchestration runtime verifier access
 
 | What | Where it is declared | Applied by |

@@ -4,8 +4,10 @@ Each check pins a fact the operator asked for: a fresh or updated environment mu
 reproducible from deploy-all.sh alone, with no GitHub protected environment involved
 (#3408). The checks are static so they run without AWS or a cluster.
 """
+import os
 from pathlib import Path
 import re
+import subprocess
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -73,6 +75,80 @@ class SelfManagedParityTests(unittest.TestCase):
         launcher = (ROOT / "deploy.sh").read_text()
         self.assertIn("--chat|--chat-exception)", launcher)
 
+    def test_delegated_chat_requires_armed_model_probing_and_runs_one_cycle(self):
+        """Delegated chat enforces model policy; without probe evidence every turn is refused (#7967)."""
+        guard = DEPLOY_ALL.index('MODEL_PROBE_GUARD_ENABLED=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-enabled")')
+        build = DEPLOY_ALL.index('run_codebuild "adp-${ENVIRONMENT}-chat-agent"')
+        self.assertLess(DEPLOY_ALL.index('step "Step 10c/11: Delegated chat rollout'), guard)
+        self.assertLess(guard, build, "the guard runs before any image is built")
+        for parameter in ("model-probe-max-slots-per-cycle", "model-probe-budget-usd-per-cycle", "model-probe-max-budget-usd-per-attempt"):
+            self.assertIn(f'_chat_ssm "/adp/${{ENVIRONMENT}}/gateway/{parameter}"', DEPLOY_ALL[guard:build])
+        self.assertIn("needs invocability evidence; set model_probe_enabled/model_probe_max_slots_per_cycle/"
+                      "model_probe_budget_usd_per_cycle/model_probe_max_budget_usd_per_attempt in "
+                      "environments/${ENVIRONMENT}/modules/gateway.tfvars and persona_model_probe_enabled=true in "
+                      "webhook-ingress.tfvars, then re-run", DEPLOY_ALL[guard:build])
+        scaledjob_ready = DEPLOY_ALL.index('[ "$DELEGATED_SA" = adp-chat-supervisor ]')
+        cycle = DEPLOY_ALL.index('bash "$SCRIPT_DIR/run-probe-cycle.sh"')
+        drain = DEPLOY_ALL.index('python3 "$SCRIPT_DIR/upgrade-chat.py" drain')
+        self.assertLess(scaledjob_ready, cycle)
+        self.assertLess(cycle, drain, "evidence is recorded before the legacy worker is drained")
+        self.assertIn('3) warn "Model invocability probe cycle had nothing to claim', DEPLOY_ALL[cycle:drain])
+        self.assertIn('*) fail "Model invocability probe cycle did not record proven evidence', DEPLOY_ALL[cycle:drain])
+        self.assertTrue(os.access(ROOT / "platform/scripts/run-probe-cycle.sh", os.X_OK))
+
+    def _run_delegated_guard(self, values):
+        start = DEPLOY_ALL.index('    _chat_ssm() { aws ssm get-parameter')
+        end = DEPLOY_ALL.index('    ok "Model invocability probing is armed', start)
+        end = DEPLOY_ALL.index("\n", end) + 1
+        cases = "".join(f'    "/adp/test/gateway/{name}") echo "{value}" ;;\n' for name, value in values.items())
+        prefix = f"""set -euo pipefail
+ENVIRONMENT=test
+AWS_REGION=us-east-1
+aws() {{ shift 3; case "$1" in
+{cases}    *) return 1 ;;
+  esac; }}
+fail() {{ echo "FAIL: $*" >&2; exit 1; }}
+ok() {{ echo "OK: $*"; }}
+"""
+        return subprocess.run(["/bin/bash", "-c", prefix + DEPLOY_ALL[start:end]], text=True, capture_output=True, cwd=ROOT)
+
+    def test_delegated_guard_fails_fast_when_probing_is_off_and_passes_when_armed(self):
+        armed = {"model-probe-enabled": "true", "model-probe-max-slots-per-cycle": "24",
+                 "model-probe-budget-usd-per-cycle": "5", "model-probe-max-budget-usd-per-attempt": "0.50"}
+        result = self._run_delegated_guard(armed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("OK: Model invocability probing is armed (slots=24/cycle, budget 5 USD/cycle, 0.50 USD/attempt)", result.stdout)
+        for name, broken in (("model-probe-enabled", "false"), ("model-probe-enabled", ""), ("model-probe-max-slots-per-cycle", "0"),
+                             ("model-probe-budget-usd-per-cycle", "0.00"), ("model-probe-max-budget-usd-per-attempt", ""),
+                             ("model-probe-max-budget-usd-per-attempt", "abc")):
+            with self.subTest(parameter=name, value=broken):
+                result = self._run_delegated_guard(dict(armed, **{name: broken}))
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn("Delegated chat enforces model policy (ADP_CHAT_MODEL_POLICY_ENABLED=true) and needs invocability evidence", result.stderr)
+                self.assertIn("environments/test/modules/gateway.tfvars", result.stderr)
+                self.assertIn("persona_model_probe_enabled=true in webhook-ingress.tfvars", result.stderr)
+
+    def test_probe_cycle_outcome_gates_the_rollout(self):
+        start = DEPLOY_ALL.index('    ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" bash "$SCRIPT_DIR/run-probe-cycle.sh"')
+        end = DEPLOY_ALL.index("    esac\n", start) + len("    esac\n")
+        for status, expected_rc, marker in ((0, 0, "OK: Model invocability probe cycle recorded proven evidence"),
+                                            (3, 0, "WARN: Model invocability probe cycle had nothing to claim"),
+                                            (1, 1, "FAIL: Model invocability probe cycle did not record proven evidence (exit 1)"),
+                                            (4, 1, "(exit 4)")):
+            with self.subTest(status=status):
+                prefix = f"""set -euo pipefail
+ENVIRONMENT=test
+AWS_REGION=us-east-1
+SCRIPT_DIR=/stub
+bash() {{ [ "$1" = /stub/run-probe-cycle.sh ] || exit 99; return {status}; }}
+fail() {{ echo "FAIL: $*"; exit 1; }}
+ok() {{ echo "OK: $*"; }}
+warn() {{ echo "WARN: $*"; }}
+"""
+                result = subprocess.run(["/bin/bash", "-c", prefix + DEPLOY_ALL[start:end]], text=True, capture_output=True)
+                self.assertEqual(result.returncode, expected_rc, result.stderr)
+                self.assertIn(marker, result.stdout)
+
     def test_schema_migration_runs_before_the_deployment_is_applied(self):
         helper = DEPLOY_ALL.index("migrate_gateway_before_rollout() {")
         self.assertIn("migrate-before-rollout.py", DEPLOY_ALL[helper:helper + 400])
@@ -119,6 +195,10 @@ class SelfManagedParityTests(unittest.TestCase):
         self.assertIn("apply-chat-tls.sh", section)
         self.assertIn("/adp/<env>/gateway/chat-sandbox-ca-configmap", section)
         self.assertIn("adp/<env>/chat-sandbox-gateway/issuer", section)
+        self.assertIn("### Model invocability probing (required for delegated chat)", section)
+        for item in ("model_probe_enabled", "model_probe_evidence_ttl_hours", "persona_model_probe_enabled",
+                     "run-probe-cycle.sh", "probing_disabled", "modules/gateway/infra/model-probe.tf"):
+            self.assertIn(item, section)
         self.assertNotIn("| `adp-deploy-<env>` | `ADP_DEPLOY_ROLE_ARN`", section)
 
 

@@ -131,6 +131,19 @@ persona_model_probe_external_id = "adp-platform:316dd12b-70c0-4f00-9efc-e55a7a91
 # Saved persona preferences resolve before dispatch; worker authority stays independent.
 persona_model_mapping_enabled = true
 
+# Model invocability probing (#7967). Delegated chat enforces model policy and
+# fails closed without fresh evidence, so probing is REQUIRED here. Spend bound
+# approved in #7591 (<= 5 USD per daily cycle, <= 0.50 USD per attempt). The empty
+# allowlist means the whole catalogue, including the Claude models chat resolves
+# to. 48 h evidence TTL: one missed daily cycle must not take chat down. Pairs
+# with persona_model_probe_enabled = true in webhook-ingress.tfvars (the CronJob).
+model_probe_enabled                    = true
+model_probe_max_slots_per_cycle        = 24
+model_probe_budget_usd_per_cycle       = "5"
+model_probe_max_budget_usd_per_attempt = "0.50"
+model_probe_model_allowlist            = []
+model_probe_evidence_ttl_hours         = 48
+
 # Chief-of-Staff surfaces (#7197): chat and the assistant UI are on in dev; the Crew
 # edge stays off until the operator flips it (crew_dashboard_enabled).
 feature_chat_enabled         = true

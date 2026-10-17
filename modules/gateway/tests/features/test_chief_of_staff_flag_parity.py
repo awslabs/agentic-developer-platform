@@ -20,6 +20,10 @@ INFRA = REPO_ROOT / "modules/gateway/infra/chief-of-staff-flags.tf"
 CREW_CHECKPOINTS_INFRA = REPO_ROOT / "modules/gateway/infra/crew-checkpoints.tf"
 AGENTCORE_MEMORY_INFRA = REPO_ROOT / "modules/gateway/infra/agentcore-memory.tf"
 DEV_TFVARS = REPO_ROOT / "environments/dev/modules/gateway.tfvars"
+MODEL_PROBE_INFRA = REPO_ROOT / "modules/gateway/infra/model-probe.tf"
+DEV_WEBHOOK_TFVARS = REPO_ROOT / "environments/dev/modules/webhook-ingress.tfvars"
+RELEASE_CONFIGURATION = REPO_ROOT / "modules/gateway/infra/release-configuration.tf"
+PRESERVED_INPUTS = REPO_ROOT / "config/release-defaults/preserved-inputs.json"
 
 FLAGS = {
     "FEATURE_CHAT_ENABLED": "feature-chat",
@@ -185,3 +189,107 @@ def test_chat_data_switch_is_declared_rendered_and_published_by_delegated_mode()
     deploy_all = DEPLOY_ALL.read_text()
     assert '"/adp/${ENVIRONMENT}/gateway/chat-data-enabled=true"' in deploy_all
     assert '"ADP_CHAT_DATA_ENABLED": "true"' in deploy_all
+
+
+# Model invocability probing (#7967): ConfigMap key -> (placeholder, SSM parameter,
+# Terraform variable, renderer default). The model-policy plane fails closed without
+# probe evidence, so these were the one switch set an environment could never arm:
+# committed literals in configmap.yaml. They now flow like every other switch.
+MODEL_PROBE_VALUES = {
+    "BG_MODEL_PROBE_ENABLED": ("MODEL_PROBE_ENABLED", "model-probe-enabled", "model_probe_enabled", "false"),
+    "BG_MODEL_PROBE_MAX_SLOTS_PER_CYCLE": (
+        "MODEL_PROBE_MAX_SLOTS_PER_CYCLE",
+        "model-probe-max-slots-per-cycle",
+        "model_probe_max_slots_per_cycle",
+        "0",
+    ),
+    "BG_MODEL_PROBE_BUDGET_USD_PER_CYCLE": (
+        "MODEL_PROBE_BUDGET_USD_PER_CYCLE",
+        "model-probe-budget-usd-per-cycle",
+        "model_probe_budget_usd_per_cycle",
+        "0",
+    ),
+    "BG_MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT": (
+        "MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT",
+        "model-probe-max-budget-usd-per-attempt",
+        "model_probe_max_budget_usd_per_attempt",
+        "0",
+    ),
+    "BG_MODEL_PROBE_MODEL_ALLOWLIST": ("MODEL_PROBE_MODEL_ALLOWLIST", "model-probe-model-allowlist", "model_probe_model_allowlist", "[]"),
+    "BG_MODEL_PROBE_EVIDENCE_TTL_HOURS": ("MODEL_PROBE_EVIDENCE_TTL_HOURS", "model-probe-evidence-ttl-hours", "model_probe_evidence_ttl_hours", "24"),
+}
+
+
+@pytest.mark.parametrize("key", sorted(MODEL_PROBE_VALUES))
+def test_configmap_carries_a_placeholder_for_each_model_probe_control(key):
+    placeholder = MODEL_PROBE_VALUES[key][0]
+    configmap = CONFIGMAP.read_text()
+    quote = "'" if key == "BG_MODEL_PROBE_MODEL_ALLOWLIST" else '"'
+    assert f"{key}: {quote}__{placeholder}__{quote}" in configmap
+
+
+def test_no_model_probe_literal_remains_in_the_configmap():
+    """A wrong result that must fail: BG_MODEL_PROBE_ENABLED: "false" as a committed literal."""
+    active = [line.strip() for line in CONFIGMAP.read_text().splitlines() if line.strip().startswith("BG_MODEL_PROBE_")]
+    assert len(active) == len(MODEL_PROBE_VALUES), active
+    for line in active:
+        key, _, value = line.partition(":")
+        assert key in MODEL_PROBE_VALUES, line
+        assert value.strip() in (f'"__{MODEL_PROBE_VALUES[key][0]}__"', f"'__{MODEL_PROBE_VALUES[key][0]}__'"), line
+    comment = CONFIGMAP.read_text()
+    assert "Disabled again after" not in comment
+    assert "Re-enable only after" not in comment
+    assert "#7605" in comment and "fail-closed" in comment
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+@pytest.mark.parametrize("key", sorted(MODEL_PROBE_VALUES))
+def test_both_renderers_read_validate_and_render_each_model_probe_control(renderer, key):
+    placeholder, parameter, variable, default = MODEL_PROBE_VALUES[key]
+    source = renderer.read_text()
+    getter = "get_ssm" if renderer is WORKFLOW else "_get_ssm"
+    assert f'{placeholder}=$({getter} "/adp/${{ENVIRONMENT}}/gateway/{parameter}" "{default}")' in source, f"{renderer.name} must read {parameter}"
+    rendered = f"{placeholder}_SED" if key == "BG_MODEL_PROBE_MODEL_ALLOWLIST" else placeholder
+    assert f"s|__{placeholder}__|${{{rendered}}}|g" in source, f"{renderer.name} must render __{placeholder}__"
+    infra = MODEL_PROBE_INFRA.read_text()
+    assert f'variable "{variable}"' in infra
+    assert f'"/adp/${{var.environment}}/gateway/{parameter}"' in infra, f"model-probe.tf must declare {parameter}"
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+def test_both_renderers_validate_model_probe_values_identically(renderer):
+    """Malformed SSM values must render the fail-closed defaults, never pass through."""
+    source = renderer.read_text()
+    assert '[ "$MODEL_PROBE_ENABLED" = "true" ] || MODEL_PROBE_ENABLED="false"' in source
+    assert '[[ "$MODEL_PROBE_MAX_SLOTS_PER_CYCLE" =~ ^[0-9]+$ ]] || MODEL_PROBE_MAX_SLOTS_PER_CYCLE="0"' in source
+    assert '[[ "$MODEL_PROBE_BUDGET_USD_PER_CYCLE" =~ ^[0-9]+(\\.[0-9]{1,6})?$ ]] || MODEL_PROBE_BUDGET_USD_PER_CYCLE="0"' in source
+    assert ('[[ "$MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT" =~ ^[0-9]+(\\.[0-9]{1,6})?$ ]] || MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT="0"') in source
+    assert "assert isinstance(v, list) and all(isinstance(x, str) for x in v)" in source
+    assert '[[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="24"' in source
+    # The JSON allowlist goes through the same sed escaping as the other JSON values.
+    assert r"MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//|/\\|}" in source
+
+
+def test_model_probe_controls_are_retained_across_release_upgrades():
+    output = RELEASE_CONFIGURATION.read_text()
+    preserved = PRESERVED_INPUTS.read_text()
+    for _, _, variable, _ in MODEL_PROBE_VALUES.values():
+        assert f"{variable} = var.{variable}" in " ".join(output.split()), variable
+        assert f'"{variable}"' in preserved, variable
+
+
+def test_dev_tfvars_arm_probing_with_the_approved_spend_bound():
+    """Delegated chat on dev enforces model policy; probing is required, bounded per #7591."""
+    source = DEV_TFVARS.read_text()
+    active = [" ".join(line.split()) for line in source.splitlines() if not line.lstrip().startswith("#")]
+    for expected in (
+        "model_probe_enabled = true",
+        "model_probe_max_slots_per_cycle = 24",
+        'model_probe_budget_usd_per_cycle = "5"',
+        'model_probe_max_budget_usd_per_attempt = "0.50"',
+        "model_probe_model_allowlist = []",
+        "model_probe_evidence_ttl_hours = 48",
+    ):
+        assert expected in active, expected
+    webhook = [" ".join(line.split()) for line in DEV_WEBHOOK_TFVARS.read_text().splitlines() if not line.lstrip().startswith("#")]
+    assert "persona_model_probe_enabled = true" in webhook

@@ -544,6 +544,35 @@ jobs:
           MODEL_ALLOWED_MODELS_CONFIG_SED=${MODEL_ALLOWED_MODELS_CONFIG_SED//&/\\&}
           MODEL_ALLOWED_MODELS_CONFIG_SED=${MODEL_ALLOWED_MODELS_CONFIG_SED//|/\\|}
 
+          # Model invocability probing (#7967): gateway-infra SSM parameters
+          # (model-probe.tf, values from the environment's gateway tfvars); same parameters,
+          # defaults and validation in gateway-deploy.yml and deploy-all.sh. Absent or
+          # malformed values render the fail-closed defaults (off, 0 slots, 0 budget, whole
+          # catalogue, 24 h). Delegated chat enforces model policy and refuses every turn
+          # without this evidence, so an environment running --chat delegated must arm it.
+          MODEL_PROBE_ENABLED=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-enabled" "false")
+          [ "$MODEL_PROBE_ENABLED" = "true" ] || MODEL_PROBE_ENABLED="false"
+          MODEL_PROBE_MAX_SLOTS_PER_CYCLE=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-max-slots-per-cycle" "0")
+          [[ "$MODEL_PROBE_MAX_SLOTS_PER_CYCLE" =~ ^[0-9]+$ ]] || MODEL_PROBE_MAX_SLOTS_PER_CYCLE="0"
+          MODEL_PROBE_BUDGET_USD_PER_CYCLE=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-budget-usd-per-cycle" "0")
+          [[ "$MODEL_PROBE_BUDGET_USD_PER_CYCLE" =~ ^[0-9]+(\.[0-9]{1,6})?$ ]] || MODEL_PROBE_BUDGET_USD_PER_CYCLE="0"
+          MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-max-budget-usd-per-attempt" "0")
+          [[ "$MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT" =~ ^[0-9]+(\.[0-9]{1,6})?$ ]] || MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT="0"
+          MODEL_PROBE_MODEL_ALLOWLIST=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-model-allowlist" "[]")
+          # Must be a JSON array of strings; anything else means the whole catalogue ([]).
+          MODEL_PROBE_MODEL_ALLOWLIST=$(printf '%s' "$MODEL_PROBE_MODEL_ALLOWLIST" | python3 -c 'import json, sys
+          try:
+              v = json.loads(sys.stdin.read())
+              assert isinstance(v, list) and all(isinstance(x, str) for x in v)
+          except Exception:
+              v = []
+          print(json.dumps(v, separators=(",", ":")))')
+          MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST//\\/\\\\}
+          MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//&/\\&}
+          MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//|/\\|}
+          MODEL_PROBE_EVIDENCE_TTL_HOURS=$(get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-evidence-ttl-hours" "24")
+          [[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="24"
+
           # Issue #3960: CIDRs the gateway may dial an in-pod control listener in.
           # This is the SSRF allowlist for the one outbound path that deliberately
           # targets PRIVATE addresses, so it cannot be defaulted to something
@@ -700,6 +729,12 @@ jobs:
               -e "s|__PLATFORM_BEDROCK_ACCOUNT_ID__|${EFFECTIVE_ACCOUNT}|g" \
               -e "s|__PERSONA_MODEL_MAPPING_ENABLED__|${PERSONA_MODEL_MAPPING_ENABLED}|g" \
               -e "s|__MODEL_ALLOWED_MODELS_CONFIG__|${MODEL_ALLOWED_MODELS_CONFIG_SED}|g" \
+              -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \
+              -e "s|__MODEL_PROBE_MAX_SLOTS_PER_CYCLE__|${MODEL_PROBE_MAX_SLOTS_PER_CYCLE}|g" \
+              -e "s|__MODEL_PROBE_BUDGET_USD_PER_CYCLE__|${MODEL_PROBE_BUDGET_USD_PER_CYCLE}|g" \
+              -e "s|__MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT__|${MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT}|g" \
+              -e "s|__MODEL_PROBE_MODEL_ALLOWLIST__|${MODEL_PROBE_MODEL_ALLOWLIST_SED}|g" \
+              -e "s|__MODEL_PROBE_EVIDENCE_TTL_HOURS__|${MODEL_PROBE_EVIDENCE_TTL_HOURS}|g" \
               -e "s|__AGENT_CONTROL_CLUSTER_POD_CIDRS__|${AGENT_CONTROL_CLUSTER_POD_CIDRS}|g" \
               -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \
               -e "s|__ADP_WORK_CLAIMS_ENABLED__|${ADP_WORK_CLAIMS_ENABLED}|g" \

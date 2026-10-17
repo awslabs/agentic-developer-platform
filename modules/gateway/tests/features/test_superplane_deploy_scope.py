@@ -79,6 +79,11 @@ case "$1 $2" in
       *chat-authority-worker-images*|*chat-sandbox-image-digests*|*chat-crew-image-digests*) echo "" ;;
       # The delegated chat stage derives GATEWAY_HTTPS_ORIGIN (API Gateway stage URL) from this parameter.
       *gateway/apigw-invoke-url*) echo "https://abc123def4.execute-api.us-east-1.amazonaws.com/dev" ;;
+      # Model-probe controls (#7967): the delegated stage refuses unless probing is armed.
+      *gateway/model-probe-enabled*) echo "${TEST_MODEL_PROBE_ENABLED:-true}" ;;
+      *gateway/model-probe-max-slots-per-cycle*) echo "24" ;;
+      *gateway/model-probe-budget-usd-per-cycle*) echo "5" ;;
+      *gateway/model-probe-max-budget-usd-per-attempt*) echo "0.50" ;;
       *) echo "None" ;;
     esac ;;
 
@@ -145,6 +150,9 @@ _SUB_SCRIPTS = {
     # `--chat delegated` provisions the sandbox gateway TLS endpoint and captures the
     # script's stdout as the CA ConfigMap name, so the stub prints a well-formed one.
     "platform/scripts/apply-chat-tls.sh": "STUB-APPLY-CHAT-TLS",
+    # `--chat delegated` records invocability evidence with one probe cycle after the
+    # ScaledJob is Ready (#7967); exit 3 (nothing to claim) is tolerated, others stop.
+    "platform/scripts/run-probe-cycle.sh": "STUB-RUN-PROBE-CYCLE",
     # Invoked as `bash deploy.sh` after a cd into the module, so it is a relative path.
     "modules/agent-context/deploy.sh": "STUB-AGENT-CONTEXT-DEPLOY",
 }
@@ -263,6 +271,8 @@ def harness(tmp_path):
 
     for rel, marker in _SUB_SCRIPTS.items():
         failure = 'exit "${TEST_FAIL_WEBHOOK:-0}"' if "deploy-webhook-ingress.sh" in rel else "exit 0"
+        if rel.endswith("run-probe-cycle.sh"):
+            failure = 'exit "${TEST_PROBE_CYCLE_EXIT:-0}"'
         body = f'#!/usr/bin/env bash\necho "{marker}"\n{failure}\n'
         if rel.endswith("apply-chat-tls.sh"):
             # deploy-all.sh captures stdout; the marker goes to stderr and the last
@@ -616,9 +626,12 @@ class TestChatRolloutMode:
         assert tls >= 0
         crew = section.index("STUB-DEPLOY-CHAT-SCALEDJOB crew_controls_only=true")
         full = section.index("STUB-DEPLOY-CHAT-SCALEDJOB crew_controls_only=false")
+        probe = section.index("STUB-RUN-PROBE-CYCLE")
         drain = section.index("STUB-CHAT-RETIREMENT-drain")
         verify = section.index("STUB-CHAT-RETIREMENT-verify")
-        assert section.index("Sandbox gateway endpoint ready") < crew < full < drain < verify
+        assert section.index("Model invocability probing is armed") < section.index("adp-dev-chat-agent")
+        assert section.index("Sandbox gateway endpoint ready") < crew < full < probe < drain < verify
+        assert "Model invocability probe cycle recorded proven evidence" in section
         assert ("supervisor=111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:" + "a" * 64) in section
         assert ("sandbox=111122223333.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:" + "b" * 64) in section
         assert "origin=https://abc123def4.execute-api.us-east-1.amazonaws.com/dev" in section
@@ -627,6 +640,28 @@ class TestChatRolloutMode:
         journal = next((Path(harness.root) / ".adp-deploy-checkpoints").glob("*.json"))
         notes = json.loads(journal.read_text())["notes"]
         assert notes == {"chat-mode": "delegated", "chat-exception": "#6937-evidence-7"}
+
+    def test_delegated_refuses_before_the_chat_build_when_model_probing_is_off(self, harness):
+        """Delegated chat enforces model policy; without probe evidence every turn is 503 probing_disabled (#7967)."""
+        result = harness("--chat", "delegated", "--chat-exception", "#6937-evidence-7", env={"TEST_MODEL_PROBE_ENABLED": "false"})
+        assert result.returncode == 1, result.stdout[-2000:]
+        out = _strip_ansi(result.stdout)
+        assert "Delegated chat enforces model policy (ADP_CHAT_MODEL_POLICY_ENABLED=true) and needs invocability evidence" in out
+        assert "environments/dev/modules/gateway.tfvars" in out and "persona_model_probe_enabled=true in webhook-ingress.tfvars" in out
+        assert "STUB-DEPLOY-CHAT-SCALEDJOB" not in out and "STUB-CHAT-RETIREMENT-drain" not in out
+        assert "STUB-APPLY-CHAT-TLS" not in result.stderr
+
+    def test_delegated_tolerates_a_probe_cycle_with_nothing_to_claim_but_not_a_failed_one(self, harness):
+        nothing = harness("--chat", "delegated", "--chat-exception", "#6937-evidence-7", env={"TEST_PROBE_CYCLE_EXIT": "3"})
+        assert nothing.returncode == 0, nothing.stdout[-2000:] + nothing.stderr[-1000:]
+        section = phase_section(nothing.stdout, "agent_factory")
+        assert "probe cycle had nothing to claim" in section
+        assert section.index("STUB-RUN-PROBE-CYCLE") < section.index("STUB-CHAT-RETIREMENT-drain")
+        failed = harness("--chat", "delegated", "--chat-exception", "#6937-evidence-7", env={"TEST_PROBE_CYCLE_EXIT": "1"})
+        assert failed.returncode == 1
+        out = _strip_ansi(failed.stdout)
+        assert "did not record proven evidence (exit 1)" in out
+        assert "STUB-CHAT-RETIREMENT-drain" not in out
 
     def test_keep_legacy_skips_retirement_and_warns(self, harness):
         result = harness("--chat", "keep-legacy")

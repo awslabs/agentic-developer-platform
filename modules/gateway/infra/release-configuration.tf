@@ -30,6 +30,12 @@ output "release_configuration" {
     persona_model_mapping_enabled           = var.persona_model_mapping_enabled
     persona_model_probe_destination_enabled = var.persona_model_probe_destination_enabled
     persona_model_probe_external_id         = var.persona_model_probe_external_id
+    model_probe_enabled                     = var.model_probe_enabled
+    model_probe_max_slots_per_cycle         = var.model_probe_max_slots_per_cycle
+    model_probe_budget_usd_per_cycle        = var.model_probe_budget_usd_per_cycle
+    model_probe_max_budget_usd_per_attempt  = var.model_probe_max_budget_usd_per_attempt
+    model_probe_model_allowlist             = var.model_probe_model_allowlist
+    model_probe_evidence_ttl_hours          = var.model_probe_evidence_ttl_hours
     rds_allocated_storage                   = var.rds_allocated_storage
     rds_instance_class                      = var.rds_instance_class
     redis_node_type                         = var.redis_node_type

@@ -25,6 +25,12 @@ gateway_authority_managed_policies = true
 # Saved persona preferences resolve before dispatch; worker authority stays independent.
 persona_model_mapping_enabled = true
 
+# Model invocability probe CronJob (#7967): unsuspends
+# kubernetes_cron_job_v1.persona_model_probe (daily 02:17Z). The gateway's
+# model_probe_* controls in gateway.tfvars own admission and spend; delegated
+# chat requires both sides on.
+persona_model_probe_enabled = true
+
 # Shared progress runtime plus structured Codex planning workflows (PR #6765).
 agent_image = "879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-agent-runtime@sha256:a85178102d0b3c73cd1fb8c06b9fe7a8c7155824d9ec062fc3e30b3dfbe0d628"
 

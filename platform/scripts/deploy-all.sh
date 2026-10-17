@@ -1358,6 +1358,35 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
   MODEL_ALLOWED_MODELS_CONFIG_SED=${MODEL_ALLOWED_MODELS_CONFIG_SED//&/\\&}
   MODEL_ALLOWED_MODELS_CONFIG_SED=${MODEL_ALLOWED_MODELS_CONFIG_SED//|/\\|}
 
+  # Model invocability probing (#7967): gateway-infra SSM parameters
+  # (model-probe.tf, values from the environment's gateway tfvars); same parameters,
+  # defaults and validation in gateway-deploy.yml and deploy-all.sh. Absent or
+  # malformed values render the fail-closed defaults (off, 0 slots, 0 budget, whole
+  # catalogue, 24 h). Delegated chat enforces model policy and refuses every turn
+  # without this evidence, so an environment running --chat delegated must arm it.
+  MODEL_PROBE_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-enabled" "false")
+  [ "$MODEL_PROBE_ENABLED" = "true" ] || MODEL_PROBE_ENABLED="false"
+  MODEL_PROBE_MAX_SLOTS_PER_CYCLE=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-max-slots-per-cycle" "0")
+  [[ "$MODEL_PROBE_MAX_SLOTS_PER_CYCLE" =~ ^[0-9]+$ ]] || MODEL_PROBE_MAX_SLOTS_PER_CYCLE="0"
+  MODEL_PROBE_BUDGET_USD_PER_CYCLE=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-budget-usd-per-cycle" "0")
+  [[ "$MODEL_PROBE_BUDGET_USD_PER_CYCLE" =~ ^[0-9]+(\.[0-9]{1,6})?$ ]] || MODEL_PROBE_BUDGET_USD_PER_CYCLE="0"
+  MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-max-budget-usd-per-attempt" "0")
+  [[ "$MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT" =~ ^[0-9]+(\.[0-9]{1,6})?$ ]] || MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT="0"
+  MODEL_PROBE_MODEL_ALLOWLIST=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-model-allowlist" "[]")
+  # Must be a JSON array of strings; anything else means the whole catalogue ([]).
+  MODEL_PROBE_MODEL_ALLOWLIST=$(printf '%s' "$MODEL_PROBE_MODEL_ALLOWLIST" | python3 -c 'import json, sys
+try:
+    v = json.loads(sys.stdin.read())
+    assert isinstance(v, list) and all(isinstance(x, str) for x in v)
+except Exception:
+    v = []
+print(json.dumps(v, separators=(",", ":")))')
+  MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST//\\/\\\\}
+  MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//&/\\&}
+  MODEL_PROBE_MODEL_ALLOWLIST_SED=${MODEL_PROBE_MODEL_ALLOWLIST_SED//|/\\|}
+  MODEL_PROBE_EVIDENCE_TTL_HOURS=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-evidence-ttl-hours" "24")
+  [[ "$MODEL_PROBE_EVIDENCE_TTL_HOURS" =~ ^[0-9]+$ ]] || MODEL_PROBE_EVIDENCE_TTL_HOURS="24"
+
   # Issue #3960: CIDRs the gateway may dial an in-pod control listener in.
   # This is the SSRF allowlist for the one outbound path that deliberately
   # targets PRIVATE addresses, so it cannot be defaulted to something
@@ -1470,6 +1499,12 @@ print(value[0]["address"] if isinstance(value, list) and value else value or "lo
       -e "s|__PLATFORM_BEDROCK_ACCOUNT_ID__|${EFFECTIVE_ACCOUNT}|g" \
       -e "s|__PERSONA_MODEL_MAPPING_ENABLED__|${PERSONA_MODEL_MAPPING_ENABLED}|g" \
       -e "s|__MODEL_ALLOWED_MODELS_CONFIG__|${MODEL_ALLOWED_MODELS_CONFIG_SED}|g" \
+      -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \
+      -e "s|__MODEL_PROBE_MAX_SLOTS_PER_CYCLE__|${MODEL_PROBE_MAX_SLOTS_PER_CYCLE}|g" \
+      -e "s|__MODEL_PROBE_BUDGET_USD_PER_CYCLE__|${MODEL_PROBE_BUDGET_USD_PER_CYCLE}|g" \
+      -e "s|__MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT__|${MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT}|g" \
+      -e "s|__MODEL_PROBE_MODEL_ALLOWLIST__|${MODEL_PROBE_MODEL_ALLOWLIST_SED}|g" \
+      -e "s|__MODEL_PROBE_EVIDENCE_TTL_HOURS__|${MODEL_PROBE_EVIDENCE_TTL_HOURS}|g" \
       -e "s|__AGENT_CONTROL_CLUSTER_POD_CIDRS__|${AGENT_CONTROL_CLUSTER_POD_CIDRS}|g" \
       -e "s|__AGENT_AUTHORITY_ENABLED__|${AGENT_AUTHORITY_ENABLED}|g" \
       -e "s|__ADP_WORK_CLAIMS_ENABLED__|${ADP_WORK_CLAIMS_ENABLED}|g" \
@@ -2038,6 +2073,25 @@ PY
     # Ready with the supervisor service account before `drain --delegated` runs.
     # ------------------------------------------------------------------------
     step "Step 10c/11: Delegated chat rollout (qualification/exception record: $CHAT_EXCEPTION)"
+    _chat_ssm() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text --region "$AWS_REGION" 2>/dev/null || echo ""; }
+    # Delegated chat enforces model policy (ADP_CHAT_MODEL_POLICY_ENABLED=true) and
+    # the gateway refuses every /v1/chat/model/decision without fresh invocability
+    # evidence (503 probing_disabled). Only the probe writes that evidence, so stop
+    # here, before building anything, when the environment has not armed it (#7967).
+    # The parameters are gateway infra (model-probe.tf, Step 3) rendered into the
+    # ConfigMap in Step 4; the CronJob is webhook-ingress (Step 9).
+    MODEL_PROBE_GUARD_ENABLED=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-enabled")
+    MODEL_PROBE_GUARD_SLOTS=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-max-slots-per-cycle")
+    MODEL_PROBE_GUARD_CYCLE_BUDGET=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-budget-usd-per-cycle")
+    MODEL_PROBE_GUARD_ATTEMPT_BUDGET=$(_chat_ssm "/adp/${ENVIRONMENT}/gateway/model-probe-max-budget-usd-per-attempt")
+    _probe_bound_is_positive() { [[ "$1" =~ ^[0-9]+(\.[0-9]{1,6})?$ ]] && [[ "$1" =~ [1-9] ]]; }
+    if [ "$MODEL_PROBE_GUARD_ENABLED" != "true" ] \
+        || ! _probe_bound_is_positive "$MODEL_PROBE_GUARD_SLOTS" \
+        || ! _probe_bound_is_positive "$MODEL_PROBE_GUARD_CYCLE_BUDGET" \
+        || ! _probe_bound_is_positive "$MODEL_PROBE_GUARD_ATTEMPT_BUDGET"; then
+      fail "Delegated chat enforces model policy (ADP_CHAT_MODEL_POLICY_ENABLED=true) and needs invocability evidence; set model_probe_enabled/model_probe_max_slots_per_cycle/model_probe_budget_usd_per_cycle/model_probe_max_budget_usd_per_attempt in environments/${ENVIRONMENT}/modules/gateway.tfvars and persona_model_probe_enabled=true in webhook-ingress.tfvars, then re-run (SSM /adp/${ENVIRONMENT}/gateway/model-probe-*: enabled=${MODEL_PROBE_GUARD_ENABLED:-unset} slots=${MODEL_PROBE_GUARD_SLOTS:-unset} budget_per_cycle=${MODEL_PROBE_GUARD_CYCLE_BUDGET:-unset} budget_per_attempt=${MODEL_PROBE_GUARD_ATTEMPT_BUDGET:-unset})"
+    fi
+    ok "Model invocability probing is armed (slots=${MODEL_PROBE_GUARD_SLOTS}/cycle, budget ${MODEL_PROBE_GUARD_CYCLE_BUDGET} USD/cycle, ${MODEL_PROBE_GUARD_ATTEMPT_BUDGET} USD/attempt)"
     if [ "$LOCAL_MODE" = true ] && docker info &>/dev/null 2>&1; then
       SOURCE_SHA="$SOURCE_SHA" REGISTRY="$REGISTRY" AWS_REGION="$AWS_REGION" \
         bash "$ROOT_DIR/platform/scripts/publish-local-image.sh" adp-chat-agent
@@ -2056,7 +2110,6 @@ PY
       || fail "Chat sandbox release digest could not be verified"
     [ "$SUPERVISOR_IMAGE" != "$SANDBOX_IMAGE" ] || fail "Supervisor and sandbox images must be distinct digests"
     CHAT_IMAGE="$SUPERVISOR_IMAGE"
-    _chat_ssm() { aws ssm get-parameter --name "$1" --query Parameter.Value --output text --region "$AWS_REGION" 2>/dev/null || echo ""; }
     # The supervisor reaches the gateway's internal plane (/internal/v1/agent/chat/*)
     # through the AWS_IAM-authorized API Gateway stage URL that gateway Terraform
     # publishes (Step 4; output api_gateway_invoke_url is the fallback). It signs
@@ -2155,6 +2208,18 @@ sys.exit(0 if all(data.get(k) == v for k, v in desired.items()) else 1)'; then
       -o jsonpath='{.spec.jobTargetRef.template.spec.serviceAccountName}')
     [ "$DELEGATED_SA" = adp-chat-supervisor ] \
       || fail "ScaledJob chat-agent-worker is not the delegated supervisor (service account: ${DELEGATED_SA:-none})"
+    # Record invocability evidence now instead of waiting for the CronJob's next
+    # scheduled tick (#7967): one cycle from cronjob/persona-model-invocability-probe
+    # (webhook-ingress, Step 9). Exit 3 means nothing was claimable (every catalogue
+    # model already holds fresh evidence, or today's cycle budget is spent); any other
+    # failure means chat would refuse every turn, so the rollout stops here.
+    ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" bash "$SCRIPT_DIR/run-probe-cycle.sh" \
+      && PROBE_CYCLE_STATUS=0 || PROBE_CYCLE_STATUS=$?
+    case "$PROBE_CYCLE_STATUS" in
+      0) ok "Model invocability probe cycle recorded proven evidence" ;;
+      3) warn "Model invocability probe cycle had nothing to claim; existing evidence stands (see the job log above)" ;;
+      *) fail "Model invocability probe cycle did not record proven evidence (exit $PROBE_CYCLE_STATUS); delegated chat would refuse every turn" ;;
+    esac
     ok "Delegated chat ScaledJob is Ready; retiring the legacy credentialed worker"
   fi
 

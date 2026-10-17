@@ -1,6 +1,7 @@
 """Render the actual deploy script's Deployment block without AWS/Kubernetes."""
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import unittest
 
@@ -224,3 +225,70 @@ fail() {{ echo "$*" >&2; exit 1; }}
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ModelProbeConfigMapRenderTests(unittest.TestCase):
+    """Both renderers validate the six model-probe controls identically (#7967).
+
+    The model-policy plane fails closed without probe evidence, so a malformed SSM
+    value must render the fail-closed default rather than pass through, and a
+    well-formed JSON allowlist must survive the sed chain (including | and &).
+    """
+
+    PARAMETERS = ("model-probe-enabled", "model-probe-max-slots-per-cycle", "model-probe-budget-usd-per-cycle",
+                  "model-probe-max-budget-usd-per-attempt", "model-probe-model-allowlist", "model-probe-evidence-ttl-hours")
+    KEYS = ("BG_MODEL_PROBE_ENABLED", "BG_MODEL_PROBE_MAX_SLOTS_PER_CYCLE", "BG_MODEL_PROBE_BUDGET_USD_PER_CYCLE",
+            "BG_MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT", "BG_MODEL_PROBE_MODEL_ALLOWLIST", "BG_MODEL_PROBE_EVIDENCE_TTL_HOURS")
+
+    def _block(self, renderer):
+        if renderer == "deploy-all.sh":
+            source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
+            start = source.index("  # Model invocability probing (#7967)")
+            return source[start:source.index("  # Issue #3960: CIDRs", start)]
+        run = _workflow_step("Ensure namespace and render K8s prerequisites")
+        start = run.index("# Model invocability probing (#7967)")
+        return run[start:run.index("# Issue #3960: CIDRs", start)]
+
+    def _render(self, renderer, values):
+        cases = "".join(f'    "/adp/test/gateway/{name}") printf %s {shlex.quote(value)} ;;\n' for name, value in values.items())
+        getter = "_get_ssm" if renderer == "deploy-all.sh" else "get_ssm"
+        prefix = f"""set -euo pipefail
+ENVIRONMENT=test
+{getter}() {{ case "$1" in
+{cases}    *) echo "${{2:-}}" ;;
+  esac; }}
+"""
+        suffix = """
+sed -e "s|__MODEL_PROBE_ENABLED__|${MODEL_PROBE_ENABLED}|g" \\
+    -e "s|__MODEL_PROBE_MAX_SLOTS_PER_CYCLE__|${MODEL_PROBE_MAX_SLOTS_PER_CYCLE}|g" \\
+    -e "s|__MODEL_PROBE_BUDGET_USD_PER_CYCLE__|${MODEL_PROBE_BUDGET_USD_PER_CYCLE}|g" \\
+    -e "s|__MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT__|${MODEL_PROBE_MAX_BUDGET_USD_PER_ATTEMPT}|g" \\
+    -e "s|__MODEL_PROBE_MODEL_ALLOWLIST__|${MODEL_PROBE_MODEL_ALLOWLIST_SED}|g" \\
+    -e "s|__MODEL_PROBE_EVIDENCE_TTL_HOURS__|${MODEL_PROBE_EVIDENCE_TTL_HOURS}|g" \\
+    modules/gateway/k8s/configmap.yaml | grep -E '^  BG_MODEL_PROBE_'
+"""
+        result = subprocess.run(["/bin/bash", "-c", prefix + self._block(renderer) + suffix], cwd=ROOT, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = yaml.safe_load(result.stdout)
+        self.assertEqual(sorted(rendered), sorted(self.KEYS))
+        return rendered
+
+    def test_an_absent_parameter_set_renders_the_fail_closed_defaults(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                self.assertEqual(list(self._render(renderer, {}).values()), ["false", "0", "0", "0", "[]", "24"])
+
+    def test_well_formed_values_render_verbatim_including_a_json_allowlist(self):
+        values = dict(zip(self.PARAMETERS, ("true", "24", "5", "0.50", '["global.anthropic.claude-opus-5", "x|y&z"]', "48")))
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                rendered = self._render(renderer, values)
+                self.assertEqual(list(rendered.values()), ["true", "24", "5", "0.50", '["global.anthropic.claude-opus-5","x|y&z"]', "48"])
+
+    def test_malformed_values_fall_back_to_the_defaults_in_both_renderers(self):
+        values = dict(zip(self.PARAMETERS, ("yes", "-1", "5.1234567", "abc", '{"not": "a list"}', "None")))
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                self.assertEqual(list(self._render(renderer, values).values()), ["false", "0", "0", "0", "[]", "24"])
+        values["model-probe-model-allowlist"] = '["ok", 1]'
+        self.assertEqual(self._render("deploy-all.sh", values)["BG_MODEL_PROBE_MODEL_ALLOWLIST"], "[]")
