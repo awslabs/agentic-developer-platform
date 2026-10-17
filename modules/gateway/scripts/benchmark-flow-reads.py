@@ -35,6 +35,7 @@ class RunBudget:
         self.run_id = str(uuid.uuid4())
         self.client_pid = None
         self.client_start = None
+        self.drain_deadline = None
         self.state = "incomplete"
         self.workspace = output / "workspace"
         self.workspace.mkdir(mode=0o700)
@@ -82,7 +83,48 @@ def process_start(pid: int) -> str | None:
         return None
 
 
-def cleanup_owned(manifest: Path) -> dict:
+def active_owned_group(pid: int, start: str) -> bool:
+    """An exited launcher does not imply its browser descendants have exited."""
+    current = process_start(pid)
+    if current is not None and current != start:
+        raise ValueError("client process identity changed")
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdecimal():
+            continue
+        try:
+            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        if int(fields[2]) != pid:
+            continue
+        if int(fields[3]) != pid or int(fields[19]) < int(start):
+            raise ValueError("client session identity changed")
+        if fields[0] != "Z":
+            return True
+    return False
+
+
+def stop_owned_group(pid: int, start: str, *, reap=lambda: None, deadline: float | None = None) -> bool:
+    """Drain only the recorded session, including children after launcher exit."""
+    deadline = deadline if deadline is not None else time.monotonic() + DRAIN_SECONDS
+    for sig, until in ((signal.SIGTERM, deadline - min(5, DRAIN_SECONDS / 2)), (signal.SIGKILL, deadline)):
+        reap()
+        if not active_owned_group(pid, start):
+            return True
+        try:
+            os.killpg(pid, sig)
+        except ProcessLookupError:
+            return True
+        while time.monotonic() < until:
+            reap()
+            if not active_owned_group(pid, start):
+                return True
+            time.sleep(min(0.1, max(0, until - time.monotonic())))
+    reap()
+    return not active_owned_group(pid, start)
+
+
+def cleanup_owned(manifest: Path, *, drain_deadline: float | None = None) -> dict:
     ownership = json.loads(manifest.read_text())
     output = Path(ownership["owned_output"])
     workspace = Path(ownership["owned_workspace"])
@@ -94,24 +136,16 @@ def cleanup_owned(manifest: Path) -> dict:
     pid, start = ownership.get("client_pid"), ownership.get("client_start")
     if pid is not None and start is None:
         receipt["failures"].append("client_identity_unavailable")
-    if pid is not None and start is not None and process_start(pid) == start:
+    if pid is not None and start is not None:
         try:
-            if os.getpgid(pid) != pid:
-                raise ValueError("client is not an owned process group")
-            os.killpg(pid, signal.SIGTERM)
-            deadline = time.monotonic() + DRAIN_SECONDS
-            while process_start(pid) == start and time.monotonic() < deadline - 5:
-                time.sleep(0.1)
-            if process_start(pid) == start:
-                os.killpg(pid, signal.SIGKILL)
-                while process_start(pid) == start and time.monotonic() < deadline:
-                    time.sleep(0.1)
-            receipt["client_stopped"] = process_start(pid) != start
+            receipt["client_stopped"] = stop_owned_group(pid, start, deadline=drain_deadline)
             if not receipt["client_stopped"]:
                 receipt["failures"].append("client_not_stopped")
         except (OSError, ValueError):
             receipt["failures"].append("client_stop_failed")
-    if workspace.exists() or workspace.is_symlink():
+    # A live writer can recreate the directory after deletion. Retain its
+    # ownership marker until the whole session is confirmed stopped.
+    if not receipt["failures"] and (workspace.exists() or workspace.is_symlink()):
         try:
             if workspace.is_symlink() or json.loads((workspace / "owner.json").read_text())["run_id"] != run_id:
                 raise ValueError("workspace ownership mismatch")
@@ -137,7 +171,7 @@ def cleanup_owned(manifest: Path) -> dict:
     return receipt
 
 
-def run_browser(environment: dict[str, str], budget: RunBudget) -> int:
+async def run_browser(environment: dict[str, str], budget: RunBudget) -> int:
     remaining = budget.remaining_seconds()
     if remaining <= 0:
         raise TimeoutError("active time limit reached")
@@ -150,18 +184,19 @@ def run_browser(environment: dict[str, str], budget: RunBudget) -> int:
     budget.client_start = process_start(process.pid)
     budget.save()
     try:
-        try:
-            return process.wait(timeout=remaining)
-        except subprocess.TimeoutExpired as exc:
-            raise TimeoutError("active time limit reached") from exc
+        while process.poll() is None:
+            if budget.remaining_seconds() <= 0:
+                raise TimeoutError("active time limit reached")
+            # Keep the event loop responsive to SIGINT cancellation. A blocking
+            # wait here leaves the browser running until a second interrupt.
+            await asyncio.sleep(0.1)
+        return process.returncode
     finally:
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGTERM)
-            try:
-                process.wait(timeout=DRAIN_SECONDS - 5)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=5)
+        budget.drain_deadline = time.monotonic() + DRAIN_SECONDS
+        if budget.client_start is None or not stop_owned_group(
+            process.pid, budget.client_start, reap=process.poll, deadline=budget.drain_deadline
+        ):
+            raise RuntimeError("owned browser session did not stop")
         budget.client_pid = None
         budget.client_start = None
         budget.save()
@@ -182,6 +217,21 @@ def load_configuration(path: Path):
                               tuple(tuple(edge) for edge in config["graph_edges"]), config.get("list_query", "fixture-flow"))
     safe_config = {key: value for key, value in config.items() if key not in ("frontend_url", "api_base_url", "auth_file")}
     return config, auth, expected, hashlib.sha256(json.dumps(safe_config, sort_keys=True).encode()).hexdigest()
+
+
+def browser_reports(output: Path) -> list[dict]:
+    reports = []
+    for readers in (1, 5):
+        capture = output / f"browser-{readers}.json"
+        journal = output / f"browser-{readers}.jsonl"
+        if capture.is_file():
+            attempts = json.loads(capture.read_text())["attempts"]
+        elif journal.is_file():
+            attempts = [json.loads(line) for line in journal.read_text().splitlines()]
+        else:
+            continue
+        reports.append(evaluate_browser(attempts, readers=readers))
+    return reports
 
 
 async def run_benchmark(config_path: Path, output: Path, manifest: Path | None = None) -> bool:
@@ -214,21 +264,24 @@ async def run_benchmark(config_path: Path, output: Path, manifest: Path | None =
                        "FLOW_READ_REMAINING_ATTEMPTS": str(MAX_ATTEMPTS - budget.api_attempts),
                        "FLOW_READ_REMAINING_SECONDS": str(budget.remaining_seconds())}
         environment.pop("FLOW_READ_MOCK", None)
-        completed = run_browser(environment, budget)
-        for readers in (1, 5):
-            capture = output / f"browser-{readers}.json"
-            if capture.is_file():
-                captured = json.loads(capture.read_text())
-                report["modes"].append(evaluate_browser(captured["attempts"], readers=readers))
+        completed = await run_browser(environment, budget)
+        report["modes"].extend(browser_reports(output))
         report["complete"] = completed == 0 and len(report["modes"]) == 4 and all(
             mode["passed"] for mode in report["modes"]
         ) and budget.api_attempts + budget.browser_attempts() <= MAX_ATTEMPTS and budget.remaining_seconds() >= 0
         if not report["complete"]:
             report["incomplete_reason"] = "browser_runner_failed" if completed else "missing_or_failed_samples"
-    except (TimeoutError, OSError, ValueError, RuntimeError, KeyboardInterrupt) as exc:
+    except (TimeoutError, OSError, ValueError, RuntimeError, KeyboardInterrupt, asyncio.CancelledError) as exc:
         report["incomplete_reason"] = type(exc).__name__
     finally:
-        receipt = cleanup_owned(budget.manifest)
+        # Read partial captures even when cancellation interrupted run_browser.
+        if not any(mode.get("phase") == "browser" for mode in report["modes"]):
+            try:
+                report["modes"].extend(browser_reports(output))
+            except (OSError, ValueError):
+                report["complete"] = False
+                report["incomplete_reason"] = "browser_capture_invalid"
+        receipt = cleanup_owned(budget.manifest, drain_deadline=budget.drain_deadline)
         report["cleanup"] = receipt
         if not receipt["complete"]:
             report["complete"] = False
