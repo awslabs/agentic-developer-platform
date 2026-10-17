@@ -1,5 +1,6 @@
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { Suspense, lazy } from 'react';
+import { loadFlowsList, loadFlowGraph } from './routing/flowPages';
 import { MainLayout } from './layouts/MainLayout';
 import { AuthLayout } from './layouts/AuthLayout';
 import { ProtectedRoute } from './components/ProtectedRoute';
@@ -54,8 +55,8 @@ const AgentActivity = lazy(() => import('./pages/AgentActivity')); // Issue #145
 const AgentRunDashboard = lazy(() => import('./pages/AgentRunDashboard')); // Issue #3633
 const BudgetSpend = lazy(() => import('./pages/BudgetSpend')); // Issue #4402
 const Knowledge = lazy(() => import('./pages/Knowledge')); // Issue #1794
-const GraphView = lazy(() => import('./pages/GraphView')); // Issue #4212
-const FlowsList = lazy(() => import('./pages/FlowsList')); // Issue #4869
+const GraphView = lazy(loadFlowGraph); // Issue #4212
+const FlowsList = lazy(loadFlowsList); // Issue #4869
 const Superplane = lazy(() => import('./pages/Superplane')); // Issue #5037
 const NotFound = lazy(() => import('./pages/NotFound'));
 

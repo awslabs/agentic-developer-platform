@@ -10,9 +10,10 @@ import { useQuery } from '@tanstack/react-query';
 import { fetchFeatures, ALL_FEATURES_ENABLED } from '@/services/features';
 import type { FeatureFlags } from '@/services/features';
 
-export function useFeaturesQuery() {
+export function useFeaturesQuery({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
     queryKey: ['features'],
+    enabled,
     queryFn: fetchFeatures,
     staleTime: Infinity,
     retry: 1,
