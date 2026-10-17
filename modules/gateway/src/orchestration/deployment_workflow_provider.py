@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import binascii
 import hashlib
 import io
 import zipfile
@@ -24,6 +25,10 @@ SOURCE_INPUT = "adp_source_revision"
 DEFINITION_INPUT = "adp_definition_revision"
 TRANSPORT_INPUTS = frozenset({CORRELATION_INPUT, SOURCE_INPUT, DEFINITION_INPUT})
 MAX_CONTEXT_BYTES = 65536
+# Maintained workflow YAML can exceed the context-artifact cap. Bound its decoded
+# file independently, with room for GitHub's base64, line wrapping and JSON envelope.
+MAX_WORKFLOW_BYTES = 128 * 1024
+MAX_WORKFLOW_RESPONSE_BYTES = 256 * 1024
 MAX_ARCHIVE_BYTES = 1024 * 1024
 #: Listing pages (workflow runs, artifacts, PR files) are provider-shaped JSON whose
 #: per-item size the engine does not control; a repository with a busy day of
@@ -32,6 +37,27 @@ MAX_ARCHIVE_BYTES = 1024 * 1024
 #: still — four pages of that size is a bug, not a busy day.
 MAX_LISTING_BYTES = 4 * 1024 * 1024
 RUNS_PAGE_SIZE = 30
+
+
+def decode_workflow_content(record):
+    """Decode a bounded GitHub contents file; its declared size must be exact."""
+    if (
+        not isinstance(record, dict)
+        or record.get("type") != "file"
+        or record.get("encoding") != "base64"
+        or type(record.get("size")) is not int
+        or not 0 <= record["size"] <= MAX_WORKFLOW_BYTES
+        or not isinstance(record.get("content"), str)
+    ):
+        raise ValueError("workflow definition is unavailable")
+    try:
+        encoded = record["content"].encode("ascii").translate(None, b" \t\r\n\v\f")
+        content = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, UnicodeEncodeError):
+        raise ValueError("workflow definition is invalid") from None
+    if len(content) != record["size"]:
+        raise ValueError("workflow definition is invalid")
+    return content
 
 
 class WorkflowContext(BaseModel):
@@ -166,11 +192,14 @@ class WorkflowProvider:
         """True when the workflow file is byte-identical at two revisions (#7662)."""
         blobs = []
         for ref in (revision, other):
-            response = await self.request(binding, "GET", f"/repos/{binding.repo}/contents/{workflow.path}", params={"ref": ref})
+            response = await self.request(
+                binding, "GET", f"/repos/{binding.repo}/contents/{workflow.path}", max_bytes=MAX_WORKFLOW_RESPONSE_BYTES, params={"ref": ref}
+            )
             record = response.json()
-            if record.get("type") != "file" or record.get("encoding") != "base64" or record.get("size", MAX_CONTEXT_BYTES + 1) > MAX_CONTEXT_BYTES:
-                raise CycleBlockedError("deployment_workflow_definition_unverifiable")
-            blobs.append(base64.b64decode(record["content"]))
+            try:
+                blobs.append(decode_workflow_content(record))
+            except ValueError:
+                raise CycleBlockedError("deployment_workflow_definition_unverifiable") from None
         return blobs[0] == blobs[1]
 
     async def definition(self, binding, workflow, source_revision, *, for_dispatch=True):
@@ -190,11 +219,14 @@ class WorkflowProvider:
                 raise CycleBlockedError("deployment_dispatch_revision_missing")
         blobs = []
         for revision in (workflow.definition_revision, source_revision, dispatch_revision):
-            response = await self.request(binding, "GET", f"/repos/{binding.repo}/contents/{workflow.path}", params={"ref": revision})
+            response = await self.request(
+                binding, "GET", f"/repos/{binding.repo}/contents/{workflow.path}", max_bytes=MAX_WORKFLOW_RESPONSE_BYTES, params={"ref": revision}
+            )
             record = response.json()
-            if record.get("type") != "file" or record.get("encoding") != "base64" or record.get("size", MAX_CONTEXT_BYTES + 1) > MAX_CONTEXT_BYTES:
-                raise CycleBlockedError("deployment_workflow_definition_unverifiable")
-            content = base64.b64decode(record["content"])
+            try:
+                content = decode_workflow_content(record)
+            except ValueError:
+                raise CycleBlockedError("deployment_workflow_definition_unverifiable") from None
             # Git's blob object ID, not a security digest: SHA-1 over "blob <len>\0<bytes>" IS
             # the name GitHub reports in `sha`, so the algorithm is fixed by Git's object format
             # and a stronger hash would match nothing. Authorization comes from the approved

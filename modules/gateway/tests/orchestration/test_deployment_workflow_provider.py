@@ -564,3 +564,30 @@ async def test_s3_read_falls_back_to_dev_when_the_workflow_environment_default_i
     ctx.provider.evidence_store = SimpleNamespace(read=read)
     run, incomplete = await observe(ctx)
     assert not incomplete and reads[0]["environment"] == "dev"
+
+
+async def test_context_artifact_keeps_64k_limit(provider):
+    # Valid context strings are padded as JSON whitespace to isolate the artifact
+    # byte bound from schema field limits and from the larger workflow read cap.
+    import src.orchestration.deployment_workflow_provider as module
+
+    payload = json.dumps(provider.document).encode()
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as zipped:
+        zipped.writestr("deployment-context.json", payload + b" " * (65537 - len(payload)))
+    archive = output.getvalue()
+    provider.provider.pages = AsyncMock(
+        return_value=[
+            {
+                "id": 77,
+                "name": "adp-deployment-context-gateway-deploy.yml-1",
+                "expired": False,
+                "size_in_bytes": len(archive),
+                "digest": "sha256:" + hashlib.sha256(archive).hexdigest(),
+            }
+        ]
+    )
+    provider.provider.request = AsyncMock(return_value=httpx.Response(200, content=archive))
+    with pytest.raises(CycleBlockedError, match="deployment_context_archive_invalid"):
+        await provider.provider.context(provider.binding, provider.run, PATH)
+    assert module.MAX_CONTEXT_BYTES == 65536
