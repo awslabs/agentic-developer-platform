@@ -3,7 +3,7 @@ import type { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { canonicalJson } from '../invocability-probe/canonical-json';
 import { runOneSupervisorDispatch } from './chat-supervisor';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
-import { gatewayBinding } from './sandbox-gateway.fixture';
+import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
 import type { SandboxPodApi } from './sandbox-launcher';
 
 const settings = { roleArn: 'arn:aws:iam::000000000000:role/chat-supervisor',
@@ -40,6 +40,7 @@ function fixture(crash?: string) {
   const timing = { now: () => elapsed, sleep: jest.fn(async (ms: number) => { elapsed += ms; }) };
   const api: jest.Mocked<SandboxPodApi> = {
     resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async (requested: Parameters<SandboxPodApi['create']>[0]) => {
       expect(requested.metadata.name).toBe(pod.name);
       created = true;

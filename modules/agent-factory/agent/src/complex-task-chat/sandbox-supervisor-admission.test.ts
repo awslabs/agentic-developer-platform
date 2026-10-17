@@ -5,7 +5,7 @@ import { SignatureV4 } from '@smithy/signature-v4';
 import { canonicalJson } from '../invocability-probe/canonical-json';
 import { activateCrewRun, admitSandboxPod, mintCrewRun, provisionCrewLease, waitForCrewReadiness, registeredSandboxAssignment, sandboxPodExited, waitForSandboxExit, withAdmittedSandboxPod, supervisorRequest, SESSION_COMMIT_PATH } from './sandbox-supervisor-admission';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
-import { gatewayBinding } from './sandbox-gateway.fixture';
+import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
 import type { SandboxPodApi } from './sandbox-launcher';
 import { reconcileSupervisorDelivery, restoreSupervisorTurn } from './sandbox-supervisor-completion';
 
@@ -60,6 +60,7 @@ test.each(['session', 'user'].flatMap(scope => ['gateway', 'create', 'mint-respo
   };
   const api: jest.Mocked<SandboxPodApi> = {
     resolveGateway: jest.fn(async () => { fail('gateway'); return gatewayBinding; }),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async requested => {
       fail('create');
       expect(created).toBe(false);
@@ -326,6 +327,7 @@ test('rejects gateway refusal and oversized responses', async () => {
 test('admits the exact created pod before dispatch and always deletes that UID', async () => {
   const api: jest.Mocked<SandboxPodApi> = {
     resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async (_template: Parameters<SandboxPodApi["create"]>[0]) => ({ metadata: { ...template.metadata, ...pod }, spec: template.spec })),
     remove: jest.fn(async (_name: string, _uid: string) => {}),
   };
@@ -339,6 +341,103 @@ test('admits the exact created pod before dispatch and always deletes that UID',
   await expect(withAdmittedSandboxPod(assignment, api, identity, run, send, load)).rejects.toThrow('response invalid');
   expect(run).toHaveBeenCalledTimes(1);
   expect(api.remove).toHaveBeenCalledTimes(3);
+});
+
+function startClock() {
+  let elapsed = 0;
+  const sleep = jest.fn(async (ms: number) => { elapsed += ms; });
+  return { timing: { now: () => elapsed, sleep }, sleep };
+}
+
+const pendingPod = { metadata: { ...pod }, status: { phase: 'Pending', containerStatuses: [{ name: 'chat-agent', state: { waiting: { reason: 'ContainerCreating' } } }] } };
+
+test('admits the created pod only after Kubernetes reports it Running', async () => {
+  const events: string[] = [];
+  const api: jest.Mocked<SandboxPodApi> = {
+    resolveGateway: jest.fn(async () => gatewayBinding),
+    create: jest.fn(async (_template: Parameters<SandboxPodApi['create']>[0]) => { events.push('create'); return { metadata: { ...template.metadata, ...pod }, spec: template.spec }; }),
+    inspect: jest.fn(async (name: string, uid: string) => {
+      events.push('inspect');
+      return events.filter(event => event === 'inspect').length < 3 ? pendingPod : runningSandboxPod(name, uid);
+    }),
+    remove: jest.fn(async (_name: string, _uid: string) => { events.push('remove'); }),
+  };
+  const observed = jest.fn(async (url: string | URL | Request, _init?: RequestInit) => {
+    events.push(String(url).split('/').pop()!);
+    return new Response(JSON.stringify(receipt));
+  }) as jest.MockedFunction<typeof fetch>;
+  const { timing, sleep } = startClock();
+  await expect(withAdmittedSandboxPod(assignment, api, identity, async () => 'done', observed, load, true, undefined, timing)).resolves.toBe('done');
+  expect(events).toEqual(['create', 'inspect', 'inspect', 'inspect', 'admit', 'remove']);
+  expect(sleep.mock.calls).toEqual([[500], [500]]);
+  expect(observed).toHaveBeenCalledTimes(1);
+});
+
+test('retries admission while the gateway has not yet observed the running pod, then succeeds', async () => {
+  const api: jest.Mocked<SandboxPodApi> = {
+    resolveGateway: jest.fn(async () => gatewayBinding),
+    create: jest.fn(async (_template: Parameters<SandboxPodApi['create']>[0]) => ({ metadata: { ...template.metadata, ...pod }, spec: template.spec })),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
+    remove: jest.fn(async (_name: string, _uid: string) => {}),
+  };
+  const notYetVisible = jest.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response(JSON.stringify(receipt))) as jest.MockedFunction<typeof fetch>;
+  notYetVisible.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'chat_scope_refused' }), { status: 404 }));
+  const run = jest.fn(async () => 'done');
+  const { timing, sleep } = startClock();
+  await expect(withAdmittedSandboxPod(assignment, api, identity, run, notYetVisible, load, true, undefined, timing)).resolves.toBe('done');
+  expect(notYetVisible).toHaveBeenCalledTimes(2);
+  expect(notYetVisible.mock.calls.every(([url]) => String(url).endsWith('/admit'))).toBe(true);
+  expect(JSON.parse(notYetVisible.mock.calls[1][1]!.body as string)).toEqual(JSON.parse(notYetVisible.mock.calls[0][1]!.body as string));
+  expect(sleep.mock.calls).toEqual([[1000]]);
+  expect(run).toHaveBeenCalledWith(pod, receipt);
+  expect(api.remove).toHaveBeenCalledTimes(1);
+});
+
+test('gives up admission after a bounded number of 404 attempts and removes the pod', async () => {
+  const api: jest.Mocked<SandboxPodApi> = {
+    resolveGateway: jest.fn(async () => gatewayBinding),
+    create: jest.fn(async (_template: Parameters<SandboxPodApi['create']>[0]) => ({ metadata: { ...template.metadata, ...pod }, spec: template.spec })),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
+    remove: jest.fn(async (_name: string, _uid: string) => {}),
+  };
+  const never = jest.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response('{}', { status: 404 })) as jest.MockedFunction<typeof fetch>;
+  const run = jest.fn();
+  const { timing, sleep } = startClock();
+  await expect(withAdmittedSandboxPod(assignment, api, identity, run, never, load, true, undefined, timing)).rejects.toMatchObject({ status: 404, message: 'Chat sandbox admission refused' });
+  expect(never).toHaveBeenCalledTimes(5);
+  expect(sleep).toHaveBeenCalledTimes(4);
+  expect(run).not.toHaveBeenCalled();
+  expect(api.remove).toHaveBeenCalledWith(pod.name, pod.uid);
+});
+
+test.each([401, 403, 409, 422, 503])('does not retry a %s admission refusal', async status => {
+  const api: jest.Mocked<SandboxPodApi> = {
+    resolveGateway: jest.fn(async () => gatewayBinding),
+    create: jest.fn(async (_template: Parameters<SandboxPodApi['create']>[0]) => ({ metadata: { ...template.metadata, ...pod }, spec: template.spec })),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
+    remove: jest.fn(async (_name: string, _uid: string) => {}),
+  };
+  const refused = jest.fn(async (_url: string | URL | Request, _init?: RequestInit) => new Response('{}', { status })) as jest.MockedFunction<typeof fetch>;
+  const { timing, sleep } = startClock();
+  await expect(withAdmittedSandboxPod(assignment, api, identity, jest.fn(), refused, load, true, undefined, timing)).rejects.toMatchObject({ status });
+  expect(refused).toHaveBeenCalledTimes(1);
+  expect(sleep).not.toHaveBeenCalled();
+  expect(api.remove).toHaveBeenCalledWith(pod.name, pod.uid);
+});
+
+test('a pod that never starts is torn down before any admission request', async () => {
+  const api: jest.Mocked<SandboxPodApi> = {
+    resolveGateway: jest.fn(async () => gatewayBinding),
+    create: jest.fn(async (_template: Parameters<SandboxPodApi['create']>[0]) => ({ metadata: { ...template.metadata, ...pod }, spec: template.spec })),
+    inspect: jest.fn(async (_name: string, _uid: string) => ({ metadata: { ...pod }, status: { phase: 'Failed' } })),
+    remove: jest.fn(async (_name: string, _uid: string) => {}),
+  };
+  const run = jest.fn();
+  await expect(withAdmittedSandboxPod(assignment, api, identity, run, send, load, false)).rejects.toThrow('Chat sandbox did not start');
+  expect(send).not.toHaveBeenCalled();
+  expect(load).not.toHaveBeenCalled();
+  expect(run).not.toHaveBeenCalled();
+  expect(api.remove).toHaveBeenCalledWith(pod.name, pod.uid);
 });
 
 
@@ -373,6 +472,7 @@ test('supervisor selects Kiro Crew with the existing retained home and scoped ru
   const persistent = { ...assignment, sessionMode: 'persistent' as const };
   const api: jest.Mocked<SandboxPodApi> = {
     resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async requested => {
       expect(requested.spec.containers[0].env).toContainEqual({ name: 'ADP_EXECUTOR', value: 'kirocrew' });
       expect(requested.spec.containers[0].env).toContainEqual({ name: 'ADP_CREW_SCOPE', value: 'user' });
@@ -442,6 +542,7 @@ test('a user-scoped attachment admits the existing pod without creating or delet
   const persistent = { ...assignment, sessionMode: 'persistent' as const, executor: 'kirocrew' as const };
   const api: jest.Mocked<SandboxPodApi> = {
     resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async (_template: Parameters<SandboxPodApi['create']>[0]) => { throw new Error('second pod created'); }),
     remove: jest.fn(async (_name: string, _uid: string) => {}),
   };
@@ -491,6 +592,7 @@ test('two user-scoped sessions share one running pod after the first turn comple
   const admitted = new Set<string>();
   const api: jest.Mocked<SandboxPodApi> = {
     resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async requested => ({ metadata: { ...requested.metadata, name: pod.name, uid: pod.uid }, spec: requested.spec })),
     remove: jest.fn(async (_name: string, _uid: string) => {}),
   };
@@ -609,6 +711,7 @@ test('mints persistent identity before pod creation and injects only the returne
   const events: string[] = [];
   const api: jest.Mocked<SandboxPodApi> = {
     resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async requested => {
       events.push('create');
       expect(requested.spec.containers[0].env).toContainEqual({ name: 'ADP_RUN_ID', value: minted });

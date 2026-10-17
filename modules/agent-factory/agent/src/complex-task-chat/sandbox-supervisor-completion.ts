@@ -246,7 +246,7 @@ export async function reconcileSupervisorDelivery(
       }
       await observe(resume.pod, resume.admission);
     }
-    else await withAdmittedSandboxPod(launchAssignment, api, identity, observe, send, load, false, reservedCrewPod);
+    else await withAdmittedSandboxPod(launchAssignment, api, identity, observe, send, load, false, reservedCrewPod, timing);
     return;
   }
   await reconcileAdmittedSandbox(launchAssignment, api, identity, send, load, timing, {

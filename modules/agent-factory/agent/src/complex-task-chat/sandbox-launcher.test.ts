@@ -1,6 +1,9 @@
-import { withSandboxPod, InClusterSandboxPodApi, isUnsetSelector, type SandboxPodApi } from './sandbox-launcher';
+import {
+  withSandboxPod, InClusterSandboxPodApi, isUnsetSelector, sandboxStartDeadlineMs, sandboxStartState, waitForSandboxStart,
+  SANDBOX_START_POLL_MS, type ObservedPod, type SandboxPodApi,
+} from './sandbox-launcher';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
-import { gatewayBinding } from './sandbox-gateway.fixture';
+import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
 
 const input = {
   runId: 'run-a',
@@ -37,10 +40,121 @@ function api(overrides: Partial<SandboxPodApi> = {}): jest.Mocked<SandboxPodApi>
     create: jest.fn(async template => ({
       metadata: { ...template.metadata, ...identity }, spec: template.spec,
     })),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     remove: jest.fn(async () => {}),
     ...overrides,
   } as jest.Mocked<SandboxPodApi>;
 }
+
+const pendingPod = (): ObservedPod => ({ metadata: { ...identity },
+  status: { phase: 'Pending', containerStatuses: [{ name: 'chat-agent', state: { waiting: { reason: 'ContainerCreating' } } }] } });
+
+function clock() {
+  let elapsed = 0;
+  const sleep = jest.fn(async (ms: number) => { elapsed += ms; });
+  return { timing: { now: () => elapsed, sleep }, sleep, elapsed: () => elapsed };
+}
+
+test('hands the pod to the caller only once it is Running, polling at the bounded interval', async () => {
+  const inspect = jest.fn()
+    .mockResolvedValueOnce(pendingPod())
+    .mockResolvedValueOnce({ ...runningSandboxPod(identity.name, identity.uid), status: { ...runningSandboxPod(identity.name, identity.uid).status, podIP: undefined } })
+    .mockResolvedValueOnce(runningSandboxPod(identity.name, identity.uid));
+  const pods = api({ inspect });
+  const { timing, sleep } = clock();
+  const run = jest.fn(async () => {
+    expect(inspect).toHaveBeenCalledTimes(3);
+    expect(pods.remove).not.toHaveBeenCalled();
+    return 'started';
+  });
+  await expect(withSandboxPod(input, pods, run, () => true, timing)).resolves.toBe('started');
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(inspect).toHaveBeenCalledWith(identity.name, identity.uid);
+  expect(sleep.mock.calls).toEqual([[SANDBOX_START_POLL_MS], [SANDBOX_START_POLL_MS]]);
+  expect(run.mock.invocationCallOrder[0]).toBeGreaterThan(inspect.mock.invocationCallOrder[2]);
+  expect(pods.remove).toHaveBeenCalledWith(identity.name, identity.uid);
+});
+
+test('does not read the pod back before admission has approved the returned template', async () => {
+  const pods = api({ create: jest.fn(async () => ({ metadata, spec: { ...buildSandboxPod(input, gatewayBinding).spec, serviceAccountName: 'adp-agent' } })) });
+  await expect(withSandboxPod(input, pods, async () => 'unused')).rejects.toThrow('admission changed');
+  expect(pods.inspect).not.toHaveBeenCalled();
+  expect(pods.remove).toHaveBeenCalledWith(identity.name, identity.uid);
+});
+
+test('tears the pod down without dispatch when it has not started by the deadline', async () => {
+  const pods = api({ inspect: jest.fn(async () => pendingPod()) });
+  const { timing, sleep, elapsed } = clock();
+  const run = jest.fn();
+  await expect(withSandboxPod(input, pods, run, () => false, timing)).rejects.toThrow('Chat sandbox did not start');
+  expect(run).not.toHaveBeenCalled();
+  expect(elapsed()).toBe(60_000);
+  expect(sleep).toHaveBeenCalledTimes(120);
+  expect(pods.inspect).toHaveBeenCalledTimes(121);
+  // The caller asked to retain pods on failure; a pod that never started is removed regardless.
+  expect(pods.remove).toHaveBeenCalledWith(identity.name, identity.uid);
+});
+
+test.each([
+  ['Failed', { metadata: { ...identity }, status: { phase: 'Failed', containerStatuses: [{ name: 'chat-agent', state: { terminated: { exitCode: 1 } } }] } }],
+  ['Succeeded', { metadata: { ...identity }, status: { phase: 'Succeeded', podIP: '10.100.7.42' } }],
+  ['terminated container', { metadata: { ...identity }, status: { phase: 'Running', podIP: '10.100.7.42', containerStatuses: [{ name: 'chat-agent', state: { terminated: { exitCode: 0 } } }] } }],
+  ['missing pod', null],
+] as Array<[string, ObservedPod | null]>)('fails the turn immediately and tears down a pod that ended (%s)', async (_label, observed) => {
+  const pods = api({ inspect: jest.fn(async () => observed) });
+  const { timing, sleep } = clock();
+  const run = jest.fn();
+  await expect(withSandboxPod(input, pods, run, () => true, timing)).rejects.toThrow('Chat sandbox did not start');
+  expect(run).not.toHaveBeenCalled();
+  expect(sleep).not.toHaveBeenCalled();
+  expect(pods.remove).toHaveBeenCalledWith(identity.name, identity.uid);
+});
+
+test('a pod is Running only with the expected container running and an assigned address', () => {
+  const running = runningSandboxPod(identity.name, identity.uid);
+  expect(sandboxStartState(running, ['chat-agent'])).toBe('running');
+  expect(sandboxStartState({ ...running, status: { ...running.status, phase: 'Pending' } }, ['chat-agent'])).toBe('pending');
+  expect(sandboxStartState({ ...running, status: { ...running.status, podIP: '' } }, ['chat-agent'])).toBe('pending');
+  expect(sandboxStartState({ ...running, status: { ...running.status, containerStatuses: [] } }, ['chat-agent'])).toBe('pending');
+  expect(sandboxStartState({ ...running, status: { ...running.status, containerStatuses: [{ name: 'other', state: { running: {} } }] } }, ['chat-agent'])).toBe('pending');
+  expect(sandboxStartState(running, ['chat-agent', 'sidecar'])).toBe('pending');
+  expect(sandboxStartState(running, [])).toBe('pending');
+  expect(sandboxStartState({ metadata: { ...identity }, status: { phase: 'Unknown' } }, ['chat-agent'])).toBe('pending');
+  expect(sandboxStartState(null, ['chat-agent'])).toBe('ended');
+});
+
+test('the start deadline is configurable within bounds and defaults to sixty seconds', () => {
+  expect(sandboxStartDeadlineMs({})).toBe(60_000);
+  expect(sandboxStartDeadlineMs({ ADP_CHAT_SANDBOX_START_DEADLINE_MS: '' })).toBe(60_000);
+  expect(sandboxStartDeadlineMs({ ADP_CHAT_SANDBOX_START_DEADLINE_MS: '120000' })).toBe(120_000);
+  for (const value of ['4999', '300001', '-1', '60s', '1e5', 'NaN']) {
+    expect(() => sandboxStartDeadlineMs({ ADP_CHAT_SANDBOX_START_DEADLINE_MS: value })).toThrow('start deadline invalid');
+  }
+});
+
+test('waitForSandboxStart caps the final sleep at the remaining deadline', async () => {
+  const inspect = jest.fn().mockResolvedValueOnce(pendingPod()).mockResolvedValueOnce(pendingPod()).mockResolvedValueOnce(runningSandboxPod(identity.name, identity.uid));
+  const { timing, sleep } = clock();
+  await expect(waitForSandboxStart({ inspect }, identity, ['chat-agent'], timing, 700)).resolves.toBeUndefined();
+  expect(sleep.mock.calls).toEqual([[500], [200]]);
+});
+
+test('reads back only the created pod and treats a replaced or absent pod as gone', async () => {
+  class ReadApi extends InClusterSandboxPodApi {
+    readonly calls: unknown[][] = [];
+    constructor(private readonly answer: unknown) { super(gatewayBinding.caConfigMap); }
+    protected override async call(...args: unknown[]): Promise<unknown> { this.calls.push(args); return this.answer; }
+  }
+  const pods = new InClusterSandboxPodApi();
+  await expect(pods.inspect('other-tenant', identity.uid)).rejects.toThrow('created name and UID');
+  await expect(pods.inspect(identity.name, '../other-pod')).rejects.toThrow('created name and UID');
+  const running = runningSandboxPod(identity.name, identity.uid);
+  const found = new ReadApi(running);
+  await expect(found.inspect(identity.name, identity.uid)).resolves.toEqual(running);
+  expect(found.calls).toEqual([['GET', `/api/v1/namespaces/adp-gateway-agents/pods/${identity.name}`, undefined, true]]);
+  await expect(new ReadApi(null).inspect(identity.name, identity.uid)).resolves.toBeNull();
+  await expect(new ReadApi({ ...running, metadata: { ...running.metadata, uid: 'replacement-pod-uid' } }).inspect(identity.name, identity.uid)).resolves.toBeNull();
+});
 
 test('starts a newly created restricted pod and deletes only its exact UID after completion', async () => {
   const pods = api();

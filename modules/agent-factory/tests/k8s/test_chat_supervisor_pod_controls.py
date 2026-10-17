@@ -121,8 +121,10 @@ def test_rbac_only_allows_pod_lifecycle_and_read_only_control_checks():
         ("Role", "adp-gateway"),
         ("RoleBinding", "adp-gateway"),
     ]
+    # Pods: lifecycle plus a namespace-scoped read of the created pod (admit only once
+    # Running). No list/watch: the supervisor cannot enumerate other tenants' pods.
     assert resources[0]["rules"] == [
-        {"apiGroups": [""], "resources": ["pods"], "verbs": ["create", "delete"]},
+        {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "create", "delete"]},
         {
             "apiGroups": ["networking.k8s.io"],
             "resources": ["networkpolicies"],

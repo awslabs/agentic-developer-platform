@@ -4,7 +4,7 @@ import { canonicalJson } from '../invocability-probe/canonical-json';
 import type { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { createSupervisorQueue, runOneSupervisorDispatch } from './chat-supervisor';
 import { buildSandboxPod, sandboxCreationName } from './sandbox-pod';
-import { gatewayBinding } from './sandbox-gateway.fixture';
+import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
 import type { SandboxPodApi } from './sandbox-launcher';
 
 const settings = {
@@ -39,6 +39,7 @@ const send = jest.fn(async (url: string | URL | Request, _init?: RequestInit) =>
 
 function podApi(): SandboxPodApi {
   return { resolveGateway: jest.fn(async () => gatewayBinding),
+  inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async () => ({ metadata: { ...template.metadata, ...pod }, spec: template.spec })),
     remove: jest.fn(async () => {}) };
 }
@@ -165,9 +166,49 @@ test('acknowledges only after matching completion follows exit, UID removal and 
   }
 });
 
+test('admits the sandbox only after the created pod is Running, and tolerates one gateway 404 before it sees the pod', async () => {
+  const api = podApi();
+  let reads = 0;
+  (api.inspect as jest.Mock).mockImplementation(async (name: string, uid: string) => ++reads < 3
+    ? { metadata: { name, uid }, status: { phase: 'Pending', containerStatuses: [{ name: 'chat-agent', state: { waiting: {} } }] } }
+    : runningSandboxPod(name, uid));
+  const original = send.getMockImplementation()!;
+  let admits = 0;
+  send.mockImplementation(async (url, init) => String(url).endsWith('/admit') && ++admits === 1
+    ? new Response('{}', { status: 404 }) : original(url, init));
+  let elapsed = 0;
+  const timing = { now: () => elapsed, sleep: jest.fn(async (ms: number) => { elapsed += ms; }) };
+  const queue = { receive: async () => [{ Body: body, ReceiptHandle: 'receipt' }], acknowledge: jest.fn() };
+  try {
+    await expect(runOneSupervisorDispatch(settings, queue, api, send, load, timing)).resolves.toBe('completed');
+  } finally { send.mockImplementation(original); }
+  const operations = send.mock.calls.map(call => String(call[0]).split('/').pop());
+  expect(operations).toEqual(['resume', 'reserve', 'admit', 'admit', 'exit', 'teardown', 'finalize', 'complete']);
+  const firstAdmit = send.mock.invocationCallOrder[2];
+  expect((api.inspect as jest.Mock).mock.invocationCallOrder).toHaveLength(3);
+  expect((api.inspect as jest.Mock).mock.invocationCallOrder.every(order => order < firstAdmit)).toBe(true);
+  expect((api.create as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan((api.inspect as jest.Mock).mock.invocationCallOrder[0]);
+  expect(timing.sleep.mock.calls).toEqual([[500], [500], [1000]]);
+  expect(queue.acknowledge).toHaveBeenCalledWith('receipt');
+});
+
+test('fails the turn, deletes the pod and leaves delivery pending when the sandbox never starts', async () => {
+  const api = podApi();
+  (api.inspect as jest.Mock).mockResolvedValue({ metadata: { ...pod }, status: { phase: 'Pending' } });
+  let elapsed = 0;
+  const timing = { now: () => elapsed, sleep: jest.fn(async (ms: number) => { elapsed += ms; }) };
+  const queue = { receive: async () => [{ Body: body, ReceiptHandle: 'receipt' }], acknowledge: jest.fn() };
+  await expect(runOneSupervisorDispatch(settings, queue, api, send, load, timing)).rejects.toThrow('Chat sandbox did not start');
+  expect(send.mock.calls.map(call => String(call[0]).split('/').pop())).toEqual(['resume', 'reserve']);
+  expect(elapsed).toBe(60_000);
+  expect(api.remove).toHaveBeenCalledWith(pod.name, pod.uid);
+  expect(queue.acknowledge).not.toHaveBeenCalled();
+});
+
 test('creates a session-bound persistent pod only from the gateway reservation', async () => {
   const api: SandboxPodApi = {
     resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async created => ({ metadata: { ...created.metadata, ...pod }, spec: created.spec })),
     remove: jest.fn(async () => {}),
   };

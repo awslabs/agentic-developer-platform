@@ -6,6 +6,9 @@ import { withSessionHeartbeat } from './sandbox-session-heartbeat';
 import { executeSandboxQualification } from './sandbox-qualification';
 import { SANDBOX_GATEWAY_URL } from './sandbox-gateway-binding';
 
+export const BOOTSTRAP_ADMISSION_WINDOW_MS = 90_000;
+export const BOOTSTRAP_ADMISSION_ATTEMPTS = 360;
+
 const sensitiveEnvironment = [
   'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_SESSION_TOKEN',
   'AWS_PROFILE', 'AWS_SHARED_CREDENTIALS_FILE', 'AWS_CONFIG_FILE',
@@ -38,15 +41,19 @@ async function admittedClient(
     signal: admission.clientSignal ?? admission.signal, crewRunId: env.ADP_RUN_ID });
   const now = admission.now ?? (() => performance.now());
   const sleep = admission.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
-  const deadline = now() + 20_000;
+  // The supervisor admits this pod only after it has observed it Running (up to its 60 s
+  // start deadline) and may retry admission for a few seconds while the gateway catches
+  // up; this bounded window must comfortably outlast that handoff, so it is 90 s rather
+  // than a tighter bound. An unadmitted pod is still torn down by the supervisor.
+  const deadline = now() + BOOTSTRAP_ADMISSION_WINDOW_MS;
   let scope: Awaited<ReturnType<ChatDataClient['sessionScope']>> | undefined;
-  for (let attempt = 0; attempt <= 80; attempt++) {
+  for (let attempt = 0; attempt <= BOOTSTRAP_ADMISSION_ATTEMPTS; attempt++) {
     try {
       scope = await client.sessionScope();
       break;
     } catch (error) {
       const remaining = deadline - now();
-      if (!(error instanceof ChatDataError) || error.code !== 'denied' || error.status !== 404 || attempt === 80 || remaining <= 0) {
+      if (!(error instanceof ChatDataError) || error.code !== 'denied' || error.status !== 404 || attempt === BOOTSTRAP_ADMISSION_ATTEMPTS || remaining <= 0) {
         throw error;
       }
       await sleep(Math.min(250, remaining));

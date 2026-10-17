@@ -274,6 +274,35 @@ export async function admitSandboxPod(
   return receipt as Admission;
 }
 
+/** Bounded admission attempts while the gateway has not yet observed the Running pod. */
+export const ADMIT_VISIBILITY_ATTEMPTS = 5;
+export const ADMIT_VISIBILITY_BACKOFF_MS = 1_000;
+
+/**
+ * Admits a pod the supervisor has already seen Running. The gateway verifies the pod
+ * through its own API-server read and may observe the Running state a moment after the
+ * supervisor did, which it reports as a non-enumerating 404; only that refusal is retried,
+ * a bounded number of times. Every other non-2xx status stays terminal.
+ */
+export async function admitStartedSandboxPod(
+  assignment: Assignment,
+  pod: SandboxPodIdentity,
+  identity: SupervisorIdentity,
+  send: typeof fetch = fetch,
+  load: typeof fromTokenFile = fromTokenFile,
+  timing: SupervisorTiming = {},
+): Promise<Admission> {
+  const sleep = timing.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await admitSandboxPod(assignment, pod, identity, send, load);
+    } catch (error) {
+      if (!(error instanceof SupervisorResponseError) || error.status !== 404 || attempt >= ADMIT_VISIBILITY_ATTEMPTS) throw error;
+    }
+    await sleep(ADMIT_VISIBILITY_BACKOFF_MS);
+  }
+}
+
 export async function sandboxPodExited(
   assignment: Assignment,
   pod: SandboxPodIdentity,
@@ -386,7 +415,7 @@ export async function reconcileAdmittedSandbox(
       await observe(reconciliation.resume.pod, reconciliation.resume.admission);
       await api.remove(reconciliation.resume.pod.name, reconciliation.resume.pod.uid);
     } else {
-      await withAdmittedSandboxPod(assignment, api, identity, observe, send, load, false);
+      await withAdmittedSandboxPod(assignment, api, identity, observe, send, load, false, undefined, timing);
     }
   } catch (error) {
     if (!exited) throw error;
@@ -407,6 +436,7 @@ export async function withAdmittedSandboxPod<Result>(
   load: typeof fromTokenFile = fromTokenFile,
   cleanupOnFailure = true,
   reservedPod?: SandboxPodIdentity,
+  timing: SupervisorTiming = {},
 ): Promise<Result> {
   let completed = false;
   const selectedExecutor = process.env.ADP_CHAT_PERSISTENT_EXECUTOR;
@@ -435,12 +465,14 @@ export async function withAdmittedSandboxPod<Result>(
       await provisionCrewLease({ ...assignment, executor }, pod, minted!, identity, send, load);
       await activateCrewRun({ ...assignment, executor }, pod, minted!, identity, send, load);
     }
-    const admission = await admitSandboxPod(assignment, pod, identity, send, load);
-    if (userScope) await waitForCrewReadiness({ ...assignment, executor }, pod, minted!, identity, send, load);
+    // withSandboxPod hands the pod over only once it is Running, so admission can succeed;
+    // the bounded 404 retry covers the gateway observing that state a moment later.
+    const admission = await admitStartedSandboxPod(assignment, pod, identity, send, load, timing);
+    if (userScope) await waitForCrewReadiness({ ...assignment, executor }, pod, minted!, identity, send, load, timing);
     const result = await run(pod, admission);
     completed = true;
     return result;
   };
   if (reservedPod) return admitPod(reservedPod);
-  return withSandboxPod(podAssignment, api, admitPod, () => completed ? !userScope : cleanupOnFailure);
+  return withSandboxPod(podAssignment, api, admitPod, () => completed ? !userScope : cleanupOnFailure, timing);
 }

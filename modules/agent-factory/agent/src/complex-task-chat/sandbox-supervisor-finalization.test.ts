@@ -1,6 +1,6 @@
 import type { fromTokenFile } from '@aws-sdk/credential-provider-web-identity';
 import { buildSandboxPod } from './sandbox-pod';
-import { gatewayBinding } from './sandbox-gateway.fixture';
+import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
 import type { SandboxPodApi } from './sandbox-launcher';
 import { finalizeSandboxTurn, reconcileAdmittedSandbox, waitForSandboxRemoval } from './sandbox-supervisor-admission';
 
@@ -28,6 +28,7 @@ function fixture(result: unknown = terminal) {
   }) as jest.MockedFunction<typeof fetch>;
   const api: jest.Mocked<SandboxPodApi> = {
     resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async (_template: Parameters<SandboxPodApi['create']>[0]) => {
       events.push('create'); return { metadata: { ...template.metadata, ...pod }, spec: template.spec };
     }),

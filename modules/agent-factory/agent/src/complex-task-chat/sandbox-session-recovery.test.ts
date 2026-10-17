@@ -5,7 +5,7 @@ import { reconcileSupervisorDelivery, restoreSupervisorTurn } from './sandbox-su
 import { registeredSandboxAssignment } from './sandbox-supervisor-admission';
 import type { SandboxPodApi } from './sandbox-launcher';
 import { sandboxCreationName } from './sandbox-pod';
-import { gatewayBinding } from './sandbox-gateway.fixture';
+import { gatewayBinding, runningSandboxPod } from './sandbox-gateway.fixture';
 
 const image = `registry.example.test/chat@sha256:${'a'.repeat(64)}`;
 const identity = { roleArn: 'arn:aws:iam::000000000000:role/chat-supervisor', tokenFile: '/var/run/secrets/chat-supervisor/token', region: 'us-east-1' };
@@ -47,6 +47,7 @@ test.each(['creation_reserved', 'creation_bound', 'admitted', 'session_recovery'
   const target = state === 'session_recovery' ? 'run-b' : 'run-a';
   const api: SandboxPodApi = {
     resolveGateway: jest.fn(async () => gatewayBinding),
+    inspect: jest.fn(async (name: string, uid: string) => runningSandboxPod(name, uid)),
     create: jest.fn(async template => {
       const runId = template.metadata.name === pod('run-a').name ? 'run-a' : 'run-b';
       events.push(`${runId}:create`);

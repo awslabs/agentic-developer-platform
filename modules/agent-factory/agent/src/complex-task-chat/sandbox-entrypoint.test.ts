@@ -422,8 +422,9 @@ describe('fixed-template sandbox executable', () => {
     await expect(prepareSandboxTurn(env, async () => 'sandbox.workload.token', {
       now: () => elapsed, sleep,
     })).rejects.toMatchObject({ code: 'denied', status: 404 });
-    expect(elapsed).toBe(20_000);
-    expect(sessionScope).toHaveBeenCalledTimes(81);
+    // The window outlasts the supervisor's 60 s start deadline plus its bounded admit retries.
+    expect(elapsed).toBe(90_000);
+    expect(sessionScope).toHaveBeenCalledTimes(361);
     expect(nextTurn).not.toHaveBeenCalled();
     expect(modelDecision).not.toHaveBeenCalled();
   });

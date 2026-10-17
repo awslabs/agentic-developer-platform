@@ -49,9 +49,23 @@ type CreatedPod = {
   spec?: Record<string, unknown>;
 };
 
+/** The subset of a Pod read back from the API server that decides whether it has started. */
+export type ObservedPod = {
+  metadata?: { name?: string; uid?: string };
+  status?: {
+    phase?: string;
+    podIP?: string;
+    containerStatuses?: Array<{ name?: string; state?: Record<string, unknown> }>;
+  };
+};
+
+export type SandboxStartTiming = { now?: () => number; sleep?: (ms: number) => Promise<void> };
+
 export interface SandboxPodApi {
   resolveGateway(): Promise<SandboxGatewayBinding>;
   create(template: PodTemplate): Promise<CreatedPod>;
+  /** Reads the created pod back; `null` once it is gone or its UID no longer matches. */
+  inspect(name: string, uid: string): Promise<ObservedPod | null>;
   remove(name: string, uid: string): Promise<void>;
 }
 
@@ -60,11 +74,71 @@ export interface SandboxPodIdentity {
   uid: string;
 }
 
+export const SANDBOX_START_POLL_MS = 500;
+const SANDBOX_START_DEADLINE_DEFAULT_MS = 60_000;
+const SANDBOX_START_DEADLINE_MIN_MS = 5_000;
+const SANDBOX_START_DEADLINE_MAX_MS = 300_000;
+
+/**
+ * How long the supervisor waits for a created sandbox pod to reach Running before it
+ * gives the turn up and deletes the pod. Overridable per deployment through
+ * ADP_CHAT_SANDBOX_START_DEADLINE_MS (bounded to 5 s..300 s); defaults to 60 s.
+ */
+export function sandboxStartDeadlineMs(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.ADP_CHAT_SANDBOX_START_DEADLINE_MS;
+  if (raw === undefined || raw === '') return SANDBOX_START_DEADLINE_DEFAULT_MS;
+  const value = /^[0-9]{1,6}$/.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(value) || value < SANDBOX_START_DEADLINE_MIN_MS || value > SANDBOX_START_DEADLINE_MAX_MS) {
+    throw new Error('Chat sandbox start deadline invalid');
+  }
+  return value;
+}
+
+/**
+ * Mirrors the gateway's workload verifier (src/agentauth/workload.py::verify_bound): a pod is
+ * started only when its phase is Running, every expected container is in the `running` state
+ * and a podIP is assigned. A pod that reached a terminal phase or whose container already
+ * terminated cannot come back under restartPolicy Never, so it is reported as ended.
+ */
+export function sandboxStartState(pod: ObservedPod | null, containers: readonly string[]): 'running' | 'pending' | 'ended' {
+  if (pod === null) return 'ended';
+  const phase = pod.status?.phase;
+  if (phase === 'Failed' || phase === 'Succeeded') return 'ended';
+  const statuses = pod.status?.containerStatuses ?? [];
+  if (statuses.some(status => status.state !== undefined && status.state !== null && 'terminated' in status.state)) return 'ended';
+  const running = containers.length > 0 && containers.every(name => {
+    const matching = statuses.filter(status => status.name === name);
+    return matching.length === 1 && matching[0].state !== undefined && matching[0].state !== null && 'running' in matching[0].state;
+  });
+  if (phase === 'Running' && running && typeof pod.status?.podIP === 'string' && pod.status.podIP.length > 0) return 'running';
+  return 'pending';
+}
+
+export async function waitForSandboxStart(
+  api: Pick<SandboxPodApi, 'inspect'>,
+  pod: SandboxPodIdentity,
+  containers: readonly string[],
+  timing: SandboxStartTiming = {},
+  deadlineMs: number = sandboxStartDeadlineMs(),
+): Promise<void> {
+  const now = timing.now ?? (() => performance.now());
+  const sleep = timing.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)));
+  const deadline = now() + deadlineMs;
+  for (;;) {
+    const state = sandboxStartState(await api.inspect(pod.name, pod.uid), containers);
+    if (state === 'running') return;
+    if (state === 'ended') throw new Error('Chat sandbox did not start');
+    if (now() >= deadline) throw new Error('Chat sandbox did not start before the supervisor deadline');
+    await sleep(Math.max(0, Math.min(SANDBOX_START_POLL_MS, deadline - now())));
+  }
+}
+
 export async function withSandboxPod<Result>(
   input: SandboxPodInput,
   api: SandboxPodApi,
   run: (pod: SandboxPodIdentity) => Promise<Result>,
   cleanup: () => boolean = () => true,
+  timing: SandboxStartTiming = {},
 ): Promise<Result> {
   validateSandboxAssignment(input);
   const template = buildSandboxPod(input.executor === 'kirocrew'
@@ -131,6 +205,10 @@ export async function withSandboxPod<Result>(
     ) {
       throw new Error('Chat sandbox admission changed the restricted pod identity or mounts');
     }
+    // The gateway admits a pod only once it is Running with a podIP (its workload verifier
+    // refuses anything else), so the caller must not be handed the pod before that. A pod
+    // that never starts is removed here regardless of the caller's cleanup choice.
+    await waitForSandboxStart(api, { name, uid }, expected.containers.map(container => container.name), timing);
     validated = true;
     return await run({ name, uid });
   } finally {
@@ -326,6 +404,16 @@ export class InClusterSandboxPodApi implements SandboxPodApi {
     }
   }
 
+  async inspect(name: string, uid: string): Promise<ObservedPod | null> {
+    if (!/^chat-turn-[0-9a-f]{12}-[a-z0-9]{1,20}$/.test(name) || !/^[a-z0-9-]{8,128}$/.test(uid)) {
+      throw new Error('Chat sandbox inspection requires the created name and UID');
+    }
+    // Namespace-scoped `get` on the one created pod (Role chat-supervisor-pods); no list/watch.
+    const pod = await this.call('GET', `${PODS_PATH}/${name}`, undefined, true) as ObservedPod | null;
+    if (pod === null || typeof pod !== 'object' || pod.metadata?.uid !== uid) return null;
+    return pod;
+  }
+
   async remove(name: string, uid: string): Promise<void> {
     if (!/^chat-turn-[0-9a-f]{12}-[a-z0-9]{1,20}$/.test(name) || !/^[a-z0-9-]{8,128}$/.test(uid)) {
       throw new Error('Chat sandbox deletion requires the created name and UID');
@@ -335,7 +423,7 @@ export class InClusterSandboxPodApi implements SandboxPodApi {
     });
   }
 
-  protected async call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: object): Promise<unknown> {
+  protected async call(method: 'GET' | 'POST' | 'DELETE', path: string, body?: object, absentAsNull = false): Promise<unknown> {
     const [token, ca] = await Promise.all([readFile(TOKEN, 'utf8'), readFile(CA)]);
     if (!token.trim() || !ca.length) throw new Error('Chat supervisor Kubernetes identity unavailable');
     const payload = body === undefined ? '' : JSON.stringify(body);
@@ -356,6 +444,7 @@ export class InClusterSandboxPodApi implements SandboxPodApi {
         });
         response.on('end', () => {
           if (method === 'DELETE' && response.statusCode === 404) return resolve({});
+          if (absentAsNull && method === 'GET' && response.statusCode === 404) return resolve(null);
           if (![200, 201, 202].includes(response.statusCode ?? 0)) {
             return reject(new Error('Chat sandbox Kubernetes operation refused'));
           }
