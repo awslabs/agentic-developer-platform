@@ -32,6 +32,7 @@ __all__ = [
     "DISPLAY_STATE_ORDER",
     "DISPLAY_TO_ENGINE",
     "ENGINE_TO_DISPLAY",
+    "NODE_STATE_OVERRIDES_EXECUTION",
     "DisplayState",
     "FlowStatus",
     "derive_flow_status",
@@ -84,6 +85,13 @@ ENGINE_TO_DISPLAY: dict[NodeState, DisplayState | None] = {
     # piece of work appear twice and push a flow's total past its real node count.
     NodeState.SUPERSEDED: None,
 }
+
+# These node states own the displayed result even when an older execution is
+# blocked. Their execution lineage cannot change either the SQL display bucket
+# or the delivery-progress card, so read snapshots need not load that history.
+# Keep this narrower than "all non-running states": READY can show an ownership
+# hold and a RUNNING node can be waiting for capacity or reviewer input.
+NODE_STATE_OVERRIDES_EXECUTION = ("passed", "superseded", "failed", "halted", "rejected_at_gate", "awaiting_gate")
 
 
 # Render order, intent→done. Matches `DISPLAY_STATE_ORDER` in `nodeState.ts`; the

@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import load_only
 
 from .continuation import digest
+from .display_state import NODE_STATE_OVERRIDES_EXECUTION
 from .models import OrchestrationAcceptedPlan, OrchestrationDecision, OrchestrationExecution, OrchestrationFlow, OrchestrationNode
 from .proposal import split_address
 
@@ -504,7 +505,15 @@ async def _load_preserved_pairs(session, *, org_id, flow_ids=None):
             (plan.org_id == execution.org_id) & (plan.flow_id == execution.flow_id),
         )
         .join(OrchestrationNode, (OrchestrationNode.id == execution.node_id) & (OrchestrationNode.attempts == execution.cycle))
-        .where(plan.org_id == org_id, plan.superseded_at.is_(None), execution.accepted_plan_version != plan.version)
+        .where(
+            plan.org_id == org_id,
+            plan.superseded_at.is_(None),
+            execution.accepted_plan_version != plan.version,
+            # Both display consumers use the node's own verdict for these
+            # states. Filter before the row bound and before loading any plan
+            # documents; settled history must not crowd out live blockers.
+            OrchestrationNode.state.not_in(NODE_STATE_OVERRIDES_EXECUTION),
+        )
     )
     if flow_ids is not None:
         query = query.where(plan.flow_id.in_(flow_ids))

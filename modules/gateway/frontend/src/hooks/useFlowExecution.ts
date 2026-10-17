@@ -92,7 +92,7 @@ export function mergeByRevision(
   return { ...incoming, executions };
 }
 
-export function useFlowExecution(flowId: string | undefined) {
+export function useFlowExecution(flowId: string | undefined, { enabled = true }: { enabled?: boolean } = {}) {
   // Held in a ref rather than read from the query cache inside `select`: `select`
   // runs on cached data too, so comparing against the cache would compare a value
   // with itself and never detect a regression.
@@ -119,7 +119,7 @@ export function useFlowExecution(flowId: string | undefined) {
     // aborts the request in flight rather than letting it resolve into a component
     // that no longer exists.
     queryFn: ({ signal }) => getFlowExecution(flowId as string, {}, signal),
-    enabled: Boolean(flowId),
+    enabled: Boolean(flowId) && enabled,
     refetchInterval: FLOW_EXECUTION_REFETCH_INTERVAL_MS,
     // An operator who tabs away to GitHub and back expects current state on
     // arrival, not on the next tick. Plain `true` defers to `staleTime`, which is

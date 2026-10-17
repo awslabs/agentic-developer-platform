@@ -226,3 +226,83 @@ async def test_display_indexes_preserve_validation_and_do_not_outlive_request(se
     expected = [(story.id, 1)] if corruption == "irrelevant_invalid_address" else []
     assert (authoritative is not None) == bool(expected)
     assert displayed == expected
+
+
+@pytest.mark.parametrize("state", ["passed", "superseded", "failed", "halted", "rejected_at_gate", "awaiting_gate"])
+async def test_engine_owned_display_skips_unused_history_without_changing_progress(session, state):
+    from src.orchestration.delivery_progress import node_progress
+    from src.orchestration.display_state import ENGINE_TO_DISPLAY
+    from src.orchestration.repository import OrchestrationRepository
+    from src.orchestration.state import NodeState
+    from tests.orchestration.test_list_flows import statement_recorder
+    from tests.orchestration.test_progress_projection import execution
+
+    base = fixtures.base_proposal()
+    compiled = await compile_proposal(session, base, fixtures.approval())
+    story = await _node(session, compiled.flow_id, "story-a")
+    story.state, story.attempts = "running", 1
+    row = await execution(session, story, accepted_plan_version=1, status="blocked", block_code="human_input_required")
+    await session.commit()
+    await amend_plan(session, flow_id=compiled.flow_id, proposal=fixtures.amended_proposal(extra_gate=False), actor=fixtures.amender())
+    story.state = state
+    await session.commit()
+    current = await _current(session, compiled.flow_id)
+    assert await ancestor_plan(session, current, 1, node_id=story.id) is not None
+    kwargs = dict(node=story, binding=None, dispatch={}, result={}, execution=row, policy_enabled=True, plan_version=2)
+    assert node_progress(**kwargs, preserved_execution=True) == node_progress(**kwargs, preserved_execution=False)
+
+    statements, stop = statement_recorder(session)
+    try:
+        shown = await OrchestrationRepository(session).node_display_states(org_id=base.org_id, flow_id=compiled.flow_id)
+    finally:
+        stop()
+    expected = ENGINE_TO_DISPLAY[NodeState(state)]
+    assert shown[story.id] == (expected.value if expected is not None else None)
+    assert not any("orchestration_accepted_plans.plan_document" in sql for sql in statements), "Irrelevant history must not be transferred"
+
+
+async def test_completed_history_cannot_exhaust_live_display_lineage_bound(session):
+    from src.orchestration.models import OrchestrationExecution
+    from src.orchestration.repository import OrchestrationRepository
+    from tests.orchestration.test_progress_projection import execution
+
+    base = fixtures.base_proposal()
+    compiled = await compile_proposal(session, base, fixtures.approval())
+    story = await _node(session, compiled.flow_id, "story-a")
+    story.state, story.attempts = "running", 1
+    await execution(session, story, accepted_plan_version=1, status="blocked", block_code="human_input_required")
+    await session.commit()
+    await amend_plan(session, flow_id=compiled.flow_id, proposal=fixtures.amended_proposal(extra_gate=False), actor=fixtures.amender())
+    for index in range(1001):
+        node_id = f"settled-{index}"
+        session.add(
+            OrchestrationNode(
+                id=node_id,
+                org_id=base.org_id,
+                flow_id=compiled.flow_id,
+                epic_ref=story.epic_ref,
+                wave_ref=story.wave_ref,
+                node_ref=node_id,
+                title=node_id,
+                kind="story",
+                state="passed",
+                attempts=1,
+            )
+        )
+        session.add(
+            OrchestrationExecution(
+                org_id=base.org_id,
+                flow_id=compiled.flow_id,
+                node_id=node_id,
+                cycle=1,
+                phase="awaiting_review",
+                status="concluded",
+                accepted_plan_version=1,
+                claim_id="claim",
+                claim_generation=1,
+            )
+        )
+    await session.commit()
+    shown = await OrchestrationRepository(session).node_display_states(org_id=base.org_id, flow_id=compiled.flow_id)
+    assert shown[story.id] == "stalled"
+    assert sum(value == "complete" for value in shown.values()) == 1001
