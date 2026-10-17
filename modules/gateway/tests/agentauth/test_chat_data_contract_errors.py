@@ -41,15 +41,22 @@ async def test_anonymous_503_logs_the_exception_class_and_message(caplog, error,
 
 
 @pytest.mark.asyncio
-async def test_refusals_stay_silent_404(caplog):
+async def test_refusals_stay_404_but_name_the_check_in_the_log(caplog):
+    """#7990: the body stays a non-enumerating 404; the operator log says which check refused."""
     from src.agentauth.chat_capability import ChatAuthorizationRefusedError
 
     @contract_errors
     async def admit():
-        raise ChatAuthorizationRefusedError("chat scope refused")
+        raise ChatAuthorizationRefusedError("chat crew run refused")
 
     with caplog.at_level(logging.WARNING, logger="src.agentauth.chat_data_routes"):
         with pytest.raises(HTTPException) as raised:
             await admit()
     assert raised.value.status_code == 404
+    assert raised.value.detail == {"error": "chat_scope_refused"}
+    records = [r for r in caplog.records if r.getMessage() == "Chat data route refused"]
+    assert len(records) == 1
+    assert records[0].route == "admit"
+    assert records[0].error_class == "ChatAuthorizationRefusedError"
+    assert records[0].error_detail == "chat crew run refused"
     assert not [r for r in caplog.records if r.getMessage() == "Chat data route unavailable"]

@@ -188,7 +188,13 @@ def contract_errors(function):
             raise HTTPException(401, detail={"error": "capability_expired"}, headers={"Cache-Control": "no-store"}) from None
         except ChatCapabilityInvalidError:
             raise HTTPException(401, detail={"error": "capability_invalid"}, headers={"Cache-Control": "no-store"}) from None
-        except (ChatAuthorizationRefusedError, BootstrapRefusedError, WorkloadRefusedError):
+        except (ChatAuthorizationRefusedError, BootstrapRefusedError, WorkloadRefusedError) as error:
+            # The body stays a non-enumerating 404; the operator log names which check
+            # refused (class + bounded message, never a token or payload) — #7990.
+            logger.warning(
+                "Chat data route refused",
+                extra={"route": getattr(function, "__name__", "?"), "error_class": type(error).__name__, "error_detail": str(error)[:300]},
+            )
             raise HTTPException(404, detail={"error": "chat_scope_refused"}, headers={"Cache-Control": "no-store"}) from None
         except ValidationError as error:
             # A stored record that no longer matches its contract is unavailable data, not a caller error.
