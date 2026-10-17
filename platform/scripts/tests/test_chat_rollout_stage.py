@@ -22,6 +22,9 @@ SCALEDJOB_SCRIPT = (K8S / "deploy-chat-scaledjob.sh").read_text()
 ACCOUNT = "123456789012"
 SUPERVISOR = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:{'a' * 64}"
 SANDBOX = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com/adp-chat-agent@sha256:{'b' * 64}"
+SUPERVISOR_DIGEST = SUPERVISOR.rpartition("@")[2]
+SANDBOX_DIGEST = SANDBOX.rpartition("@")[2]
+STALE_DIGEST = f"sha256:{'0' * 64}"
 
 
 def gate_block():
@@ -126,21 +129,52 @@ class WorkloadIdentityPublicationTests(unittest.TestCase):
         ("chat-worker-service-account", "adp-chat-supervisor"),
     )
 
-    def test_step_10c_publishes_the_four_parameters_before_the_scaledjob_and_patches_the_gateway(self):
-        stage = SOURCE[SOURCE.index('step "Step 10c/11: Delegated chat rollout'):SOURCE.index('ok "Delegated chat ScaledJob is Ready')]
-        for name, value in self.PARAMETERS:
-            self.assertIn(f'"/adp/${{ENVIRONMENT}}/gateway/{name}={value}"', stage)
-        publish = stage.index("aws ssm put-parameter")
-        patch = stage.index("kubectl patch configmap bedrockgateway-config")
-        scaledjob = stage.index('bash "$ROOT_DIR/modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh"')
-        self.assertLess(stage.index('bash "$SCRIPT_DIR/apply-chat-tls.sh"'), publish)
-        self.assertLess(publish, patch)
-        self.assertLess(patch, scaledjob)
-        for key in ("ADP_CHAT_WORKER_IMAGE_DIGESTS", "ADP_CHAT_WORKER_SERVICE_ACCOUNT",
+    GATEWAY_KEYS = ("ADP_CHAT_WORKER_IMAGE_DIGESTS", "ADP_CHAT_WORKER_SERVICE_ACCOUNT",
                     "ADP_CHAT_SANDBOX_IMAGE_DIGESTS", "ADP_CHAT_CREW_IMAGE_DIGESTS",
-                    "ADP_CHAT_SANDBOX_CA_CONFIGMAP", "ADP_CHAT_DATA_URL"):
-            self.assertIn(f'"{key}":', stage)
-        self.assertIn("kubectl rollout restart deployment/bedrockgateway", stage)
+                    "ADP_CHAT_SANDBOX_CA_CONFIGMAP", "ADP_CHAT_DATA_URL", "ADP_CHAT_DATA_ENABLED")
+
+    def test_deploy_all_no_longer_publishes_the_identities_itself_but_still_reports_them(self):
+        """#8086: one owner on both deploy paths. deploy-all.sh keeps its `ok` lines for the run log
+        and journal, but the puts, the ConfigMap patch and the gateway restart live in the script."""
+        stage = SOURCE[SOURCE.index('step "Step 10c/11: Delegated chat rollout'):SOURCE.index('ok "Delegated chat ScaledJob is Ready')]
+        self.assertNotIn("ssm put-parameter", SOURCE)
+        for text in ("kubectl patch configmap bedrockgateway-config", "kubectl rollout restart deployment/bedrockgateway",
+                     "wait_for_gateway_rollout", '"ADP_CHAT_WORKER_IMAGE_DIGESTS":'):
+            self.assertNotIn(text, stage)
+        for name, _ in self.PARAMETERS:
+            self.assertNotIn(f'"/adp/${{ENVIRONMENT}}/gateway/{name}=', stage)
+        scaledjob = stage.index('ADP_CHAT_CREW_CONTROLS_ONLY=false \\\n      bash "$ROOT_DIR/modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh"')
+        published = stage.index('ok "Published chat release identities (deploy-chat-scaledjob.sh)')
+        self.assertLess(scaledjob, published)
+        for name, _ in self.PARAMETERS:
+            self.assertIn(f"{name}=", stage[published:])
+        self.assertIn('ok "Gateway reconfigured for delegated chat (CA ConfigMap ${CHAT_SANDBOX_CA_CONFIGMAP}', stage)
+
+    def test_script_publishes_the_identities_and_converges_the_gateway_after_the_scaledjob(self):
+        full = SCALEDJOB_SCRIPT[SCALEDJOB_SCRIPT.index('NAMESPACE="${NAMESPACE:-adp-gateway-agents}"'):]
+        objects = full.index('kubectl apply -f "$WORK/objects.json"')
+        ready = full.index("kubectl wait --for=condition=Ready scaledjob/chat-agent-worker")
+        publish = full.index("publish_chat_value chat-authority-worker-images")
+        read = full.index("kubectl get configmap bedrockgateway-config -n adp-gateway -o json")
+        patch = full.index("kubectl patch configmap bedrockgateway-config -n adp-gateway --type merge")
+        restart = full.index("kubectl rollout restart deployment/bedrockgateway -n adp-gateway")
+        wait = full.index('kubectl rollout status deployment/bedrockgateway -n adp-gateway --timeout="$GATEWAY_ROLLOUT_TIMEOUT"')
+        self.assertLess(objects, ready)
+        self.assertLess(ready, publish)
+        self.assertLess(publish, read)
+        self.assertLess(read, patch)
+        self.assertLess(patch, restart)
+        self.assertLess(restart, wait)
+        for name, value in (("chat-authority-worker-images", '"$SUPERVISOR_DIGEST"'), ("chat-sandbox-image-digests", '"$SANDBOX_DIGEST"'),
+                            ("chat-crew-image-digests", '"$SANDBOX_DIGEST"'), ("chat-worker-service-account", "adp-chat-supervisor"),
+                            ("chat-data-enabled", "true")):
+            self.assertIn(f"publish_chat_value {name} {value}\n", full)
+        for key in self.GATEWAY_KEYS:
+            self.assertIn(f'"{key}":', full[publish:])
+        # The gateway rollout bound is validated before anything is applied.
+        timeout = full.index('GATEWAY_ROLLOUT_TIMEOUT="${ADP_CHAT_GATEWAY_ROLLOUT_TIMEOUT:-600s}"')
+        self.assertLess(timeout, full.index('kubectl apply -f "$WORK/prepull.json"'))
+        self.assertIn("ADP_CHAT_GATEWAY_ROLLOUT_TIMEOUT must be <seconds>s", full)
 
     def test_both_renderers_read_the_parameters_into_the_configmap(self):
         workflow = (ROOT / ".github/workflows/gateway-deploy.yml").read_text()
@@ -344,9 +378,15 @@ aws() {{
         policy = (ROOT / "platform/automation-infra/chat-deployment.tf").read_text()
         statement = policy[policy.index('Action = ["ssm:GetParameter"]'):]
         statement = statement[:statement.index("] },")]
-        for parameter in ("apigw-invoke-url", "crew-dashboard-origin", "crew-s3-interface-ip"):
-            self.assertIn(f'"{parameter}"', statement)
+        self.assertIn("for parameter in local.chat_deployment_read_parameters", statement)
         self.assertIn("parameter/adp/${var.environment}/gateway/${parameter}", statement)
+        locals_block = policy[policy.index("chat_deployment_read_parameters = concat("):]
+        locals_block = locals_block[:locals_block.index("\n  )")]
+        for parameter in ("apigw-invoke-url", "crew-dashboard-origin", "crew-s3-interface-ip"):
+            self.assertIn(f'"{parameter}"', locals_block)
+        self.assertIn("local.chat_deployment_publish_parameters", locals_block)
+        for parameter in ("chat-worker-service-account", "chat-data-enabled"):
+            self.assertIn(f'"{parameter}"', locals_block)
 
     def test_invalid_dashboard_origin_fails_with_a_named_message_from_either_source(self):
         for value in ("http://crew.example.test", "https://crew.example.test/", "https://crew.example.test:8443",
@@ -400,6 +440,146 @@ aws() {{
         self.assertLess(full.index("resolve_chat_value ADP_CREW_DASHBOARD_ORIGIN"), full.index("render-chat-supervisor-job.mjs"))
         # The explicit sandbox start deadline is rendered with its default (#8059).
         self.assertIn('export ADP_CHAT_SANDBOX_START_DEADLINE_MS="${ADP_CHAT_SANDBOX_START_DEADLINE_MS:-120000}"', full)
+
+
+class ChatDigestPublicationTests(unittest.TestCase):
+    """deploy-chat-scaledjob.sh publishes the digests the gateway verifies chat workloads against and
+    converges the live gateway ConfigMap right after the ScaledJob apply (#8086), idempotently and
+    fail-closed. publish_chat_value and the ConfigMap comparison are extracted and run with doubles."""
+
+    def helpers(self):
+        start = SCALEDJOB_SCRIPT.index("_chat_normalise() {")
+        end = SCALEDJOB_SCRIPT.index('if [[ "${ADP_CHAT_CREW_CONTROLS_ONLY:-false}" == true ]]; then')
+        return SCALEDJOB_SCRIPT[start:end]
+
+    def publish(self, body, ssm=None, env=None):
+        cases = "".join(f'    "{name}") printf "%s\\n" "{value}" ;;\n' for name, value in (ssm or {}).items())
+        script = f"""set -euo pipefail
+ENVIRONMENT=dev; AWS_REGION=us-east-1
+aws() {{
+  echo "aws $*" >> "$CALLS"
+  if [[ "$1 $2" == "ssm put-parameter" ]]; then
+    [[ -z "${{MOCK_PUT_ERROR:-}}" ]] || {{ echo "An error occurred ($MOCK_PUT_ERROR) when calling the PutParameter operation: $4" >&2; return 254; }}
+    return 0
+  fi
+  [[ "$1 $2 $3" == "ssm get-parameter --name" ]] || {{ echo "unexpected aws $*" >&2; exit 9; }}
+  case "$4" in
+{cases}    *) echo "An error occurred (${{MOCK_SSM_ERROR:-ParameterNotFound}}) when calling the GetParameter operation: $4" >&2; return 254 ;;
+  esac
+}}
+{self.helpers()}
+{body}
+echo publish-done
+"""
+        child = dict(os.environ)
+        child.update(env or {})
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = Path(tmp) / "calls"
+            calls.touch()
+            child["CALLS"] = str(calls)
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env=child)
+            return result, calls.read_text()
+
+    PUT = ("aws ssm put-parameter --name /adp/dev/gateway/chat-sandbox-image-digests --type String "
+           f"--value {SANDBOX_DIGEST} --overwrite --region us-east-1")
+    BODY = f'publish_chat_value chat-sandbox-image-digests "{SANDBOX_DIGEST}"\n'
+
+    def test_a_parameter_already_holding_the_digest_is_not_rewritten(self):
+        result, calls = self.publish(self.BODY, ssm={"/adp/dev/gateway/chat-sandbox-image-digests": SANDBOX_DIGEST})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"[deploy-chat] /adp/dev/gateway/chat-sandbox-image-digests already holds {SANDBOX_DIGEST}", result.stdout)
+        self.assertIn("publish-done", result.stdout)
+        self.assertNotIn("put-parameter", calls)
+
+    def test_a_changed_or_unpublished_digest_is_published_once(self):
+        for label, ssm, was in (
+            ("previous build", {"/adp/dev/gateway/chat-sandbox-image-digests": STALE_DIGEST}, STALE_DIGEST),
+            ("never published (ParameterNotFound)", {}, "<empty>"),
+            ("blank seed", {"/adp/dev/gateway/chat-sandbox-image-digests": " "}, "<empty>"),
+            ("None seed", {"/adp/dev/gateway/chat-sandbox-image-digests": "None"}, "<empty>"),
+        ):
+            with self.subTest(label=label):
+                result, calls = self.publish(self.BODY, ssm=ssm)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"[deploy-chat] published /adp/dev/gateway/chat-sandbox-image-digests={SANDBOX_DIGEST} (was {was})", result.stdout)
+                self.assertEqual(calls.count("put-parameter"), 1)
+                self.assertIn(self.PUT, calls)
+                self.assertLess(calls.index("get-parameter"), calls.index("put-parameter"))
+
+    def test_a_failed_read_or_put_stops_the_rollout(self):
+        for code in ("AccessDeniedException", "ThrottlingException"):
+            with self.subTest(read=code):
+                result, calls = self.publish(self.BODY, env={"MOCK_SSM_ERROR": code})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"SSM read of /adp/dev/gateway/chat-sandbox-image-digests failed ({code}); refusing to publish over an unknown value", result.stderr)
+                self.assertNotIn("put-parameter", calls)
+                self.assertNotIn("publish-done", result.stdout)
+            with self.subTest(put=code):
+                result, calls = self.publish(self.BODY, ssm={"/adp/dev/gateway/chat-sandbox-image-digests": STALE_DIGEST}, env={"MOCK_PUT_ERROR": code})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"SSM publication of /adp/dev/gateway/chat-sandbox-image-digests={SANDBOX_DIGEST} failed ({code})", result.stderr)
+                self.assertIn("would keep refusing the chat workloads this rollout pinned", result.stderr)
+                self.assertIn("put-parameter", calls)
+                self.assertNotIn("publish-done", result.stdout)
+
+    def converge(self, live_data, desired=None):
+        start = SCALEDJOB_SCRIPT.index("<<'PYCODE'", SCALEDJOB_SCRIPT.index('python3 - "$WORK/gateway-config.json"')) + len("<<'PYCODE'\n")
+        code = SCALEDJOB_SCRIPT[start:SCALEDJOB_SCRIPT.index("\nPYCODE\n", start)]
+        desired = desired if desired is not None else {
+            "ADP_CHAT_SANDBOX_CA_CONFIGMAP": "chat-sandbox-gateway-ca-0123456789abcdef",
+            "ADP_CHAT_DATA_URL": "https://chat-sandbox-gateway.adp-gateway.svc:8443",
+            "ADP_CHAT_WORKER_IMAGE_DIGESTS": SUPERVISOR_DIGEST, "ADP_CHAT_WORKER_SERVICE_ACCOUNT": "adp-chat-supervisor",
+            "ADP_CHAT_SANDBOX_IMAGE_DIGESTS": SANDBOX_DIGEST, "ADP_CHAT_CREW_IMAGE_DIGESTS": SANDBOX_DIGEST,
+            "ADP_CHAT_DATA_ENABLED": "true",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            live = Path(tmp) / "gateway-config.json"
+            live.write_text(json.dumps({"kind": "ConfigMap", "data": live_data} if live_data is not None else {"kind": "ConfigMap"}))
+            return subprocess.run(["python3", "-", str(live)], input=code, capture_output=True, text=True,
+                                  env={**os.environ, "CHAT_GATEWAY_DESIRED": json.dumps(desired)}), desired
+
+    def test_configmap_is_patched_only_when_a_release_key_differs(self):
+        result, desired = self.converge({**{"BG_OTHER": "kept"}, **{
+            "ADP_CHAT_SANDBOX_CA_CONFIGMAP": "chat-sandbox-gateway-ca-0123456789abcdef",
+            "ADP_CHAT_DATA_URL": "https://chat-sandbox-gateway.adp-gateway.svc:8443",
+            "ADP_CHAT_WORKER_IMAGE_DIGESTS": SUPERVISOR_DIGEST, "ADP_CHAT_WORKER_SERVICE_ACCOUNT": "adp-chat-supervisor",
+            "ADP_CHAT_SANDBOX_IMAGE_DIGESTS": SANDBOX_DIGEST, "ADP_CHAT_CREW_IMAGE_DIGESTS": SANDBOX_DIGEST,
+            "ADP_CHAT_DATA_ENABLED": "true"}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        stale = dict(desired, ADP_CHAT_WORKER_IMAGE_DIGESTS=STALE_DIGEST, ADP_CHAT_SANDBOX_IMAGE_DIGESTS=STALE_DIGEST)
+        result, _ = self.converge(stale)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("[deploy-chat] bedrockgateway-config differs on: ADP_CHAT_SANDBOX_IMAGE_DIGESTS ADP_CHAT_WORKER_IMAGE_DIGESTS", result.stdout)
+        result, _ = self.converge(None)
+        self.assertEqual(result.returncode, 1, "a ConfigMap without data is converged, not assumed")
+        # The patch carries exactly the keys the renderers also read from SSM (configmap.yaml parity).
+        self.assertEqual(set(desired), set(WorkloadIdentityPublicationTests.GATEWAY_KEYS))
+        for key in desired:
+            self.assertIn(f'{key}: "__{key}__"', (ROOT / "modules/gateway/k8s/configmap.yaml").read_text())
+
+    def test_the_adp_managed_identity_gets_minimal_put_and_gateway_converge_grants(self):
+        tf = (ROOT / "platform/automation-infra/chat-deployment.tf").read_text()
+        self.assertIn('chat_deployment_publish_parameters = ["chat-authority-worker-images", "chat-sandbox-image-digests", "chat-crew-image-digests"]', tf)
+        put = tf[tf.index('Action = ["ssm:PutParameter"]'):]
+        put = put[:put.index("] },")]
+        self.assertIn("for parameter in local.chat_deployment_publish_parameters", put)
+        self.assertEqual(tf.count("ssm:PutParameter"), 1)
+        self.assertIn('kubernetes_groups = ["adp:chat-release-read", "adp:chat-release-publish"]', tf)
+        documents = list(yaml.safe_load_all((ROOT / "platform/automation-infra/chat-release-publish-rbac.yaml").read_text()))
+        self.assertEqual([d["kind"] for d in documents], ["Role", "RoleBinding"])
+        role, binding = documents
+        self.assertEqual(role["metadata"], {"name": "adp-chat-release-publish", "namespace": "adp-gateway"})
+        self.assertEqual(role["rules"], [
+            {"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["bedrockgateway-config"], "verbs": ["get", "patch"]},
+            {"apiGroups": ["apps"], "resources": ["deployments"], "resourceNames": ["bedrockgateway"], "verbs": ["get", "patch", "watch", "list"]},
+        ])
+        self.assertEqual(binding["metadata"]["namespace"], "adp-gateway")
+        self.assertEqual(binding["subjects"], [{"kind": "Group", "name": "adp:chat-release-publish"}])
+        self.assertEqual(binding["roleRef"]["name"], "adp-chat-release-publish")
+        # The read group stays get-only (test_chat_release_controls.py); the write grant is a separate manifest.
+        self.assertNotIn("patch", (ROOT / "platform/automation-infra/chat-release-read-rbac.yaml").read_text())
+        readme = (ROOT / "platform/automation-infra/README.md").read_text()
+        self.assertIn("chat-release-publish-rbac.yaml", readme)
 
 
 class PrepullOwnershipTests(unittest.TestCase):
@@ -476,7 +656,8 @@ class VerifyChatRolloutTests(unittest.TestCase):
     SCRIPT = K8S / "verify-chat-rollout.sh"
 
     def live(self, crew_origin="https://crew.example.test", sandbox_env=SANDBOX, prepull_sandbox=SANDBOX, prepull=SUPERVISOR,
-             deadline="120000", ready="True", updated=3):
+             deadline="120000", ready="True", updated=3, cm_worker=SUPERVISOR_DIGEST, cm_sandbox=SANDBOX_DIGEST,
+             cm_crew=SANDBOX_DIGEST, cm_service_account="adp-chat-supervisor"):
         scaledjob = {"kind": "ScaledJob", "spec": {"jobTargetRef": {"template": {"spec": {
             "serviceAccountName": "adp-chat-supervisor",
             "containers": [{"name": "supervisor", "image": SUPERVISOR, "env": [
@@ -487,32 +668,46 @@ class VerifyChatRolloutTests(unittest.TestCase):
         daemonset = {"kind": "DaemonSet", "spec": {"template": {"spec": {"containers": [
             {"name": "prepull", "image": prepull}, {"name": "prepull-sandbox", "image": prepull_sandbox}]}}},
             "status": {"desiredNumberScheduled": 3, "updatedNumberScheduled": updated, "numberReady": updated}}
-        return scaledjob, daemonset
+        configmap = {"kind": "ConfigMap", "metadata": {"name": "bedrockgateway-config", "namespace": "adp-gateway"}, "data": {
+            "ADP_CHAT_WORKER_IMAGE_DIGESTS": cm_worker, "ADP_CHAT_SANDBOX_IMAGE_DIGESTS": cm_sandbox,
+            "ADP_CHAT_CREW_IMAGE_DIGESTS": cm_crew, "ADP_CHAT_WORKER_SERVICE_ACCOUNT": cm_service_account, "BG_OTHER": "x"}}
+        return scaledjob, daemonset, configmap
 
-    def run_verify(self, scaledjob, daemonset, ssm_origin="https://crew.example.test", env=None):
+    def run_verify(self, scaledjob, daemonset, configmap, ssm_origin="https://crew.example.test", env=None,
+                   ssm_worker=SUPERVISOR_DIGEST, ssm_sandbox=SANDBOX_DIGEST, ssm_crew=SANDBOX_DIGEST):
         with tempfile.TemporaryDirectory() as tmp:
             binaries = Path(tmp) / "bin"
             binaries.mkdir()
             (binaries / "kubectl").write_text(
                 "#!/bin/bash\n"
                 'echo "kubectl $*" >> "$CALLS"\n'
-                'case "$2" in scaledjob) cat "$MOCK_SCALEDJOB" ;; daemonset) cat "$MOCK_DAEMONSET" ;; *) exit 9 ;; esac\n')
+                'case "$2" in scaledjob) cat "$MOCK_SCALEDJOB" ;; daemonset) cat "$MOCK_DAEMONSET" ;; configmap) cat "$MOCK_CONFIGMAP" ;; *) exit 9 ;; esac\n')
             (binaries / "aws").write_text(
                 "#!/bin/bash\n"
                 'echo "aws $*" >> "$CALLS"\n'
-                '[[ "$1 $2 $3 $4" == "ssm get-parameter --name /adp/dev/gateway/crew-dashboard-origin" ]] || exit 9\n'
-                '[[ -n "$MOCK_SSM_ORIGIN" ]] || { echo "An error occurred (${MOCK_SSM_ERROR:-ParameterNotFound}) when calling the GetParameter operation: $4" >&2; exit 254; }\n'
-                'echo "$MOCK_SSM_ORIGIN"\n')
+                '[[ "$1 $2 $3" == "ssm get-parameter --name" ]] || exit 9\n'
+                'case "$4" in\n'
+                '  /adp/dev/gateway/crew-dashboard-origin) value="$MOCK_SSM_ORIGIN" ;;\n'
+                '  /adp/dev/gateway/chat-authority-worker-images) value="$MOCK_SSM_WORKER" ;;\n'
+                '  /adp/dev/gateway/chat-sandbox-image-digests) value="$MOCK_SSM_SANDBOX" ;;\n'
+                '  /adp/dev/gateway/chat-crew-image-digests) value="$MOCK_SSM_CREW" ;;\n'
+                '  *) exit 9 ;;\n'
+                'esac\n'
+                '[[ -n "$value" ]] || { echo "An error occurred (${MOCK_SSM_ERROR:-ParameterNotFound}) when calling the GetParameter operation: $4" >&2; exit 254; }\n'
+                'echo "$value"\n')
             for binary in binaries.iterdir():
                 binary.chmod(0o755)
             (Path(tmp) / "scaledjob.json").write_text(json.dumps(scaledjob))
             (Path(tmp) / "daemonset.json").write_text(json.dumps(daemonset))
+            (Path(tmp) / "configmap.json").write_text(json.dumps(configmap))
             calls = Path(tmp) / "calls"
             calls.touch()
             child = {k: v for k, v in os.environ.items() if not k.startswith("ADP_CREW_") and not k.startswith("ADP_CHAT_")}
             child.update({
                 "PATH": f"{binaries}:{os.environ['PATH']}", "CALLS": str(calls), "MOCK_SSM_ORIGIN": ssm_origin,
+                "MOCK_SSM_WORKER": ssm_worker, "MOCK_SSM_SANDBOX": ssm_sandbox, "MOCK_SSM_CREW": ssm_crew,
                 "MOCK_SCALEDJOB": str(Path(tmp) / "scaledjob.json"), "MOCK_DAEMONSET": str(Path(tmp) / "daemonset.json"),
+                "MOCK_CONFIGMAP": str(Path(tmp) / "configmap.json"),
                 "ENVIRONMENT": "dev", "AWS_REGION": "us-east-1", "SUPERVISOR_IMAGE": SUPERVISOR, "SANDBOX_IMAGE": SANDBOX,
             })
             child.update(env or {})
@@ -523,10 +718,19 @@ class VerifyChatRolloutTests(unittest.TestCase):
         result, calls = self.run_verify(*self.live())
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("[verify-chat] expected ADP_CREW_DASHBOARD_ORIGIN from ssm /adp/dev/gateway/crew-dashboard-origin: https://crew.example.test", result.stdout)
-        self.assertIn("[verify-chat] live ScaledJob and pre-pull DaemonSet match SSM and the release.", result.stdout)
+        self.assertIn("[verify-chat] live ScaledJob, pre-pull DaemonSet, SSM digests and gateway ConfigMap match the release.", result.stdout)
         self.assertIn("ok DaemonSet container prepull-sandbox image (== ScaledJob ADP_CHAT_SANDBOX_IMAGE)", result.stdout)
         self.assertIn("kubectl get scaledjob chat-agent-worker -n adp-gateway-agents -o json", calls)
         self.assertIn("kubectl get daemonset chat-agent-image-prepull -n adp-gateway-agents -o json", calls)
+        # SSM == ScaledJob == ConfigMap (#8086), read independently of the deploy script.
+        self.assertIn("kubectl get configmap bedrockgateway-config -n adp-gateway -o json", calls)
+        for parameter in ("chat-authority-worker-images", "chat-sandbox-image-digests", "chat-crew-image-digests"):
+            self.assertIn(f"aws ssm get-parameter --name /adp/dev/gateway/{parameter} --query Parameter.Value --output text --region us-east-1", calls)
+        self.assertIn(f"[verify-chat] published /adp/dev/gateway/chat-authority-worker-images: {SUPERVISOR_DIGEST}", result.stdout)
+        self.assertIn("ok SSM chat-authority-worker-images (== ScaledJob supervisor digest)", result.stdout)
+        self.assertIn("ok SSM chat-crew-image-digests (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)", result.stdout)
+        self.assertIn("ok ConfigMap bedrockgateway-config ADP_CHAT_SANDBOX_IMAGE_DIGESTS (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)", result.stdout)
+        self.assertIn("ok ConfigMap bedrockgateway-config ADP_CHAT_WORKER_SERVICE_ACCOUNT", result.stdout)
         # Both empty is the Crew-edge-off steady state, not drift; only ParameterNotFound counts as empty.
         result, _ = self.run_verify(*self.live(crew_origin=""), ssm_origin="")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -553,7 +757,53 @@ class VerifyChatRolloutTests(unittest.TestCase):
                 result, _ = self.run_verify(*live, ssm_origin=ssm)
                 self.assertEqual(result.returncode, 1, result.stdout)
                 self.assertIn(expected, result.stderr)
-                self.assertIn("live chat rollout drifts from SSM or the release", result.stderr)
+                self.assertIn("live chat rollout drifts from SSM, the gateway ConfigMap or the release", result.stderr)
+
+    def test_unpublished_or_stale_digests_in_ssm_or_the_configmap_fail(self):
+        """dev 2026-10-17 (#8086): the ScaledJob carried the new digests while SSM and the gateway
+        ConfigMap still held the previous build's; every turn ended in 'chat creation image refused'."""
+        for label, kwargs, expected in (
+            ("SSM supervisor digest from the previous build", {"ssm_worker": STALE_DIGEST},
+             f"DRIFT SSM chat-authority-worker-images (== ScaledJob supervisor digest): live={STALE_DIGEST!r} expected={SUPERVISOR_DIGEST!r}"),
+            ("SSM sandbox digest from the previous build", {"ssm_sandbox": STALE_DIGEST},
+             "DRIFT SSM chat-sandbox-image-digests (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)"),
+            ("SSM Crew digest from the previous build", {"ssm_crew": STALE_DIGEST},
+             "DRIFT SSM chat-crew-image-digests (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)"),
+            ("ConfigMap supervisor digest stale", {"cm_worker": STALE_DIGEST},
+             "DRIFT ConfigMap bedrockgateway-config ADP_CHAT_WORKER_IMAGE_DIGESTS (== ScaledJob supervisor digest)"),
+            ("ConfigMap sandbox digest stale", {"cm_sandbox": STALE_DIGEST},
+             "DRIFT ConfigMap bedrockgateway-config ADP_CHAT_SANDBOX_IMAGE_DIGESTS"),
+            ("ConfigMap Crew digest stale", {"cm_crew": STALE_DIGEST},
+             "DRIFT ConfigMap bedrockgateway-config ADP_CHAT_CREW_IMAGE_DIGESTS"),
+            ("ConfigMap still names the legacy worker", {"cm_service_account": "adp-agent"},
+             "DRIFT ConfigMap bedrockgateway-config ADP_CHAT_WORKER_SERVICE_ACCOUNT: live='adp-agent' expected='adp-chat-supervisor'"),
+        ):
+            with self.subTest(label=label):
+                live_kwargs = {k: v for k, v in kwargs.items() if k.startswith("cm_")}
+                ssm_kwargs = {k: v for k, v in kwargs.items() if k.startswith("ssm_")}
+                result, _ = self.run_verify(*self.live(**live_kwargs), **ssm_kwargs)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(expected, result.stderr)
+                self.assertNotIn("match the release", result.stdout)
+        # Never published (ParameterNotFound) is drift against a live digest, not "empty equals empty".
+        result, _ = self.run_verify(*self.live(), ssm_sandbox="")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("[verify-chat] published /adp/dev/gateway/chat-sandbox-image-digests (ParameterNotFound): <empty>", result.stdout)
+        self.assertIn(f"DRIFT SSM chat-sandbox-image-digests (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest): published=<empty> while the ScaledJob carries {SANDBOX_DIGEST!r}", result.stderr)
+        # A ConfigMap without the keys is drift too.
+        scaledjob, daemonset, configmap = self.live()
+        configmap["data"] = {"BG_OTHER": "x"}
+        result, _ = self.run_verify(scaledjob, daemonset, configmap)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("DRIFT ConfigMap bedrockgateway-config ADP_CHAT_WORKER_IMAGE_DIGESTS", result.stderr)
+
+    def test_a_failed_digest_read_refuses_to_compare_before_any_cluster_read(self):
+        for code in ("AccessDeniedException", "ThrottlingException"):
+            with self.subTest(code=code):
+                result, calls = self.run_verify(*self.live(), ssm_worker="", env={"MOCK_SSM_ERROR": code})
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn(f"SSM read of /adp/dev/gateway/chat-authority-worker-images failed ({code}); refusing to compare against a failed read", result.stderr)
+                self.assertNotIn("kubectl", calls)
 
     def test_a_failed_ssm_read_refuses_to_compare(self):
         """The expectation must never come from a failed read: on dev the AccessDenied read was
@@ -572,7 +822,9 @@ class VerifyChatRolloutTests(unittest.TestCase):
                                              "ADP_CHAT_SANDBOX_START_DEADLINE_MS": "90000"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("expected ADP_CREW_DASHBOARD_ORIGIN from env", result.stdout)
-        self.assertNotIn("aws ", calls)
+        self.assertNotIn("crew-dashboard-origin", calls)
+        # The published digests are never an override: they are always read from SSM (#8086).
+        self.assertEqual(calls.count("aws ssm get-parameter"), 3)
         result, _ = self.run_verify(*self.live(deadline="120000"), env={"ADP_CHAT_SANDBOX_START_DEADLINE_MS": "90000"})
         self.assertEqual(result.returncode, 1)
         self.assertIn("DRIFT ScaledJob env ADP_CHAT_SANDBOX_START_DEADLINE_MS: live='120000' expected='90000'", result.stderr)

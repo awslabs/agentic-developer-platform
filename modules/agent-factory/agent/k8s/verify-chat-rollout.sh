@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Independent drift check for the delegated chat rollout (#8058, #8059). Compares the LIVE
-# ScaledJob and pre-pull DaemonSet against the release the caller built and against SSM,
-# without trusting what deploy-chat-scaledjob.sh resolved. Run by chat-agent-deploy.yml
-# after the apply; operators can run it by hand (deployment-manifest.md).
+# Independent drift check for the delegated chat rollout (#8058, #8059, #8086). Compares the
+# LIVE ScaledJob and pre-pull DaemonSet against the release the caller built and against SSM,
+# and asserts that the digests the gateway verifies chat workloads against — SSM
+# chat-authority-worker-images / chat-sandbox-image-digests / chat-crew-image-digests and the
+# live bedrockgateway-config ADP_CHAT_*_DIGESTS — equal the digests the ScaledJob carries,
+# without trusting what deploy-chat-scaledjob.sh resolved or published. Run by
+# chat-agent-deploy.yml after the apply; operators can run it by hand (deployment-manifest.md).
 #
 #   ENVIRONMENT, AWS_REGION, NAMESPACE  as for deploy-chat-scaledjob.sh
 #   SUPERVISOR_IMAGE, SANDBOX_IMAGE     the release digests (<registry>/adp-chat-agent@sha256:...)
@@ -49,15 +52,43 @@ else
 fi
 echo "[verify-chat] expected ADP_CREW_DASHBOARD_ORIGIN from ${CREW_ORIGIN_SOURCE}: ${EXPECTED_CREW_ORIGIN:-<empty>}"
 
+# The published workload identities (#8086). ParameterNotFound is a legitimate read ("never
+# published", reported below as drift against the live digest); any other failure is not a
+# value to compare against.
+read_published_digest() {
+  local name="$1" parameter="/adp/${ENVIRONMENT}/gateway/$2" raw code value
+  if raw="$(aws ssm get-parameter --name "$parameter" --query Parameter.Value --output text --region "$AWS_REGION" 2>"$WORK/ssm.err")"; then
+    value="$(_normalise "$raw")"
+    echo "[verify-chat] published ${parameter}: ${value:-<empty>}"
+  else
+    code="$(sed -nE 's/.*An error occurred \(([A-Za-z0-9.]+)\).*/\1/p' "$WORK/ssm.err" | head -1)"
+    if [[ "$code" == ParameterNotFound ]]; then
+      value=""
+      echo "[verify-chat] published ${parameter} (ParameterNotFound): <empty>"
+    else
+      echo "verify-chat-rollout: SSM read of ${parameter} failed (${code:-no AWS error code}); refusing to compare against a failed read: $(tr '\n' ' ' < "$WORK/ssm.err")" >&2
+      exit 1
+    fi
+  fi
+  printf -v "$name" '%s' "$value"
+  export "${name?}"
+}
+read_published_digest SSM_WORKER_DIGESTS chat-authority-worker-images
+read_published_digest SSM_SANDBOX_DIGESTS chat-sandbox-image-digests
+read_published_digest SSM_CREW_DIGESTS chat-crew-image-digests
+
 kubectl get scaledjob chat-agent-worker -n "$NAMESPACE" -o json > "$WORK/scaledjob.json"
 kubectl get daemonset chat-agent-image-prepull -n "$NAMESPACE" -o json > "$WORK/daemonset.json"
+kubectl get configmap bedrockgateway-config -n adp-gateway -o json > "$WORK/gateway-config.json" \
+  || { echo 'verify-chat-rollout: cannot read configmap/bedrockgateway-config in adp-gateway; refusing to assume the gateway converged' >&2; exit 1; }
 EXPECTED_CREW_ORIGIN="$EXPECTED_CREW_ORIGIN" EXPECTED_DEADLINE_MS="${ADP_CHAT_SANDBOX_START_DEADLINE_MS:-}" \
-  python3 - "$WORK/scaledjob.json" "$WORK/daemonset.json" "$SUPERVISOR_IMAGE" "$SANDBOX_IMAGE" <<'PYCODE'
+  python3 - "$WORK/scaledjob.json" "$WORK/daemonset.json" "$WORK/gateway-config.json" "$SUPERVISOR_IMAGE" "$SANDBOX_IMAGE" <<'PYCODE'
 import json, os, re, sys
 from pathlib import Path
 scaledjob = json.loads(Path(sys.argv[1]).read_text())
 daemonset = json.loads(Path(sys.argv[2]).read_text())
-supervisor, sandbox = sys.argv[3:]
+gateway_config = json.loads(Path(sys.argv[3]).read_text()).get("data") or {}
+supervisor, sandbox = sys.argv[4:]
 drift = []
 ok = []
 
@@ -98,11 +129,31 @@ else:
     check("DaemonSet updatedNumberScheduled", status.get("updatedNumberScheduled", 0), desired)
     if status.get("numberReady", 0) != desired:
         print(f"[verify-chat] warning: DaemonSet numberReady={status.get('numberReady', 0)} desired={desired} (nodes still pulling)")
+
+# SSM == ScaledJob == ConfigMap (#8086): the gateway admits sandbox/Crew pods and the
+# supervisor only by these digests, so a ScaledJob pinned to digests that SSM or the live
+# ConfigMap do not carry refuses every turn ("chat creation image refused").
+live_supervisor_digest = (container.get("image") or "").rpartition("@")[2]
+live_sandbox_digest = (env.get("ADP_CHAT_SANDBOX_IMAGE") or "").rpartition("@")[2]
+for label, published, live in (
+    ("SSM chat-authority-worker-images (== ScaledJob supervisor digest)", os.environ["SSM_WORKER_DIGESTS"], live_supervisor_digest),
+    ("SSM chat-sandbox-image-digests (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)", os.environ["SSM_SANDBOX_DIGESTS"], live_sandbox_digest),
+    ("SSM chat-crew-image-digests (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)", os.environ["SSM_CREW_DIGESTS"], live_sandbox_digest),
+    ("ConfigMap bedrockgateway-config ADP_CHAT_WORKER_IMAGE_DIGESTS (== ScaledJob supervisor digest)", gateway_config.get("ADP_CHAT_WORKER_IMAGE_DIGESTS", ""), live_supervisor_digest),
+    ("ConfigMap bedrockgateway-config ADP_CHAT_SANDBOX_IMAGE_DIGESTS (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)", gateway_config.get("ADP_CHAT_SANDBOX_IMAGE_DIGESTS", ""), live_sandbox_digest),
+    ("ConfigMap bedrockgateway-config ADP_CHAT_CREW_IMAGE_DIGESTS (== ScaledJob ADP_CHAT_SANDBOX_IMAGE digest)", gateway_config.get("ADP_CHAT_CREW_IMAGE_DIGESTS", ""), live_sandbox_digest),
+):
+    if not published:
+        drift.append(f"{label}: published=<empty> while the ScaledJob carries {live!r} (the rollout never published the digest; the gateway refuses it)")
+    else:
+        check(label, published, live)
+check("ConfigMap bedrockgateway-config ADP_CHAT_WORKER_SERVICE_ACCOUNT", gateway_config.get("ADP_CHAT_WORKER_SERVICE_ACCOUNT"), template.get("serviceAccountName"))
+
 for line in ok:
     print(f"[verify-chat] ok {line}")
 for line in drift:
     print(f"[verify-chat] DRIFT {line}", file=sys.stderr)
 if drift:
-    sys.exit("verify-chat-rollout: live chat rollout drifts from SSM or the release")
-print("[verify-chat] live ScaledJob and pre-pull DaemonSet match SSM and the release.")
+    sys.exit("verify-chat-rollout: live chat rollout drifts from SSM, the gateway ConfigMap or the release")
+print("[verify-chat] live ScaledJob, pre-pull DaemonSet, SSM digests and gateway ConfigMap match the release.")
 PYCODE

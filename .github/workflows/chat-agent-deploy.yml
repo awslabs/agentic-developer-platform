@@ -327,14 +327,21 @@ jobs:
           # deploy-chat-scaledjob.sh reads Terraform outputs from
           # modules/agent-factory/infra/, resolves ADP_CREW_DASHBOARD_ORIGIN from SSM
           # (#8058), pins both digests into the chat-agent-image-prepull DaemonSet and
-          # waits for every node before it applies the ScaledJob (#8059).
+          # waits for every node before it applies the ScaledJob (#8059). After the
+          # apply it publishes the supervisor/sandbox digests to SSM
+          # (/adp/<env>/gateway/chat-{authority-worker-images,sandbox-image-digests,crew-image-digests})
+          # and converges bedrockgateway-config in adp-gateway with a gateway restart
+          # (#8086) — the identity holds ssm:PutParameter on those three parameters and
+          # the adp:chat-release-publish RBAC group (platform/automation-infra).
           bash modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh
 
-          echo "Chat supervisor and sandbox images are pinned to separate digests."
+          echo "Chat supervisor and sandbox images are pinned to separate digests and published to the gateway."
 
-      # Independent of what the script resolved: the LIVE ScaledJob env must equal SSM
-      # and the build outputs, and the DaemonSet must carry the same digests. Any drift
-      # fails the run (#8058 AC-03, #8059 AC-03).
+      # Independent of what the script resolved or published: the LIVE ScaledJob env
+      # must equal SSM and the build outputs, the DaemonSet must carry the same digests,
+      # and the digests the gateway verifies workloads against (SSM chat-*-digests and
+      # the live bedrockgateway-config) must equal the ScaledJob's. Any drift fails the
+      # run (#8058 AC-03, #8059 AC-03, #8086 AC-03).
       - name: Assert live chat rollout matches SSM and the build
         if: ${{ inputs.skip_deploy != true && inputs.crew_controls_only != true }}
         env:

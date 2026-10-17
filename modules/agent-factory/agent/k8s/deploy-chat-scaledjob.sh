@@ -12,6 +12,11 @@ set -euo pipefail
 # GATEWAY_HTTPS_ORIGIN is the only other value deploy-all.sh derives from SSM
 # (apigw-invoke-url); it stays a required explicit input on both paths (the
 # workflow passes vars.GATEWAY_HTTPS_ORIGIN) and is validated by the renderer.
+#
+# After the ScaledJob apply this script is also the single owner of the release
+# identities the gateway verifies chat workloads against (#8086): it publishes the
+# supervisor and sandbox digests to SSM and converges the live gateway ConfigMap
+# (see publish_chat_value and the "Publish the release identities" block below).
 _chat_normalise() {
   local value="$1"
   value="${value#"${value%%[![:space:]]*}"}"
@@ -54,6 +59,38 @@ resolve_chat_value() {
   printf -v "$name" '%s' "$value"
   export "${name?}"
   echo "[deploy-chat] ${name} from ${source}: ${value:-<empty>}"
+}
+# publish_chat_value PARAMETER_SUFFIX VALUE: put the gateway parameter only when SSM does not
+# already hold VALUE (idempotent re-runs publish nothing). The read fails closed like
+# resolve_chat_value — only ParameterNotFound means "publish now" (gateway Terraform seeds
+# every parameter; it is absent only before the gateway stack exists) — and a failed put
+# stops the rollout: a ScaledJob pinned to digests the gateway does not know refuses every
+# turn with "chat creation image refused" (dev 2026-10-17, #8086).
+publish_chat_value() {
+  local parameter="/adp/${ENVIRONMENT}/gateway/$1" value="$2" errors live code
+  errors="$(mktemp)"
+  if live="$(aws ssm get-parameter --name "$parameter" --query Parameter.Value --output text --region "$AWS_REGION" 2>"$errors")"; then
+    live="$(_chat_normalise "$live")"
+  else
+    code="$(_aws_error_code "$errors")"
+    if [[ "$code" != ParameterNotFound ]]; then
+      echo "SSM read of ${parameter} failed (${code:-no AWS error code}); refusing to publish over an unknown value: $(tr '\n' ' ' < "$errors")" >&2
+      rm -f "$errors"
+      exit 1
+    fi
+    live=""
+  fi
+  if [[ "$live" == "$value" ]]; then
+    echo "[deploy-chat] ${parameter} already holds ${value}"
+  elif aws ssm put-parameter --name "$parameter" --type String --value "$value" --overwrite --region "$AWS_REGION" > /dev/null 2>"$errors"; then
+    echo "[deploy-chat] published ${parameter}=${value} (was ${live:-<empty>})"
+  else
+    code="$(_aws_error_code "$errors")"
+    echo "SSM publication of ${parameter}=${value} failed (${code:-no AWS error code}); the gateway would keep refusing the chat workloads this rollout pinned: $(tr '\n' ' ' < "$errors")" >&2
+    rm -f "$errors"
+    exit 1
+  fi
+  rm -f "$errors"
 }
 validate_crew_dashboard_origin() {
   [[ -z "$ADP_CREW_DASHBOARD_ORIGIN" || "$ADP_CREW_DASHBOARD_ORIGIN" =~ ^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
@@ -214,6 +251,10 @@ fi
 # the DaemonSet itself in delegated mode.
 PREPULL_TIMEOUT="${ADP_CHAT_PREPULL_TIMEOUT:-600s}"
 [[ "$PREPULL_TIMEOUT" =~ ^[0-9]{1,4}s$ ]] || { echo 'ADP_CHAT_PREPULL_TIMEOUT must be <seconds>s' >&2; exit 1; }
+# Bound for the gateway restart after the ConfigMap converge below (#8086); validated here
+# so a bad value stops the rollout before anything is applied.
+GATEWAY_ROLLOUT_TIMEOUT="${ADP_CHAT_GATEWAY_ROLLOUT_TIMEOUT:-600s}"
+[[ "$GATEWAY_ROLLOUT_TIMEOUT" =~ ^[0-9]{1,4}s$ ]] || { echo 'ADP_CHAT_GATEWAY_ROLLOUT_TIMEOUT must be <seconds>s' >&2; exit 1; }
 sed -e "s|REPLACE_WITH_AGENT_IMAGE|${SUPERVISOR_IMAGE}|g" "${SCRIPT_DIR}/image-prepull-daemonset.yaml" > "$WORK/prepull.yaml"
 kubectl create --dry-run=client --validate=false -f "$WORK/prepull.yaml" -o json > "$WORK/prepull-base.json"
 python3 - "$WORK/prepull-base.json" "$SUPERVISOR_IMAGE" "$SANDBOX_IMAGE" > "$WORK/prepull.json" <<'PYCODE'
@@ -252,3 +293,64 @@ kubectl wait --for=condition=Ready scaledjob/chat-agent-worker -n "$NAMESPACE" -
 LIVE_SUPERVISOR="$(kubectl get scaledjob chat-agent-worker -n "$NAMESPACE" -o jsonpath='{.spec.jobTargetRef.template.spec.containers[0].image}')"
 [[ "$LIVE_SUPERVISOR" == "$SUPERVISOR_IMAGE" ]] || { echo 'Supervisor rollout digest mismatch' >&2; exit 1; }
 echo '[deploy-chat] Pinned supervisor and restricted crew template applied; D3 verifies runtime and network enforcement.'
+# Publish the release identities the gateway verifies chat workloads against
+# (src/agentauth/workload.py): the supervisor by ADP_CHAT_WORKER_IMAGE_DIGESTS +
+# ADP_CHAT_WORKER_SERVICE_ACCOUNT, sandbox pods (adp-chat-sandbox) and Crew pods
+# (adp-crew-pod) by image digest. The Crew pod template above runs the sandbox image,
+# so both get its digest. The parameters are seeded by gateway Terraform (lifecycle
+# ignore_changes) and script-owned here, on both deploy paths: chat-agent-deploy.yml
+# used to re-pin the ScaledJob without publishing them, so every ADP-managed image
+# deploy ended in "chat creation image refused" until an operator published by hand
+# (#8086). deploy-all.sh Step 4 renders the same parameters on every later run.
+# The ADP-managed identity may put only the three digest parameters; the two
+# activation values below are owned by deploy-all.sh --chat delegated and are only
+# confirmed here (a differing value stops the rollout at the put).
+SUPERVISOR_DIGEST="${SUPERVISOR_IMAGE##*@}"
+SANDBOX_DIGEST="${SANDBOX_IMAGE##*@}"
+publish_chat_value chat-authority-worker-images "$SUPERVISOR_DIGEST"
+publish_chat_value chat-sandbox-image-digests "$SANDBOX_DIGEST"
+publish_chat_value chat-crew-image-digests "$SANDBOX_DIGEST"
+publish_chat_value chat-worker-service-account adp-chat-supervisor
+publish_chat_value chat-data-enabled true
+# The ordinary gateway needs the same values now rather than at the next ConfigMap
+# render (parity: modules/gateway/k8s/configmap.yaml placeholders), so the supervisor,
+# sandbox and Crew pods this ScaledJob launches are admitted from the first turn. Same
+# converge-now pattern as deploy-dev-box.sh step 5: patch only on difference, restart,
+# wait. A failed read or patch stops the rollout; it must never be mistaken for "converged".
+CHAT_GATEWAY_DESIRED="$(CA_NAME="$SANDBOX_CA_CONFIGMAP" SUPERVISOR_DIGEST="$SUPERVISOR_DIGEST" SANDBOX_DIGEST="$SANDBOX_DIGEST" python3 -c 'import json, os
+print(json.dumps({
+    "ADP_CHAT_SANDBOX_CA_CONFIGMAP": os.environ["CA_NAME"],
+    "ADP_CHAT_DATA_URL": "https://chat-sandbox-gateway.adp-gateway.svc:8443",
+    "ADP_CHAT_WORKER_IMAGE_DIGESTS": os.environ["SUPERVISOR_DIGEST"],
+    "ADP_CHAT_WORKER_SERVICE_ACCOUNT": "adp-chat-supervisor",
+    "ADP_CHAT_SANDBOX_IMAGE_DIGESTS": os.environ["SANDBOX_DIGEST"],
+    "ADP_CHAT_CREW_IMAGE_DIGESTS": os.environ["SANDBOX_DIGEST"],
+    "ADP_CHAT_DATA_ENABLED": "true",
+}, sort_keys=True))')"
+kubectl get configmap bedrockgateway-config -n adp-gateway -o json > "$WORK/gateway-config.json" \
+  || { echo 'Cannot read configmap/bedrockgateway-config in adp-gateway; refusing to leave the gateway on the previous chat digests' >&2; exit 1; }
+if CHAT_GATEWAY_DESIRED="$CHAT_GATEWAY_DESIRED" python3 - "$WORK/gateway-config.json" <<'PYCODE'
+import json, os, sys
+from pathlib import Path
+desired = json.loads(os.environ["CHAT_GATEWAY_DESIRED"])
+try:
+    data = json.loads(Path(sys.argv[1]).read_text()).get("data") or {}
+except ValueError:
+    sys.exit("configmap/bedrockgateway-config did not read as JSON")
+stale = sorted(key for key, value in desired.items() if data.get(key) != value)
+if stale:
+    print("[deploy-chat] bedrockgateway-config differs on: " + " ".join(stale))
+    sys.exit(1)
+PYCODE
+then
+  echo "[deploy-chat] bedrockgateway-config already carries the release digests (supervisor ${SUPERVISOR_DIGEST}, sandbox/Crew ${SANDBOX_DIGEST}); no gateway restart needed."
+else
+  kubectl patch configmap bedrockgateway-config -n adp-gateway --type merge --patch "{\"data\": ${CHAT_GATEWAY_DESIRED}}" \
+    || { echo 'Cannot patch configmap/bedrockgateway-config; the gateway would keep refusing the chat workloads this rollout pinned' >&2; exit 1; }
+  kubectl rollout restart deployment/bedrockgateway -n adp-gateway \
+    || { echo 'Cannot restart deployment/bedrockgateway after patching its ConfigMap' >&2; exit 1; }
+  kubectl rollout status deployment/bedrockgateway -n adp-gateway --timeout="$GATEWAY_ROLLOUT_TIMEOUT" \
+    || { echo "Gateway rollout did not complete within ${GATEWAY_ROLLOUT_TIMEOUT} after publishing the chat release digests (kubectl -n adp-gateway rollout status deployment/bedrockgateway)" >&2; exit 1; }
+  echo "[deploy-chat] bedrockgateway-config patched (supervisor ${SUPERVISOR_DIGEST}, sandbox/Crew ${SANDBOX_DIGEST}, CA ${SANDBOX_CA_CONFIGMAP}) and deployment/bedrockgateway restarted; the gateway admits the release digests."
+fi
+echo '[deploy-chat] Release digests published to SSM and the gateway ConfigMap; the gateway verifies chat workloads against this rollout.'

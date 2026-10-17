@@ -117,7 +117,16 @@ Deploy: `modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh`, run by `depl
 (self-managed) and by `.github/workflows/chat-agent-deploy.yml` (ADP-managed). On both paths the script
 resolves the Crew values from SSM when the caller leaves them unset (#8058; only `ParameterNotFound` means empty — any other read failure such as `AccessDeniedException` stops the rollout, and the ADP-managed identity `<prefix>-chat-trusted-deployment` holds the read grant in `platform/automation-infra/chat-deployment.tf`) and pins both release digests
 into the `chat-agent-image-prepull` DaemonSet, waiting for every node, before it applies the ScaledJob
-(#8059). One-shot check of every row below (what the workflow's drift step runs):
+(#8059). After the ScaledJob apply the same script publishes the supervisor/sandbox digests the gateway
+verifies chat workloads against to SSM (`/adp/<env>/gateway/chat-authority-worker-images`,
+`chat-sandbox-image-digests`, `chat-crew-image-digests`; put only when the value differs) and converges the
+live `bedrockgateway-config` in `adp-gateway` (`ADP_CHAT_WORKER_IMAGE_DIGESTS`, `ADP_CHAT_SANDBOX_IMAGE_DIGESTS`,
+`ADP_CHAT_CREW_IMAGE_DIGESTS` plus the CA/URL keys) with a gateway restart bounded by
+`ADP_CHAT_GATEWAY_ROLLOUT_TIMEOUT` (default `600s`) — on both paths, so an ADP-managed image deploy no
+longer ends in `chat creation image refused` until an operator publishes by hand (#8086; the ADP-managed
+identity holds `ssm:PutParameter` on the three parameters and the `adp:chat-release-publish` RBAC group,
+`platform/automation-infra/chat-release-publish-rbac.yaml`). One-shot check of every row below (what the
+workflow's drift step runs):
 `ENVIRONMENT=<env> SUPERVISOR_IMAGE=<registry>/adp-chat-agent@sha256:<supervisor> SANDBOX_IMAGE=<registry>/adp-chat-agent@sha256:<sandbox> bash modules/agent-factory/agent/k8s/verify-chat-rollout.sh`.
 
 | Resource | AWS Service | Validation Command | Expected |
@@ -129,6 +138,9 @@ into the `chat-agent-image-prepull` DaemonSet, waiting for every node, before it
 | DaemonSet digest == ScaledJob supervisor digest | EKS | `diff <(kubectl -n adp-gateway-agents get daemonset chat-agent-image-prepull -o jsonpath='{.spec.template.spec.containers[?(@.name=="prepull")].image}') <(kubectl -n adp-gateway-agents get scaledjob chat-agent-worker -o jsonpath='{.spec.jobTargetRef.template.spec.containers[0].image}')` | no output |
 | Pre-pull DaemonSet converged | EKS | `kubectl -n adp-gateway-agents get daemonset chat-agent-image-prepull` | DESIRED == UP-TO-DATE == READY (node count); a first turn on any node then shows `Pulled ... already present` rather than a multi-minute pull |
 | Supervisor tolerates a pull (#8059) | EKS | `kubectl -n adp-gateway-agents logs job/<chat-agent-worker job> \| grep '"step":"sandbox_start"'` | `status=pulling` only on a node without the digest, then `status=started`; never `did not start before the supervisor deadline` |
+| SSM digests == ScaledJob digests (#8086) | SSM / KEDA | `diff <(aws ssm get-parameter --name /adp/<env>/gateway/chat-authority-worker-images --query Parameter.Value --output text) <(kubectl -n adp-gateway-agents get scaledjob chat-agent-worker -o jsonpath='{.spec.jobTargetRef.template.spec.containers[0].image}' \| sed 's/.*@//'; echo) && for p in chat-sandbox-image-digests chat-crew-image-digests; do diff <(aws ssm get-parameter --name /adp/<env>/gateway/$p --query Parameter.Value --output text) <(kubectl -n adp-gateway-agents get scaledjob chat-agent-worker -o jsonpath='{.spec.jobTargetRef.template.spec.containers[0].env[?(@.name=="ADP_CHAT_SANDBOX_IMAGE")].value}' \| sed 's/.*@//'; echo); done` | no output (SSM holds exactly the digests the ScaledJob was pinned to; `verify-chat-rollout.sh` reports `DRIFT SSM chat-…` otherwise) |
+| Gateway ConfigMap digests == SSM == ScaledJob (#8086) | EKS / SSM | `diff <(kubectl -n adp-gateway get configmap bedrockgateway-config -o jsonpath='{.data.ADP_CHAT_WORKER_IMAGE_DIGESTS}{"\n"}{.data.ADP_CHAT_SANDBOX_IMAGE_DIGESTS}{"\n"}{.data.ADP_CHAT_CREW_IMAGE_DIGESTS}{"\n"}') <(for p in chat-authority-worker-images chat-sandbox-image-digests chat-crew-image-digests; do aws ssm get-parameter --name /adp/<env>/gateway/$p --query Parameter.Value --output text; done)` | no output; the deploy log shows `[deploy-chat] published /adp/<env>/gateway/chat-…` (or `already holds`) and `[deploy-chat] bedrockgateway-config patched … and deployment/bedrockgateway restarted` (or `already carries the release digests`) |
+| First turn after an image deploy is admitted (#8086 AC-03) | EKS | `kubectl -n adp-gateway logs deploy/bedrockgateway --since=30m \| grep -c 'chat creation image refused'` | `0` — no manual `aws ssm put-parameter` / ConfigMap patch after `chat-agent-deploy.yml` |
 
 ## Dev Box Module (optional)
 

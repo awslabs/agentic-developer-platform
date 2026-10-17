@@ -2259,59 +2259,19 @@ print(f"https://{host}{u.path.rstrip(chr(47))}" if ok else "")' "$GATEWAY_HTTPS_
     [[ "$CHAT_SANDBOX_CA_CONFIGMAP" =~ ^chat-sandbox-gateway-ca-[a-f0-9]{16}$ ]] \
       || fail "apply-chat-tls.sh did not report the sandbox CA ConfigMap name"
     ok "Sandbox gateway endpoint ready; CA ConfigMap $CHAT_SANDBOX_CA_CONFIGMAP"
-    # Publish the release identities the gateway verifies chat workloads against
-    # (src/agentauth/workload.py): the supervisor by ADP_CHAT_WORKER_IMAGE_DIGESTS +
-    # ADP_CHAT_WORKER_SERVICE_ACCOUNT, sandbox pods (adp-chat-sandbox) and Crew pods
-    # (adp-crew-pod) by image digest. The Crew pod template rendered by
-    # deploy-chat-scaledjob.sh runs the sandbox image, so both get its digest.
-    # These SSM parameters are seeded by gateway Terraform and script-owned here
-    # (lifecycle ignore_changes); Step 4 renders them on every later run.
-    SUPERVISOR_DIGEST="${SUPERVISOR_IMAGE##*@}"
-    SANDBOX_DIGEST="${SANDBOX_IMAGE##*@}"
-    for pair in \
-      "/adp/${ENVIRONMENT}/gateway/chat-authority-worker-images=$SUPERVISOR_DIGEST" \
-      "/adp/${ENVIRONMENT}/gateway/chat-sandbox-image-digests=$SANDBOX_DIGEST" \
-      "/adp/${ENVIRONMENT}/gateway/chat-crew-image-digests=$SANDBOX_DIGEST" \
-      "/adp/${ENVIRONMENT}/gateway/chat-worker-service-account=adp-chat-supervisor" \
-      "/adp/${ENVIRONMENT}/gateway/chat-data-enabled=true"; do
-      if [ "$(_chat_ssm "${pair%%=*}")" != "${pair#*=}" ]; then
-        aws ssm put-parameter --name "${pair%%=*}" --type String --value "${pair#*=}" \
-          --overwrite --region "$AWS_REGION" >/dev/null || fail "Cannot publish ${pair%%=*}"
-        ok "Published ${pair%%=*}=${pair#*=}"
-      fi
-    done
-    # The ordinary gateway needs the same public values now rather than at the next
-    # Step 4 render (parity: configmap.yaml placeholders), so the new supervisor,
-    # sandbox and Crew pods are admitted as soon as the ScaledJob is applied.
-    CHAT_CM_DESIRED=$(CA_NAME="$CHAT_SANDBOX_CA_CONFIGMAP" SUPERVISOR_DIGEST="$SUPERVISOR_DIGEST" \
-      SANDBOX_DIGEST="$SANDBOX_DIGEST" python3 -c 'import json, os
-print(json.dumps({
-    "ADP_CHAT_SANDBOX_CA_CONFIGMAP": os.environ["CA_NAME"],
-    "ADP_CHAT_DATA_URL": "https://chat-sandbox-gateway.adp-gateway.svc:8443",
-    "ADP_CHAT_WORKER_IMAGE_DIGESTS": os.environ["SUPERVISOR_DIGEST"],
-    "ADP_CHAT_WORKER_SERVICE_ACCOUNT": "adp-chat-supervisor",
-    "ADP_CHAT_SANDBOX_IMAGE_DIGESTS": os.environ["SANDBOX_DIGEST"],
-    "ADP_CHAT_CREW_IMAGE_DIGESTS": os.environ["SANDBOX_DIGEST"],
-    "ADP_CHAT_DATA_ENABLED": "true",
-}))')
-    if ! kubectl get configmap bedrockgateway-config -n adp-gateway -o json 2>/dev/null \
-        | CHAT_CM_DESIRED="$CHAT_CM_DESIRED" python3 -c 'import json, os, sys
-desired = json.loads(os.environ["CHAT_CM_DESIRED"])
-try:
-    data = json.load(sys.stdin).get("data", {})
-except ValueError:
-    data = {}
-sys.exit(0 if all(data.get(k) == v for k, v in desired.items()) else 1)'; then
-      kubectl patch configmap bedrockgateway-config -n adp-gateway --type merge --patch "{\"data\": $CHAT_CM_DESIRED}"
-      kubectl rollout restart deployment/bedrockgateway -n adp-gateway
-      wait_for_gateway_rollout || fail "Gateway rollout failed after publishing the delegated chat identities"
-      ok "Gateway reconfigured for delegated chat (CA ConfigMap, supervisor/sandbox/Crew digests)"
-    fi
     # Reviewed Crew pod controls first (same set chat-agent-deploy.yml applies), then
     # the supervisor/sandbox ScaledJob. deploy-chat-scaledjob.sh re-checks every
     # precondition (model access, Terraform outputs, Service, CA ConfigMap) and, before
     # the ScaledJob, pins both release digests into the chat-agent-image-prepull
     # DaemonSet and waits for every node (#8059) — no separate DaemonSet apply here.
+    # After the ScaledJob apply the same script publishes the release identities the
+    # gateway verifies chat workloads against (SSM chat-authority-worker-images /
+    # chat-sandbox-image-digests / chat-crew-image-digests + chat-worker-service-account /
+    # chat-data-enabled; seeded by gateway Terraform with lifecycle ignore_changes) and
+    # converges the live bedrockgateway-config (ADP_CHAT_*_DIGESTS, CA ConfigMap, data
+    # URL) with a gateway restart — on this path and on chat-agent-deploy.yml alike, so
+    # the ADP-managed image deploy no longer leaves the gateway refusing the new digests
+    # (#8086). Step 4 renders the same parameters on every later run.
     ENVIRONMENT="$ENVIRONMENT" AWS_REGION="$AWS_REGION" STATE_BUCKET="$STATE_BUCKET" \
       ADP_CREW_S3_INTERFACE_IP="$ADP_CREW_S3_INTERFACE_IP" ADP_CHAT_CREW_CONTROLS_ONLY=true \
       bash "$ROOT_DIR/modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh" \
@@ -2328,6 +2288,10 @@ sys.exit(0 if all(data.get(k) == v for k, v in desired.items()) else 1)'; then
       -o jsonpath='{.spec.jobTargetRef.template.spec.serviceAccountName}')
     [ "$DELEGATED_SA" = adp-chat-supervisor ] \
       || fail "ScaledJob chat-agent-worker is not the delegated supervisor (service account: ${DELEGATED_SA:-none})"
+    SUPERVISOR_DIGEST="${SUPERVISOR_IMAGE##*@}"
+    SANDBOX_DIGEST="${SANDBOX_IMAGE##*@}"
+    ok "Published chat release identities (deploy-chat-scaledjob.sh): SSM /adp/${ENVIRONMENT}/gateway/chat-authority-worker-images=${SUPERVISOR_DIGEST}, chat-sandbox-image-digests=${SANDBOX_DIGEST}, chat-crew-image-digests=${SANDBOX_DIGEST}, chat-worker-service-account=adp-chat-supervisor, chat-data-enabled=true"
+    ok "Gateway reconfigured for delegated chat (CA ConfigMap ${CHAT_SANDBOX_CA_CONFIGMAP}, supervisor/sandbox/Crew digests) by deploy-chat-scaledjob.sh"
     # Record invocability evidence now instead of waiting for the CronJob's next
     # scheduled tick (#7967): one cycle from cronjob/persona-model-invocability-probe
     # (webhook-ingress, Step 9). Exit 3 means nothing was claimable (every catalogue

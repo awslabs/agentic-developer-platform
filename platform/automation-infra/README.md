@@ -550,10 +550,15 @@ is retained in S3, with CI evidence uploaded through the separate evidence role.
 
 ### Chat release prerequisite reads and GitLab fixture binding
 
-Install `chat-release-read-rbac.yaml` with the existing platform operator when
-upgrading the Chat release identity. Its EKS access entry joins
-`adp:chat-release-read`, which can get only the named gateway Service and the
-reviewed admission/RBAC prerequisite objects. CI sets
+Install `chat-release-read-rbac.yaml` and `chat-release-publish-rbac.yaml` with
+the existing platform operator when upgrading the Chat release identity. Its EKS
+access entry joins `adp:chat-release-read`, which can get only the named gateway
+Service and the reviewed admission/RBAC prerequisite objects, and
+`adp:chat-release-publish`, which can get/patch only `configmap/bedrockgateway-config`
+and get/patch/watch `deployment/bedrockgateway` in `adp-gateway` so
+`deploy-chat-scaledjob.sh` converges the gateway on the chat digests it just pinned
+(#8086; the IAM side is `ssm:PutParameter` on the three `chat-*-digests`
+parameters only). CI sets
 `ADP_CHAT_VERIFY_EXISTING_CONTROLS=true`: it compares the existing platform
 controls with the reviewed manifests and fails on drift, while normal platform
 setup retains ownership of applying them. Release writes remain confined to the

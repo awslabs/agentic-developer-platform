@@ -196,9 +196,20 @@ def test_chat_data_switch_is_declared_rendered_and_published_by_delegated_mode()
         text = renderer.read_text()
         assert '/adp/${ENVIRONMENT}/gateway/chat-data-enabled" "false"' in text
         assert "s|__ADP_CHAT_DATA_ENABLED__|${ADP_CHAT_DATA_ENABLED}|g" in text
+    # One publisher on both deploy paths (#8086): the ScaledJob rollout script publishes the
+    # switch and the matching ConfigMap key right after the ScaledJob apply; deploy-all.sh's
+    # delegated stage invokes that script instead of publishing itself.
+    scaledjob_script = (REPO_ROOT / "modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh").read_text()
+    assert "publish_chat_value chat-data-enabled true\n" in scaledjob_script
+    assert 'parameter="/adp/${ENVIRONMENT}/gateway/$1"' in scaledjob_script
+    assert '"ADP_CHAT_DATA_ENABLED": "true"' in scaledjob_script
+    assert scaledjob_script.index('kubectl apply -f "$WORK/objects.json"') < scaledjob_script.index("publish_chat_value chat-data-enabled true")
     deploy_all = DEPLOY_ALL.read_text()
-    assert '"/adp/${ENVIRONMENT}/gateway/chat-data-enabled=true"' in deploy_all
-    assert '"ADP_CHAT_DATA_ENABLED": "true"' in deploy_all
+    delegated = deploy_all[deploy_all.index('step "Step 10c/11: Delegated chat rollout') : deploy_all.index('ok "Delegated chat ScaledJob is Ready')]
+    assert 'ADP_CHAT_CREW_CONTROLS_ONLY=false \\\n      bash "$ROOT_DIR/modules/agent-factory/agent/k8s/deploy-chat-scaledjob.sh"' in delegated
+    assert "chat-data-enabled=true" in delegated[delegated.index("deploy-chat-scaledjob.sh") :], "the run log still names the published switch"
+    assert "ssm put-parameter" not in deploy_all
+    assert '"ADP_CHAT_DATA_ENABLED": "true"' not in deploy_all
 
 
 # Model invocability probing (#7967): ConfigMap key -> (placeholder, SSM parameter,

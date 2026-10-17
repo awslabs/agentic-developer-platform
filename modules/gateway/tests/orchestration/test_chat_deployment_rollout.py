@@ -348,6 +348,12 @@ elif args[:2] == ['get', 'configmaps']:
     configmap = json.loads(os.environ['MOCK_CA_CONFIGMAP'])
     namespace = args[args.index('-n') + 1]
     print(json.dumps({'items': [configmap] if namespace == configmap['metadata']['namespace'] else []}))
+elif args[:3] == ['get', 'configmap', 'bedrockgateway-config']:
+    assert args[args.index('-n') + 1] == 'adp-gateway'
+    print(json.dumps({'kind': 'ConfigMap', 'data': json.loads(os.environ['MOCK_GATEWAY_CONFIG'])}))
+elif args[:3] == ['patch', 'configmap', 'bedrockgateway-config']:
+    assert args[args.index('-n') + 1] == 'adp-gateway'
+    Path(os.environ['MOCK_PATCHED']).write_text(args[args.index('--patch') + 1])
 elif args[:2] == ['get', 'job']:
     sys.exit(1)
 elif args[:2] == ['get', 'scaledjob']:
@@ -374,11 +380,21 @@ if [[ "$1" == output ]]; then
   esac
 fi
 """,
-        # Only sts get-caller-identity and the SSM-backed Crew values (#8058) are read.
+        # sts get-caller-identity, the SSM-backed Crew values (#8058) and the published chat
+        # workload identities (#8086: the two activation values already hold the delegated
+        # values, the three digest parameters still hold the previous build's).
         "aws": """#!/bin/bash
+if [[ "$1 $2" == "ssm put-parameter" ]]; then
+  [[ "$3 $5 $6 $7 $9 ${10} ${11}" == "--name --type String --value --overwrite --region us-east-1" ]] || { echo "unexpected put $*" >&2; exit 9; }
+  echo "put $4=$8" >> "$MOCK_SSM_PUTS"
+  exit 0
+fi
 if [[ "$1 $2" == "ssm get-parameter" ]]; then
   case "$*" in
     *crew-dashboard-origin*) echo "$MOCK_CREW_ORIGIN" ;;
+    *chat-authority-worker-images*|*chat-sandbox-image-digests*|*chat-crew-image-digests*) echo "sha256:$(printf '0%.0s' {1..64})" ;;
+    *chat-worker-service-account*) echo adp-chat-supervisor ;;
+    *chat-data-enabled*) echo true ;;
     *) echo "An error occurred (ParameterNotFound) when calling the GetParameter operation: $4" >&2; exit 254 ;;
   esac
   exit 0
@@ -399,6 +415,9 @@ echo 123456789012
         "MOCK_COMMANDS": str(commands),
         "MOCK_APPLIED": str(tmp_path / "applied.json"),
         "MOCK_PREPULL": str(tmp_path / "prepull.json"),
+        "MOCK_PATCHED": str(tmp_path / "patched.json"),
+        "MOCK_SSM_PUTS": str(tmp_path / "ssm-puts"),
+        "MOCK_GATEWAY_CONFIG": json.dumps({"ADP_CHAT_WORKER_IMAGE_DIGESTS": "sha256:" + "0" * 64, "BG_OTHER": "kept"}),
         "MOCK_CA_CONFIGMAP": json.dumps(published_gateway_ca),
         "MOCK_SCALER_ROLE": scaler_role,
         "MOCK_CREW_ORIGIN": "https://crew.example.test",
@@ -409,11 +428,13 @@ echo 123456789012
     }
     env.pop("ADP_CREW_DASHBOARD_ORIGIN", None)
     env.pop("ADP_CHAT_SANDBOX_START_DEADLINE_MS", None)
+    env.pop("ADP_CHAT_GATEWAY_ROLLOUT_TIMEOUT", None)
     result = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=20)
     if scaler_role != f"arn:aws:iam::{ACCOUNT}:role/adp-dev-chat-worker-role":
         assert result.returncode != 0
         assert "Unexpected chat queue polling role" in result.stderr
         assert "kubectl apply" not in commands.read_text()
+        assert not (tmp_path / "ssm-puts").exists(), "nothing is published before the ScaledJob is applied"
         return
     assert result.returncode == 0, result.stderr
     applied = json.loads((tmp_path / "applied.json").read_text())["items"]
@@ -463,6 +484,40 @@ echo 123456789012
         < applied_at("objects.json")
     )
     assert "get configmaps -n adp-gateway-agents" in log
+    # After the ScaledJob apply the script publishes the digests the gateway verifies chat workloads
+    # against and converges the live gateway ConfigMap (#8086): only the three digest parameters are
+    # put (the activation values already matched and were only confirmed), the ConfigMap patch
+    # carries the release keys, and the gateway restart is waited for.
+    supervisor_digest, sandbox_digest = SUPERVISOR.rpartition("@")[2], SANDBOX.rpartition("@")[2]
+    assert (tmp_path / "ssm-puts").read_text().splitlines() == [
+        f"put /adp/dev/gateway/chat-authority-worker-images={supervisor_digest}",
+        f"put /adp/dev/gateway/chat-sandbox-image-digests={sandbox_digest}",
+        f"put /adp/dev/gateway/chat-crew-image-digests={sandbox_digest}",
+    ]
+    assert f"[deploy-chat] published /adp/dev/gateway/chat-authority-worker-images={supervisor_digest} (was sha256:{'0' * 64})" in result.stdout
+    assert "[deploy-chat] /adp/dev/gateway/chat-worker-service-account already holds adp-chat-supervisor" in result.stdout
+    assert "[deploy-chat] /adp/dev/gateway/chat-data-enabled already holds true" in result.stdout
+    assert json.loads((tmp_path / "patched.json").read_text()) == {
+        "data": {
+            "ADP_CHAT_SANDBOX_CA_CONFIGMAP": published_gateway_ca["metadata"]["name"],
+            "ADP_CHAT_DATA_URL": "https://chat-sandbox-gateway.adp-gateway.svc:8443",
+            "ADP_CHAT_WORKER_IMAGE_DIGESTS": supervisor_digest,
+            "ADP_CHAT_WORKER_SERVICE_ACCOUNT": "adp-chat-supervisor",
+            "ADP_CHAT_SANDBOX_IMAGE_DIGESTS": sandbox_digest,
+            "ADP_CHAT_CREW_IMAGE_DIGESTS": sandbox_digest,
+            "ADP_CHAT_DATA_ENABLED": "true",
+        }
+    }
+    assert (
+        applied_at("objects.json")
+        < log.index("kubectl wait --for=condition=Ready scaledjob/chat-agent-worker")
+        < log.index("kubectl get configmap bedrockgateway-config -n adp-gateway -o json")
+        < log.index("kubectl patch configmap bedrockgateway-config -n adp-gateway --type merge --patch")
+        < log.index("kubectl rollout restart deployment/bedrockgateway -n adp-gateway")
+        < log.index("kubectl rollout status deployment/bedrockgateway -n adp-gateway --timeout=600s")
+    )
+    assert "[deploy-chat] bedrockgateway-config patched" in result.stdout
+    assert "[deploy-chat] Release digests published to SSM and the gateway ConfigMap" in result.stdout
 
     monkeypatch.setenv("ADP_CHAT_DATA_ENABLED", "false")
     gateway = FastAPI()

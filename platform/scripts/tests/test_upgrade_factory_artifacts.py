@@ -241,14 +241,9 @@ run_codebuild() {
                 "plan agent-factory policy=true",
                 f"build adp-dev-chat-agent tag={SHA}",
                 "tls env=dev region=us-east-1",
-                f"ssm-put /adp/dev/gateway/chat-authority-worker-images={DIGEST}",
-                f"ssm-put /adp/dev/gateway/chat-sandbox-image-digests=sha256:{'b' * 64}",
-                f"ssm-put /adp/dev/gateway/chat-crew-image-digests=sha256:{'b' * 64}",
-                "ssm-put /adp/dev/gateway/chat-worker-service-account=adp-chat-supervisor",
-                "ssm-put /adp/dev/gateway/chat-data-enabled=true",
-                "patched ADP_CHAT_CREW_IMAGE_DIGESTS ADP_CHAT_DATA_ENABLED ADP_CHAT_DATA_URL ADP_CHAT_SANDBOX_CA_CONFIGMAP "
-                "ADP_CHAT_SANDBOX_IMAGE_DIGESTS ADP_CHAT_WORKER_IMAGE_DIGESTS ADP_CHAT_WORKER_SERVICE_ACCOUNT",
-                "restart gateway",
+                # The digest publication (SSM chat-*-digests) and the bedrockgateway-config
+                # patch + restart are owned by deploy-chat-scaledjob.sh after the ScaledJob
+                # apply, on this path and on chat-agent-deploy.yml alike (#8086).
                 "scaledjob crew=true",
                 "scaledjob crew=false policy=true ns=true "
                 f"supervisor={supervisor} sandbox={sandbox} "
@@ -261,6 +256,8 @@ run_codebuild() {
                 f"build adp-dev-agent-gateway tag={SHA}",
             ],
         )
+        self.assertFalse(any(line.startswith(("ssm-put", "patched ADP_CHAT", "restart gateway")) for line in calls),
+                         "deploy-all.sh no longer publishes the chat identities itself (#8086)")
 
     def test_delegated_mode_refuses_a_gateway_url_that_is_not_the_api_stage_in_region(self):
         for published in ("https://gateway.example.test", "https://d1g6cal2ts4iis.cloudfront.net",
