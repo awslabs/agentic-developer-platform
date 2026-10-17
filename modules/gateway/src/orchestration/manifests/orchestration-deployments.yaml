@@ -468,30 +468,3 @@ entries:
     verification_adapter: dev-box-release-verification
     rollback_adapter: dev-box-admission-rollback
     docs_only: false
-
-  # Temporary dev verification authority for the flow-read performance rollout.
-  # Connection and namespace were verified by the flow owner's operator. The
-  # approval-bearing workflow still requires operator dispatch. Retire this entry
-  # with the owned connection after live acceptance and cleanup.
-  - entry_id: adp-dev-flow-read-performance
-    status: enabled
-    connection_id: 4d766267-1968-4a8c-a12b-ee42f1020089
-    component_selectors:
-      - gateway-backend
-      - gateway-frontend
-    resource_kind: eks-namespace
-    resource_id: adp-dev-eks-cluster/adp-gateway
-    workflow:
-      path: .github/workflows/gateway-deploy.yml
-      definition_revision: f3ff43916bc2be9d957acd1da7912dd2270bd677
-      allowed_inputs:
-        environment:
-          - dev
-        account_id: ~
-        customer_account_id: ~
-        customer_user_id: ~
-        customer_aws_label: ~
-    artifact_revision: f3ff43916bc2be9d957acd1da7912dd2270bd677
-    verification_adapter: gateway-health-verification
-    rollback_adapter: gateway-revision-rollback
-    docs_only: false
