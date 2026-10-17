@@ -209,7 +209,16 @@ const modelPolicyRefusalSchema = z.object({
 }).strict();
 const modelPolicyErrorSchema = z.object({ detail: modelPolicyRefusalSchema }).strict();
 export type ModelPolicyRefusal = z.infer<typeof modelPolicyRefusalSchema>;
-interface Classified { code: ErrorCode; retryAfterMs?: number; reason?: CapabilityReason; policy?: ModelPolicyRefusal }
+/**
+ * Any other 503 envelope the gateway names (`{"detail": {"error": "chat_memory_unconfigured"}}`
+ * from FastAPI's HTTPException, or a bare `{"error": ...}`). Only the code is kept; the
+ * rest of the body is never surfaced.
+ */
+const namedErrorBodySchema = z.union([z.object({ detail: z.object({ error: policyReason }) }), z.object({ error: policyReason })]);
+/** Gateway answers that mean an optional chat store is simply not configured, not failing (#8028). */
+export const UNCONFIGURED_STORE_ERRORS = ['chat_memory_unconfigured', 'chat_artifacts_unconfigured'] as const;
+export type UnconfiguredStoreError = typeof UNCONFIGURED_STORE_ERRORS[number];
+interface Classified { code: ErrorCode; retryAfterMs?: number; reason?: CapabilityReason; policy?: ModelPolicyRefusal; detail?: string }
 
 async function responseErrorCode(response: Response): Promise<Classified> {
   // 429 is a throttle, 5xx is a source outage; neither is a caller mistake, and
@@ -224,8 +233,11 @@ async function responseErrorCode(response: Response): Promise<Classified> {
     : [500, 502, 503, 504].includes(response.status) ? 'unavailable'
     : 'invalid_request';
   if (response.status === 503) {
-    const refusal = modelPolicyErrorSchema.safeParse(await boundedJsonBody(response));
-    return refusal.success ? { code: fallback, policy: refusal.data.detail } : { code: fallback };
+    const body = await boundedJsonBody(response);
+    const refusal = modelPolicyErrorSchema.safeParse(body);
+    if (refusal.success) return { code: fallback, policy: refusal.data.detail };
+    const named = namedErrorBodySchema.safeParse(body);
+    return named.success ? { code: fallback, detail: 'detail' in named.data ? named.data.detail.error : named.data.error } : { code: fallback };
   }
   if (response.status !== 404 && response.status !== 401) {
     await response.body?.cancel().catch(() => undefined);
@@ -274,10 +286,21 @@ export class ChatDataError extends Error {
     readonly reason?: CapabilityReason,
     /** Set only on a 503 whose body names a refused or unavailable model-policy decision. */
     readonly policy?: ModelPolicyRefusal,
+    /** The gateway's own error code from any other named 503 body (`chat_memory_unconfigured`, ...). */
+    readonly detail?: string,
   ) {
     super(`Chat data ${code}${status === undefined ? '' : ` (HTTP ${status})`}`);
     this.name = 'ChatDataError';
   }
+}
+
+/**
+ * True when `error` is the gateway saying the named optional store has no backing table or
+ * bucket (503 + that code). Callers degrade on this and on nothing else: any other 503, or the
+ * same code on another status, keeps failing the operation as before (#8028).
+ */
+export function isStoreUnconfigured(error: unknown, store: UnconfiguredStoreError): error is ChatDataError {
+  return error instanceof ChatDataError && error.status === 503 && error.code === 'unavailable' && error.detail === store;
 }
 
 export interface ChatDataClientConfig {
@@ -345,7 +368,7 @@ export class ChatDataClient {
       });
       if (!response.ok) {
         const classified = await responseErrorCode(response);
-        throw new ChatDataError(classified.code, response.status, classified.retryAfterMs, classified.reason, classified.policy);
+        throw new ChatDataError(classified.code, response.status, classified.retryAfterMs, classified.reason, classified.policy, classified.detail);
       }
       if (modelStream && response.headers.get('content-type')?.split(';')[0].trim() === MODEL_STREAM_TYPE && response.body) {
         try {

@@ -40,11 +40,13 @@ describe('sandbox data wiring through real scoped clients and workspace files', 
   let history: Array<{ ref: string; role: 'user' | 'assistant'; content: string }>;
   let version: number;
   let storedMemory: Record<string, unknown>;
+  let unconfiguredStores: Array<'memory' | 'artifact'>;
 
   beforeEach(async () => {
     jest.spyOn(Date, 'now').mockReturnValue(NOW);
     workspace = await mkdtemp(path.join(os.tmpdir(), 'sandbox-scoped-data-'));
     refusedPath = '';
+    unconfiguredStores = [];
     modelResponses = [];
     cancellation = new AbortController();
     failureStatus = 404;
@@ -62,6 +64,9 @@ describe('sandbox data wiring through real scoped clients and workspace files', 
       if (route === refusedPath) return json({ detail: { error: 'chat_scope_refused' } }, failureStatus);
       if (route.endsWith('/bootstrap')) return json({ ...scope, capability: 'synthetic.capability',
         lease_generation: 1, attempt: 1, expires_at: NOW / 1000 + 300 });
+      // A gateway without MEMORY_TABLE / ARTIFACTS_TABLE+ARTIFACTS_BUCKET (chat_data_routes.py).
+      if (unconfiguredStores.includes('memory') && route.includes('/memory/')) return json({ detail: { error: 'chat_memory_unconfigured' } }, 503);
+      if (unconfiguredStores.includes('artifact') && route.includes('/artifact/')) return json({ detail: { error: 'chat_artifacts_unconfigured' } }, 503);
       expect(options?.headers).toMatchObject({ Authorization: 'Bearer synthetic.capability', 'X-Adp-Workload-Token': 'sandbox.token' });
       if (route.includes('/artifact/session-a/')) {
         expect(new URL(url as string).searchParams.get('run_id')).toBe(scope.run_id);
@@ -150,6 +155,87 @@ describe('sandbox data wiring through real scoped clients and workspace files', 
     });
     expect(fetchMock.mock.calls.findIndex(([url]) => String(url).endsWith('/history/append')))
       .toBeLessThan(fetchMock.mock.calls.findIndex(([url]) => String(url).endsWith('/turn/result')));
+  });
+
+  describe('optional stores the gateway reports unconfigured (#8028)', () => {
+    const memoryTools = ['read_memory', 'update_memory'];
+    const artifactTools = ['publish_artifact', 'fetch_artifact', 'list_artifacts'];
+    let log: jest.SpiedFunction<typeof console.error>;
+
+    beforeEach(() => { log = jest.spyOn(console, 'error').mockImplementation(() => undefined); });
+
+    it('answers the turn without memories or memory tools when the memory store is unconfigured', async () => {
+      unconfiguredStores = ['memory'];
+      const context = await data.prepare();
+      expect(context.memories).toEqual([]);
+      expect(context.attachments).toEqual([{ id: artifactId, path: `attachments/${artifactId}` }]);
+      expect(context.messages.at(-1)).toMatchObject({ role: 'assistant', content: 'Previous owned reply' });
+      const names = data.tools().map(tool => tool.name);
+      expect(names).toEqual(expect.arrayContaining(artifactTools));
+      expect(names).toEqual(expect.not.arrayContaining(memoryTools));
+      expect(names).toEqual(expect.not.arrayContaining(['save_learning', 'recall_learnings']));
+      await executeSandboxTurn({ client, data, turn: accepted, context }, cancellation.signal);
+      const invocation = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/model/invoke'))!;
+      const request: ChatModelRequest = JSON.parse(invocation[1]?.body as string).request;
+      expect((request.tools ?? []).map(tool => tool.name)).toEqual(expect.not.arrayContaining(memoryTools));
+      expect(JSON.parse(request.messages.at(-1)!.content as string).memories).toEqual([]);
+      expect(history.at(-1)).toMatchObject({ role: 'assistant', content: 'Owned history, preserving source references' });
+      expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/turn/result'))).toHaveLength(1);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls[0][0]).toContain('memory store unconfigured');
+    });
+
+    it('answers the turn without attachments or artifact tools when the artifact store is unconfigured', async () => {
+      unconfiguredStores = ['artifact'];
+      const context = await data.prepare();
+      expect(context.attachments).toEqual([]);
+      expect(context.memories).toHaveLength(1);
+      await expect(readFile(path.join(workspace, 'attachments', artifactId))).rejects.toMatchObject({ code: 'ENOENT' });
+      const names = data.tools().map(tool => tool.name);
+      expect(names).toEqual(expect.arrayContaining(memoryTools));
+      expect(names).toEqual(expect.not.arrayContaining(artifactTools));
+      await executeSandboxTurn({ client, data, turn: accepted, context }, cancellation.signal);
+      expect(history.at(-1)).toMatchObject({ role: 'assistant', content: 'Owned history, preserving source references' });
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log.mock.calls[0][0]).toContain('artifact store unconfigured');
+    });
+
+    it('turns a tool call that first discovers an unconfigured store into a tool error, not a failed turn', async () => {
+      const context = await data.prepare();
+      expect(data.tools().map(tool => tool.name)).toEqual(expect.arrayContaining(artifactTools));
+      unconfiguredStores = ['artifact'];
+      await writeFile(path.join(workspace, 'report.txt'), 'Owned result');
+      modelResponses.push({ content: [
+        { type: 'tool_use', id: 'call-artifact', name: 'publish_artifact', input: { path: 'report.txt' } },
+      ], stop_reason: 'tool_use' });
+      await executeSandboxTurn({ client, data, turn: accepted, context }, cancellation.signal);
+      const requests = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/model/invoke'))
+        .map(([, options]) => JSON.parse(options?.body as string).request as ChatModelRequest);
+      expect(requests).toHaveLength(2);
+      expect(requests[1].messages.at(-1)!.content).toEqual([{
+        type: 'tool_result', tool_use_id: 'call-artifact', is_error: true,
+        content: 'publish_artifact is unavailable: this gateway has no store configured for it.',
+      }]);
+      expect(history.at(-1)).toMatchObject({ role: 'assistant', content: 'Owned history, preserving source references' });
+      expect(log).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['memory', 'chat_data_disabled'],
+      ['memory', 'chat_artifacts_unconfigured'],
+    ])('still fails preparation on any other %s data-plane 503 (%s)', async (_store, error) => {
+      fetchMock.mockImplementation(async (url, options) => {
+        const route = new URL(url as string).pathname;
+        if (route.endsWith('/bootstrap')) return json({ ...scope, capability: 'synthetic.capability',
+          lease_generation: 1, attempt: 1, expires_at: NOW / 1000 + 300 });
+        if (route.includes('/memory/')) return json({ detail: { error } }, 503);
+        if (route.endsWith('/history/read')) return json(page('session_context', [], { version }));
+        throw new Error(`Unexpected fixture route: ${route} ${options?.method}`);
+      });
+      await expect(data.prepare()).rejects.toMatchObject({ code: 'unavailable', status: 503, detail: error });
+      expect(data.tools().map(tool => tool.name)).toEqual(expect.arrayContaining(memoryTools));
+      expect(log).not.toHaveBeenCalled();
+    });
   });
 
   it.each([32, 40])('fits %i short history messages while retaining the current turn and tool-round capacity', async count => {

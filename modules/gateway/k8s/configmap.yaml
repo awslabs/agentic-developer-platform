@@ -544,6 +544,22 @@ data:
   ADP_CHAT_WORKER_SERVICE_ACCOUNT: "__ADP_CHAT_WORKER_SERVICE_ACCOUNT__"
   # Chat data plane for the delegated supervisor/sandboxes; off until --chat delegated.
   ADP_CHAT_DATA_ENABLED: "__ADP_CHAT_DATA_ENABLED__"
+  # Delegated chat memory and artifact stores (#8028), served by
+  # src/agentauth/chat_data_routes.py (memory_table / artifact_storage). The
+  # agent-factory stack owns the tables and the bucket
+  # (modules/agent-factory/infra/chat-agent-infra.tf) and publishes the table
+  # names to SSM /adp/<env>/gateway/chat-memory-table and chat-artifacts-table;
+  # the bucket name is the gateway stack's /adp/<env>/gateway/task-artifact-bucket-name.
+  # Both renderers validate the names and fall back to the deterministic
+  # adp-<env>-agent-memory / adp-<env>-chat-artifacts; the bucket falls back to
+  # empty. The grants are gateway-intake-access.tf (ChatMemoryStore,
+  # ChatArtifactCatalog, ChatArtifactObjects). Empty is a supported state, not an
+  # error: the data plane answers 503 chat_memory_unconfigured /
+  # chat_artifacts_unconfigured and the sandbox answers the turn without memory
+  # or artifact tools (one log line), it does not fail.
+  MEMORY_TABLE: "__MEMORY_TABLE__"
+  ARTIFACTS_TABLE: "__ARTIFACTS_TABLE__"
+  ARTIFACTS_BUCKET: "__ARTIFACTS_BUCKET__"
   ADP_CHAT_SANDBOX_IMAGE_DIGESTS: "__ADP_CHAT_SANDBOX_IMAGE_DIGESTS__"
   ADP_CHAT_CREW_IMAGE_DIGESTS: "__ADP_CHAT_CREW_IMAGE_DIGESTS__"
 

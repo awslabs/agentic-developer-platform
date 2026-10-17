@@ -23,6 +23,8 @@ DEV_TFVARS = REPO_ROOT / "environments/dev/modules/gateway.tfvars"
 MODEL_PROBE_INFRA = REPO_ROOT / "modules/gateway/infra/model-probe.tf"
 DEV_WEBHOOK_TFVARS = REPO_ROOT / "environments/dev/modules/webhook-ingress.tfvars"
 RELEASE_CONFIGURATION = REPO_ROOT / "modules/gateway/infra/release-configuration.tf"
+AGENT_FACTORY_CHAT_INFRA = REPO_ROOT / "modules/agent-factory/infra/chat-agent-infra.tf"
+GATEWAY_INTAKE_ACCESS = REPO_ROOT / "modules/agent-factory/infra/gateway-intake-access.tf"
 PRESERVED_INPUTS = REPO_ROOT / "config/release-defaults/preserved-inputs.json"
 
 FLAGS = {
@@ -356,3 +358,68 @@ def test_delegated_deploy_reads_the_posture_and_requires_probing_only_when_enfor
     assert 'warn "Model invocability probing is not armed; chat model policy posture is ${CHAT_MODEL_POLICY_POSTURE}' in deploy_all
     assert "Probing is fail-closed and REQUIRED whenever the chat model-policy posture" in CONFIGMAP.read_text()
     assert "chat_model_policy_posture" in MODEL_PROBE_INFRA.read_text()
+
+
+# Delegated chat memory and artifact stores (#8028). chat_data_routes.py answers 503
+# chat_memory_unconfigured / chat_artifacts_unconfigured while MEMORY_TABLE or
+# ARTIFACTS_TABLE+ARTIFACTS_BUCKET are unset; nothing rendered them and the sandbox
+# died on the answer. Tables: agent-factory publishes the names, both renderers read
+# them with the deterministic names as defaults. Bucket: the task-api parameter the
+# renderers already read into TASK_ARTIFACT_BUCKET_NAME.
+CHAT_STORE_TABLES = {
+    "MEMORY_TABLE": ("chat-memory-table", "adp-${ENVIRONMENT}-agent-memory", "gateway_chat_memory_table"),
+    "ARTIFACTS_TABLE": ("chat-artifacts-table", "adp-${ENVIRONMENT}-chat-artifacts", "gateway_chat_artifacts_table"),
+}
+CHAT_STORE_ENV = (*CHAT_STORE_TABLES, "ARTIFACTS_BUCKET")
+
+
+@pytest.mark.parametrize("env_var", CHAT_STORE_ENV)
+def test_configmap_carries_a_placeholder_for_each_chat_store(env_var):
+    active = [line.strip() for line in CONFIGMAP.read_text().splitlines() if line.strip().startswith(f"{env_var}:")]
+    assert active == [f'{env_var}: "__{env_var}__"'], active
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+@pytest.mark.parametrize("env_var", sorted(CHAT_STORE_TABLES))
+def test_both_renderers_read_each_chat_store_table_from_the_same_parameter_with_the_same_default(renderer, env_var):
+    parameter, default, _ = CHAT_STORE_TABLES[env_var]
+    source = renderer.read_text()
+    getter = "get_ssm" if renderer is WORKFLOW else "_get_ssm"
+    assert f'{env_var}=$({getter} "/adp/${{ENVIRONMENT}}/gateway/{parameter}" "{default}")' in source, f"{renderer.name} must read {parameter}"
+    assert f'[[ "${env_var}" =~ ^[A-Za-z0-9_.-]{{3,255}}$ ]] && [ "${env_var}" != "None" ] || {env_var}="{default}"' in source
+    assert f"s|__{env_var}__|${{{env_var}}}|g" in source, f"{renderer.name} must render __{env_var}__"
+
+
+@pytest.mark.parametrize("renderer", [WORKFLOW, DEPLOY_ALL], ids=["gateway-deploy.yml", "deploy-all.sh"])
+def test_both_renderers_take_the_artifacts_bucket_from_the_task_artifact_parameter(renderer):
+    """One bucket, one read: the chat data plane stores artifacts where the task API already does."""
+    source = renderer.read_text()
+    assert 'TASK_ARTIFACT_BUCKET_NAME=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-artifact-bucket-name" "")' in source
+    assert 'ARTIFACTS_BUCKET="${TASK_ARTIFACT_BUCKET_NAME}"' in source
+    assert '[[ "$ARTIFACTS_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || ARTIFACTS_BUCKET=""' in source
+    assert "s|__ARTIFACTS_BUCKET__|${ARTIFACTS_BUCKET}|g" in source
+    assert source.index('ARTIFACTS_BUCKET="${TASK_ARTIFACT_BUCKET_NAME}"') > source.index("TASK_ARTIFACT_BUCKET_NAME=$(get_authority_ssm")
+
+
+@pytest.mark.parametrize("env_var", sorted(CHAT_STORE_TABLES))
+def test_agent_factory_publishes_the_chat_store_table_parameter_it_owns(env_var):
+    """A new environment gets the parameter from the stack that owns the table."""
+    parameter, _, resource = CHAT_STORE_TABLES[env_var]
+    infra = AGENT_FACTORY_CHAT_INFRA.read_text()
+    assert f'resource "aws_ssm_parameter" "{resource}"' in infra
+    assert f'"/adp/${{var.environment}}/gateway/{parameter}"' in infra
+    table = "agent_memory" if env_var == "MEMORY_TABLE" else "chat_artifacts"
+    declaration = infra[infra.index(f'resource "aws_ssm_parameter" "{resource}"') :]
+    block = declaration[: declaration.index("\n}") + 2]  # the first "}" is the ${var.environment} interpolation
+    assert f"value       = aws_dynamodb_table.{table}.name" in block
+    assert 'type        = "String"' in block
+
+
+def test_the_gateway_role_is_granted_the_stores_it_renders():
+    """Rendering a table the role cannot read is a 503 with a different name (AccessDenied)."""
+    effective = "\n".join(line for line in GATEWAY_INTAKE_ACCESS.read_text().splitlines() if not line.lstrip().startswith("#"))
+    for sid in ("ChatMemoryStore", "ChatArtifactCatalog", "ChatArtifactObjects"):
+        assert f'Sid    = "{sid}"' in effective, sid
+    assert "aws_dynamodb_table.agent_memory.arn" in effective
+    assert "aws_dynamodb_table.chat_artifacts.arn" in effective
+    assert "${aws_s3_bucket.chat_artifacts.arn}/o/*/t/*/u/*/s/*/*" in effective

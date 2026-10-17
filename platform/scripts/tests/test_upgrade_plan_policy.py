@@ -115,6 +115,53 @@ class PlanPolicyTests(unittest.TestCase):
             widened["Statement"][-1].update(widen)
             managed_entry(wide)["change"]["before"]["policy"] = json.dumps(widened)
             self.assertEqual(policy.evaluate(wide, "agent-factory", "123456789012")["blocked"], [retired["address"]], widen)
+        # The chat memory/artifact stores (#8028) add exactly three bounded grants as a set;
+        # the retirement stays routine with them and refuses any widened or partial variant.
+        memory_grant = {"Sid": "ChatMemoryStore", "Effect": "Allow",
+                        "Action": ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem"],
+                        "Resource": ["arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-agent-memory"],
+                        "Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["memory#*", "memory-owner#*"]}}}
+        catalog_grant = {"Sid": "ChatArtifactCatalog", "Effect": "Allow",
+                         "Action": ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:ConditionCheckItem"],
+                         "Resource": ["arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-chat-artifacts"],
+                         "Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["session#*"]}}}
+        objects_grant = {"Sid": "ChatArtifactObjects", "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"],
+                         "Resource": ["arn:aws:s3:::adp-dev-chat-artifacts-123456789012/o/*/t/*/u/*/s/*/*"]}
+        with_stores = with_chat + [memory_grant, catalog_grant, objects_grant]
+        stores = copy.deepcopy(plan)
+        for side in ("before", "after"):
+            managed_entry(stores)["change"][side]["policy"] = doc(with_stores)
+        self.assertEqual(policy.evaluate(stores, "agent-factory", "123456789012")["routine"], [retired["address"]])
+        # An environment already carrying the store grants inline cuts over to the identical set.
+        current_stores = copy.deepcopy(stores)
+        current_stores["resource_changes"][0]["change"]["before"]["policy"] = doc(with_stores)
+        self.assertEqual(policy.evaluate(current_stores, "agent-factory", "123456789012")["routine"], [retired["address"]])
+        # ...but never to a replacement that dropped them.
+        dropped = copy.deepcopy(current_stores)
+        for side in ("before", "after"):
+            managed_entry(dropped)["change"][side]["policy"] = doc(with_chat)
+        self.assertEqual(policy.evaluate(dropped, "agent-factory", "123456789012")["blocked"], [retired["address"]])
+        for label, index, widen in (
+                ("memory any partition", -3, {"Condition": {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["*"]}}}),
+                ("memory delete", -3, {"Action": ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:DeleteItem"]}),
+                ("memory index", -3, {"Resource": ["arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-agent-memory",
+                                                   "arn:aws:dynamodb:us-east-1:123456789012:table/adp-dev-agent-memory/index/*"]}),
+                ("catalog scan", -2, {"Action": ["dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:Scan"]}),
+                ("catalog no condition", -2, {"Condition": None}),
+                ("objects delete", -1, {"Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]}),
+                ("objects whole bucket", -1, {"Resource": ["arn:aws:s3:::adp-dev-chat-artifacts-123456789012/*"]}),
+                ("objects other bucket", -1, {"Resource": ["arn:aws:s3:::adp-dev-crew-checkpoints-123456789012/o/*/t/*/u/*/s/*/*"]})):
+            wide = copy.deepcopy(stores)
+            widened = json.loads(managed_entry(wide)["change"]["before"]["policy"])
+            widened["Statement"][index].update(widen)
+            managed_entry(wide)["change"]["before"]["policy"] = json.dumps(widened)
+            self.assertEqual(policy.evaluate(wide, "agent-factory", "123456789012")["blocked"], [retired["address"]], label)
+        for missing in (memory_grant, catalog_grant, objects_grant):
+            partial = copy.deepcopy(stores)
+            partial_doc = [item for item in with_stores if item is not missing]
+            for side in ("before", "after"):
+                managed_entry(partial)["change"][side]["policy"] = doc(partial_doc)
+            self.assertEqual(policy.evaluate(partial, "agent-factory", "123456789012")["blocked"], [retired["address"]], missing["Sid"])
         for shape in (old, replacement):
             for mutation in ("extra statement", "duplicate sid", "changed condition", "permission removed"):
                 bad = copy.deepcopy(plan)

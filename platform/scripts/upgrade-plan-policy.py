@@ -190,12 +190,33 @@ def agent_factory_retirement(resource, plan, account):
         # only with exactly these actions (the #7983 shape adds the transaction
         # ConditionCheck and partition Query), resource and leading-key condition.
         chat_data_sids = current_sids | {"ChatDataPlaneWrite"}
-        if (set(old_by_sid) not in (legacy_sids, current_sids, chat_data_sids)
+        # The delegated chat memory and artifact stores (#8028) add three bounded
+        # grants together: the agent-memory and chat-artifacts tables under their
+        # key prefixes, and the per-session artifact object path. Accepted only as a
+        # complete set with exactly these actions, resources and conditions.
+        chat_store_sids = chat_data_sids | {"ChatMemoryStore", "ChatArtifactCatalog", "ChatArtifactObjects"}
+        if (set(old_by_sid) not in (legacy_sids, current_sids, chat_data_sids, chat_store_sids)
                 or len(old_by_sid) != len(statements) or len(new_by_sid) != len(new_statements)
-                or set(new_by_sid) not in (current_sids, chat_data_sids)
+                or set(new_by_sid) not in (current_sids, chat_data_sids, chat_store_sids)
+                or set(old_by_sid) - set(new_by_sid)
                 or replacement.get("Version") != document["Version"]):
             return False
         chat_context = f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-chat-context"
+        agent_memory = f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-agent-memory"
+        chat_artifacts = f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-chat-artifacts"
+        artifact_objects = f"arn:aws:s3:::adp-{environment}-chat-artifacts-{account}/o/*/t/*/u/*/s/*/*"
+        chat_store_grants = {
+            "ChatMemoryStore": ({"dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem"}, [agent_memory],
+                                {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["memory#*", "memory-owner#*"]}}),
+            "ChatArtifactCatalog": ({"dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:ConditionCheckItem"},
+                                    [chat_artifacts], {"ForAllValues:StringLike": {"dynamodb:LeadingKeys": ["session#*"]}}),
+            "ChatArtifactObjects": ({"s3:GetObject", "s3:PutObject"}, [artifact_objects], None),
+        }
+        for sid, (actions, resource, condition) in chat_store_grants.items():
+            grant = new_by_sid.get(sid)
+            if grant is not None and (grant.get("Effect") != "Allow" or set(grant.get("Action", [])) != actions
+                                      or grant.get("Resource") != resource or grant.get("Condition") != condition):
+                return False
         if "ChatDataPlaneWrite" in new_by_sid:
             grant = new_by_sid["ChatDataPlaneWrite"]
             if (grant.get("Effect") != "Allow"

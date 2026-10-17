@@ -223,6 +223,78 @@ fail() {{ echo "$*" >&2; exit 1; }}
                 self.assertIn("differs from the gateway region us-east-1", result.stdout + result.stderr)
 
 
+class ChatStoreConfigMapRenderTests(unittest.TestCase):
+    """Both renderers resolve the chat memory/artifact stores identically (#8028).
+
+    The tables fall back to their deterministic names when the agent-factory parameter is
+    absent or malformed (including the CLI's literal ``None``); the bucket is the task-api
+    artifact bucket and renders empty when it is absent or not a bucket name, which the
+    gateway reports as ``chat_artifacts_unconfigured`` and the sandbox degrades on.
+    """
+
+    MEMORY = "/adp/test/gateway/chat-memory-table"
+    ARTIFACTS = "/adp/test/gateway/chat-artifacts-table"
+
+    def _block(self, renderer):
+        if renderer == "deploy-all.sh":
+            source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
+            start = source.index("  # Delegated chat memory/artifact stores (#8028)")
+            return source[start:source.index("  ADP_TASK_API_QUEUE_URL=$(get_authority_ssm", start)]
+        run = _workflow_step("Ensure namespace and render K8s prerequisites")
+        start = run.index("# Delegated chat memory/artifact stores (#8028)")
+        return run[start:run.index("ADP_TASK_API_QUEUE_URL=$(get_authority_ssm", start)]
+
+    def _render(self, renderer, values, bucket):
+        cases = "".join(f'    "{name}") printf %s {shlex.quote(value)} ;;\n' for name, value in values.items())
+        getter = "_get_ssm" if renderer == "deploy-all.sh" else "get_ssm"
+        prefix = f"""set -euo pipefail
+ENVIRONMENT=test
+TASK_ARTIFACT_BUCKET_NAME={shlex.quote(bucket)}
+{getter}() {{ case "$1" in
+{cases}    *) echo "${{2:-}}" ;;
+  esac; }}
+"""
+        suffix = """
+sed -e "s|__MEMORY_TABLE__|${MEMORY_TABLE}|g" \\
+    -e "s|__ARTIFACTS_TABLE__|${ARTIFACTS_TABLE}|g" \\
+    -e "s|__ARTIFACTS_BUCKET__|${ARTIFACTS_BUCKET}|g" \\
+    modules/gateway/k8s/configmap.yaml | grep -E '^  (MEMORY_TABLE|ARTIFACTS_TABLE|ARTIFACTS_BUCKET):'
+"""
+        result = subprocess.run(["/bin/bash", "-c", prefix + self._block(renderer) + suffix], cwd=ROOT, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rendered = yaml.safe_load(result.stdout)
+        self.assertEqual(sorted(rendered), ["ARTIFACTS_BUCKET", "ARTIFACTS_TABLE", "MEMORY_TABLE"])
+        return rendered
+
+    def test_absent_parameters_render_the_deterministic_tables_and_an_empty_bucket(self):
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                self.assertEqual(self._render(renderer, {}, ""), {
+                    "MEMORY_TABLE": "adp-test-agent-memory", "ARTIFACTS_TABLE": "adp-test-chat-artifacts", "ARTIFACTS_BUCKET": "",
+                })
+
+    def test_well_formed_values_render_verbatim_in_both_renderers(self):
+        values = {self.MEMORY: "custom_memory.v2", self.ARTIFACTS: "Custom-Artifacts"}
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer):
+                self.assertEqual(self._render(renderer, values, "adp-test-chat-artifacts-123456789012"), {
+                    "MEMORY_TABLE": "custom_memory.v2", "ARTIFACTS_TABLE": "Custom-Artifacts",
+                    "ARTIFACTS_BUCKET": "adp-test-chat-artifacts-123456789012",
+                })
+
+    def test_malformed_values_fall_back_in_both_renderers(self):
+        for bad in ("None", "", "a", "not a table", "x|y"):
+            for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+                with self.subTest(renderer=renderer, bad=bad):
+                    rendered = self._render(renderer, {self.MEMORY: bad, self.ARTIFACTS: bad}, bad)
+                    self.assertEqual(rendered["MEMORY_TABLE"], "adp-test-agent-memory")
+                    self.assertEqual(rendered["ARTIFACTS_TABLE"], "adp-test-chat-artifacts")
+                    self.assertEqual(rendered["ARTIFACTS_BUCKET"], "")
+        for renderer in ("deploy-all.sh", "gateway-deploy.yml"):
+            with self.subTest(renderer=renderer, bucket="uppercase"):
+                self.assertEqual(self._render(renderer, {}, "Not-A-Bucket")["ARTIFACTS_BUCKET"], "")
+
+
 if __name__ == "__main__":
     unittest.main()
 

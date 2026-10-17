@@ -8,7 +8,9 @@
 #   - the sessions table          (module.gateway_sessions)      — readback
 #   - the chat-context table      (aws_dynamodb_table.chat_context) — the draft
 #   - the ingest Lambda           (module.gateway_lambda)        — sending a turn
-#   - the KMS key both tables use (aws_kms_key.dynamodb)
+#   - the KMS key the tables use  (aws_kms_key.dynamodb)
+#   - the agent-memory and chat-artifacts tables and the artifacts bucket
+#     (chat-agent-infra.tf) — the delegated chat memory/artifact stores (#8028)
 #
 # So the grants and the discovery parameters are declared in this stack, where all
 # four are real in-state references. The alternative — declaring them in the
@@ -108,10 +110,70 @@ locals {
         }
       },
       {
-        # Both tables are SSE-KMS with the key in this stack. Without Decrypt every
-        # read is AccessDenied at the KMS layer, which surfaces as a generic
-        # failure rather than as a missing grant — the same trap the ingest
-        # Lambda's identity-index precondition check exists to catch.
+        # Delegated chat memory (#8028): src/agentauth/chat_memory.py keeps each
+        # record at PK memory#<id> / SK record, and the owner's index rows
+        # (SK mem#<created>#<id>) and write receipts (SK write#<digest>) at
+        # PK memory-owner#<tenant>#<user>. Reads are GetItem plus one Query on the
+        # owner partition; every write is a TransactWriteItems of conditional Puts
+        # on those two partitions, so PutItem is the only write action. No
+        # UpdateItem, no DeleteItem (the store never issues them; retention is the
+        # table TTL) and no index ARN (the by-id GSI is not read by the gateway).
+        Sid    = "ChatMemoryStore"
+        Effect = "Allow"
+        Action = [
+          "dynamodb:GetItem",
+          "dynamodb:Query",
+          "dynamodb:PutItem",
+        ]
+        Resource = [aws_dynamodb_table.agent_memory.arn]
+        Condition = {
+          "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["memory#*", "memory-owner#*"] }
+        }
+      },
+      {
+        # Delegated chat artifacts (#8028): src/agentauth/chat_artifact.py keeps
+        # the catalog row at PK session#<id> / SK art#<created>#<id> in the
+        # chat-artifacts table; the id pointer and write receipt live in the
+        # chat-context session partition and are covered by ChatDataPlaneWrite.
+        # Reads are GetItem and a Query on the session partition; create is one
+        # conditional Put plus a ConditionCheck on the superseded row in the same
+        # transaction. No UpdateItem/DeleteItem and no index ARN (by-id / by-org
+        # are the sweeper's, not the gateway's).
+        Sid    = "ChatArtifactCatalog"
+        Effect = "Allow"
+        Action = [
+          "dynamodb:GetItem",
+          "dynamodb:Query",
+          "dynamodb:PutItem",
+          "dynamodb:ConditionCheckItem",
+        ]
+        Resource = [aws_dynamodb_table.chat_artifacts.arn]
+        Condition = {
+          "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["session#*"] }
+        }
+      },
+      {
+        # Artifact bytes (#8028): chat_artifact.py writes
+        # o/<tenant>/t/<team>/u/<user>/s/<session>/gateway/out/<id> (PutObject with
+        # If-None-Match) and reads back only keys under that session prefix, so the
+        # resource is the per-session object path the sweeper also uses. No
+        # DeleteObject (expiry is the bucket lifecycle and the session sweeper's)
+        # and no ListBucket (the catalog table is the index). The bucket is SSE-S3,
+        # so there is no KMS grant to pair with this one.
+        Sid    = "ChatArtifactObjects"
+        Effect = "Allow"
+        Action = [
+          "s3:GetObject",
+          "s3:PutObject",
+        ]
+        Resource = ["${aws_s3_bucket.chat_artifacts.arn}/o/*/t/*/u/*/s/*/*"]
+      },
+      {
+        # Every table above (sessions, chat-context, agent-memory, chat-artifacts)
+        # is SSE-KMS with the key in this stack. Without Decrypt every read is
+        # AccessDenied at the KMS layer, which surfaces as a generic failure rather
+        # than as a missing grant — the same trap the ingest Lambda's
+        # identity-index precondition check exists to catch.
         Sid    = "IntakeTablesKMSDecrypt"
         Effect = "Allow"
         Action = [

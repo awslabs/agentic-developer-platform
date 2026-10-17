@@ -277,6 +277,21 @@ describe('chat data transport', () => {
       expect(sleep).not.toHaveBeenCalled();
     });
 
+    it.each([
+      [{ detail: { error: 'chat_memory_unconfigured', hint: 'ignored' } }, 'chat_memory_unconfigured'],
+      [{ error: 'chat_artifacts_unconfigured' }, 'chat_artifacts_unconfigured'],
+      [{ detail: { error: 'Traceback: not a code' } }, undefined],
+      [{ detail: 'sensitive outage text' }, undefined],
+    ])('exposes only a well-formed error code from a 503 body as detail (%j)', async (body, detail) => {
+      // A fresh Response per call: the unavailable retry reads the body again.
+      fetchMock.mockResolvedValueOnce(json(binding)).mockImplementation(async () => json(body, 503));
+      const failure = client.sessionRequest('draft/read', 'session-a');
+      await expect(failure).rejects.toMatchObject({ code: 'unavailable', status: 503, detail });
+      await expect(failure).rejects.not.toThrow('sensitive');
+      await expect(failure).rejects.not.toThrow('Traceback');
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
     it('classifies 429 with Retry-After seconds as rate_limited and waits that long before one identical retry', async () => {
       fetchMock.mockResolvedValueOnce(json(binding))
         .mockResolvedValueOnce(new Response('{"detail":"slow down"}', { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '2' } }))

@@ -1487,6 +1487,17 @@ print(json.dumps(v, separators=(",", ":")))')
   ADP_TASK_API_WORKER_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-worker-enabled" "false")
   ADP_TASK_API_RECOVERY_ENABLED=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-recovery-enabled" "false")
   TASK_ARTIFACT_BUCKET_NAME=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-artifact-bucket-name" "")
+  # Delegated chat memory/artifact stores (#8028): agent-factory publishes the table
+  # names (chat-agent-infra.tf); the bucket is the task-api artifact bucket read above.
+  # Validated as names, with the deterministic defaults so a fresh environment is
+  # configured before the parameters exist; an invalid bucket renders empty (503
+  # chat_artifacts_unconfigured, which the sandbox degrades on rather than fails).
+  MEMORY_TABLE=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/chat-memory-table" "adp-${ENVIRONMENT}-agent-memory")
+  ARTIFACTS_TABLE=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/chat-artifacts-table" "adp-${ENVIRONMENT}-chat-artifacts")
+  ARTIFACTS_BUCKET="${TASK_ARTIFACT_BUCKET_NAME}"
+  [[ "$MEMORY_TABLE" =~ ^[A-Za-z0-9_.-]{3,255}$ ]] && [ "$MEMORY_TABLE" != "None" ] || MEMORY_TABLE="adp-${ENVIRONMENT}-agent-memory"
+  [[ "$ARTIFACTS_TABLE" =~ ^[A-Za-z0-9_.-]{3,255}$ ]] && [ "$ARTIFACTS_TABLE" != "None" ] || ARTIFACTS_TABLE="adp-${ENVIRONMENT}-chat-artifacts"
+  [[ "$ARTIFACTS_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || ARTIFACTS_BUCKET=""
   ADP_TASK_API_QUEUE_URL=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-api-queue-url" "")
   ADP_TASK_ADMISSION_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-admission-producer-roles" "")
   ADP_TASK_DISPATCH_PRODUCER_ROLES=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/task-dispatch-producer-roles" "")
@@ -1606,6 +1617,9 @@ print(json.dumps(v, separators=(",", ":")))')
       -e "s|__ADP_TASK_API_WORKER_ENABLED__|${ADP_TASK_API_WORKER_ENABLED}|g" \
       -e "s|__ADP_TASK_API_RECOVERY_ENABLED__|${ADP_TASK_API_RECOVERY_ENABLED}|g" \
       -e "s|__TASK_ARTIFACT_BUCKET_NAME__|${TASK_ARTIFACT_BUCKET_NAME}|g" \
+      -e "s|__MEMORY_TABLE__|${MEMORY_TABLE}|g" \
+      -e "s|__ARTIFACTS_TABLE__|${ARTIFACTS_TABLE}|g" \
+      -e "s|__ARTIFACTS_BUCKET__|${ARTIFACTS_BUCKET}|g" \
       -e "s|__ADP_TASK_API_QUEUE_URL__|${ADP_TASK_API_QUEUE_URL}|g" \
       -e "s|__ADP_TASK_ADMISSION_PRODUCER_ROLES__|${ADP_TASK_ADMISSION_PRODUCER_ROLES}|g" \
       -e "s|__ADP_TASK_DISPATCH_PRODUCER_ROLES__|${ADP_TASK_DISPATCH_PRODUCER_ROLES}|g" \

@@ -215,6 +215,11 @@ class TestTheGrantIsReadOnlyAndNarrow:
         "dynamodb:BatchWriteItem",
         "dynamodb:Scan",
         "sqs:SendMessage",
+        # The artifact object grant (#8028) is Get/Put on one session path; deleting
+        # is the lifecycle's and the sweeper's, and listing would make the bucket the
+        # index instead of the catalog table.
+        "s3:DeleteObject",
+        "s3:ListBucket",
     ]
 
     @pytest.mark.parametrize("action", _FORBIDDEN)
@@ -234,8 +239,13 @@ class TestTheGrantIsReadOnlyAndNarrow:
         effective = _without_comments(intake_tf)
         statements = re.split(r'Sid\s*=\s*"', effective)
         writes = [part for part in statements if "dynamodb:PutItem" in part]
-        assert len(writes) == 2
-        assert {part.split('"', 1)[0] for part in writes} == {"HostedTaskChatSessionsWrite", "ChatDataPlaneWrite"}
+        assert len(writes) == 4
+        assert {part.split('"', 1)[0] for part in writes} == {
+            "HostedTaskChatSessionsWrite",
+            "ChatDataPlaneWrite",
+            "ChatMemoryStore",
+            "ChatArtifactCatalog",
+        }
         grant = next(part for part in writes if part.startswith('HostedTaskChatSessionsWrite"'))
         assert grant.startswith('HostedTaskChatSessionsWrite"')
         assert re.search(r'Action\s*=\s*\["dynamodb:PutItem"\]', grant)
@@ -262,6 +272,54 @@ class TestTheGrantIsReadOnlyAndNarrow:
             r'"ForAllValues:StringLike"\s*=\s*\{\s*"dynamodb:LeadingKeys"\s*=\s*\["chat-input#\*", "session#\*"\]\s*\}',
             grant,
         )
+
+    # Delegated chat memory/artifact stores (#8028): the gateway's key scheme, read from
+    # src/agentauth/chat_memory.py and chat_artifact.py, pinned here so a grant cannot
+    # quietly widen past the partitions and the object path the gateway actually uses.
+    _CHAT_STORE_GRANTS = {
+        "ChatMemoryStore": (
+            {"dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem"},
+            r"Resource\s*=\s*\[aws_dynamodb_table.agent_memory.arn\]",
+            r'"ForAllValues:StringLike"\s*=\s*\{\s*"dynamodb:LeadingKeys"\s*=\s*\["memory#\*", "memory-owner#\*"\]\s*\}',
+        ),
+        "ChatArtifactCatalog": (
+            {"dynamodb:GetItem", "dynamodb:Query", "dynamodb:PutItem", "dynamodb:ConditionCheckItem"},
+            r"Resource\s*=\s*\[aws_dynamodb_table.chat_artifacts.arn\]",
+            r'"ForAllValues:StringLike"\s*=\s*\{\s*"dynamodb:LeadingKeys"\s*=\s*\["session#\*"\]\s*\}',
+        ),
+        "ChatArtifactObjects": (
+            {"s3:GetObject", "s3:PutObject"},
+            r'Resource\s*=\s*\["\$\{aws_s3_bucket.chat_artifacts.arn\}/o/\*/t/\*/u/\*/s/\*/\*"\]',
+            None,
+        ),
+    }
+
+    @pytest.mark.parametrize("sid", sorted(_CHAT_STORE_GRANTS))
+    def test_chat_store_grants_have_exact_actions_resource_and_key_bounds(self, intake_tf, sid):
+        actions, resource, condition = self._CHAT_STORE_GRANTS[sid]
+        statements = re.split(r'Sid\s*=\s*"', _without_comments(intake_tf))
+        grants = [part for part in statements if part.startswith(f'{sid}"')]
+        assert len(grants) == 1, f"expected exactly one {sid} statement"
+        grant = grants[0]
+        granted = re.search(r"Action\s*=\s*\[(.*?)\]", grant, re.S).group(1)
+        assert set(re.findall(r'"([^"\n]+)"', granted)) == actions
+        assert re.search(resource, grant), f"{sid} must name exactly its table or object path"
+        if condition is None:
+            assert "Condition" not in grant, f"{sid} is bounded by its object path, not a key condition"
+        else:
+            assert re.search(condition, grant), f"{sid} must be bounded to the gateway's key prefixes"
+        assert "/index/" not in grant, f"{sid} must not grant the GSIs; the gateway queries the table"
+
+    def test_chat_store_key_prefixes_are_the_ones_the_gateway_writes(self):
+        """The leading-key bounds above are only right while the stores keep their key scheme."""
+        memory = (_GATEWAY_ROOT / "src" / "agentauth" / "chat_memory.py").read_text()
+        artifact = (_GATEWAY_ROOT / "src" / "agentauth" / "chat_artifact.py").read_text()
+        assert 'f"memory#{memory_id}"' in memory and 'f"memory-owner#{launch.tenant_id}#{launch.user_id}"' in memory
+        assert re.search(r'"PK": f"memory#', memory)
+        assert re.search(r"get_item\(Key=\{\"PK\": header\[\"PK\"\]", artifact), "artifact rows share the session header's PK"
+        assert "f\"o/{tenant}/t/{team or '~personal'}/u/{user}/s/{session_id}/\"" in artifact
+        assert 'f"gateway/out/{artifact_id}"' in artifact
+        assert "delete_object" not in artifact, "the gateway does not delete artifact objects; the grant must not either"
 
     def test_no_wildcard_resource(self, intake_tf):
         effective = _without_comments(intake_tf)
